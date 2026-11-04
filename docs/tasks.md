@@ -752,6 +752,13 @@ See the scope for exact evidence and remaining host-specific checks.
   budget, while preserving native shape/text paste. Keyboard image paste,
   uploads and drops already use the bounded insertion path.
 
+- Extend staging to MCP, chat cards and event delivery. Generalize the
+  remaining production origin constants, build chat-card assets against the
+  staging origin and configure a separate preview sandbox before enabling the
+  staging MCP upstream. Browser staging currently uses its separate database
+  and the supported inline component frame; see [staging](staging.md).
+
+
 Found while doing other tasks; each is small or rare. Make one a task when it
 matters.
 

@@ -82,6 +82,14 @@ and Android and adds device navigation, deep links and file sharing. The
 [mobile parity plan](docs/mobile-parity.md) explains which code is shared
 and how changes are checked across platforms.
 
+### Staging
+
+Run `bun run dev:staging` for the separate staging database on
+http://localhost:5174. Root `.env.local` remains the connection used by
+`bun run dev` on port 5173. Push the `staging` branch to publish a test version
+before merging into `main`. See [staging setup](docs/staging.md) for the hosted
+address and deployment settings.
+
 ### The assistant on your ChatGPT plan
 
 A local run can have an assistant that writes notes, drawings and diagrams in
