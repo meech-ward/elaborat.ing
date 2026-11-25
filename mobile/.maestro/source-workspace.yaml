@@ -1,0 +1,56 @@
+appId: ing.elaborat.mobile
+name: Edit and reopen an iPhone source document
+---
+# Use a signed-out staging installation. NOTE_BASENAME must be a fresh name
+# without an extension, e.g. PhoneSourceTrial04. This creates one local note.
+- launchApp
+- extendedWaitUntil:
+    visible: "Start writing"
+    timeout: 45000
+- tapOn: "Start writing"
+- openLink: elaborating://projects/6c0ca1a0-0000-4000-8000-000000000001/welcome.mdx
+- runFlow:
+    when:
+      visible: "Open in .*elaborat.*"
+    commands:
+      - tapOn: "Open"
+- extendedWaitUntil:
+    visible: "Back to files and projects"
+    timeout: 45000
+- tapOn: "Back to files and projects"
+- tapOn: "New file"
+- tapOn: "New note"
+# The workbench selects the suggested basename while keeping .mdx.
+- inputText: ${NOTE_BASENAME}
+- tapOn: "Create"
+- extendedWaitUntil:
+    visible: "Open native source editor"
+    timeout: 20000
+- tapOn: "Open native source editor"
+- tapOn: "Source text"
+- inputText: "The coast path is clear."
+- extendedWaitUntil:
+    visible: "Draft on this device"
+    timeout: 10000
+- tapOn: "Save"
+- extendedWaitUntil:
+    visible: "Saved file"
+    timeout: 10000
+- tapOn: "Done"
+- stopApp
+- launchApp
+- openLink: elaborating://projects/6c0ca1a0-0000-4000-8000-000000000001/${NOTE_BASENAME}.mdx
+- runFlow:
+    when:
+      visible: "Open in .*elaborat.*"
+    commands:
+      - tapOn: "Open"
+- extendedWaitUntil:
+    visible: "The coast path is clear."
+    timeout: 45000
+- tapOn: "Open native source editor"
+- tapOn: "Source tools"
+- tapOn: "Full source editor"
+- extendedWaitUntil:
+    visible: "File actions"
+    timeout: 15000

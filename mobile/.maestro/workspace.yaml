@@ -1,0 +1,31 @@
+appId: ing.elaborat.mobile
+name: Open a workspace link and a local note
+---
+- launchApp
+- extendedWaitUntil:
+    visible: "Start writing"
+    timeout: 45000
+- tapOn: "Open workspace tools"
+- assertVisible: "Workspace tools"
+- tapOn: "Workspace link"
+- inputText: ${WORKSPACE_ORIGIN}/privacy
+- pressKey: Enter
+- extendedWaitUntil:
+    visible: "What is stored"
+    timeout: 30000
+- tapOn: "Go back"
+- extendedWaitUntil:
+    visible: "Start writing"
+    timeout: 30000
+- openLink: elaborating://projects/6c0ca1a0-0000-4000-8000-000000000001/welcome.mdx
+- runFlow:
+    when:
+      visible: 'Open in .*elaborat.*'
+    commands:
+      - tapOn: "Open"
+- extendedWaitUntil:
+    visible: "Back to files and projects"
+    timeout: 45000
+- tapOn: "Back to files and projects"
+- assertVisible: "Local project"
+- assertVisible: "welcome.mdx"

@@ -156,3 +156,18 @@ describe("createSourceHandoff", () => {
     expect(h.api.history("undo").text).toBe("#   Title\n\nText")
   })
 })
+
+it("a grouped edit with several replacements undoes in the transformed coordinate space", () => {
+  const b = createSourceBuffer("abcdef", () => {})
+  b.applyPatches([replace("abcdef",4,6,"z"),replace("abcdef",1,2,"123")], {group:"typing"})
+  expect(b.getValue()).toBe("a123cdz")
+  b.applyPatches([insert(2,"X")], {group:"typing"})
+  expect(b.history("undo",false).text).toBe("abcdef")
+  expect(b.history("redo",false).text).toBe("a1X23cdz")
+})
+
+it("adjacent deletions restore in the original order", () => {
+  const b = createSourceBuffer("abc", () => {})
+  b.applyPatches([replace("abc",0,1,""),replace("abc",1,2,"")])
+  expect(b.history("undo",false).text).toBe("abc")
+})

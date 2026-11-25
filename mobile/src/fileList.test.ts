@@ -1,0 +1,44 @@
+import { expect, test } from "bun:test"
+import { runInNewContext } from "node:vm"
+import { chooseFileScript, fileQueryScript, fileStatusScript, readFileReport } from "./fileList"
+
+const origin = "https://example.test"
+const capability = crypto.randomUUID()
+const projectId = crypto.randomUUID()
+const scope = { key: crypto.randomUUID(), projectId, route: "/projects/" + projectId + "/home.md" }
+
+test("an old workbench reports unavailable; only an open project's explicit query returns names", () => {
+  const port = new EventTarget()
+  const reports: string[] = []
+  const window = Object.assign(port, { ReactNativeWebView: { postMessage: (message: string) => reports.push(message) } })
+  const context = { window, top: window, location: new URL(origin + scope.route), CustomEvent }
+  const parsed = () => readFileReport(origin, capability, origin + scope.route, reports.at(-1)!)
+  runInNewContext(fileStatusScript(origin, capability), context)
+  expect(parsed()).toMatchObject({ type: "file-status", scope: null })
+  const selected: string[] = []
+  port.addEventListener("elaborating:file-request:v1", event => {
+    const detail = (event as CustomEvent).detail
+    if (detail.action === "probe") detail.reply(scope)
+    if (detail.action === "search" && detail.key === scope.key && detail.query === "field" && detail.offset === 0) {
+      detail.reply({ rows: [{ path: "Field.md", kind: "note" }], total: 1 })
+    }
+    if (detail.action === "open" && detail.key === scope.key) { selected.push(detail.path); detail.reply(true) }
+  })
+  port.dispatchEvent(new Event("elaborating:file-availability:v1"))
+  expect(parsed()).toMatchObject({ type: "file-status", scope })
+  expect(reports.join("")).not.toContain("Field.md")
+  runInNewContext(fileQueryScript(origin, capability, scope.key, crypto.randomUUID(), "field", 0), context)
+  expect(parsed()).toMatchObject({ type: "file-page", key: scope.key, page: { rows: [{ path: "Field.md", kind: "note" }], total: 1 } })
+  runInNewContext(chooseFileScript(origin, capability, scope.key, "Field.md"), context)
+  expect(selected).toEqual(["Field.md"])
+  expect(readFileReport(origin, "wrong secret", origin, reports[0])).toBeNull()
+  expect(readFileReport(origin, capability, origin + ".other.test", reports[0])).toBeNull()
+})
+
+test("invalid project routes, oversized pages and untrusted frames cannot enable the switcher", () => {
+  const raw = JSON.stringify({ type: "file-status", capability, scope: { ...scope, route: "/sign-in" } })
+  expect(readFileReport(origin, capability, origin, raw)).toBeNull()
+  const page = { total: 33, rows: Array.from({ length: 33 }, () => ({ path: "sample.md", kind: "note" })) }
+  expect(readFileReport(origin, capability, origin, JSON.stringify({ type: "file-page", capability, key: scope.key, id: crypto.randomUUID(), page }))).toBeNull()
+  runInNewContext(fileStatusScript(origin, capability), { window: {}, top: {} })
+})

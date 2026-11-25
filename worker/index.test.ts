@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { handle, mcpPath, OPENAI_CHALLENGE_PATH } from "./index";
+import { handle, mcpPath } from "./index";
 import { frameAncestors } from "./frameAncestors.ts";
 
 const UPSTREAM = "https://ref.supabase.co/functions/v1/mcp-server";
@@ -80,7 +80,7 @@ describe("handle", () => {
 });
 
 describe("OpenAI's domain check", () => {
-  const challenge = new Request(`https://site.test${OPENAI_CHALLENGE_PATH}`);
+  const challenge = new Request("https://site.test/.well-known/openai-apps-challenge");
 
   test("answers with the token as plain text", async () => {
     const response = await handle(challenge, { ASSETS: assets, OPENAI_APPS_CHALLENGE: " token-123\n" });
@@ -171,7 +171,7 @@ describe("the probe routes", () => {
     expect(headers).not.toMatch(/!\s*X-Frame-Options|frame-ancestors/i);
     const wrangler = await Bun.file(new URL("../wrangler.jsonc", import.meta.url)).text();
     const first = JSON.parse(wrangler.match(/"run_worker_first":\s*(\[[^\]]*\])/)![1]) as string[];
-    expect(first).toEqual(["/_agent-preview", "/mcp", "/mcp/*", "/.well-known/oauth-protected-resource/mcp", "/.well-known/openai-apps-challenge", "/embed", "/embed/*", "/s/*", "/mcp-probe", "/mcp-probe/*"]);
+    expect(first).toEqual(["/_agent-preview", "/mcp", "/mcp/*", "/.well-known/oauth-protected-resource/mcp", "/.well-known/openai-apps-challenge", "/.well-known/apple-app-site-association", "/.well-known/assetlinks.json", "/embed", "/embed/*", "/s/*", "/mcp-probe", "/mcp-probe/*"]);
   });
 
   test("/mcp-probe passes to the probe function, and /mcp still to the MCP server", async () => {

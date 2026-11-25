@@ -1,5 +1,6 @@
 import { useEffect } from "react"
 import type { ProjectLibrary } from "@/features/project-storage/library"
+import { MOBILE_FOREGROUND } from "../../../shared/mobileLifecycle"
 
 const INTERVAL_MS = 60_000
 
@@ -21,10 +22,12 @@ export function useBackgroundRefresh(library: ProjectLibrary, onError: (message:
     const timer = window.setInterval(refresh, INTERVAL_MS)
     window.addEventListener("online", refresh)
     window.addEventListener("focus", refresh)
+    window.addEventListener(MOBILE_FOREGROUND, refresh)
     return () => {
       window.clearInterval(timer)
       window.removeEventListener("online", refresh)
       window.removeEventListener("focus", refresh)
+      window.removeEventListener(MOBILE_FOREGROUND, refresh)
     }
   }, [invitations, library, onError])
 }

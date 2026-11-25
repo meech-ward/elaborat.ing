@@ -1,0 +1,204 @@
+# elaborat.ing for iOS and Android
+
+The iPhone app opens the same projects and saved files as elaborat.ing on
+the web. It has a native project library, file finder, source editor, note
+comment sheet, deep links and iOS sharing. The workbench supplies rich editing,
+Excalidraw, D2, account permissions, offline sync and the Google Docs exporter.
+The candidate native features require the matching HTTPS workbench.
+[Architecture and parity checks](../docs/mobile-parity.md)
+
+### Try the library and source editor
+
+Open **Projects** to search or create a project, or choose **Start writing** for
+the device-local workspace. Open a note, choose **Source**, type and tap
+**Save**. **Done** returns to the original file. **Source tools** opens undo,
+redo, suggestions and the full editor. Native typing has SQLite recovery
+if iOS interrupts the app before the workbench acknowledges an edit.
+
+### Try the native comments candidate
+
+Use an iPhone build and an HTTPS workbench from this checkout. Sign in, open
+a saved project note and select a sentence in the rendered editor. Choose
+**Comment** and post from the native sheet. Open the same note on desktop,
+click the marked sentence and reply. On the phone, use **Show in document**
+to reveal the passage, or **More actions** for the full web discussion.
+Posting requires an online account with commenting access. Older shells
+and workbenches use the existing web composer.
+
+## Install on an iPhone
+
+Use a signed Release build for daily use on a phone. It bundles the React
+Native code so launching it away from the Mac works. The first visit to the
+workbench needs a connection.
+
+- **iPhone connected to this Mac.** Pair the phone with Xcode, enable
+  Developer Mode and configure the intended Apple signing team. From
+  `mobile/`, run `bun run ios --device --configuration Release` and select
+  the physical phone.
+- **Private install on several iPhones.** The `preview` profile in
+  [eas.json](eas.json) uses internal distribution. Register the phones
+  with the publishing team and include them in the ad hoc provisioning
+  profile, then distribute the signed build's install link.
+  [Expo internal distribution](https://docs.expo.dev/build/internal-distribution/)
+- **Ongoing beta updates.** TestFlight can distribute successive builds to
+  the same testers without per-phone provisioning. It requires an App Store
+  Connect app and a signed beta upload. The `testflight` build profile
+  increments the iOS build number in the publisher’s Expo project. From
+  `mobile/`, the release commands are `eas build --platform ios --profile testflight`
+  and `eas submit --platform ios --profile testflight --id <EAS-build-ID>`.
+  [Expo build profiles](https://docs.expo.dev/eas/json/) · [Apple TestFlight](https://developer.apple.com/testflight/)
+
+Verify launch with the Mac disconnected, an account save visible on a second
+device, offline draft recovery and an in-place update on the target iPhones.
+
+## Run a development build
+
+Use Bun 1.4.2 and a Node version supported by React Native 0.88, such as Node
+24. Build from this directory. The web and mobile apps have independent Bun
+lockfiles so Expo can use its required React version.
+The mobile build also reads the repository's `shared/` directory. Keep it
+beside `mobile/` in local and cloud build checkouts.
+
+```sh
+cd mobile
+bun install --frozen-lockfile
+bun run ios
+# or, with the Android SDK and an emulator or device:
+bun run android
+```
+
+The iOS command needs Xcode and CocoaPods. On a Mac that selects Command Line
+Tools globally, prefix it with
+`DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`. The development
+build connects to Metro. For an iOS Simulator installation that launches with
+its JS bundled, use `bun run ios --configuration Release`. For Android use
+`bun run android --variant release`. The initial workbench visit needs a
+connection. The workbench manages subsequent caching and draft persistence.
+
+## Workbench, identity and links
+
+The default origin is `https://elaborat.ing`. For a staging or self-hosted
+build set `ELABORATING_MOBILE_ORIGIN` to the HTTPS origin and
+`ELABORATING_MOBILE_AUTH_ORIGIN` to the HTTPS origin of its Supabase project.
+The native build binds WebKit and OS links to that workbench host. Regenerate
+the native projects and rebuild when changing hosts.
+
+The initial bundle ID and Android package are `ing.elaborat.mobile`.
+`elaborating://projects/<project-id>/<file-path>` and
+`elaborating://s/<share-token>` open content on the configured host.
+Verified HTTPS links also handle the existing sign-in and recovery return paths.
+The documented local project is available on its device, under
+`elaborating://projects/6c0ca1a0-0000-4000-8000-000000000001`.
+
+For signed builds, configure these public values on the matching web Worker
+and deploy it through the repository's normal release flow.
+
+| Worker variable | Value from the signed app |
+| --- | --- |
+| `MOBILE_APPLE_APP_ID` | Full application identifier from the signed entitlements, including the Apple prefix and bundle ID |
+| `MOBILE_ANDROID_CERT_FINGERPRINTS` | Comma-separated SHA-256 certificate fingerprints for the distributed build |
+| `MOBILE_ANDROID_PACKAGE` | Android application ID if different from `ing.elaborat.mobile` |
+
+Check the host's `/.well-known/apple-app-site-association` and
+`/.well-known/assetlinks.json`, then open a real link from another app on
+each signed device. Use the Play app-signing certificate for a Play
+distribution. Provider sign-in opens a system authentication session and
+returns to the workbench through the verified HTTPS callback. On iOS,
+system authentication sessions support this HTTPS return from iOS 17.4.
+On iOS 16.4 through 17.3, use the workbench’s emailed code or password.
+[Expo authentication session options](https://docs.expo.dev/versions/latest/sdk/webbrowser/#authsessionopenoptions)
+
+### Android passkeys
+
+The Android WebView enables WebAuthn through Credential Manager when the
+device's WebView supports it. The Worker's asset links associate the
+configured signing certificates with the relying-party site for credential
+sharing. The build's manifest points to that site's association file.
+[Android WebView authentication](https://developer.android.com/identity/sign-in/credential-manager-webview)
+
+Keep the existing WebAuthn relying-party ID and HTTPS origin. For each
+distributed Android signing certificate, add
+`android:apk-key-hash:<digest>` to the project's WebAuthn relying-party
+origins in `supabase/config.toml` and in Authentication → Passkeys on the
+matching hosted project. The pinned Supabase CLI does not push these hosted
+settings. The digest is the unpadded base64url encoding of the certificate's
+32 SHA-256 fingerprint bytes. The Worker takes those same bytes as
+colon-separated hex. Register a passkey in Settings, sign out and use it
+to sign in on a signed device to verify the setup.
+[Supabase passkey settings](https://supabase.com/docs/guides/auth/passkeys)
+
+For internal distribution, link an Expo project owned by the publisher,
+configure signing for this app and use the `preview` profile in
+[eas.json](eas.json). The development and simulator profiles serve local
+engineering. Signing, device registration and installing a release on physical
+devices are separate from the simulator build.
+
+## Verify changes
+
+```sh
+# from mobile/
+bun run typecheck
+bun run test
+bun scripts/check-parity.ts --list
+bun run check:deps
+bun run export
+
+# from the repository root
+bun run build:browser-test
+npx playwright install chromium webkit
+npx playwright test --config=tests/mobile/playwright.config.ts
+```
+
+The [parity plan](../docs/mobile-parity.md) compares the architecture options
+and defines the shared and native release gates. The [iPhone implementation
+sequence](../docs/mobile-parity.md#implementation-sequence) lists the work
+and its physical-device acceptance checks.
+
+### Test the installed candidate
+
+Run the [Maestro flows](.maestro/README.md) on a dedicated device with the
+shell pointed at an HTTPS staging build of the same web commit. This
+exercises the native file finder before the web adapter reaches production.
+For a local iOS Simulator, use a localhost certificate trusted by that
+simulator and a production web build from the repository root. The Worker
+can serve it on loopback using the certificate and key you created.
+
+```sh
+bun run build
+bunx --no-install wrangler dev --ip 127.0.0.1 --port 8443 --local-protocol https \
+  --https-cert-path "$SIM_TLS_CERT" --https-key-path "$SIM_TLS_KEY"
+```
+
+In a second terminal, build the simulator app with
+`ELABORATING_MOBILE_ORIGIN=https://localhost:8443` set for **both**
+prebuild and native compilation. Regenerate with `bunx --no-install expo
+prebuild --platform ios` from this directory when switching back to the
+hosted origin. Verified HTTPS associations are checked separately on a public
+domain and a signed device. A cold install contacts the workbench before it
+can prepare offline content.
+
+## Validation record
+
+On November 25, 2026, version 0.1.0 was built from the working tree based on
+`3cc8b66` using Expo SDK 58, React Native 0.88.1 and Xcode 27.1. The iOS
+Release build ran without Metro on an iPhone 16 simulator running iOS 18.6.
+A separate release checkout applied the mobile changes to web commit
+`609814c`. Its production web build, bundle budgets, phone-browser journeys
+and project-loading checks passed with the current web implementation.
+
+| Surface | Result |
+| --- | --- |
+| Installed app and hosted workbench | Opened the privacy page from native Tools, navigated back and deep-linked to the device-local welcome note. Export opened Save to Files and dismissing the chooser returned to the note. |
+| Installed app and candidate workbench | Searched for the welcome note from a diagram using the native file finder. The source export opened the system share sheet. Its 992 bytes matched the seeded file exactly. |
+| Offline local project | After the service worker took control, the staging HTTPS server was stopped. The app relaunched and rendered the welcome note from its local project. |
+| Web editing and revision flow | Touch Chromium and WebKit exercised edit, save and reopen. A pending rendered edit blocked native navigation. A settled draft survived leaving and reopening the project. These journeys used the repository's test backend. |
+| Comments across phone and desktop | WebKit and touch Chromium ran the iPhone comment controller and injected bridge against the candidate workbench. Each posted a selection comment, received a reply from an independent desktop browser session, replied back and revealed the same passage. The older shell's composer also posted successfully. These tests used a shared test backend. |
+| Installed iOS Photos | On the simulator, the system photo picker imported a synthetic 200 × 120 image into a local drawing. After save and cold restart, the canvas displayed the same image. [Photos flow](.maestro/ios-photo-import.yaml) |
+| Installed iOS source editing | On the iOS 18.6 simulator the Release app created a local note, typed through the native field, saved, restarted, showed the exact text in the rendered workbench and opened the full source tools. In a separate run an interrupted receipt survived an in-place binary upgrade, restored all 59 UTF-16 units, and saved. [Installed-app flows](.maestro/README.md) |
+| Library and remote updates | Phone WebKit and touch Chromium searched, created and opened projects using the same test account. A foreground event caught up a revision written while the phone missed Realtime. Revoking membership stopped the private channel and kept only the previous local copy. |
+| Drawing, diagram and Google Docs | Both phone engines drew and reopened a rectangle, compiled a D2 file and verified an editable DOCX from an unlisted note through the app’s export bridge. A disabled link stopped access. The DOCX was inspected locally. An import into a live Google account still requires device acceptance. |
+| Installed iOS comment sheet | An iOS 18.6 simulator ran the Release shell against a synthetic HTTPS workbench. Maestro entered Unicode text with the keyboard, posted a comment and a reply, retried after a lost acknowledgement and opened More actions. The fixture received each message once. The posting controls stayed accessible with the keyboard open. [Reproduce the installed-app check](.maestro/README.md) |
+| Android | The native targets were generated and the Android JavaScript bundle exported. An Android SDK was unavailable on this Mac. The Android compile job and signed-device OS interactions require their own results. |
+| iPhone Release build | Xcode archived an arm64 Release for the physical iPhoneOS target with the native project library, source editor, SQLite journal and comments in the application bundle. It targets iOS 16.4 or later and lists `elaborat.ing` as its app-bound domain. This archive is unsigned. |
+| Hosted universal links | The production Apple association URL returned the HTML application page on November 25, 2026. The local candidate Worker served association JSON for a test app identifier. The public association needs the signed app identifier and a web deployment, followed by a tap from Messages or Mail on an iPhone. |
+| Distribution | Signing and installation on the publisher's iPhones are pending. Verified public HTTPS links, live provider and passkey sign-in, and in-place updates still require a signed-device run. |

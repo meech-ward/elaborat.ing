@@ -54,6 +54,12 @@ const router = createRouter({
   defaultPendingMinMs: 300,
 })
 
+if (!embedded && window === window.top && navigator.userAgent.includes("ElaboratingMobile/1")) {
+  void import("./lib/mobileNavigation").then(({ installMobileNavigation }) => {
+    installMobileNavigation(path => router.history.push(path))
+  })
+}
+
 declare module "@tanstack/react-router" {
   interface Register {
     router: typeof router

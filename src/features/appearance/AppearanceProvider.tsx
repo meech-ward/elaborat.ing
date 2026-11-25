@@ -145,10 +145,12 @@ export function AppearanceProvider({
     const root = document.documentElement;
     const prevTheme = root.getAttribute("data-theme");
     const prevScheme = root.getAttribute("data-scheme");
+    const prevMode = root.getAttribute("data-appearance-mode");
     const prevDark = root.classList.contains("dark");
 
     root.setAttribute("data-theme", appearance.theme);
     root.setAttribute("data-scheme", appearance.scheme);
+    root.setAttribute("data-appearance-mode", setting.mode);
     root.classList.toggle("dark", appearance.scheme === "dark");
 
     return () => {
@@ -156,9 +158,11 @@ export function AppearanceProvider({
       else root.setAttribute("data-theme", prevTheme);
       if (prevScheme == null) root.removeAttribute("data-scheme");
       else root.setAttribute("data-scheme", prevScheme);
+      if (prevMode == null) root.removeAttribute("data-appearance-mode");
+      else root.setAttribute("data-appearance-mode", prevMode);
       root.classList.toggle("dark", prevDark);
     };
-  }, [appearance]);
+  }, [appearance, setting.mode]);
 
   const value = useMemo<AppearanceContextValue>(
     () => ({

@@ -13,6 +13,108 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  mobile-changes:
+    runs-on: ubuntu-24.04
+    outputs:
+      build: ${{ steps.changed.outputs.build }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Check for native app changes
+        id: changed
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if git rev-parse --verify --quiet "$BASE^{commit}" >/dev/null && git diff --quiet "$BASE" HEAD -- mobile shared .github/workflows/ci.yml; then
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+  mobile-android:
+    needs: mobile-changes
+    if: needs.mobile-changes.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Compile the Android app and bundle the workbench shell
+        working-directory: mobile
+        run: |
+          bun install --frozen-lockfile
+          bunx --no-install expo prebuild --platform android --no-install
+          cd android
+          ./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-arm64-test-apk
+          path: mobile/android/app/build/outputs/apk/release/*.apk
+          retention-days: 7
+          if-no-files-found: error
+
+  mobile-ios:
+    needs: mobile-changes
+    if: needs.mobile-changes.outputs.build == 'true'
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Compile the Release app for a physical iPhone
+        working-directory: mobile
+        run: |
+          bun install --frozen-lockfile
+          bunx --no-install expo prebuild --platform ios --no-install
+          pod install --project-directory=ios
+          xcodebuild -quiet -workspace ios/elaborating.xcworkspace -scheme elaborating \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -archivePath build/iphone/elaborating.xcarchive CODE_SIGNING_ALLOWED=NO archive
+          test -s build/iphone/elaborating.xcarchive/Products/Applications/elaborating.app/main.jsbundle
+
+  mobile:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: bun install --frozen-lockfile
+      - run: bun install --frozen-lockfile
+        working-directory: mobile
+      - run: bun mobile/scripts/check-parity.ts
+      - run: bun run typecheck && bun run test && bun run export
+        working-directory: mobile
+      - run: bun run build:browser-test
+      - run: npx playwright install --with-deps chromium webkit
+      - run: npx playwright test --config=tests/mobile/playwright.config.ts
+      - name: Replay supported iPhone bridges against the candidate web deployment
+        run: bash mobile/scripts/check-supported-iphones.sh
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: mobile-browser-traces
+          path: |
+            test-results/mobile/
+            test-results/supported-iphones/
+
   app:
     # Pinned: ubuntu-latest moves to a new Ubuntu release from 2026-10-19, and a
     # runner image change shouldn't break CI (and so stop deploys) unannounced.

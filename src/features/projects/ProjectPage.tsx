@@ -28,6 +28,7 @@ import { readOnlyReason } from "./readOnly"
 import { syncDot } from "./statusLabel"
 import { useBackgroundRefresh } from "./useBackgroundRefresh"
 import { useDepartureGuard } from "./useDepartureGuard"
+import { MOBILE_FOREGROUND } from "../../../shared/mobileLifecycle"
 
 // The editor loads in its own chunk (see features/workbench/load.ts).
 const WorkspaceWorkbench = lazy(() => loadWorkbench().then((module) => ({ default: module.WorkspaceWorkbench })))
@@ -154,6 +155,15 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
   const listening = account.online && opened === "open" && !deleted && entry?.stopped !== "access-lost"
   useEffect(() => {
     if (!listening) return
+    const refreshDiscussion = () => {
+      comments?.store.refresh()
+      void agentChanges?.refresh()
+      void agentFollow?.refresh()
+    }
+    const catchUp = () => {
+      void syncNow()
+      refreshDiscussion()
+    }
     const changes = new ProjectChanges(
       loadedClient(),
       projectId,
@@ -167,13 +177,13 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
       // Signals sent while the channel was away are not replayed, so each (re)join reloads the comments listed so far and counts again.
       (status) => {
         if (status !== "SUBSCRIBED") return
-        comments?.store.refresh()
-        void agentChanges?.refresh()
-        void agentFollow?.refresh()
+        refreshDiscussion()
       },
     )
     seenRevisions.listen(changes)
+    window.addEventListener(MOBILE_FOREGROUND, catchUp)
     return () => {
+      window.removeEventListener(MOBILE_FOREGROUND, catchUp)
       seenRevisions.listen(null)
       void changes.close()
     }

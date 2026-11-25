@@ -1,0 +1,10 @@
+{
+  "cli": { "appVersionSource": "remote" },
+  "build": {
+    "development": { "developmentClient": true, "distribution": "internal" },
+    "preview": { "distribution": "internal" },
+    "testflight": { "distribution": "store", "ios": { "autoIncrement": true } },
+    "simulator": { "extends": "preview", "ios": { "simulator": true } }
+  },
+  "submit": { "testflight": { "ios": {} } }
+}

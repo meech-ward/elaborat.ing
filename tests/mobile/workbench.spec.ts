@@ -1,0 +1,83 @@
+import { expect, test, type Page } from "../browser/fixtures.ts"
+import { fakeSupabase, person, signedIn } from "../browser/fake-supabase.ts"
+import { recordFrameMessages, releaseTransactions } from "../browser/rendered-support.ts"
+import { APP_URL } from "../browser/urls.ts"
+
+const frame = 'iframe[title="Isolated document preview"]'
+const source = "# Field log\n\nOriginal entry.\n"
+const marker = "Edited on mobile."
+const save = (page: Page) => page.getByRole("button", { name: "Save, unsaved changes", exact: true })
+
+async function openNotebook(page: Page) {
+  const fake = await fakeSupabase(page)
+  const id = crypto.randomUUID()
+  const project = fake.server.remote(person.id)
+  await project.createProject(id, "Field notes")
+  await project.saveFiles(id, crypto.randomUUID(), [
+    { op: "put", path: "log.md", content: source },
+    { op: "put", path: "index.md", content: "# Index\n" },
+  ])
+  await signedIn(page)
+  const url = new URL(`projects/${id}/log.md`, APP_URL).href
+  await page.goto(url)
+  const panel = page.getByRole("tabpanel", { name: "log.md" })
+  const note = panel.frameLocator(frame)
+  await expect(note.getByRole("heading", { name: "Field log" })).toBeVisible()
+  return { fake, id, url, note }
+}
+
+test("the phone workbench saves a rendered edit and reopens it from the file list", async ({ page }) => {
+  const { fake, id, note } = await openNotebook(page)
+  const back = page.getByRole("button", { name: "Back to files and projects" })
+  await back.tap()
+  const files = page.getByRole("region", { name: "Files and projects" }).getByRole("navigation", { name: "Workspace files" })
+  await files.getByRole("button", { name: "index.md", exact: true }).tap()
+  await expect(page.getByRole("tabpanel", { name: "index.md" }).frameLocator(frame).getByRole("heading", { name: "Index" })).toBeVisible()
+  await back.tap()
+  await files.getByRole("button", { name: "log.md", exact: true }).tap()
+
+  await note.getByText("Original entry.").click()
+  await page.keyboard.insertText(marker)
+  await save(page).tap()
+  await expect.poll(() => fake.server.content(id, "log.md")).toContain(marker)
+  expect(fake.server.content(id, "log.md")?.replace(marker, "")).toBe(source)
+
+  await page.reload()
+  await expect(note.getByRole("textbox", { name: "Rendered document" })).toContainText(marker)
+  await expect(save(page)).toHaveCount(0)
+})
+
+async function openNativeLink(page: Page, url: string) {
+  const handled = await page.evaluate(target => !window.dispatchEvent(new CustomEvent("elaborating:navigate:v1", {
+    cancelable: true, detail: { action: "open", url: target },
+  })), url)
+  expect(handled).toBe(true)
+}
+
+test("a native link goes through the workbench's departure guard and retains the draft", async ({ page, appErrors }) => {
+  await recordFrameMessages(page)
+  const { fake, id, url, note } = await openNotebook(page)
+  await note.getByText("Original entry.").click()
+  await page.evaluate(() => { window.transactionGate.enabled = true })
+  await page.keyboard.insertText(marker)
+  await page.waitForFunction(() => window.transactionGate.held.length > 0)
+  const pending = "log.md has an edit or operation in progress."
+  appErrors.expect(pending)
+  await openNativeLink(page, APP_URL)
+  // Project notices live on the phone's files screen.
+  await page.getByRole("button", { name: "Back to files and projects" }).tap()
+  await expect(page.getByText(pending, { exact: false })).toBeVisible()
+  await expect(page).toHaveURL(url)
+  await releaseTransactions(page)
+  await page.getByRole("navigation", { name: "Workspace files" }).getByRole("button", { name: "log.md", exact: true }).tap()
+  await expect(save(page)).toBeVisible()
+  await page.evaluate(() => { document.documentElement.dataset.mobileNavigationTest = "same document" })
+
+  await openNativeLink(page, APP_URL)
+  await expect(page.getByRole("heading", { name: "Your projects" })).toBeVisible()
+  await openNativeLink(page, url)
+  await expect(note.getByRole("textbox", { name: "Rendered document" })).toContainText(marker)
+  await expect(save(page)).toBeVisible()
+  expect(fake.server.content(id, "log.md")).toBe(source)
+  await expect(page.locator("html")).toHaveAttribute("data-mobile-navigation-test", "same document")
+})

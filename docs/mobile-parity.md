@@ -1,0 +1,287 @@
+# Web and mobile feature parity
+
+Use one implementation for each project operation. A person opening the same
+saved file on a phone and a desktop should see the same source, permissions,
+revision and available operations. The layout and input method can differ.
+Local projects and unsynced drafts belong to the device that holds them.
+
+## Architecture choice
+
+| Approach | What it buys | Ongoing cost |
+| --- | --- | --- |
+| Build a native renderer for every editor | Full control over accessibility, keyboard, selection and touch | Document rules and sync can still be shared. Each renderer needs its own implementation and fidelity tests for Markdown, embedded files, custom MDX, source editing, drawings and diagrams. |
+| Ship only the responsive website or PWA | One application and immediate access to deployed web features | OS link routing, document handoff and installed-app navigation depend on the browser. |
+| Share the workbench and use native controls for device interactions | One editor and sync implementation, with native links, navigation, search and file sharing | Every web-engine or OS boundary needs its own acceptance tests. Platform capability changes can require a new signed binary. |
+| Move selected screens to native and share the document operations | Native typing, accessibility and offline navigation can improve independently while both apps use the same product rules | Each native screen needs compatibility tests against the web release. Moving storage also requires a migration for unsynced device data. |
+
+The mobile app currently shares the workbench. Its persistent system WebView loads
+the workbench from the configured origin. The router, Supabase session, file
+permissions, IndexedDB drafts, conflict handling, sandboxed previews and
+service-worker update prompt belong to that workbench. Desktop and phone see
+the same deployed web feature once each client accepts the web update. A
+client using a cached offline release catches up after reconnecting. The
+native app has its own on-device web storage, separate from Safari or Chrome.
+
+Native code owns incoming links, hardware back, the workspace tools sheet,
+the system browser and share sheets. A native file search draws from the
+active workbench's file list and returns selections to its guarded router.
+Exports use the bytes produced by the existing web exporter. The app hands
+those bytes to the OS in a temporary file. Only the top-level trusted
+document can use these adapters. A custom MDX component keeps the web
+sandbox's existing permissions.
+
+### iPhone comment sheet
+
+In the candidate app and web workbench, selecting text in a saved project
+note and choosing Comment opens a React Native sheet. It can post, reply,
+receive changes to the thread and reveal the passage in the existing editor.
+The editor keeps the anchor and saved file revision. It checks the active
+account, route and permissions when it receives a command. The phone reuses
+the same submission ID and text after an uncertain send. Both composers
+use the same Unicode length rule.
+[Shared contract](../shared/commentContract.ts) · [Workbench adapter](../src/features/comments/mobileComments.ts) · [iPhone sheet](../mobile/src/CommentSheet.tsx)
+
+More actions opens the full comments panel. The full panel also handles the
+discussion list, link discussions, resolved threads, discussions already
+over the transfer limit when opened, and editors outside project notes. If
+replies push an open thread over the limit, the phone keeps the draft and
+shows the newest complete messages that fit. An incoming project link waits
+until the discussion closes. Capability detection keeps the web composer
+working with older installed apps and current Android builds. This change
+ships as a compatible web release and an iPhone binary. The [validation
+record](../mobile/README.md#validation-record) tracks the separate browser,
+installed-app and physical-device results.
+
+### iPhone library, source and sync
+
+The native project library reads the same account's project list as Home. It
+can search, create and open projects and open the device-local workspace.
+Full library opens the shared interface for invitations, members, categories
+and settings. File search and deep links enter the same guarded router.
+
+The Source button opens an iOS multiline text input for supported text files,
+including Markdown, MDX and D2, up to 262,144 UTF-16 code units. It sends
+range edits, undo, redo, completion requests and explicit Save to the active
+workbench editor. Rendered editing, graphics and the full source tools remain
+available in the shared workspace. D2 Save preserves an existing layout;
+Regenerate explicitly rebuilds it. Files over this limit use a touch text field in the shared workbench with
+the same source buffer, undo and saves. Full code editor opens the desktop
+tools when needed. Physical keyboard, dictation, marked text and large-file usability
+are part of device acceptance.
+
+SQLite holds the last unacknowledged text and in-flight edit, keyed by
+origin, account partition, project and stable file identity. A checkpoint and
+bounded replacements avoid rewriting whole documents on typical keystrokes.
+A divergent recovered draft shows both options before replacing the current
+document. Confirmed drafts and saved revisions go through the workbench's
+existing IndexedDB and sync queue. Deleting an account asks the phone to
+clear its recovery records. Signing out preserves that account's local work
+for its next sign-in, following the web behavior.
+
+Backgrounding the app requests a draft flush. Returning to the app rechecks
+project access, open files and discussions because a sleeping phone can miss
+Realtime messages. A previously prepared offline workspace can run in its
+existing WebKit store. First-time setup requires a connection.
+[Library](../src/features/projects/mobileLibrary.ts) · [Source operations](../src/features/workbench/mobileSource.ts) · [Native recovery](../mobile/src/sourceJournal.ts)
+
+## Android WebView compatibility
+
+Android can call `shouldOverrideUrlLoading` for an iframe. In
+`react-native-webview@14.0.1`, the Android client drops the frame indicator
+before handing the URL to React Native, which labels the event as a top-level
+navigation. Opening a rendered note can then send its sandbox URL to the
+system browser. [Android WebViewClient](https://developer.android.com/reference/android/webkit/WebViewClient#shouldOverrideUrlLoading(android.webkit.WebView,%20android.webkit.WebResourceRequest))
+
+The mobile package pins a Bun patch to this dependency version. The Android
+client checks `isForMainFrame()` before delegating. WebView handles subframe
+loads in place, under the workbench's existing sandbox policy, and the native
+shell routes top-level links. When upgrading the dependency, check its Android
+callback and exercise a rendered note and an external link on a device.
+[Android WebResourceRequest](https://developer.android.com/reference/android/webkit/WebResourceRequest#isForMainFrame()) · [Bun dependency patches](https://bun.com/docs/pm/cli/patch)
+
+The same patch connects the Android WebView to Credential Manager for the
+workbench's passkey actions. It includes AndroidX Credentials 1.6.0 and its
+Play Services provider, and enables app-scoped WebAuthn when the installed
+WebView advertises support. Passkey acceptance requires the site's Digital
+Asset Links association, the signed app's origin in the relying party
+configuration and a registration and sign-in on a supported Android device.
+[Android WebView authentication](https://developer.android.com/identity/sign-in/credential-manager-webview) · [AndroidX Credentials releases](https://developer.android.com/jetpack/androidx/releases/credentials#1.6.0)
+
+## How a change ships
+
+1. **Implement product behavior once.** Add ordinary features to the shared
+   workbench. For a phone-specific control, connect it to the existing
+   controller or operation. Make it possible to reach the shared workflow on
+   older supported binaries. Give a new bridge capability its own version.
+2. **Map the behavior to a check.** The inventory covers routes and feature
+   directories. Each entry names its shared tests and, where appropriate, a
+   device action. New routes need an entry. A same-named feature and browser
+   suite are picked up automatically. A change inside an existing feature
+   should extend that feature's tests. MCP chat cards require a chat host,
+   and the local development assistant requires its local service. The
+   inventory records those product boundaries explicitly. [Feature inventory](../mobile/parity.json)
+3. **Exercise the web change before deployment.** The mobile job in the same
+   CI workflow that gates web deployment checks the inventory, type-checks
+   the shell, runs its tests and exports both native JS bundles. It runs
+   phone-sized touch Chromium and WebKit against the candidate production
+   web build. The desktop and server jobs continue to exercise the broader
+   shared feature suites. Changes to the mobile app or its shared contracts also trigger an unsigned
+   physical iPhone Release archive and an arm64 Android Release compilation. CI retains its development-signed APK for
+   testing for seven days. [CI](../.github/workflows/ci.yml) · [Phone journeys](../tests/mobile/workbench.spec.ts)
+4. **Exercise native changes on installed builds.** For changes to auth,
+   navigation, storage, file handling, editors or accessibility, test the
+   affected journeys on iOS and Android before calling the feature verified.
+   Use an HTTPS staging copy of the candidate web revision. Run the candidate
+   shell and the oldest shell version still supported against it. For each
+   distributed iPhone build, add its public build number and exact source commit
+   to [supported builds](../mobile/supported-iphone-builds.json), for example
+   `{"build":"1","commit":"<40-character commit>"}`. CI loads the bridge
+   controllers and phone journeys from each listed revision and runs them against
+   the candidate web assets. The list is empty until the first distribution.
+   Include a
+   cold launch, warm link with an open draft, session switch, interrupted save,
+   and offline restart for changes that affect those paths.
+5. **Coordinate releases across the store boundary.** Web-only changes use
+   the existing web release and update flow. A new native dependency,
+   entitlement, intent filter or bridge previously absent from a binary ships
+   in a new native build. Ship the compatible web fallback first and
+   capability-detect the enhancement. If a feature cannot work on supported
+   shells, gate its rollout on both platforms until compatible builds are
+   available. Record the web commit, native build, OS, device, test and result
+   in the release record.
+
+## When to move a screen to native
+
+### Proposed direction for iPhone
+
+The candidate ships its project list, source input and note discussion sheet
+as React Native screens. The shared workbench owns the rich editors and sync.
+Moving the sync engine to native storage is a separate decision once a full
+workspace must run independently of WebKit. Web releases can reach the current workbench
+through its existing update flow. A new native screen has its own release
+cycle, so its capability and compatibility tests become part of shipping the
+corresponding web feature.
+
+| Area | Keep one implementation of | Where iPhone can use native UI or storage |
+| --- | --- | --- |
+| Project library and sync | Account partitions, version checks, idempotent saves, retries and conflict resolution | A React Native project list and a SQLite implementation of the existing [transactional storage interface](../src/features/project-storage/database.ts). Inject locking, hashing, file bytes and lifecycle notifications into the [sync engine](../src/features/project-storage/sync.ts). |
+| Comments | Permissions, threading, replies and the mapping from selected text to a saved source revision | Display the thread in a native sheet. The existing controller coordinates selection and reveal. The comment store reads threads and sends mutations. [Controller](../src/features/comments/controller.ts) · [Store](../src/features/comments/store.ts) |
+| Source and rendered editing | Original Markdown/MDX, source ranges, edit transactions, one undo history, embedded-file sessions and custom-code isolation | Trial a phone source editor against the [source buffer](../src/features/source/sourceBuffer.ts). Keep complex rendered MDX and the Excalidraw and D2 surfaces in bounded editor views while validating touch, selection, composition and drawing fidelity. |
+| Google Docs export | One validated document snapshot, asset graph and [DOCX exporter](../src/features/exports/googleDocsExport.ts) | Use Files and the system share sheet for delivery. Keep DOM-dependent component rendering in its isolated renderer. Direct publishing to a Google account and simultaneous document editing are separate features. |
+
+Google described sharing business logic in Docs for web, Android and iOS
+using Kotlin Multiplatform. Notion described gradually adopting native Home,
+Search and persistent data access while continuing to render pages with web
+technology. These precedents support choosing a boundary per feature.
+TypeScript fits elaborat.ing's existing models and React Native runtime.
+[Google engineering](https://android-developers.googleblog.com/2024/05/android-support-for-kotlin-multiplatform-to-share-business-logic-across-mobile-web-server-desktop.html)
+· [Notion engineering](https://www.notion.com/blog/notion-on-android-is-now-more-than-twice-as-fast-to-launch)
+
+### Implementation sequence
+
+**1. Establish the reference on a physical iPhone.** Use a signed Release
+build and the corresponding web revision. Open a project link from Messages,
+edit a saved note, see the change on desktop, then edit it offline and
+reopen it after quitting the app. Record time from tapping the link to
+readable text and to the first accepted edit. Include a slow unrelated asset.
+These results provide the baseline for each replacement. Device installation,
+verified HTTPS links and this baseline are pending. [Delivery record](../mobile/README.md#validation-record)
+
+**2. Make comments the first native feature that writes shared data.** Keep
+the current workbench in charge of authentication and document saves. Give
+the phone sheet small, versioned operations for reading visible threads,
+posting a reply and revealing an anchor. The active editor supplies the
+stable file ID, saved version, selected quote, context and UTF-16 source
+offsets. The sheet uses the same role-filtered data as the web panel.
+Invalidate the sheet's session on an account or project switch. Keep the
+shared panel reachable for actions the sheet does not yet implement.
+[Comment selection](../src/features/comments/useNoteComments.ts) · [Anchors](../src/features/comments/anchoring.ts) · [Visibility and write rules](../src/features/comments/context.tsx)
+
+The first deliverable is one round trip. Select a sentence next to an emoji
+on iPhone, post a comment, reveal the same sentence on desktop and reply.
+Open the reply on iPhone. Repeat after renaming the file and after deleting
+the quoted text. Check a commenter who cannot edit the document, a viewer
+who can only read, and a disconnect during submission. Comment writes
+require a connection today. A retry with the original thread ID must produce
+one thread.
+
+**3. Separate document operations as each native feature needs them.** Start
+with the modules already used by the web app. Extract browser-independent
+TypeScript into a shared module when the iPhone needs to import it. Both
+builds then consume the same source and run the same input/output fixtures.
+Keep DOM selection, navigation, file pickers and database access behind
+platform-specific interfaces. Validate messages between runtimes, scope
+them to the current session and return explicit results for stale edits.
+Only the trusted editor host may call project operations. Rendered MDX and
+custom components keep their existing sandbox.
+[Native file finder example](../src/features/workbench/mobileFiles.ts) · [Source transaction checks](../src/features/rendered/sourceTransaction.ts)
+
+For source mode, trial an iOS text view against the shared buffer. Keep
+keystrokes, selection and in-progress keyboard composition in the active
+editor. Send bounded text changes, and group them into the same undo steps
+as other edits. Verify dictation, marked text, VoiceOver, paste, undo,
+MDX/D2 completions and a remote change during composition on an iPhone.
+Monaco's maintainers list mobile as unsupported. Keep the desktop editor
+and use the phone results to select the mobile input implementation.
+[Source buffer](../src/features/source/sourceBuffer.ts) · [Completion provider](../src/features/source/completions.ts) · [Monaco FAQ](https://github.com/microsoft/monaco-editor#faq)
+
+For rich editing, keep the ProseMirror view with its Markdown/MDX source
+mapping in a shared editor surface. Exercise the same edit in each host,
+including a list beside a custom MDX component and an inline embedded file.
+Compare the resulting source and the effect of undo. A native rich editor
+would need to pass these same cases before replacing that surface.
+[Rendered edit mapping](../src/features/rendered/fluidProjection.ts) · [Embedded documents](embedded-documents.md)
+
+**4. Move the iPhone sync engine when native screens need independent
+offline access.** Run the shared TypeScript engine in React Native and
+supply SQLite through the existing transaction interface. Have one owner
+per installation for refreshing the session and draining pending saves.
+On reconnect or return to the foreground, recheck access and the server
+revision. A sleeping phone can miss change notifications.
+[Account partitions](../src/features/projects/account.ts) · [Project changes](../src/features/project-storage/changes.ts)
+
+For an existing installation, stop accepting new edits, flush open drafts to
+the existing store and suspend sync. Copy and verify each partition, then
+durably record which store owns it before editing and sync resume.
+Include the device-local project, base revisions, staged image bytes and
+pending mutation IDs. Test interruption before and after switching stores,
+and after the server saves a change but before the phone receives its
+acknowledgment. After switching, any fallback web editor on that iPhone
+must also write through the SQLite owner. Pin a compatible editor host for
+recovery until a new one is verified. Other devices can migrate independently.
+[Storage interface](../src/features/project-storage/database.ts) · [Retry tests](../src/features/project-storage/imageSyncRetry.test.ts)
+
+At that point a native project library and file search can open cached
+content without starting the web workbench. A deep link should prioritize
+the requested file, load the editor it needs and continue indexing other
+files in the background. Verify a cold offline open of a previously cached
+note and an online open after the account lost access while the phone slept.
+[Loading requirements](progressive-loading.md)
+
+**5. Apply the parity rule to every feature release.** Use the same fixture,
+actions and expected outcome for desktop and the supported iPhone builds.
+For example, compare the text, headings, tables and images imported into
+Google Docs from both exports, then verify iOS Files and sharing separately.
+Exercise the candidate web release with the oldest supported iPhone build
+and the candidate iPhone build. Where a new control needs an updated binary,
+provide the existing web workflow on older phones or release the feature on
+both platforms once the required build is available. Record real-device
+results for OS behavior, including an in-place update with an offline draft.
+[Release procedure](#how-a-change-ships) · [Google Docs export](google-docs-export.md)
+
+### Deciding when to replace a renderer
+
+Choose a concrete phone problem and measure it on a device. File finding,
+photo capture, keyboard behavior or accessibility focus are good candidates
+when an OS control improves the task. Share the data contract and acceptance
+fixtures first. Run the same user journey against both interfaces, including
+read-only accounts, archived projects, stale revisions and pending drafts
+where applicable. Retain the shared route until the native version passes.
+For the rich editors, the high-value tests are source fidelity, touch
+selection, undo, diagram edits and retained drafts after interruption.
+
+The inventory can detect a missing mapping or test file. Evidence of
+behavior comes from running the journeys. Phone-sized browser tests cover web
+engines. Installed-device checks cover OS keyboards, file providers,
+verified links, passkeys, screen readers and storage eviction. Release status
+and run instructions live in the [mobile app README](../mobile/README.md).

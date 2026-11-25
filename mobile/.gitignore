@@ -1,0 +1,8 @@
+.expo/
+ios/
+android/
+build/
+*.mobileprovision
+*.p12
+*.keystore
+*.jks

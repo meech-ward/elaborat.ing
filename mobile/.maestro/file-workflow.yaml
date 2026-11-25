@@ -1,0 +1,43 @@
+appId: ing.elaborat.mobile
+name: Find a note and export its source
+---
+- launchApp
+- extendedWaitUntil:
+    visible: "Start writing"
+    timeout: 45000
+- openLink: elaborating://projects/6c0ca1a0-0000-4000-8000-000000000001/flow.d2
+- runFlow:
+    when:
+      visible: 'Open in .*elaborat.*'
+    commands:
+      - tapOn: "Open"
+- extendedWaitUntil:
+    visible: "Find a file"
+    timeout: 45000
+- tapOn: "Find a file"
+- assertVisible: "Project files"
+- extendedWaitUntil:
+    visible: "Open welcome.mdx"
+    timeout: 10000
+- takeScreenshot: file-finder
+- tapOn: "Filter project files"
+- inputText: "welcome"
+- tapOn: "Open welcome.mdx"
+- extendedWaitUntil:
+    visible: "File actions"
+    timeout: 30000
+- tapOn: "File actions"
+- tapOn: "Export"
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - assertVisible: "Save to Files"
+      - tapOn: "Close"
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - assertVisible: ".*welcome.mdx.*"
+      - back
+- assertVisible: "File actions"

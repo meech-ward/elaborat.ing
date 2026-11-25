@@ -8,6 +8,7 @@ import { ProjectLibrary, offlineRemote, type LibraryState } from "@/features/pro
 import { LOCAL_PARTITION, ensureLocalProject, moveLocalProject, type StarterFiles } from "@/features/project-storage/localProject"
 import { partitionKey } from "@/features/project-storage/model"
 import { SupabaseProjectRemote } from "@/features/project-storage/remote"
+import { MOBILE_FORGET, MOBILE_FORGET_PREFIX } from "../../../shared/mobileLifecycle"
 
 /**
  * Whose projects to show: the signed-in person, or, when the server cannot be
@@ -84,6 +85,11 @@ export async function forgetAccountOnDevice(userId: string): Promise<void> {
     }
   } catch {
     // Storage may be blocked; view settings hold no content.
+  }
+  if (window === window.top && navigator.userAgent.includes("ElaboratingMobile/")) {
+    // A reload can interrupt delivery. Keep only the partition ID until the phone confirms cleanup.
+    try { localStorage.setItem(MOBILE_FORGET_PREFIX + partition, "1") } catch { /* Deliver directly. */ }
+    window.dispatchEvent(new CustomEvent(MOBILE_FORGET, { detail: partition }))
   }
 }
 

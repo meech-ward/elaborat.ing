@@ -1,5 +1,5 @@
 import { CloudUpload, LogIn } from "lucide-react"
-import { useContext, useEffect, useEffectEvent, useRef, useState, type ReactElement, type ReactNode } from "react"
+import { useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from "react"
 import {
   CommentAttachPrompt,
   CommentDraft,
@@ -15,6 +15,8 @@ import { cn } from "@/lib/utils"
 import { anchorView } from "../anchorView"
 import { NEEDS_CONNECTION, useCommentsUi, useProjectComments } from "../context"
 import type { CommentRequest } from "../controller"
+import { installMobileComments } from "../mobileComments"
+import { CommentSubmissions } from "../commentSubmissions"
 import { afterRender, focusThread, GuestContext, SURFACE, TOGGLE, useFileComments } from "./CommentsSurface"
 import { newComments, type ThreadView } from "./threadViews"
 
@@ -84,9 +86,25 @@ export function CommentsSurfaceView({ compact, className }: { compact: boolean; 
     if (count > 0) setAnnouncement(count === 1 ? "1 new comment" : `${count} new comments`)
   }, [fileId, owner, status, threads, userId])
 
-  // One id per new comment and per reply until it is sent, so sending again after a lost answer never posts twice.
-  const [draftIds] = useState(() => new WeakMap<CommentRequest, string>())
-  const [replyIds] = useState(() => new Map<string, string>())
+  const [submissions] = useState(() => new CommentSubmissions())
+  const [nativeOpen, setNativeOpen] = useState(false)
+  const currentComments = useRef(comments)
+  useLayoutEffect(() => () => { currentComments.current = null }, [])
+  const mobile = useRef<ReturnType<typeof installMobileComments> | null>(null)
+  useLayoutEffect(() => {
+    currentComments.current = comments
+    mobile.current?.refresh()
+  })
+  useLayoutEffect(() => {
+    if (!compact || window !== window.top || !navigator.userAgent.includes("ElaboratingMobile/")) return
+    const adapter = installMobileComments(window, () => currentComments.current, () => location.pathname,
+      submissions, setNativeOpen)
+    mobile.current = adapter
+    return () => {
+      mobile.current = null
+      adapter.dispose()
+    }
+  }, [compact, submissions])
 
   // Attach to text: a detached thread of the file on screen waits for the
   // text a Comment action is on (or the whole file), and moves its anchor
@@ -129,6 +147,7 @@ export function CommentsSurfaceView({ compact, className }: { compact: boolean; 
 
   if (!comments && !guest) return null
   if (!ui.target && !guest) return null
+  if (nativeOpen && compact) return null
 
   const canWrite = comments?.canWrite ?? false
   const request = ui.request && fileId && (ui.request.file.fileId === fileId || ui.request.file.fileId === elementsId) ? ui.request : null
@@ -202,12 +221,11 @@ export function CommentsSurfaceView({ compact, className }: { compact: boolean; 
           : undefined
       }
       onReply={async (body) => {
-        const commentId = replyIds.get(thread.id) ?? crypto.randomUUID()
-        replyIds.set(thread.id, commentId)
-        await store?.reply(thread.id, commentId, body)
-        replyIds.delete(thread.id)
-        say("Reply sent")
+        const reservation = submissions.begin(thread.id, body)
+        await store?.reply(thread.id, reservation.id, body)
+        if (submissions.release(thread.id, reservation) && currentComments.current?.store === store) say("Reply sent")
       }}
+      onCancelReply={() => { submissions.release(thread.id) }}
       onEdit={async (commentId, body) => {
         await store?.edit(commentId, body)
         say("Comment saved")
@@ -225,15 +243,16 @@ export function CommentsSurfaceView({ compact, className }: { compact: boolean; 
 
   let draft: ReactNode = null
   if (request && store && controller) {
-    const threadId = draftIds.get(request) ?? crypto.randomUUID()
-    draftIds.set(request, threadId)
     draft = (
       <CommentDraft
+        key={submissions.formKey(request)}
         anchor={request.anchor.kind === "document" ? { kind: "document", label: `Whole ${noun}` } : anchorView(request.anchor, { attached: true, text: request.text })}
         disabledReason={online ? null : NEEDS_CONNECTION}
         offerAskAgent
         onSubmit={async (body, { askAgent }) => {
-          const thread = await store.add({ threadId, fileId: request.file.fileId, fileVersion: request.file.fileVersion, anchor: request.anchor, body, askAgent })
+          const reservation = submissions.begin(request, body, askAgent)
+          const thread = await store.add({ threadId: reservation.id, fileId: request.file.fileId, fileVersion: request.file.fileVersion, anchor: request.anchor, body, askAgent })
+          if (!submissions.release(request, reservation) || currentComments.current?.store !== store || controller.getState().request !== request) return
           controller.finishRequest(thread.id)
           setSent(thread.id)
           say("Comment added")
@@ -242,11 +261,13 @@ export function CommentsSurfaceView({ compact, className }: { compact: boolean; 
           // on text a save removed just before it was sent (an agent's, say)
           // is detached: its text is asked for at once.
           afterRender(() => {
+            if (currentComments.current?.store !== store || controller.getState().activeThreadId !== thread.id || !controller.getState().panelOpen) return
             if (thread.anchor.kind !== "text" && thread.anchor.kind !== "section") return
             if (controller.placesFor(thread.file_id).get(thread.id)?.attached === false) controller.startAttach(thread.id)
           })
         }}
         onCancel={() => {
+          submissions.release(request)
           controller.finishRequest()
           afterRender(() => document.querySelector<HTMLElement>(SURFACE)?.focus())
         }}

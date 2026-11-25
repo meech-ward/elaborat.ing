@@ -7,6 +7,23 @@ are in [platform notes](platform-notes.md).
 
 ## Shape
 
+The [React Native iPhone app](../mobile/README.md) hosts the same deployed
+workbench as the web app. The native library, file finder, source input and
+comment sheet use versioned operations exposed by the trusted top document.
+The workbench owns authentication, access checks, document history, sync
+and offline saves. Native source input keeps a small SQLite recovery record
+until the workbench confirms the draft. Both surfaces use the same rich
+editor, drawing engine and Google Docs exporter. The [parity plan](mobile-parity.md)
+describes the release gate and which workflows require a signed-device test.
+
+**D2 on iPhone WebKit.** The pinned Go/Wasm compiler can overflow the worker's
+stack during initialization. On that specific startup failure the workbench
+runs the same assets in an opaque, network-disabled sandboxed frame, using a
+private message channel. Project source stays on the device. Ordinary syntax
+errors stay with the compiler and the normal worker handles browsers where
+it initializes. The phone tests compile a diagram and reopen the saved drawing.
+[Compiler selection](../src/features/structured/d2Engine.ts) · [Phone journeys](../tests/mobile/editor-exports.spec.ts)
+
 ```
 browser: static Vite + React SPA on Cloudflare Workers (static assets)
   ├─ Supabase Auth ........ sign-in, and the OAuth 2.1 server agents connect through

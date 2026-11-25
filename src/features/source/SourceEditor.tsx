@@ -1,9 +1,11 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { SOURCE_TEXT_LIMIT } from "../../../shared/sourceContract";
 import type { DocumentSnapshot } from "@/features/document";
 import type { CommentMark, NoteCommentRequest } from "@/features/comments";
 import { Banner, BannerAction, LoadingLine, type Shortcut } from "@/features/design-system";
 import { moduleLoader, useModule } from "@/lib/moduleLoader";
 import type { ComponentDefinition } from "../document/componentCatalog";
+import type { NotePlace } from "./renderedHistory";
 import type { WriteIn } from "../document/writeIn";
 import { createSourceHandoff, type SourceEditorApi } from "./sourceBuffer";
 
@@ -83,6 +85,7 @@ export interface SourceEditorProps {
 // Monaco and the editor around it are about half of the project page's
 // code, so they load in their own chunk the first time a Source, Split or
 // Code view shows (the service worker has them cached for offline use).
+const touchEditor = moduleLoader(() => import("./TouchSourceEditor"));
 const codeEditor = moduleLoader(() => import("./MonacoSourceEditor"));
 
 /** Start loading the code editor, for example when the pointer reaches the view switch. */
@@ -114,13 +117,45 @@ export function SourceEditor(props: SourceEditorProps) {
     if (!handoff.attached()) handoff.documentSync.receive(handoff.buffer, { text: documentText, docId: documentId });
   }, [documentId, documentText, handoff]);
 
-  // Once shown, the code editor stays mounted, so its undo history does too.
-  const [shown, setShown] = useState(visible);
-  if (visible && !shown) setShown(true);
-  const { module, error, retry } = useModule(codeEditor, shown);
-  if (shown && module) {
+  // Choose the input on first display. Keeping that choice preserves focus,
+  // composition and history if later typing crosses the native bridge's limit.
+  const [mode, setMode] = useState<"touch" | "code" | "code-with-touch-controls" | null>(null);
+  if (visible && !mode) {
+    setMode(documentText.length > SOURCE_TEXT_LIMIT && window.matchMedia("(pointer: coarse)").matches ? "touch" : "code");
+  }
+  const pendingPlace = useRef<NotePlace | null>(null);
+  const originalShown = props.onShown;
+  const fullShown = useCallback(() => {
+    if (pendingPlace.current) {
+      handoff.api.showPlace(pendingPlace.current);
+      pendingPlace.current = null;
+    }
+    originalShown?.();
+  }, [handoff, originalShown]);
+  const touch = useModule(touchEditor, mode === "touch");
+  const showCode = mode === "code" || mode === "code-with-touch-controls";
+  const code = useModule(codeEditor, showCode);
+  const { module, error, retry } = code;
+  const shown = mode !== null;
+  if (mode === "touch" && touch.module) {
+    const { TouchSourceEditor } = touch.module;
+    return <TouchSourceEditor {...props} handoff={handoff} onFull={() => { pendingPlace.current = handoff.api.place(); setMode("code-with-touch-controls"); }} />;
+  }
+  if (mode === "touch" && touch.error) {
+    return <Banner tone="danger" action={<BannerAction onClick={touch.retry}>Try again</BannerAction>}>The source editor could not load.</Banner>;
+  }
+  if (showCode && module) {
     const { MonacoSourceEditor } = module;
-    return <MonacoSourceEditor {...props} handoff={handoff} />;
+    const editor = <MonacoSourceEditor {...props} handoff={handoff} onShown={fullShown} />;
+    if (mode === "code") return editor;
+    // iOS can send Undo to Monaco's input textarea without undoing the document.
+    return <div hidden={!visible} className="flex h-full min-h-0 flex-col">
+      <div role="group" aria-label="Source history" className="flex min-h-11 shrink-0 items-center gap-1 border-b px-2 text-sm">
+        <button type="button" className="min-h-11 px-3" disabled={Boolean(readOnly)} onClick={() => handoff.api.history("undo")}>Undo</button>
+        <button type="button" className="min-h-11 px-3" disabled={Boolean(readOnly)} onClick={() => handoff.api.history("redo")}>Redo</button>
+      </div>
+      <div className="min-h-0 flex-1">{editor}</div>
+    </div>;
   }
   return (
     <div hidden={!visible} className="relative flex h-full w-full flex-col">

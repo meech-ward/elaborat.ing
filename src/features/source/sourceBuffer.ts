@@ -17,8 +17,12 @@ export type BufferStep =
   | { kind: "history"; direction: "undo" | "redo" }
   | { kind: "format"; text: string };
 
-/** One undo step: the text and selection before it and after it. */
-type UndoStep = { before: string; after: string; beforeSelection: SourceSelection; afterSelection: SourceSelection };
+/** Keep edit ranges, so typing in a multi-megabyte file does not retain a copy per keystroke. */
+type UndoStep = {
+  edits: Array<{ forward: readonly SourcePatch[]; backward: SourcePatch[] }>;
+  beforeSelection: SourceSelection;
+  afterSelection: SourceSelection;
+};
 
 export type SourceBuffer = TextModelLike & {
   /** The text the steps start from: the file as opened, or its last outside replacement. */
@@ -48,14 +52,21 @@ export function createSourceBuffer(initial: string, onChange: (text: string) => 
     open = null;
   };
   // Monaco's edit: it joins the open step or starts one, which drops the redo steps.
-  const edit = (next: string, after?: SourceSelection) => {
+  const edit = (patches: readonly SourcePatch[], after?: SourceSelection) => {
     if (!open) {
-      open = { before: text, after: text, beforeSelection: selection, afterSelection: selection };
+      open = { edits: [], beforeSelection: selection, afterSelection: selection };
       undone = [];
     }
-    text = next;
+    let delta = 0;
+    const forward = [...patches].sort((a, b) => a.from - b.from || a.to - b.to);
+    const backward = forward.map(patch => {
+      const from = patch.from + delta;
+      delta += patch.insert.length - (patch.to - patch.from);
+      return { from, to: from + patch.insert.length, insert: text.slice(patch.from, patch.to), expected: patch.insert };
+    });
+    open.edits.push({ forward, backward });
+    text = applyPatches(text, forward);
     if (after) selection = after;
-    open.after = text;
     open.afterSelection = selection;
     onChange(text);
   };
@@ -82,7 +93,7 @@ export function createSourceBuffer(initial: string, onChange: (text: string) => 
       if (options?.before) selection = options.before;
       steps.push({ kind: "patches", patches: [...patches], options });
       group = options?.group;
-      edit(applyPatches(text, patches), options?.after);
+      edit(patches, options?.after);
       if (!group) stop();
     },
     history(direction, readOnly) {
@@ -92,7 +103,11 @@ export function createSourceBuffer(initial: string, onChange: (text: string) => 
       if (step) {
         (direction === "undo" ? undone : done).push(step);
         steps.push({ kind: "history", direction });
-        text = direction === "undo" ? step.before : step.after;
+        if (direction === "undo") {
+          for (let index = step.edits.length - 1; index >= 0; index--) text = applyPatches(text, step.edits[index].backward);
+        } else {
+          for (const change of step.edits) text = applyPatches(text, change.forward);
+        }
         selection = direction === "undo" ? step.beforeSelection : step.afterSelection;
         onChange(text);
       }
@@ -102,7 +117,7 @@ export function createSourceBuffer(initial: string, onChange: (text: string) => 
       group = undefined;
       stop();
       steps.push({ kind: "format", text: next });
-      edit(next);
+      edit([{ from: 0, to: text.length, expected: text, insert: next }]);
       stop();
     },
   };
@@ -110,9 +125,13 @@ export function createSourceBuffer(initial: string, onChange: (text: string) => 
 
 /** Patch offsets are into `text` as it was before any of them, as the editor applies an edit. */
 function applyPatches(text: string, patches: readonly SourcePatch[]): string {
-  let result = text;
-  for (const patch of [...patches].sort((a, b) => b.from - a.from)) result = result.slice(0, patch.from) + patch.insert + result.slice(patch.to);
-  return result;
+  let result = "";
+  let cursor = 0;
+  for (const patch of patches) {
+    result += text.slice(cursor, patch.from) + patch.insert;
+    cursor = patch.to;
+  }
+  return result + text.slice(cursor);
 }
 
 export type SourceEditorApi = {
@@ -140,6 +159,7 @@ export type SourceEditorApi = {
  * editor's own echoes, and the one API the parent holds, which sends each
  * call to the buffer until the code editor attaches and to the editor after.
  */
+export type SourceSurface = Pick<SourceEditorApi, "focus" | "revealRange" | "place" | "showPlace">;
 export type SourceHandoff = {
   /** The parent's latest callback for changed text, and whether the file cannot be changed now (undo and redo do nothing then, as in the editor). */
   connect(parent: { onChange: (text: string) => void; readOnly: boolean }): void;
@@ -148,6 +168,8 @@ export type SourceHandoff = {
   api: SourceEditorApi;
   attached(): boolean;
   attach(editor: SourceEditorApi): void;
+  /** A touch input can display the buffer while the buffer continues to own editing and history. */
+  attachSurface(surface: SourceSurface): () => void;
   detach(): void;
 };
 
@@ -160,9 +182,20 @@ export function createSourceHandoff(text: string, docId: number): SourceHandoff 
   });
   let editor: SourceEditorApi | null = null;
   // Asked for before the editor showed: done when it attaches.
+  let surface: SourceSurface | null = null;
   let pendingFocus = false;
   let pendingReveal: { from: number; to: number; focus: boolean } | null = null;
   let pendingPlace: NotePlace | null = null;
+  function attachSurface(next: SourceSurface) {
+    surface = next;
+    if (pendingPlace) next.showPlace(pendingPlace);
+    if (pendingReveal) next.revealRange(pendingReveal.from, pendingReveal.to, pendingReveal.focus);
+    else if (pendingFocus) next.focus();
+    pendingPlace = null;
+    pendingReveal = null;
+    pendingFocus = false;
+    return () => { if (surface === next) surface = null; };
+  }
   return {
     connect(next) {
       parent = next;
@@ -172,14 +205,11 @@ export function createSourceHandoff(text: string, docId: number): SourceHandoff 
     attached: () => editor !== null,
     attach(next) {
       editor = next;
-      if (pendingPlace) next.showPlace(pendingPlace);
-      if (pendingReveal) next.revealRange(pendingReveal.from, pendingReveal.to, pendingReveal.focus);
-      else if (pendingFocus) next.focus();
-      pendingPlace = null;
-      pendingReveal = null;
-      pendingFocus = false;
+      attachSurface(next);
     },
+    attachSurface,
     detach() {
+      if (surface === editor) surface = null;
       editor = null;
     },
     api: {
@@ -202,17 +232,17 @@ export function createSourceHandoff(text: string, docId: number): SourceHandoff 
         return editor ? editor.history(direction) : buffer.history(direction, parent.readOnly);
       },
       focus() {
-        if (editor) editor.focus();
+        if (surface) surface.focus();
         else pendingFocus = true;
       },
       revealRange(from, to, focus) {
-        if (editor) editor.revealRange(from, to, focus);
+        if (surface) surface.revealRange(from, to, focus);
         else pendingReveal = { from, to, focus };
       },
       // The person has not used an editor that has not shown.
-      place: () => editor?.place() ?? null,
+      place: () => surface?.place() ?? null,
       showPlace(place) {
-        if (editor) editor.showPlace(place);
+        if (surface) surface.showPlace(place);
         else pendingPlace = place;
       },
     },

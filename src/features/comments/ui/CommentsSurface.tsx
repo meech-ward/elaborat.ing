@@ -163,7 +163,7 @@ export function CommentsSurface({ compact, className }: { compact: boolean; clas
 
   if (module) {
     const { CommentsSurfaceView } = module
-    return <CommentsSurfaceView compact={compact} className={className} />
+    return <CommentsSurfaceView key={comments ? `${comments.userId}/${comments.store.projectId}` : "guest"} compact={compact} className={className} />
   }
   if (compact || !open) return null
   return (

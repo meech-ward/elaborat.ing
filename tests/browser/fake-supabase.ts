@@ -47,6 +47,8 @@ export const otpCode = "123456"
 
 type Options = {
   server?: FakeProjectServer
+  /** The public test backend origin embedded in this build. */
+  origin?: string
   /** Sign-in providers Auth reports on in its public settings. */
   providers?: { github?: boolean; google?: boolean }
   /** Answer the consent step of an OAuth request with this redirect. */
@@ -149,7 +151,7 @@ export async function fakeSupabase(page: Page, options: Options = {}): Promise<F
     }
   }
 
-  await page.route(`${SUPABASE}/**`, async (route) => {
+  await page.route(`${options.origin ?? SUPABASE}/**`, async (route) => {
     const request = route.request()
     if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers: CORS })
     if (fake.offline) {

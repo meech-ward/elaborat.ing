@@ -7,7 +7,7 @@
  * worker their own way.
  */
 import type { D2CompileRequest } from './compiler.ts';
-import type { D2EngineReply, D2EngineRequest } from './d2EngineServe.ts';
+import { D2StartupStackOverflow, type D2EngineReply, type D2EngineRequest } from './d2EngineServe.ts';
 import type { D2Diagram } from './types.ts';
 
 type Pending = { resolve: (data: { diagram: D2Diagram }) => void; reject: (error: Error) => void };
@@ -24,15 +24,13 @@ export class D2EngineClient<Init extends object> {
     this.worker.onmessage = ({ data }: MessageEvent<D2EngineReply>) => {
       const request = this.pending.get(data.id);
       this.pending.delete(data.id);
-      if ('error' in data) request?.reject(new Error(data.error));
+      if ('error' in data) request?.reject(data.startupStackOverflow ? new D2StartupStackOverflow(data.error) : new Error(data.error));
       else request?.resolve(data.data as { diagram: D2Diagram });
     };
     // The worker's own file did not load, or it stopped.
     this.worker.onerror = (event) => {
       event.preventDefault();
-      this.stopped = new Error(event.message || 'The diagram engine stopped.');
-      for (const request of this.pending.values()) request.reject(this.stopped);
-      this.pending.clear();
+      this.stop(new Error(event.message || 'The diagram engine stopped.'));
     };
     this.post({ type: 'init', ...init });
   }
@@ -44,6 +42,13 @@ export class D2EngineClient<Init extends object> {
       this.pending.set(id, { resolve, reject });
       this.post({ type: 'compile', id, request });
     });
+  }
+
+  stop(reason: Error): void {
+    this.stopped = reason;
+    this.worker.terminate();
+    for (const request of this.pending.values()) request.reject(reason);
+    this.pending.clear();
   }
 
   private post(message: D2EngineRequest<Init>): void {

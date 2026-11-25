@@ -31,6 +31,7 @@ import type { TabFile } from "./tabs";
 import { useCanvasPresentation, useCanvasTheme } from "./viewTheme";
 import { FileHeader } from "./FileHeader";
 import { isStaleCleanDraft } from "./draftPersistence";
+import { useMobileSource } from "./useMobileSource";
 import { useCanvasStage } from "./canvasStage";
 import { canvasViewFrom, useCanvasViews, type CanvasView } from "./canvasViews";
 import { useDesktopFrame } from "./tabline";
@@ -58,6 +59,7 @@ async function compileOrThrow(source: string) {
  * while the code does not compile).
  */
 export function DiagramView({
+  localFileId,
   client,
   initial,
   active,
@@ -72,6 +74,7 @@ export function DiagramView({
   readOnly = null,
 }: {
   client: WorkspaceStore;
+  localFileId?: string;
   initial: TabFile;
   active: boolean;
   onState: (path: string, dirty: boolean, notice: string | null) => void;
@@ -154,9 +157,9 @@ export function DiagramView({
   // The latest code and canvas, ahead of React's render: edits write it at
   // once, and a layout effect (which runs as a render commits, before any
   // later input) catches the other updates without undoing a newer edit.
-  const latest = useRef({ source, scene });
+  const latest = useRef({ source, scene, revision: 0 });
   useLayoutEffect(() => {
-    latest.current = { source, scene };
+    latest.current = { source, scene, revision: latest.current.revision + Number(latest.current.source !== source) };
   }, [source, scene]);
   const codeErrors = useMemo(() => {
     const errors = diagnostics.filter((entry) => entry.severity === "error");
@@ -168,7 +171,7 @@ export function DiagramView({
     if (frozen.current) return;
     // Code that arrived is the source already (the layout effect above).
     if (text !== latest.current.source) typed();
-    latest.current = { ...latest.current, source: text };
+    latest.current = { ...latest.current, source: text, revision: latest.current.revision + Number(latest.current.source !== text) };
     setLabelError(null);
     setSource(text);
   }, [typed]);
@@ -433,23 +436,23 @@ export function DiagramView({
   /** Save the source and both generated files as one change. `overwrite` saves over files that changed meanwhile. */
   const save = useCallback(async (overwrite = false) => {
     settle();
-    if (frozen.current || saving) return;
+    if (frozen.current || saving) return false;
     if (pendingLabels.length) {
       setNotice("Wait for the canvas label to reach the code before saving.");
-      return;
+      return false;
     }
     // Ctrl+S can arrive before React has rendered the last keystrokes, so
     // save the latest code and canvas rather than this render's.
     const { source, scene } = latest.current;
     if (!scene) {
       setNotice("Nothing to save yet: the diagram has not compiled.");
-      return;
+      return false;
     }
     const sidecar = diagramSidecarText(baseline, scene);
     const changed = source !== savedSource || !savedScene || !scenesEqual(savedScene, scene) || sidecar !== savedSidecarText;
     if (!changed && !overwrite && baseRevision !== null) {
       setNotice("No changes to save.");
-      return;
+      return true;
     }
     setSaving(true);
     setNotice(null);
@@ -479,13 +482,41 @@ export function DiagramView({
       setConflict(null);
       setChangedElsewhere(null);
       setNotice(`Saved ${path} and its generated files.`);
+      return true;
     } catch (error) {
       if (error instanceof LocalConflictError) setConflict({ path: error.path, revision: error.currentRevision, content: error.currentContent });
       else setNotice(`Not saved: ${message(error)} Your edits are kept.`);
+      return false;
     } finally {
       setSaving(false);
     }
   }, [saving, pendingLabels.length, baseline, savedSource, savedScene, savedSidecarText, baseRevision, client, path, nativePath, nativeRevision, settle, sidecarPath, sidecarRevision]);
+
+  useMobileSource(active, () => {
+    const api = sourceApi.current;
+    if (!booted || bootError || !api || !client.projectId || !localFileId) return null;
+    const current = latest.current;
+    return {
+      text: current.source, revision: current.revision, dirty: current.source !== savedSource || sceneDirty || sidecarText !== savedSidecarText,
+      projectId: client.projectId, recoveryKey: JSON.stringify([client.persistenceKey, localFileId]), path, identity: opened,
+      editable: !frozen.current && !saving && !regenerating && !pendingLabels.length && !conflicted && !changedElsewhere && !conflict,
+      place: () => api.place(),
+      apply: edit => {
+        api.applyExternalPatches([{ from: edit.from, to: edit.to, expected: current.source.slice(edit.from, edit.to), insert: edit.insert }], {
+          before: { anchor: edit.before.start, head: edit.before.end }, after: { anchor: edit.after.start, head: edit.after.end },
+        });
+        return true;
+      },
+      history: direction => {
+        const { anchor, head } = api.history(direction).selection;
+        return { start: Math.min(anchor, head), end: Math.max(anchor, head) };
+      },
+      persist: () => client.persistDrafts([{ path, content: current.source, baseRevision }]),
+      save: () => save(),
+      complete: async at => (await import("../source/completions")).completeSource({ text: current.source, offset: at, language: "d2" }),
+      advanced: () => setMode("source"),
+    };
+  });
 
   // A canvas generated at open follows from the saved code, so it is saved
   // straight away rather than shown as unsaved edits nobody made (a diagram an
@@ -515,10 +546,24 @@ export function DiagramView({
     return () => window.removeEventListener("keydown", onKey, true);
   }, [active, save]);
 
+  const savedState = useRef({ baseRevision, dirty, saving });
+  useLayoutEffect(() => { savedState.current = { baseRevision, dirty, saving }; }, [baseRevision, dirty, saving]);
+
   /** Start over from the saved files (after a change from elsewhere, or loading the saved version). */
-  const reopen = useCallback(async () => {
+  const reopen = useCallback(async (onlyIfChanged = false) => {
+    const before = latest.current;
     const read = await client.read(path);
     if (read.revision === null || read.savedContent === null) return;
+    if (onlyIfChanged) {
+      // The file list may still show the revision preceding our own save.
+      // Check the current bytes on disk before replacing this editor/undo history.
+      const state = savedState.current;
+      if (state.saving || read.revision === state.baseRevision) return;
+      if (state.dirty || latest.current.revision !== before.revision || latest.current.scene !== before.scene) {
+        setChangedElsewhere(read.revision);
+        return;
+      }
+    }
     setBooted(false);
     setConflict(null);
     setChangedElsewhere(null);
@@ -539,13 +584,14 @@ export function DiagramView({
     checking.current = true;
     void (async () => {
       try {
-        if (dirty) setChangedElsewhere(savedRevision);
-        else await reopen();
+        await reopen(true);
+      } catch {
+        // The next file-list refresh can check again.
       } finally {
         checking.current = false;
       }
     })();
-  }, [booted, savedRevision, baseRevision, saving, changedElsewhere, dirty, reopen]);
+  }, [booted, savedRevision, baseRevision, saving, changedElsewhere, reopen]);
 
   const baseName = path.split("/").pop()?.replace(/\.d2$/i, "") ?? "diagram";
   const exportSvg = useCallback(async () => {

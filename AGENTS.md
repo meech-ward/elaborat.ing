@@ -73,6 +73,11 @@ regenerating migrations from `supabase/schemas/` would change
 
 ## Rules
 
+- **Keep the web and mobile workbench in sync.** Implement shared product
+  behavior once. When changing a route, editor, account flow or file
+  operation, follow the [mobile parity plan](docs/mobile-parity.md) and
+  update its shared or device checks. Native integrations must work with
+  older supported shells through capability detection and a shared fallback.
 - **Load for the current view and show ready content immediately.** Prioritize
   the requested file and publish ready assets without waiting for unrelated
   files or offline preparation. Keep optional work in the background and

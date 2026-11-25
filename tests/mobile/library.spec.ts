@@ -1,0 +1,63 @@
+import { expect, test, type Page } from "../browser/fixtures.ts"
+import { fakeSupabase, person, signedIn } from "../browser/fake-supabase.ts"
+import { libraryInstallScript } from "../../mobile/src/libraryBridge.ts"
+import { createLibrarySession } from "../../mobile/src/librarySession.ts"
+import { phoneBackend, phoneOrigin } from "./httpsWorkbench.ts"
+
+async function nativeLibrary(page: Page) {
+  const capability = crypto.randomUUID()
+  let pushed = Promise.resolve<unknown>(undefined)
+  const session = createLibrarySession(phoneOrigin, capability, script => { pushed = page.evaluate(script) }, () => crypto.randomUUID())
+  await page.exposeFunction("receiveLibrary", (raw: string) => session.receive(page.url(), raw))
+  await page.addInitScript(() => {
+    const host = window as unknown as { receiveLibrary(raw: string): void }
+    Object.assign(window, { ReactNativeWebView: { postMessage: host.receiveLibrary } })
+  })
+  await page.addInitScript(libraryInstallScript(phoneOrigin, capability))
+  return { session, pushed: () => pushed }
+}
+
+test("native library searches the account list, opens existing projects and creates through the same library", async ({ page }) => {
+  const fake = await fakeSupabase(page, { origin: phoneBackend })
+  const id = crypto.randomUUID()
+  await fake.server.remote(person.id).createProject(id, "Research notes")
+  await fake.server.remote(person.id).createProject(crypto.randomUUID(), "Design meeting")
+  await signedIn(page)
+  const { session, pushed } = await nativeLibrary(page)
+  await page.goto(phoneOrigin)
+  const state = () => session.snapshot().page
+  await expect.poll(state).toMatchObject({ kind: "account", loaded: true, total: 2 })
+  const firstScope = state()!.scope
+  session.action(firstScope, { action: "search", query: "NOTES", offset: 0 })
+  await pushed()
+  await expect.poll(state).toMatchObject({ total: 1, rows: [{ id, title: "Research notes", role: "owner" }] })
+  session.action(firstScope, { action: "open", projectId: id })
+  await pushed()
+  await expect(page).toHaveURL(new RegExp(`/projects/${id}`))
+  await expect.poll(state).toBeNull()
+  // A route change can precede the lazy workspace mount and its draft departure guard.
+  await expect(page.getByRole("region", { name: "Files and projects" })).toBeVisible()
+  await page.goBack()
+  await expect.poll(state).toMatchObject({ kind: "account", loaded: true })
+  session.action(state()!.scope, { action: "create", title: "Made on the phone" })
+  await pushed()
+  await expect(page).toHaveURL(/\/projects\/[0-9a-f-]+/)
+  await expect.poll(() => [...fake.server.projects.values()].filter(project => project.title === "Made on the phone").length).toBe(1)
+  session.reset()
+})
+
+test("signed-out native library opens the same device-local workspace as Start writing", async ({ page }) => {
+  await fakeSupabase(page, { origin: phoneBackend })
+  const { session, pushed } = await nativeLibrary(page)
+  await page.goto(phoneOrigin)
+  await expect.poll(() => session.snapshot().page?.kind).toBe("guest")
+  session.fullLibrary()
+  await expect(page.getByRole("link", { name: "Start writing" })).toBeVisible()
+  session.open()
+  session.action(session.snapshot().page!.scope, { action: "local" })
+  await pushed()
+  await expect(page).toHaveURL(/\/projects\/6c0ca1a0-0000-4000-8000-000000000001/)
+  await expect.poll(() => session.snapshot().page).toBeNull()
+  await expect(page.locator("[data-compact=true]").first()).toBeVisible()
+  session.reset()
+})

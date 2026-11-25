@@ -14,6 +14,11 @@ export default defineConfig(
       "test-results/",
       "playwright-report/",
       "node_modules/",
+      "mobile/.expo/",
+      "mobile/android/",
+      "mobile/build/",
+      "mobile/ios/",
+      "mobile/dist/",
       ".wrangler/",
       "supabase/functions/",
       // Built by `bun run build:chat-card`.

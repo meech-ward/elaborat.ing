@@ -22,7 +22,7 @@
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
     // /mcp-probe: temporary host capability probe, remove after testing.
-    "run_worker_first": ["/_agent-preview", "/mcp", "/mcp/*", "/.well-known/oauth-protected-resource/mcp", "/.well-known/openai-apps-challenge", "/embed", "/embed/*", "/s/*", "/mcp-probe", "/mcp-probe/*"]
+    "run_worker_first": ["/_agent-preview", "/mcp", "/mcp/*", "/.well-known/oauth-protected-resource/mcp", "/.well-known/openai-apps-challenge", "/.well-known/apple-app-site-association", "/.well-known/assetlinks.json", "/embed", "/embed/*", "/s/*", "/mcp-probe", "/mcp-probe/*"]
   },
   // The hosted instance's MCP server. Self-hosters: your project's
   // https://<ref>.supabase.co/functions/v1/mcp-server, or remove it.
@@ -41,6 +41,11 @@
   // shows its origins under Details when it cannot open.
   // MCP_PROBE_UPSTREAM: temporary host capability probe, remove after testing.
   "vars": {
+    // Mobile links: set MOBILE_APPLE_APP_ID to the signed application's full
+    // application-identifier entitlement. Set MOBILE_ANDROID_CERT_FINGERPRINTS
+    // to the SHA-256 fingerprints of the installed app's signing certificates,
+    // comma-separated. MOBILE_ANDROID_PACKAGE defaults to ing.elaborat.mobile.
+    // An unconfigured association endpoint returns 404.
     "MCP_UPSTREAM": "https://njxjkmtvconypwujbiur.supabase.co/functions/v1/mcp-server",
     // The database's region: the MCP function runs there, so its several
     // database round trips per tool call stay in one region.

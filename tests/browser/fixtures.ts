@@ -59,10 +59,14 @@ export const test = base.extend<{ appErrors: AppErrors }>({
 /**
  * An uncaught error that says nothing about the app: Playwright's own script
  * that blocks service workers (playwright.config.ts) runs in every frame, and
- * in Chromium it throws in a sandboxed one, such as a note's preview.
+ * it throws in a sandboxed one, such as a note's preview. WebKit identifies
+ * this script as web-inspector bootstrap code and may append the stack that
+ * mounted the frame.
  */
 function notTheApps(error: Error) {
   const frames = (error.stack ?? "").split("\n").filter((line) => /^\s+at /.test(line))
+  if (error.message === "Service Worker is disabled because the context is sandboxed and lacks the 'allow-same-origin' flag"
+    && frames[0]?.includes("(web-inspector://bootstrap.js:")) return true
   return error.message.startsWith("Failed to read the 'serviceWorker' property") && frames.every((line) => /^\s+at <anonymous>:\d+:\d+$/.test(line))
 }
 

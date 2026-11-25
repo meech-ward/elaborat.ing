@@ -394,6 +394,8 @@ export type CommentThreadProps = Omit<ComponentProps<"article">, "children"> & {
   onResolve?: () => void | Promise<unknown>
   onReopen?: () => void | Promise<unknown>
   onReply?: (body: string) => void | Promise<unknown>
+  /** The person explicitly discarded their reply, including any unconfirmed submission. */
+  onCancelReply?: () => void
   onEdit?: (commentId: string, body: string) => void | Promise<unknown>
   /** Delete a comment. Focus then moves to the thread's Reply, or to the thread. */
   onDelete?: (commentId: string) => void | Promise<unknown>
@@ -445,6 +447,7 @@ export function CommentThread({
   onResolve,
   onReopen,
   onReply,
+  onCancelReply,
   onEdit,
   onDelete,
   askAgent = false,
@@ -622,7 +625,7 @@ export function CommentThread({
               await onReply(body)
               closeReply()
             }}
-            onCancel={closeReply}
+            onCancel={() => { onCancelReply?.(); closeReply() }}
             autoFocus={!defaultReplying}
             start={askSwitch}
             size={size}

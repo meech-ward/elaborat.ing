@@ -7,12 +7,13 @@
  * one reports a failure to start.
  */
 import type { D2CompileRequest } from './compiler.ts';
+import type { D2Diagram } from './types.ts';
 
 export type D2EngineRequest<Init extends object = object> =
   | ({ type: 'init' } & Init)
   | { type: 'compile'; id: number; request: D2CompileRequest };
 
-export type D2EngineReply = { id: number; data: unknown } | { id: number; error: string };
+export type D2EngineReply = { id: number; data: unknown } | { id: number; error: string; startupStackOverflow?: boolean };
 
 /** Go's runtime for one wasm instance (wasm_exec.js). */
 export type D2Go = { importObject: WebAssembly.Imports; run(instance: WebAssembly.Instance): Promise<void> };
@@ -23,7 +24,14 @@ export type D2Engine = { compile(request: string): string | Promise<string> };
 /** What Go's wasm_exec.js defines, and what D2's wasm defines once it runs. */
 export type D2Scope = { Go: new () => D2Go; d2?: D2Engine };
 
-const scope = globalThis as unknown as D2Scope;
+/** Identifies worker startup exhaustion separately from a syntax or layout error. */
+export class D2StartupStackOverflow extends Error {}
+
+export async function compileWithD2(engine: D2Engine, request: D2CompileRequest): Promise<{ diagram: D2Diagram }> {
+  const response = JSON.parse(await engine.compile(JSON.stringify(request)));
+  if (response.error) throw new Error(response.error.message);
+  return response.data;
+}
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -33,7 +41,17 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
  */
 export async function runD2(go: D2Go, instance: WebAssembly.Instance): Promise<D2Engine> {
   await new Promise((resolve) => setTimeout(resolve, 0));
-  void go.run(instance);
+  // Go registers d2 synchronously before suspending. Its async run() also
+  // returns a rejected promise when Wasm exhausts a WebKit worker's stack.
+  try {
+    await Promise.race([go.run(instance), new Promise(resolve => setTimeout(resolve, 0))]);
+  } catch (error) {
+    if (error instanceof RangeError && /call stack|stack overflow/i.test(error.message)) {
+      throw new D2StartupStackOverflow(error.message);
+    }
+    throw error;
+  }
+  const scope = globalThis as unknown as D2Scope;
   if (!scope.d2) throw new Error('it did not start');
   return scope.d2;
 }
@@ -46,6 +64,7 @@ export function serveD2Engine<Init extends object>(load: (init: Init) => Promise
     try {
       return await load(init);
     } catch (error) {
+      if (error instanceof D2StartupStackOverflow) throw error;
       throw new Error(`The diagram engine could not load (${message(error)}).`);
     }
   };
@@ -61,12 +80,9 @@ export function serveD2Engine<Init extends object>(load: (init: Init) => Promise
     let reply: D2EngineReply;
     try {
       if (!engine) throw new Error('The diagram engine was not started.');
-      const d2 = await engine;
-      const response = JSON.parse(await d2.compile(JSON.stringify(request)));
-      if (response.error) throw new Error(response.error.message);
-      reply = { id, data: response.data };
+      reply = { id, data: await compileWithD2(await engine, request) };
     } catch (error) {
-      reply = { id, error: message(error) };
+      reply = { id, error: message(error), startupStackOverflow: error instanceof D2StartupStackOverflow };
     }
     self.postMessage(reply);
   };

@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Comment sheet fixture</title>
+<main>
+  <h1>Comment sheet fixture</h1>
+  <p id="passage">A café by the sea 🌊</p>
+  <p id="comment">What time does the café open? ☕</p>
+  <button id="start" disabled>Comment on passage</button>
+  <p id="result" role="status"></p>
+</main>
+<script>
+  // The production shell supplies its own bridge and sheet. This fixture
+  // stands in for the authenticated workbench so the test uses no account.
+  const prefix = "elaborating:comment-";
+  const passage = document.querySelector("#passage").textContent;
+  const start = document.querySelector("#start");
+  const result = document.querySelector("#result");
+  const attempts = new Map();
+  let state = null;
+  function publish() {
+    window.dispatchEvent(new CustomEvent(prefix + "state:v1", { detail: state }));
+  }
+  function probe() {
+    window.dispatchEvent(new CustomEvent(prefix + "supported:v1", {
+      detail: { accept: () => { start.disabled = false; } },
+    }));
+  }
+  window.addEventListener(prefix + "probe:v1", probe);
+  probe();
+  start.onclick = () => {
+    attempts.clear();
+    result.textContent = "";
+    state = { scope: crypto.randomUUID(), mode: "compose", fileName: "Tide notes.md",
+      quote: passage, attached: true, canWrite: true, writeBlocked: null, canReveal: false, messages: [] };
+    publish();
+  };
+  window.addEventListener(prefix + "command:v1", event => {
+    const { command, reply } = event.detail;
+    if (!state || state.scope !== command.scope) {
+      reply({ ok: false, error: "Expired discussion." });
+      return;
+    }
+    if (command.action === "send") {
+      const existing = attempts.get(command.id);
+      if (existing !== undefined && existing !== command.body) {
+        reply({ ok: false, error: "A retry changed the original text." });
+        return;
+      }
+      if (existing === undefined) {
+        attempts.set(command.id, command.body);
+        state.messages.push({ id: command.id, author: "You", body: command.body });
+        // Simulate a committed reply followed by a lost acknowledgment.
+        // A retry with a different ID would create another reply.
+        if (state.mode === "thread") return;
+      }
+      reply({ ok: true });
+      if (state.mode === "compose") {
+        state = { ...state, mode: "thread", scope: crypto.randomUUID(), canReveal: true };
+      }
+      publish();
+      return;
+    }
+    if (command.action === "web") {
+      const bodies = state.messages.map(message => message.body);
+      result.textContent = JSON.stringify(bodies) === JSON.stringify([
+        document.querySelector("#comment").textContent, "It opens at nine.",
+      ])
+        ? "Full discussion received both comments exactly once."
+        : "Posted bodies or counts differ: " + JSON.stringify(bodies);
+    }
+    reply({ ok: true });
+    state = null;
+    publish();
+  });
+</script>
+</html>

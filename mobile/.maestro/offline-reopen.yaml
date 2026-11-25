@@ -1,0 +1,18 @@
+appId: ing.elaborat.mobile
+name: Reopen the guest project with the workbench server offline
+---
+- stopApp
+- launchApp
+- extendedWaitUntil:
+    visible: "Start writing"
+    timeout: 30000
+- tapOn: "Start writing"
+- extendedWaitUntil:
+    visible: "Back to files and projects"
+    timeout: 30000
+- tapOn: "Back to files and projects"
+- assertVisible: "Local project"
+- tapOn: "welcome.mdx"
+- extendedWaitUntil:
+    visible: "Welcome to elaborat.ing"
+    timeout: 30000

@@ -1,0 +1,31 @@
+appId: ing.elaborat.mobile
+name: Post a selection comment and retry a reply in the iPhone sheet
+---
+- launchApp
+- extendedWaitUntil:
+    visible: "Comment on passage"
+    timeout: 30000
+- copyTextFrom: "What time does the café open. ☕"
+- tapOn: "Comment on passage"
+- assertVisible: "New comment"
+- assertVisible: "A café by the sea 🌊"
+- tapOn: ".*Write a comment…"
+- pasteText
+- tapOn: "More actions"
+- assertVisible: 'Discard your draft\?'
+- tapOn: "Keep writing"
+- tapOn: "Post comment"
+- extendedWaitUntil:
+    visible: "Comment thread"
+    timeout: 10000
+- tapOn: ".*Write a reply…"
+- inputText: "It opens at nine."
+- tapOn: "Post reply"
+- extendedWaitUntil:
+    visible: "Retry post"
+    timeout: 30000
+- tapOn: "Retry post"
+- assertVisible: "It opens at nine."
+- takeScreenshot: native-comment-thread
+- tapOn: "More actions"
+- assertVisible: "Full discussion received both comments exactly once."

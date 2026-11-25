@@ -1,0 +1,67 @@
+appId: ing.elaborat.mobile
+name: Import an iOS photo into a local drawing and reopen it
+---
+# On a signed-out staging iPhone, add fixtures/coast-chart.png to Photos.
+# PHOTO_LABEL is that photo's exact accessibility label in the iOS picker.
+# DRAWING_BASENAME must be a fresh name without an extension.
+- launchApp
+- extendedWaitUntil:
+    visible: "Start writing"
+    timeout: 45000
+- tapOn: "Start writing"
+- openLink: elaborating://projects/6c0ca1a0-0000-4000-8000-000000000001/welcome.mdx
+- runFlow:
+    when:
+      visible: "Open in .*elaborat.*"
+    commands:
+      - tapOn: "Open"
+- extendedWaitUntil:
+    visible: "Back to files and projects"
+    timeout: 45000
+- tapOn: "Back to files and projects"
+- tapOn: "New file"
+- tapOn: "New drawing"
+- inputText: ${DRAWING_BASENAME}
+- tapOn: "Create"
+- extendedWaitUntil:
+    visible: "File actions"
+    timeout: 30000
+- tapOn: "File actions"
+- tapOn: "Insert image"
+- extendedWaitUntil:
+    visible: "Upload image"
+    timeout: 30000
+- tapOn: "Upload image"
+- tapOn: "Photo Library"
+- tapOn: ${PHOTO_LABEL}
+- tapOn: "Add"
+- extendedWaitUntil:
+    visible: ".*200 × 120.*"
+    timeout: 30000
+- tapOn: "Decorative image"
+- tapOn:
+    text: "Insert image"
+    index: 1
+- extendedWaitUntil:
+    visible: "Save, unsaved changes"
+    timeout: 30000
+- tapOn: "Save, unsaved changes"
+- extendedWaitUntil:
+    notVisible: "Save, unsaved changes"
+    timeout: 20000
+- stopApp
+- launchApp
+- extendedWaitUntil:
+    visible: "Start writing"
+    timeout: 45000
+- openLink: elaborating://projects/6c0ca1a0-0000-4000-8000-000000000001/${DRAWING_BASENAME}.excalidraw
+- runFlow:
+    when:
+      visible: "Open in .*elaborat.*"
+    commands:
+      - tapOn: "Open"
+- extendedWaitUntil:
+    visible: "File actions"
+    timeout: 45000
+- assertNotVisible: "Save, unsaved changes"
+- takeScreenshot: ios-imported-photo

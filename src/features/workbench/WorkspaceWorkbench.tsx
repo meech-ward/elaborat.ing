@@ -41,6 +41,7 @@ import type { ConflictChoice } from "@/features/project-storage/sync";
 import { parseDrawingFile } from "@/features/drawings/parse";
 import { readChosenFile } from "@/lib/fileAdapter";
 import { kindForPath } from "./session";
+import { useMobileFiles } from "./mobileFiles";
 import { LazyWorkspaceImageSession } from "./LazyWorkspaceImageSession";
 import { LazyWorkspaceSession } from "./LazyWorkspaceSession";
 import { DocumentEmbedSessions } from "./documentEmbeds";
@@ -959,11 +960,9 @@ export function WorkspaceWorkbench({
     .filter((tab) => tab.revision === null && !serverPaths.has(tab.path))
     .map((tab) => tab.path);
   // A D2 diagram's generated canvas and layout files stay out of the tree.
-  const tree = buildFolderTree(
-    hideGeneratedFiles(files.map((file) => file.path)),
-    directories,
-    draftPaths,
-  );
+  const visiblePaths = hideGeneratedFiles(files.map((file) => file.path));
+  const tree = buildFolderTree(visiblePaths, directories, draftPaths);
+  useMobileFiles(listed && !listError && !invalidLink, projectId, href, visiblePaths, draftPaths, openFromNavigation);
   // A file with no saved copy: renaming it only changes the name it will be saved under.
   const neverSaved = (path: string) => draftPaths.includes(path) || files.some((file) => file.path === path && file.revision === null);
   const treeIsEmpty =
@@ -1087,7 +1086,7 @@ export function WorkspaceWorkbench({
         ]),
   ];
   // Cmd+P's files: those in the tree, so a diagram's generated files stay out.
-  const paletteFiles = hideGeneratedFiles(files.map((file) => file.path)).map((path) => ({ path, kind: kindForPath(path) }));
+  const paletteFiles = visiblePaths.map((path) => ({ path, kind: kindForPath(path) }));
   // The menus below close before what they chose moves focus (a name
   // field, a dialog): it runs from afterClose, and keepMenuFocus stops the
   // menu taking focus back to its button.
@@ -1350,6 +1349,7 @@ export function WorkspaceWorkbench({
                       >
                         {kindForPath(tab.path) === "diagram" ? (
                           <DiagramView
+                            localFileId={files.find(file => file.path === tab.path)?.localId}
                             navigation={!navigationOutsideSession && state.active === tab.path ? navigation : null}
                             client={client}
                             initial={tab}
@@ -1383,6 +1383,7 @@ export function WorkspaceWorkbench({
                             onResolveConflict={onResolveConflict ? (choice) => onResolveConflict(tab.path, choice) : undefined} />
                         ) : (
                           <LazyWorkspaceSession
+                            localFileId={files.find(file => file.path === tab.path)?.localId}
                             navigation={!navigationOutsideSession && state.active === tab.path ? navigation : null}
                             client={client}
                             initial={embedSnapshot.files.find(file => file.path === tab.path) ?? tab}

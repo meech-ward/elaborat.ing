@@ -73,6 +73,13 @@ bun run dev
 
 Contributors and coding agents: start with [AGENTS.md](AGENTS.md).
 
+### Mobile app
+
+The [React Native app](mobile/README.md) opens the same workbench on iOS
+and Android and adds device navigation, deep links and file sharing. The
+[mobile parity plan](docs/mobile-parity.md) explains which code is shared
+and how changes are checked across platforms.
+
 ### The assistant on your ChatGPT plan
 
 A local run can have an assistant that writes notes, drawings and diagrams in

@@ -1,0 +1,139 @@
+[
+  {
+    "name": "Projects, membership and personal categories",
+    "delivery": "shared",
+    "surfaces": ["src/routes/index.tsx", "src/routes/projects.$projectId.tsx", "src/routes/projects.$projectId.index.tsx", "src/features/projects", "src/features/project-categories"],
+    "checks": ["tests/browser/local-project.spec.ts", "tests/browser/projects.spec.ts", "tests/browser/members.spec.ts", "tests/browser/project-categories.spec.ts", "tests/browser/read-only.spec.ts", "tests/browser/deleted-project.spec.ts"]
+  },
+  {
+    "name": "Sign-in, registration, recovery, passkeys and OAuth consent",
+    "delivery": "shared",
+    "surfaces": ["src/features/auth", "src/routes/sign-in.tsx", "src/routes/sign-up.tsx", "src/routes/forgot-password.tsx", "src/routes/update-password.tsx", "src/routes/oauth/consent.tsx"],
+    "checks": ["tests/browser/auth.spec.ts", "tests/browser/passwords.spec.ts", "tests/browser/passkeys.spec.ts", "tests/browser/session.spec.ts"],
+    "deviceCheck": "Complete an emailed link, a password reset, provider sign-in and a passkey round trip on a signed installation. Verify the account and return path after relaunch."
+  },
+  {
+    "name": "Connected agents and reviewing agent edits",
+    "delivery": "shared",
+    "surfaces": ["src/features/agents", "src/features/agent-changes", "src/routes/agents.tsx"],
+    "checks": ["tests/browser/agents.spec.ts", "tests/browser/agent-changes.spec.ts"]
+  },
+  {
+    "name": "File explorer, commands, search and source editing",
+    "delivery": "shared",
+    "surfaces": ["src/features/workbench", "src/features/workspace", "src/features/source", "src/features/navigation", "src/routes/projects.$projectId.$.tsx"],
+    "checks": ["tests/browser/workbench.spec.ts", "tests/browser/side-panels.spec.ts", "tests/browser/new-files.spec.ts", "tests/browser/moves.spec.ts", "tests/browser/deletes.spec.ts", "tests/browser/duplicate.spec.ts", "tests/browser/focus.spec.ts", "tests/browser/navigation.spec.ts"],
+    "deviceCheck": "Locate a nested file, type with the software keyboard, save, and return to it through Back and Forward. Verify that changing apps while typing preserves the draft."
+  },
+  {
+    "name": "Rendered Markdown, MDX components and embedded documents",
+    "delivery": "shared",
+    "surfaces": ["src/features/document", "src/features/rendered", "src/features/custom-code", "src/preview"],
+    "checks": ["tests/browser/rendered-editing.spec.ts", "tests/browser/rendered-touch.spec.ts", "tests/browser/rendered-switching.spec.ts", "tests/browser/components.spec.ts", "tests/browser/document-embeds.spec.ts", "tests/browser/custom-code.spec.ts", "tests/browser/rendered-sandbox.spec.ts"],
+    "deviceCheck": "Scroll without focus, tap to type, select text across lines, switch views, open an embedded document and preview a shared component through the existing consent flow."
+  },
+  {
+    "name": "Excalidraw, D2 diagrams and drawing playback",
+    "delivery": "shared",
+    "surfaces": ["src/features/drawings", "src/features/structured", "src/features/sketch"],
+    "checks": ["tests/mobile/editor-exports.spec.ts", "tests/browser/drawing-editing.spec.ts", "tests/browser/drawing-images.spec.ts", "tests/browser/diagram-editing.spec.ts", "tests/browser/canvas-split.spec.ts", "tests/browser/embed.spec.ts"],
+    "deviceCheck": "Draw with touch, pan and zoom, regenerate a D2 diagram and reopen the saved canvas."
+  },
+  {
+    "name": "Project images",
+    "delivery": "shared",
+    "surfaces": ["src/features/images"],
+    "checks": ["tests/browser/images.spec.ts", "tests/browser/image-ingestion.spec.ts", "tests/browser/image-svg-crop.spec.ts", "tests/browser/image-url-import.spec.ts", "tests/browser/image-sync-retry.spec.ts"],
+    "deviceCheck": "Pick a photo through the OS picker, insert it into a note and a drawing, then reopen both after sync."
+  },
+  {
+    "name": "File sharing and comments",
+    "delivery": "shared",
+    "surfaces": ["src/features/file-sharing", "src/routes/s.$token.tsx", "src/features/comments"],
+    "checks": ["tests/browser/file-sharing-owner.spec.ts", "tests/browser/file-sharing-public.spec.ts", "tests/browser/comments.spec.ts", "tests/browser/comments-notes.spec.ts", "tests/browser/comments-drawings.spec.ts", "tests/mobile/comments.spec.ts", "src/features/comments/mobileComments.test.ts", "mobile/src/commentSession.test.ts"],
+    "deviceCheck": "Open an unlisted link and confirm disabling it stops access. In a signed-in project select text on an iPhone, post in the native sheet, reply on desktop and reveal the same passage on the phone. Check dictation, VoiceOver, More actions and a lost acknowledgement."
+  },
+  {
+    "name": "Durable drafts, sync, conflict recovery and offline restart",
+    "delivery": "shared",
+    "surfaces": ["src/features/project-storage", "src/features/updates", "src/routes/__root.tsx"],
+    "checks": ["tests/mobile/lifecycle.spec.ts", "tests/mobile/source.spec.ts", "tests/browser/save.spec.ts", "tests/browser/conflicts.spec.ts", "tests/browser/image-conflicts.spec.ts", "tests/browser/offline.spec.ts"],
+    "deviceCheck": "After initial preparation, disable networking, force-close the app and reopen a project and unsaved edit. Reconnect, reconcile a conflict and accept an available workbench update."
+  },
+  {
+    "name": "Project import, project ZIP, Notion and Google Docs export",
+    "delivery": "shared",
+    "surfaces": ["src/features/exports"],
+    "checks": ["tests/browser/export.spec.ts", "tests/browser/import.spec.ts", "tests/browser/notion-export.spec.ts"],
+    "deviceCheck": "Import a project ZIP from Files, export its edited contents, save through the OS share sheet and reopen the exported files."
+  },
+  {
+    "name": "Appearance, settings and account management",
+    "delivery": "shared",
+    "surfaces": ["src/features/appearance", "src/features/design-system", "src/features/settings", "src/routes/style-guide.tsx"],
+    "checks": ["tests/browser/settings.spec.ts", "tests/browser/account-deletion.spec.ts", "tests/browser/style-guide.spec.ts", "tests/browser/dialogs.spec.ts"],
+    "deviceCheck": "Open Settings in portrait and landscape with large text and a screen reader. Check that focused fields, actions and dismissal remain reachable."
+  },
+  {
+    "name": "Privacy, terms and support",
+    "delivery": "shared",
+    "surfaces": ["src/features/legal", "src/routes/privacy.tsx", "src/routes/terms.tsx", "src/routes/support.tsx"],
+    "checks": ["tests/browser/legal.spec.ts"]
+  },
+  {
+    "name": "MCP chat card and projects panel",
+    "delivery": "host-only",
+    "boundary": "The chat client supplies MCP Apps tools, messages and framing. Connected-agent management and project files use the shared workbench on the phone.",
+    "surfaces": ["src/chat-card", "src/features/embed"],
+    "checks": ["tests/browser/chat-card.spec.ts", "tests/browser/embed.spec.ts"]
+  },
+  {
+    "name": "MCP host capability probe",
+    "delivery": "host-only",
+    "boundary": "This diagnostic measures the framing and storage policies of the host running the probe.",
+    "surfaces": ["src/routes/embed-probe.tsx", "src/features/host-probe"],
+    "checks": ["supabase/functions/mcp-probe/probe.test.ts", "worker/index.test.ts"]
+  },
+  {
+    "name": "Assistant on the developer's ChatGPT plan",
+    "delivery": "development-only",
+    "boundary": "The Vite development server runs the local credential keeper. The hosted workbench used by the release binary has no keeper.",
+    "surfaces": ["src/features/assistant", "vite-plugins/chatgpt-keeper.ts"],
+    "checks": ["tests/browser/assistant.spec.ts", "vite-plugins/chatgpt-keeper.test.ts"]
+  },
+  {
+    "name": "Native navigation, clipboard, deep links and browser handoff",
+    "delivery": "native",
+    "surfaces": ["mobile/App.tsx", "mobile/src/WorkspaceControls.tsx", "mobile/src/links.ts", "mobile/src/navigation.ts", "src/lib/mobileNavigation.ts"],
+    "checks": ["mobile/src/links.test.ts", "mobile/src/associations.test.ts", "mobile/src/navigation.test.ts", "worker/appLinks.test.ts", "tests/browser/navigation.spec.ts", "tests/mobile/workbench.spec.ts"],
+    "deviceCheck": "Open a project link with the app closed and running. Edit a note, then go back, open a pasted link and reload. Exercise the draft guard. Copy, share and open the canonical project link in the system browser."
+  },
+  {
+    "name": "Native file handoff",
+    "delivery": "native",
+    "surfaces": ["mobile/src/downloads.ts", "src/features/workbench/nativeDownload.ts"],
+    "checks": ["tests/mobile/editor-exports.spec.ts", "mobile/src/downloads.test.ts", "src/features/workbench/nativeDownload.test.ts", "tests/browser/export.spec.ts", "tests/browser/notion-export.spec.ts"],
+    "deviceCheck": "Save a note, drawing, ZIP and DOCX to another app on iOS and Android. Verify their names and bytes, and cancel a share without losing the workspace."
+  },
+  {
+    "name": "Native file switcher",
+    "delivery": "native",
+    "surfaces": ["mobile/src/FileSwitcher.tsx", "mobile/src/fileList.ts", "src/features/workbench/mobileFiles.ts"],
+    "checks": ["mobile/src/fileList.test.ts", "src/features/workbench/mobileFiles.test.ts", "tests/browser/focus.spec.ts"],
+    "deviceCheck": "From a project, open Files, filter by a nested path, and select a match. Confirm the shared editor opens the selected file while preserving the previous tab's draft."
+  },
+  {
+    "name": "iPhone project library",
+    "delivery": "native",
+    "surfaces": ["shared/libraryContract.ts", "mobile/src/LibraryScreen.tsx", "src/features/projects/mobileLibrary.ts"],
+    "checks": ["tests/mobile/library.spec.ts", "src/features/projects/mobileLibrary.test.ts", "mobile/src/librarySession.test.ts"],
+    "deviceCheck": "Open the local project signed out. Sign in, create and open a project, then use Full library to manage its members and categories. Verify the library after returning from another app."
+  },
+  {
+    "name": "iPhone source editor and typing recovery",
+    "delivery": "native",
+    "surfaces": ["shared/sourceContract.ts", "mobile/src/SourceEditorSheet.tsx", "mobile/src/sourceRecovery.ts", "mobile/src/sourceJournal.ts", "src/features/workbench/mobileSource.ts", "src/features/source/TouchSourceEditor.tsx", "shared/sourceText.ts"],
+    "checks": ["tests/mobile/source.spec.ts", "mobile/src/sourceSession.test.ts", "mobile/src/sourceJournal.test.ts", "src/features/source/touchText.test.ts", "src/features/workbench/mobileSource.test.ts"],
+    "deviceCheck": "Edit Markdown and D2 with the iPhone keyboard. Dictate, enter marked text, accept a completion, undo and save. Interrupt typing, restart and recover the draft; confirm a desktop change is preserved."
+  }
+]

@@ -17,6 +17,7 @@ import { ImportProjectButton, ImportReport, useProjectImport } from "./ImportPro
 import { LazyMembersDialog } from "./LazyMembersDialog"
 import { statusLabel, syncDot } from "./statusLabel"
 import { useBackgroundRefresh } from "./useBackgroundRefresh"
+import { useMobileLibrary } from "./useMobileLibrary"
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 const CategoryDialogs = lazy(() => import("./CategoryDialogs"))
@@ -170,14 +171,22 @@ export function ProjectList({ account, categorySelection }: { account: ProjectAc
     }
   }
 
+  const createAndOpen = async (name: string, current: () => boolean) => {
+    const id = await library.create(name)
+    if (!current()) return
+    await navigate({ href: projectHref(id) })
+    void library.syncProject(id)
+  }
+  useMobileLibrary({ kind: "account", state, online: account.online, error,
+    open: id => navigate({ href: projectHref(id) }), create: createAndOpen,
+  }, !categorySelection && !embedded ? library.partition + (account.online ? "/online" : "/offline") : null)
+
   const create = async (event: React.FormEvent) => {
     event.preventDefault()
     setError(null)
     try {
-      const id = await library.create(title)
+      await createAndOpen(title, () => true)
       setTitle("")
-      await navigate({ href: projectHref(id) })
-      void library.syncProject(id)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     }

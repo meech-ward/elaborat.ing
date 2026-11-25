@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react"
 import { parseConfig } from "@/lib/config"
 import { loadClient, supabaseConfigured } from "@/lib/supabase/client"
 import { withSignOutGuards, type BeforeSignOut } from "./beforeSignOut"
-import { forgetOfflineAccount, rememberOfflineAccount } from "./offlineAccount"
+import { forgetOfflineAccount, readOfflineAccount, rememberOfflineAccount } from "./offlineAccount"
 import { AuthController, type AuthState } from "./session"
 
 // One controller for the page, like the client it wraps. The client loads in
@@ -19,6 +19,14 @@ const LOADING: AuthState = { status: "loading" }
 const UNCONFIGURED = { status: "unconfigured" } as const
 export type AccountState = AuthState | typeof UNCONFIGURED
 
+function mobileWorkbench() {
+  return typeof window !== "undefined" && window === window.top && navigator.userAgent.includes("ElaboratingMobile/")
+}
+
+function invalidateMobileExport() {
+  window.dispatchEvent(new Event("elaborating:export-invalidated:v1"))
+}
+
 function notify() {
   for (const listener of [...listeners]) listener()
 }
@@ -32,8 +40,18 @@ function startAuth(): void {
     (client) => {
       const { supabaseUrl } = parseConfig(import.meta.env)
       const created = new AuthController(client)
+      let partition: string | null = null
       created.subscribe(() => {
         const state = created.getState()
+        if (mobileWorkbench()) {
+          // Match the project's effective account during a cold offline open.
+          // A same-user token refresh or connectivity change keeps the export.
+          const remembered = state.status === "error" ? readOfflineAccount() : null
+          const next = state.status === "ready" ? state.user.id
+            : remembered?.supabaseUrl === supabaseUrl ? remembered.userId : null
+          if (next !== partition) invalidateMobileExport()
+          partition = next
+        }
         if (state.status === "ready") {
           rememberOfflineAccount({ userId: state.user.id, email: state.email, supabaseUrl })
         }
@@ -80,6 +98,11 @@ export function registerBeforeSignOut(guard: BeforeSignOut): () => void {
   }
 }
 
+/** A native reload or authentication return must keep drafts before replacing the document. */
+export function withDepartureGuards(work: () => Promise<void>): Promise<void> {
+  return withSignOutGuards(guards, work)
+}
+
 /** Sign out after every guard has run. Rejects, without signing out, when a guard refuses. */
 export function signOut(): Promise<void> {
   return signOutAfter(async () => {})
@@ -96,6 +119,7 @@ export async function signOutAfter(work: () => Promise<void>, { ignoreGuards = f
   if (!current) return
   const finish = async () => {
     await work()
+    if (mobileWorkbench()) invalidateMobileExport()
     forgetOfflineAccount()
     await current.signOut()
   }

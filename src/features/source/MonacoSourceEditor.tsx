@@ -10,6 +10,7 @@ import { parseErrorPosition, type SourceEditorProps } from "./SourceEditor";
 import type { SourceEditorApi, SourceHandoff } from "./sourceBuffer";
 import type { RenderedPatchOptions, SourceSelection } from "./renderedHistory";
 import type { SourcePatch } from "@/features/document";
+import { MonacoFile } from "./monacoFile";
 import { languageForFormat } from "./modelSync";
 import { appendedFrom, mapThroughText } from "../document/writeIn";
 import { typeInSource, type SourceTypeIn } from "./sourceTypeIn";
@@ -41,13 +42,11 @@ const TYPING_MS = 3000;
 // A model keeps a file's byte order mark out of its text and offsets
 // (`getValue()` leaves it off) and gives it back when asked. The app's text
 // and offsets are the file's, mark included, so every exchange converts.
-const bomLength = (model: monaco.editor.ITextModel) => model.getValueLength(undefined, true) - model.getValueLength();
-/** The file's text, byte order mark included. */
-const fileText = (model: monaco.editor.ITextModel) => model.getValue(undefined, true);
-const positionAt = (model: monaco.editor.ITextModel, offset: number) => model.getPositionAt(offset - bomLength(model));
-const offsetAt = (model: monaco.editor.ITextModel, position: monaco.IPosition) => model.getOffsetAt(position) + bomLength(model);
-/** The model as the document sync reads and replaces it: the file's text. */
-const fileModel = (model: monaco.editor.ITextModel) => ({ getValue: () => fileText(model), setValue: (value: string) => model.setValue(value) });
+const files = new WeakMap<monaco.editor.ITextModel, MonacoFile>();
+const fileModel = (model: monaco.editor.ITextModel) => files.get(model)!;
+const fileText = (model: monaco.editor.ITextModel) => fileModel(model).getValue();
+const positionAt = (model: monaco.editor.ITextModel, offset: number) => fileModel(model).positionAt(offset);
+const offsetAt = (model: monaco.editor.ITextModel, position: monaco.IPosition) => fileModel(model).offsetAt(position);
 
 /**
  * Whether the person follows the end of the text: it is in view, or within
@@ -119,6 +118,8 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
         `inmemory://elaborating/${crypto.randomUUID()}.mdx`,
       ),
     );
+    const file = new MonacoFile(model, handoff.buffer.base());
+    files.set(model, file);
     modelRef.current = model;
     // The shell's sync, which already knows the text the parent has heard.
     const documentSync = handoff.documentSync;
@@ -437,8 +438,8 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
       model.onDidChangeContent((event) => {
         // Another text in place of this one (`setValue`): a new history.
         if (event.isFlush) recorded.clear();
-      }),
-      editor.onDidChangeModelContent(() => {
+        // The editor's view event can precede the model's public event. Publish
+        // here, after MonacoFile has applied that same change to the raw source.
         if (!applyingRendered) renderedGroup = undefined;
         if (replaying) return;
         const text = fileText(model);
@@ -483,13 +484,14 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
     };
     const api: SourceEditorApi = {
       async formatSource() {
-        const current = model.getValue();
+        const bom = file.getValue().startsWith("\uFEFF") ? "\uFEFF" : "";
+        const current = file.getValue().slice(bom.length);
         // Prettier loads on the first Format.
         const formatted = await formatMarkdown(current);
         if (model.isDisposed()) return false;
-        if (model.getValue() !== current) throw new Error("Format failed: the text changed while formatting. Try again.");
+        if (file.getValue() !== bom + current) throw new Error("Format failed: the text changed while formatting. Try again.");
         if (formatted === current) return false;
-        applyFormatted(formatted);
+        file.withText(bom + formatted, () => applyFormatted(formatted));
         return true;
       },
       applyExternalPatches(
@@ -497,7 +499,8 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
         options?: RenderedPatchOptions,
       ) {
         if (patches.length === 0) return;
-        const edits = patches.map((patch) => ({
+        const projected = file.projectPatches(patches);
+        const edits = projected.edits.map((patch) => ({
           range: monaco.Range.fromPositions(
             positionAt(model, patch.from),
             positionAt(model, patch.to),
@@ -515,11 +518,11 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
         const start = model.getAlternativeVersionId();
         applyingRendered = true;
         try {
-          editor.executeEdits(
+          file.withText(projected.next, () => editor.executeEdits(
             "elaborating.rendered-patch",
             edits,
             options?.after ? () => [selectionAt(options.after!)] : undefined,
-          );
+          ));
         } finally {
           applyingRendered = false;
         }
@@ -624,14 +627,12 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
         if (step.kind === "patches") api.applyExternalPatches([...step.patches], step.options);
         else if (step.kind === "history") api.history(step.direction);
         // The step is the whole file; the model keeps its byte order mark apart.
-        else applyFormatted(step.text.slice(bomLength(model)));
+        else file.withText(step.text, () => applyFormatted(step.text.replace(/^\uFEFF/,"")));
       }
     } finally {
       replaying = false;
     }
-    // Never show other text than the parent has (Monaco can change line
-    // endings); that costs the history, which only mixed line endings meet.
-    if (fileText(model) !== handoff.buffer.getValue()) model.setValue(handoff.buffer.getValue());
+    if (file.getValue() !== handoff.buffer.getValue()) file.setValue(handoff.buffer.getValue());
     handoff.attach(api);
     live.current.onShown?.();
 
@@ -645,6 +646,8 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
       modelRef.current = null;
       documentSyncRef.current = null;
       editor.dispose();
+      file.dispose();
+      files.delete(model);
       model.dispose();
     };
   }, []);
@@ -731,7 +734,7 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
             })),
           }
         : null;
-    const bom = bomLength(model);
+    const writtenOffset = writing === null ? null : offsetAt(model,model.getPositionAt(writing));
     const replaced = documentSyncRef.current?.receive(fileModel(model), { text: documentText, docId: documentId });
     // Writing in stops with the text it was writing into.
     if (replaced) typingRef.current = null;
@@ -756,8 +759,8 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
       }
       const from = appendedFrom(writeIn.before, writeIn.text);
       if (from !== null && editor && shown) {
-        const start = writing === null ? from : Math.min(from, mapThroughText(shown.text, documentText)(writing + bom));
-        typingRef.current = live.current.visible ? typeInSource(editor, start - bomLength(model), following) : null;
+        const start = writtenOffset === null ? from : Math.min(from, mapThroughText(shown.text, documentText)(writtenOffset));
+        typingRef.current = live.current.visible ? typeInSource(editor, model.getOffsetAt(positionAt(model,start)), following) : null;
         // Writing in brings it into view itself.
         if (following && !typingRef.current) revealNearTop(editor, positionAt(model, start).lineNumber, window.matchMedia("(prefers-reduced-motion: reduce)").matches);
       }

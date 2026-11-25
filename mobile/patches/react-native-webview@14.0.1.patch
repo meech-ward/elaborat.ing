@@ -1,0 +1,39 @@
+diff --git a/android/build.gradle b/android/build.gradle
+index ae141453b78b3f83243ece4fb5f2f63e43379dfe..b4d92eee7e3db5a18bbffd4893aba8caa56c09d9 100644
+--- a/android/build.gradle
++++ b/android/build.gradle
+@@ -111,4 +111,6 @@ dependencies {
+     implementation 'com.facebook.react:react-native:+'
+     implementation "org.jetbrains.kotlin:kotlin-stdlib:${safeExtGet('kotlinVersion')}"
+     implementation "androidx.webkit:webkit:${safeExtGet('webkitVersion')}"
++    implementation "androidx.credentials:credentials:1.6.0"
++    implementation "androidx.credentials:credentials-play-services-auth:1.6.0"
+ }
+diff --git a/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewClient.java b/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewClient.java
+index 209b85525f0ceadae168b7575de00eafe4dba1d0..b00a0b01a30f39a0eb0214261b1162756e789f95 100644
+--- a/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewClient.java
++++ b/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewClient.java
+@@ -134,6 +134,9 @@ public class RNCWebViewClient extends WebViewClient {
+ 
+     @Override
+     public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
++        if (!request.isForMainFrame()) {
++            return false;
++        }
+         final String url = request.getUrl().toString();
+         return this.shouldOverrideUrlLoading(view, url);
+     }
+diff --git a/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt b/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt
+index f83033b3597a425da159555233bacce250ccfce0..ae4db65dced8001b7e10da5e8316f780ed7b3ee6 100644
+--- a/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt
++++ b/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt
+@@ -73,6 +73,9 @@ class RNCWebViewManagerImpl(private val newArch: Boolean = false) {
+         context.addLifecycleEventListener(webView)
+         mWebViewConfig.configWebView(webView)
+         val settings = webView.settings
++        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_AUTHENTICATION)) {
++            WebSettingsCompat.setWebAuthenticationSupport(settings, WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_APP)
++        }
+         settings.builtInZoomControls = true
+         settings.displayZoomControls = false
+         settings.domStorageEnabled = true

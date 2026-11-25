@@ -1,4 +1,4 @@
-import { useId, useState } from "react"
+import { useId, useLayoutEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Label } from "@/components/ui/label"
@@ -14,12 +14,27 @@ type Snapshot = Awaited<ReturnType<ReturnType<typeof fileStoreFor>["snapshot"]>>
 class NothingToDownload extends Error {}
 
 /** Builds the .zip; the archive code (with fflate) loads on the first download. */
-async function save(snapshot: Snapshot, title: string, drafts: boolean) {
+async function save(snapshot: Snapshot, title: string, drafts: boolean, signal: AbortSignal) {
   const { filesToDownload, zipName, zipProject } = await import("./projectArchive")
+  if (signal.aborted) return
   const files = filesToDownload(snapshot.files, drafts)
   if (files.length === 0 && snapshot.folders.length === 0) throw new NothingToDownload("Nothing to download: this project has no saved files or folders yet.")
   const zip = zipProject(files, snapshot.folders)
   downloadBlob(new Blob([zip], { type: "application/zip" }), zipName(title))
+}
+
+/** Open and snapshot belong to the same mounted account as the eventual handoff. */
+export async function prepareProjectDownload(signal: AbortSignal, open: () => Promise<boolean>, read: () => Promise<Snapshot>) {
+  let found: boolean
+  try { found = await open() } catch (cause) {
+    if (cause instanceof RemoteError && cause.kind === "network") throw new Error("This project is not on this device yet, and downloading it needs a connection.")
+    throw cause
+  }
+  signal.throwIfAborted()
+  if (!found) throw new Error("This project is not on this device or the server.")
+  const snapshot = await read()
+  signal.throwIfAborted()
+  return snapshot
 }
 
 /**
@@ -29,37 +44,47 @@ async function save(snapshot: Snapshot, title: string, drafts: boolean) {
  * whether to include them; otherwise the download starts at once.
  */
 export function useProjectDownload(library: ProjectLibrary, onError: (message: string) => void, onNotice: (message: string) => void) {
-  const [asking, setAsking] = useState<{ title: string; snapshot: Snapshot } | null>(null)
+  const [asking, setAsking] = useState<{ title: string; snapshot: Snapshot; signal: AbortSignal; library: ProjectLibrary } | null>(null)
+  const lifetime = useRef<AbortController | null>(null)
+  useLayoutEffect(() => {
+    lifetime.current = new AbortController()
+    function invalidate() {
+      lifetime.current?.abort()
+      lifetime.current = new AbortController()
+      setAsking(null)
+    }
+    window.addEventListener("elaborating:export-invalidated:v1", invalidate)
+    return () => {
+      window.removeEventListener("elaborating:export-invalidated:v1", invalidate)
+      lifetime.current?.abort()
+      lifetime.current = null
+    }
+  }, [library])
   const report = (cause: unknown) => {
     if (cause instanceof NothingToDownload) onNotice(cause.message)
     else onError(`Not downloaded: ${cause instanceof Error ? cause.message : String(cause)}`)
   }
 
   const start = async (projectId: string, title: string) => {
+    const signal = lifetime.current?.signal
+    if (!signal) return
     try {
-      let found: boolean
-      try {
-        found = await library.openComplete(projectId)
-      } catch (cause) {
-        if (cause instanceof RemoteError && cause.kind === "network") throw new Error("This project is not on this device yet, and downloading it needs a connection.")
-        throw cause
-      }
-      if (!found) throw new Error("This project is not on this device or the server.")
-      const snapshot = await fileStoreFor(library, projectId).snapshot()
-      if (snapshot.files.some((file) => file.draft !== null)) setAsking({ title, snapshot })
-      else await save(snapshot, title, false)
+      const snapshot = await prepareProjectDownload(signal, () => library.openComplete(projectId), () => fileStoreFor(library, projectId).snapshot())
+      if (signal.aborted) return
+      if (snapshot.files.some((file) => file.draft !== null)) setAsking({ title, snapshot, signal, library })
+      else await save(snapshot, title, false, signal)
     } catch (cause) {
-      report(cause)
+      if (!signal.aborted) report(cause)
     }
   }
 
-  const dialog = asking ? (
+  const dialog = asking?.library === library ? (
     <DownloadDialog
       title={asking.title}
       drafts={asking.snapshot.files.filter((file) => file.draft !== null).length}
       onDownload={(drafts) => {
         setAsking(null)
-        save(asking.snapshot, asking.title, drafts).catch(report)
+        save(asking.snapshot, asking.title, drafts, asking.signal).catch(cause => { if (!asking.signal.aborted) report(cause) })
       }}
       onClose={() => setAsking(null)}
     />

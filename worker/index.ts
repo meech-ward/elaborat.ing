@@ -23,8 +23,9 @@
 
 import { frameAncestors } from "./frameAncestors.ts";
 import { AGENT_PREVIEW_PATH, handleAgentPreview, type AgentPreviewEnv, type PreviewExecutionContext } from './agentPreview.ts';
+import { appLinkResponse, type AppLinkConfig } from "./appLinks.ts";
 
-export interface Env extends AgentPreviewEnv {
+export interface Env extends AgentPreviewEnv, AppLinkConfig {
   ASSETS: { fetch(request: Request): Promise<Response> };
   MCP_UPSTREAM?: string;
   /**
@@ -56,7 +57,7 @@ export function mcpPath(pathname: string): string | null {
   return null;
 }
 
-export const OPENAI_CHALLENGE_PATH = "/.well-known/openai-apps-challenge";
+const OPENAI_CHALLENGE_PATH = "/.well-known/openai-apps-challenge";
 
 /** The domain check's answer: the token as plain text, or not found when none is set. */
 function openAiChallenge(env: Env): Response {
@@ -86,6 +87,8 @@ const PROBE_PREFIX = "/mcp-probe";
 export async function handle(request: Request, env: Env, fetcher: typeof fetch = fetch, background?: PreviewExecutionContext): Promise<Response> {
   const url = new URL(request.url);
   if (url.pathname === AGENT_PREVIEW_PATH) return handleAgentPreview(request, env, background);
+  const appLink = appLinkResponse(url.pathname, request.method, env);
+  if (appLink) return appLink;
   if (url.pathname === OPENAI_CHALLENGE_PATH) return openAiChallenge(env);
   const read = request.method === "GET" || request.method === "HEAD";
   if (read && url.pathname.startsWith('/s/')) {

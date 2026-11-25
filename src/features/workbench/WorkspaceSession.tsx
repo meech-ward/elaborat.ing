@@ -4,6 +4,7 @@ import type { DocumentEmbedSessions, EmbeddedDocumentView } from "./documentEmbe
 import { Banner, BannerAction, EDITOR_VIEWS, SplitPanes, commandShortcut, confirmAction, isApplePlatform, type EditorView, type MenuEntry } from "@/features/design-system";
 import { FileHeader } from "./FileHeader";
 import { isStaleCleanDraft } from "./draftPersistence";
+import { useMobileSource } from "./useMobileSource";
 import { useCompactWorkbench } from "./compactWorkbench";
 import { embedded, openInNewTab } from "@/features/embed/mode";
 import { ARRIVAL_WAIT_MS, ARRIVING_REVISION, type TabFile } from "./tabs";
@@ -90,6 +91,7 @@ function sameImages(a: Record<string, ImagePreview>, b: Record<string, ImagePrev
  */
 export function WorkspaceSession({
   client,
+  localFileId,
   initial,
   active,
   workspacePaths,
@@ -111,6 +113,7 @@ export function WorkspaceSession({
   replacementEpoch = 0,
 }: {
   client: WorkspaceStore;
+  localFileId?: string;
   initial: TabFile;
   active: boolean;
   workspacePaths: readonly string[];
@@ -1212,6 +1215,32 @@ export function WorkspaceSession({
   const inSource = view !== "rendered" || !isNote;
   const inRendered = isNote && view !== "source";
   const conflict = openFile.save.stage === "conflict" ? openFile.save : null;
+
+  useMobileSource(active, () => {
+    if (!client.projectId || !localFileId || !editorApi.current || openFile.baseRevision === ARRIVING_REVISION) return null;
+    const current = store.snapshot();
+    return {
+      ...current, projectId: client.projectId, path: initial.path, identity: current.docId,
+      recoveryKey: JSON.stringify([client.persistenceKey, localFileId]),
+      editable: !frozen.current && !renderedPendingRef.current && !savingRef.current && !conflict && !conflicted && !openFile.serverChanged,
+      place: () => editorApi.current?.place() ?? null,
+      apply: edit => handlePatch(edit.revision, [{
+        from: edit.from, to: edit.to, insert: edit.insert, expected: current.text.slice(edit.from, edit.to),
+      }], { before: { anchor: edit.before.start, head: edit.before.end }, after: { anchor: edit.after.start, head: edit.after.end } }),
+      history: direction => {
+        const { anchor, head } = handleHistory(direction).selection;
+        return { start: Math.min(anchor, head), end: Math.max(anchor, head) };
+      },
+      persist: () => client.persistDrafts([{ path: initial.path, content: current.text, baseRevision: openFile.baseRevision }]),
+      save: saveDocument,
+      complete: async at => {
+        const { completeSource } = await import("../source/completions");
+        return completeSource({ text: current.text, offset: at, language: editorLanguageForPath(initial.path),
+          workspacePaths: otherPaths, componentCatalog: componentState.environment?.catalog });
+      },
+      advanced: () => switchMode("source"),
+    };
+  });
 
   const save = useCallback(() => { void saveDocument(); }, [saveDocument]);
   const sourceSave = useCallback(() => {

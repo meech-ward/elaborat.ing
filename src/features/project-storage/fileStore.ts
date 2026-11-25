@@ -24,6 +24,8 @@ import {
 
 export type FileRef = {
   path: string
+  /** Device-local file identity; follows moves and changes when a file is replaced. */
+  localId?: string
   kind?: "text" | "image"
   asset?: ImageAsset | null
   /** Token of the saved copy, or "" when the file has never been saved. */
@@ -171,6 +173,7 @@ export class ProjectFileStore {
     if (content === null) return null
     return {
       path: file.path,
+      localId: file.localId,
       content,
       savedContent: saved,
       ...(file.kind === "image" ? { kind: "image" as const, asset: file.draft?.asset ?? file.asset ?? null } : {}),
