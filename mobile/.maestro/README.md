@@ -8,6 +8,8 @@ maestro --device "$DEVICE_ID" test -e WORKSPACE_ORIGIN=https://elaborat.ing mobi
 
 For a self-hosted build, pass its configured HTTPS origin. The flow opens the privacy page from the native Tools sheet, checks Back, and follows a custom link to the guest project's welcome note. It reads the file list and preserves existing app data. This uses the installed binary and the web deployment it points to.
 
+To check iOS link delivery during startup, run `mobile/.maestro/ios-startup-link.sh "$DEVICE_ID"` with Maestro on your path and the signed-out guest welcome note available. The script checks a cold launch, two immediate links, two different links in quick succession, and a warm link. The operating system delivers the links before Maestro checks the workspace.
+
 To exercise the native file switcher and source export, install a candidate pointing to a deployment of the same checkout. Run the following on an English-language test device with the default guest project.
 
 ```sh

@@ -154,6 +154,21 @@ and defines the shared and native release gates. The [iPhone implementation
 sequence](../docs/mobile-parity.md#implementation-sequence) lists the work
 and its physical-device acceptance checks.
 
+### Run a local guest preview
+
+From the repository root, build a workbench for a device-local project. Pick an
+unused loopback port for the placeholder backend. This keeps guest data in
+the browser or app. Account and multi-device testing requires a configured
+Supabase instance.
+
+```sh
+VITE_SUPABASE_URL=https://127.0.0.1:54999 bun run build:browser-test --outDir mobile/build/local-workbench
+bunx --no-install vite preview --host 127.0.0.1 --port 8468 --outDir mobile/build/local-workbench
+```
+
+Open `http://127.0.0.1:8468` and choose **Start writing**. The installed
+iPhone app uses a trusted HTTPS workbench as described below.
+
 ### Test the installed candidate
 
 Run the [Maestro flows](.maestro/README.md) on a dedicated device with the
@@ -188,6 +203,7 @@ and project-loading checks passed with the current web implementation.
 
 | Surface | Result |
 | --- | --- |
+| Installed iOS project links | On the Release simulator, a custom link opened the requested note from a cold start, immediately after opening the app, during two quick links and when the app was already running. The last of the two links opened. [Installed link regression](.maestro/ios-startup-link.sh) |
 | Installed app and hosted workbench | Opened the privacy page from native Tools, navigated back and deep-linked to the device-local welcome note. Export opened Save to Files and dismissing the chooser returned to the note. |
 | Installed app and candidate workbench | Searched for the welcome note from a diagram using the native file finder. The source export opened the system share sheet. Its 992 bytes matched the seeded file exactly. |
 | Offline local project | After the service worker took control, the staging HTTPS server was stopped. The app relaunched and rendered the welcome note from its local project. |

@@ -56,7 +56,7 @@ const router = createRouter({
 
 if (!embedded && window === window.top && navigator.userAgent.includes("ElaboratingMobile/1")) {
   void import("./lib/mobileNavigation").then(({ installMobileNavigation }) => {
-    installMobileNavigation(path => router.history.push(path))
+    installMobileNavigation(router)
   })
 }
 

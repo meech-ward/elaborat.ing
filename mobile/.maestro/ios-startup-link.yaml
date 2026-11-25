@@ -1,0 +1,7 @@
+appId: ing.elaborat.mobile
+name: Verify iOS opened the linked guest note
+---
+- extendedWaitUntil:
+    visible: "Back to files and projects"
+    timeout: 30000
+- assertVisible: "(?i).*Welcome to elaborat.ing.*"

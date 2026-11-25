@@ -38,6 +38,7 @@ function Workspace() {
   const [pageHistory, setPageHistory] = useState({ back: false, forward: false })
   const [capability] = useState(randomUUID)
   const ready = useRef(false)
+  const firstPageLoaded = useRef(false)
   const pending = useRef<NavigationIntent | null>(null)
   const afterEditor = useRef<NavigationIntent | null>(null)
   const authenticating = useRef(false)
@@ -108,8 +109,14 @@ function Workspace() {
         if (authLinkDelivered.current) return
         authLinkDelivered.current = true
       }
-      if (launchResolved) navigate({ action: "open", url })
-      else firstLink = url
+      if (!launchResolved) firstLink = url
+      else if (!firstPageLoaded.current) {
+        // A link can arrive while the initial Home document is still loading.
+        // Make it the first workspace instead of sending a command into Home.
+        setFailed(false)
+        setInitialUrl(url)
+        setReloadKey(key => key + 1)
+      } else navigate({ action: "open", url })
     })
     // Subscribe before reading the launch URL so a second link cannot get lost.
     void Linking.getInitialURL().catch(() => null).then(link => {
@@ -160,7 +167,8 @@ function Workspace() {
     pending.current = null
     ready.current = false
     setFailed(false)
-    setInitialUrl(intent?.action === "open" ? intent.url : currentUrl)
+    const lastWorkspace = firstPageLoaded.current ? currentUrl : initialUrl ?? currentUrl
+    setInitialUrl(intent?.action === "open" ? intent.url : lastWorkspace)
     setReloadKey(key => key + 1)
   }
 
@@ -217,6 +225,7 @@ function Workspace() {
               }}
               onLoad={({nativeEvent}) => {
                 if (classifyLink(nativeEvent.url, origin) !== "workbench") return
+                firstPageLoaded.current = true
                 ready.current = true
                 const intent = pending.current
                 pending.current = null
