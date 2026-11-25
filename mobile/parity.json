@@ -111,8 +111,8 @@
   {
     "name": "Native navigation, clipboard, deep links and browser handoff",
     "delivery": "native",
-    "surfaces": ["mobile/App.tsx", "mobile/src/WorkspaceControls.tsx", "mobile/src/links.ts", "mobile/src/navigation.ts", "src/lib/mobileNavigation.ts"],
-    "checks": ["tests/mobile/sync-conflicts.spec.ts", "mobile/src/links.test.ts", "mobile/src/associations.test.ts", "mobile/src/navigation.test.ts", "worker/appLinks.test.ts", "tests/browser/navigation.spec.ts", "tests/mobile/workbench.spec.ts"],
+    "surfaces": ["mobile/App.tsx", "mobile/src/WorkspaceControls.tsx", "mobile/src/links.ts", "mobile/src/incomingLinks.ts", "mobile/src/navigation.ts", "src/lib/mobileNavigation.ts"],
+    "checks": ["mobile/src/incomingLinks.test.ts", "tests/mobile/sync-conflicts.spec.ts", "mobile/src/links.test.ts", "mobile/src/associations.test.ts", "mobile/src/navigation.test.ts", "worker/appLinks.test.ts", "tests/browser/navigation.spec.ts", "tests/mobile/workbench.spec.ts"],
     "deviceCheck": "Open a project link with the app closed, immediately after a normal launch, and while the app is already running. Edit a note, then go back, open a pasted link and reload. Exercise the draft guard. Copy, share and open the canonical project link in the system browser."
   },
   {

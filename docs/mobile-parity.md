@@ -22,6 +22,12 @@ the same deployed web feature once each client accepts the web update. A
 client using a cached offline release catches up after reconnecting. The
 native app has its own on-device web storage, separate from Safari or Chrome.
 
+On iPhone, the shell subscribes to incoming URLs before reading both the
+cold launch URL and the one Expo retained while JavaScript was starting.
+A newer live link takes precedence. The trusted destination can replace
+the first loading page, and callbacks from the replaced web view are
+ignored. [Incoming link handling](../mobile/src/incomingLinks.ts)
+
 Native code owns incoming links, hardware back, the workspace tools sheet,
 the system browser and share sheets. A native file search draws from the
 active workbench's file list and returns selections to its guarded router.

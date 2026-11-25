@@ -225,7 +225,7 @@ history and private comment handoffs. All 62 phone-browser journeys passed
 on iPhone WebKit and touch Chromium, including a passing journey on each
 engine for every shared feature area. The 104 affected desktop browser
 checks passed. The app and Worker suite passed 1,838 tests, the native
-suite passed 31, and the two affected Edge Functions passed 220. All seven
+suite passed 36, and the two affected Edge Functions passed 220. All seven
 web first-paint budgets passed. The production web build and unsigned
 iPhoneOS Release archive were rebuilt locally.
 

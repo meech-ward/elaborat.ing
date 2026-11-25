@@ -1,5 +1,6 @@
 import Constants from "expo-constants"
 import { randomUUID } from "expo-crypto"
+import { clearInitialURL, getLinkingURL } from "expo-linking"
 import * as Browser from "expo-web-browser"
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { ActivityIndicator, Alert, Appearance, AppState, BackHandler, Linking, Platform, StatusBar, StyleSheet, Text, useColorScheme, View } from "react-native"
@@ -8,6 +9,7 @@ import { WebView } from "react-native-webview"
 import * as z from "zod/mini"
 import { createDownloads } from "./src/downloads"
 import { FileSwitcher, useFileSwitcher } from "./src/FileSwitcher"
+import { listenForWorkspaceLinks } from "./src/incomingLinks"
 import { classifyLink, workbenchLink } from "./src/links"
 import { historyScript, navigationScript, oauthReturn, type NavigationIntent } from "./src/navigation"
 import { WorkspaceControls } from "./src/WorkspaceControls"
@@ -39,10 +41,13 @@ function Workspace() {
   const [capability] = useState(randomUUID)
   const ready = useRef(false)
   const firstPageLoaded = useRef(false)
+  const openingUrl = useRef<string | null>(null)
+  const viewGeneration = useRef(0)
   const pending = useRef<NavigationIntent | null>(null)
   const afterEditor = useRef<NavigationIntent | null>(null)
   const authenticating = useRef(false)
   const authLinkDelivered = useRef(false)
+  const browserCallback = useRef<string | null>(null)
   const source = useMemo(() => initialUrl ? { uri: initialUrl } : undefined, [initialUrl])
   const inject = useCallback((script: string) => browser.current?.injectJavaScript(script), [])
   const switcher = useFileSwitcher(origin, capability, currentUrl, inject)
@@ -96,36 +101,34 @@ function Workspace() {
     return () => changes.remove()
   }, [editing, inject])
 
-  useEffect(() => {
-    let active = true
-    let launchResolved = false
-    let firstLink: string | null = null
-    const links = Linking.addEventListener("url", event => {
-      const url = workbenchLink(event.url, origin)
-      if (!url) return
-      // Some OS versions deliver the verified callback through Linking as well
-      // as the pending system browser session. Let the first delivery win.
-      if (authenticating.current && new URL(url).pathname === "/sign-in") {
+  useEffect(() => listenForWorkspaceLinks(origin, {
+    subscribe: receive => {
+      const subscription = Linking.addEventListener("url", event => receive(event.url))
+      return () => subscription.remove()
+    },
+    getInitial: () => Linking.getInitialURL(),
+    getRetained: () => Platform.OS === "ios" ? getLinkingURL() : null,
+    clearRetained: clearInitialURL,
+  }, url => {
+    openingUrl.current = url
+    setInitialUrl(url)
+  }, url => {
+    // The browser and Linking may both deliver this authentication callback.
+    if (new URL(url).pathname === "/sign-in") {
+      if (browserCallback.current === url) { browserCallback.current = null; return }
+      if (authenticating.current) {
         if (authLinkDelivered.current) return
         authLinkDelivered.current = true
       }
-      if (!launchResolved) firstLink = url
-      else if (!firstPageLoaded.current) {
-        // A link can arrive while the initial Home document is still loading.
-        // Make it the first workspace instead of sending a command into Home.
-        setFailed(false)
-        setInitialUrl(url)
-        setReloadKey(key => key + 1)
-      } else navigate({ action: "open", url })
-    })
-    // Subscribe before reading the launch URL so a second link cannot get lost.
-    void Linking.getInitialURL().catch(() => null).then(link => {
-      if (!active) return
-      launchResolved = true
-      setInitialUrl(firstLink ?? workbenchLink(link ?? null, origin) ?? origin + "/")
-    })
-    return () => { active = false; links.remove() }
-  }, [navigate])
+    }
+    if (firstPageLoaded.current) { navigate({ action: "open", url }); return }
+    if (openingUrl.current === url) return
+    // Replace the first WebView if a different link arrives while it loads.
+    openingUrl.current = url
+    setFailed(false)
+    setInitialUrl(url)
+    setReloadKey(++viewGeneration.current)
+  }), [navigate])
 
   const hasPreviousEntry = nativeHistory.back || pageHistory.back
   const back = hasPreviousEntry || currentUrl !== origin + "/"
@@ -149,12 +152,16 @@ function Workspace() {
       if (callback) {
         if (authenticating.current) return
         authenticating.current = true
+        browserCallback.current = null
         authLinkDelivered.current = false
         try {
           const result = await Browser.openAuthSessionAsync(url, callback, { preferUniversalLinks: true })
           if (result.type === "success" && !authLinkDelivered.current) {
             const target = workbenchLink(result.url, origin)
-            if (target && new URL(target).pathname === "/sign-in") navigate({ action: "open", url: target })
+            if (target && new URL(target).pathname === "/sign-in") {
+              browserCallback.current = target
+              navigate({ action: "open", url: target })
+            }
           }
         } finally { authenticating.current = false }
       } else if (/^https?:/i.test(url)) await Browser.openBrowserAsync(url)
@@ -169,10 +176,11 @@ function Workspace() {
     setFailed(false)
     const lastWorkspace = firstPageLoaded.current ? currentUrl : initialUrl ?? currentUrl
     setInitialUrl(intent?.action === "open" ? intent.url : lastWorkspace)
-    setReloadKey(key => key + 1)
+    setReloadKey(++viewGeneration.current)
   }
 
   function loadFailed() {
+    if (reloadKey !== viewGeneration.current) return
     ready.current = false
     editing.disconnect()
     library.reset()
@@ -215,6 +223,7 @@ function Workspace() {
               injectedJavaScriptForMainFrameOnly
               injectedJavaScript={historyScript(origin, capability) + downloads.script + switcher.script + iosScript}
               onLoadStart={() => {
+                if (reloadKey !== viewGeneration.current) return
                 ready.current = false
                 downloads.reset()
                 switcher.reset()
@@ -224,20 +233,21 @@ function Workspace() {
                 setPageHistory({ back: false, forward: false })
               }}
               onLoad={({nativeEvent}) => {
-                if (classifyLink(nativeEvent.url, origin) !== "workbench") return
+                if (reloadKey !== viewGeneration.current || classifyLink(nativeEvent.url, origin) !== "workbench") return
                 firstPageLoaded.current = true
+                openingUrl.current = null
                 ready.current = true
                 const intent = pending.current
                 pending.current = null
                 if (intent) navigate(intent)
               }}
               onNavigationStateChange={state => {
-                if (classifyLink(state.url, origin) !== "workbench") return
+                if (reloadKey !== viewGeneration.current || classifyLink(state.url, origin) !== "workbench") return
                 setCurrentUrl(origin + new URL(state.url).pathname)
                 setNativeHistory({ back: state.canGoBack, forward: state.canGoForward })
               }}
               onMessage={({ nativeEvent: { url, data } }) => {
-                if (classifyLink(url, origin) !== "workbench") return
+                if (reloadKey !== viewGeneration.current || classifyLink(url, origin) !== "workbench") return
                 if (Platform.OS === "ios" && data.startsWith('{"type":"comment-') && comments.receive(url, data)) return
                 if (Platform.OS === "ios" && data.startsWith('{"type":"source-') && editing.receive(url, data)) return
                 if (Platform.OS === "ios" && data.startsWith('{"type":"library-') && library.receive(url, data)) return
