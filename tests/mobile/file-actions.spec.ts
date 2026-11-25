@@ -41,7 +41,13 @@ test("touch menus rename, move and delete unopened files without leaving the act
 
   await choose(page, "log.md", "Rename")
   const renameFile = page.getByRole("dialog", { name: "Rename in the workspace root" })
-  await renameFile.getByRole("textbox", { name: "New file name" }).fill("field.md")
+  const name = renameFile.getByRole("textbox", { name: "New file name" })
+  await expect(name).toBeFocused()
+  // The dialog selects the stem and keeps the extension when the user types.
+  await expect.poll(() => name.evaluate((field: HTMLInputElement) =>
+    field.value.substring(field.selectionStart!, field.selectionEnd!))).toBe("log")
+  await page.keyboard.insertText("field")
+  await expect(name).toHaveValue("field.md")
   await renameFile.getByRole("button", { name: "Rename", exact: true }).tap()
   await expect.poll(() => fake.server.content(id, "index.md")).toContain("(field.md)")
 

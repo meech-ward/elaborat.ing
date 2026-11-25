@@ -221,7 +221,7 @@ A separate release checkout applied the mobile changes to web commit
 and project-loading checks passed with the current web implementation.
 
 The integrated local release also includes the active web checkout’s file
-history and private comment handoffs. All 60 phone-browser journeys passed
+history and private comment handoffs. All 62 phone-browser journeys passed
 on iPhone WebKit and touch Chromium, including a passing journey on each
 engine for every shared feature area. The 104 affected desktop browser
 checks passed. The app and Worker suite passed 1,838 tests, the native
