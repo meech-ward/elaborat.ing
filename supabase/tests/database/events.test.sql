@@ -6,7 +6,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(111);
+select no_plan();
 
 -- Alice owns the project; Bob is an editor. Frank has nothing to do with it.
 -- Each has an agent connected (Claude); Alice also has a second one.
@@ -80,6 +80,11 @@ create function pg_temp.file_id(file_path text)
 returns uuid
 language sql
 as $$ select id from public.project_files where project_id = pg_temp.project() and path = file_path $$;
+
+create function pg_temp.version(file_path text)
+returns bigint
+language sql
+as $$ select version from public.project_files where project_id = pg_temp.project() and path = file_path $$;
 
 -- Start a thread on a file's whole text, as the caller.
 create function pg_temp.start(n integer, file_path text, ask boolean default false)
@@ -173,7 +178,7 @@ select function_privs_are('public', 'delete_event_subscription', array['uuid', '
 select is(
   (select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
    where n.nspname = 'private'
-     and p.proname in ('comment_event_delivery', 'queue_comment_events', 'sweep_comment_events', 'wake_event_sender',
+     and p.proname in ('comment_event_delivery', 'queue_comment_event', 'queue_ask_agent_events', 'sweep_comment_events', 'wake_event_sender',
                        'agent_connected', 'person_can_read_project', 'forget_event_subscription_secrets',
                        'prepare_event_subscription', 'save_event_subscription', 'delete_event_subscription')
      and (has_function_privilege('authenticated', p.oid, 'execute') or has_function_privilege('anon', p.oid, 'execute'))),
@@ -427,8 +432,8 @@ select is(pg_temp.queued(1) - current_setting('test.queued1')::bigint, 1::bigint
 select is(
   (select message ->> 'commentId' from pgmq.q_comment_events
    where message ->> 'subscriptionId' = pg_temp.sub(1) order by msg_id desc limit 1),
-  pg_temp.r(10)::text,
-  'with her latest comment on the thread as a person, not her agent''s or Bob''s'
+  pg_temp.r(12)::text,
+  'with the latest human review comment on the requested thread, never an agent reply'
 );
 select is(pg_temp.queued(3) - current_setting('test.queued3')::bigint, 0::bigint, 'Bob''s agent gets nothing');
 select is(pg_temp.requests() - current_setting('test.requests')::bigint, 1::bigint, 'and the sender is woken once');
@@ -437,11 +442,12 @@ select is(pg_temp.delivery(1, pg_temp.r(10)) ->> 'deliver', 'true', 'Delivery ch
 select set_config('test.queued', pg_temp.queued_total()::text, true);
 set local role authenticated;
 select lives_ok($$ select public.set_comment_ask_agent(pg_temp.t(2), false) $$, 'She turns it off');
-select lives_ok($$ select public.set_comment_ask_agent(pg_temp.t(4), false) $$, 'and off for her resolved thread');
-select lives_ok($$ select public.set_comment_ask_agent(pg_temp.t(4), true) $$, 'then on again');
+select lives_ok($$ select public.resolve_comment(pg_temp.t(2)) $$, 'then resolves the withdrawn thread');
+select throws_ok($$ select public.set_comment_ask_agent(pg_temp.t(4), true) $$,
+  '55000', 'Only open threads can be handed to an agent', 'A resolved thread refuses a new request');
 reset role;
 select is(pg_temp.queued_total() - current_setting('test.queued')::bigint, 0::bigint,
-  'Turning it off queues nothing, and neither does turning it on for a resolved thread');
+  'Withdrawal, resolution and a refused request queue nothing');
 
 ------------------------------------------------------------------------------
 -- Reopening a resolved thread that asks an agent.
@@ -483,6 +489,70 @@ select is(
 );
 
 ------------------------------------------------------------------------------
+-- A handoff follows its asker, including a reviewer thread and an owner-only
+-- link discussion. It never subscribes someone else's agent implicitly.
+
+select set_config('test.queued1', pg_temp.queued(1)::text, true);
+select set_config('test.queued3', pg_temp.queued(3)::text, true);
+set local role authenticated;
+select pg_temp.act('bob');
+select lives_ok($$ select public.set_comment_ask_agent(pg_temp.t(1), true, 'Check the reviewer dates') $$,
+  'Bob asks his agent about the thread Alice started');
+reset role;
+select is(pg_temp.queued(3) - current_setting('test.queued3')::bigint, 1::bigint,
+  'The request queues Bob own agent');
+select is(pg_temp.queued(1) - current_setting('test.queued1')::bigint, 0::bigint,
+  'It does not wake Alice agent');
+select is(pg_temp.delivery(3, pg_temp.opening(1)) ->> 'deliver', 'true',
+  'Bob agent may receive the original review through his explicit request');
+set local role authenticated;
+select lives_ok($$ select public.set_comment_ask_agent(pg_temp.t(1), false) $$, 'Bob withdraws his own request');
+reset role;
+select is(pg_temp.delivery(3, pg_temp.opening(1)) ->> 'reason', 'not_asked',
+  'A queued event is rechecked after withdrawal');
+
+create temp table event_link_state(value jsonb);
+grant all on table event_link_state to authenticated;
+set local role authenticated;
+select pg_temp.act('alice');
+insert into pg_temp.event_link_state select public.set_file_share(pg_temp.project(), pg_temp.file_id('notes/a.md'), true);
+select pg_temp.act('bob');
+select lives_ok($$ select public.add_file_share_comment((select value ->> 'token' from pg_temp.event_link_state),
+  pg_temp.t(7), pg_temp.r(30), pg_temp.version('notes/a.md'), '{"kind":"document"}', 'Public reviewer feedback') $$,
+  'A person leaves public link feedback');
+reset role;
+select set_config('test.queued1', pg_temp.queued(1)::text, true);
+select set_config('test.queued3', pg_temp.queued(3)::text, true);
+set local role authenticated;
+select pg_temp.act('alice');
+select lives_ok($$ select public.set_comment_ask_agent(pg_temp.t(7), true, 'Take the reviewer suggestion') $$,
+  'The owner explicitly hands the link thread to her own agent');
+reset role;
+select is(pg_temp.queued(1) - current_setting('test.queued1')::bigint, 1::bigint,
+  'The link handoff queues the owner agent');
+select is(pg_temp.queued(3) - current_setting('test.queued3')::bigint, 0::bigint,
+  'The public reviewer agent gets no implicit handoff');
+select is(pg_temp.delivery(1, pg_temp.r(30)) #>> '{data,source}', 'link',
+  'An authorized owner event labels the discussion as a link');
+select is(pg_temp.delivery(1, pg_temp.r(30)) ->> 'deliver', 'true',
+  'The owner agent receives public reviewer feedback through its private handoff');
+select set_config('test.queued', pg_temp.queued_total()::text, true);
+set local role authenticated;
+select pg_temp.act('alice', 'claude');
+select lives_ok($$ select public.answer_link_comment(pg_temp.t(7), pg_temp.r(31), 'Private answer.', pg_temp.version('notes/a.md')) $$,
+  'The owner agent answers the link request privately');
+reset role;
+select is(pg_temp.queued_total() - current_setting('test.queued')::bigint, 0::bigint,
+  'A private agent answer cannot wake an agent loop');
+insert into public.project_members(project_id, user_id, role, accepted_at)
+values(pg_temp.project(), pg_temp.id('alice'), 'editor', now());
+update public.projects set owner_id=pg_temp.id('bob') where id=pg_temp.project();
+select is(pg_temp.delivery(1, pg_temp.r(30)) ->> 'reason', 'not_asked',
+  'Ownership is rechecked before a link event delivers, even when the former owner is still an editor');
+update public.projects set owner_id=pg_temp.id('alice') where id=pg_temp.project();
+delete from public.project_members where project_id=pg_temp.project() and user_id=pg_temp.id('alice');
+
+------------------------------------------------------------------------------
 -- What delivery checks again.
 
 select is(
@@ -492,14 +562,14 @@ select is(
     'url', 'https://receiver.example.com/cb',
     'secrets', jsonb_build_array(pg_temp.secret('k')),
     'data', jsonb_build_object(
-      'project_id', pg_temp.project(), 'path', 'notes/a.md', 'thread_id', pg_temp.t(1),
+      'project_id', pg_temp.project(), 'source', 'project', 'path', 'notes/a.md', 'thread_id', pg_temp.t(1),
       'comment_id', pg_temp.opening(1), 'quote', '', 'text', 'Thread 1'
     )
   ),
   'A matching event is sent to the callback, signed with its secret, with the thread and a short excerpt'
 );
 select is(pg_temp.delivery(1, pg_temp.r(1)) ->> 'reason', 'not_asked', 'An agent''s reply is never delivered, even if it was queued');
-select is(pg_temp.delivery(1, pg_temp.r(2)) ->> 'reason', 'not_asked', 'nor another person''s comment');
+select is(pg_temp.delivery(1, pg_temp.r(2)) ->> 'deliver', 'true', 'An explicit request permits human review comments on that thread, whoever wrote them');
 select is(pg_temp.delivery(3, pg_temp.opening(1)) ->> 'reason', 'not_asked', 'nor her comment to his agent');
 select is(pg_temp.delivery(2, pg_temp.opening(1)) ->> 'reason', 'expired', 'An expired watch gets nothing');
 

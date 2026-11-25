@@ -22,8 +22,12 @@ export type ThreadView = {
   detached: boolean
   comments: CommentEntry[]
   resolved: CommentResolution | null
-  /** Its author asked their agents to deal with it. */
+  /** The viewer asked their own agents to deal with it. */
   askAgent: boolean
+  agentNote: string | null
+  source: "project" | "link"
+  retiredLink: boolean
+  privateAnswers: CommentEntry[]
   /** The viewer started it, so they may ask their agents or stop. */
   own: boolean
   /** Its text or heading is gone, and the viewer may attach it to other text: its creator, an editor or the owner. */
@@ -83,6 +87,7 @@ export function threadViews(
   noun: string,
 ): { open: ThreadView[]; resolved: ThreadView[] } {
   const view = (thread: RemoteThread): ThreadView => {
+    const link = thread.source === "link"
     const place = places.get(thread.id)
     const detached = place?.attached === false
     // The opening comment is always its creator's, a deleted one included.
@@ -91,11 +96,15 @@ export function threadViews(
       id: thread.id,
       anchor: thread.anchor.kind === "document" ? { kind: "document", label: `Whole ${noun}` } : anchorView(thread.anchor, place),
       detached,
-      comments: thread.comments.map((comment) => entry(comment, viewer)),
+      comments: thread.comments.map((comment) => link ? { ...entry(comment, viewer), canEdit: false, canDelete: false } : entry(comment, viewer)),
       resolved: thread.resolved_at ? { by: author(thread.resolved_by), at: thread.resolved_at } : null,
       askAgent: thread.ask_agent === true,
+      agentNote: thread.agent_ask?.note ?? null,
+      source: link ? "link" : "project",
+      retiredLink: thread.retired_link === true,
+      privateAnswers: (thread.private_answers ?? []).map((comment) => ({ ...entry(comment, viewer), canEdit: false, canDelete: false })),
       own,
-      attachable: detached && (thread.anchor.kind === "text" || thread.anchor.kind === "section") && (own || viewer.owner || viewer.editor === true),
+      attachable: !link && detached && (thread.anchor.kind === "text" || thread.anchor.kind === "section") && (own || viewer.owner || viewer.editor === true),
     }
   }
   const start = (thread: RemoteThread) => places.get(thread.id)?.range?.start ?? (thread.anchor.kind === "text" || thread.anchor.kind === "section" ? thread.anchor.position.start : 0)
@@ -117,7 +126,7 @@ export function threadViews(
 export function newComments(threads: readonly RemoteThread[], known: ReadonlySet<string>, viewer: Viewer): number {
   let count = 0
   for (const thread of threads) {
-    for (const comment of thread.comments) {
+    for (const comment of [...thread.comments, ...(thread.private_answers ?? [])]) {
       if (known.has(comment.id) || comment.body === null) continue
       if (comment.author?.user_id === viewer.userId && !comment.via_agent) continue
       count++

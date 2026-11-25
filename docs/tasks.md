@@ -588,6 +588,49 @@ document with a clear notice and do not select a different component.
 Standalone public component routes and persistent source IDs are separate
 decisions; source and sharing remain unchanged by exporting.
 
+## T63: show link discussions to the owner and the owner's agents
+
+**Status:** Done
+
+Read link threads beside project threads in the owner's workbench and through
+`list_comments`, including per-file counts and source labels. Members, other
+accounts and anonymous callers get no new access. Retain public author privacy,
+normal anchor placement and human-only public link writes. Project reply and
+resolve operations refuse link threads with an explanation.
+
+Retired links stay readable to the current owner and their agents, with a
+Retired link label. Replacement and re-enabling create a fresh link record;
+old discussions do not become public through a new token. See the decision in
+[architecture](architecture.md#data). Verify the access matrix in pgTAP and
+the owner workbench in Chromium and Firefox.
+
+Verified locally with the owner-link pgTAP access suite, MCP tests and
+Chromium/Firefox comment regressions. Generated migrations match the schemas;
+hosted deployment is separate.
+
+## T64: let a person hand any comment thread to an agent, with a note
+
+**Status:** Done
+
+A person with comment access can ask their own agents about any open project
+thread, whoever started it, with an optional note. Requests belong to the
+asker, can be withdrawn, and `list_comments` with `ask_agent` and `since`
+returns that person's active requests with the note and asker. Agents cannot
+make or withdraw requests; the reviewer's words stay unchanged.
+
+The owner can also request review of a link thread, including a retired link.
+Project answers remain version-linked replies. `answer_link_comment` stores
+link answers separately and shows them only in the current owner's workbench
+and agent reads. Public link discussion receives nothing. Verify request
+permissions, account isolation, cursors, ownership changes and public-answer
+separation in database and browser tests, and update the plugin skill/version.
+
+Verified locally with 1,217 database assertions across 22 suites, MCP and event
+sender tests, workbench handoff tests in Chromium/Firefox, and the full app
+checks. The legacy-request data migration preserves existing asks and cursors.
+The combined checkout includes the comment-loop skill in plugin version
+`0.2.20`. Hosted deployment is separate.
+
 ## T65: prove native visual previews for agents
 
 **Status:** Done

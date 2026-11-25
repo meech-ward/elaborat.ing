@@ -37,6 +37,7 @@ export function ExplorerFileRow({
   neverSaved = false,
   draft,
   onOpen,
+  onClose,
   onFeedback,
   onRename,
   onDuplicate,
@@ -67,6 +68,8 @@ export function ExplorerFileRow({
   /** True for an open unsaved tab shown in the tree before its first save. */
   draft?: boolean;
   onOpen: () => void;
+  /** Closes an open tab through the same discard confirmation as the desktop tab strip. */
+  onClose?: () => void;
   /** Visible feedback for copy results and rename refusals. */
   onFeedback: (message: string) => void;
   /**
@@ -131,6 +134,7 @@ export function ExplorerFileRow({
     ...(onDuplicate ? [{ label: "Duplicate", onSelect: onDuplicate, shortcut: duplicateShortcutLabel() }] : []),
     ...(onShare ? [{ label: "Share file", onSelect: onShare }] : []),
     ...(onMove ? [{ label: "Move to folder", onSelect: onMove }] : []),
+    ...(onClose ? [{ label: "Close file", onSelect: onClose }] : []),
     ...(onDelete ? [{ label: "Delete", onSelect: onDelete, destructive: true }] : []),
   ];
   const menuLabel = `Actions for ${path}`;

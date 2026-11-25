@@ -44,6 +44,7 @@ export const RemoteAnchor: z.ZodMiniType<CommentAnchor> = z.union([
 const Person = z.nullable(z.object({ user_id: z.uuid(), email: z.nullable(z.string()), name: z.nullish(z.string()) }))
 const Version = z.int().check(z.positive())
 const Revision = z.int().check(z.nonnegative())
+const AgentAsk = z.object({ asked_by: Person, note: z.nullable(z.string().check(z.refine(note => Array.from(note).length <= 2000))), revision: Revision, created_at: z.string() })
 
 /** A comment, or the placeholder a deleted one leaves (no body, `deleted_at` set). */
 export const RemoteComment = z.object({
@@ -76,8 +77,16 @@ export const RemoteThread = z.object({
   created_at: z.string(),
   resolved_at: z.nullable(z.string()),
   resolved_by: Person,
-  /** Its creator asked their agents to deal with it (older servers leave it out). */
+  /** The caller has an active request for their own agents (older servers leave it out). */
   ask_agent: z.optional(z.boolean()),
+  /** Workbench link discussions are owner-only; public discussion stays separate. */
+  source: z.optional(z.enum(["project", "link"])),
+  share_id: z.optional(z.uuid()),
+  retired_link: z.optional(z.boolean()),
+  /** The caller's own request, never another member's request or note. */
+  agent_ask: z.optional(z.nullable(AgentAsk)),
+  /** Private answers from the link owner's agents, never public replies. */
+  private_answers: z.optional(z.array(RemoteComment)),
   comments: z.array(RemoteComment),
 })
 export type RemoteThread = z.infer<typeof RemoteThread>
@@ -123,8 +132,8 @@ export interface CommentsRemote {
   edit(commentId: string, body: string): Promise<{ revision: number; comment: RemoteComment }>
   resolve(threadId: string): Promise<{ revision: number; thread: RemoteThread }>
   reopen(threadId: string): Promise<{ revision: number; thread: RemoteThread }>
-  /** Ask the author's agents to deal with a thread, or stop. Its creator only, never an agent. */
-  setAskAgent(threadId: string, ask: boolean): Promise<{ revision: number; thread: RemoteThread }>
+  /** Ask the caller's agents about a project thread, or an owned link thread. People only. */
+  setAskAgent(threadId: string, ask: boolean, note?: string | null): Promise<{ revision: number; thread: RemoteThread }>
   /**
    * Attach a thread to other text or the whole file, described against the
    * saved version `fileVersion`. Its creator, an editor or the owner; never an agent.
@@ -192,8 +201,8 @@ export class SupabaseCommentsRemote implements CommentsRemote {
     return ThreadResult.parse(await this.rpc("reopen_comment", { thread_id: threadId }))
   }
 
-  async setAskAgent(threadId: string, ask: boolean) {
-    return ThreadResult.parse(await this.rpc("set_comment_ask_agent", { thread_id: threadId, ask }))
+  async setAskAgent(threadId: string, ask: boolean, note?: string | null) {
+    return ThreadResult.parse(await this.rpc("set_comment_ask_agent", { thread_id: threadId, ask, ...(note !== undefined ? { note } : {}) }))
   }
 
   async moveAnchor(threadId: string, fileVersion: number, anchor: CommentAnchor) {

@@ -73,6 +73,13 @@ export function libraryFor(account: ProjectAccount): ProjectLibrary {
  */
 export async function forgetAccountOnDevice(userId: string): Promise<void> {
   const partition = partitionKey(parseConfig(import.meta.env).supabaseUrl, userId)
+  const receipt = MOBILE_FORGET_PREFIX + partition
+  if (window === window.top && navigator.userAgent.includes("ElaboratingMobile/")) {
+    // Persist the cleanup request before asynchronous web storage work. It
+    // can be replayed after a reload until the phone removes this exact key.
+    try { localStorage.setItem(receipt, "1") } catch { /* Deliver directly. */ }
+    window.dispatchEvent(new CustomEvent(MOBILE_FORGET, { detail: partition }))
+  }
   for (const key of [...libraries.keys()]) if (key.startsWith(`${partition}\n`)) libraries.delete(key)
   database ??= new IndexedProjectDatabase()
   await deleteAccountProjects(database, partition)
@@ -81,15 +88,10 @@ export async function forgetAccountOnDevice(userId: string): Promise<void> {
   try {
     for (let index = localStorage.length - 1; index >= 0; index--) {
       const key = localStorage.key(index)
-      if (key?.includes(userId)) localStorage.removeItem(key)
+      if (key?.includes(userId) && !(key === receipt && localStorage.getItem(key) === "1")) localStorage.removeItem(key)
     }
   } catch {
     // Storage may be blocked; view settings hold no content.
-  }
-  if (window === window.top && navigator.userAgent.includes("ElaboratingMobile/")) {
-    // A reload can interrupt delivery. Keep only the partition ID until the phone confirms cleanup.
-    try { localStorage.setItem(MOBILE_FORGET_PREFIX + partition, "1") } catch { /* Deliver directly. */ }
-    window.dispatchEvent(new CustomEvent(MOBILE_FORGET, { detail: partition }))
   }
 }
 

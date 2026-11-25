@@ -13,7 +13,7 @@ const grant = (id: string, name: string, uri: string): OAuthGrant => ({
   granted_at: "2026-09-20T15:30:00Z",
 })
 
-test("the page lists connected agents, and disconnecting one revokes its grant", async ({ page }) => {
+test("the page lists connected agents, and disconnecting one revokes its grant", { tag: "@mobile-parity" }, async ({ page }) => {
   const fake = await fakeSupabase(page, {
     grants: [grant("client-claude", "Claude", "https://claude.ai"), grant("client-chatgpt", "ChatGPT", "https://chatgpt.com")],
   })

@@ -1,27 +1,4 @@
-// The words around a comment: how long ago it was written, and how close a
-// draft is to the length limit. Pure, so the rules are tested without React.
-
-/** The longest comment the database takes, in characters (code points). */
-export const COMMENT_MAX_LENGTH = 100_000
-
-/** The share of the limit from which the composer shows the count. */
-const SHOW_FROM = 0.9
-
-export type CommentLength = {
-  /** Characters as the database counts them: code points, so an emoji is one. */
-  count: number
-  /** Near or over the limit: show the count. */
-  show: boolean
-  over: boolean
-  /** Not blank and within the limit. */
-  sendable: boolean
-}
-
-export function commentLength(text: string, max: number = COMMENT_MAX_LENGTH): CommentLength {
-  const count = Array.from(text).length
-  const over = count > max
-  return { count, show: count >= Math.ceil(max * SHOW_FROM), over, sendable: /\S/.test(text) && !over }
-}
+export { COMMENT_MAX_LENGTH, commentLength, type CommentLength } from "../../../../shared/commentContract"
 
 const relative = new Intl.RelativeTimeFormat("en", { numeric: "auto" })
 const dayMonth = new Intl.DateTimeFormat("en", { month: "short", day: "numeric" })

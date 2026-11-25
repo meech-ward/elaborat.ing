@@ -36,10 +36,11 @@ const LIMIT_REACHED = -32029
 export const COMMENT_CREATED = {
   name: 'comment.created',
   description:
-    'A comment the user asked an agent about in an elaborat.ing project: a new thread they started with Ask an agent on, ' +
-    'their reply on their own open thread that has it on, or their latest comment on their own open thread when they turn it on. ' +
-    'Only the user\'s own comments, never other people\'s or an agent\'s. ' +
-    'Each event has the thread and a short excerpt; read the file and the thread with read_file and list_comments before acting.',
+    'An open thread the user asked their agent about in an elaborat.ing project, whoever started the thread. ' +
+    'A new or updated request, instruction note, or the asker\'s human reply or reopen sends the latest human comment excerpt. ' +
+    'Project owners can also request work on link discussions, including retired links. Each event identifies its project or link source. ' +
+    'Only the asker\'s agents receive the event; private instructions and agent answers are not included. ' +
+    'Read the file and the requested thread with read_file and list_comments before acting.',
   delivery: ['webhook'],
   inputSchema: {
     type: 'object',
@@ -54,6 +55,7 @@ export const COMMENT_CREATED = {
     type: 'object',
     properties: {
       project_id: { type: 'string' },
+      source: { type: 'string', enum: ['project', 'link'], description: 'Project discussion, or an owner-only link discussion handoff.' },
       path: { type: 'string', description: 'The file the thread is on.' },
       thread_id: { type: 'string' },
       comment_id: { type: 'string' },
@@ -61,7 +63,7 @@ export const COMMENT_CREATED = {
       text: { type: 'string', description: 'The start of the comment, at most 500 characters.' },
       url: { type: 'string', description: 'The file in the app.' },
     },
-    required: ['project_id', 'path', 'thread_id', 'comment_id', 'quote', 'text', 'url'],
+    required: ['project_id', 'source', 'path', 'thread_id', 'comment_id', 'quote', 'text', 'url'],
     additionalProperties: false,
   },
 }

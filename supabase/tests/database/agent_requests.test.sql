@@ -121,8 +121,8 @@ select is(
   array['file_id', 'version', 'project_id', 'path', 'content', 'deleted', 'author_id', 'mutation_id', 'created_at', 'kind', 'asset_id', 'asset'],
   'Signed-in users select every file history column except the agent''s OAuth client'
 );
-select function_privs_are('public', 'set_comment_ask_agent', array['uuid', 'boolean'], 'authenticated', array['EXECUTE'], 'Signed-in users can ask an agent');
-select function_privs_are('public', 'set_comment_ask_agent', array['uuid', 'boolean'], 'anon', array[]::text[], 'Anonymous users cannot');
+select function_privs_are('public', 'set_comment_ask_agent', array['uuid', 'boolean', 'text'], 'authenticated', array['EXECUTE'], 'Signed-in users can ask an agent');
+select function_privs_are('public', 'set_comment_ask_agent', array['uuid', 'boolean', 'text'], 'anon', array[]::text[], 'Anonymous users cannot');
 select function_privs_are('public', 'list_file_authors', array['uuid'], 'authenticated', array['EXECUTE'], 'Signed-in users can list who saved each file');
 select function_privs_are('public', 'list_file_authors', array['uuid'], 'anon', array[]::text[], 'Anonymous users cannot');
 select is(
@@ -250,19 +250,19 @@ select throws_ok(
 
 select pg_temp.act('bob');
 select lives_ok($$ select pg_temp.start(4, 'notes/b.md', true) $$, 'Bob starts a thread asking his agent');
-select throws_ok(
+select lives_ok(
   $$ select public.set_comment_ask_agent(pg_temp.t(2), true) $$,
-  '42501', 'Only the person who started a thread can ask an agent about it', 'An editor cannot ask an agent about someone else''s thread'
+  'An editor can ask their own agent about someone else''s thread'
 );
-select throws_ok(
+select lives_ok(
   $$ select public.set_comment_ask_agent(pg_temp.t(1), false) $$,
-  '42501', 'Only the person who started a thread can ask an agent about it', 'nor stop one'
+  'Withdrawing an absent personal request does not stop another person''s request'
 );
 
 select pg_temp.act('alice');
-select throws_ok(
+select lives_ok(
   $$ select public.set_comment_ask_agent(pg_temp.t(4), false) $$,
-  '42501', 'Only the person who started a thread can ask an agent about it', 'The owner cannot either, on a thread she did not start'
+  'The owner also withdraws only her own request on someone else''s thread'
 );
 
 select pg_temp.act('frank');
@@ -301,7 +301,7 @@ select is(
 select pg_temp.act('alice', 'named');
 select is(pg_temp.asked(), array[pg_temp.t(1)], 'Alice''s agent lists her open thread asking an agent, and nothing else');
 select pg_temp.act('bob', 'named');
-select is(pg_temp.asked(), array[pg_temp.t(4)], 'Bob''s agent lists only his, never hers');
+select is(pg_temp.asked(), array[pg_temp.t(2), pg_temp.t(4)], 'Bob''s agent lists both threads he asked about, never her requests');
 select pg_temp.act('dave');
 select is(pg_temp.asked(), '{}'::uuid[], 'Someone who asked nothing gets nothing');
 select pg_temp.act('frank', 'named');

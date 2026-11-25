@@ -51,8 +51,20 @@ type RemoteThread = {
   created_at: string
   resolved_at: string | null
   resolved_by: Person
-  /** Its creator asked their agents to deal with it ("Ask an agent"). */
+  /** Link threads are returned only to the owner and the owner's agents. */
+  source?: 'project' | 'link'
+  share_id?: string
+  retired_link?: boolean
+  /** The caller asked their agents to deal with this thread. */
   ask_agent?: boolean
+  agent_ask?: {
+    asked_by: Person
+    note: string | null
+    revision: number
+    created_at: string
+  } | null
+  /** Owner-private answers, never part of the public link discussion. */
+  private_answers?: RemoteComment[]
   comments: RemoteComment[]
 }
 
@@ -84,6 +96,7 @@ const lineNumber = (source: string, offset: number) => source.slice(0, offset).s
 /** A thread for the agent: whether it is still attached, where, and its comments. */
 function presentThread(thread: RemoteThread, view: FileView | null) {
   const { anchor } = thread
+  const source = thread.source ?? 'project'
   const placement = view && !thread.file_deleted ? placeAnchor(anchor, view) : { status: 'detached' as const }
   const attached = placement.status === 'attached'
   let described: Record<string, unknown>
@@ -117,12 +130,26 @@ function presentThread(thread: RemoteThread, view: FileView | null) {
   }
   return {
     thread_id: thread.id,
+    source,
+    ...(source === 'link' ? {
+      share_id: thread.share_id,
+      retired_link: thread.retired_link ?? false,
+      private_answers: (thread.private_answers ?? []).map((comment) => presentComment(comment)),
+      private_answers_visibility: 'owner',
+    } : {}),
     attached,
     resolved: thread.resolved_at !== null,
     ...(thread.ask_agent ? { ask_agent: true } : {}),
+    ...(thread.agent_ask ? { agent_ask: {
+      ...thread.agent_ask,
+      asked_by: thread.agent_ask.asked_by ? {
+        user_id: thread.agent_ask.asked_by.user_id,
+        name: thread.agent_ask.asked_by.name ?? null,
+      } : null,
+    } } : {}),
     ...(thread.file_deleted ? { file_deleted: true } : {}),
     anchor: described,
-    comments: thread.comments.map(presentComment),
+    comments: thread.comments.map((comment) => presentComment(comment, source === 'link')),
   }
 }
 
@@ -130,10 +157,12 @@ function presentThread(thread: RemoteThread, view: FileView | null) {
  * A comment for the agent. An agent's comment is named for the agent and its
  * person, as the app names it ("Claude for Ada"), and says `via_agent`.
  */
-function presentComment(comment: RemoteComment) {
-  const person = comment.author?.name || comment.author?.email || null
+function presentComment(comment: RemoteComment, publicAuthor = false) {
+  const publicName = comment.author?.name && !comment.author.name.includes('@') ? comment.author.name : null
+  const person = publicAuthor ? publicName : comment.author?.name || comment.author?.email || null
   return {
     comment_id: comment.id,
+    ...(publicAuthor ? { author_id: comment.author?.user_id ?? null } : {}),
     author: comment.via_agent ? `${comment.agent || 'An agent'} for ${person ?? 'a deleted account'}` : person,
     via_agent: comment.via_agent,
     body: comment.body,
@@ -175,20 +204,22 @@ export function registerCommentTools(server: McpServer, { supabase }: ToolContex
     'list_comments',
     {
       description:
-        'List the comments in a project. Without path, returns how many open and resolved threads each file has. ' +
+        'List project comments and, for the owner only, unlisted-link discussions, including retired links. ' +
+        'Every thread is labelled project or link. Without path, returns open and resolved counts per file, split by source. ' +
         'With path, returns that file\'s threads, each found again in the saved file: attached says whether its text, ' +
         'heading or element is still there, and anchor says where (the quoted text and its line, a note\'s heading, ' +
         'a drawing element, or the whole file). A thread\'s first comment opens it; the rest are replies. ' +
         'Resolved threads are left out unless include_resolved is true. A deleted file\'s threads are listed by its last path. ' +
-        'With ask_agent true, returns only the open threads the user started and asked an agent about ("Ask an agent" in the app), ' +
-        'from every file (or only path), each with its path and the file\'s version, plus revision. The since filter limits ' +
-        'results to threads asked about after that revision, including new threads and new user replies.',
+        'With ask_agent true, returns only open threads the user asked an agent about ("Ask an agent" in the app), ' +
+        'whoever started them, with the asker and optional instruction note. Each has its path and the file\'s version, ' +
+        'plus revision. The since filter limits results to asks updated after that revision. ' +
+        'Link authors have display names and account ids, never email addresses. Link answers are private to the owner.',
       inputSchema: z.object({
         project_id: projectId,
         path: path.optional().describe('A file to read the threads of, such as notes/plan.md. Leave it out for counts per file.'),
         include_resolved: z.boolean().optional().describe('Include resolved threads. Defaults to false.'),
         ask_agent: z.boolean().optional()
-          .describe('Only the open threads the user asked an agent about. Never another person\'s. Defaults to false.'),
+          .describe('Only open threads this user asked an agent about, whoever started them. Defaults to false.'),
         since: z.number().int().nonnegative().optional()
           .describe('With ask_agent: only threads asked about after this revision, from an earlier list.'),
       }),
@@ -211,10 +242,16 @@ export function registerCommentTools(server: McpServer, { supabase }: ToolContex
           return jsonResult({ revision: list.revision, threads })
         }
         if (path === undefined) {
-          const files = new Map<string, { path: string; file_deleted: boolean; open: number; resolved: number }>()
+          type Counts = { open: number; resolved: number }
+          const files = new Map<string, { path: string; file_deleted: boolean; open: number; resolved: number; project: Counts; link: Counts }>()
           for (const thread of await listThreads(project_id)) {
-            const entry = files.get(thread.file_id) ?? { path: thread.path, file_deleted: thread.file_deleted, open: 0, resolved: 0 }
-            entry[thread.resolved_at === null ? 'open' : 'resolved']++
+            const entry = files.get(thread.file_id) ?? {
+              path: thread.path, file_deleted: thread.file_deleted, open: 0, resolved: 0,
+              project: { open: 0, resolved: 0 }, link: { open: 0, resolved: 0 },
+            }
+            const state = thread.resolved_at === null ? 'open' : 'resolved'
+            entry[state]++
+            entry[thread.source ?? 'project'][state]++
             files.set(thread.file_id, entry)
           }
           const sorted = [...files.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : Number(a.file_deleted) - Number(b.file_deleted)))
@@ -335,7 +372,8 @@ export function registerCommentTools(server: McpServer, { supabase }: ToolContex
     'reply_comment',
     {
       description:
-        'Reply to a comment thread, as the user. An optional version links the reply to that saved version of the thread\'s file. People who can read the project see it.',
+        'Reply to a project comment thread, as the user. An optional version links the reply to that saved version of the thread\'s file. ' +
+        'People who can read the project see it. Link threads are refused: agents cannot post to public link discussions.',
       inputSchema: z.object({
         thread_id: threadId,
         body,
@@ -361,9 +399,41 @@ export function registerCommentTools(server: McpServer, { supabase }: ToolContex
   )
 
   server.registerTool(
+    'answer_link_comment',
+    {
+      description:
+        'Answer a link thread privately for the project owner, only when the owner has an active agent request on that thread. ' +
+        'The answer is visible only to the owner and agents acting for the owner, never on the shared page or to project members. ' +
+        'An optional version links the answer to that saved version of the thread\'s file. It does not reply to or resolve the public discussion.',
+      inputSchema: z.object({
+        thread_id: threadId,
+        body,
+        version: z.number().int().positive().optional()
+          .describe("The saved version of the thread's file that this private answer addresses."),
+      }),
+      annotations: { title: 'Answer link comment privately', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    async ({ thread_id, body, version }) => {
+      try {
+        const { data, error } = await supabase.rpc('answer_link_comment', {
+          thread_id,
+          comment_id: crypto.randomUUID(),
+          body,
+          ...(version !== undefined ? { file_version: version } : {}),
+        })
+        if (error) throw error
+        return jsonResult({ thread_id, visibility: 'owner', comment: presentComment((data as { comment: RemoteComment }).comment) })
+      } catch (error) {
+        return runtimeErrorResult(error)
+      }
+    }
+  )
+
+  server.registerTool(
     'resolve_comment',
     {
-      description: 'Resolve a comment thread once it is dealt with, or reopen it with resolved false. Anyone who can comment can do either.',
+      description: 'Resolve a project comment thread once it is dealt with, or reopen it with resolved false. ' +
+        'Anyone who can comment can do either. Link threads are refused: only signed-in people can change public link discussions.',
       inputSchema: z.object({
         thread_id: threadId,
         resolved: z.boolean().optional().describe('false reopens the thread. Defaults to true.'),

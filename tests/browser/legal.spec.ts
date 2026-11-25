@@ -12,7 +12,7 @@ async function fitsAndAxeFindsNothing(page: Page) {
 }
 
 for (const [scheme, width] of [["light", 1280], ["dark", 390]] as const) {
-  test(`in ${scheme} at ${width}px, the home and sign-up pages link to Support, Privacy and Terms, which fit and axe finds nothing`, async ({ page }) => {
+  test(`in ${scheme} at ${width}px, the home and sign-up pages link to Support, Privacy and Terms, which fit and axe finds nothing`, { tag: width === 390 ? "@mobile-parity" : [] }, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 })
     await page.emulateMedia({ colorScheme: scheme })
     await fakeSupabase(page)

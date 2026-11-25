@@ -103,7 +103,7 @@ select throws_ok($$select * from public.project_files$$,'42501',null,'Service re
 select throws_ok($$select * from public.image_assets$$,'42501',null,'The service cannot enumerate image reservations directly');
 select is(public.file_share_context(pg_temp.token())->>'file_id','f0000000-0000-4000-8000-000000000001','Server context is bound to the root file id');
 select is(public.file_share_context(pg_temp.token())->>'content','# Share me','Server context contains only the current root');
-select is(public.file_share_context(pg_temp.token())->>'revision','7','Server context revision is the project revision for consistent dependency reads');
+select is(public.file_share_context(pg_temp.token())->>'revision','8','Server context revision includes link changes for consistent dependency reads');
 select ok(not (public.file_share_context(pg_temp.token()) ? 'title'),'Server context does not unnecessarily include the private project title');
 select is(public.file_share_dependencies(pg_temp.token(),array['secret.md'])#>>'{0,path}','secret.md','The trusted server can resolve its parsed dependency path');
 select is(public.file_share_dependencies(pg_temp.token(),array['other.md']),'[]'::jsonb,'Dependency reads stay in the token project even for valid foreign paths');
@@ -168,7 +168,10 @@ select lives_ok($$select public.delete_file_share_comment(pg_temp.token(),'d0000
 select throws_ok($$select public.reply_file_share_comment(pg_temp.token(),'c0000000-0000-4000-8000-000000000001','d0000000-0000-4000-8000-000000000002','Restore deleted')$$,'42501',null,'A retried deleted reply cannot resurrect its words');
 
 reset role;
-select is((select revision from public.projects where id='aaaaaaaa-0000-4000-8000-000000000001'),7::bigint,'Public link comments never change project content revision');
+select ok((select revision > 8 from public.projects where id='aaaaaaaa-0000-4000-8000-000000000001'),
+  'Public discussion changes advance the project revision so the owner workbench refreshes');
+select is((select version from public.project_files where id='f0000000-0000-4000-8000-000000000001'),7::bigint,
+  'Discussion changes never change the saved file version');
 select is((select count(*)::int from public.project_members where project_id='aaaaaaaa-0000-4000-8000-000000000001'),1,'Public comment authors are never added as project members');
 select is((select count(*)::int from private.file_share_comments where deleted_at is not null),2,'Deleted comments are retained as soft-deleted rows');
 update public.projects set archived_at=now() where id='aaaaaaaa-0000-4000-8000-000000000001';
@@ -183,7 +186,7 @@ insert into pg_temp.share_state select 'old',value from pg_temp.share_state wher
 update pg_temp.share_state set value=public.set_file_share('aaaaaaaa-0000-4000-8000-000000000001','f0000000-0000-4000-8000-000000000001',true,true) where key='share';
 select isnt(pg_temp.token(),pg_temp.old_token(),'Replacing the link creates a new unpredictable capability even while archived');
 select throws_ok($$select public.list_file_share_comments(pg_temp.old_token())$$,'42501','Shared file unavailable','Replacing invalidates the old URL');
-select is(jsonb_array_length(public.list_file_share_comments(pg_temp.token())->'threads'),1,'Replacing a link preserves public discussion');
+select is(jsonb_array_length(public.list_file_share_comments(pg_temp.token())->'threads'),0,'A replacement link starts a separate public discussion');
 select lives_ok($$select public.set_file_share('aaaaaaaa-0000-4000-8000-000000000001','f0000000-0000-4000-8000-000000000001',false)$$,'Owners can revoke links to archived files');
 select throws_ok($$select public.list_file_share_comments(pg_temp.token())$$,'42501','Shared file unavailable','Revocation blocks public discussion immediately');
 update pg_temp.share_state set value=public.set_file_share('aaaaaaaa-0000-4000-8000-000000000001','f0000000-0000-4000-8000-000000000001',true) where key='share';
@@ -199,7 +202,8 @@ select is(public.file_share_context(pg_temp.token())->>'content','# Updated','Li
 select is(public.file_share_context(pg_temp.token())->>'version','8','Links expose the current file version');
 set local role authenticated;
 select pg_temp.act('11111111-1111-4111-8111-111111111111');
-select is(public.list_file_share_comments(pg_temp.token())#>>'{threads,0,path}','renamed.mdx','Public discussion follows its stable file id');
+select is((select t->>'path' from jsonb_array_elements(public.list_comments('aaaaaaaa-0000-4000-8000-000000000001')->'threads') t
+  where t->>'id'='c0000000-0000-4000-8000-000000000001'),'renamed.mdx','The owner retained link discussion follows its stable file id');
 
 -- Different links cannot address the same thread, even if the caller owns
 -- another project or guesses its thread id.

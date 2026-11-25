@@ -46,10 +46,15 @@ select throws_ok($$select public.reply_file_share_comment(pg_temp.token(),'c0000
 
 -- Link updates have a separate, serialized per-person counter and leave
 -- project content and membership untouched.
+select set_config('test.capacity_revision', (select revision::text from public.projects
+  where id='aaaaaaaa-0000-4000-8000-000000000001'), true);
 select lives_ok($$select public.set_file_share('aaaaaaaa-0000-4000-8000-000000000001','f0000000-0000-4000-8000-000000000001',true) from generate_series(1,59)$$,'The link change limit permits 60 changes in its minute');
 select throws_ok($$select public.set_file_share('aaaaaaaa-0000-4000-8000-000000000001','f0000000-0000-4000-8000-000000000001',true)$$,'PT429',null,'The 61st link operation is refused at the database boundary');
 reset role;
-select is((select revision from public.projects where id='aaaaaaaa-0000-4000-8000-000000000001'),1::bigint,'Link capacity checks do not change content revisions');
+select is((select revision from public.projects where id='aaaaaaaa-0000-4000-8000-000000000001'),
+  current_setting('test.capacity_revision')::bigint,'Idempotent link operations and capacity refusals do not change revisions');
+select is((select version from public.project_files where id='f0000000-0000-4000-8000-000000000001'),1::bigint,
+  'Link discussion and capacity checks do not change the saved file version');
 select is((select count(*)::int from public.project_members),0,'No project membership was granted');
 
 -- An anonymous-sign-in JWT and a deleted-account JWT are insufficient,

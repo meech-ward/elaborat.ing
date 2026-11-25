@@ -35,11 +35,25 @@ export const session = () => ({
   user: person,
 })
 
-const CORS = {
+export const CORS = {
   "access-control-allow-origin": "*",
   "access-control-allow-headers": "*",
   "access-control-allow-methods": "GET, POST, PATCH, PUT, DELETE, OPTIONS",
   "access-control-expose-headers": "*",
+}
+
+/** The image Edge Function stand-in, shared by intercepted requests and the phone loopback transport. */
+export async function receiveTestImage(server: FakeProjectServer, url: URL, bytes: Uint8Array<ArrayBuffer>, mediaType?: string) {
+  const projectId = url.searchParams.get("project_id")!
+  const id = url.searchParams.get("asset_id")!
+  const header = inspectImage(bytes, mediaType)
+  const original = new Blob([bytes], { type: header.mediaType })
+  // Tiny PNG uploads can be their own bounded, static preview. Other
+  // formats get a static fixture, as a server decoder would provide.
+  const preview = header.mediaType === "image/png" && !header.animated && bytes.length <= 32768 ? original : new Blob([Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==", "base64")], { type: "image/png" })
+  const asset = await server.remote(person.id).uploadImage!(projectId, { id, ...imageObjectKeys(projectId, id), media_type: header.mediaType, byte_length: bytes.length, width: header.width, height: header.height, sha256: await imageDigest(bytes), preview_type: "image/png", preview_byte_length: preview.size, preview_width: header.mediaType === "image/png" ? header.width : 1, preview_height: header.mediaType === "image/png" ? header.height : 1 }, original)
+  server.assets.get(`${projectId}/${id}`)!.preview = preview
+  return { asset }
 }
 
 /** The one-time code the stand-in Auth accepts for `person`. */
@@ -345,19 +359,7 @@ export async function fakeSupabase(page: Page, options: Options = {}): Promise<F
     // Raw authenticated image uploads and private storage downloads use the
     // same immutable identities as the local sync test server.
     if (path === "/functions/v1/images" && request.method() === "POST") {
-      return answer(route, async () => {
-        const projectId = url.searchParams.get("project_id")!
-        const id = url.searchParams.get("asset_id")!
-        const bytes = new Uint8Array(request.postDataBuffer() ?? [])
-        const header = inspectImage(bytes, request.headers()["content-type"])
-        const original = new Blob([bytes], { type: header.mediaType })
-        // Tiny PNG uploads can be their own bounded, static preview. Other
-        // formats get a static fixture, as a server decoder would provide.
-        const preview = header.mediaType === "image/png" && !header.animated && bytes.length <= 32768 ? original : new Blob([Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==", "base64")], { type: "image/png" })
-        const asset = await remote.uploadImage!(projectId, { id, ...imageObjectKeys(projectId, id), media_type: header.mediaType, byte_length: bytes.length, width: header.width, height: header.height, sha256: await imageDigest(bytes), preview_type: "image/png", preview_byte_length: preview.size, preview_width: header.mediaType === "image/png" ? header.width : 1, preview_height: header.mediaType === "image/png" ? header.height : 1 }, original)
-        server.assets.get(`${projectId}/${id}`)!.preview = preview
-        return { asset }
-      })
+      return answer(route, () => receiveTestImage(server, url, new Uint8Array(request.postDataBuffer() ?? []), request.headers()["content-type"]))
     }
     const imageStorage = /^\/storage\/v1\/object\/(?:authenticated\/)?project-images\/(.+)$/.exec(path)
     if (imageStorage) {

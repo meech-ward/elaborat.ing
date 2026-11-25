@@ -9,9 +9,9 @@ create table private.file_shares (
   file_id uuid not null,
   token text not null unique check (token ~ '^[0-9a-f]{64}$'),
   created_at timestamptz not null default now(),
-  revoked_at timestamptz,
-  unique (project_id, file_id)
+  revoked_at timestamptz
 );
+create unique index file_shares_active_file_idx on private.file_shares(project_id, file_id) where revoked_at is null;
 create index file_shares_file_id_idx on private.file_shares(file_id);
 alter table private.file_shares enable row level security;
 revoke all on table private.file_shares from public, anon, authenticated;
@@ -106,7 +106,8 @@ begin
     raise exception 'File unavailable' using errcode = '42501';
   end if;
   select * into s from private.file_shares fs
-  where fs.project_id = get_file_share.project_id and fs.file_id = get_file_share.file_id;
+  where fs.project_id = get_file_share.project_id and fs.file_id = get_file_share.file_id
+  order by (fs.revoked_at is null) desc, fs.created_at desc, fs.id desc limit 1;
   return case when s.id is null then null else private.file_share_owner_json(s) end;
 end;
 $$;
@@ -120,7 +121,7 @@ grant execute on function public.get_file_share(uuid, uuid) to authenticated;
 
 create function private.set_file_share(project_id uuid, file_id uuid, enabled boolean, replace_link boolean default false)
 returns jsonb language plpgsql security definer set search_path = '' as $$
-declare uid uuid := private.file_share_person(); p public.projects; s private.file_shares;
+declare uid uuid := private.file_share_person(); p public.projects; s private.file_shares; changed boolean := false;
 begin
   if enabled is null or replace_link is null then
     raise exception 'Choose whether to enable the link' using errcode = '22023';
@@ -132,21 +133,26 @@ begin
     raise exception 'File unavailable' using errcode = '42501';
   end if;
   select * into s from private.file_shares fs
-  where fs.project_id = p.id and fs.file_id = set_file_share.file_id for update;
-  if s.id is null then
-    if not enabled then return null; end if;
+  where fs.project_id = p.id and fs.file_id = set_file_share.file_id and fs.revoked_at is null for update;
+  if enabled and (s.id is null or replace_link) then
+    changed := true;
     if (select count(*) from private.file_shares fs where fs.project_id = p.id) >= 1000 then
       raise exception 'A project can have at most 1000 file links' using errcode = '54000';
     end if;
-    insert into private.file_shares(project_id, file_id, token)
-    values (p.id, set_file_share.file_id, encode(extensions.gen_random_bytes(32), 'hex')) returning * into s;
-  elsif enabled and (s.revoked_at is not null or replace_link) then
-    update private.file_shares fs set token = encode(extensions.gen_random_bytes(32), 'hex'), revoked_at = null
-    where fs.id = s.id returning * into s;
-  elsif not enabled and s.revoked_at is null then
-    update private.file_shares fs set revoked_at = now() where fs.id = s.id returning * into s;
+    if s.id is not null then
+      update private.file_shares fs set revoked_at = clock_timestamp() where fs.id = s.id;
+    end if;
+    insert into private.file_shares(project_id, file_id, token, created_at)
+      values(p.id, set_file_share.file_id, encode(extensions.gen_random_bytes(32), 'hex'), clock_timestamp()) returning * into s;
+  elsif not enabled and s.id is not null then
+    changed := true;
+    update private.file_shares fs set revoked_at = clock_timestamp() where fs.id = s.id returning * into s;
+  elsif s.id is null then
+    select * into s from private.file_shares fs where fs.project_id = p.id and fs.file_id = set_file_share.file_id
+      order by fs.created_at desc, fs.id desc limit 1;
   end if;
-  return private.file_share_owner_json(s);
+  if changed then update public.projects set revision = revision + 1, updated_at = now() where id = p.id; end if;
+  return case when s.id is null then null else private.file_share_owner_json(s) end;
 end;
 $$;
 revoke all on function private.set_file_share(uuid, uuid, boolean, boolean) from public, anon;

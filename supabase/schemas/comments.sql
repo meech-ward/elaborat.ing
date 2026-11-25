@@ -17,11 +17,9 @@
 -- read, add, reply, resolve and reopen, and never edit or delete a comment:
 -- both remove someone's words for good, and only a person does that.
 --
--- A thread's creator can ask their agents to deal with it ("Ask an agent"):
--- their agents list the open threads they asked about (list_comments with
--- ask_agent), change the file, and reply with the version they saved. Only
--- the creator, as a person, turns it on or off, so one person's request never
--- reaches another person's agent.
+-- A person with comment access can ask their own agents about any open
+-- thread, with a private note. Requests are per person in comment_handoffs.sql;
+-- an agent never changes a request or the reviewer's words.
 --
 -- Clients select through RLS; every write is a security definer function in
 -- `private` behind a thin security invoker wrapper in `public`. Every write
@@ -143,10 +141,9 @@ create table public.comment_threads (
   created_at timestamptz not null default now(),
   resolved_at timestamptz,
   resolved_by uuid references auth.users (id) on delete set null,
-  -- Ask an agent: the project revision at which the creator last asked, when
-  -- they turned it on, or replied or reopened the thread while it was on;
-  -- null when it is off. It is the cursor list_comments's ask_agent filter
-  -- compares with `since`.
+  -- Legacy creator handoff, retained for the data migration into
+  -- private.comment_agent_asks. New reads and requests use that per-person
+  -- table; this column is not an authorization or event-delivery decision.
   ask_agent_revision bigint,
   constraint comment_threads_anchor_valid check (private.is_valid_comment_anchor(anchor)),
   constraint comment_threads_file_version_positive check (file_version > 0)
@@ -159,7 +156,8 @@ create index comment_threads_resolved_by_idx on public.comment_threads (resolved
 alter table public.comment_threads enable row level security;
 
 revoke all on table public.comment_threads from anon, authenticated;
-grant select on table public.comment_threads to authenticated;
+grant select (id, project_id, file_id, file_version, anchor, created_by, created_at, resolved_at, resolved_by)
+  on table public.comment_threads to authenticated;
 
 create policy "People can read comment threads in their projects"
   on public.comment_threads
@@ -406,6 +404,7 @@ set search_path = ''
 as $$
   select jsonb_build_object(
     'id', t.id,
+    'source', 'project',
     'file_id', t.file_id,
     'path', coalesce(
       (select f.path from public.project_files f where f.id = t.file_id and f.project_id = t.project_id),
@@ -421,7 +420,8 @@ as $$
     'created_at', t.created_at,
     'resolved_at', t.resolved_at,
     'resolved_by', private.comment_person(t.resolved_by),
-    'ask_agent', t.ask_agent_revision is not null,
+    'ask_agent', private.comment_agent_ask_json(t.id, 'project') is not null,
+    'agent_ask', private.comment_agent_ask_json(t.id, 'project'),
     'comments', coalesce(
       (select jsonb_agg(private.comment_json(c) order by c.created_at, c.id)
        from public.comments c where c.thread_id = t.id),
@@ -434,9 +434,9 @@ revoke all on function private.thread_json(public.comment_threads) from public, 
 
 -- Every thread of a project, or of one file, with the project's current
 -- revision. Anyone who can read the project may list, viewers included.
--- With `ask_agent`, only the open threads the caller started and asked an
--- agent about, never anyone else's; with `since` too (a revision this
--- returned before), only those asked after it.
+-- With `ask_agent`, only open threads the caller asked their own agents
+-- about, whoever started them. With `since`, only asks updated after that
+-- revision. Only the current owner also receives link discussion threads.
 create function private.list_comments(
   project_id uuid, file_id uuid default null, ask_agent boolean default false, since bigint default null
 )
@@ -450,6 +450,9 @@ declare
   uid uuid := private.require_user();
   p public.projects;
 begin
+  if coalesce((auth.jwt() ->> 'is_anonymous')::boolean, false) then
+    raise exception 'Sign in required' using errcode = '42501';
+  end if;
   if list_comments.since is not null and not coalesce(list_comments.ask_agent, false) then
     raise exception 'since works with ask_agent' using errcode = '22023';
   end if;
@@ -460,19 +463,24 @@ begin
   return jsonb_build_object(
     'project_id', p.id,
     'revision', p.revision,
-    'threads', coalesce(
-      (select jsonb_agg(private.thread_json(t) order by t.created_at, t.id)
-       from public.comment_threads t
-       where t.project_id = p.id
-         and (list_comments.file_id is null or t.file_id = list_comments.file_id)
-         and (not coalesce(list_comments.ask_agent, false) or (
-           t.created_by = uid
-           and t.ask_agent_revision is not null
-           and t.resolved_at is null
-           and (list_comments.since is null or t.ask_agent_revision > list_comments.since)
-         ))),
-      '[]'::jsonb
-    )
+    'threads', coalesce((select jsonb_agg(item order by item ->> 'created_at', item ->> 'id') from (
+      select private.thread_json(t) as item from public.comment_threads t
+      where t.project_id = p.id
+        and (list_comments.file_id is null or t.file_id = list_comments.file_id)
+        and (not coalesce(list_comments.ask_agent, false) or (t.resolved_at is null and exists (
+          select 1 from private.comment_agent_asks a where a.project_thread_id = t.id
+            and a.asked_by = uid and a.active and private.project_role(p.id) in ('owner', 'editor', 'commenter')
+            and (list_comments.since is null or a.revision > list_comments.since))))
+      union all
+      select private.owner_link_thread_json(t) as item
+      from private.file_share_threads t join private.file_shares s on s.id = t.share_id
+      where s.project_id = p.id and p.owner_id = uid
+        and (list_comments.file_id is null or s.file_id = list_comments.file_id)
+        and (not coalesce(list_comments.ask_agent, false) or (t.resolved_at is null and exists (
+          select 1 from private.comment_agent_asks a where a.link_thread_id = t.id
+            and a.asked_by = uid and a.active
+            and (list_comments.since is null or a.revision > list_comments.since))))
+    ) threads), '[]'::jsonb)
   );
 end;
 $$;
@@ -527,7 +535,9 @@ begin
   if not coalesce(private.is_valid_comment_anchor(add_comment.anchor), false) then
     raise exception 'Invalid anchor' using errcode = '22023';
   end if;
-  if coalesce(add_comment.ask_agent, false) and private.is_oauth_client() then
+  if coalesce(add_comment.ask_agent, false) and (private.is_oauth_client()
+    or coalesce((auth.jwt() ->> 'is_anonymous')::boolean, false)
+    or not exists (select 1 from auth.users where id = uid)) then
     raise exception 'Only a signed-in person can ask an agent' using errcode = '42501';
   end if;
 
@@ -564,11 +574,8 @@ begin
   end if;
 
   -- The project is locked, so this write takes the next revision.
-  insert into public.comment_threads (id, project_id, file_id, file_version, anchor, created_by, ask_agent_revision)
-  values (
-    add_comment.thread_id, p.id, add_comment.file_id, add_comment.file_version, add_comment.anchor, uid,
-    case when coalesce(add_comment.ask_agent, false) then p.revision + 1 end
-  )
+  insert into public.comment_threads (id, project_id, file_id, file_version, anchor, created_by)
+  values (add_comment.thread_id, p.id, add_comment.file_id, add_comment.file_version, add_comment.anchor, uid)
   on conflict (id) do nothing
   returning * into t;
   if t.id is null then
@@ -580,6 +587,10 @@ begin
   update public.projects set revision = revision + 1, updated_at = now()
   where id = p.id
   returning revision into new_revision;
+  if coalesce(add_comment.ask_agent, false) then
+    insert into private.comment_agent_asks(project_id, project_thread_id, asked_by, revision)
+      values(p.id, t.id, uid, new_revision);
+  end if;
   return jsonb_build_object('revision', new_revision, 'thread', private.thread_json(t));
 end;
 $$;
@@ -607,8 +618,8 @@ grant execute on function public.add_comment(uuid, uuid, uuid, bigint, jsonb, te
 -- or deleted since. A comment id taken in a project the caller cannot read is
 -- refused as add_comment refuses such a thread id. `file_version` links the
 -- reply to a saved version of the thread's file, such as the one an agent
--- saved in answer. The creator's own reply, as a person, to a thread asking
--- an agent asks again, so their agents list it after their last cursor.
+-- saved in answer. A person's reply refreshes only their own active request,
+-- so their agents list it after their last cursor.
 create function private.reply_comment(thread_id uuid, comment_id uuid, body text, file_version bigint default null)
 returns jsonb
 language plpgsql
@@ -628,6 +639,7 @@ begin
   end if;
   perform private.check_comment_body(reply_comment.body);
 
+  perform private.refuse_link_thread_write(reply_comment.thread_id);
   p := private.lock_project_for_comment(
     private.comment_project((select ct.project_id from public.comment_threads ct where ct.id = reply_comment.thread_id)),
     true
@@ -674,8 +686,9 @@ begin
   update public.projects set revision = revision + 1, updated_at = now()
   where id = p.id
   returning revision into new_revision;
-  if t.created_by = uid and t.ask_agent_revision is not null and not private.is_oauth_client() then
-    update public.comment_threads ct set ask_agent_revision = new_revision where ct.id = t.id;
+  if not private.is_oauth_client() then
+    update private.comment_agent_asks a set revision = new_revision, created_at = clock_timestamp()
+      where a.project_thread_id = t.id and a.asked_by = uid and a.active;
   end if;
   return jsonb_build_object('revision', new_revision, 'comment', private.comment_json(c));
 end;
@@ -695,71 +708,6 @@ $$;
 
 revoke all on function public.reply_comment(uuid, uuid, text, bigint) from public, anon;
 grant execute on function public.reply_comment(uuid, uuid, text, bigint) to authenticated;
-
--- Turn Ask an agent on or off for a thread. Only the thread's creator, and
--- only as a person: an agent never asks itself, and no one asks another
--- person's agents. Setting it to what it is changes nothing. Turning it on
--- wakes their agents watching for comments, as a comment that asks does
--- (queue_ask_agent_events in events.sql).
-create function private.set_comment_ask_agent(thread_id uuid, ask boolean)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  uid uuid := private.require_user();
-  p public.projects;
-  t public.comment_threads;
-  new_revision bigint;
-begin
-  perform private.check_limit('comment_writes_per_minute');
-  if private.is_oauth_client() then
-    raise exception 'Only a signed-in person can ask an agent' using errcode = '42501';
-  end if;
-  if set_comment_ask_agent.thread_id is null or set_comment_ask_agent.ask is null then
-    raise exception 'Thread id and ask are required' using errcode = '22023';
-  end if;
-
-  p := private.lock_project_for_comment(
-    private.comment_project((select ct.project_id from public.comment_threads ct where ct.id = set_comment_ask_agent.thread_id))
-  );
-  select * into t from public.comment_threads ct where ct.id = set_comment_ask_agent.thread_id and ct.project_id = p.id;
-  if t.id is null then
-    raise exception 'Comment unavailable' using errcode = '42501';
-  end if;
-  if t.created_by is distinct from uid then
-    raise exception 'Only the person who started a thread can ask an agent about it' using errcode = '42501';
-  end if;
-  if (t.ask_agent_revision is not null) = set_comment_ask_agent.ask then
-    return jsonb_build_object('revision', p.revision, 'thread', private.thread_json(t));
-  end if;
-
-  update public.projects set revision = revision + 1, updated_at = now()
-  where id = p.id
-  returning revision into new_revision;
-  update public.comment_threads ct
-  set ask_agent_revision = case when set_comment_ask_agent.ask then new_revision end
-  where ct.id = t.id
-  returning * into t;
-  return jsonb_build_object('revision', new_revision, 'thread', private.thread_json(t));
-end;
-$$;
-
-revoke all on function private.set_comment_ask_agent(uuid, boolean) from public, anon;
-grant execute on function private.set_comment_ask_agent(uuid, boolean) to authenticated;
-
-create function public.set_comment_ask_agent(thread_id uuid, ask boolean)
-returns jsonb
-language sql
-security invoker
-set search_path = ''
-as $$
-  select private.set_comment_ask_agent(thread_id, ask)
-$$;
-
-revoke all on function public.set_comment_ask_agent(uuid, boolean) from public, anon;
-grant execute on function public.set_comment_ask_agent(uuid, boolean) to authenticated;
 
 -- Change a comment's words. Only its author, and only in a normal session:
 -- no history is kept, so an agent would erase its person's words and show its
@@ -897,9 +845,9 @@ grant execute on function public.move_comment_anchor(uuid, bigint, jsonb) to aut
 
 -- Resolve or reopen a thread. Anyone who can comment may, agents included.
 -- Resolving a resolved thread, or reopening an open one, changes nothing.
--- The creator reopening, as a person, their own thread that asks an agent
--- asks again, as their reply would, so their agents list it after their last
--- cursor and are woken (queue_ask_agent_events in events.sql).
+-- Reopening as a person refreshes only that caller's own active request,
+-- as their reply would, so their agents list it after their last cursor and
+-- are woken (queue_ask_agent_events in events.sql).
 create function private.set_comment_resolved(thread_id uuid, resolved boolean)
 returns jsonb
 language plpgsql
@@ -917,6 +865,7 @@ begin
     raise exception 'Thread id and resolved are required' using errcode = '22023';
   end if;
 
+  perform private.refuse_link_thread_write(set_comment_resolved.thread_id);
   p := private.lock_project_for_comment(
     private.comment_project((select ct.project_id from public.comment_threads ct where ct.id = set_comment_resolved.thread_id))
   );
@@ -933,15 +882,13 @@ begin
   returning revision into new_revision;
   update public.comment_threads ct
   set resolved_at = case when set_comment_resolved.resolved then now() end,
-      resolved_by = case when set_comment_resolved.resolved then uid end,
-      ask_agent_revision = case
-        when not set_comment_resolved.resolved and t.created_by = uid
-          and t.ask_agent_revision is not null and not private.is_oauth_client()
-        then new_revision
-        else ct.ask_agent_revision
-      end
+      resolved_by = case when set_comment_resolved.resolved then uid end
   where ct.id = t.id
   returning * into t;
+  if not set_comment_resolved.resolved and not private.is_oauth_client() then
+    update private.comment_agent_asks a set revision = new_revision, created_at = clock_timestamp()
+      where a.project_thread_id = t.id and a.asked_by = uid and a.active;
+  end if;
   return jsonb_build_object('revision', new_revision, 'thread', private.thread_json(t));
 end;
 $$;

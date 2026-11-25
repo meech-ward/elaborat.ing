@@ -292,7 +292,7 @@ test("a comment an agent wrote is named for the agent and its person, links its 
   await expect(announced(page)).toHaveText("2 new comments")
 })
 
-test("a new comment can ask an agent, its author turns that off on the thread, and others see a badge", async ({ page }) => {
+test("a new comment can ask an agent, and another person's request stays separate", async ({ page }) => {
   const { fake, id } = await openNote(page)
   await toggle(page).click()
   await panel(page).getByRole("button", { name: "Comment on the whole note" }).first().click()
@@ -308,12 +308,100 @@ test("a new comment can ask an agent, its author turns that off on the thread, a
   await expect(ask).not.toBeChecked()
   await expect.poll(() => fake.comments.threads.map((entry) => entry.askAgent)).toEqual([false])
 
-  // Someone else's thread asking their agent shows the badge, and offers no switch.
+  // Someone else's request never turns on this person's own switch.
   commentAsSomeoneElse(fake, id, "Tidy the steps.", { ask: true })
   fake.signal(id, fake.server.projects.get(id)!.revision)
   const theirs = thread(page, "Comments on Whole note").filter({ hasText: "Tidy the steps." })
-  await expect(theirs.getByText("Ask an agent", { exact: true })).toBeVisible()
-  await expect(theirs.getByRole("switch")).toHaveCount(0)
+  await expect(theirs.getByRole("switch", { name: "Ask an agent" })).not.toBeChecked()
+  await expect(theirs.getByLabel("Note for your agent (optional)")).toHaveCount(0)
+})
+
+test("a commenter asks their own agent about someone else's thread, saves a private note and withdraws only their request", async ({ page }) => {
+  const { fake, id } = await openNote(page, { role: "commenter", comments: ["Please review the dates."] })
+  const threadId = fake.comments.threads[0].id
+  fake.comments.call(SOMEONE_ELSE, "set_comment_ask_agent", { thread_id: threadId, ask: true, note: "The owner's private instructions." })
+  await toggle(page).click()
+  const other = thread(page, "Comments on Whole note").filter({ hasText: "Please review the dates." })
+  const ask = other.getByRole("switch", { name: "Ask an agent" })
+  await expect(other.getByText("Project comments", { exact: true })).toBeVisible()
+  await expect(ask).not.toBeChecked()
+  await expect(panel(page).getByText("The owner's private instructions.", { exact: true })).toHaveCount(0)
+  await ask.click()
+  await expect(ask).toBeChecked()
+  const note = other.getByLabel("Note for your agent (optional)")
+  await note.fill("😀".repeat(2001))
+  await expect(note).toHaveAttribute("aria-invalid", "true")
+  await expect(other.getByRole("button", { name: "Save agent note" })).toBeDisabled()
+  await note.fill("😀".repeat(2000))
+  await expect(note).not.toHaveAttribute("aria-invalid", "true")
+  await other.getByRole("button", { name: "Save agent note" }).click()
+  await expect(other.getByRole("button", { name: "Save agent note" })).toBeDisabled()
+  await note.fill("Check the dates against the schedule, then suggest a change.")
+  await other.getByRole("button", { name: "Save agent note" }).click()
+  await expect(other.getByRole("button", { name: "Save agent note" })).toBeDisabled()
+  expect(fake.comments.comments.map(comment => comment.body)).toEqual(["Please review the dates."])
+  const own = fake.comments.call(person.id, "list_comments", { project_id: id }) as { threads: { agent_ask: { note: string } }[] }
+  expect(own.threads[0].agent_ask.note).toBe("Check the dates against the schedule, then suggest a change.")
+  await ask.click()
+  await expect(ask).not.toBeChecked()
+  const original = fake.comments.call(SOMEONE_ELSE, "list_comments", { project_id: id }) as { threads: { ask_agent: boolean; agent_ask: { note: string } }[] }
+  expect(original.threads[0].ask_agent).toBe(true)
+  expect(original.threads[0].agent_ask.note).toBe("The owner's private instructions.")
+})
+
+for (const width of [390, 1280]) test(`an owner reads active and retired link discussions, asks privately and receives a private versioned answer at ${width}px`, { tag: width === 390 ? "@mobile-parity" : [] }, async ({ page }) => {
+  await page.setViewportSize({ width, height: 900 })
+  const { fake, id } = await openNote(page)
+  const file = fake.server.projects.get(id)!.files.get("notes/plan.md")!
+  const activeId = fake.comments.addLinkDiscussion(id, file.id, SOMEONE_ELSE, "The shared schedule needs a date.")
+  const retiredId = fake.comments.addLinkDiscussion(id, file.id, SOMEONE_ELSE, "Feedback left before the link was replaced.", true)
+  const start = NOTE.indexOf("Ship the comments panel first.")
+  fake.comments.threads.find(thread => thread.id === activeId)!.anchor = textAnchor(NOTE, start, start + "Ship the comments panel first.".length)
+  fake.signal(id, fake.server.projects.get(id)!.revision)
+  await toggle(page).click()
+  const surface = width < 650 ? page.getByRole("dialog", { name: "Comments", exact: true }) : panel(page)
+  const active = surface.getByRole("article").filter({ hasText: "The shared schedule needs a date." })
+  const retired = surface.getByRole("article").filter({ hasText: "Feedback left before the link was replaced." })
+  await expect(active.getByText("Link comments · Active link", { exact: true })).toBeVisible()
+  await expect(active.getByRole("button", { name: /Go to/ })).toContainText("Ship the comments panel first.")
+  await expect(retired.getByText("Link comments · Retired link", { exact: true })).toBeVisible()
+  for (const card of [active, retired]) {
+    await expect(card.getByRole("button", { name: "Reply", exact: true })).toHaveCount(0)
+    await expect(card.getByRole("button", { name: "Resolve", exact: true })).toHaveCount(0)
+    await expect(card.getByRole("button", { name: /Actions for the comment/ })).toHaveCount(0)
+  }
+  await retired.getByRole("switch", { name: "Ask an agent" }).click()
+  await expect(retired.getByRole("switch", { name: "Ask an agent" })).toBeChecked()
+  await active.getByRole("switch", { name: "Ask an agent" }).click()
+  await active.getByLabel("Note for your agent (optional)").fill("Confirm the date and update the note.")
+  await active.getByRole("button", { name: "Save agent note" }).click()
+  const revision = fake.comments.answerLinkComment(activeId, "Added the confirmed date.", file.version)
+  fake.signal(id, revision)
+  const privateAnswer = active.getByRole("region", { name: "Private agent answers" })
+  await expect(privateAnswer.getByText("Only you and your agents", { exact: true })).toBeVisible()
+  await expect(privateAnswer.getByText("Added the confirmed date.", { exact: true })).toBeVisible()
+  await expect(privateAnswer.getByText("Claude", { exact: true })).toBeVisible()
+  await expect(privateAnswer.getByRole("button", { name: `Changed in version ${file.version}` })).toBeVisible()
+  await expect(surface.getByRole("status")).toHaveText("1 new comment")
+  expect(fake.comments.comments.filter(comment => comment.threadId === activeId).map(comment => comment.body)).toEqual(["The shared schedule needs a date."])
+  expect((fake.comments.call(person.id, "list_comments", { project_id: id }) as { threads: { id: string }[] }).threads.map(thread => thread.id)).toContain(retiredId)
+  expect((fake.comments.call(SOMEONE_ELSE, "list_comments", { project_id: id }) as { threads: unknown[] }).threads).toEqual([])
+  const target = width < 650 ? '[role="dialog"]' : 'aside[aria-label="Comments"]'
+  await expect(new AxeBuilder({ page }).include(target).analyze().then(result => result.violations)).resolves.toEqual([])
+})
+
+test("project commenters never see the owner's link discussions or private answers", async ({ page }) => {
+  const { fake, id } = await openNote(page, { role: "commenter", comments: ["Private project feedback."] })
+  const file = fake.server.projects.get(id)!.files.get("notes/plan.md")!
+  const link = fake.comments.addLinkDiscussion(id, file.id, person.id, "Public link feedback.", true)
+  fake.comments.answerLinkComment(link, "Owner-only answer.", file.version)
+  fake.signal(id, fake.server.projects.get(id)!.revision)
+  await toggle(page).click()
+  await expect(panel(page).getByText("Private project feedback.", { exact: true })).toBeVisible()
+  await expect(panel(page).getByText("Project comments", { exact: true })).toBeVisible()
+  await expect(panel(page).getByText("Public link feedback.", { exact: true })).toHaveCount(0)
+  await expect(panel(page).getByText("Owner-only answer.", { exact: true })).toHaveCount(0)
+  await expect(panel(page).getByText(/Link comments/)).toHaveCount(0)
 })
 
 test("the shortcut shows the panel and focus goes back to the toggle when it closes", async ({ page }) => {

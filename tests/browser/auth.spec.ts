@@ -71,7 +71,7 @@ async function emailMe(page: import("@playwright/test").Page) {
   await expect(page.getByRole("status")).toContainText(`Check ${user.email}`)
 }
 
-test("the emailed code signs in and continues to the page that needed it", async ({ page }) => {
+test("the emailed code signs in and continues to the page that needed it", { tag: "@mobile-parity" }, async ({ page }) => {
   const seen = await fakeAuth(page)
   await page.goto(new URL(consentNext, APP_URL).href)
   await emailMe(page)

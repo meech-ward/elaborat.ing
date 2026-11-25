@@ -91,7 +91,7 @@ describe("threadViews", () => {
     expect([asOwner.canEdit, asOwner.canDelete]).toEqual([false, true])
   })
 
-  test("the thread's creator may ask an agent; an agent's comment carries its name and linked version", () => {
+  test("the caller's request is separate from thread authorship; an agent's comment links its version", () => {
     const asked = { ...ship, ask_agent: true }
     asked.comments = [...ship.comments, { ...comment(10, ME, "Done.", true), agent: "Claude", file_version: 4 }]
     const [mine] = threadViews([asked], NONE, me, "note").open
@@ -100,6 +100,18 @@ describe("threadViews", () => {
     const [theirs] = threadViews([steps], NONE, me, "note").open
     expect([theirs.askAgent, theirs.own]).toEqual([false, false])
     expect(theirs.comments[0]).toMatchObject({ viaAgent: false, agent: null, version: null })
+  })
+
+  test("link originals stay read only and private answers retain their identity and saved version", () => {
+    const linked: RemoteThread = { ...ship, source: "link", retired_link: true, ask_agent: true,
+      agent_ask: { asked_by: { user_id: ME, email: "me@example.com" }, note: "Review Ada's point.", revision: 8, created_at: "2026-11-10T00:00:00Z" },
+      private_answers: [{ ...comment(10, ME, "Checked.", true), agent: "Claude", file_version: 4 }] }
+    const places = new Map<string, ThreadPlace>([[linked.id, { attached: false }]])
+    const [view] = threadViews([linked], places, owner, "note").open
+    expect(view).toMatchObject({ source: "link", retiredLink: true, askAgent: true, agentNote: "Review Ada's point.", attachable: false })
+    expect(view.comments.every(comment => !comment.canEdit && !comment.canDelete)).toBe(true)
+    expect(view.privateAnswers[0]).toMatchObject({ body: "Checked.", viaAgent: true, agent: "Claude", version: 4, canEdit: false, canDelete: false })
+    expect(newComments([linked], new Set(ship.comments.map(comment => comment.id)), owner)).toBe(1)
   })
 
   test("a detached text or section thread may be attached again by its creator, an editor or the owner", () => {

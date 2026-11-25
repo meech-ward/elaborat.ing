@@ -148,7 +148,6 @@ for (const [width, scheme] of [
       await openProject(page, { "a.md": "# A\n", "b.md": "# B\n" }, "a.md", phone)
       if (phone) await page.getByRole("button", { name: "Back to files and projects" }).click()
       const files = await explorer(page)
-      // The open file's row (a phone's tree shows the actions button there only).
       await files.getByRole("button", { name: "Actions for a.md", exact: true }).click()
       const menu = page.getByRole("menu", { name: "Actions for a.md" })
       await expect(menu).toBeVisible()

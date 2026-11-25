@@ -301,7 +301,7 @@ custom-code warning or Run code step. This also applies to embedded documents.
 The frame still has no network or account access. The shared route requests no
 indexing, sends no referrer, and does not cache document responses offline.
 
-Link discussions are separate from private project comments. Reading needs
+Link discussions are separate from private project comments. Public reading needs
 the active link; writing also needs a signed-in person, with the unfinished
 comment and selection retained through sign-in. Public author projections
 omit email addresses. Authors manage their own comments and the owner can
@@ -309,6 +309,29 @@ moderate. Revocation or replacement invalidates the old link, including
 further reads and comment writes, without granting or removing project
 membership. Already delivered content cannot be taken back. See
 [unlisted file sharing](file-sharing.md) for release scope and verification.
+
+**Decision (T63, T64): owner review and private agent handoffs.** The current
+owner and agents acting for that owner can also read link threads through the
+workbench and `list_comments`, without a token. Members get no additional
+access. Each thread identifies its project or link origin; public authors
+retain the public display-name and account-id projection, without email.
+Replacing or re-enabling a link creates a new link record and retires the
+previous record. Its discussion stays readable to the current owner, labelled
+Retired link, with no public writes through the old token.
+
+Handoffs belong to the asker, separately from the reviewer's words. A person
+with comment access can ask their own agents about any open project thread,
+with an optional note of up to 2,000 characters, and withdraw their own ask.
+The owner can also ask about active or retired link threads. Ask metadata is
+visible only to its asker and their agents. A changed ask, note, human reply
+or reopen advances the ask's revision so `since` retains its meaning.
+Project answers remain normal version-linked replies. Link answers use the
+explicit `answer_link_comment` operation and a separate private table; they
+appear beneath the original thread only in the current owner's workbench and
+agent reads. They never enter the public discussion, even if the link is
+re-enabled or ownership changes. Public link writes still refuse OAuth
+clients, and normal reply and resolve operations refuse link threads.
+Implementation and verification status are tracked in T63 and T64.
 
 **Progressive public reading (T55):** viewer loading overlaps the authorized
 source stream. Files and images arrive as separate graph-bound records and
@@ -345,6 +368,40 @@ file it touches takes that revision as its version. A revision is never reused,
 so a path and version pair identifies one exact write: an edit based on a file
 that was moved away can never land on a different file that later took its
 path.
+
+**Decision: file history groups existing saves by UTC calendar day.** File
+actions opens Version history for a synced file, following its stable file id
+through moves. Grouping is presentation only: every `file_versions` row stays
+intact, including identical saves and deletions. Metadata loads in pages of
+whole days under the existing table grants and RLS, without contents or OAuth
+client ids. Comparisons load only when expanded. A day's combined comparison
+uses the revision immediately before that day's earliest revision and that
+day's final revision; timestamps determine the UTC day, revisions determine
+the before and after states. A chronological keyset keeps days complete even
+when transaction times and revision order differ. Individual saves show the
+author's current member name, else account id, or Deleted account, and a full
+UTC timestamp. History needs a connection and does not enter the offline cache.
+
+Restore copies an individual save's content to the current file path through
+the normal local save and background sync, with both local revision and server
+`base_version` checks. It does not change history rows or undo moves. Drafts,
+unsynced copies, conflicts and changes since opening history block restore;
+the local transaction rechecks that copies are clean before writing. Identical
+content is already current and creates no misleading restore. Images reuse
+their immutable asset after caching verified bytes. A D2 source restore
+regenerates its canvas with the current layout and freehand additions, and
+saves source, canvas and sidecar atomically. Deleted versions remain visible
+in history; restoring content means choosing a non-deleted save of an existing
+file. Browsing deleted files independently of the current file tree is outside
+this surface.
+
+The project first-paint budget was deliberately refreshed with
+`check:bundle --update` for this feature, retaining every other page's budget.
+The project measures 357.9 kB gzip, compared with 355.3 kB in the same working
+tree without history; its JavaScript allowance is now 376 kB, the measured
+size plus the standard 5% headroom. The history view, Monaco comparison and D2
+restore preparation stay behind dynamic imports. No heavy library enters
+first paint.
 
 **Decision: project sharing is an invitation.** Sharing a project with someone creates
 an invitation that grants nothing until they accept it, and only a signed-in
@@ -707,7 +764,7 @@ approach Hypothesis uses, rather than anything custom.
 diagram, with pins on the canvas for drawing and diagram elements. A comment
 longer than 12 lines shows folded, with Show more.
 
-- **Two tables.** `comment_threads` holds a thread's anchor, its file and
+- **Project discussion tables.** `comment_threads` holds a thread's anchor, its file and
   whether it is resolved; `comments` holds the opening comment and every
   reply. The client chooses thread and reply ids, so sending one again returns
   what the first send made instead of posting twice. A thread sent again after
@@ -761,21 +818,23 @@ longer than 12 lines shows folded, with Show more.
   `private.agent_name`), and readers cannot select the client id column. The
   app and the MCP tools name such a comment for the agent and its person
   ("Claude for Ada").
-- **Ask an agent.** A thread's creator can ask their own agents to deal with
-  it: the switch in the new comment's composer, or beside Reply on their open
-  thread (`set_comment_ask_agent`, and `ask_agent` on `add_comment`). Only the
-  creator, and only as a person, turns it on or off; everyone else sees a
-  badge. `comment_threads.ask_agent_revision` records the project revision at
-  which they last asked: when they turned it on, and again whenever they
-  reply to it or reopen it as a person. `list_comments` with `ask_agent`
-  returns only the caller's own open asked threads, and with `since` (a
-  revision it returned before) only those asked after it, so one person's
-  request never reaches another person's agent. The agent changes the file
-  and replies with `reply_comment`'s `file_version`, a saved version of the
-  thread's file, which the reply shows as "Changed in version n"; the person
-  resolves the thread.
-  The MCP `list_comments` tool and the plugin's comment-loop skill describe
-  that loop.
+- **Ask an agent.** Any person with comment access can ask their own agents
+  about any open project thread, whoever started it. The switch and optional
+  note sit beside the thread; the new-comment composer also offers the switch.
+  `set_comment_ask_agent` changes only that caller's request in the private
+  `comment_agent_asks` table. Requests, notes and revisions are not exposed to
+  other members. Only people ask, update instructions or withdraw requests.
+  The owner has the same controls on link threads. New asks need an open thread;
+  withdrawal remains available after resolution. Archived projects stay read only.
+  `list_comments` with `ask_agent` returns the caller's own active requests,
+  including the asker and note, and with `since` only requests updated after
+  that project revision. A human reply or reopen refreshes only that person's
+  own active request. Project answers use `reply_comment` with `file_version`;
+  link answers use the explicit owner-private `answer_link_comment`. The
+  version appears with the answer. The plugin's comment-loop skill follows
+  the asker's note and distinguishes public originals from private answers.
+  Existing creator asks are migrated with their revision intact; the legacy
+  `comment_threads.ask_agent_revision` column is hidden and no longer updated.
 - **Deleting leaves a placeholder.** A deleted comment keeps its row, author
   and time, without its body, while its thread has live comments, so replies
   keep their context. When the last live comment goes, the thread goes too.
@@ -1003,7 +1062,10 @@ The production server's tools are unchanged.
   quote copied from the source, a note's heading, a drawing element, or the
   whole file; the tool turns that into the app's anchor), `reply_comment` and
   `resolve_comment` (which also reopens). There are no tools to edit or delete
-  a comment, and the database refuses agents' deletes anyway.
+  a comment, and the database refuses agents' deletes anyway. `list_comments`
+  labels each source and splits file counts into project and link threads.
+  Only the current owner and their agents receive link threads and private
+  link answers; `answer_link_comment` is the separate private answer tool.
 - **Decision: MCP Events, so an agent can watch instead of polling**
   (`mcp-server/events.ts`, `supabase/schemas/events.sql`,
   `supabase/functions/send-events/`). The server declares `events` in its
@@ -1016,17 +1078,13 @@ The production server's tools are unchanged.
   limit; the agent reads the rest with its tools.
   - **Who gets what.** A subscription belongs to the person and the agent
     (OAuth client) that made it; a person's own session cannot subscribe. A
-    comment wakes only its author's own agents, and only when the author
-    asked: their new thread with Ask an agent on, or their own reply, as a
-    person, on their own open thread that has it on (the rule of
-    `list_comments` with `ask_agent`). Another person's comment never
-    matches, and a comment an agent wrote never does, so an agent's reply
-    cannot wake anything. Turning Ask an agent on for an existing open
-    thread asks too, and so does its creator reopening it, as a person,
-    while it is on: neither writes a comment, so the event carries the
-    author's latest comment on the thread written as a person. Anyone else
-    reopening it, their agents included, sends nothing, and neither does
-    turning it off.
+    handoff wakes only the asker's own agents. Creating an ask, changing its
+    note, or the asker's human reply or reopen refreshes that request. The
+    reviewer can be someone else. Link asks are available only to the current
+    owner. Other people's changes and agent answers never ask automatically,
+    preventing reply loops. Withdrawal sends nothing. Delivery checks the
+    active per-person request and current commenter/owner access again, so
+    a removed member, demoted commenter or former link owner receives nothing.
   - **Subscribing.** The server checks the event, its arguments and the
     `whsec_` secret (24 to 64 bytes), checks the callback URL, then asks the
     database whether the person can read the project, the file exists and
@@ -1050,8 +1108,8 @@ The production server's tools are unchanged.
     select their own, without the callback or secrets; nobody writes it
     through the API. Signing secrets are in Vault and leave it with their
     subscription. Expired subscriptions are removed by the sweep below.
-  - **Delivery.** Triggers on `comments` and on `comment_threads` (Ask an
-    agent turned on) queue one message per matching live subscription in the
+  - **Delivery.** A trigger on `private.comment_agent_asks` queues one
+    message per matching live subscription in the
     `comment_events` pgmq queue and, only when they queued one, wake
     `send-events` with pg_net (with the database's secret
     key from Vault, as `embed` is called). The function checks each event

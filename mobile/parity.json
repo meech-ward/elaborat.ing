@@ -22,14 +22,21 @@
     "name": "File explorer, commands, search and source editing",
     "delivery": "shared",
     "surfaces": ["src/features/workbench", "src/features/workspace", "src/features/source", "src/features/navigation", "src/routes/projects.$projectId.$.tsx"],
-    "checks": ["tests/browser/workbench.spec.ts", "tests/browser/side-panels.spec.ts", "tests/browser/new-files.spec.ts", "tests/browser/moves.spec.ts", "tests/browser/deletes.spec.ts", "tests/browser/duplicate.spec.ts", "tests/browser/focus.spec.ts", "tests/browser/navigation.spec.ts"],
+    "checks": ["tests/mobile/file-actions.spec.ts", "tests/browser/workbench.spec.ts", "tests/browser/side-panels.spec.ts", "tests/browser/new-files.spec.ts", "tests/browser/moves.spec.ts", "tests/browser/deletes.spec.ts", "tests/browser/duplicate.spec.ts", "tests/browser/focus.spec.ts", "tests/browser/navigation.spec.ts"],
     "deviceCheck": "Locate a nested file, type with the software keyboard, save, and return to it through Back and Forward. Verify that changing apps while typing preserves the draft."
+  },
+  {
+    "name": "File version history and revision-checked restore",
+    "delivery": "shared",
+    "surfaces": ["src/features/file-history"],
+    "checks": ["tests/browser/file-history.spec.ts", "src/features/file-history/restore.test.ts"],
+    "deviceCheck": "Open File actions on a saved file, compare its original saves, and restore a version while preserving newer history."
   },
   {
     "name": "Rendered Markdown, MDX components and embedded documents",
     "delivery": "shared",
     "surfaces": ["src/features/document", "src/features/rendered", "src/features/custom-code", "src/preview"],
-    "checks": ["tests/browser/rendered-editing.spec.ts", "tests/browser/rendered-touch.spec.ts", "tests/browser/rendered-switching.spec.ts", "tests/browser/components.spec.ts", "tests/browser/document-embeds.spec.ts", "tests/browser/custom-code.spec.ts", "tests/browser/rendered-sandbox.spec.ts"],
+    "checks": ["tests/mobile/workbench.spec.ts", "tests/browser/rendered-editing.spec.ts", "tests/browser/rendered-touch.spec.ts", "tests/browser/rendered-switching.spec.ts", "tests/browser/components.spec.ts", "tests/browser/document-embeds.spec.ts", "tests/browser/custom-code.spec.ts", "tests/browser/rendered-sandbox.spec.ts"],
     "deviceCheck": "Scroll without focus, tap to type, select text across lines, switch views, open an embedded document and preview a shared component through the existing consent flow."
   },
   {
@@ -43,7 +50,7 @@
     "name": "Project images",
     "delivery": "shared",
     "surfaces": ["src/features/images"],
-    "checks": ["tests/browser/images.spec.ts", "tests/browser/image-ingestion.spec.ts", "tests/browser/image-svg-crop.spec.ts", "tests/browser/image-url-import.spec.ts", "tests/browser/image-sync-retry.spec.ts"],
+    "checks": ["tests/mobile/project-transfer.spec.ts", "tests/browser/images.spec.ts", "tests/browser/image-ingestion.spec.ts", "tests/browser/image-svg-crop.spec.ts", "tests/browser/image-url-import.spec.ts", "tests/browser/image-sync-retry.spec.ts"],
     "deviceCheck": "Pick a photo through the OS picker, insert it into a note and a drawing, then reopen both after sync."
   },
   {
@@ -57,14 +64,14 @@
     "name": "Durable drafts, sync, conflict recovery and offline restart",
     "delivery": "shared",
     "surfaces": ["src/features/project-storage", "src/features/updates", "src/routes/__root.tsx"],
-    "checks": ["tests/mobile/lifecycle.spec.ts", "tests/mobile/source.spec.ts", "tests/browser/save.spec.ts", "tests/browser/conflicts.spec.ts", "tests/browser/image-conflicts.spec.ts", "tests/browser/offline.spec.ts"],
+    "checks": ["tests/mobile/sync-conflicts.spec.ts", "tests/mobile/lifecycle.spec.ts", "tests/mobile/source.spec.ts", "tests/browser/save.spec.ts", "tests/browser/conflicts.spec.ts", "tests/browser/image-conflicts.spec.ts", "tests/browser/offline.spec.ts"],
     "deviceCheck": "After initial preparation, disable networking, force-close the app and reopen a project and unsaved edit. Reconnect, reconcile a conflict and accept an available workbench update."
   },
   {
     "name": "Project import, project ZIP, Notion and Google Docs export",
     "delivery": "shared",
     "surfaces": ["src/features/exports"],
-    "checks": ["tests/browser/export.spec.ts", "tests/browser/import.spec.ts", "tests/browser/notion-export.spec.ts"],
+    "checks": ["tests/mobile/project-transfer.spec.ts", "tests/browser/export.spec.ts", "tests/browser/import.spec.ts", "tests/browser/notion-export.spec.ts"],
     "deviceCheck": "Import a project ZIP from Files, export its edited contents, save through the OS share sheet and reopen the exported files."
   },
   {
@@ -105,28 +112,28 @@
     "name": "Native navigation, clipboard, deep links and browser handoff",
     "delivery": "native",
     "surfaces": ["mobile/App.tsx", "mobile/src/WorkspaceControls.tsx", "mobile/src/links.ts", "mobile/src/navigation.ts", "src/lib/mobileNavigation.ts"],
-    "checks": ["mobile/src/links.test.ts", "mobile/src/associations.test.ts", "mobile/src/navigation.test.ts", "worker/appLinks.test.ts", "tests/browser/navigation.spec.ts", "tests/mobile/workbench.spec.ts"],
+    "checks": ["tests/mobile/sync-conflicts.spec.ts", "mobile/src/links.test.ts", "mobile/src/associations.test.ts", "mobile/src/navigation.test.ts", "worker/appLinks.test.ts", "tests/browser/navigation.spec.ts", "tests/mobile/workbench.spec.ts"],
     "deviceCheck": "Open a project link with the app closed, immediately after a normal launch, and while the app is already running. Edit a note, then go back, open a pasted link and reload. Exercise the draft guard. Copy, share and open the canonical project link in the system browser."
   },
   {
     "name": "Native file handoff",
     "delivery": "native",
     "surfaces": ["mobile/src/downloads.ts", "src/features/workbench/nativeDownload.ts"],
-    "checks": ["tests/mobile/editor-exports.spec.ts", "mobile/src/downloads.test.ts", "src/features/workbench/nativeDownload.test.ts", "tests/browser/export.spec.ts", "tests/browser/notion-export.spec.ts"],
+    "checks": ["tests/mobile/project-transfer.spec.ts", "tests/mobile/editor-exports.spec.ts", "mobile/src/downloads.test.ts", "src/features/workbench/nativeDownload.test.ts", "tests/browser/export.spec.ts", "tests/browser/notion-export.spec.ts"],
     "deviceCheck": "Save a note, drawing, ZIP and DOCX to another app on iOS and Android. Verify their names and bytes, and cancel a share without losing the workspace."
   },
   {
     "name": "Native file switcher",
     "delivery": "native",
-    "surfaces": ["mobile/src/FileSwitcher.tsx", "mobile/src/fileList.ts", "src/features/workbench/mobileFiles.ts"],
-    "checks": ["mobile/src/fileList.test.ts", "src/features/workbench/mobileFiles.test.ts", "tests/browser/focus.spec.ts"],
+    "surfaces": ["mobile/src/FileSwitcher.tsx", "mobile/src/fileList.ts", "src/features/workbench/mobileFiles.ts", "src/features/workbench/mobileWorkspaceInput.ts"],
+    "checks": ["tests/mobile/source.spec.ts", "mobile/src/fileList.test.ts", "src/features/workbench/mobileFiles.test.ts", "tests/browser/focus.spec.ts"],
     "deviceCheck": "From a project, open Files, filter by a nested path, and select a match. Confirm the shared editor opens the selected file while preserving the previous tab's draft."
   },
   {
     "name": "iPhone project library",
     "delivery": "native",
     "surfaces": ["shared/libraryContract.ts", "mobile/src/LibraryScreen.tsx", "src/features/projects/mobileLibrary.ts"],
-    "checks": ["tests/mobile/library.spec.ts", "src/features/projects/mobileLibrary.test.ts", "mobile/src/librarySession.test.ts"],
+    "checks": ["tests/browser/project-categories.spec.ts", "tests/mobile/library.spec.ts", "src/features/projects/mobileLibrary.test.ts", "mobile/src/librarySession.test.ts"],
     "deviceCheck": "Open the local project signed out. Sign in, create and open a project, then use Full library to manage its members and categories. Verify the library after returning from another app."
   },
   {

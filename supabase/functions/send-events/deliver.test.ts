@@ -3,7 +3,7 @@ import { Webhook } from 'npm:standardwebhooks@1.1.1'
 
 import { CallbackError, type CallbackResponse, postToCallback } from '../_shared/callbacks.ts'
 import { fakeNetwork, httpAnswer, type ReceivedRequest } from '../_shared/fakeReceiver.ts'
-import { type Delivery, deliverDue, deliverOne, type EventQueue, MAX_ATTEMPTS, type QueuedEvent, RETRY_DELAYS_S } from './deliver.ts'
+import { type Delivery, deliverDue, deliverOne, eventBody, type EventQueue, MAX_ATTEMPTS, type QueuedEvent, RETRY_DELAYS_S } from './deliver.ts'
 
 // Delivery with a stand-in queue and database, and a stand-in callback: the
 // real sender (postToCallback) over a fake network to a fake receiver that
@@ -21,7 +21,7 @@ const READY: Delivery = {
   url: 'https://receiver.example.com/mcp-events/cb_1',
   secrets: [SECRET],
   timestamp: '2026-09-30T20:00:00+00:00',
-  data: { project_id: PROJECT, path: 'notes/plan é.md', thread_id: 't1', comment_id: 'c1', quote: 'Rollout', text: 'Add the rollout dates.' },
+  data: { project_id: PROJECT, source: 'project', path: 'notes/plan é.md', thread_id: 't1', comment_id: 'c1', quote: 'Rollout', text: 'Add the rollout dates.' },
 }
 
 /** A queue holding `events`, answering every delivery check with `delivery`, and recording what happened. */
@@ -82,6 +82,26 @@ Deno.test('while a replaced secret is still honoured, the event is signed with b
   const { post, verified } = callback(200, [SECRET, OLD_SECRET])
   assertEquals((await deliverDue(store, post)).delivered, 1)
   assertEquals(verified, [SECRET, OLD_SECRET])
+})
+
+Deno.test('link request events retain the source and reviewer excerpt without private instructions or answers', async () => {
+  const delivery = {
+    ...READY,
+    data: { ...READY.data, source: 'link', agent_ask: { note: 'An owner instruction' }, private_answers: ['A private answer'] },
+  } as Extract<Delivery, { deliver: true }>
+  const { store } = queue(delivery)
+  const { post, network } = callback(200)
+  assertEquals(await deliverOne(event(), store, post), 'delivered')
+  const body = JSON.parse(network.requests[0].body)
+  assertEquals(body.data, { ...READY.data, source: 'link', url: `https://elaborat.ing/projects/${PROJECT}/notes/plan%20%C3%A9.md` })
+  assert(!network.requests[0].body.includes('An owner instruction'))
+  assert(!network.requests[0].body.includes('A private answer'))
+})
+
+Deno.test('a delivery from the pre-migration database defaults to project source during release', () => {
+  const { source: _source, ...legacyData } = READY.data
+  const delivery = { ...READY, data: legacyData } as Extract<Delivery, { deliver: true }>
+  assertEquals(JSON.parse(eventBody(event(), delivery)).data.source, 'project')
 })
 
 Deno.test('a failed delivery waits longer each time, then is given up after the last attempt', async () => {

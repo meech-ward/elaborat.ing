@@ -25,6 +25,25 @@ to reveal the passage, or **More actions** for the full web discussion.
 Posting requires an online account with commenting access. Older shells
 and workbenches use the existing web composer.
 
+### Files, history and project transfers
+
+From an open file, tap **Back to files and projects**. Each file or folder
+has an actions menu for operations such as Rename and Move. An open file
+also offers **Close file**. A dirty file asks before discarding its edits.
+
+For a saved, synced file, choose **File actions → Version history**. Expand
+a date to compare its saves. Restoring an earlier save creates a new
+revision and preserves the originals. In **Comments → More actions**, a
+person with comment access can ask their agent about a thread. Project
+owners can also review active and retired link discussions and see private
+agent answers.
+
+From the full project library, **Import a folder or .zip** opens the system
+picker. The project ZIP keeps file bytes, images and empty folders for
+reimport. The Google Docs action produces an editable DOCX and the Notion
+action produces an HTML ZIP. On iPhone those exports open the system share
+sheet.
+
 ## Install on an iPhone
 
 Use a signed Release build for daily use on a phone. It bundles the React
@@ -201,8 +220,23 @@ A separate release checkout applied the mobile changes to web commit
 `609814c`. Its production web build, bundle budgets, phone-browser journeys
 and project-loading checks passed with the current web implementation.
 
+The integrated local release also includes the active web checkout’s file
+history and private comment handoffs. All 60 phone-browser journeys passed
+on iPhone WebKit and touch Chromium, including a passing journey on each
+engine for every shared feature area. The 104 affected desktop browser
+checks passed. The app and Worker suite passed 1,838 tests, the native
+suite passed 31, and the two affected Edge Functions passed 220. All seven
+web first-paint budgets passed. The production web build and unsigned
+iPhoneOS Release archive were rebuilt locally.
+
 | Surface | Result |
 | --- | --- |
+| File actions and history | The compact explorer renamed and moved an unopened file, updated links, confirmed deletion, and closed inactive tabs while protecting unsaved text. On both phone engines a history restore created a new revision and kept the previous saves. |
+| Offline conflict and incoming file link | A phone saved offline while a separate desktop edited the same file. Both copies survived reconnection, compare, Keep both and reopen. A link opened before its file arrived began displaying that file when sync delivered it. |
+| Project transfer | A persistent phone browser profile imported a project ZIP, exported it in chunks and reimported it into a distinct project. Text line endings, Unicode, image bytes and empty folders survived the round trip. The Notion ZIP contained editable HTML for the embedded note and excluded an unrelated file. |
+| Comment permissions and migration | All 43 migrations and 1,332 pgTAP assertions ran on an isolated local Supabase Postgres instance. A phone-sized test in both engines verified that only the owner sees the private answer to a link comment. |
+| Installed iOS export | The updated Release opened the system share sheet for a valid 305-byte UTF-8 source filename. The exported name retained whole characters and the .mdx suffix in 254 bytes, and its 43 content bytes matched the saved note. Existing guest data survived the in-place installation. |
+| Installed iOS file dialogs | An invalid filename kept the naming dialog open. Native Source and Files were unavailable while the dialog owned input. Returning to the original note restored both controls and preserved its exact saved bytes. [Installed regression](.maestro/ios-workspace-dialog.yaml) |
 | Installed iOS project links | On the Release simulator, a custom link opened the requested note from a cold start, immediately after opening the app, during two quick links and when the app was already running. The last of the two links opened. [Installed link regression](.maestro/ios-startup-link.sh) |
 | Installed app and hosted workbench | Opened the privacy page from native Tools, navigated back and deep-linked to the device-local welcome note. Export opened Save to Files and dismissing the chooser returned to the note. |
 | Installed app and candidate workbench | Searched for the welcome note from a diagram using the native file finder. The source export opened the system share sheet. Its 992 bytes matched the seeded file exactly. |

@@ -116,7 +116,11 @@ configuration and a registration and sign-in on a supported Android device.
 2. **Map the behavior to a check.** The inventory covers routes and feature
    directories. Each entry names its shared tests and, where appropriate, a
    device action. New routes need an entry. A same-named feature and browser
-   suite are picked up automatically. A change inside an existing feature
+   suite are picked up automatically. Tag a representative shared Playwright
+   test `@mobile-parity` or list a dedicated `tests/mobile/` spec for the
+   feature. CI reads the finished test report and requires a passing check
+   from that feature’s list on both phone engines. Skipped tests do not
+   count. A change inside an existing feature
    should extend that feature's tests. MCP chat cards require a chat host,
    and the local development assistant requires its local service. The
    inventory records those product boundaries explicitly. [Feature inventory](../mobile/parity.json)
@@ -149,6 +153,20 @@ configuration and a registration and sign-in on a supported Android device.
    shells, gate its rollout on both platforms until compatible builds are
    available. Record the web commit, native build, OS, device, test and result
    in the release record.
+
+### Database rollout for private comment handoffs
+
+The integration keeps the original migration IDs for the three private
+handoff migrations dated November 10, 2026. A database that already applied
+the November 16 preview migrations can have an earlier gap in its migration
+history. The local upgrade started from all 40 main migrations, added the
+three handoff migrations, and passed all 1,332 database assertions. A prior
+Ask retained its revision cursor and generated no duplicate notification.
+For that upgrade, use the pinned CLI’s `db push --include-all --dry-run`
+against the intended environment to review the pending files.
+When the list matches the intended release, apply those same pending files
+with `--include-all`. Fresh installations apply the normal ordered history.
+[Supabase CLI migration options](https://supabase.com/docs/reference/cli/supabase-db-push)
 
 ## When to move a screen to native
 

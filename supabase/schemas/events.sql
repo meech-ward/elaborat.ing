@@ -4,16 +4,12 @@
 -- A connected agent subscribes (events/subscribe on the MCP server) to
 -- comment.created in one project, or one file of it, with a callback URL and
 -- a signing secret. A subscription belongs to the person and the agent (OAuth
--- client) that made it. A comment wakes only its own author's agents, and
--- only when its author asked an agent: their own new thread with Ask an agent
--- on, their own reply, as a person, on their own open thread that has it on,
--- turning it on for their own open thread, or reopening, as a person, their
--- own thread that has it on (the rule list_comments's ask_agent filter
--- follows). Comments an agent wrote never wake anything, so an agent's reply
--- cannot start a loop, and no one's comment ever reaches another person's
--- agent.
+-- client) that made it. Each handoff wakes only the asker's own agents.
+-- Any commenter can ask about an open project thread; only its current owner
+-- asks about a link thread. Updating the note, or the asker's human reply or
+-- reopen, refreshes their request. Agent answers never make new requests.
 --
--- Triggers on comments and threads queue one message per matching
+-- A trigger on private.comment_agent_asks queues one message per matching
 -- subscription in the comment_events pgmq queue and wake the send-events Edge
 -- Function with pg_net. The function checks it all again when it delivers
 -- (private.comment_event_delivery), signs the event and posts it. A failed
@@ -429,85 +425,37 @@ $$;
 
 revoke all on function private.queue_comment_event(uuid, uuid, uuid, uuid) from public, anon, authenticated;
 
--- Queues comment.created for a new comment that asks an agent. The rule: a
--- person wrote it (not an agent), on their own open thread that asks an
--- agent, so it is either that thread's opening comment or their own reply to
--- it. When the opening comment is written the thread already asks, and a
--- reply is written before the thread records it was asked again, so both are
--- seen here.
-create function private.queue_comment_events()
-returns trigger
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  t public.comment_threads;
-begin
-  if new.agent_client_id is not null or new.author_id is null or new.body is null then
-    return null;
-  end if;
-  select * into t from public.comment_threads ct where ct.id = new.thread_id;
-  if t.id is null or t.created_by is distinct from new.author_id
-    or t.ask_agent_revision is null or t.resolved_at is not null then
-    return null;
-  end if;
-  perform private.queue_comment_event(new.author_id, new.project_id, t.file_id, new.id);
-  return null;
-end;
-$$;
-
-revoke all on function private.queue_comment_events() from public, anon, authenticated;
-
-create trigger queue_comment_events
-  after insert on public.comments
-  for each row
-  execute function private.queue_comment_events();
-
--- Turning Ask an agent on for an existing thread asks too, though it writes
--- no comment, and so does its creator reopening it, as a person, while it is
--- on (set_comment_resolved records that as asking again): it queues
--- comment.created for the thread's creator, with their latest comment on it
--- written as a person, when the thread is open. Only its creator, as a
--- person, does either (set_comment_ask_agent, set_comment_resolved); anyone
--- else reopening it leaves the ask as it was, so nothing is sent. A new thread
--- that asks is seen when its opening comment is written, and a reply that
--- asks again changes a thread that is already open and asking, so neither
--- comes here. Turning it off sends nothing.
+-- Every handoff update queues only the asker's subscriptions. Original
+-- review comments can belong to someone else; an agent reply never updates
+-- a handoff and cannot wake itself. Withdrawals send nothing.
 create function private.queue_ask_agent_events()
-returns trigger
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  latest uuid;
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare latest uuid; file uuid;
 begin
-  if new.ask_agent_revision is null or new.ask_agent_revision is not distinct from old.ask_agent_revision
-    or new.created_by is null or new.resolved_at is not null
-    or (old.ask_agent_revision is not null and old.resolved_at is null) then
-    return null;
+  if not new.active or (tg_op = 'UPDATE' and new.revision = old.revision) then return null; end if;
+  if new.project_thread_id is not null then
+    select t.file_id into file from public.comment_threads t
+      where t.id = new.project_thread_id and t.resolved_at is null;
+    select c.id into latest from public.comments c
+      where c.thread_id = new.project_thread_id and c.agent_client_id is null and c.body is not null
+      order by c.created_at desc, c.id desc limit 1;
+  else
+    select s.file_id into file from private.file_share_threads t join private.file_shares s on s.id = t.share_id
+      where t.id = new.link_thread_id and t.resolved_at is null;
+    select c.id into latest from private.file_share_comments c
+      where c.thread_id = new.link_thread_id and c.body is not null
+      order by c.created_at desc, c.id desc limit 1;
   end if;
-  select c.id into latest from public.comments c
-  where c.thread_id = new.id
-    and c.author_id = new.created_by
-    and c.agent_client_id is null
-    and c.body is not null
-  order by c.created_at desc, c.id desc
-  limit 1;
-  if latest is not null then
-    perform private.queue_comment_event(new.created_by, new.project_id, new.file_id, latest);
+  if latest is not null and file is not null then
+    perform private.queue_comment_event(new.asked_by, new.project_id, file, latest);
   end if;
   return null;
 end;
 $$;
-
 revoke all on function private.queue_ask_agent_events() from public, anon, authenticated;
-
 create trigger queue_ask_agent_events
-  after update of ask_agent_revision on public.comment_threads
-  for each row
-  execute function private.queue_ask_agent_events();
+  after insert or update on private.comment_agent_asks
+  for each row execute function private.queue_ask_agent_events();
 
 -- What to send for one queued event, checked now: the subscription is live,
 -- its agent is still connected, its person can still read the project, and
@@ -524,8 +472,8 @@ set search_path = ''
 as $$
 declare
   s public.event_subscriptions;
-  c public.comments;
-  t public.comment_threads;
+  target record;
+  own_request private.comment_agent_asks;
   secrets jsonb;
   file_path text;
 begin
@@ -548,14 +496,33 @@ begin
     return jsonb_build_object('deliver', false, 'reason', 'no_access');
   end if;
 
-  select * into c from public.comments cm where cm.id = comment_event_delivery.comment_id;
-  select * into t from public.comment_threads ct where ct.id = c.thread_id;
-  if c.id is null or t.id is null or c.deleted_at is not null or c.project_id <> s.project_id
-    or c.agent_client_id is not null or c.author_id is distinct from s.user_id
-    or t.created_by is distinct from s.user_id or t.ask_agent_revision is null or t.resolved_at is not null then
+  select c.id as comment_id, t.id as thread_id, t.file_id, t.project_id, t.anchor,
+      c.body, c.created_at, t.resolved_at, 'project'::text as source
+    into target from public.comments c join public.comment_threads t on t.id = c.thread_id
+    where c.id = comment_event_delivery.comment_id and c.agent_client_id is null and c.deleted_at is null;
+  if not found then
+    select c.id as comment_id, t.id as thread_id, s2.file_id, s2.project_id, t.anchor,
+        c.body, c.created_at, t.resolved_at, 'link'::text as source
+      into target from private.file_share_comments c
+      join private.file_share_threads t on t.id = c.thread_id
+      join private.file_shares s2 on s2.id = t.share_id
+      where c.id = comment_event_delivery.comment_id and c.deleted_at is null;
+  end if;
+  if target.comment_id is null or target.project_id <> s.project_id or target.resolved_at is not null then
     return jsonb_build_object('deliver', false, 'reason', 'not_asked');
   end if;
-  if s.file_id is not null and t.file_id <> s.file_id then
+  select * into own_request from private.comment_agent_asks a where a.project_id = s.project_id
+    and a.asked_by = s.user_id and a.active
+    and ((target.source = 'project' and a.project_thread_id = target.thread_id)
+      or (target.source = 'link' and a.link_thread_id = target.thread_id));
+  if own_request.id is null or not exists (
+    select 1 from public.projects p where p.id = s.project_id and
+      (p.owner_id = s.user_id or (target.source = 'project' and exists (
+        select 1 from public.project_members m where m.project_id = p.id and m.user_id = s.user_id
+          and m.accepted_at is not null and m.role in ('editor', 'commenter'))))) then
+    return jsonb_build_object('deliver', false, 'reason', 'not_asked');
+  end if;
+  if s.file_id is not null and target.file_id <> s.file_id then
     return jsonb_build_object('deliver', false, 'reason', 'other_file');
   end if;
 
@@ -566,9 +533,9 @@ begin
     return jsonb_build_object('deliver', false, 'reason', 'no_secret');
   end if;
   file_path := coalesce(
-    (select f.path from public.project_files f where f.id = t.file_id and f.project_id = t.project_id),
+    (select f.path from public.project_files f where f.id = target.file_id and f.project_id = target.project_id),
     (select v.path from public.file_versions v
-     where v.file_id = t.file_id and v.project_id = t.project_id
+     where v.file_id = target.file_id and v.project_id = target.project_id
      order by v.version desc limit 1),
     ''
   );
@@ -576,14 +543,15 @@ begin
     'deliver', true,
     'url', s.callback_url,
     'secrets', secrets,
-    'timestamp', c.created_at,
+    'timestamp', own_request.created_at,
     'data', jsonb_build_object(
       'project_id', s.project_id,
+      'source', target.source,
       'path', file_path,
-      'thread_id', t.id,
-      'comment_id', c.id,
-      'quote', left(coalesce(t.anchor -> 'quote' ->> 'exact', t.anchor ->> 'label', ''), 200),
-      'text', left(c.body, 500)
+      'thread_id', target.thread_id,
+      'comment_id', target.comment_id,
+      'quote', left(coalesce(target.anchor -> 'quote' ->> 'exact', target.anchor ->> 'label', ''), 200),
+      'text', left(target.body, 500)
     )
   );
 end;

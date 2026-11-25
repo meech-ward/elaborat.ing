@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef } from "react"
 import * as z from "zod/mini"
+import { observeMobileWorkspaceInput } from "./mobileWorkspaceInput"
 import { kindForPath } from "./session"
 
 const request = z.discriminatedUnion("action", [
@@ -47,14 +48,24 @@ export function useMobileFiles(enabled: boolean, projectId: string, href: string
   useLayoutEffect(() => { names.current = { visible, drafts, open } }, [visible, drafts, open])
   useLayoutEffect(() => {
     if (!enabled || window !== window.top || !navigator.userAgent.includes("ElaboratingMobile/")) return
-    const scope = { key: crypto.randomUUID(), route: location.pathname, projectId }
+    const route = location.pathname
+    let scope: Scope | null = null
+    const input = observeMobileWorkspaceInput("files", () => update())
+    function update(checkNow = false) {
+      const available = input.allows(checkNow)
+      if (available === Boolean(scope)) return
+      scope = available ? { key: crypto.randomUUID(), route, projectId } : null
+      window.dispatchEvent(new Event("elaborating:file-availability:v1"))
+    }
     const handle = (event: Event) => {
-      if (location.pathname !== scope.route || !(event instanceof CustomEvent) || typeof event.detail?.reply !== "function") return
-      event.detail.reply(answerMobileFiles(event.detail, scope, names.current))
+      if (location.pathname !== route || !(event instanceof CustomEvent) || typeof event.detail?.reply !== "function") return
+      update(event.detail.action === "probe" || event.detail.action === "open")
+      event.detail.reply(scope ? answerMobileFiles(event.detail, scope, names.current) : null)
     }
     window.addEventListener("elaborating:file-request:v1", handle)
-    window.dispatchEvent(new Event("elaborating:file-availability:v1"))
+    update()
     return () => {
+      input.dispose()
       window.removeEventListener("elaborating:file-request:v1", handle)
       window.dispatchEvent(new Event("elaborating:file-availability:v1"))
     }

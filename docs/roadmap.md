@@ -127,7 +127,13 @@ this repository once the steps before them have landed.
     or selection to the other view, in view and with the keyboard (with
     neither, the text at the top). A touch scroll never focuses the rendered
     view while a tap does, one undo history serves both views, and undoing
-    back to the saved text clears "Unsaved changes".
+    back to the saved text clears "Unsaved changes". File actions also opens
+    Version history, grouping the existing saves into complete UTC days with
+    a combined before/after comparison and expandable original saves, authors
+    and timestamps. Restore saves historical content at the current path with
+    normal revision checks, preserving all original records. D2 restores
+    regenerate and save all three diagram files together. History loads only
+    on request and requires a connection.
 11. **Custom MDX components load from project files (done).** A note imports
     named components from other MDX files with `workspace:` specifiers.
     Modules load from their saved copies and run only in the frame, and a
@@ -264,6 +270,16 @@ requires no sign-in, and cancels on a changed bundle or known revocation.
   [project categories](project-categories.md)).
 
 ## Phase 4: sharing and comments
+
+- Owner review of link discussions and private agent handoffs (T63, T64,
+  implemented and verified locally): owners read active and retired link
+  threads beside project comments, and their agents receive labelled threads
+  through `list_comments`. Any commenter can hand an open project thread to
+  their own agent with a private instruction; the owner can do the same for
+  link feedback. Link answers stay in the owner's workbench and agent reads,
+  with no public link writes by agents. Members get no additional link access.
+  Database permissions, ownership changes, MCP tools and Chromium/Firefox
+  workbench flows are covered. Hosted deployment is separate.
 
 - Unlisted links for individual files (done): rendered anonymous reading, validated
   rendering dependencies, automatic isolated component rendering without a

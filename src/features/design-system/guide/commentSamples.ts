@@ -20,8 +20,9 @@ export type SampleThread = {
   anchor: CommentAnchorView
   comments: CommentEntry[]
   resolved: CommentResolution | null
-  /** Its author asked their agent to deal with it. */
+  /** The viewer asked their own agents to deal with it. */
   askAgent?: boolean
+  agentNote?: string | null
 }
 
 /** Someone else's comment: the owner may delete it, not edit it. */
@@ -182,15 +183,11 @@ export function useSampleThreads(initial: readonly SampleThread[]) {
   const update = (id: string, change: (thread: SampleThread) => SampleThread) =>
     setThreads((current) => current.map((thread) => (thread.id === id ? change(thread) : thread)))
   const handlers = (thread: SampleThread) => ({
-    // Only the thread's author asks their agent, or stops.
-    onAskAgentChange:
-      thread.comments[0]?.author === ME
-        ? async (ask: boolean) => {
-            await pause()
-            update(thread.id, (current) => ({ ...current, askAgent: ask }))
-            setAnnouncement(ask ? "Your agent is asked about this thread" : "Your agent is no longer asked")
-          }
-        : undefined,
+    onAskAgentChange: async (ask: boolean, note?: string | null) => {
+      await pause()
+      update(thread.id, (current) => ({ ...current, askAgent: ask, agentNote: note === undefined ? current.agentNote : note }))
+      setAnnouncement(ask ? "Your agent is asked about this thread" : "Your agent is no longer asked")
+    },
     onResolve: () => {
       update(thread.id, (current) => ({ ...current, resolved: { by: ME, at: new Date() } }))
       setAnnouncement("Thread resolved, moved to Resolved")

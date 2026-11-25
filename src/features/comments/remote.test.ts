@@ -78,6 +78,7 @@ describe("SupabaseCommentsRemote", () => {
     expect(await comments.deleteThread(THREAD)).toEqual({ revision: 14, thread_id: THREAD })
     await comments.add({ projectId: PROJECT, threadId: THREAD, fileId: FILE, fileVersion: 3, anchor: { kind: "document" }, body: "Hi", askAgent: true })
     expect((await comments.setAskAgent(THREAD, true)).thread.ask_agent).toBe(true)
+    await comments.setAskAgent(THREAD, true, "Check this against the saved note.")
     expect((await comments.moveAnchor(THREAD, 4, { kind: "document" })).thread.anchor).toEqual({ kind: "document" })
     expect(calls).toEqual([
       ["list_comments", { project_id: PROJECT }],
@@ -91,6 +92,7 @@ describe("SupabaseCommentsRemote", () => {
       ["delete_comment_thread", { thread_id: THREAD }],
       ["add_comment", { project_id: PROJECT, thread_id: THREAD, file_id: FILE, file_version: 3, anchor: { kind: "document" }, body: "Hi", ask_agent: true }],
       ["set_comment_ask_agent", { thread_id: THREAD, ask: true }],
+      ["set_comment_ask_agent", { thread_id: THREAD, ask: true, note: "Check this against the saved note." }],
       ["move_comment_anchor", { thread_id: THREAD, file_version: 4, anchor: { kind: "document" } }],
     ])
   })
@@ -110,11 +112,27 @@ describe("SupabaseCommentsRemote", () => {
       { project_id: PROJECT, revision: 7, threads: [{ ...thread, anchor: { kind: "page" } }] },
       { project_id: PROJECT, revision: 7, threads: [{ ...thread, comments: [{ ...comment, via_agent: "no" }] }] },
       { project_id: PROJECT, threads: [] },
+      { project_id: PROJECT, revision: 7, threads: [{ ...thread, source: "public" }] },
+      { project_id: PROJECT, revision: 7, threads: [{ ...thread, agent_ask: { asked_by: comment.author, note: "x".repeat(2001), revision: 7, created_at: TIME } }] },
     ]
     for (const data of wrong) {
       const { remote: comments } = remote(() => ({ data, error: null }))
       await expect(comments.list(PROJECT)).rejects.toThrow()
     }
+  })
+
+  test("parses owner link discussion, caller request and private agent answers without mixing them", async () => {
+    const link: RemoteThread = { ...thread, source: "link", share_id: PROJECT, retired_link: true, ask_agent: true,
+      agent_ask: { asked_by: comment.author, note: "Verify this feedback.", revision: 6, created_at: TIME },
+      private_answers: [{ ...comment, id: PROJECT, via_agent: true, agent: "Claude", body: "Checked the saved file.", file_version: 3 }] }
+    const { remote: comments } = remote(() => ({ data: { project_id: PROJECT, revision: 7, threads: [link] }, error: null }))
+    const listed = (await comments.list(PROJECT)).threads[0]
+    expect(listed).toEqual(link)
+    expect(listed.comments[0].body).toBe("Is this right?")
+    expect(listed.private_answers?.[0].body).toBe("Checked the saved file.")
+    link.agent_ask!.note = "😀".repeat(2000)
+    const unicode = remote(() => ({ data: { project_id: PROJECT, revision: 7, threads: [link] }, error: null }))
+    expect((await unicode.remote.list(PROJECT)).threads[0].agent_ask?.note).toBe(link.agent_ask!.note)
   })
 
   test("classifies refusals as sync does", async () => {

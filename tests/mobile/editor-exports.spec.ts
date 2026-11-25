@@ -1,8 +1,8 @@
 import { strFromU8, unzipSync } from "fflate"
-import { expect, test, type Page } from "../browser/fixtures.ts"
+import { expect, test } from "../browser/fixtures.ts"
 import { fakeSupabase, person, signedIn } from "../browser/fake-supabase.ts"
 import { APP_URL } from "../browser/urls.ts"
-import { downloadInstallScript, exportChunkEvent } from "../../mobile/src/downloadBridge.ts"
+import { receiveExport } from "./receiveExport.ts"
 import { phoneBackend, phoneOrigin } from "./httpsWorkbench.ts"
 
 test("a phone compiles a D2 diagram and syncs its drawing and layout", async ({ page }) => {
@@ -49,42 +49,6 @@ test("a phone adds a rectangle from the compact drawing palette and reopens the 
   await page.reload()
   await expect(panel.locator(".wb-native-view [aria-live]").first()).toContainText("1 elements")
 })
-
-/** Emulate the native file receiver. The complete download/Blob/chunk path on the
- * web side uses the scripts and click handlers embedded in the phone app. */
-async function receiveExport(page: Page) {
-  const capability = crypto.randomUUID()
-  const done = Promise.withResolvers<{ bytes: Buffer; name: string }>()
-  const chunks: Buffer[] = []
-  let name = "", size = 0, offset = 0, id = ""
-  await page.exposeFunction("receiveExportPart", async (raw: string) => {
-    const part = JSON.parse(raw)
-    if (part.capability !== capability) return
-    const respond = (offset: number | null) => page.evaluate(({ id, offset, event }) => {
-      window.dispatchEvent(new CustomEvent(event, { detail: { id, offset } }))
-    }, { id, offset, event: exportChunkEvent })
-    if (part.type === "begin") {
-      name = part.name; size = part.size; id = part.id
-      await respond(0)
-    } else if (part.type === "chunk" && part.id === id) {
-      if (part.offset !== offset) return done.reject(new Error("Unexpected export offset"))
-      const bytes = Buffer.from(part.data, "base64")
-      chunks.push(bytes)
-      offset += bytes.length
-      await respond(offset)
-    } else if (part.type === "share" && part.id === id) {
-      if (offset !== size) return done.reject(new Error("Incomplete document"))
-      await respond(null)
-      done.resolve({ bytes: Buffer.concat(chunks), name })
-    } else done.reject(new Error("Export interrupted"))
-  })
-  await page.addInitScript(() => {
-    const host = window as unknown as { receiveExportPart(raw: string): void }
-    Object.assign(window, { ReactNativeWebView: { postMessage: host.receiveExportPart } })
-  })
-  await page.addInitScript(downloadInstallScript(phoneOrigin, capability))
-  return { done: done.promise }
-}
 
 test("an unlisted phone reader hands editable Google Docs bytes to the app and loses access after the link is disabled", async ({ page, appErrors }) => {
   await fakeSupabase(page, { origin: phoneBackend })

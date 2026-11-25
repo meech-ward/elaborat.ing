@@ -29,6 +29,11 @@ describe('shared file boundaries', () => {
     for (const change of [{author: {user_id: USER, email: 'private@example.test', name: 'Ada'}}, {author: {user_id: USER, email: null, name: 'private@example.test'}}, {via_agent: true}]) {
       expect(SharedDiscussion.safeParse({...discussion, threads: [{...thread, comments: [{...thread.comments[0], ...change}]}]}).success).toBe(false)
     }
+    for (const change of [
+      {ask_agent: true},
+      {agent_ask: {asked_by: {user_id: USER, email: null, name: 'Ada'}, note: 'Private instructions', revision: 4, created_at: '2026-11-03T00:00:00Z'}},
+      {private_answers: [{...thread.comments[0], via_agent: true, body: 'Private answer'}]},
+    ]) expect(SharedDiscussion.safeParse({...discussion, threads: [{...thread, ...change}]}).success).toBe(false)
   })
   test('pins a comment write to the initiating account and refuses a later account', async () => {
     let account = USER

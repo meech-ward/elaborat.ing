@@ -20,10 +20,8 @@ type TreeRowProps = Omit<PanelRowProps, "children" | "isActive" | "contextMenu">
   depth?: number
   selected?: boolean
   /**
-   * Shown at the end of the row on hover and focus: a TreeRowMenu. On a
-   * phone's rows (`touch`) only the selected row shows it, as C5's files
-   * screen draws the tree; every row opens the same entries on a long
-   * press (`rowMenu`).
+   * A TreeRowMenu at the end of the row. Touch users can act on any file
+   * or folder without opening it first. Long press opens the same entries.
    */
   actions?: ReactNode
   /**
@@ -53,14 +51,10 @@ const fileIndent: Record<PanelRowSize, string> = {
   touch: "pl-[calc(18px+var(--tree-depth)*18px)]",
 }
 
-// From the md breakpoint up, SidebarMenuAction shows a row's actions only on
-// hover or focus, so the row keeps the design's padding and the actions
-// cover its end; on narrower screens they always show, and the row makes
-// room for them (a phone row's 40 wide button at its end). A phone's rows
-// have them only while selected (TreeRowProps.actions).
+// Touch rows reserve room for their visible action button, including in landscape.
 const roomForActions: Record<PanelRowSize, string> = {
-  default: "md:group-has-data-[sidebar=menu-action]/menu-item:pr-2",
-  touch: "group-has-data-[sidebar=menu-action]/menu-item:pr-10 md:group-has-data-[sidebar=menu-action]/menu-item:pr-2.5",
+  default: "md:group-has-data-[sidebar=menu-action]/menu-item:pr-2 pointer-coarse:group-has-data-[sidebar=menu-action]/menu-item:pr-10",
+  touch: "group-has-data-[sidebar=menu-action]/menu-item:pr-10",
 }
 
 /** A folder: a chevron on the left (down when open), then the name. No folder icon. */
@@ -93,7 +87,7 @@ export function TreeFolderRow({
         </PanelRow>,
         rowMenu,
       )}
-      {(size !== "touch" || selected) && actions}
+      {actions}
     </SidebarMenuItem>
   )
 }
@@ -136,7 +130,7 @@ export function TreeFileRow({
         </PanelRow>,
         rowMenu,
       )}
-      {(size !== "touch" || selected) && actions}
+      {actions}
     </SidebarMenuItem>
   )
 }
@@ -218,14 +212,14 @@ export function TreeRowMenu({
       contentProps={{ align: "end", "aria-label": label }}
       trigger={
         <SidebarMenuAction
-          showOnHover
+          showOnHover={size !== "touch"}
           aria-label={label}
           title={label}
           className={cn(
             "top-1/2 -translate-y-1/2 rounded-chip bg-seg text-muted-foreground peer-data-[size=default]/menu-button:top-1/2 hover:bg-panel hover:text-foreground focus-visible:ring-0 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid peer-data-active/menu-button:bg-accent-soft peer-data-active/menu-button:hover:bg-panel",
             size === "touch"
-              ? "right-0 w-10 rounded-row bg-transparent text-dim peer-data-active/menu-button:bg-transparent peer-data-active/menu-button:text-accent-soft-text"
-              : "right-1 w-5 pointer-coarse:right-0 pointer-coarse:w-10",
+              ? "right-0 w-10 rounded-row bg-transparent text-dim after:inset-0 peer-data-active/menu-button:bg-transparent peer-data-active/menu-button:text-accent-soft-text"
+              : "right-1 w-5 pointer-coarse:right-0 pointer-coarse:w-10 pointer-coarse:opacity-100 pointer-coarse:after:inset-0",
           )}
         >
           <Ellipsis aria-hidden="true" />

@@ -110,7 +110,9 @@ Developer first, friendly for everyone.
   the embedded content needed to render it, without an account. Owners can
   replace or disable links. Posting to the link's separate discussion asks
   the visitor to sign in, without granting project membership. Private project
-  comments stay private. See [unlisted file sharing](file-sharing.md).
+  comments stay private. Owners and their agents can review link threads in
+  the project, including retired links. Agent answers to link feedback stay
+  private to the owner. See [unlisted file sharing](file-sharing.md).
 - **Roles:** viewer (the default), commenter, editor, plus the owner. The
   owner can hand the project to a member who has accepted it, whatever their
   role: that person becomes the owner, with permanent delete, and the old
@@ -127,6 +129,10 @@ Developer first, friendly for everyone.
   drawing element. Comments stay attached as the document changes, and show as
   detached, with their original quote, if their text is gone. Viewers can read
   comments; commenters, editors and the owner can write them.
+- **Ask an agent** about any open project thread, whoever started it, with an
+  optional private instruction. Each person's request goes only to their own
+  agents. Owners can also ask about link feedback without posting the agent's
+  answer publicly.
 
 ## Accounts
 

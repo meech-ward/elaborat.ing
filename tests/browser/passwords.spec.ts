@@ -67,7 +67,7 @@ test("signing up from an agent's request needs a strong password, then the email
   await expect(page.getByText("Authorize Claude")).toBeVisible()
 })
 
-test("a forgotten password: the reset email is sent, and its link opens a page that saves a new one and signs in", async ({ page, appErrors }) => {
+test("a forgotten password: the reset email is sent, and its link opens a page that saves a new one and signs in", { tag: "@mobile-parity" }, async ({ page, appErrors }) => {
   const fake = await fakeSupabase(page)
   await page.goto(new URL("sign-in", APP_URL).href)
   await page.getByRole("button", { name: "Use a password instead" }).click()

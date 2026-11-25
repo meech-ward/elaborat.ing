@@ -243,6 +243,7 @@ Deno.test('the tests cover every tool the server lists', async () => {
       'import_image',
       'add_comment',
       'reply_comment',
+      'answer_link_comment',
       'resolve_comment',
     ].sort()
     assertEquals(tools.map((tool) => tool.name).sort(), tested)

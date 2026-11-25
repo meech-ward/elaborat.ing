@@ -102,6 +102,7 @@ import {
   type PersistedTabs,
 } from "./tabPersistence";
 import "./workbench.css";
+import { FileHistoryProvider } from "../file-history/context";
 
 /** How long after the person last used a chat's panel (a key, a press, the wheel) it does not follow the agent to another file. */
 const FOLLOW_QUIET_MS = 3_000;
@@ -183,7 +184,7 @@ export function WorkspaceWorkbench({
   const locationRef = useRef({ href, target, navigate });
   useLayoutEffect(() => { locationRef.current = { href, target, navigate }; }, [href, target, navigate]);
   const [initialTarget] = useState(target);
-  const [locationProblem, setLocationProblem] = useState<{ href: string; message: string } | null>(null);
+  const [locationProblem, setLocationProblem] = useState<{ href: string; message: string; missingPath?: string } | null>(null);
   const [retryLocation, setRetryLocation] = useState(0);
   const leaveSessions = useRef(new Map<string, OperationSession>());
   const savedSessions = useRef(new Set<string>());
@@ -483,7 +484,11 @@ export function WorkspaceWorkbench({
           setNotice(
             `Open failed: ${error instanceof Error ? error.message : String(error)}`,
           );
-          if (fromLocation) setLocationProblem({ href: locationRef.current.href, message: `Cannot open ${path}: ${error instanceof Error ? error.message : String(error)}` });
+          if (fromLocation) setLocationProblem({
+            href: locationRef.current.href,
+            message: `Cannot open ${path}: ${error instanceof Error ? error.message : String(error)}`,
+            missingPath: isMissingFileError(error) ? path : undefined,
+          });
         }
         return false;
       }
@@ -503,6 +508,18 @@ export function WorkspaceWorkbench({
       void openPath(target.path, true);
     }
   }, [href, target, projectId, openPath, retryLocation]);
+  // A deep link can arrive before sync brings its file to this device.
+  // Retry when that exact path appears; other list refreshes leave it alone.
+  const listedTarget = target.kind === "workspace" && target.projectId === projectId
+    && target.path && workspacePaths.includes(target.path) ? target.path : null;
+  const retriedTarget = useRef<string | null>(null);
+  useEffect(() => {
+    if (retriedTarget.current !== listedTarget) retriedTarget.current = null;
+    if (!listedTarget || retriedTarget.current === listedTarget || locationProblem?.href !== href
+      || locationProblem.missingPath !== listedTarget) return;
+    retriedTarget.current = listedTarget;
+    void openPath(listedTarget, true);
+  }, [listedTarget, locationProblem, href, openPath]);
   useEffect(() => {
     const requests = sequence;
     return () => { foregroundRead.current?.abort(); ++requests.current; };
@@ -1000,12 +1017,8 @@ export function WorkspaceWorkbench({
           expanded={folderPrefs.expanded}
           selectedFolder={folderPrefs.selectedFolder}
           activeFile={state.active}
-          isDirty={(path) =>
-            state.tabs.some((tab) => tab.path === path && tab.dirty)
-          }
-          isUnsavedDraft={(path) =>
-            state.tabs.some((tab) => tab.path === path && tab.revision === null)
-          }
+          tabs={state.tabs}
+          onCloseFile={narrow ? closeTab : undefined}
           onToggleFolder={toggleFolder}
           onSelectFolder={selectFolder}
           onOpenFile={(path) => {
@@ -1212,6 +1225,11 @@ export function WorkspaceWorkbench({
   const focusKey = commandShortcut(".", isApplePlatform());
   const filesScreen = narrow && (sidebar || (!state.tabs.length && !hideSessions));
   return (
+    <FileHistoryProvider workspace={client} enabled={!local} compact={narrow} readOnly={readOnly}
+      isDirty={path => {
+        const session = leaveSessions.current.get(path)?.state();
+        return Boolean(session?.dirty || session?.pending || session?.saving || stateRef.current.tabs.some(tab => tab.path === path && tab.dirty));
+      }}>
     <CommentsGuestProvider
       value={
         local
@@ -1530,6 +1548,7 @@ export function WorkspaceWorkbench({
     </SidebarProvider>
     </AssistantUiProvider>
     </CommentsGuestProvider>
+    </FileHistoryProvider>
   );
 }
 

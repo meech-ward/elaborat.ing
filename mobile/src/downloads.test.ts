@@ -80,6 +80,22 @@ describe("native workbench exports", () => {
     expect(t.errors).not.toHaveBeenCalled()
   })
 
+  test("long Unicode titles hand off a usable filename, extension and complete code points", () => {
+    for (const [name, expected] of [
+      ["🙂".repeat(159) + ".zip", "🙂".repeat(62) + ".zip"],
+      ["a".repeat(240) + "🙂".repeat(8) + ".d2.json", "a".repeat(240) + "🙂" + ".d2.json"],
+      ["湖".repeat(80) + ".excalidraw.md", "湖".repeat(80) + ".excalidraw.md"],
+      [" .. . ", "export"],
+    ]) {
+      const t = createTransfer()
+      t.send({ type: "begin", name, size: 0, mime: "application/octet-stream" })
+      t.send({ type: "share" })
+      expect(shared.mock.lastCall?.[0].split("/").pop()).toBe(expected)
+      expect(Buffer.byteLength(expected)).toBeLessThanOrEqual(255)
+      expect(t.errors).not.toHaveBeenCalled()
+    }
+  })
+
   test("a partial, out-of-order or interrupted transfer never reaches the share sheet", () => {
     const t = createTransfer()
     const begin = { type: "begin", name: "notes.zip", size: 5, mime: "application/zip" }

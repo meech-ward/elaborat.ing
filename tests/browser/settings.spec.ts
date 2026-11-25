@@ -71,7 +71,7 @@ test("a first visit is Supabase Green, following the device", async ({ page }) =
   await expect(page.locator("html")).not.toHaveClass(/dark/)
 })
 
-test("Settings opens from the home page", async ({ page }) => {
+test("Settings opens from the home page", { tag: "@mobile-parity" }, async ({ page }) => {
   await fakeSupabase(page)
   await page.goto(APP_URL)
   await page.getByRole("button", { name: "Settings" }).click()

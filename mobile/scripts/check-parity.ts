@@ -1,5 +1,5 @@
 import { readdirSync, statSync } from "node:fs"
-import { join, resolve } from "node:path"
+import { join, relative, resolve } from "node:path"
 import * as z from "zod/mini"
 import inventory from "../parity.json"
 
@@ -61,8 +61,49 @@ export function checkParity(root: string, manifest: unknown) {
   return { areas, errors }
 }
 
+const phoneSpec = z.object({
+  file: label,
+  tests: z.array(z.object({
+    projectName: label, expectedStatus: label, results: z.array(z.object({ status: label })),
+  })),
+})
+type PhoneSuite = { specs: z.infer<typeof phoneSpec>[]; suites?: PhoneSuite[] }
+const suiteSchema: z.ZodMiniType<PhoneSuite> = z.lazy(() => z.object({ specs: z.array(phoneSpec), suites: z.optional(z.array(suiteSchema)) }))
+const reportSchema = z.object({ config: z.object({ rootDir: label }), suites: z.array(suiteSchema) })
+
+/** Only a finished, passing phone run counts toward a shared feature. */
+export function checkPhoneResults(root: string, areas: z.infer<typeof row>[], testRoot: string, suites: PhoneSuite[]) {
+  const coverage = new Map([["iphone-webkit", new Set<string>()], ["android-chromium", new Set<string>()]])
+  function visit(suite: PhoneSuite) {
+    for (const spec of suite.specs) {
+      const file = relative(root, resolve(testRoot, spec.file))
+      for (const test of spec.tests) {
+        if (test.expectedStatus !== "passed" || test.results.at(-1)?.status !== "passed") continue
+        coverage.get(test.projectName.replace(/-shared$/, ""))?.add(file)
+      }
+    }
+    suite.suites?.forEach(visit)
+  }
+  suites.forEach(visit)
+  const gaps: string[] = []
+  for (const area of areas.filter(area => area.delivery === "shared")) {
+    for (const [phone, passed] of coverage) {
+      if (!area.checks.some(path => passed.has(path))) {
+        gaps.push(`${area.name}: no passing ${phone} journey in its listed checks. Add a phone spec or tag a shared browser test @mobile-parity.`)
+      }
+    }
+  }
+  return gaps
+}
+
 if (import.meta.main) {
-  const { areas, errors } = checkParity(resolve(import.meta.dir, "../.."), inventory)
+  const root = resolve(import.meta.dir, "../..")
+  const { areas, errors } = checkParity(root, inventory)
+  const flag = Bun.argv.indexOf("--phone-results")
+  if (flag !== -1) {
+    const report = z.parse(reportSchema, await Bun.file(Bun.argv[flag + 1]).json())
+    errors.push(...checkPhoneResults(root, areas, report.config.rootDir, report.suites))
+  }
   if (errors.length > 0) {
     for (const message of errors) console.error(message)
     process.exitCode = 1

@@ -56,6 +56,7 @@ function threadElement(
       comments={thread.comments}
       resolved={thread.resolved}
       askAgent={thread.askAgent}
+      askAgentNote={thread.agentNote}
       active={options.active === thread.id}
       canWrite={options.canWrite ?? true}
       defaultReplying={options.defaultReplying}
@@ -199,7 +200,7 @@ function ThreadStates() {
         <SampleThreadDemo thread={sampleThreads.asked} />
         <SampleThreadDemo thread={sampleThreads.theirsAsked} />
         <GuideValue>
-          The thread&apos;s author asks their own agents to deal with it: the switch beside Reply turns it on or off at once. Everyone else sees the badge. Their agents find it when asked to work through their comments, and reply with the version they saved.
+          Anyone who can comment can ask their own agents about an open project thread. The switch turns their request on or off, and an optional private note adds instructions. Their agents find it when asked to work through their comments, and reply with the version they saved.
         </GuideValue>
       </div>
     </div>
@@ -328,7 +329,7 @@ function ComposerAndMarkers() {
           <AskAgentBadge />
           <AskAgentSwitchSample />
         </div>
-        <GuideValue>The badge, accentSoft with the bot icon, on a thread whose author asked their agent; the small switch with its 12px label, for the author.</GuideValue>
+        <GuideValue>The badge, accentSoft with the bot icon, shows your request. The small switch with its 12px label asks your own agents.</GuideValue>
       </div>
       <div className="flex min-w-0 flex-col gap-3">
         <GuideLabel>New comment</GuideLabel>

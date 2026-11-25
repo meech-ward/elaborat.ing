@@ -300,6 +300,7 @@ Deno.test('add_comment returns the thread as list_comments shows it', async () =
   assertEquals(rest, { path: 'notes/guide.md', version: 4 })
   assertEquals({ ...thread, thread_id: THREAD }, {
     thread_id: THREAD,
+    source: 'project',
     attached: true,
     resolved: false,
     anchor: { kind: 'text', quote: 'Intro text', line: 3 },
@@ -357,9 +358,9 @@ Deno.test('list_comments without a path counts threads per file', async () => {
   assertEquals(calls, [{ rpc: 'list_comments', args: { project_id: PROJECT } }])
   assertEquals(result.structuredContent, {
     files: [
-      { path: 'flow.d2', file_deleted: false, open: 1, resolved: 0 },
-      { path: 'flow.d2', file_deleted: true, open: 0, resolved: 1 },
-      { path: 'notes/guide.md', file_deleted: false, open: 1, resolved: 1 },
+      { path: 'flow.d2', file_deleted: false, open: 1, resolved: 0, project: { open: 1, resolved: 0 }, link: { open: 0, resolved: 0 } },
+      { path: 'flow.d2', file_deleted: true, open: 0, resolved: 1, project: { open: 0, resolved: 1 }, link: { open: 0, resolved: 0 } },
+      { path: 'notes/guide.md', file_deleted: false, open: 1, resolved: 1, project: { open: 1, resolved: 1 }, link: { open: 0, resolved: 0 } },
     ],
   })
 })
@@ -462,6 +463,7 @@ Deno.test("a deleted file's threads are found by its last path", async () => {
   assertEquals(content.version, null)
   assertEquals(content.threads, [{
     thread_id: THREAD,
+    source: 'project',
     attached: false,
     resolved: false,
     file_deleted: true,
@@ -536,6 +538,68 @@ Deno.test('list_comments with ask_agent and a path lists only that file; since n
   assertEquals(none, [])
 })
 
+Deno.test('link counts and threads stay labelled, including retired links and source anchors', async () => {
+  const share = 'aaaaaaaa-0000-4000-8000-000000000010'
+  const threads = [
+    thread({ kind: 'document' }, { source: 'project' }),
+    thread(noteAnchor('section', '## Setup'), { source: 'link', share_id: share, retired_link: false }),
+    thread(noteAnchor('text', 'Intro text'), { source: 'link', share_id: share, retired_link: true, resolved_at: TIME }),
+  ]
+  const { result } = await callTool('list_comments', { project_id: PROJECT }, listAnswer(threads))
+  assertEquals(result.structuredContent, {
+    files: [{ path: 'notes/guide.md', file_deleted: false, open: 2, resolved: 1,
+      project: { open: 1, resolved: 0 }, link: { open: 1, resolved: 1 } }],
+  })
+  const { content } = await listed('notes/guide.md', threads, true)
+  assertEquals(content.threads.map((item) => [item.source, item.retired_link, item.anchor]), [
+    ['project', undefined, { kind: 'document' }],
+    ['link', false, { kind: 'section', heading: 'Guide > Setup', line: 5 }],
+    ['link', true, { kind: 'text', quote: 'Intro text', line: 3 }],
+  ])
+  assertEquals(content.threads[1].share_id, share)
+  assertEquals(content.threads[1].private_answers_visibility, 'owner')
+})
+
+Deno.test('link authors keep their account ids and never fall back to email addresses', async () => {
+  const { content } = await listed('notes/guide.md', [thread({ kind: 'document' }, {
+    source: 'link',
+    comments: [
+      comment('A named reviewer', { author: person('private@example.com', 'Reviewer') }),
+      comment('No display name', { author: person('private@example.com') }),
+      comment('An email-like display name', { author: person('private@example.com', 'private@example.com') }),
+    ],
+  })])
+  const comments = content.threads[0].comments as Record<string, unknown>[]
+  assertEquals(comments.map((entry) => [entry.author, entry.author_id]), [
+    ['Reviewer', '11111111-1111-4111-8111-111111111111'],
+    [null, '11111111-1111-4111-8111-111111111111'],
+    [null, '11111111-1111-4111-8111-111111111111'],
+  ])
+  assert(!JSON.stringify(content).includes('private@example.com'))
+})
+
+Deno.test('asked threads carry the asker and instruction separately from reviewer words and private answers', async () => {
+  const note = 'Use the document\'s own words.'
+  const asked = { asked_by: person('owner@example.com', 'Owner'), note, revision: 8, created_at: TIME }
+  const original = comment('Explain this differently.', { author: person('reviewer@example.com', 'Reviewer') })
+  const answer = comment('Clarified in version 4.', { via_agent: true, agent: 'Codex', file_version: 4 })
+  const { result } = await callTool('list_comments', { project_id: PROJECT, ask_agent: true, since: 7 }, listAnswer([
+    thread({ kind: 'document' }, { source: 'project', ask_agent: true, agent_ask: asked, comments: [original] }),
+    thread({ kind: 'document' }, { source: 'link', ask_agent: true, agent_ask: asked, comments: [original], private_answers: [answer] }),
+  ]))
+  const { threads } = result.structuredContent as { threads: Record<string, unknown>[] }
+  for (const item of threads) {
+    assertEquals(item.agent_ask, {
+      ...asked, asked_by: { user_id: asked.asked_by.user_id, name: 'Owner' },
+    })
+    assertEquals((item.comments as Record<string, unknown>[])[0].body, original.body)
+  }
+  assertEquals((threads[1].private_answers as Record<string, unknown>[])[0].body, answer.body)
+  assertEquals((threads[1].private_answers as Record<string, unknown>[])[0].version, 4)
+  assertEquals((threads[1].comments as Record<string, unknown>[]).length, 1)
+  assert(!JSON.stringify(threads[1]).includes('reviewer@example.com'))
+})
+
 Deno.test('reply_comment links the version the agent saved', async () => {
   const { result, calls } = await callTool('reply_comment', { thread_id: THREAD, body: 'Done', version: 5 }, {
     reply_comment: (args) => ({
@@ -570,6 +634,47 @@ Deno.test('reply_comment takes a comment of 100,000 characters, and refuses a lo
   const over = await callTool('reply_comment', { thread_id: THREAD, body: 'x'.repeat(100_001) }, { reply_comment })
   assert(over.result.isError)
   assertEquals(over.calls, [])
+})
+
+Deno.test('answer_link_comment saves an owner-private answer with the saved file version', async () => {
+  const { result, calls } = await callTool('answer_link_comment', { thread_id: THREAD, body: 'Clarified.', version: 5 }, {
+    answer_link_comment: (args) => ({
+      data: { revision: 6, comment: comment(String(args.body), { id: args.comment_id, via_agent: true, agent: 'Codex', file_version: args.file_version }) },
+      error: null,
+    }),
+  })
+  const [call] = rpcCalls(calls)
+  assertEquals(call.rpc, 'answer_link_comment')
+  const { comment_id, ...rest } = call.args
+  assertMatch(String(comment_id), UUID)
+  assertEquals(rest, { thread_id: THREAD, body: 'Clarified.', file_version: 5 })
+  const sent = result.structuredContent as { visibility: string; comment: Record<string, unknown> }
+  assertEquals([sent.visibility, sent.comment.author, sent.comment.version], ['owner', 'Codex for Ada Lovelace', 5])
+})
+
+Deno.test('answer_link_comment refuses invalid answers and preserves access errors without a public fallback', async () => {
+  for (const args of [{ body: '' }, { body: 'x'.repeat(100_001) }, { version: 0 }]) {
+    const { result, calls } = await callTool('answer_link_comment', { thread_id: THREAD, body: 'Clarified.', ...args })
+    assert(result.isError)
+    assertEquals(calls, [])
+  }
+  const refusal = 'Only the owner\'s agents can answer an active link request.'
+  const { result, calls } = await callTool('answer_link_comment', { thread_id: THREAD, body: 'Clarified.' }, {
+    answer_link_comment: () => ({ data: null, error: { code: '42501', message: refusal } }),
+  })
+  assertEquals(errorText(result), `[42501] ${refusal}`)
+  assertEquals(rpcCalls(calls).map((call) => call.rpc), ['answer_link_comment'])
+})
+
+Deno.test('public link writes are refused with the database explanation', async () => {
+  const message = 'Link threads are read only here. Only signed-in people can reply on the shared page; requested agent answers stay private.'
+  const refusal = () => ({ data: null, error: { code: '42501', message } })
+  const reply = await callTool('reply_comment', { thread_id: THREAD, body: 'Clarified.' }, { reply_comment: refusal })
+  assertEquals(errorText(reply.result), `[42501] ${message}`)
+  for (const resolved of [true, false]) {
+    const answer = await callTool('resolve_comment', { thread_id: THREAD, resolved }, { resolve_comment: refusal, reopen_comment: refusal })
+    assertEquals(errorText(answer.result), `[42501] ${message}`)
+  }
 })
 
 Deno.test('resolve_comment resolves, or reopens with resolved false', async () => {

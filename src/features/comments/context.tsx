@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useSyncExternalStore, type ReactNode } from "react"
+import { createContext, useContext, useEffect, useMemo, useSyncExternalStore, type ReactNode } from "react"
 import type { CommentsController, CommentsUiState } from "./controller"
 import type { RemoteThread } from "./remote"
 import type { CommentsStatus, ProjectComments } from "./store"
@@ -61,7 +61,11 @@ export function useFileThreads(fileId: string | null): { threads: readonly Remot
   const comments = useProjectComments()
   const store = comments?.store
   const subscribe = store ? (listener: () => void) => store.subscribe(listener) : noSubscription
-  const threads = useSyncExternalStore(subscribe, () => (store && fileId ? store.threads(fileId) : NO_THREADS))
+  const listed = useSyncExternalStore(subscribe, () => (store && fileId ? store.threads(fileId) : NO_THREADS))
+  // An ownership transfer can keep this project open as an editor. Hide its
+  // owner-only discussion immediately, before the next authoritative list.
+  const owner = comments?.owner ?? false
+  const threads = useMemo(() => owner ? listed : listed.filter(thread => thread.source !== "link"), [listed, owner])
   const status = useSyncExternalStore(subscribe, () => (store && fileId ? store.status(fileId) : "idle"))
   useEffect(() => {
     if (store && fileId && store.status(fileId) === "idle") void store.load(fileId)

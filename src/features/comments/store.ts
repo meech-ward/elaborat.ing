@@ -142,9 +142,9 @@ export class ProjectComments {
     return thread
   }
 
-  /** Asks the author's agents to deal with a thread, or stops. */
-  async setAskAgent(threadId: string, ask: boolean): Promise<RemoteThread> {
-    const { revision, thread } = await this.remote.setAskAgent(threadId, ask)
+  /** Asks the caller's own agents about a thread, or stops their request. */
+  async setAskAgent(threadId: string, ask: boolean, note?: string | null): Promise<RemoteThread> {
+    const { revision, thread } = await this.remote.setAskAgent(threadId, ask, note)
     this.written(revision, thread.file_id, (threads) => upsert(threads, thread))
     return thread
   }

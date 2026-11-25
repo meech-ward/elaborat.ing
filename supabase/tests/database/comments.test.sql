@@ -4,7 +4,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(197);
+select plan(199);
 
 -- People, by name. Alice owns the project; Bob is an editor, Carol a
 -- commenter, Dave a viewer and Gina a commenter, all accepted. Erin has a
@@ -162,7 +162,14 @@ $$;
 ------------------------------------------------------------------------------
 -- Grants and RLS.
 
-select table_privs_are('public', 'comment_threads', 'authenticated', array['SELECT'], 'Signed-in users can only select comment threads');
+select table_privs_are('public', 'comment_threads', 'authenticated', array[]::text[], 'Signed-in users get no table-wide privileges on comment threads');
+select is(
+  (select array_agg(a.attname::text order by a.attnum) from pg_attribute a
+   where a.attrelid = 'public.comment_threads'::regclass and a.attnum > 0 and not a.attisdropped
+     and has_column_privilege('authenticated', 'public.comment_threads', a.attname, 'select')),
+  array['id', 'project_id', 'file_id', 'file_version', 'anchor', 'created_by', 'created_at', 'resolved_at', 'resolved_by'],
+  'Signed-in users select thread details without legacy private handoff metadata'
+);
 select table_privs_are('public', 'comments', 'authenticated', array[]::text[], 'Signed-in users get no table-wide privileges on comments');
 select is(
   (select array_agg(a.attname::text order by a.attnum) from pg_attribute a
@@ -309,9 +316,11 @@ select throws_ok(
 
 -- The shape of a listed thread and comment.
 select pg_temp.act('dave');
+select throws_ok($$ select ask_agent_revision from public.comment_threads $$,
+  '42501', null, 'A project viewer cannot read another person legacy handoff metadata directly');
 select is(
   (select array_agg(k order by k) from jsonb_object_keys(pg_temp.listed(pg_temp.project('P'), pg_temp.t(1))) k),
-  array['anchor', 'ask_agent', 'comments', 'created_at', 'file_deleted', 'file_id', 'file_version', 'id', 'path', 'resolved_at', 'resolved_by'],
+  array['agent_ask', 'anchor', 'ask_agent', 'comments', 'created_at', 'file_deleted', 'file_id', 'file_version', 'id', 'path', 'resolved_at', 'resolved_by', 'source'],
   'A thread lists its id, file, path, anchor, times, resolution, whether it asks an agent, and comments'
 );
 select is(
@@ -323,7 +332,8 @@ select is(
   pg_temp.listed(pg_temp.project('P'), pg_temp.t(1)) - 'created_at' - 'comments',
   jsonb_build_object(
     'id', pg_temp.t(1), 'file_id', pg_temp.file('a'), 'path', 'notes/a.md', 'file_deleted', false,
-    'file_version', 1, 'anchor', pg_temp.anchor('text'), 'resolved_at', null, 'resolved_by', null, 'ask_agent', false
+    'file_version', 1, 'anchor', pg_temp.anchor('text'), 'resolved_at', null, 'resolved_by', null, 'ask_agent', false,
+    'source', 'project', 'agent_ask', null
   ),
   'A viewer reads the thread with its anchor exactly as it was stored'
 );
@@ -458,7 +468,7 @@ select ok(
 );
 select pg_temp.act('bob');
 select is(
-  (public.reopen_comment(pg_temp.t(1)) -> 'thread') - 'created_at' - 'comments' - 'anchor' - 'file_id' - 'file_version' - 'path' - 'file_deleted' - 'ask_agent',
+  (public.reopen_comment(pg_temp.t(1)) -> 'thread') - 'created_at' - 'comments' - 'anchor' - 'file_id' - 'file_version' - 'path' - 'file_deleted' - 'ask_agent' - 'source' - 'agent_ask',
   jsonb_build_object('id', pg_temp.t(1), 'resolved_at', null, 'resolved_by', null),
   'An editor reopens it'
 );

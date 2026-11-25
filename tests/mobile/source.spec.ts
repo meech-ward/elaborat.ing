@@ -14,10 +14,14 @@ async function metadata(page: Page) {
   })
 }
 
-async function request(page: Page, command: SourceCommand) {
-  const response = await page.evaluate(input => new Promise<SourceResult>(resolve => {
+function sourceCommand(page: Page, command: SourceCommand) {
+  return page.evaluate(input => new Promise<SourceResult>(resolve => {
     window.dispatchEvent(new CustomEvent("elaborating:source-command:v1", {detail:{command:input, reply:resolve}}))
   }), command)
+}
+
+async function request(page: Page, command: SourceCommand) {
+  const response = await sourceCommand(page, command)
   expect(response.ok, JSON.stringify(response)).toBe(true)
   if (!response.ok) throw new Error(response.error)
   return response
@@ -185,4 +189,93 @@ test("source patches at the BOM and inside CRLF retain exact code, cursor histor
   expect(final.text).toBe(redone.text!.slice(1))
   await request(page, { ...command(final.revision),action:"save" })
   await expect.poll(() => fake.server.content(id,path)).toBe(final.text)
+})
+
+test("native actions respect the visible file, naming dialogs and version history without losing its draft", async ({ page, appErrors }) => {
+  const fake = await fakeSupabase(page)
+  const projectId = crypto.randomUUID()
+  const project = fake.server.remote(person.id)
+  const path = "welcome.md", other = "field.md"
+  const original = "# Welcome\n", draft = "Keep this draft."
+  await project.createProject(projectId, "Field book")
+  await project.saveFiles(projectId, crypto.randomUUID(), [
+    { op: "put", path, content: original }, { op: "put", path: other, content: "Other file.\n" },
+  ])
+  await signedIn(page)
+  await page.goto(new URL(`projects/${projectId}/${path}`, APP_URL).href)
+  const { meta } = await open(page, path)
+  const edited = await request(page, append(meta, original, draft))
+  await request(page, { action: "close", scope: meta.scope, revision: edited.revision, id: crypto.randomUUID() })
+
+  // Read the same synchronous switcher replies as the installed shell.
+  function files(action: string, key?: string) {
+    return page.evaluate(({ action, key, other }) => {
+      let result: { key: string } | boolean | null = null
+      window.dispatchEvent(new CustomEvent("elaborating:file-request:v1", { detail: {
+        action, key, path: other, reply: (value: typeof result) => { result = value },
+      } }))
+      return result as { key: string } | boolean | null
+    }, { action, key, other })
+  }
+  const sourceOpen = (scope: string) => sourceCommand(page, { action: "open", scope, revision: edited.revision, id: crypto.randomUUID() })
+  const switcherKey = async () => {
+    await expect.poll(() => files("probe")).toMatchObject({ projectId })
+    const result = await files("probe")
+    if (!result || typeof result !== "object") throw new Error("The file switcher did not offer this project")
+    return result.key
+  }
+  const assertModalBlocks = async (sourceScope: string, fileKey: string) => {
+    expect(await sourceOpen(sourceScope)).toMatchObject({ ok: false })
+    expect(await files("open", fileKey)).toBeNull()
+    expect(await files("probe")).toBeNull()
+    expect(await metadata(page)).toBeNull()
+    await expect(page).toHaveURL(new RegExp("/welcome\\.md$"))
+  }
+
+  const firstKey = await switcherKey()
+  await page.getByRole("button", { name: "File actions" }).tap()
+  await page.getByRole("menuitem", { name: "Version history" }).tap()
+  const history = page.getByRole("dialog", { name: "Version history" })
+  await expect(history).toBeVisible()
+  await assertModalBlocks(meta.scope, firstKey)
+  await history.getByRole("button", { name: "Close version history" }).tap()
+  await expect(history).toBeHidden()
+  const resumed = await open(page, path)
+  expect(resumed.data.text).toBe(original + draft)
+
+  await page.getByRole("button", { name: "Back to files and projects" }).tap()
+  const explorer = page.getByRole("region", { name: "Files and projects" })
+  await expect(explorer).toBeVisible()
+  expect(await sourceOpen(resumed.meta.scope)).toMatchObject({ ok: false })
+  expect(await metadata(page)).toBeNull()
+  const browseKey = await switcherKey()
+  await explorer.getByRole("button", { name: "New file" }).tap()
+  await page.getByRole("menuitem", { name: "New note", exact: true }).tap()
+  const naming = page.getByRole("dialog", { name: /New note/i })
+  const invalidName = "Use one file name without separators, leading dots, or control characters."
+  appErrors.expect(invalidName)
+  await naming.getByRole("textbox").fill("../bad")
+  await naming.getByRole("button", { name: "Create", exact: true }).tap()
+  await expect(naming.getByRole("alert")).toHaveText(invalidName)
+  await assertModalBlocks(resumed.meta.scope, browseKey)
+  await naming.getByRole("button", { name: "Cancel" }).tap()
+
+  for (const [action, role] of [["Rename", "dialog"], ["Delete", "alertdialog"]] as const) {
+    const key = await switcherKey()
+    await explorer.getByRole("button", { name: "Actions for field.md" }).tap()
+    await page.getByRole("menuitem", { name: action, exact: true }).tap()
+    const dialog = page.getByRole(role)
+    await expect(dialog).toBeVisible()
+    await assertModalBlocks(resumed.meta.scope, key)
+    await dialog.getByRole("button", { name: "Cancel" }).tap()
+  }
+  const key = await switcherKey()
+  expect(await files("open", key)).toBe(true)
+  expect((await open(page, other)).data.text).toBe("Other file.\n")
+  await page.getByRole("button", { name: "Back to files and projects" }).tap()
+  await explorer.getByRole("button", { name: path, exact: true }).tap()
+  const restored = await open(page, path)
+  expect(restored.data.text).toBe(original + draft)
+  expect(restored.meta.recoveryKey).toBe(meta.recoveryKey)
+  expect(fake.server.content(projectId, path)).toBe(original)
 })

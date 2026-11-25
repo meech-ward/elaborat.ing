@@ -241,8 +241,9 @@ export async function readSharedStream(response: Response, onProgress?: (bundle:
 export const SharedDiscussion = z.object({
   share_id: z.uuid(), file_id: z.uuid(), file_version: Version, archived: z.boolean(), can_moderate: z.boolean(),
   threads: z.array(RemoteThread).check(z.maxLength(1000)),
-}).check(z.refine(discussion => discussion.threads.every(thread => [thread.resolved_by, ...thread.comments.map(comment => comment.author)]
-  .every(person => person === null || person.email === null && !person.name?.includes('@')) && thread.comments.every(comment => !comment.via_agent))))
+}).check(z.refine(discussion => discussion.threads.every(thread => !thread.ask_agent && thread.agent_ask == null && !thread.private_answers?.length
+  && [thread.resolved_by, ...thread.comments.map(comment => comment.author)]
+    .every(person => person === null || person.email === null && !person.name?.includes('@')) && thread.comments.every(comment => !comment.via_agent))))
 export type SharedDiscussion = z.infer<typeof SharedDiscussion>
 
 /** Bind each write to the account that initiated it, across sign-in changes. */

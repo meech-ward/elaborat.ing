@@ -46,7 +46,6 @@ for (const { width, phone } of [
 
     test("Tab stays in the rename dialog, Escape returns to its opener, and axe finds nothing in rename or delete", async ({ page }) => {
       const explorer = await openProject(page, { "index.md": "See [the plan](notes/plan.md).\n", "notes/plan.md": "# Plan\n" }, phone)
-      // A phone's tree shows the actions button on the open file's row only: open the plan first.
       if (phone) {
         await explorer.getByRole("button", { name: "notes/plan.md", exact: true }).click()
         await page.getByRole("button", { name: "Back to files and projects" }).click()

@@ -168,7 +168,7 @@ test("category URLs support Back, normalize UUIDs and refuse malformed or missin
   await expect(page.getByRole("link", { name: "Alpha", exact: true })).toBeVisible()
 })
 
-test("categories and their dialogs work on a phone with keyboard and no accessibility violations", async ({ page }) => {
+test("categories and their dialogs work on a phone with keyboard and no accessibility violations", { tag: "@mobile-parity" }, async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   const fake = await fakeSupabase(page)
   await project(fake, "Alpha")

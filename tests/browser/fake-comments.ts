@@ -23,6 +23,9 @@ type Thread = {
   resolvedBy: string | null
   /** Its creator asked their agents about it. */
   askAgent: boolean
+  source?: "project" | "link"
+  shareId?: string
+  retiredLink?: boolean
 }
 
 type Comment = {
@@ -55,8 +58,33 @@ export class FakeComments {
   readonly threads: Thread[] = []
   readonly comments: Comment[] = []
   private ticks = 0
+  private readonly requests = new Map<string, { note: string | null; revision: number; createdAt: string }>()
+  private readonly linkAnswers = new Map<string, Comment[]>()
 
   constructor(private readonly server: FakeProjectServer) {}
+
+  /** A public discussion already left through an active or retired unlisted link. */
+  addLinkDiscussion(projectId: string, fileId: string, authorId: string, body: string, retiredLink = false) {
+    const file = [...this.project(projectId)!.files.values()].find(file => file.id === fileId)!
+    const thread: Thread = { id: crypto.randomUUID(), projectId, fileId, path: file.path, fileVersion: file.version,
+      anchor: { kind: "document" }, createdBy: authorId, createdAt: this.tick(), resolvedAt: null, resolvedBy: null,
+      askAgent: false, source: "link", shareId: crypto.randomUUID(), retiredLink }
+    this.threads.push(thread)
+    this.comments.push({ id: crypto.randomUUID(), threadId: thread.id, authorId, viaAgent: false, agent: null,
+      fileVersion: null, body, createdAt: this.tick(), editedAt: null, deletedAt: null })
+    this.bump(projectId)
+    return thread.id
+  }
+
+  answerLinkComment(threadId: string, body: string, fileVersion: number | null = null) {
+    const thread = this.threads.find(thread => thread.id === threadId)!
+    const owner = this.project(thread.projectId)!.owner
+    const answers = this.linkAnswers.get(threadId) ?? []
+    answers.push({ id: crypto.randomUUID(), threadId, authorId: owner, viaAgent: true, agent: "Claude", fileVersion,
+      body, createdAt: this.tick(), editedAt: null, deletedAt: null })
+    this.linkAnswers.set(threadId, answers)
+    return this.bump(thread.projectId)
+  }
 
   /** Whether `rpc` is one of the comment functions. */
   static handles(rpc: string): boolean {
@@ -100,7 +128,7 @@ export class FakeComments {
       case "delete_comment_thread":
         return this.deleteThread(user, String(args.thread_id))
       case "set_comment_ask_agent":
-        return this.setAskAgent(user, String(args.thread_id), args.ask === true, agent)
+        return this.setAskAgent(user, String(args.thread_id), args.ask === true, agent, args.note)
       case "move_comment_anchor":
         return this.moveAnchor(user, String(args.thread_id), args.file_version, args.anchor, agent)
     }
@@ -135,7 +163,7 @@ export class FakeComments {
   private thread(user: string, threadId: string): Thread {
     const thread = this.threads.find((candidate) => candidate.id === threadId)
     const project = thread && this.project(thread.projectId)
-    if (!thread || !project || !this.server.role(user, project)) throw new RemoteError("access", "Comment unavailable")
+    if (!thread || !project || !this.server.role(user, project) || (thread.source === "link" && project.owner !== user)) throw new RemoteError("access", "Comment unavailable")
     return thread
   }
 
@@ -156,10 +184,11 @@ export class FakeComments {
     return userId === null ? null : { user_id: userId, email: this.server.emails.get(userId) ?? null, name: this.server.nameOf(userId) }
   }
 
-  private threadJson(thread: Thread) {
+  private threadJson(thread: Thread, user: string) {
     const project = this.project(thread.projectId)!
     const file = [...project.files.values()].find((candidate) => candidate.id === thread.fileId)
     if (file) thread.path = file.path
+    const request = this.requests.get(`${thread.id}:${user}`)
     return {
       id: thread.id,
       file_id: thread.fileId,
@@ -170,8 +199,16 @@ export class FakeComments {
       created_at: thread.createdAt,
       resolved_at: thread.resolvedAt,
       resolved_by: this.person(thread.resolvedBy),
-      ask_agent: thread.askAgent,
-      comments: this.comments.filter((comment) => comment.threadId === thread.id).map((comment) => this.commentJson(comment)),
+      source: thread.source ?? "project",
+      ...(thread.source === "link" ? { share_id: thread.shareId, retired_link: thread.retiredLink ?? false,
+        private_answers: (this.linkAnswers.get(thread.id) ?? []).map(comment => this.commentJson(comment)) } : {}),
+      ask_agent: request !== undefined,
+      agent_ask: request ? { asked_by: this.person(user), note: request.note, revision: request.revision, created_at: request.createdAt } : null,
+      comments: this.comments.filter((comment) => comment.threadId === thread.id).map((comment) => {
+        const value = this.commentJson(comment)
+        return thread.source === "link" && value.author ? { ...value, author: { ...value.author, email: null,
+          name: value.author.name?.includes("@") ? "Visitor" : value.author.name } } : value
+      }),
     }
   }
 
@@ -237,8 +274,8 @@ export class FakeComments {
 
   private list(user: string, projectId: string, fileId: string | null) {
     const project = this.readable(user, projectId)
-    const threads = this.threads.filter((thread) => thread.projectId === projectId && (fileId === null || thread.fileId === fileId))
-    return { project_id: projectId, revision: project.revision, threads: threads.map((thread) => this.threadJson(thread)) }
+    const threads = this.threads.filter((thread) => thread.projectId === projectId && (fileId === null || thread.fileId === fileId) && (thread.source !== "link" || project.owner === user))
+    return { project_id: projectId, revision: project.revision, threads: threads.map((thread) => this.threadJson(thread, user)) }
   }
 
   private add(user: string, args: Args, agent: { name: string | null } | null) {
@@ -250,7 +287,7 @@ export class FakeComments {
     const existing = this.threads.find((thread) => thread.id === args.thread_id)
     if (existing) {
       if (existing.projectId === projectId && existing.fileId === args.file_id && existing.createdBy === user) {
-        return { revision: project.revision, thread: this.threadJson(existing) }
+        return { revision: project.revision, thread: this.threadJson(existing, user) }
       }
       throw new RemoteError("invalid", "This comment id was already used")
     }
@@ -284,7 +321,9 @@ export class FakeComments {
       deletedAt: null,
       fileVersion: null,
     })
-    return { revision: this.bump(projectId), thread: this.threadJson(thread) }
+    const revision = this.bump(projectId)
+    if (args.ask_agent === true) this.requests.set(`${thread.id}:${user}`, { note: null, revision, createdAt })
+    return { revision, thread: this.threadJson(thread, user) }
   }
 
   private reply(user: string, threadId: string, commentId: string, rawBody: unknown, agent: { name: string | null } | null, fileVersion: number | null) {
@@ -329,20 +368,27 @@ export class FakeComments {
   private setResolved(user: string, threadId: string, resolved: boolean) {
     const thread = this.thread(user, threadId)
     const project = this.writable(user, thread.projectId)
-    if ((thread.resolvedAt !== null) === resolved) return { revision: project.revision, thread: this.threadJson(thread) }
+    if ((thread.resolvedAt !== null) === resolved) return { revision: project.revision, thread: this.threadJson(thread, user) }
     thread.resolvedAt = resolved ? this.tick() : null
     thread.resolvedBy = resolved ? user : null
-    return { revision: this.bump(thread.projectId), thread: this.threadJson(thread) }
+    return { revision: this.bump(thread.projectId), thread: this.threadJson(thread, user) }
   }
 
-  private setAskAgent(user: string, threadId: string, ask: boolean, agent: boolean) {
+  private setAskAgent(user: string, threadId: string, ask: boolean, agent: boolean, note: unknown) {
     if (agent) throw new RemoteError("access", "Only a signed-in person can ask an agent")
     const thread = this.thread(user, threadId)
     const project = this.writable(user, thread.projectId)
-    if (thread.createdBy !== user) throw new RemoteError("access", "Only the person who started a thread can ask an agent about it")
-    if (thread.askAgent === ask) return { revision: project.revision, thread: this.threadJson(thread) }
+    if (ask && thread.resolvedAt) throw new RemoteError("invalid", "Reopen the thread before asking your agent")
+    if (note !== undefined && note !== null && (typeof note !== "string" || Array.from(note).length > 2000)) throw new RemoteError("invalid", "An agent note is at most 2000 characters")
+    const key = `${thread.id}:${user}`
+    const existing = this.requests.get(key)
+    const nextNote = typeof note === "string" ? note.trim() || null : note === null ? null : existing?.note ?? null
+    if ((existing !== undefined) === ask && (!ask || existing?.note === nextNote)) return { revision: project.revision, thread: this.threadJson(thread, user) }
     thread.askAgent = ask
-    return { revision: this.bump(thread.projectId), thread: this.threadJson(thread) }
+    const revision = this.bump(thread.projectId)
+    if (ask) this.requests.set(key, { note: nextNote, revision, createdAt: existing?.createdAt ?? this.tick() })
+    else this.requests.delete(key)
+    return { revision, thread: this.threadJson(thread, user) }
   }
 
   private moveAnchor(user: string, threadId: string, fileVersion: unknown, anchor: unknown, agent: boolean) {
@@ -359,7 +405,7 @@ export class FakeComments {
     }
     thread.anchor = structuredClone(anchor)
     thread.fileVersion = fileVersion
-    return { revision: this.bump(thread.projectId), thread: this.threadJson(thread) }
+    return { revision: this.bump(thread.projectId), thread: this.threadJson(thread, user) }
   }
 
   private deleteComment(user: string, commentId: string) {

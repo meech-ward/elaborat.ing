@@ -3,6 +3,8 @@ import { useEffect, useId, useRef, useState, type ComponentProps, type ReactNode
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Label } from "@/components/ui/label"
+import { Textarea } from "@/components/ui/textarea"
 import { AlertDialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import { cn } from "@/lib/utils"
 import { initialFor } from "./AccountRows"
@@ -10,7 +12,7 @@ import { ActionMenu, type MenuEntry } from "./ActionMenu"
 import { AskAgentBadge, AskAgentSwitch } from "./AskAgent"
 import { CommentComposer } from "./CommentComposer"
 import { DetachedBadge } from "./CommentMarker"
-import { absoluteTime, relativeTime } from "./commentText"
+import { absoluteTime, commentLength, relativeTime } from "./commentText"
 import {
   useCommentsSize,
   type CommentAnchorView,
@@ -399,10 +401,17 @@ export type CommentThreadProps = Omit<ComponentProps<"article">, "children"> & {
   onEdit?: (commentId: string, body: string) => void | Promise<unknown>
   /** Delete a comment. Focus then moves to the thread's Reply, or to the thread. */
   onDelete?: (commentId: string) => void | Promise<unknown>
-  /** Its author asked their agent to deal with it: the badge shows, or the switch for the author. */
+  /** The viewer asked their own agents to deal with it. */
   askAgent?: boolean
-  /** The thread's author, while it is open: offers the Ask an agent switch, which calls this at once. */
-  onAskAgentChange?: (ask: boolean) => void | Promise<unknown>
+  /** The viewer's private instructions for their agents. */
+  askAgentNote?: string | null
+  /** Independent of public replies, so an owner can ask about a read-only link discussion. */
+  canAskAgent?: boolean
+  onAskAgentChange?: (ask: boolean, note?: string | null) => void | Promise<unknown>
+  /** Labels the source of a workbench link discussion. */
+  context?: ReactNode
+  /** Answers from the link owner's agents, kept separate from public comments. */
+  privateAnswers?: readonly CommentEntry[]
   /** Show a version a comment links to, such as the one an agent saved in answer. */
   onOpenVersion?: (version: number) => void
   /**
@@ -427,9 +436,9 @@ export type CommentThreadProps = Omit<ComponentProps<"article">, "children"> & {
  * deleted while it is still empty. Viewers and offline
  * readers (`canWrite` false) see the words only.
  *
- * An open thread whose author asked an agent shows the Ask an agent badge;
- * its author gets the switch instead, beside Reply (or in the reply's
- * composer), which turns it on or off at once. A detached one that may be
+ * A commenter can ask their own agents about any open project thread, and
+ * an owner about a link thread. The request and optional note belong only
+ * to them. A detached project thread that may be
  * attached again (`onAttach`) has Attach to text beside Resolve.
  *
  * Focus never falls to the page: closing or sending Reply goes back to Reply, an edit
@@ -451,7 +460,11 @@ export function CommentThread({
   onEdit,
   onDelete,
   askAgent = false,
+  askAgentNote = null,
+  canAskAgent = canWrite,
   onAskAgentChange,
+  context,
+  privateAnswers = [],
   onOpenVersion,
   onAttach,
   defaultReplying = false,
@@ -470,8 +483,19 @@ export function CommentThread({
   const replyButton = useRef<HTMLButtonElement>(null)
   const toggle = resolved ? onReopen : onResolve
   const [asking, setAsking] = useState(false)
+  const [note, setNote] = useState(askAgentNote ?? "")
+  const [noteError, setNoteError] = useState<string | null>(null)
+  const noteId = useId()
+  const noteLength = commentLength(note, 2000)
+  // A refresh must not replace instructions the person is still writing.
+  const savedNote = useRef(askAgentNote)
+  useEffect(() => {
+    if (savedNote.current === askAgentNote) return
+    savedNote.current = askAgentNote
+    setNote(askAgentNote ?? "")
+  }, [askAgentNote])
   const askSwitch =
-    canWrite && onAskAgentChange && !resolved ? (
+    canAskAgent && onAskAgentChange && (!resolved || askAgent) ? (
       <AskAgentSwitch
         checked={askAgent}
         disabled={asking}
@@ -479,7 +503,7 @@ export function CommentThread({
         onCheckedChange={async (ask) => {
           setAsking(true)
           try {
-            await onAskAgentChange(ask)
+            await onAskAgentChange(ask, ask ? note.trim() || null : undefined)
           } finally {
             setAsking(false)
           }
@@ -560,6 +584,7 @@ export function CommentThread({
       )}
       {...props}
     >
+      {context}
       <div className="flex items-start gap-2">
         <CommentAnchorLine anchor={anchor} onSelect={onSelect} size={size} className="flex-1" />
         {canWrite && onAttach && !resolved && (
@@ -612,6 +637,10 @@ export function CommentThread({
           </li>
         ))}
       </ol>
+      {privateAnswers.length > 0 && <section aria-label="Private agent answers" className="flex flex-col gap-2.5 border-t border-border pt-3">
+        <p className="text-xs font-medium text-muted-foreground">Only you and your agents</p>
+        <ol className="flex flex-col gap-2.5">{privateAnswers.map(comment => <li key={comment.id}><CommentItem comment={comment} now={now} size={size} editing={false} onOpenVersion={onOpenVersion} /></li>)}</ol>
+      </section>}
       {canWrite &&
         onReply &&
         (replying ? (
@@ -645,6 +674,22 @@ export function CommentThread({
             {askSwitch}
           </div>
         ))}
+      {(!canWrite || !onReply) && askSwitch}
+      {canAskAgent && onAskAgentChange && askAgent && !resolved && <form className="flex flex-col gap-2 border-t border-border pt-3" onSubmit={async event => {
+        event.preventDefault()
+        if (asking || noteLength.over) return
+        setAsking(true)
+        setNoteError(null)
+        try { await onAskAgentChange(true, note.trim() || null) }
+        catch (error) { setNoteError(error instanceof Error ? error.message : "Your note could not be saved.") }
+        finally { setAsking(false) }
+      }}>
+        <Label htmlFor={noteId} className="text-xs text-muted-foreground">Note for your agent (optional)</Label>
+        <Textarea id={noteId} value={note} onChange={event => setNote(event.target.value)} rows={2} disabled={asking} aria-invalid={noteLength.over || undefined} aria-describedby={`${noteId}-limit`} className="min-h-16 text-sm" />
+        <p id={`${noteId}-limit`} className={cn("text-xs", noteLength.over ? "text-destructive" : "text-muted-foreground")}>{noteLength.show ? `${noteLength.count.toLocaleString()} / 2,000 characters. ` : "Up to 2,000 characters. "}Only you and your agents can read this note.</p>
+        {noteError && <p role="alert" className="text-xs text-destructive">{noteError}</p>}
+        <Button type="submit" variant="outline" size={touch ? "touch" : "xs"} disabled={asking || noteLength.over || note.trim() === (askAgentNote ?? "")} className="self-start">Save agent note</Button>
+      </form>}
     </article>
   )
 }

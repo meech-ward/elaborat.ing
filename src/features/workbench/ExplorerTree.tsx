@@ -17,6 +17,7 @@ import { basenameForPath } from "@/features/workspace";
 import { ExplorerFileRow } from "./ExplorerFileRow";
 import { ExplorerFolderRow } from "./ExplorerFolderRow";
 import type { FolderNode, FolderTree, TreeFile } from "./folderTree";
+import type { OpenTab } from "./tabs";
 import { canMove } from "./moveRules";
 import { supportsFileSharing } from "@/features/file-sharing/ownerEligibility";
 import { parentDirOf } from "./folderTree";
@@ -31,8 +32,8 @@ export interface ExplorerTreeProps {
   /** "" selects the workspace root; null is no explicit selection. */
   selectedFolder: string | null;
   activeFile: string | null;
-  isDirty: (path: string) => boolean;
-  isUnsavedDraft: (path: string) => boolean;
+  tabs: readonly OpenTab[];
+  onCloseFile?: (path: string) => void;
   /** The file has no saved copy: renaming it only changes the name it will be saved under. */
   isNeverSaved?: (path: string) => boolean;
   onToggleFolder: (path: string) => void;
@@ -64,8 +65,8 @@ export function ExplorerTree({
   expanded,
   selectedFolder,
   activeFile,
-  isDirty,
-  isUnsavedDraft,
+  tabs,
+  onCloseFile,
   isNeverSaved = () => false,
   onToggleFolder,
   onSelectFolder,
@@ -135,6 +136,7 @@ export function ExplorerTree({
     row.scrollIntoView({ block: "nearest" });
   }, [activeFile, expanded]);
   const open = new Set(expanded);
+  const tabByPath = new Map(tabs.map(tab => [tab.path, tab]));
   const fieldIn = (dir: string) => (newEntry?.dir === dir ? newEntry.field : null);
   const renderFile = (file: TreeFile, depth: number) => (
     <ExplorerFileRow
@@ -144,8 +146,9 @@ export function ExplorerTree({
       depth={depth}
       size={size}
       active={file.path === activeFile}
-      dirty={isDirty(file.path)}
-      unsavedDraft={isUnsavedDraft(file.path)}
+      dirty={tabByPath.get(file.path)?.dirty ?? false}
+      unsavedDraft={tabByPath.get(file.path)?.revision === null}
+      onClose={onCloseFile && tabByPath.has(file.path) ? () => onCloseFile(file.path) : undefined}
       neverSaved={isNeverSaved(file.path)}
       draft={file.draft}
       onOpen={() => onOpenFile(file.path)}

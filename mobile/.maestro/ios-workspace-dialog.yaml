@@ -1,0 +1,40 @@
+appId: ing.elaborat.mobile
+name: Keep native edit controls on the active phone document
+---
+- extendedWaitUntil:
+    visible: "Back to files and projects"
+    timeout: 30000
+- runFlow:
+    when:
+      visible: "Update ready"
+    commands:
+      - tapOn: "Update ready"
+      - extendedWaitUntil:
+          notVisible: "Update ready"
+          timeout: 20000
+      - extendedWaitUntil:
+          visible: "Back to files and projects"
+          timeout: 30000
+- assertVisible: "Open native source editor"
+- tapOn: "Back to files and projects"
+- extendedWaitUntil:
+    notVisible: "Open native source editor"
+    timeout: 5000
+- tapOn: "New file"
+- tapOn: "New note"
+- setClipboard: "bad/name"
+- pasteText
+- tapOn: "Create"
+- extendedWaitUntil:
+    visible: "Use one file name without separators, leading dots, or control characters."
+    timeout: 5000
+- assertVisible: "New note in Workspace root"
+- assertNotVisible: "Open native source editor"
+- assertNotVisible: "Find a file"
+- tapOn: "Cancel"
+- tapOn: "welcome.mdx"
+- extendedWaitUntil:
+    visible: "Open native source editor"
+    timeout: 10000
+- assertVisible: "Find a file"
+- assertVisible: "(?i).*Welcome to elaborat.ing.*"

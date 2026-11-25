@@ -38,6 +38,14 @@ Bun.serve({
 
 In another terminal, run `maestro --device "$DEVICE_ID" test mobile/.maestro/native-comments.yaml`. Verify the signed-in passage selection and desktop reply separately with the same workbench revision on an iPhone.
 
+## File dialogs and native controls
+
+Open the signed-out guest project’s welcome.mdx on the installed iPhone.
+Run `maestro --device "$DEVICE_ID" test mobile/.maestro/ios-workspace-dialog.yaml`.
+The flow submits an invalid filename and checks that the native Source and
+Files buttons stay unavailable until the dialog closes. It then reopens the
+same welcome note without saving a new file.
+
 ## Native source editing
 
 Install a Release that points to the corresponding workbench on a dedicated, signed-out staging iPhone. The [source flow](source-workspace.yaml) creates a note, types into the native text view, saves, terminates the app, and checks the reopened document and the handoff to the full source editor. Use a new basename without an extension on each run.

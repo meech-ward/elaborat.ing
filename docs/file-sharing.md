@@ -30,6 +30,23 @@ comments. Public author information never includes email addresses. Authors
 can edit or remove their own words; the owner can moderate. Archived projects
 remain readable but refuse comment writes.
 
+The current owner also reads link threads in the workbench's normal comments
+panel and through the agent's `list_comments` tool, labelled as link comments
+beside project comments. Members get no extra access. Original link authors
+still show their public name and account id, without email. Disabled and
+replaced discussions remain available to the owner as **Retired link** threads.
+A new or re-enabled link starts a separate discussion; its visitors cannot read
+the retired discussions.
+
+The owner can turn on **Ask an agent** for an open link thread and add a private
+note. The agent reads that request and can answer with `answer_link_comment`,
+including the saved version it changed. These answers appear beneath the
+thread only in the owner's workbench and agent reads, labelled **Only you and
+your agents**. They never appear on the shared page. The workbench keeps the
+original link discussion read only; signed-in people use the shared page for
+public replies and moderation. Agents still cannot post, edit, resolve or
+delete public link comments.
+
 Notes fill the viewport with the workbench's scrolling preview. Compact
 floating controls replace the page header and outer document card. Comments
 open in a full-height desktop rail or the normal bottom sheet on phones.
@@ -106,3 +123,11 @@ budgets are unchanged. Coverage lives in `file-sharing-owner.spec.ts`,
 `file-sharing-public.spec.ts`, `rendered-sandbox.spec.ts`, the feature unit
 tests and the two file-share database suites. Hosted anonymous reading and
 signed-in comments are verified after the automatic CI and deployment gate.
+
+Owner review and per-person handoffs (T63/T64) are verified locally: the
+owner-link database suite covers current/retired links, each account role,
+OAuth clients, anonymous callers, ownership changes, private answers and
+request cursors. Workbench tests cover desktop/mobile labels, private notes
+and answers in Chromium and Firefox. MCP and event sender tests cover source
+labels and private handoffs. These changes have not been deployed as part of
+the implementation checks.

@@ -55,7 +55,7 @@ type Request = {
   draft?: Accepted
 }
 
-export function installMobileSource(host: EventTarget, read: () => MobileSourceDocument | null, route: () => string) {
+export function installMobileSource(host: EventTarget, read: (checkInput?: boolean) => MobileSourceDocument | null, route: () => string) {
   let disposed = false
   let session: { scope: string; identity: MobileSourceDocument["identity"]; recoveryKey: string; path: string; route: string } | null = null
   let opened = false
@@ -63,8 +63,8 @@ export function installMobileSource(host: EventTarget, read: () => MobileSourceD
   const requests = new Map<string, Request>()
   let writing: Request | null = null
 
-  function refresh(force = false) {
-    const doc = disposed ? null : read()
+  function refresh(force = false, checkInput = force) {
+    const doc = disposed ? null : read(checkInput)
     const href = route()
     const location = parseProjectLocation(href)
     const visible = doc && doc.text.length <= SOURCE_TEXT_LIMIT && location.kind === "project"
@@ -141,7 +141,7 @@ export function installMobileSource(host: EventTarget, read: () => MobileSourceD
     const parsed = commandSchema.safeParse(raw)
     if (!parsed.success) return stale
     const cmd = parsed.data
-    const doc = refresh()
+    const doc = refresh(false, cmd.action === "open")
     if (!doc || !session || cmd.scope !== session.scope) return stale
     const encoded = JSON.stringify(cmd)
     const prior = requests.get(cmd.id)

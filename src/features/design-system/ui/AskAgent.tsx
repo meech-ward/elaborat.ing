@@ -6,15 +6,14 @@ import { Switch } from "@/components/ui/switch"
 import { cn } from "@/lib/utils"
 import { useCommentsSize, type CommentsSize } from "./commentTypes"
 
-// "Ask an agent" on a comment thread: the person who starts a thread asks
-// their own connected agents to deal with it. They turn it on with the
-// switch, in the new comment's composer or on their thread; everyone sees
-// the badge on the thread.
+// "Ask an agent" sends a private request to the viewer's own connected
+// agents. Every commenter can ask about a project thread; only the owner
+// asks about an unlisted link discussion from the workbench.
 
 /** A thread whose author asked their agent to deal with it: shadcn's Badge in accentSoft, the bot icon. */
 export function AskAgentBadge({ className }: { className?: string }) {
   return (
-    <Badge variant="soft" title="Its author asked their agent to deal with it" className={className}>
+    <Badge variant="soft" title="You asked your agent to deal with it" className={className}>
       <BotMessageSquare data-icon="inline-start" aria-hidden="true" />
       Ask an agent
     </Badge>

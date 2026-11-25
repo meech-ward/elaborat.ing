@@ -92,10 +92,11 @@ class MemoryComments implements CommentsRemote {
     return this.setResolved(threadId, false)
   }
 
-  setAskAgent(threadId: string, ask: boolean) {
+  setAskAgent(threadId: string, ask: boolean, note?: string | null) {
     const thread = this.thread(threadId)
     this.revision++
     thread.ask_agent = ask
+    thread.agent_ask = ask ? { asked_by: USER, note: note ?? thread.agent_ask?.note ?? null, revision: this.revision, created_at: `t${this.revision}` } : null
     return this.answer({ revision: this.revision, thread })
   }
 
@@ -205,6 +206,17 @@ describe("ProjectComments", () => {
     expect(server.lists).toEqual([A, B, A, B])
     expect(bodies(store.threads(B))).toEqual([["On B", "Elsewhere", "Again"]])
     expect(store.threads(B)[0].resolved_at).not.toBeNull()
+  })
+
+  test("request notes update the caller's thread without changing its comments", async () => {
+    const { store } = await setup()
+    await store.load(A)
+    await store.setAskAgent(id(1), true, "Check the dates.")
+    expect(store.threads(A)[0]).toMatchObject({ ask_agent: true, agent_ask: { note: "Check the dates." } })
+    expect(bodies(store.threads(A))).toEqual([["On A"]])
+    await store.setAskAgent(id(1), false)
+    expect(store.threads(A)[0]).toMatchObject({ ask_agent: false, agent_ask: null })
+    expect(bodies(store.threads(A))).toEqual([["On A"]])
   })
 
   test("refresh reloads the listed files even with no newer revision", async () => {

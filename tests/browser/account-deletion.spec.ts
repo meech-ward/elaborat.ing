@@ -1,7 +1,8 @@
 import AxeBuilder from "./axe.ts"
 import { expect, test, type Page } from "./fixtures.ts"
-import { fakeSupabase, person, signedIn, type FakeSupabase } from "./fake-supabase.ts"
+import { fakeSupabase, person, signedIn, SUPABASE, type FakeSupabase } from "./fake-supabase.ts"
 import { APP_URL } from "./urls.ts"
+import { MOBILE_FORGET_PREFIX } from "../../shared/mobileLifecycle.ts"
 
 // Settings > Account > Delete account: what deleting does, first; the
 // person's email typed to confirm; then the account goes, this device
@@ -68,6 +69,20 @@ const deleteRequests = (fake: FakeSupabase) => fake.requests.filter((request) =>
 test("a person sees what deleting does, confirms with their email, and the account and this device's copies are gone", async ({ page }) => {
   const { fake, team, theirs } = await setUp(page)
   expect((await storedPartitions(page)).some((partition) => partition.includes(person.id))).toBe(true)
+  // A previous phone request can be awaiting acknowledgement when the web
+  // account cleanup is retried in a page without a native receiver.
+  const keys = {
+    receipt: MOBILE_FORGET_PREFIX + JSON.stringify([SUPABASE, person.id]),
+    lookalike: MOBILE_FORGET_PREFIX + person.id + ".view",
+    preference: "elaborating.view." + person.id,
+    other: "elaborating.view." + BOB,
+  }
+  await page.evaluate(({ receipt, lookalike, preference, other }) => {
+    localStorage.setItem(receipt, "1")
+    localStorage.setItem(lookalike, "removed")
+    localStorage.setItem(preference, "removed")
+    localStorage.setItem(other, "kept")
+  }, keys)
 
   const dialog = await startDeleting(page)
   const owned = dialog.getByRole("list", { name: "Projects you own" }).getByRole("listitem")
@@ -96,6 +111,8 @@ test("a person sees what deleting does, confirms with their email, and the accou
   expect(fake.server.projects.get(theirs)?.members.has(person.id)).toBe(false)
   expect((await storedPartitions(page)).some((partition) => partition.includes(person.id))).toBe(false)
   await expect.poll(() => page.evaluate(() => localStorage.getItem("elaborating.offline-account.v1"))).toBeNull()
+  expect(await page.evaluate(({ receipt, lookalike, preference, other }) =>
+    [receipt, lookalike, preference, other].map(key => localStorage.getItem(key)), keys)).toEqual(["1", null, null, "kept"])
 })
 
 test("Transfer first hands a shared project to a member, so deleting the account keeps it", async ({ page }) => {

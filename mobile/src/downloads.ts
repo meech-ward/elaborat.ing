@@ -20,8 +20,15 @@ function safeName(suggested: string) {
   // Preserve ordinary names and extensions. The path is always one leaf in
   // the private export directory, including when the suggestion contains a URI.
   const leaf = suggested.split(/[\\/]/).pop() ?? ""
-  const name = leaf.replace(/[%:?#\u0000-\u001f\u007f]/gu, "_").replace(/^\.+/u, "").trim()
-  return name || "export"
+  const name = leaf.replace(/[%:?#\u0000-\u001f\u007f]/gu, "_").trim().replace(/^[.\s]+/u, "") || "export"
+  // A project title can contain 160 emoji. Keep the file type and as much of
+  // the title as fits in a portable 255-byte filename. encodeInto stops at a
+  // whole Unicode code point and reports how many JS string units it consumed.
+  const suffix = name.match(/(?:\.excalidraw\.md|\.d2\.json|\.[^.]{1,32})$/iu)?.[0] ?? ""
+  const stem = name.slice(0, name.length - suffix.length)
+  const utf8 = new TextEncoder()
+  const { read } = utf8.encodeInto(stem, new Uint8Array(255 - utf8.encode(suffix).length))
+  return stem.slice(0, read) + suffix
 }
 
 type Transfer = { id: string; file: File; directory: Directory; mime: string; size: number; offset: number }

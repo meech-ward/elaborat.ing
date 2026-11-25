@@ -78,11 +78,11 @@ export function CommentsSurfaceView({ compact, className }: { compact: boolean; 
     if (status !== "loaded") return
     const seen = known.current
     if (seen.fileId !== fileId || !seen.ids) {
-      known.current = { fileId, ids: new Set(threads.flatMap((thread) => thread.comments.map((comment) => comment.id))) }
+      known.current = { fileId, ids: new Set(threads.flatMap((thread) => [...thread.comments, ...(thread.private_answers ?? [])].map((comment) => comment.id))) }
       return
     }
     const count = newComments(threads, seen.ids, { userId, owner })
-    for (const thread of threads) for (const comment of thread.comments) seen.ids.add(comment.id)
+    for (const thread of threads) for (const comment of [...thread.comments, ...(thread.private_answers ?? [])]) seen.ids.add(comment.id)
     if (count > 0) setAnnouncement(count === 1 ? "1 new comment" : `${count} new comments`)
   }, [fileId, owner, status, threads, userId])
 
@@ -170,9 +170,12 @@ export function CommentsSurfaceView({ compact, className }: { compact: boolean; 
       data-thread-id={thread.id}
       anchor={thread.anchor}
       comments={thread.comments}
+      privateAnswers={thread.privateAnswers}
+      context={thread.source === "link" ? <div className="flex flex-col gap-1 text-xs text-muted-foreground"><p className="font-medium">Link comments{thread.retiredLink ? " · Retired link" : " · Active link"}</p><p>Public discussion. Agent answers here are private to you.</p></div> : <p className="text-xs font-medium text-muted-foreground">Project comments</p>}
       resolved={thread.resolved}
       active={ui.activeThreadId === thread.id}
-      canWrite={canWrite}
+      canWrite={canWrite && thread.source !== "link"}
+      canAskAgent={canWrite && (thread.source !== "link" || owner)}
       onSelect={() => {
         // On a phone the sheet goes, so the commented text shows.
         if (compact) controller?.setPanelOpen(false)
@@ -198,6 +201,7 @@ export function CommentsSurfaceView({ compact, className }: { compact: boolean; 
         }
       }}
       askAgent={thread.askAgent}
+      askAgentNote={thread.agentNote}
       onOpenVersion={openVersion(thread.id)}
       onAttach={
         thread.attachable
@@ -209,10 +213,10 @@ export function CommentsSurfaceView({ compact, className }: { compact: boolean; 
           : undefined
       }
       onAskAgentChange={
-        thread.own
-          ? async (ask) => {
+        canWrite && (thread.source !== "link" || owner)
+          ? async (ask, note) => {
               try {
-                await store?.setAskAgent(thread.id, ask)
+                await store?.setAskAgent(thread.id, ask, note)
                 say(ask ? "Your agent is asked about this thread" : "Your agent is no longer asked")
               } catch (error) {
                 problem("Not changed", error)

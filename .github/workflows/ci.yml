@@ -104,7 +104,12 @@ jobs:
         working-directory: mobile
       - run: bun run build:browser-test
       - run: npx playwright install --with-deps chromium webkit
-      - run: npx playwright test --config=tests/mobile/playwright.config.ts
+      - name: Run phone journeys and verify every shared feature has a passing phone check
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/phone-results.json
+        run: |
+          npx playwright test --config=tests/mobile/playwright.config.ts --reporter=line,json
+          bun mobile/scripts/check-parity.ts --phone-results "$PLAYWRIGHT_JSON_OUTPUT_FILE"
       - name: Replay supported iPhone bridges against the candidate web deployment
         run: bash mobile/scripts/check-supported-iphones.sh
       - uses: actions/upload-artifact@v4

@@ -2,7 +2,7 @@ import { CallbackError, type Post } from '../_shared/callbacks.ts'
 import { MAX_EVENT_BYTES, signedHeaders } from '../_shared/events.ts'
 
 // Delivers queued MCP Events. The database queues one message per matching
-// subscription when a comment is written (private.queue_comment_events) and
+// subscription when a person asks an agent (private.queue_ask_agent_events) and
 // wakes this function; a pg_cron job wakes it again once a minute while a
 // retry is due. Each event is checked again at delivery
 // (private.comment_event_delivery), signed with Standard Webhooks and posted
@@ -27,7 +27,7 @@ const APP_ORIGIN = 'https://elaborat.ing'
 /** A message from the comment_events queue. `readCount` is this attempt's number. */
 export type QueuedEvent = { msgId: number; readCount: number; subscriptionId: string; commentId: string; eventId: string }
 
-export type EventData = { project_id: string; path: string; thread_id: string; comment_id: string; quote: string; text: string }
+export type EventData = { project_id: string; source: 'project' | 'link'; path: string; thread_id: string; comment_id: string; quote: string; text: string }
 
 /** What private.comment_event_delivery answers. */
 export type Delivery =
@@ -62,7 +62,20 @@ export function eventBody(event: QueuedEvent, delivery: Extract<Delivery, { deli
     eventId: event.eventId,
     name: 'comment.created',
     timestamp: new Date(delivery.timestamp).toISOString(),
-    data: { ...data, url: fileUrl(data.project_id, data.path) },
+    // Publish only the advertised public event fields. A later database
+    // projection must not silently add a private instruction or answer here.
+    data: {
+      project_id: data.project_id,
+      // Functions deploy before schema migrations, so old queued project
+      // deliveries can briefly omit source during a rolling release.
+      source: data.source ?? 'project',
+      path: data.path,
+      thread_id: data.thread_id,
+      comment_id: data.comment_id,
+      quote: data.quote,
+      text: data.text,
+      url: fileUrl(data.project_id, data.path),
+    },
     cursor: null,
   })
 }

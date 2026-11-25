@@ -105,7 +105,11 @@ Deno.test('server/discover advertises events next to the tools, and events/list 
   assertEquals(event.name, 'comment.created')
   assertEquals(event.delivery, ['webhook'])
   assertEquals(event.inputSchema.required, ['project_id'])
-  assertEquals(event.payloadSchema.required, ['project_id', 'path', 'thread_id', 'comment_id', 'quote', 'text', 'url'])
+  assertEquals(event.payloadSchema.required, ['project_id', 'source', 'path', 'thread_id', 'comment_id', 'quote', 'text', 'url'])
+  assertEquals(event.payloadSchema.properties.source.enum, ['project', 'link'])
+  assertEquals(event.payloadSchema.additionalProperties, false)
+  assert(event.description.includes('whoever started the thread'))
+  assert(event.description.includes('Only the asker\'s agents'))
 })
 
 Deno.test('subscribe checks the project, verifies the callback with a signed challenge, then saves it', async () => {
