@@ -14,6 +14,43 @@ test.use({ serviceWorkers: "allow" })
 const FRAME = 'iframe[title="Isolated document preview"]'
 const SANDBOX = new URL(SANDBOX_URL).origin
 
+test("a cached srcdoc connects when it announces readiness before passive mount effects", async ({ page }) => {
+  await openHarness(page)
+  // A second editor can mount its iframe immediately from the cached srcdoc module.
+  await load(page, "# First note\n\nPreviews are ready.\n", "md", "Previews are ready.")
+
+  const origin = await page.evaluate(() => new Promise<string>(resolve => {
+    window.addEventListener("rendered-harness-document-mounted", () => {
+      const frame = document.querySelector<HTMLIFrameElement>('iframe[title="Isolated document preview"]')!
+      const host: EventTarget = window
+      const add = host.addEventListener
+      const afterReady: (() => void)[] = []
+      let posts = 0
+      window.addEventListener("message", event => {
+        if (event.source !== frame.contentWindow || event.data?.kind !== "ready") return
+        frame.dataset.readyPosts = String(++posts)
+        if (posts !== 1) return
+        // Deliver the genuine child post before releasing registrations from later effects.
+        setTimeout(() => {
+          host.addEventListener = add
+          for (const register of afterReady) register()
+          resolve(event.origin)
+        }, 0)
+      })
+      host.addEventListener = function (...args) {
+        if (args[0] === "message") afterReady.push(() => add.apply(this, args))
+        else add.apply(this, args)
+      }
+    }, { once: true })
+    window.renderedHarness.load("# Second note\n\nOpened from the cache.\n", "md")
+  }))
+
+  expect(origin).toBe("null")
+  await expect(frameOf(page).getByRole("heading", { name: "Second note" })).toBeVisible()
+  await expect(frameOf(page).locator(".ProseMirror")).toHaveAttribute("contenteditable", "true")
+  await expect(page.locator(FRAME)).toHaveAttribute("data-ready-posts", "1")
+})
+
 const chartNote = `# Orders
 
 Fruit this week.

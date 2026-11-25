@@ -3,7 +3,7 @@
 // loads a note, reads back its source, delivers diagram and image pixels and
 // sets the appearance; edits go through the frame's own UI.
 import "../../../src/index.css"
-import { StrictMode, useEffect, useState, useSyncExternalStore } from "react"
+import { StrictMode, useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react"
 import { createRoot } from "react-dom/client"
 import { AppearanceProvider, useAppearance } from "../../../src/features/appearance/index.ts"
 import type { ColorScheme, ThemeName } from "../../../src/features/appearance/tokens.ts"
@@ -127,6 +127,10 @@ function AppearanceBridge() {
 
 function App() {
   const { snapshot, resources, images, componentsEnabled, componentGeneration, active } = useSyncExternalStore(subscribe, () => state)
+  // Child layout effects have run here; passive effects for a new editor can still be pending.
+  useLayoutEffect(() => {
+    window.dispatchEvent(new Event("rendered-harness-document-mounted"))
+  }, [snapshot.docId])
   const components = useComponentEnvironment(snapshot.text, componentsEnabled && snapshot.format === 'mdx', loadModule, componentGeneration, undefined, snapshot.docId)
   useEffect(() => {
     componentPreparation = {catalog:components.catalog?.map(component => component.name) ?? [],pending:Boolean(components.pending),error:components.error ?? null,

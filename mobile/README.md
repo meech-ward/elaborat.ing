@@ -224,7 +224,8 @@ The integrated local release also includes the active web checkout’s file
 history and private comment handoffs. All 62 phone-browser journeys passed
 on iPhone WebKit and touch Chromium, including a passing journey on each
 engine for every shared feature area. The 104 affected desktop browser
-checks passed. The app and Worker suite passed 1,838 tests, the native
+checks passed. Another 24 desktop preview and isolation checks passed.
+The repository unit suite passed 1,843 tests, the native
 suite passed 36, and the two affected Edge Functions passed 220. All seven
 web first-paint budgets passed. The production web build and unsigned
 iPhoneOS Release archive were rebuilt locally.
@@ -237,7 +238,8 @@ iPhoneOS Release archive were rebuilt locally.
 | Comment permissions and migration | All 43 migrations and 1,332 pgTAP assertions ran on an isolated local Supabase Postgres instance. A phone-sized test in both engines verified that only the owner sees the private answer to a link comment. |
 | Installed iOS export | The updated Release opened the system share sheet for a valid 305-byte UTF-8 source filename. The exported name retained whole characters and the .mdx suffix in 254 bytes, and its 43 content bytes matched the saved note. Existing guest data survived the in-place installation. |
 | Installed iOS file dialogs | An invalid filename kept the naming dialog open. Native Source and Files were unavailable while the dialog owned input. Returning to the original note restored both controls and preserved its exact saved bytes. [Installed regression](.maestro/ios-workspace-dialog.yaml) |
-| Installed iOS project links | On the Release simulator, a custom link opened the requested note from a cold start, immediately after opening the app, during two quick links and when the app was already running. The last of the two links opened. [Installed link regression](.maestro/ios-startup-link.sh) |
+| Installed iOS project links | With JavaScript startup delayed by 900 ms, the original shell missed 3 of 3 links and the corrected shell opened all 6. The final Release displayed the linked note’s heading and prose at the first 3.2-second sample in all 12 launches, including cold, immediate, warm and successive links. The newer of two links won. [Installed link regression](.maestro/ios-startup-link.sh) |
+| Cached document preview | An installed cold start exposed a blank document body for at least 30 seconds. The shared editor now subscribes during mount so it can receive the cached frame’s first ready message. A regression with a real isolated frame reproduced the failure on Chromium, Firefox and iPhone WebKit. All six repeated checks displayed the note and enabled editing after the fix. [Preview regression](../tests/browser/rendered-sandbox.spec.ts) |
 | Installed app and hosted workbench | Opened the privacy page from native Tools, navigated back and deep-linked to the device-local welcome note. Export opened Save to Files and dismissing the chooser returned to the note. |
 | Installed app and candidate workbench | Searched for the welcome note from a diagram using the native file finder. The source export opened the system share sheet. Its 992 bytes matched the seeded file exactly. |
 | Offline local project | After the service worker took control, the staging HTTPS server was stopped. The app relaunched and rendered the welcome note from its local project. |

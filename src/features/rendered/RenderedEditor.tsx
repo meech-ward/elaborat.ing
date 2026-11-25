@@ -614,8 +614,9 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   // The frame gets the current render on its port as soon as it has one.
   // After that clicked links and code copies come as window posts, with this
   // editor's session, which only the
-  // frame's first document was sent.
-  useEffect(() => {
+  // frame's first document was sent. Listen during the DOM commit so a
+  // cached srcdoc cannot announce itself before the parent is listening.
+  useLayoutEffect(() => {
     let connected = true;
     const connectFrame = (frame: Window) => {
       if (portRef.current) return;
