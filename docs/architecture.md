@@ -16,6 +16,11 @@ until the workbench confirms the draft. Both surfaces use the same rich
 editor, drawing engine and Google Docs exporter. The [parity plan](mobile-parity.md)
 describes the release gate and which workflows require a signed-device test.
 
+The [iPhone decision](mobile-parity.md#why-the-iphone-app-shares-the-workbench)
+explains how native input and shared document operations work together.
+The [Mac proposal](macos-plan.md) applies that principle to SwiftUI windows
+and a shared editor pane. It is an option for future work.
+
 **D2 on iPhone WebKit.** The pinned Go/Wasm compiler can overflow the worker's
 stack during initialization. On that specific startup failure the workbench
 runs the same assets in an opaque, network-disabled sandboxed frame, using a

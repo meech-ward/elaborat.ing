@@ -5,6 +5,30 @@ saved file on a phone and a desktop should see the same source, permissions,
 revision and available operations. The layout and input method can differ.
 Local projects and unsynced drafts belong to the device that holds them.
 
+## Why the iPhone app shares the workbench
+
+**Decision.** Use Expo and React Native for the parts of an installed app
+where iOS improves the interaction. Keep one implementation of what an edit
+means, who may make it and how it becomes a saved revision. A native text
+field can give someone the iPhone keyboard immediately. Rebuilding rich MDX
+editing would also mean reproducing how an edit beside a custom component
+maps back to Markdown, how undo restores it and where a comment stays
+anchored. Each new editor feature would have to preserve those rules twice.
+
+For example, the iPhone presents the comment sheet and keyboard. The shared
+editor identifies the selected passage and saved revision, and the shared
+comment operation checks access when the person posts. For a Google Docs
+export, the shared exporter creates the editable DOCX. iOS hands those
+bytes to Files or the share sheet. Both are places where a native control
+can improve the experience without changing the document.
+
+The workbench owns the offline save queue. SQLite on iPhone protects typing
+that the workbench has yet to acknowledge. A change to the rich editor can
+reach both clients through the web update flow. A new iOS capability ships
+in a binary, with the shared workflow available to older supported builds.
+The [release procedure](#how-a-change-ships) and [validation record](../mobile/README.md#validation-record)
+explain how to check both paths. The [Mac proposal](macos-plan.md) uses the same ownership rule.
+
 ## Architecture choice
 
 | Approach | What it buys | Ongoing cost |
@@ -203,6 +227,11 @@ TypeScript fits elaborat.ing's existing models and React Native runtime.
 
 ### Implementation sequence
 
+This sequence records the original order and the criteria for each step.
+The local iPhone build includes the native library, source field and comment
+sheet. Physical-device acceptance is pending. Moving the workbench’s full
+offline store to SQLite is conditional on the need described in step 4.
+
 **1. Establish the reference on a physical iPhone.** Use a signed Release
 build and the corresponding web revision. Open a project link from Messages,
 edit a saved note, see the change on desktop, then edit it offline and
@@ -256,9 +285,10 @@ Compare the resulting source and the effect of undo. A native rich editor
 would need to pass these same cases before replacing that surface.
 [Rendered edit mapping](../src/features/rendered/fluidProjection.ts) · [Embedded documents](embedded-documents.md)
 
-**4. Move the iPhone sync engine when native screens need independent
-offline access.** Run the shared TypeScript engine in React Native and
-supply SQLite through the existing transaction interface. Have one owner
+**4. Revisit sync ownership only if native screens need independent
+offline access.** This is a future option. If adopted, run the shared
+TypeScript engine in React Native and supply SQLite through the existing
+transaction interface. Have one owner
 per installation for refreshing the session and draining pending saves.
 On reconnect or return to the foreground, recheck access and the server
 revision. A sleeping phone can miss change notifications.
