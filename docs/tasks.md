@@ -814,17 +814,6 @@ matters.
   follows. It is why `rendered-split.spec.ts`'s "Cmd+S pressed inside the
   rendered note saves it" fails about 1 run in 6 under load. Check the
   shortcut against the authority, or hold it until the commit.
-- `side-panels.spec.ts`'s "the project panel switches to another project and
-  back to all projects" checks the project's URL before the workbench
-  replaces it with the restored note's (`/projects/<id>/b.md`), so it fails
-  now and then. Accept the opened file in that check, or check the note's URL
-  once its heading shows.
-- Two `workbench-typing.spec.ts` checks race the app. "Format and Export to
-  Notion chosen in an edit's first moments..." must open File actions within
-  the 300 ms before an edit shows as finishing: control that timer
-  (`page.clock`). "A note's Source check is there as soon as its tab comes
-  back" starts sampling at the tab's pointerdown, which in Firefox can come a
-  frame before the click that switches tabs: start at the click.
 - Under Bun 1.3.10 on a Mac, Shiki does not read end-of-line JavaScript
   comments as comments, so their annotations (`// [!code focus]`) are ignored
   and `codeHighlight.test.ts`'s "comment annotations highlight ranges, focus
@@ -1125,6 +1114,10 @@ matters.
 
 ## Done
 
+- Browser checks now verify the project menu and restored file route after
+  switching projects. The early-edit Format and Notion actions run against a
+  controlled clock, and Source-check sampling starts on the returning tab’s
+  activation. See `side-panels.spec.ts` and `workbench-typing.spec.ts`.
 - Rendered table cells report pending changes immediately and save local drafts
   during typing pauses. Switching cells while an edit is being applied preserves
   the next cell's text and caret. Closing a parent waits for embedded edits and
