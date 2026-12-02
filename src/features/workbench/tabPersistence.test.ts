@@ -35,6 +35,15 @@ test("a transient read preserves only unresolved identities across selection, cl
   ).toEqual({ openPaths: [C], activePath: C });
 });
 
+test("renaming a clean restored tab persists its new identity alongside unresolved tabs", () => {
+  const remembered = { openPaths: [A, B], activePath: A };
+  const opened = tabTransition(emptyTabs, { type: "opened", sequence: 0, file: { path: A, content: "old", revision: "1" } });
+  const renamed = tabTransition(opened, { type: "renamed", from: A, to: C, content: "saved", revision: "2" });
+  const storage = memoryStorage();
+  writePersistedTabs(storage, retainUnrestoredTabs(toPersistedTabs(renamed.tabs, renamed.active, [B, C]), remembered, [B]));
+  expect(readPersistedTabs(storage)).toEqual({ openPaths: [B, C], activePath: C });
+});
+
 function memoryStorage(initial?: Record<string, string>) {
   const map = new Map<string, string>(Object.entries(initial ?? {}));
   return {

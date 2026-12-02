@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import { emptyTabs, tabTransition } from "./tabs";
-test.todo("rename keeps unresolved restored identities and persists only the new clean identity (returns with tab persistence: roadmap phase 2 step 10)", () => {});
 describe("independent file tabs", () => {
   test("reordering preserves active file, pending reads and exact session objects", () => {
     const tabs = ["a.md", "b.md", "c.md"].map(path => ({ path, content: path, revision: "r", dirty: true }));

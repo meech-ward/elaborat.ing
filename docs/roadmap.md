@@ -74,8 +74,8 @@ this repository once the steps before them have landed.
    mounted: source editor, rendered view and frame, document model, component
    catalog, Excalidraw drawings, D2 diagrams, workbench pieces, appearance and
    UI primitives, with their unit tests.
-2. **Drawing tests use a synthetic Obsidian-format drawing (open for
-   contributors).**
+2. **Drawing tests use a synthetic Obsidian-format drawing (done).** The
+   fidelity browser suite opens the compressed fixture, edits it and checks its export.
 3. **The build ships Excalidraw's fonts and font worker, proven in a real
    browser (done)** with a Playwright and axe harness: fonts, the font
    worker, SVG export, and drawing fidelity (a no-op open is byte-exact,

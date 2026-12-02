@@ -95,7 +95,7 @@ Entry points for the audit:
 - [Note preview effects](../src/features/workbench/WorkspaceSession.tsx),
   [component preparation](../src/features/document/useComponentEnvironment.ts),
   [rendered view](../src/features/rendered/RenderedEditor.tsx) and
-  [collapsed documents](../src/preview/documentEmbed.tsx).
+  [collapsed documents](../src/preview/DocumentEmbed.tsx).
 
 ### Hosted reference measurement
 

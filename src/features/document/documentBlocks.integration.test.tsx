@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { expect, test } from 'bun:test';
 import { run } from '@mdx-js/mdx';
 import * as runtime from 'react/jsx-runtime';
@@ -44,7 +45,22 @@ test('compound member names complete as full valid MDX tags', () => {
   expect(found[0].to).toBe(text.length);
 });
 
-test.todo('all complete component-guide MDX examples pass the real component boundary (returns with the public component guide: roadmap phase 2 step 11)', () => {});
+test('the published MDX guide examples pass the component compiler and workspace import boundary', async () => {
+  const guide = await readFile(new URL('../../../plugins/elaborating/skills/mdx-notes/SKILL.md', import.meta.url), 'utf8');
+  const examples = [...guide.matchAll(/^```mdx\r?\n([\s\S]*?)^```/gm)].map(match => match[1]);
+  const module = examples.find(source => source.includes('export function Status('));
+  expect(module).toBeDefined();
+  expect(examples.some(source => source.includes("workspace:components/status.mdx"))).toBe(true);
+  for (const source of examples) {
+    const environment = await prepareComponentEnvironment(source, async path => {
+      if (path !== 'components/status.mdx' || !module) throw new Error('Unknown guide module: ' + path);
+      return {text: module, revision: 'guide'};
+    });
+    const projection = await projectFluidSource(source, 'mdx', environment);
+    expect(projection.code.length).toBeGreaterThan(0);
+  }
+});
+
 
 test('reserved built-in names fail clearly instead of silently replacing custom code', async () => {
   await expect(prepareComponentEnvironment('export const Badge = () => <span>custom</span>;'))
