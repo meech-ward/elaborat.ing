@@ -1700,15 +1700,7 @@ consent, document network isolation and first-paint budgets stay intact.
 Unsupported content is explicit, with source fallback and conversion notes.
 See [Notion export](notion-export.md) for behavior and bounds.
 
-**Open: preserve custom component appearance in portable exports.** Current
-snapshots retain semantic content but flatten CSS layouts and omit form
-controls. [Custom component exports and links](component-exports.md) proposes
-editable conversion for supported structures, bounded PNG fallback for visual
-components, and links that reveal a component within its authorized document.
-The capture library, raster reply contract and target/reveal behavior require
-the T60 through T62 feasibility and implementation work. This is a research
-proposal; whole-component PNG capture and published component targets are not
-implemented. Preserve the current opaque sandbox and share authority.
+Portable exports retain editable document structures and use bounded PNGs for source-matched visual custom components. The isolated frame reconstructs an inert copy, omits control values and returns validated image bytes over its private port. The capture module loads only for requested exports. The [capture findings and link proposal](component-exports.md) record the browser results, limits, fallback behavior and separate interactive-target work.
 
 ## Component isolation
 

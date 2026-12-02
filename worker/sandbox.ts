@@ -24,7 +24,7 @@ export interface SandboxEnv {
 }
 
 /** The frame's files: the page (its folder), its script and its modules. */
-const FRAME_FILE = /^\/frame\/([0-9a-f]{16})\/(?:|frame\.js|charts\.js|highlighter\.js)$/;
+const FRAME_FILE = /^\/frame\/([0-9a-f]{16})\/(?:|frame\.js|charts\.js|highlighter\.js|capture\.js)$/;
 /** The versions this deploy serves, newest first. */
 const VERSIONS = "/frame/versions.json";
 

@@ -11,7 +11,7 @@ export type DocumentExportFormat = 'notion' | 'google-docs'
 export type NotionExportDialogProps = {
   path: string; client: NotionWorkspace;
   capture: () => Promise<{source: string; sources: ReadonlyMap<string, string>}>;
-  existingSnapshot: (path: string, source: string) => Promise<StaticIsland[]> | null;
+  existingSnapshot: (path: string, source: string, signal?: AbortSignal) => Promise<StaticIsland[]> | null;
   projectFileUrl: (path: string) => string | null;
   format?: DocumentExportFormat;
   savedOnly?: boolean;
@@ -32,7 +32,7 @@ export default function NotionExportDialog({path, client, capture, existingSnaps
   useEffect(() => () => {operation.current?.abort(); activeRender.current?.reject(new Error('Export canceled.'))}, [])
   const snapshot = useCallback(async (request: SnapshotRequest, controller: AbortController): Promise<StaticIsland[]> => {
     controller.signal.throwIfAborted()
-    const existing = existingSnapshot(request.path, request.source)
+    const existing = existingSnapshot(request.path, request.source, controller.signal)
     if (existing) {
       try {return await existing} catch {controller.signal.throwIfAborted()}
     }

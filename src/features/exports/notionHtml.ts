@@ -23,10 +23,10 @@ export type NotionAssetReference = NotionSourceRange & {
   alt: string
   title?: string
 }
-export type NotionImage = {src: string; alt?: string}
+export type NotionImage = {src: string; alt?: string; width?:number; height?:number}
 export type NotionDocumentReference = NotionSourceRange & {src: string; title?: string}
 export type NotionSnapshotReference = NotionSourceRange & {source: string}
-export type NotionSnapshot = NotionImage | {html: string}
+export type NotionSnapshot = NotionImage | {html: string; issue?:string}
 export type NotionHtmlOptions = {
   source: string
   path: string
@@ -64,7 +64,7 @@ type HtmlNode = {
 }
 const escape = (value: string) => value.replace(/[&<>"']/g, char => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[char]!))
 const processor = (format: 'md' | 'mdx') => createProcessor({format, remarkPlugins: [remarkGfm, [remarkFrontmatter, ['yaml', 'toml']]]})
-const imageTag = (image: NotionImage, alt: string) => `<img src="${escape(image.src)}" alt="${escape(image.alt ?? alt)}" />`
+const imageTag = (image: NotionImage, alt: string) => `<img src="${escape(image.src)}" alt="${escape(image.alt ?? alt)}"${image.width && image.height ? ` width="${Number(image.width)}" height="${Number(image.height)}"` : ''} />`
 
 /** Package paths and ordinary document links; never browser executable schemes. */
 function safeLink(value: string): boolean {
@@ -254,8 +254,10 @@ class Converter {
     try {
       const snapshot = await this.options.snapshot?.({...this.range(node), source})
       abort(this.options.signal)
-      if (snapshot && 'src' in snapshot && safeImage(snapshot.src)) return imageTag(snapshot, `Static preview of ${node.name ?? 'expression'}`)
+      if (snapshot && 'src' in snapshot && safeImage(snapshot.src)) return imageTag(snapshot,
+        stringLiteral(node, 'aria-label') || stringLiteral(node, 'caption') || stringLiteral(node, 'title') || `Static preview of ${node.name ?? 'expression'}`)
       if (snapshot && 'html' in snapshot) {
+        if (snapshot.issue) this.diagnose('unsupported', snapshot.issue, node)
         const result = await sanitizeNotionHtml(snapshot.html, {...this.range(node), path: this.options.path, rewriteLink: this.options.rewriteLink, raster: this.options.raster, vector: this.options.vector, signal: this.options.signal})
         this.diagnostics.push(...result.diagnostics)
         if (result.html.trim()) return result.html

@@ -14,7 +14,7 @@ import { useSharedDiscussion } from './useSharedDiscussion'
 import {completeSharedBundle, type SharedBundle, type SharedFile} from './publicRemote'
 
 type SnapshotSource = {bundle: SharedBundle; file: SharedFile; api: React.RefObject<RenderedEditorApi | null>}
-type SnapshotLookup = (path: string, source: string) => Promise<StaticIsland[]> | null
+type SnapshotLookup = (path: string, source: string, signal?: AbortSignal) => Promise<StaticIsland[]> | null
 type SharedExport = {path: string; capture: () => Promise<{source: string; sources: ReadonlyMap<string, string>}>; client: NotionWorkspace; format: DocumentExportFormat}
 
 /** Freeze the delivered capability snapshot on click. The adapter and image
@@ -72,10 +72,10 @@ export function PublicFileContent({token, bundle, onUnavailable, onRequestImages
     snapshotSources.current.add(source)
     return () => {snapshotSources.current.delete(source)}
   }, [bundle])
-  const existingSnapshot = useCallback<SnapshotLookup>((path, source) => {
+  const existingSnapshot = useCallback<SnapshotLookup>((path, source, signal) => {
     for (const registered of snapshotSources.current) {
       if (registered.bundle === bundle && registered.file.path === path && registered.file.content === source && registered.api.current)
-        return registered.api.current.exportSnapshot()
+        return registered.api.current.exportSnapshot(signal)
     }
     return null
   }, [bundle])

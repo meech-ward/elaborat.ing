@@ -45,7 +45,8 @@ import { isReadOnly, setReadOnly, subscribeReadOnly, useReadOnly } from './readO
 import {SavedFocusLease} from './savedFocusHandoff';
 import { CodeFence } from '../features/rendered/codeFence';
 import { LAZY_CHART_COMPONENTS } from './lazyCharts';
-import { loadModuleFiles, receiveFrameModule, setFrameModuleRequest } from './frameModules';
+import {withExportSignal} from './withExportSignal';
+import { frameModules, loadModuleFiles, receiveFrameModule, setFrameModuleRequest } from './frameModules';
 import { connectToParent, embeddedDocument, postCodeCopyToParent, postLinkToParent, postToParent } from './parentPort';
 import { DocumentEmbed, receiveDocumentEmbed, setDocumentEmbedContext } from './DocumentEmbed';
 import { MAX_DOCUMENT_EMBED_HEIGHT } from '../features/rendered/documentEmbeds';
@@ -78,7 +79,7 @@ import type { ComponentProps, ComponentPropsWithoutRef } from "react";
 import {
   checkParentMessage,
   encodePropLiteral,
-  MAX_NOTION_SNAPSHOT_TOTAL_BYTES,
+  type SnapshotEntry, MAX_NOTION_SNAPSHOT_TOTAL_BYTES,
   type CommentMarksMessage,
   type FrameRect,
   type RenderAckMessage,
@@ -136,7 +137,7 @@ const slotListeners = new Set<() => void>();
 /** Monotonic render generation: completions from a superseded generation are dropped. */
 let renderSeq = 0;
 let snapshotRender: {session: string; revision: number; epoch: number; sequence: number} | null = null;
-let snapshotBusy = false;
+let snapshotJob: {request:string; revision:number; epoch:number; controller:AbortController} | null = null;
 // The frame's fonts are data URLs in its stylesheet (vite-plugins/preview-frame.ts).
 // Asked for now, they are ready before the first render, so the note's first
 // paint is already in them: a stand-in font would change the width of the
@@ -1124,15 +1125,18 @@ async function renderDocument(pending: PendingRender): Promise<void> {
 
 /** Only trusted parent requests select blocks. This never crosses an iframe or reads files. */
 async function exportSnapshot(message: Extract<import('../features/rendered/protocol').ParentMessage, {kind:'export-snapshot'}>): Promise<void> {
-  const response = (result: {entries: Array<{id:string;html:string}>} | {error:string}) =>
+  const response = (result: {entries: SnapshotEntry[]} | {error:string}) =>
     postToParent({kind:'export-snapshot-result', session:message.session, revision:message.revision,
-      epoch:message.epoch, request:message.request, ...result});
-  if (snapshotBusy) {response({error:'Another component export is already running.'}); return;}
-  snapshotBusy = true;
+      epoch:message.epoch, request:message.request, ...result},
+      "entries" in result ? result.entries.flatMap(entry => entry.raster ? [entry.raster.png.buffer] : []) : []);
+  if (snapshotJob) {response({error:'Another component export is already running.'}); return;}
+  const controller = new AbortController();
+  snapshotJob = {request:message.request, revision:message.revision, epoch:message.epoch, controller};
+  const timeout = setTimeout(() => controller.abort(new Error('The component export timed out.')), 10_000);
   const deadline = performance.now() + 10_000;
   let observer: MutationObserver | undefined;
   try {
-    const stillCurrent = () => activeSession === message.session && activeRevision === message.revision;
+    const stillCurrent = () => !controller.signal.aborted && activeSession === message.session && activeRevision === message.revision;
     let roots: HTMLElement[] = [];
     while (true) {
       if (!stillCurrent() || shownEpoch > message.epoch) throw new Error('The document changed while preparing the export.');
@@ -1170,17 +1174,42 @@ async function exportSnapshot(message: Extract<import('../features/rendered/prot
       await new Promise(resolve => setTimeout(resolve, 25));
     }
     let total = 0;
-    const entries = roots.map((root, index) => {
+    const check = () => {
+      controller.signal.throwIfAborted();
+      if (!stillCurrent() || snapshotRender !== generation || fluidEditor?.hasPendingEdits)
+        throw new Error('The document changed while preparing the export.');
+    };
+    const visual = new Set(message.visualIds);
+    const entries: SnapshotEntry[] = [];
+    for (const [index, root] of roots.entries()) {
+      check();
+      const entry: SnapshotEntry = {id:message.ids[index], html:''};
+      if (visual.has(entry.id)) {
+        try {
+          const {captureComponent} = await withExportSignal(frameModules.capture.load(), controller.signal);
+          check();
+          const raster = await captureComponent(root, check, controller.signal);
+          if (raster && total + raster.png.byteLength <= MAX_NOTION_SNAPSHOT_TOTAL_BYTES) {
+            total += raster.png.byteLength;
+            entries.push({...entry, raster});
+            continue;
+          }
+          if (raster) entry.captureIssue = 'The combined component images exceeded the export size limit.';
+        } catch (error) {
+          check();
+          entry.captureIssue = error instanceof Error && error.name === 'ComponentCaptureError' ? error.message : 'The visual preview could not be captured.';
+        }
+      }
       const html = serializeNotionSnapshot(root, {style:notionPresentationStyle, hidden:notionElementHidden});
       total += new TextEncoder().encode(html).byteLength;
       if (total > MAX_NOTION_SNAPSHOT_TOTAL_BYTES) throw new Error('The component export exceeds the snapshot size limit.');
-      return {id:message.ids[index], html};
-    });
+      entries.push({...entry, html});
+    }
     if (!stillCurrent() || snapshotRender !== generation) throw new Error('The document changed while preparing the export.');
     response({entries});
   } catch (error) {
     response({error:(error instanceof Error ? error.message : 'The component could not be exported.').slice(0, 1000)});
-  } finally {observer?.disconnect(); snapshotBusy = false;}
+  } finally {clearTimeout(timeout); observer?.disconnect(); snapshotJob = null;}
 }
 
 // Everything from the app arrives on the port it gave this document
@@ -1193,6 +1222,11 @@ function onParentMessage(event: MessageEvent): void {
   });
   if (!checked.ok) return;
   const message = checked.message;
+  if (message.kind === 'export-snapshot-cancel') {
+    if (snapshotJob?.request === message.request && snapshotJob.revision === message.revision && snapshotJob.epoch === message.epoch)
+      snapshotJob.controller.abort(new Error('The export was canceled.'));
+    return;
+  }
   if (message.kind === 'export-snapshot') {
     void exportSnapshot(message);
     return;

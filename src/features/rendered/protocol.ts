@@ -215,34 +215,46 @@ export const MAX_NOTION_SNAPSHOT_HTML_BYTES = 2 * 1024 * 1024;
 export const MAX_NOTION_SNAPSHOT_TOTAL_BYTES = 8 * 1024 * 1024;
 const snapshotId = z.string().check(z.minLength(1), z.maxLength(128));
 const snapshotRequestId = z.string().check(z.minLength(8), z.maxLength(128));
+const captureEdge = z.int().check(z.minimum(1), z.maximum(4096));
+const captureRaster = z.strictObject({
+  png: z.custom<Uint8Array<ArrayBuffer>>(value => value instanceof Uint8Array && value.buffer instanceof ArrayBuffer && value.byteLength > 0 && value.byteLength <= 5 * 1024 * 1024),
+  width: captureEdge, height: captureEdge, pixelWidth: captureEdge, pixelHeight: captureEdge,
+}).check(z.refine(r => r.pixelWidth * r.pixelHeight <= 8_000_000 && r.width <= r.pixelWidth && r.height <= r.pixelHeight &&
+  Math.abs(r.height * r.pixelWidth - r.width * r.pixelHeight) <= Math.max(r.width, r.height)));
+export type ComponentRaster = z.infer<typeof captureRaster>;
 export const notionSnapshotEntriesSchema = z.array(z.strictObject({
   id: snapshotId,
+  raster: z.optional(captureRaster),
+  captureIssue: z.optional(z.string().check(z.minLength(1), z.maxLength(200))),
   html: z.string().check(z.maxLength(MAX_NOTION_SNAPSHOT_HTML_BYTES)),
 })).check(z.maxLength(MAX_NOTION_SNAPSHOT_ENTRIES), z.refine(entries => {
   let total = 0;
   const ids = new Set<string>();
   for (const entry of entries) {
     const bytes = new TextEncoder().encode(entry.html).byteLength;
-    total += bytes;
+    total += bytes + (entry.raster?.png.byteLength ?? 0);
     if (ids.has(entry.id) || bytes > MAX_NOTION_SNAPSHOT_HTML_BYTES || total > MAX_NOTION_SNAPSHOT_TOTAL_BYTES) return false;
     ids.add(entry.id);
   }
   return true;
 }));
 
+export type SnapshotEntry = z.infer<typeof notionSnapshotEntriesSchema>[number];
+export type StaticIsland = Omit<SnapshotEntry, 'id'> & {from: number; to: number};
+
 /** Frame HTML is untrusted display data. Source ownership stays in the parent. */
 export function matchNotionSnapshotEntries(
   expected: readonly {id: string; from: number; to: number}[],
-  entries: readonly {id: string; html: string}[],
-): Array<{from: number; to: number; html: string}> {
+  entries: readonly SnapshotEntry[],
+): StaticIsland[] {
   const checked = notionSnapshotEntriesSchema.parse(entries);
   if (checked.length !== expected.length || new Set(expected.map(entry => entry.id)).size !== expected.length)
     throw new Error('The export snapshot did not match the requested document blocks.');
-  const byId = new Map(checked.map(entry => [entry.id, entry.html]));
+  const byId = new Map(checked.map(({id, ...payload}) => [id, payload]));
   return expected.map(entry => {
-    const html = byId.get(entry.id);
-    if (html === undefined) throw new Error('The export snapshot did not match the requested document blocks.');
-    return {from: entry.from, to: entry.to, html};
+    const payload = byId.get(entry.id);
+    if (!payload) throw new Error('The export snapshot did not match the requested document blocks.');
+    return {from: entry.from, to: entry.to, ...payload};
   });
 }
 const embedId = z.string().check(z.minLength(1), z.maxLength(128));
@@ -534,10 +546,15 @@ export type CommentMarksMessage = z.infer<typeof commentMarksMessageSchema>;
 
 export const parentMessageSchema = z.union([
   z.strictObject({
+    kind: z.literal('export-snapshot-cancel'), session: z.string().check(z.minLength(8)),
+    revision: whole, epoch: whole, request: snapshotRequestId,
+  }),
+  z.strictObject({
     kind: z.literal('export-snapshot'), session: z.string().check(z.minLength(8)),
     revision: whole, epoch: whole, request: snapshotRequestId,
+    visualIds: z.optional(z.array(snapshotId).check(z.maxLength(MAX_NOTION_SNAPSHOT_ENTRIES))),
     ids: z.array(snapshotId).check(z.maxLength(MAX_NOTION_SNAPSHOT_ENTRIES), z.refine(ids => new Set(ids).size === ids.length)),
-  }),
+  }).check(z.refine(request => !request.visualIds || (new Set(request.visualIds).size === request.visualIds.length && request.visualIds.every(id => request.ids.includes(id))))),
   z.strictObject({
     kind: z.literal('document-embed-bootstrap'), session: z.string().check(z.minLength(8)),
     revision: whole, id: embedId,

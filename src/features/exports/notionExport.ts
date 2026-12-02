@@ -14,7 +14,8 @@ export type NotionWorkspace = Pick<WorkspaceStore, 'read' | 'readImage' | 'readI
    * deliberately does not expose private Storage asset metadata. */
   readImageRevision?: (path: string, revision: string | null, preview?: boolean) => Promise<Blob>;
 }
-export type StaticIsland = {from: number; to: number; html: string}
+import type { StaticIsland } from '../rendered/protocol'
+export type { StaticIsland } from '../rendered/protocol'
 export type SnapshotRequest = {path: string; source: string; format: DocumentFormat; client: NotionWorkspace}
 export type NotionExportResult = {
   bytes: Uint8Array<ArrayBuffer>; filename: string; documentCount: number; assetCount: number;
@@ -129,7 +130,16 @@ export async function prepareDocumentExport(options: DocumentExportOptions): Pro
         options.onProgress?.(`Rendering ${current}`)
         snapshots ??= options.snapshot!({path: current, source: text, format, client})
         const island = (await snapshots).find(island => island.from === ref.from && island.to === ref.to)
-        return island ? {html: island.html} : null
+        if (!island) return null
+        if (island.raster) {
+          try {
+            return {src: await assets.capture(island.raster), width:island.raster.width, height:island.raster.height}
+          } catch {
+            signal?.throwIfAborted()
+            return {html:island.html, issue:'The exported component image was invalid.'}
+          }
+        }
+        return {html:island.html, issue:island.captureIssue}
       } : undefined,
       rewriteLink: (href, owner) => {
         if (href.startsWith('#')) return href

@@ -20,7 +20,7 @@ export interface EmbeddedDocumentSession {
   run: () => void;
   /** The buffer now; `pending` is true from the moment a rendered edit starts. */
   sourceSnapshot?: () => {text: string; pending: boolean};
-  exportSnapshot?: () => Promise<Array<{from: number; to: number; html: string}>> | null;
+  exportSnapshot?: (signal?: AbortSignal) => Promise<import('../rendered/protocol').StaticIsland[]> | null;
 }
 
 type PooledFile = TabFile & { generation?: number; replacementEpoch: number };
@@ -214,11 +214,11 @@ export class DocumentEmbedSessions {
     return sources;
   }
 
-  exportSnapshot(path: string, source: string): Promise<Array<{from: number; to: number; html: string}>> | null {
+  exportSnapshot(path: string, source: string, signal?: AbortSignal): Promise<import('../rendered/protocol').StaticIsland[]> | null {
     const session = this.sessions.get(path);
     const snapshot = session?.sourceSnapshot?.();
     if (!snapshot || snapshot.pending || snapshot.text !== source) return null;
-    return session?.exportSnapshot?.() ?? null;
+    return session?.exportSnapshot?.(signal) ?? null;
   }
 
   publish(path: string, state: DocumentEmbedState): void {

@@ -6,7 +6,7 @@
  * (vite-plugins/preview-frame.ts): `charts` (Recharts and the chart
  * components) and `highlighter` (the code highlighter and its grammars).
  */
-export const FRAME_MODULES = ["charts", "highlighter"] as const
+export const FRAME_MODULES = ["charts", "highlighter", "capture"] as const
 export type FrameModuleName = (typeof FRAME_MODULES)[number]
 
 /**
