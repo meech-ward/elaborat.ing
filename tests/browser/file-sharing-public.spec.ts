@@ -180,7 +180,7 @@ test('anonymous visitors export Notion and Google Docs with editable text, origi
 
 export function PublicExportCounter() {
   const [count, setCount] = useState(0)
-  return <section><h2>Live shared component</h2><p>Visible count: {count}</p><button type="button" onClick={() => setCount(count + 1)}>Increase public counter</button><form><label>Private input<input aria-label="Private input" defaultValue="private-default-value" /></label><input aria-label="Private password" type="password" defaultValue="password-export-secret" /><button type="button">Keep this label</button></form></section>
+  return <section><h2>Live shared component</h2><p style={{backgroundColor: count === 2 ? 'rgb(17,100,189)' : 'transparent'}}>Visible count: {count}</p><button type="button" onClick={() => setCount(count + 1)}>Increase public counter</button><form><label>Private input<input aria-label="Private input" defaultValue="private-default-value" /></label><input aria-label="Private password" type="password" defaultValue="password-export-secret" /><button type="button">Keep this label</button></form></section>
 }
 
 # Shared export
@@ -246,38 +246,65 @@ int main() { return 0; }
   const dialog = await sharedExportDialog(page)
   await dialog.getByRole('button', {name: 'Prepare export', exact: true}).click()
   const {entries, html} = await downloadNotion(page, dialog)
-  await expect(dialog.getByRole('status').filter({hasText: /^Ready:/})).toHaveText('Ready: 3 documents and 3 images.')
+  await expect(dialog.getByRole('status').filter({hasText: /^Ready:/})).toHaveText('Ready: 3 documents and 4 images.')
   expect(html).toContain('<h1>Shared export</h1>')
   expect(html).toContain('<strong>editable</strong>')
   expect(html).toContain('<pre><code class="language-cpp">int main() { return 0; }')
-  expect(html).toContain('Visible count: 2')
   expect(html).toContain('Child visible count: 1')
   expect(html).toContain('A child that was never expanded.')
   expect(html).toContain('Fresh child component content.')
-  expect(html).toContain('Keep this label')
   expect(html).toContain('Remote illustration unavailable')
   expect(html).not.toMatch(/UNSHARED_PRIVATE_CONTENT|private-default-value|private-live-value|password-export-secret|<form|<input|<button|<script|<iframe|contenteditable|data:|https:\/\/public-export-probe|\/projects\//)
-  const refs = [...html.matchAll(/<img src="([^"]+)"/g)].map(match => match[1])
-  expect(refs).toHaveLength(3)
-  expect(Buffer.from(entries[refs[0]]).equals(Buffer.from(pictures.original.split(',')[1], 'base64'))).toBe(true)
-  expect(inspectImage(entries[refs[0]])).toMatchObject({width: 1600, height: 900})
-  for (const path of refs.slice(1)) {
-    const image = inspectImage(entries[path], 'image/png')
-    expect(image.width * image.height).toBeLessThanOrEqual(8_000_000)
-    expect(entries[path].length).toBeLessThanOrEqual(5 * 1024 * 1024)
+  const parsed = new DOMParser().parseFromString(html, 'text/html')
+  const images = Array.from(parsed.getElementsByTagName('img'))
+  expect(images).toHaveLength(4)
+  const originalPath = images.find(image => image.getAttribute('alt') === 'Detailed shared screenshot')?.getAttribute('src')
+  const formPath = images.find(image => image.getAttribute('alt') === 'Static preview of PublicExportCounter')?.getAttribute('src')
+  expect(originalPath).toBeTruthy()
+  expect(formPath).toBeTruthy()
+  const original = Buffer.from(pictures.original.split(',')[1], 'base64')
+  expect(Buffer.from(entries[originalPath!]).equals(original)).toBe(true)
+  expect(inspectImage(entries[originalPath!])).toMatchObject({width: 1600, height: 900})
+  for (const image of images) {
+    const bytes = entries[image.getAttribute('src')!]
+    const {width, height} = inspectImage(bytes, 'image/png')
+    expect(width * height).toBeLessThanOrEqual(8_000_000)
+    expect(bytes.length).toBeLessThanOrEqual(5 * 1024 * 1024)
   }
+  // The blue counter background appears only after two clicks. A fresh or
+  // blank graphic would pass an assertion on the package's image count.
+  const form = Buffer.from(entries[formPath!])
+  const hasCurrentCount = await page.evaluate(async base64 => {
+    const image = new Image()
+    image.src = 'data:image/png;base64,' + base64
+    await image.decode()
+    const canvas = document.createElement('canvas')
+    canvas.width = image.width
+    canvas.height = image.height
+    const context = canvas.getContext('2d')!
+    context.drawImage(image, 0, 0)
+    const pixels = context.getImageData(0, 0, image.width, image.height).data
+    for (let at = 0; at < pixels.length; at += 4) {
+      if (pixels[at] === 17 && pixels[at + 1] === 100 && pixels[at + 2] === 189 && pixels[at + 3] === 255) return true
+    }
+    return false
+  }, form.toString('base64'))
+  expect(hasCurrentCount).toBe(true)
   await dialog.locator('[data-slot="dialog-footer"]').getByRole('button', {name: 'Close', exact: true}).click()
+  await frame(page).getByLabel('Private input', {exact: true}).fill('changed-private-value')
+  await frame(page).getByLabel('Private password', {exact: true}).fill('changed-password-value')
   const googleDialog = await sharedExportDialog(page, 'Google Docs')
   await googleDialog.getByRole('button', {name: 'Prepare export', exact: true}).click()
   const docx = await downloadGoogleDocs(page, googleDialog)
-  await expect(googleDialog.getByRole('status').filter({hasText: /^Ready:/})).toHaveText('Ready: 3 documents and 3 images.')
-  for (const text of ['Shared export', 'An editable paragraph.', 'Visible count: 2', 'Child visible count: 1', 'A child that was never expanded.', 'Fresh child component content.', 'Keep this label'])
+  await expect(googleDialog.getByRole('status').filter({hasText: /^Ready:/})).toHaveText('Ready: 3 documents and 4 images.')
+  for (const text of ['Shared export', 'An editable paragraph.', 'Child visible count: 1', 'A child that was never expanded.', 'Fresh child component content.'])
     expect(docx.text).toContain(text)
-  expect(docx.media).toHaveLength(3)
-  const original = Buffer.from(pictures.original.split(',')[1], 'base64')
+  expect(docx.media).toHaveLength(4)
+  expect(docx.xml).toContain('Static preview of PublicExportCounter')
+  expect(docx.media.some(path => Buffer.from(docx.entries[path]).equals(form))).toBe(true)
   expect(docx.media.some(path => Buffer.from(docx.entries[path]).equals(original))).toBe(true)
   const documentXml = Object.entries(docx.entries).filter(([path]) => /\.(?:xml|rels)$/.test(path)).map(([, bytes]) => strFromU8(bytes)).join('\n')
-  expect(documentXml).not.toMatch(/UNSHARED_PRIVATE_CONTENT|private-default-value|private-live-value|password-export-secret|<form|<input|<script|<iframe|https:\/\/public-export-probe|\/projects\//)
+  expect(documentXml).not.toMatch(/UNSHARED_PRIVATE_CONTENT|private-default-value|private-live-value|password-export-secret|changed-private-value|changed-password-value|<form|<input|<script|<iframe|https:\/\/public-export-probe|\/projects\//)
   await googleDialog.locator('[data-slot="dialog-footer"]').getByRole('button', {name: 'Close', exact: true}).click()
   await expect(child.locator('iframe')).toHaveCount(0)
   await expect(childPreview.getByText('Child visible count: 1', {exact: true})).toBeVisible()
