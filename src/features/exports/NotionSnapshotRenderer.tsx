@@ -75,7 +75,7 @@ export function NotionSnapshotRenderer({request}: {request: NotionRenderRequest}
     const capture = () => {
       if (!live || request.signal.aborted) return
       if (!api.current) {timer = setTimeout(capture, 25); return}
-      void api.current.exportSnapshot().then(islands => {
+      void api.current.exportSnapshot(request.signal).then(islands => {
         if (live && !request.signal.aborted) request.resolve(islands)
       }, error => {if (live && !request.signal.aborted) request.reject(error instanceof Error ? error : new Error(String(error)))})
     }

@@ -81,7 +81,18 @@ describe('Notion component snapshot boundary', () => {
     const check = (data:unknown) => checkParentMessage({data,source:FRAME,activeSession:response.session}).ok;
     expect(check(request)).toBe(true);
     expect(checkParentMessage({data:request,source:FRAME,activeSession:null}).ok).toBe(false);
-    for (const invalid of [{...request,selector:'body'},{...request,path:'secret.md'}, {...request,ids:['a','a']}, {...request,epoch:-1}]) expect(check(invalid)).toBe(false);
+    for (const invalid of [{...request,selector:'body'},{...request,path:'secret.md'},{...request,visualIds:['other']},{...request,visualIds:[request.ids[0],request.ids[0]]}, {...request,ids:['a','a']}, {...request,epoch:-1}]) expect(check(invalid)).toBe(false);
+  });
+  test('raw image bytes, dimensions and cumulative response bytes are bounded', () => {
+    const raster = {png:new Uint8Array([137,80,78,71]), width:100, height:50, pixelWidth:200, pixelHeight:100};
+    const entry = {...response.entries[0], raster};
+    const check = (entries:unknown) => childMessageSchema.safeParse({...response, entries}).success;
+    expect(check([entry])).toBe(true);
+    for (const invalid of [{png:'data:image/png;base64,AAAA'}, {width:0}, {pixelWidth:4097}, {pixelHeight:150}, {png:new Uint8Array(5*1024*1024+1)}])
+      expect(check([{...entry,raster:{...raster,...invalid}}])).toBe(false);
+    const large = {...entry, raster:{...raster,png:new Uint8Array(4*1024*1024)}};
+    expect(check([{...large,id:'a'}, {...large,id:'b'}])).toBe(false);
+    expect(matchNotionSnapshotEntries([{id:entry.id,from:11,to:21}],[entry])[0]).toEqual({from:11,to:21,html:entry.html,raster});
   });
   test('snapshot readiness acknowledgements retain their actual projection epoch', () => {
     const ack = {kind:'rendered',session:response.session,revision:7,epoch:3};

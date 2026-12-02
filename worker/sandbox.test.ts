@@ -10,6 +10,7 @@ const files: Record<string, { body: string; type: string }> = {
   [FOLDER]: { body: "<!doctype html><title>frame</title>", type: "text/html; charset=utf-8" },
   [`${FOLDER}frame.js`]: { body: "frame()", type: "application/javascript" },
   [`${FOLDER}charts.js`]: { body: "charts()", type: "application/javascript" },
+  [`${FOLDER}capture.js`]: { body: "capture()", type: "application/javascript" },
   [`${FOLDER}highlighter.js`]: { body: "highlighter()", type: "application/javascript" },
   [EARLIER]: { body: "<!doctype html><title>earlier frame</title>", type: "text/html; charset=utf-8" },
   [`${EARLIER}frame.js`]: { body: "earlierFrame()", type: "application/javascript" },
@@ -71,7 +72,7 @@ describe("the sandbox domain", () => {
 
   test("serves the page's script and modules to the opaque-origin frame, with CORS and no cookies", async () => {
     const { get } = sandbox();
-    for (const name of ["frame.js", "charts.js", "highlighter.js"]) {
+    for (const name of ["frame.js", "charts.js", "highlighter.js", "capture.js"]) {
       const response = await get(`${FOLDER}${name}`, { headers: { Origin: "null", Cookie: "session=1" } });
       expect(response.status).toBe(200);
       expect(response.headers.get("Access-Control-Allow-Origin")).toBe("*");

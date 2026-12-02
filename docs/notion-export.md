@@ -48,10 +48,10 @@ and textarea values are omitted. Scripts, authoring controls, comments,
 dialogs, application styling and edit history are excluded. Built-in tabs
 become readable sections when converted from source.
 
-Whole custom HTML components do not yet have a visual image fallback. A form
-can lose its CSS layout and field boxes while retaining labels. The
-[component export proposal](component-exports.md) researches bounded captures
-and links back to the interactive document; that follow-up is not implemented.
+Visual custom forms and cards can become a bounded PNG. The frame preserves
+layout, static labels and empty field boxes. Simple text output remains
+editable, and an unsupported or very tall layout keeps a readable fallback
+with a conversion note. See [capture behavior and limits](component-exports.md#verified-capture-behavior).
 
 Missing assets, invalid source, unsupported markup and unavailable component
 snapshots produce visible placeholders or source and conversion notes. The

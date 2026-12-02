@@ -1,3 +1,4 @@
+import type {ComponentRaster} from '../rendered/protocol'
 import type { DrawingScene } from '../drawings/types'
 import type { WorkspaceStore } from '../workbench/workspaceStore'
 import { isValidProjectPath, MAX_FILE_BYTES } from '../project-storage/model'
@@ -11,6 +12,7 @@ export type NotionAssets = {
   image(path: string): Promise<string>;
   drawing(path: string): Promise<string>;
   diagram(path: string): Promise<string>;
+  capture(raster: ComponentRaster): Promise<string>;
   raster(dataURL: string): Promise<string>;
 }
 
@@ -158,6 +160,14 @@ export function createNotionAssets(client: Pick<WorkspaceStore, 'read' | 'readIm
         signal?.throwIfAborted()
         if (!result.ok && !result.persistedScene) throw new Error(result.diagnostics[0]?.message ?? 'The diagram could not be exported.')
         return nativePng(result.scene)
+      })
+    },
+    capture(raster) {
+      return enqueue(async () => {
+        const info = inspectImage(raster.png, 'image/png')
+        if (info.animated || info.width !== raster.pixelWidth || info.height !== raster.pixelHeight)
+          throw new Error('The component image dimensions do not match its pixels.')
+        return add(raster.png, 'image/png')
       })
     },
     async raster(dataURL) {

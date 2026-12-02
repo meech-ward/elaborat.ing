@@ -18,7 +18,9 @@ import type { FRAME_SHARED, FrameModuleName } from "./frameModuleList"
 import type * as Charts from "./modules/charts"
 import type * as Highlighter from "./modules/highlighter"
 
-type FrameModules = { charts: typeof Charts; highlighter: typeof Highlighter }
+import type * as Capture from "./modules/capture"
+
+type FrameModules = { capture: typeof Capture; charts: typeof Charts; highlighter: typeof Highlighter }
 
 const SHARED: Record<(typeof FRAME_SHARED)[number], unknown> = {
   react: React,
@@ -114,6 +116,7 @@ const loader = <N extends FrameModuleName>(name: N) => moduleLoader(() => reques
 
 /** Each module's loader, for `useModule`: it loads once, and a failed load is tried again on the next use. */
 export const frameModules: { [N in FrameModuleName]: ModuleLoader<FrameModules[N]> } = {
+  capture: loader("capture"),
   charts: loader("charts"),
   highlighter: loader("highlighter"),
 }
