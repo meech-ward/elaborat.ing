@@ -1,4 +1,4 @@
-import { createCssVariablesTheme, createHighlighterCoreSync } from 'shiki/core';
+import { codeToHtml, createCssVariablesTheme, createShikiPrimitive, type ShikiPrimitive } from 'shiki/core';
 import { createJavaScriptRegexEngine } from 'shiki/engine/javascript';
 import apache from '@shikijs/langs/apache';
 import asm from '@shikijs/langs/asm';
@@ -173,7 +173,8 @@ for (const [alias, name] of Object.entries({
 })) languages.set(alias, languages.get(name)!);
 
 // No network, WASM fetch or document-time package loader.
-let highlighter: ReturnType<typeof createHighlighterCoreSync> | undefined;
+let highlighter: ShikiPrimitive | undefined;
+const interrupted = Symbol('Tokenization exceeded the line budget');
 const cache = new Map<string, string>();
 const maxCodeLength = 32_000;
 
@@ -183,28 +184,53 @@ export function highlightCode(code: string, language: string): string | null {
   if (code.length > maxCodeLength) return null;
   const name = languages.get(language.trim().toLowerCase());
   if (!name) return null;
-  highlighter ??= createHighlighterCoreSync({
+  const key = name + '\0' + code;
+  const cached = cache.get(key);
+  if (cached !== undefined) return cached;
+  const primitive = highlighter ??= createShikiPrimitive({
     themes: [createCssVariablesTheme({ name: 'document' })],
     langs: Object.values(languageGroups),
     engine: createJavaScriptRegexEngine(),
   });
-  const key = name + '\0' + code;
-  const cached = cache.get(key);
-  if (cached !== undefined) return cached;
-  const result = highlighter.codeToHtml(code, {
-    lang: name,
-    theme: 'document',
-    // Cold C++ and embedded grammars can exceed Shiki's 500 ms default,
-    // especially in Firefox. Keep a bounded budget without caching a line
-    // cut short by normal first-use regex compilation.
-    tokenizeTimeLimit: 2_000,
-    transformers: [
-      transformerNotationHighlight(),
-      transformerNotationFocus(),
-      transformerNotationDiff(),
-      transformerNotationWordHighlight(),
-    ],
-  });
+  let retried = false;
+  let result: string;
+  try {
+    result = codeToHtml({
+      ...primitive,
+      getLanguage(language) {
+        const grammar = primitive.getLanguage(language);
+        return {
+          name: grammar.name,
+          tokenizeLine: grammar.tokenizeLine.bind(grammar),
+          tokenizeLine2(line, state, limit) {
+            let tokens = grammar.tokenizeLine2(line, state, limit);
+            // Cold embedded grammars can hit the limit while compiling regexes.
+            // Shiki consumes partial tokens as if the line finished. Retry that
+            // line once before it changes the following lines' parser state.
+            if (tokens.stoppedEarly && !retried) {
+              retried = true;
+              tokens = grammar.tokenizeLine2(line, state, limit);
+            }
+            if (tokens.stoppedEarly) throw interrupted;
+            return tokens;
+          },
+        };
+      },
+    }, code, {
+      lang: name,
+      theme: 'document',
+      tokenizeTimeLimit: 2_000,
+      transformers: [
+        transformerNotationHighlight(),
+        transformerNotationFocus(),
+        transformerNotationDiff(),
+        transformerNotationWordHighlight(),
+      ],
+    });
+  } catch (error) {
+    if (error === interrupted) return null;
+    throw error;
+  }
   // Bounded per-frame cache: normal prose edits reuse the highlighted output.
   if (cache.size >= 32) cache.delete(cache.keys().next().value!);
   cache.set(key, result);
