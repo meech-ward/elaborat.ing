@@ -57,8 +57,9 @@ async function unzip(download: Download) {
   return unzipSync(new Uint8Array(readFileSync((await download.path())!)))
 }
 
-async function exported(page: Page) {
+async function exported(page: Page, includeLinks = false) {
   const dialog = await exportDialog(page)
+  if (includeLinks) await dialog.getByRole('checkbox', {name:/Include interactive links/}).check()
   await dialog.getByRole('button', {name: 'Prepare export', exact: true}).click()
   await expect(dialog.getByRole('status').filter({hasText: /^Ready:/})).toBeVisible({timeout: 45_000})
   const pending = page.waitForEvent('download')
@@ -68,11 +69,12 @@ async function exported(page: Page) {
   const entries = await unzip(download)
   expect(Object.keys(entries).filter(path => path.endsWith('.html'))).toEqual(['export.html'])
   expect(Object.keys(entries).every(path => path === 'export.html' || /^assets\/[a-f0-9]{64}\.(png|jpg|webp|gif)$/.test(path))).toBe(true)
-  return {dialog, entries, html: strFromU8(entries['export.html'])}
+  return {dialog, entries, html: strFromU8(entries['export.html']), download}
 }
 
-async function googleDocsExported(page: Page) {
+async function googleDocsExported(page: Page, includeLinks = false) {
   const dialog = await exportDialog(page, 'Google Docs')
+  if (includeLinks) await dialog.getByRole('checkbox', {name:/Include interactive links/}).check()
   await dialog.getByRole('button', {name: 'Prepare export', exact: true}).click()
   await expect(dialog.getByRole('status').filter({hasText: /^Ready:/})).toBeVisible({timeout: 45_000})
   const pending = page.waitForEvent('download')
@@ -86,7 +88,7 @@ async function googleDocsExported(page: Page) {
   const word = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
   const text = Array.from(parsed.getElementsByTagNameNS(word, 't')).map(node => node.textContent).join('')
   expect(xml).not.toContain('altChunk')
-  return {dialog, entries, xml, parsed, text, word}
+  return {dialog, entries, xml, parsed, text, word, download}
 }
 
 test('ordinary text, lists, code and tables stay editable HTML and current source drafts are included', async ({page}) => {
@@ -421,9 +423,8 @@ export function PrivacyDemo() {
 <Drawing src={chosen} />`
   const {fake, id} = await open(page, source, {'private/secret.txt': 'Unreferenced private file marker.'})
   const {entries, html, dialog} = await exported(page)
-  expect(Object.keys(entries)).toEqual(['export.html'])
-  expect(html).toContain('<h2>Printable component</h2>')
-  expect(html).toContain('Public explanation.')
+  expect(Object.keys(entries).filter(path => path.startsWith('assets/'))).toHaveLength(1)
+  expect(html).toContain('alt="Static preview of PrivacyDemo"')
   expect(html).toContain('Remote illustration unavailable')
   expect(html).toContain('&lt;Drawing src={chosen} /&gt;')
   expect(html).not.toMatch(/private@example|password-secret|private form draft|privateScriptProbe|Unreferenced private|<form|<input|<textarea|<button|<script|<iframe|action=|value=|notion-export-probe/)
@@ -508,4 +509,89 @@ test('an opted-in DOCX links to a saved private component and follows its file i
   await expect(page.getByRole('button', {name:'Focus component'})).toBeVisible({timeout:25_000})
   const moved = page.getByRole('tabpanel', {name:'notes/moved.mdx'}).frameLocator(FRAME)
   await expect(moved.getByRole('heading', {name:'Private document with unrelated changes'})).toBeVisible()
+})
+
+test('visual forms export empty field boxes into both formats with editable surrounding text', async ({page}, testInfo) => {
+  const source = `export function LoginForm() {
+  return <form style={{width:220,height:120,background:'rgb(120,20,80)',display:'grid',gridTemplateColumns:'100px 120px',gridTemplateRows:'45px 45px'}}>
+    <label style={{background:'rgb(20,140,60)'}}>Email</label><input type="email" aria-label="Form email" style={{width:100,height:40,background:'rgb(220,220,220)',border:'3px solid rgb(25,42,59)'}} />
+    <label>Password</label><input type="password" aria-label="Form password" style={{width:100,height:40,background:'rgb(220,220,220)',border:'3px solid rgb(25,42,59)'}} />
+    <button type="button">Sign in</button>
+  </form>
+}
+
+export const TallPanel = () => <div style={{height:1500,display:'grid'}}>Readable tall panel fallback.</div>
+
+# Editable before
+
+<LoginForm title="Account login" />
+
+<TallPanel />
+
+Editable after the form.`
+  const {fake,id} = await open(page,source)
+  await showView(page,'Rendered')
+  const preview = frame(page)
+  const field = preview.getByRole('textbox', {name:'Form email'})
+  await expect(field).toBeVisible()
+  const first = await exported(page,true)
+  const paths = Object.keys(first.entries).filter(key => key.startsWith('assets/'))
+  expect(paths, await first.dialog.innerText() + ' ' + first.html).toHaveLength(1)
+  await testInfo.attach('reference.zip',{path:(await first.download.path())!,contentType:'application/zip'})
+  const bytes = first.entries[paths[0]]
+  const info = inspectImage(bytes, 'image/png')
+  expect(info).toMatchObject({width:440, height:240, animated:false})
+  expect(first.html).toContain('alt="Account login" width="220" height="120"')
+  const html = new DOMParser().parseFromString(first.html,'text/html')
+  const captured = Array.from(html.getElementsByTagName('img')).find(node => node.getAttribute('alt') === 'Account login')!
+  let link = captured.nextSibling
+  while (link?.nodeType === 3 && !link.textContent?.trim()) link = link.nextSibling
+  expect(link?.nodeName.toLowerCase()).toBe('a')
+  expect(link?.textContent).toBe('Open interactive component')
+  const href = (link as typeof captured).getAttribute('href')!
+  expect(href).toContain('/projects/' + id + '/' + NOTE + '#component=')
+  expect(first.html).toContain('<h1>Editable before</h1>')
+  expect(first.html).toContain('<p>Editable after the form.</p>')
+  expect(first.html).toContain('Readable tall panel fallback.')
+  await expect(first.dialog.getByText(/too tall for a readable static image/)).toBeVisible()
+  const colors = await page.evaluate(async base64 => {
+    const img = new Image()
+    img.src = 'data:image/png;base64,' + base64
+    await img.decode()
+    const canvas = document.createElement('canvas')
+    canvas.width = img.width; canvas.height = img.height
+    const ctx = canvas.getContext('2d')!
+    ctx.drawImage(img,0,0)
+    return [[50,35],[101,10],[150,20],[218,100]].map(([x,y]) => [...ctx.getImageData(2*x,2*y,1,1).data])
+  }, Buffer.from(bytes).toString('base64'))
+  expect(colors).toEqual([[20,140,60,255],[25,42,59,255],[220,220,220,255],[120,20,80,255]])
+  const close = (dialog: typeof first.dialog) => dialog.locator('[data-slot="dialog-footer"]').getByRole('button',{name:'Close',exact:true}).click()
+  await close(first.dialog)
+  await field.fill('private-input@example.invalid')
+  await preview.getByLabel('Form password').fill('changed-private-password')
+  const word = await googleDocsExported(page,true)
+  expect(word.text).toContain('Editable before')
+  expect(word.text).toContain('Editable after the form.')
+  expect(word.xml).toContain('Account login')
+  const hyperlink = Array.from(word.parsed.getElementsByTagName('w:hyperlink')).find(node => node.textContent === 'Open interactive component')!
+  const relationships = new DOMParser().parseFromString(strFromU8(word.entries['word/_rels/document.xml.rels']), 'text/xml')
+  const external = Array.from(relationships.getElementsByTagName('Relationship')).find(rel => rel.getAttribute('Id') === hyperlink.getAttribute('r:id'))!
+  const anchor = hyperlink.getAttribute('w:anchor')
+  expect(external.getAttribute('Target')! + (anchor ? '#' + anchor : '')).toBe(href)
+  expect(word.xml).not.toMatch(/private-input|changed-private-password/)
+  const media = Object.keys(word.entries).filter(path => path.startsWith('word/media/') && path.endsWith('.png'))
+  expect(media).toHaveLength(1)
+  expect(Buffer.from(word.entries[media[0]]).equals(Buffer.from(bytes))).toBe(true)
+  expect(word.xml).toContain('cx="2095500" cy="1143000"')
+  await testInfo.attach('reference.docx',{path:(await word.download.path())!,contentType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'})
+  await close(word.dialog)
+  await page.context().setOffline(true)
+  try {
+    const offline = await exported(page)
+    expect(Buffer.from(offline.entries[paths[0]]).equals(Buffer.from(bytes))).toBe(true)
+    expect(offline.html).not.toContain('Open interactive component')
+    await close(offline.dialog)
+    await expect(field).toHaveValue('private-input@example.invalid')
+    expect(fake.server.content(id,NOTE)).toBe(source)
+  } finally {await page.context().setOffline(false)}
 })

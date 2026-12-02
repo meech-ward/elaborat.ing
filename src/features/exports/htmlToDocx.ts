@@ -125,7 +125,9 @@ export async function htmlToDocx(input: Pick<PreparedDocumentExport, 'html' | 'a
     }
     const raster = await pending
     signal?.throwIfAborted()
-    const scale = Math.min(1, width / 15 / raster.width, IMAGE_HEIGHT / raster.height)
+    const authoredWidth = Number(attr(node, 'width'))
+    const displayScale = authoredWidth > 0 && Number.isFinite(authoredWidth) ? authoredWidth / raster.width : 1
+    const scale = Math.min(1, displayScale, width / 15 / raster.width, IMAGE_HEIGHT / raster.height)
     return new api.ImageRun({data: raster.bytes, type: raster.type,
       transformation: {width: Math.max(1, Math.round(raster.width * scale)), height: Math.max(1, Math.round(raster.height * scale))},
       altText: {name: attr(node, 'alt') || 'Document image', description: attr(node, 'alt'), title: attr(node, 'title')}})

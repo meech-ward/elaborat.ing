@@ -44,6 +44,10 @@ test('raster originals retain exact bytes and detected types, with hash names an
   expect(downloads).toBe(2)
   expect(same[0]).toMatch(/^assets\/[a-f0-9]{64}\.png$/)
   expect(await assets.raster(imageDataURL(png, 'image/png'))).toBe(same[0])
+  const capture = {png:new Uint8Array(png),width:1,height:1,pixelWidth:1,pixelHeight:1}
+  expect(await assets.capture(capture)).toBe(same[0])
+  await expect(assets.capture({...capture,pixelWidth:2})).rejects.toThrow('dimensions')
+  await expect(assets.capture({...capture,png:new Uint8Array(gif)})).rejects.toThrow()
   expect(await assets.image('animation.gif')).toMatch(/\.gif$/)
   expect(await assets.image('picture.webp')).toMatch(/\.webp$/)
   expect(await assets.image('picture.jpg')).toMatch(/\.jpg$/)

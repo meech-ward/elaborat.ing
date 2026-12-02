@@ -126,13 +126,18 @@ test('only opted-in exports link each embedded instance and drafts fall back to 
   let captures = 0
   const workspace = {path: rootPath, source: root, client, snapshot: async () => {
     captures++
-    return [{from:child.indexOf(widget), to:child.length, html:'<p>Static form.</p>'}]
+    return [{from:child.indexOf(widget), to:child.length, html:'',raster:{png,width:1,height:1,pixelWidth:1,pixelHeight:1}}]
   }}
   const html = async (options: Parameters<typeof buildNotionExport>[0]) =>
     strFromU8(unzipSync((await buildNotionExport(options)).bytes)['root.html'])
   expect(await html(workspace)).not.toContain('Open interactive component')
   const componentLinkRoot = 'https://example.test/s/' + 'a'.repeat(64)
-  const output = await html({...workspace, componentLinkRoot})
+  const linked = unzipSync((await buildNotionExport({...workspace, componentLinkRoot})).bytes)
+  const images = Object.keys(linked).filter(key => key.startsWith('assets/'))
+  expect(images).toHaveLength(1)
+  expect(linked[images[0]]).toEqual(png)
+  const output = strFromU8(linked['root.html'])
+  expect(output.split(images[0])).toHaveLength(3)
   expect(captures).toBe(2) // One child capture in each of the two exports.
   const links = [...output.matchAll(/<a href="([^"]+)">Open interactive component<\/a>/g)].map(match => new URL(match[1]))
   expect(links).toHaveLength(2)

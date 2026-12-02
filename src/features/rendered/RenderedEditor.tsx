@@ -83,7 +83,7 @@ import {
   checkViewResource,
   PREVIEW_SANDBOX,
   MAX_NOTION_SNAPSHOT_ENTRIES,
-  matchNotionSnapshotEntries,
+  type SnapshotEntry, type StaticIsland, matchNotionSnapshotEntries,
   staleChildMessage,
   type ChildMessage,
   type CommentMarksMessage,
@@ -95,6 +95,7 @@ import {
   type ImagesMessage,
 } from "./protocol";
 import { ResourceViewer } from "./ResourceViewer.tsx";
+import {getComponentDefinition} from '../document/componentCatalog';
 import type { DocumentSnapshot, SourcePatch } from "./types";
 import { useAppearance } from "../appearance";
 import {
@@ -237,7 +238,7 @@ export type RenderedComments = {
 export type RenderedEditorApi = {
   componentSurface?: () => ComponentSurface | null | undefined;
   /** Static, untrusted HTML for source-owned outermost islands. No edits or file access. */
-  exportSnapshot(): Promise<Array<{from: number; to: number; html: string}>>;
+  exportSnapshot(signal?: AbortSignal): Promise<StaticIsland[]>;
   /** Scroll the rendered text of source[from, to) into view and flash it; `focus` moves the keyboard to its start. */
   revealRange(from: number, to: number, focus: boolean): void;
   /**
@@ -527,7 +528,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   const snapshotProblem = useRef<string | null>(null);
   const snapshotPending = useRef<{
     request: string; projection: Exposed;
-    answer: (result: {entries?: Array<{id:string;html:string}>; error?:string}) => void;
+    answer: (result: {entries?: SnapshotEntry[]; error?:string}) => void;
   } | null>(null);
   useEffect(() => {
     snapshotAlive.current = true;
@@ -1180,14 +1181,16 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     if (!apiRef) return;
     apiRef.current = {
       componentSurface: () => surfaceFor(externalFrame ?? frameRef.current?.contentWindow),
-      async exportSnapshot() {
+      async exportSnapshot(signal) {
         if (snapshotPreparing.current) throw new Error('Another component export is already running.');
         snapshotPreparing.current = true;
         setSnapshotRequested(true);
         const frozen = {...latestDocument.current};
         const identity = imageTarget.current.documentId;
         const deadline = performance.now() + 20_000;
+        let cancel: (() => void) | undefined;
         const currentDocument = () => {
+          signal?.throwIfAborted();
           const next = latestDocument.current;
           if (!snapshotAlive.current) throw new Error('The preview closed while preparing the export.');
           if (next.text !== frozen.text || next.revision !== frozen.revision || next.format !== frozen.format || imageTarget.current.documentId !== identity)
@@ -1216,10 +1219,13 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           if (expected.length > MAX_NOTION_SNAPSHOT_ENTRIES) throw new Error('A document can export at most 128 component snapshots.');
           if (!expected.length) return [];
           const request = newSessionToken();
-          const answer: {value?: {entries?: Array<{id:string;html:string}>; error?:string}} = {};
+          const answer: {value?: {entries?: SnapshotEntry[]; error?:string}} = {};
           snapshotPending.current = {request, projection, answer: value => {answer.value = value;}};
-          port.postMessage({kind:'export-snapshot', session, revision:projection.revision, epoch:projection.epoch,
-            request, ids:expected.map(entry => entry.id)});
+          const token = {session, revision:projection.revision, epoch:projection.epoch, request};
+          const visualIds = expected.filter(island => projection.slots.some(slot => slot.from === island.from && slot.to === island.to &&
+            /^[A-Z]/.test(slot.element) && !getComponentDefinition(slot.element))).map(entry => entry.id);
+          cancel = () => port.postMessage({kind:'export-snapshot-cancel', ...token});
+          port.postMessage({kind:'export-snapshot', ...token, ids:expected.map(entry => entry.id), visualIds});
           while (!answer.value) {
             currentDocument();
             if (authority.current !== projection || epoch.current !== projection.epoch || portRef.current !== port)
@@ -1230,8 +1236,9 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           if (authority.current !== projection || epoch.current !== projection.epoch || portRef.current !== port)
             throw new Error('The document changed while preparing the export.');
           if (answer.value.error) throw new Error(answer.value.error);
+          cancel = undefined;
           return matchNotionSnapshotEntries(expected, answer.value.entries ?? []);
-        } finally {snapshotPending.current = null; snapshotPreparing.current = false;setSnapshotRequested(false);}
+        } finally {cancel?.(); snapshotPending.current = null; snapshotPreparing.current = false;setSnapshotRequested(false);}
       },
       revealRange(from, to, focus) {
         const frame = frameRef.current;

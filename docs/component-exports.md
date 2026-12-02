@@ -1,8 +1,24 @@
 # Custom component exports and links
 
-The 2026-11-04 research proposal covers visual capture and interactive links
-for [Notion ZIP](notion-export.md) and [Google Docs DOCX](google-docs-export.md)
-exports. The component link contract below is implemented.
+**Status:** The shared exporter implements bounded component capture and opt-in links to their authorized source instances for [Notion ZIP](notion-export.md) and [Google Docs DOCX](google-docs-export.md).
+
+## Verified capture behavior
+
+The existing trusted frame module mechanism loads `html-to-image@1.11.13` on an explicit export with custom components. Both the hosted frame and the offline srcdoc keep their existing CSP. The published modern-screenshot 4.7.0 and html2canvas 1.4.1 both attempted to read a helper iframe's document and failed under that policy in Chromium, Firefox and WebKit. No external HTTP requests were made by the candidate probes.
+
+Source-owned component ranges select rendered regions. Known semantic components and native assets keep their existing conversions. For a custom form, styled layout, or mixed graphic, the frame reconstructs permitted visible nodes and layout properties in a detached tree. Inputs, selects and textareas become empty static shapes. The frame omits authoring controls, hidden content, generated text, editable fields and external resources or uses the semantic fallback with a conversion note. Component code that independently prints a value as ordinary visible text contributes that visible text. A bounded capture uses only embedded font rules, decoded data images, safe inline SVG and local canvas pixels.
+
+The helper serializes the scrubbed tree with `toSvg`. The browser decodes the embedded SVG and draws it to PNG locally. The library's default canvas path waits for an animation frame, which can stall in the offscreen cross-origin Source view. The private message port transfers the PNG buffer with its source-matched session, revision, epoch and request. The parent validates the static PNG and declared dimensions and packages it once by digest. DOCX uses the original CSS width and the existing page bounds.
+
+- Each image is at most 5 MiB and eight million pixels with a 4,096-pixel edge. Capture uses up to two output pixels per CSS pixel. Dimensions, aggregate input pixels and data bytes, 1,500 nodes, 48 levels and two MiB of copied text/styles are checked before allocating the final canvas. Regions over 1,200 CSS pixels tall, or taller than 2.5 times their width and over 700 pixels, keep a readable fallback.
+- Up to 128 regions share the existing eight MiB reply budget across UTF-8 HTML and raw PNG bytes. A request has a ten-second frame deadline. Cancel, changed revision, pending edits and unmount invalidate the result. Only one capture can decode per frame. Browser decode has no abort API, so late work is discarded and retains its resource bounds.
+- Chromium 153.0.8010.12, Firefox 155.0, Playwright WebKit 26.6 and installed desktop Safari 27.2 produced a 360 × 300 PNG of the 180 × 150 login fixture. Seven sampled grid, border, field, pseudo-element, button and background pixels matched. Changing email, password and textarea values yielded byte-identical images. Two captures took 19 ms in Chromium, 60 ms in Firefox, 185 ms in WebKit and 139 ms in Safari on the test Mac. These measurements describe the small fixture.
+- A second fixture used an embedded variable font, canvas, data image, SVG, a pseudo-element, an OKLCH color and a gradient mask. The three automated engines matched the sampled pixels, preserved focus and scroll, rendered at 360 and 240 CSS pixels and omitted selected options and typed text. Installed Safari also reproduced the embedded image, SVG, font change, narrow width, input omission, tall fallback and cancellation. No live browser autofill credentials were used.
+- End-to-end Chromium and Firefox checks inspect the Notion ZIP and DOCX, including the original editable text, output size, authored alternative text, empty control pixels, native Word dimensions, identical PNG bytes across formats and cached offline repeat. The one-page reference DOCX was rendered and inspected locally. A synthetic ZIP imported into a private Notion page retained the two empty field boxes, labels and button. Notion identified the graphic by its authored alternative text, “Account login”, and exposed the heading, fallback and following paragraph as editable blocks.
+
+## Original proposal
+
+The sections below retain the research questions and verification plan as written before implementation. The verified behavior above and the [component link contract](#links-to-the-interactive-component) describe the current implementation.
 
 Keep document content editable, capture visual components as images, and offer
 readers a link back to the interactive component in its original document.
@@ -314,6 +330,6 @@ children, malformed or oversized fragments, revoked links, private project
 access, draft-only components, back/forward navigation and mobile accessibility.
 Keep shared source, tokens and account data out of committed test fixtures.
 
-The [task queue](tasks.md) keeps these follow-ups Waiting. This proposal does
+The [task queue](tasks.md) records the current status of each follow-up. This proposal does
 not authorize the separate app-wide [progressive loading](progressive-loading.md)
 implementation or change the pending status of T55 through T59.

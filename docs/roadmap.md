@@ -201,6 +201,7 @@ Project note menus and unlisted readers offer the format without connecting
 a Google account. Import into Drive remains explicit; direct publishing is
 not included. See [Google Docs export](google-docs-export.md).
 
+Both export formats preserve bounded visual custom components as images with empty input boxes. Supported document content stays editable.
 Notion and Google Docs exports offer opt-in links to individual source-backed
 components in private and unlisted documents. Recipients can reveal nested
 instances using their existing document access. The visual export work and

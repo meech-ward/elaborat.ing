@@ -7,7 +7,7 @@ import { zipProject } from '@/features/projects/projectArchive'
 import type { WorkspaceFile, WorkspaceStore } from '@/features/workbench/workspaceStore'
 import { resolveNoteLink } from '@/features/workbench/noteLinks'
 import { createNotionAssets } from './notionAssets'
-import { notionHtml, type NotionHtmlResult } from './notionHtml'
+import { notionHtml, type NotionHtmlResult, type NotionImage } from './notionHtml'
 import { notionVector } from './notionVector'
 
 export type NotionWorkspace = Pick<WorkspaceStore, 'read' | 'readImage' | 'readImageAsset'> & {
@@ -15,7 +15,8 @@ export type NotionWorkspace = Pick<WorkspaceStore, 'read' | 'readImage' | 'readI
    * deliberately does not expose private Storage asset metadata. */
   readImageRevision?: (path: string, revision: string | null, preview?: boolean) => Promise<Blob>;
 }
-export type StaticIsland = {from: number; to: number; html: string}
+import type { StaticIsland } from '../rendered/protocol'
+export type { StaticIsland } from '../rendered/protocol'
 export type SnapshotRequest = {path: string; source: string; format: DocumentFormat; client: NotionWorkspace}
 export type NotionExportResult = {
   bytes: Uint8Array<ArrayBuffer>; filename: string; documentCount: number; assetCount: number;
@@ -97,7 +98,8 @@ export async function prepareDocumentExport(options: DocumentExportOptions): Pro
   const assets = createNotionAssets(client, signal)
   const converted = new Map<string, Promise<NotionHtmlResult>>()
   // Repeated embeds have distinct target chains but share one frozen rendering.
-  const snapshots = new Map<string, Promise<StaticIsland[]>>()
+  type CachedIsland = StaticIsland & {image?: NotionImage}
+  const snapshots = new Map<string, Promise<CachedIsland[]>>()
   const candidate = options.componentLinkRoot ? new URL(options.componentLinkRoot) : null
   const linkRoot = candidate && ['http:', 'https:'].includes(candidate.protocol) && !candidate.username && !candidate.password ? candidate : null
   if (linkRoot) {
@@ -145,11 +147,27 @@ export async function prepareDocumentExport(options: DocumentExportOptions): Pro
         options.onProgress?.(`Rendering ${current}`)
         let capture = snapshots.get(current)
         if (!capture) {
-          capture = options.snapshot!({path: current, source: text, format, client})
+          capture = options.snapshot!({path: current, source: text, format, client}).then(islands => islands.map(island => ({...island})))
           snapshots.set(current, capture)
         }
         const island = (await capture).find(island => island.from === ref.from && island.to === ref.to)
-        return island ? {html: island.html} : null
+        if (!island) return null
+        if (island.image) return island.image
+        if (island.raster) {
+          const raster = island.raster
+          try {
+            island.image = {src: await assets.capture(raster), width:raster.width, height:raster.height}
+            return island.image
+          } catch {
+            signal?.throwIfAborted()
+            island.captureIssue = 'The exported component image was invalid.'
+          } finally {
+            // Repeated instances reuse the packaged image. The asset list now
+            // owns its bytes, so the source cache need not retain another copy.
+            delete island.raster
+          }
+        }
+        return {html:island.html, issue:island.captureIssue}
       } : undefined,
       componentLink: linkRoot && rootSaved ? async range => {
         const steps = await extendChain(range)
