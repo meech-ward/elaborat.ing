@@ -1570,18 +1570,14 @@ test("input and result that come together, as in a conversation opened again, sh
   await page.waitForTimeout(300)
   // It never went live: the live view was not even loaded.
   expect(asked(page)).not.toContain("live")
-  const reports = (await calls(page)).filter((call) => call.name === "card_report")
-  expect(reports).toHaveLength(1)
-  expect(reports[0].arguments).toMatchObject({ tool: "create_and_show", partials: 0, first_partial_ms: null })
+  expect(await calls(page)).toEqual([])
 })
 
-test("a host that mounts a saved writing card from just its result reports what that mount received", async ({ page }) => {
-  const result = { ...FLOW_RESULT, structuredContent: { ...FLOW_RESULT.structuredContent, write_tool: "update_and_show" } }
-  const card = await openHost(page, { tools: true, theme: "light", result, manual: true, resultBeforeReady: true })
+test("a saved card delivered before the tool bridge is ready displays its drawing without calling the server", async ({ page }) => {
+  const card = await openHost(page, { tools: true, theme: "light", result: FLOW_RESULT, manual: true, resultBeforeReady: true })
   await expect(card.getByRole("img", { name: `Drawing ${FLOW}` })).toBeVisible()
-  await expect.poll(async () => (await calls(page)).filter((call) => call.name === "card_report")).toEqual([{
-    name: "card_report", arguments: { host: "stand-in", tool: "update_and_show", partials: 0, first_partial_ms: null, total_ms: expect.any(Number) },
-  }])
+  await expect.poll(() => page.evaluate(() => (window as unknown as { ready?: boolean }).ready)).toBe(true)
+  expect(await calls(page)).toEqual([])
 })
 
 test("with no partial input, the input draws in while the tool runs", async ({ page }) => {
@@ -1657,8 +1653,7 @@ test("with reduced motion, a new drawing's shapes appear as they come, with noth
 // update_and_show: a change to a saved file shown as the agent writes it. When
 // the first partial input names the file, the card reads it as saved through
 // the host (read_file): what the change keeps shows at once, and what it
-// changes or adds comes in. Once the card settles it reports how the host
-// sent the input (card_report).
+// changes or adds comes in before the saved result takes its place.
 
 /** The drawing as saved: two shapes the change keeps and one it leaves out. */
 const SAVED_SCENE = JSON.stringify(
@@ -1748,13 +1743,7 @@ test("a change to a drawing shows what it keeps at once, draws the new shape in,
   await expect(card.getByText("v4", { exact: true })).toBeVisible()
   await expect(card.locator(".live-svg")).toHaveCount(0)
 
-  // It tells the server once how the host sent the input.
-  await expect.poll(async () => (await calls(page)).filter((call) => call.name === "card_report").length).toBe(1)
-  const [report] = (await calls(page)).filter((call) => call.name === "card_report")
-  expect(report.arguments).toEqual({ host: "stand-in", tool: "update_and_show", partials: cuts.length + 2, first_partial_ms: expect.any(Number), total_ms: expect.any(Number) })
-  expect(Number(report.arguments.total_ms)).toBeGreaterThan(Number(report.arguments.first_partial_ms))
-  await page.waitForTimeout(300)
-  expect((await calls(page)).filter((call) => call.name === "card_report")).toHaveLength(1)
+  expect((await calls(page)).map(call => call.name)).toEqual(["read_file"])
   expect(await violations(page)).toEqual([])
 })
 

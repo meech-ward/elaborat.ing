@@ -72,17 +72,16 @@ connector, on a computer and on a phone. Record what appears in each host:
 What it answers:
 
 - **Does ChatGPT stream a tool's input to the card while the model writes
-  it?** Each live card calls `card_report` once, and the mcp-server function
-  logs a `card_live` line saying how many partial inputs arrived. Read those
-  lines in the Supabase function logs.
+  it?** The measured ChatGPT cards on desktop and iPhone received the
+  completed input with no partial updates. The temporary measurement tool
+  has been retired.
 - **Does Claude's card run D2's engine?** If not, see T35.
 - **Do ChatGPT's results of the card's own tool calls keep `_meta`?** The card
   no longer depends on it (deferred drawings come through `card_embed`, and a
   reload never falls back to older text), but `panel_pass` still does (T38).
 
-Done when the answers are in [platform notes](platform-notes.md), and
-`card_report` and its `card_live` logging are removed, since they exist only
-to answer the first question.
+The remaining acceptance check is the second page of the signed-in panel
+(T38). Record the result in [platform notes](platform-notes.md).
 
 ## T35: show D2 diagrams in chats whose policy doesn't let the card run D2's engine
 

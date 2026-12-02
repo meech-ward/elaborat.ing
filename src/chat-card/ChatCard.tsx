@@ -25,9 +25,7 @@
  * tool is still running. update_and_show's card is live the same way, and
  * where the host lets it call tools it first reads the file as saved
  * (read_file), so what the change keeps shows at once. A drawing drawing in
- * makes a quiet pencil sound, which the person can mute. Once a live card
- * settles it tells the server, once, whether the host sent the input as it
- * was written (card_report), for the server's log.
+ * makes a quiet pencil sound, which the person can mute.
  *
  * A D2 diagram the app has not drawn from its source yet (no canvas, or its
  * source changed since) is drawn in the card from its source, with the app's
@@ -58,7 +56,7 @@ import { blockModules, loadModule, ModuleNotLoaded, modulesAllowed } from "./mod
 import { ComponentPreview, type LinkSpot, type PreviewOutcome } from "./preview/ComponentPreview"
 import { codeBlock, highlightBlock, type Highlighter } from "./readingMarkup"
 import { pencilSoundOn, setPencilSound } from "@/features/sketch/pencilSetting"
-import { APP_ORIGIN, hasMeta, parseReadResult, parseShowResult, parseWriteResult, type CardEmbed, type CardFile, type CardWriteTool } from "./toolResult"
+import { APP_ORIGIN, hasMeta, parseReadResult, parseShowResult, parseWriteResult, type CardEmbed, type CardFile } from "./toolResult"
 
 const inputSchema = z.object({ path: z.string() })
 
@@ -166,14 +164,10 @@ export function ChatCard({ host }: { host: HostBridge }) {
   // The input came with no partial input before it: the card goes live if the result does not come at once.
   const graceTimer = useRef(0)
   const [canCallTools, setCanCallTools] = useState(false)
-  // The same, for the host's events; and the host's name, for card_report.
+  // Host events need the current bridge capabilities before React rerenders.
   const callable = useRef(false)
-  const hostName = useRef<string | null>(null)
   // Whether update_and_show's card asked for the file as saved.
   const savedAsked = useRef(false)
-  const writeTool = useRef<CardWriteTool | null>(null)
-  const settled = useRef(false)
-  const reported = useRef(false)
   // The pencil sound of a drawing drawing in: on unless this viewer muted it. Never with reduced motion.
   const [pencilOn, setPencilOn] = useState(pencilSoundOn)
   const [reducedMotion] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches)
@@ -194,9 +188,7 @@ export function ChatCard({ host }: { host: HostBridge }) {
   const expanded = useRef(false)
 
   useEffect(() => {
-    /** Starts the live view and records which tool is writing. */
     const goLive = (draft: LiveDraft) => {
-      writeTool.current ??= draft.update ? "update_and_show" : "create_and_show"
       dispatch({ type: "live", path: draft.path, kind: draft.kind })
     }
     /**
@@ -216,21 +208,6 @@ export function ChatCard({ host }: { host: HostBridge }) {
         () => {},
       )
     }
-    /** Once a live card settles, tells the server how it went, once: the host, how many partial inputs it sent, and when. */
-    const report = () => {
-      if (!settled.current || !writeTool.current || reported.current || !callable.current) return
-      reported.current = true
-      const sent = host.partialInputs()
-      host
-        .callTool("card_report", {
-          host: (hostName.current ?? "unknown").slice(0, 40),
-          tool: writeTool.current,
-          partials: sent.count,
-          first_partial_ms: sent.firstMs,
-          total_ms: Math.round(performance.now()),
-        })
-        .catch(() => {})
-    }
     return host.subscribe((event) => {
       switch (event.type) {
         case "tool-input-partial": {
@@ -245,7 +222,6 @@ export function ChatCard({ host }: { host: HostBridge }) {
           if (input.success) dispatch({ type: "input", path: input.data.path })
           const draft = modulesBlocked.current ? null : liveDraft(event.args)
           if (!draft) return
-          writeTool.current = draft.update ? "update_and_show" : "create_and_show"
           if (feed.content !== null) return feed.push(draft.content, true)
           // No partial input: the input draws in quickly, unless the result comes with it (a conversation opened again).
           window.clearTimeout(graceTimer.current)
@@ -259,12 +235,9 @@ export function ChatCard({ host }: { host: HostBridge }) {
           window.clearTimeout(graceTimer.current)
           lastResult.current = event.result
           const shown = parseShowResult(event.result, host.openaiMeta())
-          // A host can mount the card with just its result, or send its result before the tool bridge is ready.
-          if (shown.ok && shown.writeTool) writeTool.current = shown.writeTool
           if (!shown.ok) {
             dispatch({ type: "problem", message: shown.message, tone: "danger" })
-            settled.current = true
-            return report()
+            return
           }
           // A live view that has drawn finishes drawing quickly first, then the saved card takes its place:
           // read again then, with _meta that ChatGPT's globals may have brought meanwhile, unless a newer result came.
@@ -273,8 +246,7 @@ export function ChatCard({ host }: { host: HostBridge }) {
           const view = feed.view
           if (!view) {
             dispatch({ type: "result", file: shown.file })
-            settled.current = true
-            return report()
+            return
           }
           void view.finish().then(async () => {
             if (lastResult.current !== event.result) return
@@ -285,8 +257,6 @@ export function ChatCard({ host }: { host: HostBridge }) {
               if (lastResult.current !== event.result) return
               dispatch({ type: "result", file: latest.file })
             }
-            settled.current = true
-            report()
           })
           return
         }
@@ -303,8 +273,6 @@ export function ChatCard({ host }: { host: HostBridge }) {
             addCardFonts(event.hostFonts)
           }
           callable.current = event.canCallTools
-          hostName.current = event.hostName
-          report()
           return setCanCallTools(event.canCallTools)
         case "globals": {
           if (lastResult.current === null || hasMeta(lastResult.current)) return
