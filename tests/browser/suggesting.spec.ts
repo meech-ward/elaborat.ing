@@ -1,6 +1,7 @@
 import { clickAt, press } from "./rendered-support.ts"
 import { readFileSync } from "node:fs"
 import { unzipSync } from "fflate"
+import { proposedSource } from "../../src/features/suggestions/review.ts"
 import { FakeProjectServer } from "../../src/features/project-storage/fakeServer.ts"
 import AxeBuilder from "./axe.ts"
 import { expect, test, type Page } from "./fixtures.ts"
@@ -44,27 +45,16 @@ async function startSuggesting(page: Page) {
   await expect(reviewOf(page).getByRole("heading", { name: "Suggesting", exact: true })).toBeVisible()
 }
 
-async function replaceSource(page: Page, source: string) {
+async function replaceSourceLine(page: Page, before: string, after: string) {
   await showView(page, "Source")
-  await sourceOf(page).click()
-  await expect.poll(() => page.evaluate(() => Boolean(document.activeElement?.closest(".monaco-editor")))).toBe(true)
-  await page.keyboard.press("ControlOrMeta+a")
-  await page.keyboard.press("Backspace")
-  await expect(sourceOf(page)).not.toContainText("# Review")
-  // Type through Monaco's ordinary keyboard path. Firefox's synthetic
-  // multiline insertText composition also duplicates text in normal Editing.
-  for (const [index, line] of source.split("\n").entries()) {
-    if (index > 0) {
-      await page.keyboard.press("Escape")
-      await page.keyboard.press("Enter")
-      // The new line is the document's last line. Replace any automatic
-      // indentation so the helper types exactly the supplied source bytes.
-      await press(page, "Home")
-      await press(page, "Shift+End")
-      await page.keyboard.press("Delete")
-    }
-    await page.keyboard.type(line)
-  }
+  const lines = sourceOf(page).locator(".view-line")
+  const original = lines.filter({ hasText: before })
+  await expect(original).toHaveText(before)
+  await original.click()
+  await press(page, "Home")
+  await press(page, "Shift+End")
+  await page.keyboard.insertText(after)
+  await expect(lines.filter({ hasText: after })).toHaveText(after)
 }
 
 async function typeAtParagraphEnd(page: Page, text: string, addition: string) {
@@ -100,7 +90,8 @@ async function changedOnServer(fake: FakeSupabase, id: string, content: string) 
 test("Source and Rendered share local suggestions while Save and project download retain accepted MDX", async ({ page }) => {
   const { fake, id } = await openNote(page)
   await startSuggesting(page)
-  await replaceSource(page, NOTE.replace(FIRST, `${FIRST} Suggested in source.`))
+  await replaceSourceLine(page, FIRST, `${FIRST} Suggested in source.`)
+  await expect(sourceOf(page)).toContainText("# Review")
   await typeAtParagraphEnd(page, SECOND, " Suggested in rendered.")
   await page.keyboard.press("ControlOrMeta+s")
   await quiet(fake, 1_500)
@@ -129,7 +120,7 @@ test("Source and Rendered share local suggestions while Save and project downloa
 test("a reload restores local proposals without syncing them, and Reject all restores accepted source", async ({ page }) => {
   const { fake, id } = await openNote(page)
   await startSuggesting(page)
-  await replaceSource(page, NOTE.replace(FIRST, "A local replacement kept across reload."))
+  await replaceSourceLine(page, FIRST, "A local replacement kept across reload.")
   await page.keyboard.press("ControlOrMeta+s")
   await expect(reviewOf(page).getByRole("status")).toHaveText("Suggestions saved to the project.")
   await page.reload()
@@ -195,7 +186,7 @@ test("a changed accepted file blocks acceptance and preserves both the server co
   appErrors.expect(STALE_REVIEW)
   const { fake, id } = await openNote(page)
   await startSuggesting(page)
-  await replaceSource(page, NOTE.replace(FIRST, `${FIRST} Proposed earlier.`))
+  await replaceSourceLine(page, FIRST, `${FIRST} Proposed earlier.`)
   await expect(reviewOf(page).getByRole("status")).toHaveText("Suggestions saved to the project.")
   const remoteText = NOTE.replace(SECOND, "Changed on another device.")
   await changedOnServer(fake, id, remoteText)
@@ -216,7 +207,7 @@ test("a moved file cannot accept its earlier local proposal, and the proposal ca
   const { fake, id } = await openNote(page)
   await startSuggesting(page)
   const proposed = NOTE.replace(FIRST, `${FIRST} Kept for recovery.`)
-  await replaceSource(page, proposed)
+  await replaceSourceLine(page, FIRST, `${FIRST} Kept for recovery.`)
   await page.keyboard.press("ControlOrMeta+s")
   await expect(reviewOf(page).getByRole("status")).toHaveText("Suggestions saved to the project.")
   const version = fake.server.projects.get(id)!.files.get(PATH)!.version
@@ -251,11 +242,15 @@ test("a commenter can propose a change while canonical source and review decisio
   await page.keyboard.type("Must stay read-only.")
   await expect(sourceOf(page)).not.toContainText("Must stay read-only.")
   await startSuggesting(page)
-  await replaceSource(page, NOTE.replace(FIRST, "Proposal from the commenter."))
+  await replaceSourceLine(page, FIRST, "Proposal from the commenter.")
   const review = reviewOf(page)
   await expect(review.getByRole("status")).toHaveText("Suggestions saved to the project.")
-  const proposals = [...fake.reviews.records.values()][0].payload.suggestions
-  expect(proposals.some(patch => patch.insert.includes("Proposal from the commenter."))).toBe(true)
+  const savedReview = () => [...fake.reviews.records.values()][0]?.payload
+  await expect.poll(() => {
+    const saved = savedReview()
+    return saved && proposedSource(saved)
+  }).toBe(NOTE.replace(FIRST, "Proposal from the commenter."))
+  const proposals = savedReview()!.suggestions
   for (const name of ["Accept suggestion", "Reject suggestion"]) {
     const buttons = review.getByRole("button", { name, exact: true })
     await expect(buttons).toHaveCount(proposals.length)
@@ -267,7 +262,7 @@ test("a commenter can propose a change while canonical source and review decisio
 test("the local suggestion controls are accessible", async ({ page }) => {
   await openNote(page)
   await startSuggesting(page)
-  await replaceSource(page, NOTE.replace(FIRST, `${FIRST} Accessible proposal.`))
+  await replaceSourceLine(page, FIRST, `${FIRST} Accessible proposal.`)
   const results = await new AxeBuilder({ page }).include('[aria-label="Suggestions"]').analyze()
   expect(results.violations.map(violation => ({ id: violation.id, nodes: violation.nodes.map(node => node.target) }))).toEqual([])
 })
@@ -287,10 +282,12 @@ test("a plain Markdown note accepts a proposal without changing its format", asy
 
 test("Notion export uses accepted source and component output while the review renders a proposal", async ({ page }) => {
   test.setTimeout(90_000)
-  const source = 'export function ReviewLabel() { return <p>Accepted custom component.</p> }\n\n# Review\n\nAccepted prose.\n\n<ReviewLabel />\n'
+  const component = 'export function ReviewLabel() { return <p>Accepted custom component.</p> }'
+  const source = component + "\n\n# Review\n\nAccepted prose.\n\n<ReviewLabel />\n"
   const { fake, id } = await openNote(page, source)
   await startSuggesting(page)
-  await replaceSource(page, source.replace("Accepted custom component.", "Proposed custom component secret.").replace("Accepted prose.", "Proposed prose secret."))
+  await replaceSourceLine(page, component, component.replace("Accepted custom component.", "Proposed custom component secret."))
+  await replaceSourceLine(page, "Accepted prose.", "Proposed prose secret.")
   await showView(page, "Rendered")
   await expect(frameOf(page).getByText("Proposed custom component secret.", { exact: true })).toBeVisible()
   await page.getByRole("button", { name: "File actions", exact: true }).click()
