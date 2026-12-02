@@ -106,7 +106,7 @@ have none, starts the dev server and opens it in your browser.
 
 [MIT](LICENSE)
 
-Every build lists the licenses of the third-party code it ships in
+The web build lists the licenses of the third-party code it ships in
 `third-party-notices.txt`, which the app serves at `/third-party-notices.txt`.
 That covers the npm packages in the bundle and code adapted from other
 projects, whose license stays in a `/*! ... */` comment in the adapted file.

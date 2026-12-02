@@ -30,7 +30,7 @@
     "delivery": "shared",
     "surfaces": ["src/features/file-history"],
     "checks": ["tests/browser/file-history.spec.ts", "src/features/file-history/restore.test.ts"],
-    "deviceCheck": "Open File actions on a saved file, compare its original saves, and restore a version while preserving newer history."
+    "deviceCheck": "Compare and restore an earlier save in File actions. In the project menu, recover a deleted file to a free path and verify that its replacement stays intact."
   },
   {
     "name": "Note suggestions and checked decisions",
