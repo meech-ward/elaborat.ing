@@ -542,7 +542,7 @@ implementation only when the checks pass. This task changes no share access.
 
 ## T61: preserve visual custom components in Notion and Google Docs exports
 
-**Status:** Implemented in the shared exporter. Chromium and Firefox verify the ZIP and DOCX, matched live and offscreen views, output pixels, value omission and cached offline repeat. See the [import checks](component-exports.md#verified-capture-behavior).
+**Status:** Done. Private imports in Notion and Google Docs preserved the form graphic and editable surrounding text. Chromium and Firefox verify the ZIP and DOCX, matched live and offscreen views, output pixels, value omission and cached offline repeat. See the [import checks](component-exports.md#verified-capture-behavior).
 
 Implement the proved path from [the proposal](component-exports.md) in common
 export preparation. Keep supported content editable and drawing/image exports
