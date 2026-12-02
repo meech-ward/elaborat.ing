@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { IDBFactory } from "fake-indexeddb"
-import { IndexedProjectDatabase, MemoryProjectDatabase } from "./database"
+import { IndexedProjectDatabase, MemoryProjectDatabase, type StorageTransaction } from "./database"
 import { ProjectFileStore } from "./fileStore"
 import { ensureLocalProject, LOCAL_PARTITION, LOCAL_PROJECT_ID, moveLocalProject } from "./localProject"
 import { type ImageAsset } from "./model"
@@ -102,6 +102,48 @@ test("offline Save keeps image bytes and note changes in one durable batch befor
   server.offline = true
   expect(new Uint8Array(await (await b.files(id).readImage("photo.png")).arrayBuffer())).toEqual(PNG)
   expect((await b.files(id).read("photo.png")).unsynced).toBe(false)
+})
+
+test("image upload and subsequent export keep exact bytes after WebKit replaces the staging row", async () => {
+  // A Blob borrowed from an IndexedDB row may lose its backing file when that
+  // row is replaced. Expire the original handles at that exact boundary.
+  let generation = 0
+  const db = new class extends MemoryProjectDatabase {
+    override transaction<T>(partition: string, mode: "readonly" | "readwrite", work: (tx: StorageTransaction) => Promise<T>): Promise<T> {
+      return super.transaction(partition, mode, tx => work({
+        ...tx,
+        async getAsset(project, id) {
+          const local = await tx.getAsset(project, id)
+          if (!local) return null
+          const readAt = generation
+          for (const blob of [local.bytes, local.preview]) {
+            if (!blob) continue
+            const read = blob.arrayBuffer.bind(blob)
+            blob.arrayBuffer = async () => {
+              if (readAt !== generation) throw new DOMException("Backing file was replaced", "NotFoundError")
+              return read()
+            }
+          }
+          return local
+        },
+        async putAsset(local) {
+          await tx.putAsset(local)
+          generation++
+        },
+      }))
+    }
+  }()
+  const server = new FakeProjectServer()
+  const a = device(server, OWNER, db)
+  const { id } = await a.sync.createProject("Images")
+  const store = a.files(id)
+  const { bytes, asset } = await image(id)
+  await store.stageImage("photo.png", bytes, asset, [], bytes)
+  await store.saveImages(["photo.png"])
+  expect((await a.sync.sync(id)).status).toBe("synced")
+  const uploaded = server.assets.get(`${id}/${asset.id}`)!
+  expect(new Uint8Array(await uploaded.bytes.arrayBuffer())).toEqual(PNG)
+  expect((await store.snapshot()).files[0].savedBytes).toEqual(PNG)
 })
 
 test("a lost upload answer retries the same image identity before saving the note once", async () => {
