@@ -241,7 +241,12 @@ export function WorkspaceSession({
     // A review read belongs to the visible note. WebKit can refuse a new
     // cross-origin fetch after navigation begins, even while auth is resolving.
     let reads = new AbortController();
-    const pause = () => reads.abort();
+    let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+    const pause = () => {
+      clearTimeout(refreshTimer);
+      refreshTimer = undefined;
+      reads.abort();
+    };
     const reload = () => {
       if (!reads.signal.aborted && document.visibilityState !== "hidden") void localReview.refresh(reads.signal);
     };
@@ -251,20 +256,27 @@ export function WorkspaceSession({
     };
     const visibility = () => { if (document.visibilityState === "hidden") pause(); else resume(); };
     reload();
-    const unsubscribe = client.subscribe(change => { if (change === "files") reload(); });
+    // A save publishes draft, file and sync notifications for the same change.
+    // One refresh serves the burst while an explicit focus/online read stays immediate.
+    const unsubscribe = client.subscribe(change => {
+      if (change !== "files" || refreshTimer !== undefined || reads.signal.aborted) return;
+      refreshTimer = setTimeout(() => { refreshTimer = undefined; reload(); }, 150);
+    });
+    window.addEventListener("beforeunload", pause);
     document.addEventListener("visibilitychange", visibility);
     window.addEventListener("pagehide", pause);
     window.addEventListener("pageshow", resume);
     window.addEventListener("online", reload);
-    window.addEventListener("focus", reload);
+    window.addEventListener("focus", resume);
     return () => {
       pause();
       unsubscribe();
+      window.removeEventListener("beforeunload", pause);
       document.removeEventListener("visibilitychange", visibility);
       window.removeEventListener("pagehide", pause);
       window.removeEventListener("pageshow", resume);
       window.removeEventListener("online", reload);
-      window.removeEventListener("focus", reload);
+      window.removeEventListener("focus", resume);
     };
   }, [active, client, initial.path, localReview, readOnly]);
   // Split is desktop only: at compact widths a stored Split shows Rendered.
