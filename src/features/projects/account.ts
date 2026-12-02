@@ -153,10 +153,12 @@ export function moveLocalProjectTo(library: ProjectLibrary, welcome: WelcomeLoad
   let moving = moves.get(library.partition)
   if (!moving) {
     // A local project with only the welcome, as it was made, holds nothing of the person's to keep.
-    moving = moveLocalProject(db, library.partition, undefined, async () => (await welcome()).WELCOME_FILES).then(async (id) => {
+    moving = moveLocalProject(db, library.partition, undefined, async () => (await welcome()).WELCOME_FILES,
+      async (files, partition) => (await import("../suggestions/transfer")).prepareReviewTransfer(files, partition)).then(async (id) => {
       if (id) await library.load()
       return id
     })
+    void moving.catch(() => { if (moves.get(library.partition) === moving) moves.delete(library.partition) })
     moves.set(library.partition, moving)
   }
   return moving

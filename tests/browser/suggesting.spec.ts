@@ -69,7 +69,7 @@ async function replaceSource(page: Page, source: string) {
 
 async function typeAtParagraphEnd(page: Page, text: string, addition: string) {
   await showView(page, "Rendered")
-  const paragraph = frameOf(page).locator("p").filter({ hasText: text }).first()
+  const paragraph = frameOf(page).locator('.ProseMirror[contenteditable="true"] p').filter({ hasText: text }).first()
   await expect(paragraph).toContainText(text)
   await paragraph.click()
   await press(page, "End")
@@ -170,7 +170,7 @@ test("undo in Rendered undoes a Source proposal and redo retains it as a proposa
   const { fake, id } = await openNote(page)
   await startSuggesting(page)
   await sourceOf(page).click()
-  await page.keyboard.press("Control+Home")
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowUp" : "Control+Home")
   for (let line = 0; line < 4; line++) await page.keyboard.press("ArrowDown")
   await press(page, "End")
   await page.keyboard.type("UNDO")
@@ -254,9 +254,13 @@ test("a commenter can propose a change while canonical source and review decisio
   await replaceSource(page, NOTE.replace(FIRST, "Proposal from the commenter."))
   const review = reviewOf(page)
   await expect(review.getByRole("status")).toHaveText("Suggestions saved to the project.")
-  await expect(review.getByRole("button", {name:"Accept suggestion", exact:true})).toBeDisabled()
-  await expect(review.getByRole("button", {name:"Reject suggestion", exact:true})).toBeDisabled()
-  expect([...fake.reviews.records.values()][0].payload.suggestions.length).toBe(1)
+  const proposals = [...fake.reviews.records.values()][0].payload.suggestions
+  expect(proposals.some(patch => patch.insert.includes("Proposal from the commenter."))).toBe(true)
+  for (const name of ["Accept suggestion", "Reject suggestion"]) {
+    const buttons = review.getByRole("button", { name, exact: true })
+    await expect(buttons).toHaveCount(proposals.length)
+    for (const button of await buttons.all()) await expect(button).toBeDisabled()
+  }
   expect(server.content(id, PATH)).toBe(NOTE)
 })
 

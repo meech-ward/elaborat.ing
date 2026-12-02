@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "./fixtures.ts"
 import { fakeSupabase, person, quiet, type FakeSupabase } from "./fake-supabase.ts"
+import { showView } from "./views.ts"
+import { press } from "./rendered-support.ts"
 import { APP_URL } from "./urls.ts"
 
 // Without an account: one local project kept in this browser, what needs an
@@ -117,6 +119,42 @@ test("signing in uploads the local project once, as Local project, and opens it"
   await quiet(fake)
   expect(creates(fake)).toBe(1)
   expect([...fake.server.projects.values()].map((project) => project.title).sort()).toEqual(["Earlier", "Local project"])
+})
+
+test("signing in keeps local proposals private until restored to the transferred note's shared review", async ({ page }) => {
+  const fake = await fakeSupabase(page)
+  await startWriting(page)
+  const localId = new URL(page.url()).pathname.split("/")[2]
+  const accepted = "A quiet morning."
+  await writeNote(page, "field", accepted)
+  await showView(page, "Rendered")
+  const paragraph = page.frameLocator('iframe[title="Isolated document preview"]:visible').getByText(accepted, { exact: true })
+  await expect(paragraph).toBeVisible()
+  await page.getByRole("button", { name: "File actions", exact: true }).click()
+  await page.getByRole("menuitem", { name: "Suggest changes locally", exact: true }).click()
+  await expect(page.frameLocator('iframe[title="Isolated document preview"]:visible').locator(".ProseMirror")).toHaveAttribute("contenteditable", "true")
+  await paragraph.click()
+  await press(page, "End")
+  await page.keyboard.type(" Birds sing.")
+  const local = page.getByRole("region", { name: "Local suggestions", exact: true })
+  await expect(local.getByRole("button", { name: "Accept suggestion", exact: true })).toBeEnabled()
+  await expect(local.getByRole("status")).toContainText("browser")
+
+  await signIn(page)
+  await expect(page).toHaveURL(url => /^\/projects\/[0-9a-f-]{36}/.test(url.pathname) && url.pathname.split("/")[2] !== localId)
+  const id = new URL(page.url()).pathname.split("/")[2]!
+  await expect.poll(() => fake.server.content(id, "field.mdx"), { timeout: 30_000 }).toBe(accepted)
+  await page.goto(new URL(`projects/${id}/field.mdx`, APP_URL).href)
+  const transfer = page.getByRole("region", { name: "Transferred suggestions" })
+  await expect(transfer.getByRole("button", { name: "Export transferred suggestions" })).toBeVisible()
+  expect(fake.requests.some(request => new URL(request.url()).pathname.endsWith("/rpc/save_note_review"))).toBe(false)
+  await transfer.getByRole("button", { name: "Restore transferred suggestions" }).click()
+  const suggestions = page.getByRole("region", { name: "Suggestions", exact: true })
+  await expect(suggestions.getByRole("status")).toHaveText("Suggestions saved to the project.")
+  await expect(transfer).toHaveCount(0)
+  expect(fake.server.content(id, "field.mdx")).toBe(accepted)
+  await suggestions.getByRole("button", { name: "Accept suggestion", exact: true }).click()
+  await expect.poll(() => fake.server.content(id, "field.mdx")).toBe(accepted + " Birds sing.")
 })
 
 test("the first local project opens a welcome note, rendered, with a drawing and a diagram", async ({ page }) => {

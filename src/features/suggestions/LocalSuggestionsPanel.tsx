@@ -36,11 +36,12 @@ export function OriginalReviewDetails({ review, completed = false }: { review: R
   </details> : null;
 }
 
-export function LocalSuggestionsPanel({ snapshot, stale, disabled, readOnly = false, onAccept, onReject, onStop, onKeep, onReload, onReveal }: {
+export function LocalSuggestionsPanel({ snapshot, stale, disabled, readOnly = false, canPropose = true, onAccept, onReject, onStop, onKeep, onReload, onReveal }: {
   snapshot: LocalReviewSnapshot;
   stale: boolean;
   disabled: boolean;
   readOnly?: boolean;
+  canPropose?: boolean;
   onAccept: (id: string | null) => void;
   onReject: (id: string | null) => void;
   onStop: () => void;
@@ -69,7 +70,7 @@ export function LocalSuggestionsPanel({ snapshot, stale, disabled, readOnly = fa
       </div>
     </div>
     {stale && !snapshot.busy && <p role="alert">The accepted file changed or moved. These suggestions need a new review before acceptance. Export the proposed source to keep a separate copy.</p>}
-    {snapshot.error && <p role="alert">{snapshot.error} <Button size="sm" variant="link" onClick={onKeep} disabled={cannotDecide}>{shared ? "Try saving suggestions again" : "Try keeping review again"}</Button>{shared && onReload && <Button size="sm" variant="link" onClick={onReload} disabled={busy}>Reload shared review</Button>}</p>}
+    {snapshot.error && <p role="alert">{snapshot.error} <Button size="sm" variant="link" onClick={onKeep} disabled={busy || !canPropose}>{shared ? "Try saving suggestions again" : "Try keeping review again"}</Button>{shared && onReload && <Button size="sm" variant="link" onClick={onReload} disabled={busy}>Reload shared review</Button>}</p>}
     <p role="status" className="local-suggestions-status">{snapshot.busy ? "Finishing decision…" : snapshot.keeping ? (shared ? "Saving suggestions…" : "Keeping review…") : snapshot.kept ? (shared ? "Suggestions saved to the project." : "Review kept in this browser.") : (shared ? "Suggestions have not been saved. Keep this tab open and retry or export." : "Review has not been kept. Export the proposed source before leaving.")}</p>
     <OriginalReviewDetails review={review} />
     {count === 0 ? <p>{shared ? "Returning to editing keeps the completed review and its original details in this project." : review.provenance

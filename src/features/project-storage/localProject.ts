@@ -11,6 +11,14 @@ import { defaultLock, type Lock } from "./sync"
 export const LOCAL_PARTITION = "local"
 export const LOCAL_PROJECT_ID = "6c0ca1a0-0000-4000-8000-000000000001"
 export const LOCAL_PROJECT_TITLE = "Local project"
+export const LOCAL_PROJECT_LOCK = "elaborating-local-project"
+
+export interface ReviewTransfer {
+  projectId: string
+  copied(): void
+  finished(): void
+}
+export type PrepareReviewTransfer = (files: LocalFile[], partition: string) => Promise<ReviewTransfer | null>
 
 type Persist = () => Promise<unknown>
 const askToPersist: Persist = async () => globalThis.navigator?.storage?.persist?.()
@@ -69,8 +77,8 @@ async function onlyStarter(files: LocalFile[], starter: Starter): Promise<boolea
  * they were made, which is just removed). Serialized across tabs, so it
  * moves once.
  */
-export function moveLocalProject(db: ProjectDatabase, partition: string, lock: Lock = defaultLock(), starter: Starter = noStarter): Promise<string | null> {
-  return lock("elaborating-local-project", async () => {
+export function moveLocalProject(db: ProjectDatabase, partition: string, lock: Lock = defaultLock(), starter: Starter = noStarter, prepareReviews?: PrepareReviewTransfer): Promise<string | null> {
+  return lock(LOCAL_PROJECT_LOCK, async () => {
     const found = await db.transaction(LOCAL_PARTITION, "readonly", async (tx) => ({
       project: await tx.getProject(LOCAL_PROJECT_ID),
       files: await tx.listFiles(LOCAL_PROJECT_ID),
@@ -79,12 +87,13 @@ export function moveLocalProject(db: ProjectDatabase, partition: string, lock: L
     }))
     if (!found.project) return null
     const files = found.files.filter((file) => file.content !== null || file.draft !== null)
+    const reviews = files.length ? await prepareReviews?.(files, partition) : null
     let id: string | null = null
-    if (files.length > 0 && !(await onlyStarter(files, starter))) {
+    if (files.length > 0 && (reviews || !(await onlyStarter(files, starter)))) {
       const moved: LocalProject = {
         ...found.project,
         partition,
-        id: crypto.randomUUID(),
+        id: reviews?.projectId ?? crypto.randomUUID(),
         title: LOCAL_PROJECT_TITLE,
         pendingTitle: null,
         role: "owner",
@@ -98,6 +107,8 @@ export function moveLocalProject(db: ProjectDatabase, partition: string, lock: L
       id = moved.id
       // Written to the account first, so a failure in between leaves a second copy rather than none.
       await db.transaction(partition, "readwrite", async (tx) => {
+        // A retry after a committed copy keeps that project and any later synced files.
+        if (reviews && await tx.getProject(moved.id)) return
         await tx.putProject(moved)
         for (const file of files) await tx.putFile({ ...file, partition, projectId: moved.id, base: null, conflict: null })
         for (const asset of found.assets) await tx.putAsset({ ...asset, partition, projectId: moved.id, uploaded: false })
@@ -106,7 +117,9 @@ export function moveLocalProject(db: ProjectDatabase, partition: string, lock: L
         }
       })
     }
+    reviews?.copied()
     await db.transaction(LOCAL_PARTITION, "readwrite", (tx) => tx.deleteProject(LOCAL_PROJECT_ID))
+    reviews?.finished()
     return id
   })
 }

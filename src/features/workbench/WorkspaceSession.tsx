@@ -55,6 +55,7 @@ import { LazyNotionExportDialog } from "@/features/exports/LazyNotionExportDialo
 import type { DocumentExportFormat } from "@/features/exports/NotionExportDialog";
 import type { LocalReviewSession, LocalReviewSnapshot } from "../suggestions/session";
 import type { SharedReviewPersistence } from "../suggestions/remote";
+import type { StoredReviewDraft } from "../suggestions/storage";
 import { LocalSuggestionsPanel, OriginalReviewDetails } from "../suggestions/LocalSuggestionsPanel";
 import { downloadText } from "./download";
 import { loadedClient } from "@/lib/supabase/client";
@@ -177,6 +178,18 @@ export function WorkspaceSession({
   const reviewFileIdentity = localFileId ?? null;
   const reviewImportInput = useRef<HTMLInputElement>(null);
   const [reviewTransferError, setReviewTransferError] = useState<string | null>(null);
+  const [transfer, setTransfer] = useState<{scope: string; fileId: string; draft: StoredReviewDraft} | null>(null);
+  const transferred = transfer?.scope === client.persistenceKey && transfer.fileId === localFileId ? transfer.draft : null;
+  useEffect(() => {
+    if (!active || !client.sharedReviews || !localFileId || kindForPath(initial.path) !== "note") return;
+    let live = true;
+    const scope = client.persistenceKey;
+    void import("../suggestions/storage").then(({loadReviewDraft}) => {
+      const draft = loadReviewDraft(scope, localFileId);
+      if (live) setTransfer(draft ? {scope, fileId: localFileId, draft} : null);
+    }).catch(() => { /* Browser storage can be unavailable while the shared review remains usable. */ });
+    return () => { live = false; };
+  }, [active, client, initial.path, localFileId]);
   const [showCompletedReview, setShowCompletedReview] = useState(false);
   const reviewSnapshot = useSyncExternalStore(localReview?.subscribe ?? noReviewSubscription, localReview?.snapshot ?? noReview);
   const review = reviewSnapshot.review;
@@ -265,7 +278,7 @@ export function WorkspaceSession({
   const subscribeToStore = useCallback((listener: () => void) => client.subscribe((change) => { if (change === "files") listener(); }), [client]);
   // Typing in the rendered view compiles the note's components once it
   // pauses. An embedded copy of the note would wait for them to show the edit.
-  const shownByRendered = !review && renderedEdit === snapshot && !embeddedViews.some(embed => embed.active !== false);
+  const shownByRendered = renderedEdit === (reviewSnapshot.document ?? snapshot) && !embeddedViews.some(embed => embed.active !== false);
   const componentState = useComponentEnvironment(viewDocument.text, viewDocument.format === 'mdx' && (active || previewActive), loadComponentSource, componentGeneration, subscribeToStore, viewDocument.docId, shownByRendered);
   // In a project shared with the person, custom components run only once they choose to.
   const customCode = useCustomCodePolicy();
@@ -680,13 +693,13 @@ export function WorkspaceSession({
     const targets: Array<{ kind: string; path: string }> = JSON.parse(resourceTargetsKey);
     const controller = new AbortController();
     const previous = readyResources.current;
-    const reusable = previous?.client === client && previous.identity === snapshot.docId && previous.presentation === presentDiagram ? previous : null;
+    const reusable = previous?.client === client && previous.identity === viewDocument.docId && previous.presentation === presentDiagram ? previous : null;
     const paths = new Set(targets.map(target => target.path));
     const pixels: Record<string, string> = reusable ? Object.fromEntries(Object.entries(reusable.pixels).filter(([path]) => paths.has(path))) : {};
     const sources = new Map(reusable ? [...reusable.sources].filter(([path]) => paths.has(path)) : []);
     const publish = () => {
       if (controller.signal.aborted) return;
-      readyResources.current = {client,identity:snapshot.docId,presentation:presentDiagram,pixels:{...pixels},sources:new Map(sources)};
+      readyResources.current = {client,identity:viewDocument.docId,presentation:presentDiagram,pixels:{...pixels},sources:new Map(sources)};
       setResourcePixels({ ...pixels });
     };
     publish();
@@ -757,7 +770,7 @@ export function WorkspaceSession({
         if (next) setSnapshot(next);
         // Typing in the rendered view (a transaction, in an undo group) is
         // shown by that view already; its other edits show once projected.
-        if (options?.group !== undefined) setRenderedEdit(next);
+        if (options?.group !== undefined) setRenderedEdit(localReview?.snapshot().document ?? next);
         return true;
       } catch (error) {
         setPatchError(error instanceof Error ? error.message : String(error));
@@ -986,12 +999,27 @@ export function WorkspaceSession({
       await localReview.importBundle(bundle, current.content, current.revision);
       resetEditorMessages();
       setNotice(client.sharedReviews ? "Suggestions imported and saved to the project. The saved file has not changed." : "Suggestions imported and kept in this browser. The saved file has not changed.");
+      return true;
     } catch (error) {
       setReviewTransferError(error instanceof Error ? error.message : String(error));
     } finally {
       pendingOperation.current--;
     }
   }, [client, conflicted, initial.path, isNote, localReview, openFile, readOnly, resetEditorMessages, store]);
+
+  const recoverTransferredReview = async (restore: boolean) => {
+    if (!transferred || !localFileId) return;
+    try {
+      const {serializeReviewBundle} = await import("../suggestions/portable");
+      const filename = initial.path.split("/").pop()!.replace(/\.mdx?$/i, ".review.json");
+      const text = serializeReviewBundle(initial.path, transferred);
+      if (!restore) { downloadText(text, filename, "application/json"); return; }
+      if (!await importSuggestions(new File([text], filename, {type:"application/json"}))) return;
+      const {saveReviewDraft} = await import("../suggestions/storage");
+      await saveReviewDraft(client.persistenceKey, localFileId, null, transferred.token);
+      setTransfer(null);
+    } catch (error) { setReviewTransferError(error instanceof Error ? error.message : String(error)); }
+  };
 
   const acceptSuggestion = useCallback(async (id: string | null) => {
     if (!localReview || reviewStale || readOnly || frozen.current || renderedPendingRef.current) return;
@@ -1567,8 +1595,15 @@ export function WorkspaceSession({
         save={!readOnly && !review && overallDirty ? { disabled: headerSaveDisabled, onSave: save } : null}
         actions={fileActions}
       />
+      {transferred && <section className="local-suggestions" aria-label="Transferred suggestions">
+        <h2>Suggestions from your local project</h2>
+        <p>Your proposed changes moved with this note. Restore them to a shared review or export a copy from this device.</p>
+        <BannerAction disabled={Boolean(readOnly || review || !localReview || !reviewSnapshot.ready || blocked || snapshot.dirty)}
+          onClick={() => void recoverTransferredReview(true)}>Restore transferred suggestions</BannerAction>
+        <BannerAction onClick={() => void recoverTransferredReview(false)}>Export transferred suggestions</BannerAction>
+      </section>}
       {review && <LocalSuggestionsPanel snapshot={reviewSnapshot} stale={reviewStale}
-        disabled={pendingShown || blocked || openFile.save.stage === "saving"} readOnly={Boolean(readOnly)}
+        disabled={pendingShown || blocked || openFile.save.stage === "saving"} readOnly={Boolean(readOnly)} canPropose={canPropose}
         onAccept={id => void acceptSuggestion(id)} onReject={id => void rejectSuggestion(id)} onStop={() => void stopReview()}
         onKeep={() => void keepReview()} onReload={() => void reloadReview()} onReveal={revealSuggestion} />}
       {!review && !reviewSnapshot.ready && reviewSnapshot.loading && <p role="status" className="px-3 py-2 text-sm">Loading suggestions…</p>}
