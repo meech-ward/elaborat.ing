@@ -406,20 +406,31 @@ drawings as on-screen images, including the two deferred by the first tool
 response. A separate `show_file` request on this phone opened the original
 D2 source as an on-screen diagram image. The card showed the SQL table's
 `post_id`, `created_at` and `timestamp` labels. The project still had no
-generated drawing companion. ChatGPT 1.2026.321 opened its own synthetic conversation. On-device
-text recognition found the exact note path and its Rollout and Review
+generated drawing companion. ChatGPT 1.2026.321 opened its own synthetic
+conversation. On-device text recognition found the exact note path and its Rollout and Review
 headings. These observations cover reopening saved conversations on a phone.
 Both phone models also identified a fresh drawing from its stored preview.
 See the [blind preview observations](agent-visual-previews.md#remaining-client-and-transport-checks).
 
-Production analytics returned no `card_live` receipts during the two
-ChatGPT write windows and three Claude write windows checked. The previous
-card skipped its report when the input and result arrived together. It could
-also miss a result delivered before the tool bridge was ready. The corrected
-card records the partial count when a host delivers just the saved write
-result, and waits for the bridge before sending its receipt. A restored
-conversation can deliver the same saved result. Check a fresh conversation
-and its save time when measuring live delivery.
+After deployment, fresh Claude Desktop and ChatGPT Safari conversations each
+created one five-section note. Both cards displayed the first and last
+headings, and separate connector reads confirmed each save. The Claude
+`create_and_show` card reported one partial input at 57 ms and settled at
+913 ms. Two ChatGPT card instances reported on its one save. Both received
+zero partials and settled at 294 and 295 ms. These production measurements
+are scoped to the synthetic accounts and the corresponding save windows.
+
+Both native iPhone apps also created a drawing, updated its color and label,
+and wrote a note through their real connectors. Independent reads of each
+project found the orange square, purple circle, connector and updated
+label in the saved drawing. Each note contained a title and five sections,
+including the requested closing heading. In these iPhone sessions two
+ChatGPT `create_and_show` receipts recorded zero partials and settled at
+58 and 1,078 ms. One Claude `create_and_show` receipt recorded zero
+partials and settled at 72 ms. No `update_and_show` receipt appeared in
+either interval. The saved drawing revisions independently confirm both
+updates. A count of receipts does not identify which saved file a card
+displayed.
 
 ## Browser isolation
 
