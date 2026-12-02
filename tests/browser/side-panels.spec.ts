@@ -95,15 +95,17 @@ test("the project panel switches to another project and back to all projects", a
   await server.remote(person.id).archiveProject(old)
   await fakeSupabase(page, { server })
   await signedIn(page)
+  await openProject(page, beta, "b.md")
+  await expect(page.getByRole("tab", { name: "b.md", exact: true })).toHaveAttribute("aria-selected", "true")
   await openProject(page, alpha, "a.md")
 
   // The project's name opens its menu: the projects, the way home, then the project's actions.
   await page.getByRole("button", { name: "Alpha, project menu" }).click()
   const menu = page.getByRole("menu")
-  await expect(menu.getByRole("menuitem")).toHaveText(["Alpha", "Beta", "All projects", "Download project", "Import a file", "Refresh file list", "Command palette"])
+  await expect(menu.getByRole("menuitem")).toHaveText(["Alpha", "Beta", "All projects", "Download project", "Import a file", "Deleted files", "Refresh file list", "Command palette"])
   await expect(menu.getByRole("menuitem", { name: "Alpha" })).toHaveAttribute("aria-current", "page")
   await menu.getByRole("menuitem", { name: "Beta" }).click()
-  await expect(page).toHaveURL(projectUrl(beta))
+  await expect(page).toHaveURL(projectUrl(beta, "b.md"))
   await expect(page.getByRole("heading", { level: 1, name: "Beta" })).toBeVisible()
 
   await page.getByRole("button", { name: "Beta, project menu" }).click()
