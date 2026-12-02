@@ -1,6 +1,7 @@
 import {
   assert,
   assertEquals,
+  assertRejects,
   assertStringIncludes,
 } from 'jsr:@std/assert@1.0.19'
 import { Client } from 'npm:@modelcontextprotocol/client@2.0.0'
@@ -18,6 +19,7 @@ import {
   registerImageTools,
 } from './imageAssets.ts'
 import type { ToolContext } from './types.ts'
+import { importImageURL } from '../../_shared/imageImport.ts'
 import { HTML_META_KEY, MAX_META_CHARS, showFilePayload } from './fileView.ts'
 import { renderNote } from './markdown.ts'
 const project = 'aaaaaaaa-0000-4000-8000-000000000001',
@@ -205,9 +207,11 @@ Deno.test('the model receives standard MCP image content with the verified bound
   }
 })
 Deno.test('import_image returns only bounded public validation details and never commits a failed import', async () => {
+  const ownHost = await assertRejects(() => importImageURL('https://elaborat.ing/photo.png'), Error)
   const refused = 'Use a public HTTPS image URL without credentials or a custom port.'
   const generic = 'The image could not be imported. Check the URL and project access, then try again.'
   for (const [response, expected] of [
+    [Response.json({ error: ownHost.message }, { status: 400 }), 'Choose an external image URL. For an image already in this project, use its file path.'],
     [Response.json({ error: refused }, { status: 400 }), refused],
     [Response.json({ error: 'Callback failed: private_address' }, { status: 400 }), 'Use an image URL on a publicly reachable host.'],
     [Response.json({ error: 'Unexpected internal detail' }, { status: 403 }), generic],
