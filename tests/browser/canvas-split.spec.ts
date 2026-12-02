@@ -27,6 +27,7 @@ const DRAWING = `{"type":"excalidraw","version":2,"source":"https://excalidraw.c
 ${JSON.stringify(BOX)}
 ]}`
 
+const commandKey = process.platform === "darwin" ? "Meta" : "Control"
 const projectUrl = (id: string, file?: string) => new URL(`projects/${id}${file ? `/${file}` : ""}`, APP_URL).href
 const view = (page: Page, name: string) => page.getByRole("group", { name: /^(Drawing|Diagram) view$/ }).getByRole("button", { name, exact: true })
 const status = (page: Page) => page.locator(".wb-native-view [aria-live]").first()
@@ -59,6 +60,36 @@ async function atEndOfElements(page: Page) {
   await page.keyboard.press("ControlOrMeta+End")
   await page.keyboard.press("Home")
 }
+
+test("a persistent folder or move notice leaves the drawing tools clickable", async ({ page }) => {
+  await openProject(page, { "sketch.excalidraw": DRAWING }, "sketch.excalidraw")
+  const tools = page.getByRole("group", { name: "Drawing tools" })
+  await page.getByRole("button", { name: "New folder", exact: true }).click()
+  const field = page.getByRole("textbox", { name: /^Name of the new folder in / })
+  await field.fill("drawings")
+  await field.press("Enter")
+  const notice = page.locator(".wb-notice")
+  await expect(notice).toHaveText("Created folder drawings.")
+  const selectTool = async (name: string) => {
+    await expect.poll(async () => {
+      const [banner, buttons] = await Promise.all([notice.boundingBox(), tools.boundingBox()])
+      return Boolean(banner && buttons && buttons.y >= banner.y + banner.height)
+    }).toBe(true)
+    const tool = tools.getByRole("button", { name, exact: true })
+    await tool.click()
+    await expect(tool).toHaveAttribute("aria-pressed", "true")
+  }
+  await selectTool("Rectangle")
+  await page.getByRole("button", { name: "Actions for sketch.excalidraw" }).click()
+  await page.getByRole("menuitem", { name: "Move to folder" }).click()
+  const move = page.getByRole("dialog", { name: "Move to folder" })
+  await move.getByLabel("Destination folder").click()
+  await page.getByRole("option", { name: "drawings", exact: true }).click()
+  await move.getByRole("button", { name: "Preview move" }).click()
+  await move.getByRole("button", { name: "Move", exact: true }).click()
+  await expect(notice).toContainText("Moved sketch.excalidraw to drawings/sketch.excalidraw")
+  await selectTool("Diamond")
+})
 
 test("a drawing in Split: the source over the left half, source edits reach the canvas, canvas moves rewrite the source, and one save writes the file", async ({ page }) => {
   const { fake, id } = await openProject(page, { "sketch.excalidraw": DRAWING }, "sketch.excalidraw")
@@ -130,19 +161,19 @@ test("invalid JSON in a drawing's Split leaves the canvas view-only with the err
 
 test("the view shortcuts switch a drawing's views, and the buttons show them", async ({ page }) => {
   await openProject(page, { "sketch.excalidraw": DRAWING }, "sketch.excalidraw")
-  await expect(view(page, "Code")).toHaveAttribute("aria-keyshortcuts", "Control+Alt+1")
-  await expect(view(page, "Split")).toHaveAttribute("aria-keyshortcuts", "Control+Alt+2")
-  await expect(view(page, "Canvas")).toHaveAttribute("aria-keyshortcuts", "Control+Alt+3")
+  await expect(view(page, "Code")).toHaveAttribute("aria-keyshortcuts", `${commandKey}+Alt+1`)
+  await expect(view(page, "Split")).toHaveAttribute("aria-keyshortcuts", `${commandKey}+Alt+2`)
+  await expect(view(page, "Canvas")).toHaveAttribute("aria-keyshortcuts", `${commandKey}+Alt+3`)
 
-  await page.keyboard.press("Control+Alt+Digit2")
+  await page.keyboard.press("ControlOrMeta+Alt+Digit2")
   await expect(view(page, "Split")).toHaveAttribute("aria-pressed", "true")
   await expect(sourceText(page)).toBeVisible()
   // The keys still switch while the source editor has the keyboard.
   await sourceText(page).click()
-  await page.keyboard.press("Control+Alt+Digit1")
+  await page.keyboard.press("ControlOrMeta+Alt+Digit1")
   await expect(view(page, "Code")).toHaveAttribute("aria-pressed", "true")
   await expect(page.locator(".excalidraw canvas").first()).toBeHidden()
-  await page.keyboard.press("Control+Alt+Digit3")
+  await page.keyboard.press("ControlOrMeta+Alt+Digit3")
   await expect(view(page, "Canvas")).toHaveAttribute("aria-pressed", "true")
   await expect(sourcePanel(page)).toBeHidden()
 })
@@ -152,8 +183,8 @@ test("a diagram in Split updates its canvas as the code changes, and is view-onl
   await expect(page.getByText("Compiling diagram…")).toHaveCount(0, { timeout: 45_000 })
   const count = async () => Number(/(\d+) elements/.exec(await status(page).innerText())?.[1] ?? "0")
   const first = await count()
-  await expect(view(page, "Code")).toHaveAttribute("aria-keyshortcuts", "Control+Alt+1")
-  await page.keyboard.press("Control+Alt+Digit2")
+  await expect(view(page, "Code")).toHaveAttribute("aria-keyshortcuts", `${commandKey}+Alt+1`)
+  await page.keyboard.press("ControlOrMeta+Alt+Digit2")
   await expect(view(page, "Split")).toHaveAttribute("aria-pressed", "true")
 
   await sourceText(page).click()
