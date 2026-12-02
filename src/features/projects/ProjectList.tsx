@@ -11,7 +11,6 @@ import { useProjectCategories, type ProjectCategory } from "@/features/project-c
 import type { CategoryDialog } from "./CategoryDialogs"
 import { libraryFor, moveLocalProjectTo, useLibraryState, type ProjectAccount } from "./account"
 import { DeletedProjectBanner } from "./DeletedProject"
-import { DeleteProjectDialog } from "./DeleteProjectDialog"
 import { useProjectDownload } from "./DownloadProject"
 import { ImportProjectButton, ImportReport, useProjectImport } from "./ImportProject"
 import { LazyMembersDialog } from "./LazyMembersDialog"
@@ -20,6 +19,7 @@ import { useBackgroundRefresh } from "./useBackgroundRefresh"
 import { useMobileLibrary } from "./useMobileLibrary"
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
+const DeleteProjectDialog = lazy(() => import("./DeleteProjectDialog").then(module => ({ default: module.DeleteProjectDialog })))
 const CategoryDialogs = lazy(() => import("./CategoryDialogs"))
 const countLabel = (count: number) => `${count} project${count === 1 ? "" : "s"}`
 
@@ -359,12 +359,14 @@ export function ProjectList({ account, categorySelection }: { account: ProjectAc
       ) : null}
       {download.dialog}
       {deleting ? (
-        <DeleteProjectDialog
-          title={deleting.entry.title}
-          unsynced={deleting.unsynced}
-          onDelete={() => deletePermanently(deleting.entry)}
-          onClose={() => setDeleting(null)}
-        />
+        <Suspense fallback={<p role="status">Loading confirmation…</p>}>
+          <DeleteProjectDialog
+            title={deleting.entry.title}
+            unsynced={deleting.unsynced}
+            onDelete={() => deletePermanently(deleting.entry)}
+            onClose={() => setDeleting(null)}
+          />
+        </Suspense>
       ) : null}
     </section>
   )

@@ -63,4 +63,6 @@ revision changes, revocation, unchanged Notion export and cached offline use.
 The supplied script's DOCX was rendered and all 27 pages checked for page
 layout and image scaling. Its 18 original images retain their exact bytes,
 and its 15 drawing images fill their corrected export canvases.
-Generating and inspecting a DOCX does not verify a live Google Drive import.
+A separate one-page component DOCX was imported into Google Docs. Its PDF
+retained the form image and surrounding prose. The in-app browser showed an
+image placeholder in the editor. See the [import checks](component-exports.md#verified-capture-behavior).
