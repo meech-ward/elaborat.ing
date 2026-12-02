@@ -231,8 +231,11 @@ TypeScript fits elaborat.ing's existing models and React Native runtime.
 
 This sequence records the original order and the criteria for each step.
 The local iPhone build includes the native library, source field and comment
-sheet. A development-signed Release build installed on a physical iPhone. End-to-end device acceptance is pending. Moving the workbench’s full
-offline store to SQLite is conditional on the need described in step 4.
+sheet. A physical iPhone launched the signed Release build and opened the
+sign-in form and the guest welcome note through incoming links. The
+[device record](../mobile/README.md#december-1-signed-iphone-delivery) lists
+the remaining checks. Moving the workbench’s full offline store to SQLite
+is conditional on the need described in step 4.
 
 **1. Establish the reference on a physical iPhone.** Use a signed Release
 build and the corresponding web revision. Open a project link from Messages,
