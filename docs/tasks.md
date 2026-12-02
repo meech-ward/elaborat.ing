@@ -780,13 +780,6 @@ matters.
   is not a drawing failed once under parallel load (it passed 16 runs alone).
   Keep the assertions and use their traces to distinguish readiness races from
   application regressions.
-- A Save shortcut pressed in a rendered note's frame is dropped when it
-  arrives between an edit's acceptance and its React commit:
-  `activatedDocumentAction` (`src/features/rendered/RenderedEditor.tsx`)
-  checks the authority against the last committed document, and no keydown
-  follows. It is why `rendered-split.spec.ts`'s "Cmd+S pressed inside the
-  rendered note saves it" fails about 1 run in 6 under load. Check the
-  shortcut against the authority, or hold it until the commit.
 - Under Bun 1.3.10 on a Mac, Shiki does not read end-of-line JavaScript
   comments as comments, so their annotations (`// [!code focus]`) are ignored
   and `codeHighlight.test.ts`'s "comment annotations highlight ranges, focus
