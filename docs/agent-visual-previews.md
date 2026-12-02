@@ -417,7 +417,9 @@ project conversation. A fresh neutral drawing had never appeared in that
 chat. The phone asked for `get_file_preview`, explicitly requested the
 returned image attachment and gave the model no visual hints. Within ten
 seconds its answer identified a blue diamond with the small dark mark above
-it. All three details matched the independently generated file.
+it. All three details matched the independently generated file. The synced
+chat's tool activity also identified the phone-check drawing as the file it
+previewed.
 
 Claude for iPhone 1.261123.51 received the same request in its own test
 project with a different newly generated drawing. The phone showed the

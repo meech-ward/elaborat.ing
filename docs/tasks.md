@@ -84,7 +84,7 @@ to answer the first question.
 
 ## T35: show D2 diagrams in chats whose policy doesn't let the card run D2's engine
 
-**Status:** Done for the verified Claude desktop host. The new D2 drawing
+**Status:** Done for the verified Claude desktop and iPhone hosts. The new D2 drawing
 rendered in its chat card on 2026-12-02. Keep the existing fallback for
 other hosts and revisit a hosted layout service when a supported host needs
 it. See [platform notes](platform-notes.md#hosted-checks-on-2026-12-02).

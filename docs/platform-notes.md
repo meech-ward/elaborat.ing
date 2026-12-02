@@ -403,7 +403,10 @@ On the connected iPhone, Claude 1.261123.51 opened the same synthetic
 conversation. Its accessibility tree showed the signup drawing as an image
 within the screen bounds. Three scrolls through the gallery exposed all five
 drawings as on-screen images, including the two deferred by the first tool
-response. ChatGPT 1.2026.321 opened its own synthetic conversation. On-device
+response. A separate `show_file` request on this phone opened the original
+D2 source as an on-screen diagram image. The card showed the SQL table's
+`post_id`, `created_at` and `timestamp` labels. The project still had no
+generated drawing companion. ChatGPT 1.2026.321 opened its own synthetic conversation. On-device
 text recognition found the exact note path and its Rollout and Review
 headings. These observations cover reopening saved conversations on a phone.
 Both phone models also identified a fresh drawing from its stored preview.
