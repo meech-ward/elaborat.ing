@@ -23,6 +23,12 @@ async function newDrawing(page: Page) {
   return { canvas, status }
 }
 
+async function pasteDrawingMenu(page: Page) {
+  const area = (await page.locator('[data-slot="canvas-controls"]').boundingBox())!
+  await page.mouse.click(area.x + area.width / 2, area.y + area.height / 2, { button: "right" })
+  await page.getByTestId("paste").getByRole("button").click()
+}
+
 async function exportDrawing(page: Page) {
   const download = page.waitForEvent("download")
   await page.getByRole("button", { name: "File actions", exact: true }).click()
@@ -204,6 +210,74 @@ test("the image keyboard shortcut and pasting several files use the same native 
   await page.getByRole("button", { name: "More tools", exact: true }).click()
   await page.getByRole("menuitem", { name: /^Undo/ }).click()
   await expect(status).toContainText("1 elements")
+})
+
+test("native context-menu Paste preserves text and shapes and resizes a whole image batch", async ({ page, appErrors }) => {
+  const { status } = await newDrawing(page)
+  async function setText(value: string) {
+    await page.evaluate((text) => {
+      Object.defineProperty(navigator.clipboard, "read", { configurable: true, value: async () => [
+        new ClipboardItem({ "text/plain": new Blob([text], { type: "text/plain" }) }),
+      ] })
+    }, value)
+  }
+
+  await setText("Pasted as native text")
+  await pasteDrawingMenu(page)
+  await expect(status).toContainText("1 elements")
+  await setText(JSON.stringify({ type: "excalidraw-api/clipboard", elements: [{ type: "rectangle", x: 0, y: 0, width: 60, height: 40 }] }))
+  await pasteDrawingMenu(page)
+  await expect(status).toContainText("2 elements")
+
+  await page.evaluate(async (valid) => {
+    const large = document.createElement("canvas")
+    large.width = 3000
+    large.height = 600
+    large.getContext("2d")!.fillRect(0, 0, large.width, large.height)
+    const png = await new Promise<Blob>((resolve) => large.toBlob((blob) => resolve(blob!), "image/png"))
+    const pixel = new Blob([Uint8Array.from(atob(valid), (c) => c.charCodeAt(0))], { type: "image/png" })
+    Object.defineProperty(navigator.clipboard, "read", { configurable: true, value: async () => [
+      new ClipboardItem({ "image/png": png, "text/plain": new Blob(["Alternate representation"], { type: "text/plain" }) }),
+      new ClipboardItem({ "image/png": pixel }),
+    ] })
+  }, png.toString("base64"))
+  await pasteDrawingMenu(page)
+  await expect(status).toContainText("4 elements")
+  const { scene } = await exportDrawing(page)
+  expect(scene.elements.filter((element) => !element.isDeleted).map((element) => element.type)).toEqual(["text", "rectangle", "image", "image"])
+  const images = scene.elements.filter((element) => element.type === "image")
+  const resized = scene.files[images[0].fileId!]
+  expect(await page.evaluate(async (dataURL) => {
+    const image = new Image()
+    image.src = dataURL
+    await image.decode()
+    return image.naturalWidth
+  }, resized.dataURL)).toBeLessThan(3000)
+  expect(scene.files[images[1].fileId!].dataURL).toBe(`data:image/png;base64,${png.toString("base64")}`)
+
+  appErrors.expect("Choose up to eight images at a time.")
+  await page.evaluate((valid) => {
+    const pixel = new Blob([Uint8Array.from(atob(valid), (c) => c.charCodeAt(0))], { type: "image/png" })
+    Object.defineProperty(navigator.clipboard, "read", { configurable: true, value: async () =>
+      Array.from({ length: 9 }, () => new ClipboardItem({ "image/png": pixel })) })
+  }, png.toString("base64"))
+  await pasteDrawingMenu(page)
+  await expect(page.getByText("Choose up to eight images at a time.")).toBeVisible()
+  await expect(status).toContainText("4 elements")
+})
+
+test("context-menu image paste rejects a batch over the byte budget without changing the drawing", async ({ page, appErrors }) => {
+  const { status } = await newDrawing(page)
+  appErrors.expect("Choose up to 20 MiB of images at a time.")
+  await page.evaluate(() => {
+    const blob = new Blob([new Uint8Array(11 * 1024 * 1024)], { type: "image/png" })
+    Object.defineProperty(navigator.clipboard, "read", { configurable: true, value: async () => [
+      new ClipboardItem({ "image/png": blob }), new ClipboardItem({ "image/png": blob }),
+    ] })
+  })
+  await pasteDrawingMenu(page)
+  await expect(page.getByText("Choose up to 20 MiB of images at a time.")).toBeVisible()
+  await expect(status).toContainText("0 elements")
 })
 
 test("the drawing image picker accepts several oversized uploads and prepares each copy before insertion", async ({ page }) => {

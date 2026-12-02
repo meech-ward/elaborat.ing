@@ -751,12 +751,6 @@ See the scope for exact evidence and remaining host-specific checks.
   build tag and remain valid until relevant saved inputs change; deployment
   must not imply they were regenerated with the newest renderer.
 
-- Excalidraw's own context-menu Paste calls its clipboard handler directly,
-  bypassing the drawing wrapper's DOM paste interception. Route image bytes
-  from that action through the automatic drawing-image resize and batch
-  budget, while preserving native shape/text paste. Keyboard image paste,
-  uploads and drops already use the bounded insertion path.
-
 Found while doing other tasks; each is small or rare. Make one a task when it
 matters.
 
