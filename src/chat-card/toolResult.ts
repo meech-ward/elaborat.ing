@@ -78,7 +78,8 @@ export type ComponentPreviewRequest = {
   draft: boolean
 }
 
-export type ShowOutcome = { ok: true; file: CardFile } | { ok: false; message: string }
+export type CardWriteTool = "create_and_show" | "update_and_show"
+export type ShowOutcome = { ok: true; file: CardFile; writeTool?: CardWriteTool } | { ok: false; message: string }
 export type WriteOutcome = { kind: "saved"; version: number | null } | { kind: "conflict" } | { kind: "failed"; message: string }
 
 const STATUSES = ["drawn", "stale", "not_drawn", "missing", "unreadable", "empty", "too_big", "deferred", "not_shown", "unsupported"] as const
@@ -92,6 +93,7 @@ const embedSchema = z.catch(
 
 const viewSchema = z.object({
   project_id: z.unknown(),
+  write_tool: z.catch(z.optional(z.enum(["create_and_show", "update_and_show"])), undefined),
   path: z.string(),
   kind: kindSchema,
   version: z.catch(z.nullable(z.number()), null),
@@ -180,6 +182,7 @@ export function parseShowResult(raw: unknown, fallbackMeta?: unknown): ShowOutco
   const images = imagePixels(meta[IMAGES_KEY],imageKeys);
   return {
     ok: true,
+    ...(view.write_tool ? { writeTool: view.write_tool } : {}),
     file: {
       projectId: view.project_id,
       path: view.path,

@@ -107,6 +107,7 @@ type Host = {
   chatgpt?: boolean
   modes?: string[]
   manual?: boolean
+  resultBeforeReady?: boolean
   dropsCallMeta?: boolean
   silent?: boolean
   sameOriginCard?: boolean
@@ -176,6 +177,7 @@ async function openHost(page: Page, host: Host) {
         const message = event.data as { id?: unknown; method?: string; params?: { name: string; arguments: unknown } }
         if (message.method === "ui/initialize") {
           state.initialize = message.params
+          if (host.resultBeforeReady) send("ui/notifications/tool-result", host.result)
           reply(message.id, {
             protocolVersion: "2026-01-26",
             hostInfo: { name: "stand-in", version: "1.0.0" },
@@ -1568,6 +1570,18 @@ test("input and result that come together, as in a conversation opened again, sh
   await page.waitForTimeout(300)
   // It never went live: the live view was not even loaded.
   expect(asked(page)).not.toContain("live")
+  const reports = (await calls(page)).filter((call) => call.name === "card_report")
+  expect(reports).toHaveLength(1)
+  expect(reports[0].arguments).toMatchObject({ tool: "create_and_show", partials: 0, first_partial_ms: null })
+})
+
+test("a host that mounts a saved writing card from just its result reports what that mount received", async ({ page }) => {
+  const result = { ...FLOW_RESULT, structuredContent: { ...FLOW_RESULT.structuredContent, write_tool: "update_and_show" } }
+  const card = await openHost(page, { tools: true, theme: "light", result, manual: true, resultBeforeReady: true })
+  await expect(card.getByRole("img", { name: `Drawing ${FLOW}` })).toBeVisible()
+  await expect.poll(async () => (await calls(page)).filter((call) => call.name === "card_report")).toEqual([{
+    name: "card_report", arguments: { host: "stand-in", tool: "update_and_show", partials: 0, first_partial_ms: null, total_ms: expect.any(Number) },
+  }])
 })
 
 test("with no partial input, the input draws in while the tool runs", async ({ page }) => {
