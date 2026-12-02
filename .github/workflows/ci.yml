@@ -234,6 +234,21 @@ jobs:
             exit 1
           fi
 
+  # Replay the previously deployed histories with rows of older migrations
+  # missing on each branch, then run all policy and contract tests.
+  migration-upgrade:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        history: [production, staging]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+      - run: node --test scripts/push-migrations.test.mjs
+      - run: bash scripts/check-migration-upgrade.sh ${{ matrix.history }}
+
   # Edge Functions run on Deno. Each has its own deno.json and deno.lock, and
   # --frozen fails rather than update a lockfile that is out of date.
   functions:

@@ -1,5 +1,5 @@
 import path from "node:path"
-import { fileURLToPath } from "node:url"
+import { createRequire } from "node:module"
 import { defineConfig, normalizePath, type Rolldown } from "vite"
 import react, { reactCompilerPreset } from "@vitejs/plugin-react"
 import babel from "@rolldown/plugin-babel"
@@ -217,7 +217,7 @@ export default defineConfig(({ mode }) => ({
   ],
   resolve: { alias: {
     // Use the package's DOM-independent named entity table in the editor and its worker.
-    "decode-named-character-reference": fileURLToPath(import.meta.resolve("decode-named-character-reference")),
+    "decode-named-character-reference": createRequire(import.meta.url).resolve("decode-named-character-reference"),
     "@": path.resolve(import.meta.dirname, "./src") } },
   // Workers are ES modules. Firefox (at least the build the browser tests
   // use) crashes the tab when a classic worker is stopped while it is still

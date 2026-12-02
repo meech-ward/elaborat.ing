@@ -270,7 +270,7 @@ function SharedNote({bundle, file, comments, apiRef, onOpenEmbedded, onRequestIm
     {!embed && notice ? <Banner className="m-3">{notice}</Banner> : null}
     {!embed && renderError ? <Banner tone="danger" className="m-3">{renderError}</Banner> : null}
     <div style={embed ? {display: 'contents'} : {height: '100%', flex: '1 1 0%', minHeight: 0, minWidth: 0}}>
-      <LazyRenderedEditor active={active} document={{text: file.content, format, revision: file.version}} documentId={file.version} documentPath={file.path}
+      <LazyRenderedEditor active={active} document={{text: file.content, format, revision: file.version}} documentId={file.version} documentPath={file.path} componentFileId={file.id}
         externalFrame={embed?.frame} externalFrameScriptUrl={embed?.frameScriptUrl} embeddedAncestors={embed?.ancestors ?? [file.path]}
         documentEmbedHost={host} componentEnvironment={componentState.environment} componentError={componentState.error} componentPending={componentState.pending}
         readOnly onPatch={() => false} onOpenLink={openLink} onError={setRenderError} errorBanner={false}

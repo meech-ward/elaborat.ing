@@ -114,3 +114,32 @@ test('unsafe names, oversized sources and cancellation are bounded before doing 
   await expect(buildNotionExport({path: 'note.md', source: '', client, signal: controller.signal})).rejects.toHaveProperty('name', 'AbortError')
   await expect(frozenNotionWorkspace(client, new Map()).read('../secret.mdx')).rejects.toThrow('not a project file')
 })
+
+test('only opted-in exports link each embedded instance and drafts fall back to the saved root', async () => {
+  const {parseComponentFragment} = await import('../component-links/target')
+  const rootPath = 'root.mdx', childPath = 'child.mdx', widget = '<CustomForm />'
+  const root = '# Root\n\n<Document src="child.mdx" />\n\nOther section.\n\n<Document src="child.mdx" />'
+  const child = '# Child\n\n' + widget
+  const ids = {root: crypto.randomUUID(), child: crypto.randomUUID()}
+  const client: NotionWorkspace = {read: async path => ({...file(path, path === rootPath ? root : child),
+    server: {id: path === rootPath ? ids.root : ids.child, version: 4}})}
+  let captures = 0
+  const workspace = {path: rootPath, source: root, client, snapshot: async () => {
+    captures++
+    return [{from:child.indexOf(widget), to:child.length, html:'<p>Static form.</p>'}]
+  }}
+  const html = async (options: Parameters<typeof buildNotionExport>[0]) =>
+    strFromU8(unzipSync((await buildNotionExport(options)).bytes)['root.html'])
+  expect(await html(workspace)).not.toContain('Open interactive component')
+  const componentLinkRoot = 'https://example.test/s/' + 'a'.repeat(64)
+  const output = await html({...workspace, componentLinkRoot})
+  expect(captures).toBe(2) // One child capture in each of the two exports.
+  const links = [...output.matchAll(/<a href="([^"]+)">Open interactive component<\/a>/g)].map(match => new URL(match[1]))
+  expect(links).toHaveLength(2)
+  const steps = links.map(link => parseComponentFragment(link.hash))
+  expect(steps.map(chain => chain?.map(step => step[0]))).toEqual([[ids.root, ids.child], [ids.root, ids.child]])
+  expect(steps[0]![0][3]).not.toBe(steps[1]![0][3])
+  const draft = await html({...workspace, componentLinkRoot, sources: new Map([[childPath, child + '\nDraft']])})
+  expect(draft).toContain('Open saved document')
+  expect(draft).not.toContain('#component=')
+})

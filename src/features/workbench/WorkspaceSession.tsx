@@ -1,3 +1,4 @@
+import {LazyComponentTargetNotice} from '../component-links/LazyComponentTargetNotice';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type ComponentProps } from "react";
 import type { OperationSession } from "./operationSession";
 import type { DocumentEmbedSessions, EmbeddedDocumentView } from "./documentEmbeds";
@@ -102,6 +103,7 @@ export function WorkspaceSession({
   client,
   localFileId,
   initial,
+  componentHash,
   active,
   workspacePaths,
   onOpen,
@@ -124,6 +126,7 @@ export function WorkspaceSession({
   client: WorkspaceStore;
   localFileId?: string;
   initial: TabFile;
+  componentHash?: string;
   active: boolean;
   workspacePaths: readonly string[];
   onOpen: (path: string) => void;
@@ -248,6 +251,9 @@ export function WorkspaceSession({
     // A note not opened before reads rendered on a phone, and opens its source on a desktop.
     return compact && kindForPath(initial.path) === "note" ? "rendered" : "source";
   });
+  useEffect(() => {
+    if (componentHash) setMode('rendered');
+  }, [componentHash]);
   const view: Mode = mode === "split" && compact ? "rendered" : mode;
   const [renderedEver, setRenderedEver] = useState(active && view !== "source");
   // A pooled note has source/history state but no standalone preview until
@@ -1587,6 +1593,7 @@ export function WorkspaceSession({
       }}
     />}
     <div className="wb-session">
+      {componentHash && <LazyComponentTargetNotice key={componentHash + ':' + openFile.baseRevision} hash={componentHash} revision={openFile.baseRevision ?? ''} api={renderedApi} />}
       <FileHeader
         path={initial.path}
         active={active}
@@ -1768,6 +1775,7 @@ export function WorkspaceSession({
                 active={active && inRendered}
                 documentId={viewDocument.docId}
                 documentPath={initial.path}
+                componentFileId={server?.id}
                 documentEmbedHost={review ? undefined : documentEmbeds?.host(initial.path)}
                 onSave={save}
                 imageResources={imageResources}
@@ -1809,7 +1817,7 @@ export function WorkspaceSession({
           return importProjectImageURL(client.projectId!, url, signal);
         }} />}
     </div>
-    {documentExportFormat && <LazyNotionExportDialog key={documentExportFormat} path={displayName} client={client} format={documentExportFormat}
+    {documentExportFormat && <LazyNotionExportDialog key={documentExportFormat} path={displayName} client={client} format={documentExportFormat} componentLinkRoot={client.persistenceKey.startsWith('["local"') ? null : notionProjectFileUrl(displayName)}
       capture={captureNotionSources} existingSnapshot={existingNotionSnapshot} projectFileUrl={notionProjectFileUrl}
       onClose={() => setDocumentExportFormat(null)} />}
     {/* A nested engine accepts its private port once. Keep that connection
@@ -1826,7 +1834,7 @@ export function WorkspaceSession({
       embeddedAncestors={embed.ancestors}
       documentEmbedHost={documentEmbeds?.host(initial.path)}
       documentId={snapshot.docId}
-      documentPath={initial.path}
+      documentPath={initial.path} componentFileId={server?.id}
       imageResources={imageResources}
       imageDimensions={imageDimensions}
       onReadImage={readImageOriginal}

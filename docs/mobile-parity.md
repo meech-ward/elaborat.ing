@@ -192,10 +192,12 @@ the November 16 preview migrations can have an earlier gap in its migration
 history. The local upgrade started from all 40 main migrations, added the
 three handoff migrations, and passed all 1,332 database assertions. A prior
 Ask retained its revision cursor and generated no duplicate notification.
-For that upgrade, use the pinned CLI’s `db push --include-all --dry-run`
-against the intended environment to review the pending files.
-When the list matches the intended release, apply those same pending files
-with `--include-all`. Fresh installations apply the normal ordered history.
+Deployments use the pinned CLI to compare local and applied migration IDs,
+reject unknown historical gaps, and dry-run the push before applying it.
+Only the three handoff migrations and the three November 16 preview migrations
+may fill earlier gaps on the two established deployment histories. Fresh
+installations apply the normal ordered history. CI replays both histories
+against disposable databases and runs the complete database test suite.
 [Supabase CLI migration options](https://supabase.com/docs/reference/cli/supabase-db-push)
 
 ## When to move a screen to native

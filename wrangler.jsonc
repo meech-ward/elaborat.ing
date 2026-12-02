@@ -46,6 +46,7 @@
     // to the SHA-256 fingerprints of the installed app's signing certificates,
     // comma-separated. MOBILE_ANDROID_PACKAGE defaults to ing.elaborat.mobile.
     // An unconfigured association endpoint returns 404.
+    "MOBILE_APPLE_APP_ID": "7GT6EK8D4J.ing.elaborat.mobile",
     "MCP_UPSTREAM": "https://njxjkmtvconypwujbiur.supabase.co/functions/v1/mcp-server",
     // The database's region: the MCP function runs there, so its several
     // database round trips per tool call stay in one region.

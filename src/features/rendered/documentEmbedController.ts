@@ -20,7 +20,7 @@ type Context = {
 type Entry = {
   id: string; path: string; nonce: string; label: string; owner: Window;
   host: DocumentEmbedHost; state: DocumentEmbedState; timer: ReturnType<typeof setTimeout>;
-  cleanup?: () => void; visible: boolean;
+  cleanup?: () => void; visible: boolean; frame?: Window;
 };
 type Request = Extract<ChildMessage, {kind:'document-embed-open'|'document-embed-release'|'document-embed-action'|'document-embed-visibility'}>;
 /** Assigned at instance creation, never during render or HTML generation. */
@@ -148,6 +148,8 @@ export class DocumentEmbedController {
     });
   }
 
+  childFrame(id: string): Window | undefined { return this.entries.get(id)?.frame; }
+
   ready(event: Pick<MessageEvent, 'data'|'source'>): void {
     const parsed = documentEmbedReadySchema.safeParse(event.data);
     if (!parsed.success || !event.source) return;
@@ -159,6 +161,7 @@ export class DocumentEmbedController {
     if (this.entries.get(entry.id) !== entry) return;
     clearTimeout(entry.timer);
     const context = this.options.context();
+    entry.frame = frame;
     entry.cleanup = entry.host.attach({id:`${context.session}:${entry.id}`,ownerSession:context.session,visible:entry.visible,path:entry.path,
       ancestors:[...context.ancestors, entry.path],frame,frameScriptUrl:context.frameScriptUrl,
       onState:state => {

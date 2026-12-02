@@ -135,7 +135,7 @@ jobs:
       # No `supabase link`: it needs a token that can read every secret API key.
       # The --project-ref flag makes db push use the IPv4 pooler, since runners
       # have no IPv6. It also writes [db.vault] when it applies a migration.
-      - run: supabase db push --yes --project-ref "$SUPABASE_PROJECT_ID"
+      - run: bun scripts/push-migrations.mjs --project-ref "$SUPABASE_PROJECT_ID"
       # Provision only project-images; the generic seed command can prune
       # undeclared analytics buckets. The script uses the existing API secret.
       - run: bun scripts/provision-image-bucket.ts

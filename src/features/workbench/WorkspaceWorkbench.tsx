@@ -184,6 +184,17 @@ export function WorkspaceWorkbench({
   const { href, target, navigate } = useFileLocation();
   const locationRef = useRef({ href, target, navigate });
   useLayoutEffect(() => { locationRef.current = { href, target, navigate }; }, [href, target, navigate]);
+  const hashIndex = href.indexOf('#');
+  const componentHash = hashIndex >= 0 && href.startsWith('#component=', hashIndex) ? href.slice(hashIndex) : '';
+  const [componentRoot, setComponentRoot] = useState<{hash: string; id?: string} | null>(null);
+  useEffect(() => {
+    if (!componentHash) return;
+    let live = true;
+    void import('../component-links/target').then(({parseComponentFragment}) => {
+      if (live) setComponentRoot({hash:componentHash, id:parseComponentFragment(componentHash)?.[0][0]});
+    });
+    return () => {live = false;};
+  }, [componentHash]);
   const [initialTarget] = useState(target);
   const [locationProblem, setLocationProblem] = useState<{ href: string; message: string; missingPath?: string } | null>(null);
   const [retryLocation, setRetryLocation] = useState(0);
@@ -497,6 +508,10 @@ export function WorkspaceWorkbench({
     [client, selectFolder],
   );
   useLayoutEffect(() => { documentEmbeds.setOpen(path => { void openPath(path); }); }, [documentEmbeds, openPath]);
+  const componentId = componentRoot?.hash === componentHash ? componentRoot.id : undefined;
+  const canonicalComponentPath = componentId && files.find(file => file.server?.id === componentId)?.path;
+  const conflictingIdentity = Boolean(componentId && target.kind === 'workspace' && files.some(file =>
+    file.path === target.path && file.server && file.server.id !== componentId));
   // Consume location changes once. Every new target invalidates outstanding reads,
   // including invalid links and a move back to a workspace with no file target.
   useLayoutEffect(() => {
@@ -504,11 +519,17 @@ export function WorkspaceWorkbench({
     ++sequence.current;
     dispatch({ type: "request", sequence: sequence.current, fromLocation: true });
     if (target.kind === "workspace" && target.projectId === projectId && target.path) {
+      if (componentHash && componentRoot?.hash !== componentHash) return;
+      if (canonicalComponentPath && canonicalComponentPath !== target.path) {
+        void navigate(projectId, canonicalComponentPath, true, false, componentHash);
+        return;
+      }
+      if (conflictingIdentity) return;
       // Synchronize the external router location with its file read/session.
       // eslint-disable-next-line react-hooks/set-state-in-effect
       void openPath(target.path, true);
     }
-  }, [href, target, projectId, openPath, retryLocation]);
+  }, [href, target, projectId, openPath, retryLocation, componentHash, componentRoot, canonicalComponentPath, conflictingIdentity, navigate]);
   // A deep link can arrive before sync brings its file to this device.
   // Retry when that exact path appears; other list refreshes leave it alone.
   const listedTarget = target.kind === "workspace" && target.projectId === projectId
@@ -516,11 +537,11 @@ export function WorkspaceWorkbench({
   const retriedTarget = useRef<string | null>(null);
   useEffect(() => {
     if (retriedTarget.current !== listedTarget) retriedTarget.current = null;
-    if (!listedTarget || retriedTarget.current === listedTarget || locationProblem?.href !== href
+    if (conflictingIdentity || !listedTarget || retriedTarget.current === listedTarget || locationProblem?.href !== href
       || locationProblem.missingPath !== listedTarget) return;
     retriedTarget.current = listedTarget;
     void openPath(listedTarget, true);
-  }, [listedTarget, locationProblem, href, openPath]);
+  }, [listedTarget, locationProblem, href, openPath, conflictingIdentity]);
   useEffect(() => {
     const requests = sequence;
     return () => { foregroundRead.current?.abort(); ++requests.current; };
@@ -978,7 +999,7 @@ export function WorkspaceWorkbench({
   const targetPath = target.kind === "workspace" && target.projectId === projectId ? target.path : null;
   const invalidLink = target.kind === "invalid" ? target.message
     : target.projectId !== projectId ? "That link is for another project." : null;
-  const linkProblem = invalidLink ?? (locationProblem?.href === href ? locationProblem.message : null);
+  const linkProblem = invalidLink ?? (conflictingIdentity ? "The linked document no longer exists at this location." : locationProblem?.href === href ? locationProblem.message : null);
   const awaitingTarget = Boolean(targetPath && targetPath !== state.active);
   const hideSessions = Boolean(linkProblem || awaitingTarget);
   const navigationOutsideSession = hideSessions;
@@ -1433,6 +1454,7 @@ export function WorkspaceWorkbench({
                             onResolveConflict={onResolveConflict ? (choice) => onResolveConflict(tab.path, choice) : undefined} />
                         ) : (
                           <LazyWorkspaceSession
+                            componentHash={componentHash && target.kind === "workspace" && target.path === tab.path && state.active === tab.path && !conflictingIdentity ? componentHash : undefined}
                             localFileId={files.find(file => file.path === tab.path)?.localId}
                             navigation={!navigationOutsideSession && state.active === tab.path ? navigation : null}
                             client={client}

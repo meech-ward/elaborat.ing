@@ -952,3 +952,57 @@ for (const width of [390, 1280]) test(`the shared document fills the viewport an
   const result = await new AxeBuilder({page}).analyze()
   expect(result.violations.map(v => ({id: v.id, targets: v.nodes.map(n => n.target)}))).toEqual([])
 })
+
+test('exported component links expand only the chosen shared document instance @mobile-parity', async ({page, appErrors}) => {
+  const embed = '<Document src="notes/child.mdx" defaultCollapsed />'
+  const paragraphs = 'A paragraph before the next interactive section.\n\n'.repeat(24)
+  const tabs = '<Tabs>\n<Tab name="Overview">Summary</Tab>\n<Tab name="Details">\n\n' + embed + '\n\n</Tab>\n</Tabs>'
+  const shared = bundle('# Shared guide\n\nFirst.\n\n' + embed + '\n\n' + paragraphs + 'Second.\n\n' + embed + '\n\n' + paragraphs + tabs)
+  shared.files.push({id:crypto.randomUUID(), path:'notes/child.mdx', version:2,
+    content:'import {FormDemo} from "workspace:forms/form-demo.mdx"\n\n# Child form\n\n' + paragraphs + '<FormDemo />\n\n' + paragraphs},
+    {id:crypto.randomUUID(), path:'forms/form-demo.mdx', content:FORM_MODULE, version:4})
+  const {state} = await setup(page, {bundle:shared})
+  await page.goto(href)
+  const dialog = await sharedExportDialog(page)
+  const include = dialog.getByRole('checkbox', {name:/Include interactive links/})
+  await expect(include).not.toBeChecked()
+  await include.check()
+  await expect(dialog).toContainText('latest whole shared document')
+  await dialog.getByRole('button', {name:'Prepare export'}).click()
+  const {html} = await downloadNotion(page, dialog)
+  const links = [...html.matchAll(/<a href="([^"]+)">Open interactive component<\/a>/g)].map(match => match[1])
+  expect(links).toHaveLength(3)
+  expect(links[0]).not.toBe(links[1])
+  expect(links[1].startsWith(href + '#component=')).toBe(true)
+  await dialog.getByRole('button', {name:'Close', exact:true}).first().click()
+  await page.goto(links[1])
+  const toggles = frame(page).locator('[data-document-embed] button[aria-expanded]')
+  await expect(page.getByText('Linked component in view.', {exact:false})).toBeVisible({timeout:25_000})
+  await expect(toggles.nth(0)).toHaveAttribute('aria-expanded','false')
+  await expect(toggles.nth(1)).toHaveAttribute('aria-expanded','true')
+  const form = frame(page).locator('[data-document-embed]').nth(1).frameLocator('iframe')
+  const name = form.getByLabel('Your name')
+  await expect(name).toBeVisible()
+  await expect.poll(async () => {
+    const box = await name.boundingBox()
+    return !!box && box.y >= 0 && box.y + box.height <= (page.viewportSize()?.height ?? 0)
+  }).toBe(true)
+  await expect(name).not.toBeFocused()
+  await page.getByRole('button', {name:'Focus component'}).click()
+  await expect.poll(() => form.locator('body').evaluate(body => {
+    const active = body.ownerDocument.activeElement
+    return active?.getAttribute('tabindex') === '-1' ? 'component' : active?.outerHTML.slice(0, 150)
+  })).toBe('component')
+  await page.goto(href + '#component=v1.invalid')
+  await expect(page.getByText('This component link could not be matched in the current document.')).toBeVisible()
+  await page.goBack()
+  await expect(page.getByRole('button', {name:'Focus component'})).toBeVisible()
+  await page.goto(links[2])
+  await expect(page.getByText('The linked content is hidden in this component. Its container is in view.')).toBeVisible()
+  await expect(frame(page).getByRole('tab', {name:'Overview'})).toHaveAttribute('aria-selected', 'true')
+  appErrors.expect('This link is unavailable.')
+  state.revoked = true
+  await page.reload()
+  await expect(page.getByRole('button', {name:'Focus component'})).toHaveCount(0)
+  await expect(page.getByText(/shared file (is )?unavailable/i).first()).toBeVisible()
+})
