@@ -232,6 +232,7 @@ export function WorkspaceWorkbench({
   const workspacePaths = useMemo<readonly string[]>(() => JSON.parse(workspacePathsKey), [workspacePathsKey]);
   const [directories, setDirectories] = useState<string[]>([]);
   const [listError, setListError] = useState<string | null>(null);
+  const [deletedHistory, setDeletedHistory] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const narrow = useCompactWorkbench();
   // The side panels start open on a desktop; on a phone `sidebar` is the files
@@ -1171,6 +1172,7 @@ export function WorkspaceWorkbench({
   // In a chat's panel, importing is on the site.
   const projectActions: MenuEntry[] = [
     ...(readOnly || embedded ? [] : [{ label: "Import a file", group: "actions", onSelect: () => fileInput.current?.click() }]),
+    ...(!local && client.projectId ? [{ label: "Deleted files", group: "actions", onSelect: () => setDeletedHistory(true) }] : []),
     { label: "Refresh file list", group: "actions", onSelect: () => void refreshList() },
     {
       label: "Command palette",
@@ -1277,7 +1279,7 @@ export function WorkspaceWorkbench({
   const focusKey = commandShortcut(".", isApplePlatform());
   const filesScreen = narrow && (sidebar || (!state.tabs.length && !hideSessions));
   return (
-    <FileHistoryProvider workspace={client} enabled={!local} compact={narrow} readOnly={readOnly}
+    <FileHistoryProvider workspace={client} enabled={!local} compact={narrow} readOnly={readOnly} deletedOpen={deletedHistory} onCloseDeleted={() => setDeletedHistory(false)}
       isDirty={path => {
         const session = leaveSessions.current.get(path)?.state();
         return Boolean(session?.dirty || session?.pending || session?.saving || stateRef.current.tabs.some(tab => tab.path === path && tab.dirty));
