@@ -204,14 +204,14 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
   useEffect(() => () => delayedSync.cancel(), [delayedSync])
   const workspace = useMemo(
     () =>
-      projectWorkspace(fileStoreFor(library, projectId), {
+      Object.assign(projectWorkspace(fileStoreFor(library, projectId), {
         afterSave: () => {
           if (account.online) delayedSync.run(() => void syncNow())
         },
         subscribeSync: (listener) => library.subscribe(listener),
         beforeRead: (path, signal) => library.requestFile(projectId, path, signal ? AbortSignal.any([signal, projectRequests.controller.signal]) : projectRequests.controller.signal),
-      }),
-    [account.online, delayedSync, library, projectId, projectRequests, syncNow],
+      }), account.local ? {} : { sharedReviews: { userId: account.userId, commenter: entry?.role === "commenter" && !entry.archived, refresh: async () => { await syncNow() } } }),
+    [account.local, account.online, account.userId, delayedSync, entry?.archived, entry?.role, library, projectId, projectRequests, syncNow],
   )
 
   // The files panel's search: the server's search in this project.

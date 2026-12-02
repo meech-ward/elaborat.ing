@@ -1988,6 +1988,13 @@ where a browser groups frames by site they can share a process.
 
 ## Rendered editing
 
+**Note suggestions.** Source and Rendered edit a separate proposed copy of a saved note.
+Project reviews bind to the stable file ID, saved revision and exact source. The owner
+or an editor can accept individual changes or the whole proposal in one checked
+database transaction. Decisions retain their author and imported provenance. The
+accountless project keeps proposals in its own browser storage. See
+[note suggestions](note-suggestions.md) for the access, persistence and export contracts.
+
 **Decision: an embedded document keeps a separate editing session and source.**
 The MDX built-in `<Document src="notes/details.mdx" />` references a same-project
 Markdown or MDX file. Each file has one session shared by standalone tabs and

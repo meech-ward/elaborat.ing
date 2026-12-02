@@ -12,6 +12,13 @@ export interface WorkspaceStore {
   /** Scopes the workbench's browser preferences (tabs, views, folders) to this project. */
   readonly persistenceKey: string
   readonly projectId?: string
+  /** Signed-in projects keep note reviews in Supabase. Absent for the accountless project. */
+  readonly sharedReviews?: {
+    readonly userId: string
+    readonly commenter: boolean
+    /** Pull canonical files after an atomic server-side review decision. */
+    refresh(): Promise<void>
+  }
   stageImage?(path: string, bytes: Blob, asset: ImageAsset, noteDrafts?: Array<{ path: string; content: string; baseRevision: string | null }>, preview?: Blob): Promise<WorkspaceFile>
   readImage?(path: string, preview?: boolean, signal?: AbortSignal): Promise<Blob>
   readImageAsset?(assetId: string, preview?: boolean): Promise<Blob>
@@ -21,9 +28,11 @@ export interface WorkspaceStore {
   /** `directories` holds every folder, including file/folder ancestors; `folders` only the explicit ones. */
   listEntries(): Promise<{ files: WorkspaceFileRef[]; directories: string[]; folders: string[] }>
   read(path: string, signal?: AbortSignal): Promise<WorkspaceFile>
+  /** Stable identity on this device, when the store supports identity-checked writes. */
+  fileIdentity?(path: string): Promise<string>
   /** Both versions of a file whose sync conflicts (this device's and the server's), or null when it has none. */
   readConflict(path: string): Promise<ConflictCopies | null>
-  write(path: string, input: { content: string; expectedRevision: string | null }): Promise<{ path: string; revision: string; size: number }>
+  write(path: string, input: { content: string; expectedRevision: string | null; expectedIdentity?: string }): Promise<{ path: string; revision: string; size: number }>
   createDirectory(path: string): Promise<{ path: string }>
   /** Apply moves and writes on this device as one save that syncs together. */
   save(changes: LocalChange[]): Promise<Array<{ path: string; revision: string; size: number }>>
@@ -115,8 +124,9 @@ export function projectWorkspace(
       return { ...file, revision: revisionOf(file.revision) }
     },
     readConflict: (path) => store.conflictCopies(path),
-    async write(path, { content, expectedRevision }) {
-      const saved = await store.write(path, content, expectedRevision)
+    fileIdentity: (path) => store.fileIdentity(path),
+    async write(path, { content, expectedRevision, expectedIdentity }) {
+      const saved = await store.write(path, content, expectedRevision, expectedIdentity)
       afterSave()
       return saved
     },
