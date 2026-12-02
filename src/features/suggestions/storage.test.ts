@@ -220,7 +220,7 @@ test("unavailable Web Locks, failed lock acquisition and blocked storage never r
 test("a starter with a review moves once to its signed-in account without saving proposal text to the file", async () => {
   const { MemoryProjectDatabase } = await import("../project-storage/database")
   const { ensureLocalProject, LOCAL_PARTITION, LOCAL_PROJECT_ID, moveLocalProject } = await import("../project-storage/localProject")
-  const { prepareReviewTransfer } = await import("./transfer")
+  const { prepareReviewTransfer, loadTransferredReview } = await import("./transfer")
   const { localReviewScope } = await import("./transferState")
   const { workspacePersistenceKey } = await import("../workbench/workspaceStore")
   const db = new MemoryProjectDatabase()
@@ -237,28 +237,28 @@ test("a starter with a review moves once to its signed-in account without saving
   expect((await db.listProjects("account-one"))).toHaveLength(1)
   expect(await db.listProjects(LOCAL_PARTITION)).toHaveLength(0)
   expect((await db.transaction("account-one", "readonly", tx => tx.getFile(project,"hello.md")))!.content).toBe(draft().base)
-  expect(loadReviewDraft(workspacePersistenceKey("account-one", project), id)).toEqual(saved)
+  expect(loadTransferredReview(workspacePersistenceKey("account-one", project), id)).toEqual({ path: "hello.md", draft: saved })
   expect(loadReviewDraft(workspacePersistenceKey("account-two", project), id)).toBeNull()
   await expect(saveReviewDraft(localReviewScope, id, draft(), null)).rejects.toBeInstanceOf(ReviewDraftStorageError)
 })
 
 test("interrupted review transfers retain one destination, refuse a switched account, and preserve the original review", async () => {
-  const { prepareReviewTransfer } = await import("./transfer")
+  const { prepareReviewTransfer, loadTransferredReview } = await import("./transfer")
   const { localReviewScope } = await import("./transferState")
   const { workspacePersistenceKey } = await import("../workbench/workspaceStore")
   const fileId = crypto.randomUUID()
-  const files = [{localId:fileId}]
+  const files = [{ localId: fileId, path: "original.md" }]
   const kept = await saveReviewDraft(localReviewScope, fileId, draft(), null)
   const attempt = prepareReviewTransfer(files, "first")!
   expect(loadReviewDraft(localReviewScope, fileId)).toEqual(kept)
   expect(() => prepareReviewTransfer(files, "second")).toThrow("Sign back into the account")
   await expect(saveReviewDraft(localReviewScope, fileId, draft(), kept!.token)).rejects.toBeInstanceOf(ReviewDraftStorageError)
-  const retry = prepareReviewTransfer(files, "first")!
+  const retry = prepareReviewTransfer([{ localId: fileId, path: "renamed.md" }], "first")!
   expect(retry.projectId).toBe(attempt.projectId)
   retry.copied()
   const afterCopy = prepareReviewTransfer(files, "first")!
   expect(afterCopy.projectId).toBe(attempt.projectId)
   afterCopy.finished()
-  expect(loadReviewDraft(workspacePersistenceKey("first", attempt.projectId), fileId)).toEqual(kept)
+  expect(loadTransferredReview(workspacePersistenceKey("first", attempt.projectId), fileId)).toEqual({ path: "original.md", draft: kept })
   expect(loadReviewDraft(workspacePersistenceKey("second", attempt.projectId), fileId)).toBeNull()
 })

@@ -178,15 +178,15 @@ export function WorkspaceSession({
   const reviewFileIdentity = localFileId ?? null;
   const reviewImportInput = useRef<HTMLInputElement>(null);
   const [reviewTransferError, setReviewTransferError] = useState<string | null>(null);
-  const [transfer, setTransfer] = useState<{scope: string; fileId: string; draft: StoredReviewDraft} | null>(null);
-  const transferred = transfer?.scope === client.persistenceKey && transfer.fileId === localFileId ? transfer.draft : null;
+  const [transfer, setTransfer] = useState<{scope: string; fileId: string; path: string; draft: StoredReviewDraft} | null>(null);
+  const transferred = transfer?.scope === client.persistenceKey && transfer.fileId === localFileId ? transfer : null;
   useEffect(() => {
     if (!active || !client.sharedReviews || !localFileId || kindForPath(initial.path) !== "note") return;
     let live = true;
     const scope = client.persistenceKey;
-    void import("../suggestions/storage").then(({loadReviewDraft}) => {
-      const draft = loadReviewDraft(scope, localFileId);
-      if (live) setTransfer(draft ? {scope, fileId: localFileId, draft} : null);
+    void import("../suggestions/transfer").then(({loadTransferredReview}) => {
+      const recovery = loadTransferredReview(scope, localFileId);
+      if (live) setTransfer(recovery ? {scope, fileId: localFileId, ...recovery} : null);
     }).catch(() => { /* Browser storage can be unavailable while the shared review remains usable. */ });
     return () => { live = false; };
   }, [active, client, initial.path, localFileId]);
@@ -1011,12 +1011,12 @@ export function WorkspaceSession({
     if (!transferred || !localFileId) return;
     try {
       const {serializeReviewBundle} = await import("../suggestions/portable");
-      const filename = initial.path.split("/").pop()!.replace(/\.mdx?$/i, ".review.json");
-      const text = serializeReviewBundle(initial.path, transferred);
+      const filename = transferred.path.split("/").pop()!.replace(/\.mdx?$/i, ".review.json");
+      const text = serializeReviewBundle(transferred.path, transferred.draft);
       if (!restore) { downloadText(text, filename, "application/json"); return; }
       if (!await importSuggestions(new File([text], filename, {type:"application/json"}))) return;
-      const {saveReviewDraft} = await import("../suggestions/storage");
-      await saveReviewDraft(client.persistenceKey, localFileId, null, transferred.token);
+      const {finishTransferredReview} = await import("../suggestions/transfer");
+      await finishTransferredReview(client.persistenceKey, localFileId, transferred.draft.token);
       setTransfer(null);
     } catch (error) { setReviewTransferError(error instanceof Error ? error.message : String(error)); }
   };
