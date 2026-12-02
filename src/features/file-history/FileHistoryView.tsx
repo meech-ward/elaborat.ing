@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react"
 import { History, X } from "lucide-react"
+import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
 import { Banner, DiffBlock, LoadingLine } from "@/features/design-system"
@@ -11,8 +12,8 @@ import { editorLanguageForPath } from "../workbench/session"
 import type { WorkspaceFileRef } from "../workbench/workspaceStore"
 import type { FileHistoryViewProps } from "./context"
 import { formatHistoryDay, formatHistoryTimestamp, groupVersions, historyAuthorName, HISTORY_TIME_ZONE } from "./grouping"
-import { SupabaseFileHistoryRemote, type FileHistoryAuthor, type FileHistoryPage, type FileHistoryRemote, type FileVersion, type FileVersionContent } from "./remote"
-import { restoreBlocked, restoreVersion } from "./restore"
+import { SupabaseFileHistoryRemote, type DeletedFile, type FileHistoryAuthor, type FileHistoryPage, type FileHistoryRemote, type FileVersion, type FileVersionContent } from "./remote"
+import { recoverDeletedVersion, restoreBlocked, restoreVersion } from "./restore"
 
 const DIFF_LIMIT = 1024 * 1024
 type Contents = (version: FileVersion) => Promise<FileVersionContent>
@@ -56,7 +57,7 @@ function Comparison({ remote, projectId, fileId, first, after, contents }: {
   </div>
 }
 
-export function FileHistoryView({ workspace, projectId, path, compact, readOnly, isDirty, onClose }: FileHistoryViewProps) {
+export function FileHistoryView({ workspace, projectId, path, compact, readOnly, isDirty, onClose, deleted, onBack }: FileHistoryViewProps & { deleted?: DeletedFile; onBack?: () => void }) {
   const [remote, setRemote] = useState<FileHistoryRemote | null>(null)
   const [page, setPage] = useState<FileHistoryPage | null>(null)
   const [baseline, setBaseline] = useState<WorkspaceFileRef | null>(null)
@@ -72,7 +73,8 @@ export function FileHistoryView({ workspace, projectId, path, compact, readOnly,
   const [restoring, setRestoring] = useState<number | null>(null)
   const [results, setResults] = useState<ReadonlyMap<number, string>>(new Map())
   const [restored, setRestored] = useState(false)
-  const fileId = baseline?.server?.id
+  const [destination, setDestination] = useState(path)
+  const fileId = deleted?.file_id ?? baseline?.server?.id
   const contents = useMemo<Contents>(() => {
     const cache = new Map<number, Promise<FileVersionContent>>()
     return version => {
@@ -91,16 +93,17 @@ export function FileHistoryView({ workspace, projectId, path, compact, readOnly,
     const load = async () => {
       setStatus("loading"); setProblem(null)
       try {
-        const [{ files }, client] = await Promise.all([workspace.listEntries(), loadClient()])
-        const file = files.find(row => row.path === path)
+        const [{ files }, client] = await Promise.all([deleted ? Promise.resolve({ files: [] }) : workspace.listEntries(), loadClient()])
+        const file = deleted ? undefined : files.find(row => row.path === path)
+        const identity = deleted?.file_id ?? file?.server?.id
         if (!active) return
         setBaseline(file ?? null); setCurrent(file)
-        if (!file?.server) { setStatus("ready"); return }
+        if (!identity) { setStatus("ready"); return }
         const service = new SupabaseFileHistoryRemote(client)
         setRemote(service)
         // Authors never hold up the requested history.
         void service.authors(projectId).then(value => { if (active) { setAuthors(value); setAuthorsFailed(false) } }, () => { if (active) setAuthorsFailed(true) })
-        const listing = await service.list(projectId, file.server.id)
+        const listing = await service.list(projectId, identity)
         if (!active) return
         setPage(listing)
         setExpandedDays(new Set(groupVersions(listing.versions, listing.previous).slice(0, 1).map(day => day.day)))
@@ -109,7 +112,7 @@ export function FileHistoryView({ workspace, projectId, path, compact, readOnly,
     }
     void load()
     return () => { active = false }
-  }, [workspace, projectId, path, attempt])
+  }, [workspace, projectId, path, attempt, deleted])
 
   useEffect(() => {
     if (!baseline?.server) return
@@ -131,24 +134,28 @@ export function FileHistoryView({ workspace, projectId, path, compact, readOnly,
   let blocked = baselineVersion ? restoreBlocked(current, baselineVersion, readOnly, isDirty(current?.path ?? path)) : "This file has not synced yet."
   if (!blocked && baseline && (baseline.revision !== current?.revision || baseline.server?.version !== current?.server?.version || baseline.path !== current?.path)) blocked = "This file changed since history loaded. Close and reopen history before restoring."
   if (!blocked && (baseline?.server?.version ?? 0) < (latest ?? 0)) blocked = "Sync the latest version before restoring."
-  if (restored) blocked = "Restored. Close and reopen history to see the new save after sync."
+  if (deleted) blocked = readOnly
+  if (restored) blocked = deleted ? "A recovered copy was saved on this device." : "Restored. Close and reopen history to see the new save after sync."
 
   const showEarlier = async () => {
-    if (!remote || !baseline?.server || !page || days.length === 0) return
+    if (!remote || !fileId || !page || days.length === 0) return
     setLoadingMore(true); setProblem(null)
     try {
-      const earlier = await remote.list(projectId, baseline.server.id, days.at(-1)!.day)
+      const earlier = await remote.list(projectId, fileId, days.at(-1)!.day)
       setPage({ ...earlier, versions: [...page.versions, ...earlier.versions] })
     } catch { setProblem("Earlier saves did not load. Check your connection and try again.") }
     finally { setLoadingMore(false) }
   }
   const restore = async (version: FileVersion) => {
-    if (!baseline || blocked || restoring !== null || readOnly) return
+    if ((!deleted && !baseline) || blocked || restoring !== null || readOnly) return
     setRestoring(version.version)
     try {
       const value = await contents(version)
-      await restoreVersion({ workspace, projectId, file: baseline, version, content: value.content, readOnly, isDirty })
-      setResults(values => new Map(values).set(version.version, `Version ${version.version} saved on this device as a new save. Sync checks the server revision.`))
+      if (deleted) await recoverDeletedVersion({ workspace, projectId, deleted, version: value, destination, readOnly, isDirty })
+      else if (baseline) await restoreVersion({ workspace, projectId, file: baseline, version, content: value.content, readOnly, isDirty })
+      const message = deleted ? `Version ${version.version} recovered to ${destination} on this device. Sync will create a new file.` :
+        `Version ${version.version} saved on this device as a new save. Sync checks the server revision.`
+      setResults(values => new Map(values).set(version.version, message))
       setRestored(true)
     } catch (error) { setResults(values => new Map(values).set(version.version, `Not restored: ${error instanceof Error ? error.message : String(error)}`)) }
     finally { setRestoring(null) }
@@ -163,27 +170,31 @@ export function FileHistoryView({ workspace, projectId, path, compact, readOnly,
     <SheetContent side={compact ? "bottom" : "right"} showCloseButton={false}
       className={cn("gap-0 overflow-hidden border-border p-0 shadow-panel", compact ? "rounded-t-panel data-[side=bottom]:h-[90svh]" : "data-[side=right]:w-[min(800px,100vw)] data-[side=right]:sm:max-w-none")}>
       <div className="flex h-14 shrink-0 items-center gap-2 border-b border-border px-4">
+        {onBack && <Button variant="ghost" size="sm" onClick={onBack}>Deleted files</Button>}
         <History className="size-4 text-muted-foreground" aria-hidden="true" />
         <SheetTitle className="text-sm">Version history</SheetTitle>
         <SheetClose render={<Button variant="ghost" size="icon" className="ml-auto" aria-label="Close version history" />}><X aria-hidden="true" /></SheetClose>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4">
         <SheetDescription className="mb-3 break-all">{current?.path ?? path}. Days and timestamps use {HISTORY_TIME_ZONE}. Every underlying save is kept.</SheetDescription>
-        <p className="mb-3 text-xs text-muted-foreground">Restore copies a save’s content to the current path as a new revision-checked save. For D2, it restores the source and regenerates the canvas with the current layout.</p>
+        {deleted ? <>
+          <p className="mb-3 text-xs text-muted-foreground">Deleted in version {deleted.version}. Recover a saved version as a new file. Previous sharing and discussions stay with the deleted file.</p>
+          {!readOnly && <label className="mb-3 block text-sm">Recover to path<Input value={destination} disabled={restoring !== null || restored} onChange={event => setDestination(event.target.value)} /></label>}
+        </> : <p className="mb-3 text-xs text-muted-foreground">Restore copies a save’s content to the current path as a new revision-checked save. For D2, it restores the source and regenerates the canvas with the current layout.</p>}
         {status === "loading" && <LoadingLine label="Loading version history" />}
         {status === "error" && <Banner tone="danger">Version history needs a connection and project access. <Button variant="inline" size="inline" onClick={() => setAttempt(value => value + 1)}>Try again</Button></Banner>}
-        {status === "ready" && !baseline?.server && <p>Save and sync this file to start its version history.</p>}
+        {status === "ready" && !fileId && <p>Save and sync this file to start its version history.</p>}
         {status === "ready" && page?.versions.length === 0 && <p>No saved versions are available.</p>}
         {authorsFailed && <p className="mb-3 text-xs text-muted-foreground">Author names did not load. Saves show account IDs where available.</p>}
-        {blocked && !readOnly && baseline?.server && <p className="mb-3 text-xs text-muted-foreground">{blocked}</p>}
+        {blocked && !readOnly && fileId && <p className="mb-3 text-xs text-muted-foreground">{blocked}</p>}
         <div className="flex flex-col gap-3">
-          {remote && baseline?.server && days.map(day => <details key={day.day} open={expandedDays.has(day.day)}
+          {remote && fileId && days.map(day => <details key={day.day} open={expandedDays.has(day.day)}
             onToggle={event => { const open = event.currentTarget.open; setExpandedDays(values => toggle(values, day.day, open)) }}
             className="rounded-panel border border-border">
             <summary className="cursor-pointer rounded-panel px-3 py-3 font-semibold focus-visible:outline-2 focus-visible:outline-ring">{formatHistoryDay(day.day)} · {day.versions.length} {day.versions.length === 1 ? "save" : "saves"}</summary>
             {expandedDays.has(day.day) && <div className="flex flex-col gap-4 px-3 pb-3">
               <h3 className="m-0 text-xs font-semibold text-muted-foreground">Combined changes for this day</h3>
-              <Comparison remote={remote} projectId={projectId} fileId={baseline.server!.id} first={day.versions.at(-1)!} after={day.after} contents={contents} />
+              <Comparison remote={remote} projectId={projectId} fileId={fileId} first={day.versions.at(-1)!} after={day.after} contents={contents} />
               <div className="flex flex-col gap-2" aria-label={`Individual saves on ${formatHistoryDay(day.day)}`}>
                 {day.versions.map(version => <details key={version.version} open={expandedSaves.has(version.version)}
                   onToggle={event => { const open = event.currentTarget.open; setExpandedSaves(values => toggle(values, version.version, open)) }}
@@ -193,12 +204,12 @@ export function FileHistoryView({ workspace, projectId, path, compact, readOnly,
                   </summary>
                   {expandedSaves.has(version.version) && <div className="flex flex-col gap-3 px-3 pb-3">
                     <p className="m-0 break-all text-xs text-muted-foreground">Saved at {version.path}{version.deleted ? " (deleted)" : ""}</p>
-                    <Comparison remote={remote} projectId={projectId} fileId={baseline.server!.id} first={version} after={version} contents={contents} />
+                    <Comparison remote={remote} projectId={projectId} fileId={fileId} first={version} after={version} contents={contents} />
                     {!readOnly && !version.deleted && <Button variant="secondary" className="self-start" size={compact ? "touch" : "sm"}
-                      disabled={Boolean(blocked) || Boolean(restoreBlocked(current, version, readOnly, isDirty(current?.path ?? path))) || restoring !== null || version.version === baseline.server!.version}
-                      onClick={() => void restore(version)}>{restoring === version.version ? "Restoring…" : `Restore version ${version.version}`}</Button>}
+                      disabled={Boolean(blocked) || (!deleted && Boolean(restoreBlocked(current, version, readOnly, isDirty(current?.path ?? path)))) || restoring !== null || version.version === baseline?.server?.version}
+                      onClick={() => void restore(version)}>{restoring === version.version ? "Restoring…" : `${deleted ? "Recover" : "Restore"} version ${version.version}`}</Button>}
                     {version.deleted && <p className="m-0 text-xs text-muted-foreground">This save records a deletion. Expand an earlier save to restore its content.</p>}
-                    {version.version === baseline.server!.version && <p className="m-0 text-xs text-muted-foreground">Current saved version</p>}
+                    {version.version === baseline?.server?.version && <p className="m-0 text-xs text-muted-foreground">Current saved version</p>}
                     {results.has(version.version) && <p role="status" className="m-0 text-xs">{results.get(version.version)}</p>}
                   </div>}
                 </details>)}
@@ -208,6 +219,51 @@ export function FileHistoryView({ workspace, projectId, path, compact, readOnly,
         </div>
         {problem && <p role="alert" className="mt-3">{problem}</p>}
         {page?.more && <Button variant="ghost" className="mt-3" disabled={loadingMore} onClick={() => void showEarlier()}>{loadingMore ? "Loading…" : "Show earlier"}</Button>}
+      </div>
+    </SheetContent>
+  </Sheet>
+}
+
+export function DeletedHistoryView(props: Omit<FileHistoryViewProps, "path">) {
+  const [selected, setSelected] = useState<DeletedFile | null>(null)
+  const [files, setFiles] = useState<DeletedFile[]>([])
+  const [cursor, setCursor] = useState<DeletedFile | undefined>()
+  const [more, setMore] = useState(false)
+  const [pending, setPending] = useState(true)
+  const [error, setError] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+  useEffect(() => {
+    let live = true
+    void (async () => {
+      try {
+        const service = new SupabaseFileHistoryRemote(await loadClient())
+        const page = await service.deleted(props.projectId, cursor)
+        if (!live) return
+        setFiles(previous => cursor ? [...previous, ...page.files] : page.files)
+        setMore(page.more)
+        setError(false)
+      } catch { if (live) setError(true) }
+      finally { if (live) setPending(false) }
+    })()
+    return () => { live = false }
+  }, [props.projectId, cursor, attempt])
+  if (selected) return <FileHistoryView key={selected.file_id} {...props} path={selected.path} deleted={selected} onBack={() => setSelected(null)} />
+  return <Sheet open onOpenChange={open => { if (!open) props.onClose() }}>
+    <SheetContent side={props.compact ? "bottom" : "right"} showCloseButton={false} className={cn("gap-0 overflow-hidden p-0", props.compact ? "rounded-t-panel data-[side=bottom]:h-[90svh]" : "data-[side=right]:w-[min(640px,100vw)] data-[side=right]:sm:max-w-none")}>
+      <div className="flex h-14 shrink-0 items-center gap-2 border-b border-border px-4">
+        <SheetTitle className="text-sm">Deleted files</SheetTitle>
+        <SheetClose render={<Button variant="ghost" size="icon" className="ml-auto" aria-label="Close deleted files" />}><X aria-hidden="true" /></SheetClose>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4">
+        <SheetDescription className="mb-3">Choose a deleted file to view its saved versions.</SheetDescription>
+        {files.map(file => <Button key={file.file_id} variant="ghost" className="mb-1 h-auto w-full justify-start whitespace-normal text-left"
+          onClick={() => setSelected(file)}>
+          <span className="break-all">{file.path}<span className="block text-xs font-normal text-muted-foreground">Deleted in version {file.version} · {formatHistoryTimestamp(file.created_at)}</span></span>
+        </Button>)}
+        {pending && <LoadingLine label="Loading deleted files" />}
+        {error && <Banner tone="danger">Deleted files need a connection and project access. <Button variant="inline" size="inline" onClick={() => { setPending(true); setError(false); setAttempt(value => value + 1) }}>Try again</Button></Banner>}
+        {!pending && !error && !files.length && <p>No deleted files.</p>}
+        {more && !error && <Button variant="ghost" disabled={pending} onClick={() => { setPending(true); setCursor(files.at(-1)) }}>Show earlier deletions</Button>}
       </div>
     </SheetContent>
   </Sheet>

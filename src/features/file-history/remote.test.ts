@@ -144,3 +144,25 @@ describe("existing immutable file version reads", () => {
     catch (error) { expect(error).toBeInstanceOf(RemoteError); expect((error as RemoteError).kind).toBe("network") }
   })
 })
+
+test("deleted file metadata pages by project revision and file identity without reading content", async () => {
+  const tombstones = Array.from({ length: 101 }, (_, index) => ({
+    file_id: `20000000-0000-4000-8000-${String(101 - index).padStart(12, "0")}`,
+    path: `note-${index}.md`, version: 5, created_at: "2026-11-12T10:00:00Z", deleted: true as const,
+  }))
+  const { remote, requests } = server([], url => Response.json(url.searchParams.has("or") ? [tombstones[100]] : tombstones))
+  const first = await remote.deleted(PROJECT)
+  expect(first.files).toEqual(tombstones.slice(0, 100))
+  expect(first.more).toBe(true)
+  expect(requests[0].searchParams.get("project_id")).toBe(`eq.${PROJECT}`)
+  expect(requests[0].searchParams.get("deleted")).toBe("eq.true")
+  expect(requests[0].searchParams.get("select")).toBe("file_id,version,path,created_at,deleted")
+  expect(requests[0].searchParams.get("order")).toBe("version.desc,file_id.desc")
+  const cursor = first.files.at(-1)!
+  expect(await remote.deleted(PROJECT, cursor)).toEqual({ files: [tombstones[100]], more: false })
+  expect(requests[1].searchParams.get("or")).toBe(`(version.lt.5,and(version.eq.5,file_id.lt.${cursor.file_id}))`)
+  await expect(remote.deleted(PROJECT, { ...cursor, file_id: "not-a-uuid" })).rejects.toThrow()
+  expect(requests).toHaveLength(2)
+  const repeated = server([], () => Response.json([cursor]))
+  await expect(repeated.remote.deleted(PROJECT, cursor)).rejects.toThrow("out of order")
+})
