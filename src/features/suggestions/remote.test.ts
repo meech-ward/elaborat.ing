@@ -30,6 +30,7 @@ function backend() {
     calls: [] as Array<{ name: string; args: Record<string, unknown> }>,
     receipts: new Map<string, { request: string; result: unknown }>(),
     unavailable: false,
+    postgrestOffline: false,
     loseSaveResponse: false,
     loseDecisionResponse: false,
     fileWrites: 0,
@@ -38,11 +39,13 @@ function backend() {
     activeUserId: userId,
     afterSessionRead: undefined as (() => void) | undefined,
     bearers: [] as string[],
+    readSignals: [] as AbortSignal[],
   };
   const refusal = (code: string) => ({ data: null, error: { code, message: "Refused" } });
   const invoke = async (name: string, args: Record<string, unknown>) => {
     state.calls.push({ name, args: structuredClone(args) });
     if (state.unavailable) throw new Error("Offline");
+    if (state.postgrestOffline) return { data: null, error: { message: "Load failed", code: "" }, status: 0 };
     if (args.project_id !== projectId) return refusal("42501");
     if (name === "get_note_review") return { data: state.responseTransform?.({ review: state.row }) ?? { review: structuredClone(state.row) }, error: null };
     const mutation = String(args.mutation_id);
@@ -93,6 +96,7 @@ function backend() {
     } },
     rpc: (name: string, args: Record<string, unknown>) => Object.assign(Promise.resolve().then(() => invoke(name, args)), {
       setHeader(_name: string, value: string) { state.bearers.push(value); return this; },
+      abortSignal(signal: AbortSignal) { state.readSignals.push(signal); return this; },
     }),
   } as unknown as Pick<SupabaseClient, "auth" | "rpc">;
   const remote = () => new SupabaseReviewRemote(client, { userId, projectId, fileId, baseVersion: state.file.version });
@@ -155,6 +159,28 @@ describe("shared review transport", () => {
 });
 
 describe("server-backed review sessions", () => {
+  test("navigation cancels background reads before fetch and a new visible interval can read again", async () => {
+    const { state, session } = backend();
+    const current = session();
+    const old = new AbortController();
+    state.afterSessionRead = () => old.abort();
+    await current.refresh(old.signal);
+    expect(state.calls).toHaveLength(0);
+    expect(current.snapshot().error).toBeNull();
+    expect(current.snapshot().ready).toBe(false);
+    await current.refresh();
+    expect(state.calls).toHaveLength(0);
+    state.afterSessionRead = undefined;
+    const next = new AbortController();
+    await current.refresh(next.signal);
+    expect(state.calls.map(call => call.name)).toEqual(["get_note_review"]);
+    expect(state.readSignals).toEqual([next.signal]);
+    expect(current.snapshot().ready).toBe(true);
+    state.postgrestOffline = true;
+    await current.refresh(next.signal);
+    expect(current.snapshot().error).toContain("could not be reached");
+  });
+
   test("disposal cancels debounced work, clears subscribers and blocks later calls", async () => {
     const { state, session } = backend();
     const current = session(); await current.restore();
