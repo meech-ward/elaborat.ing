@@ -41,10 +41,12 @@ corresponding implementation and verification status.
 
 ## T34: check live drawing and writing in Claude and ChatGPT, and answer three host questions
 
-**Status:** Both desktop hosts created files and displayed the five drawings.
-The Claude iPhone app also displayed all five. Its live writes, the ChatGPT
-iPhone card behavior, signed-in panel and live-input measurements still need
-verification. See the [hosted checks](platform-notes.md#hosted-checks-on-2026-12-02).
+**Status:** Both desktop and iPhone hosts completed drawing and note writes.
+The measured Claude desktop card received one partial input. The measured
+ChatGPT desktop cards and both hosts' iPhone cards received zero partials.
+Both desktop hosts and the Claude iPhone app displayed all five drawings.
+The signed-in ChatGPT panel and its second pass remain open. See the
+[hosted checks](platform-notes.md#hosted-checks-on-2026-12-02).
 
 Run these in a new signed-in Claude chat and in ChatGPT after refreshing the
 connector, on a computer and on a phone. Record what appears in each host:
