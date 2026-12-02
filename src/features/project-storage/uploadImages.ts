@@ -11,8 +11,13 @@ export class ImageUploads {
     for (let index = 0; index < pending.changes.length; index++) {
       const change = pending.changes[index]
       if (change.op !== "asset" && !(change.op === "move" && change.asset_id)) continue
-      let local = await this.db.transaction(this.partition, "readonly", (tx) => tx.getAsset(projectId, change.asset_id!))
-      if (!local) throw new RemoteError("invalid", "The image bytes are missing from this device. Your note has not been saved to the server.")
+      const stored = await this.db.transaction(this.partition, "readonly", (tx) => tx.getAsset(projectId, change.asset_id!))
+      if (!stored) throw new RemoteError("invalid", "The image bytes are missing from this device. Your note has not been saved to the server.")
+      let local: LocalImageAsset = {
+        ...stored,
+        bytes: await copyStoredBlob(stored.bytes),
+        ...(stored.preview ? { preview: await copyStoredBlob(stored.preview) } : {}),
+      }
       let asset: ImageAsset | undefined
       if (local.uploaded || local.uploadAttempted) {
         // The RPC takes the same project lock as save_files: a missing answer
@@ -30,7 +35,7 @@ export class ImageUploads {
         // the upload finished and before a preview could be downloaded.
         local = { ...local, uploadAttempted: true }
         await this.db.transaction(this.partition, "readwrite", async (tx) => {
-          if (await tx.getProject(projectId)) await tx.putAsset(local!)
+          if (await tx.getProject(projectId)) await tx.putAsset(local)
         })
         asset = await this.remote.uploadImage(projectId, local.asset, local.bytes)
       }
@@ -40,7 +45,7 @@ export class ImageUploads {
       const verifiedPreview = local.uploaded && matchesImagePreview(local.preview, asset) ? local.preview! : await this.downloadImagePreview(projectId, asset)
       await this.db.transaction(this.partition, "readwrite", async (tx) => {
         if (!await tx.getProject(projectId)) return
-        await tx.putAsset({ ...local!, asset, preview: verifiedPreview, uploaded: true })
+        await tx.putAsset({ ...local, asset, preview: verifiedPreview, uploaded: true })
         for (const file of await tx.listFiles(projectId)) {
           if (file.asset?.id !== asset.id && file.draft?.asset?.id !== asset.id) continue
           await tx.putFile({ ...file, ...(file.asset?.id === asset.id ? { asset } : {}), ...(file.draft?.asset?.id === asset.id ? { draft: { ...file.draft, asset } } : {}) })
@@ -86,6 +91,11 @@ export class ImageUploads {
     return preview
   }
 
+}
+
+/** Keep the payload usable after overwriting the IndexedDB row that backs a WebKit Blob. */
+async function copyStoredBlob(blob: Blob): Promise<Blob> {
+  return new Blob([await blob.arrayBuffer()], { type: blob.type })
 }
 
 /** Browser-made previews may differ from the immutable preview verified by the server. */
