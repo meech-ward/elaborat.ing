@@ -56,10 +56,14 @@ import { LazyNotionExportDialog } from "@/features/exports/LazyNotionExportDialo
 import type { DocumentExportFormat } from "@/features/exports/NotionExportDialog";
 import type { LocalReviewSession, LocalReviewSnapshot } from "../suggestions/session";
 import type { SharedReviewPersistence } from "../suggestions/remote";
+import { moduleLoader, useModule } from "@/lib/moduleLoader";
 import type { StoredReviewDraft } from "../suggestions/storage";
 import { LocalSuggestionsPanel, OriginalReviewDetails } from "../suggestions/LocalSuggestionsPanel";
 import { downloadText } from "./download";
 import { loadedClient } from "@/lib/supabase/client";
+
+const reviewSessions = moduleLoader(() => import("../suggestions/session"));
+const reviewRemotes = moduleLoader(() => import("../suggestions/remote"));
 
 type Mode = EditorView;
 const NO_REVIEW: LocalReviewSnapshot = { review: null, document: null, baseRevision: null, busy: false, keeping: false, kept: true, error: null, durability: "browser", ready: true, loading: false, completedReview: null, sharedReview: null };
@@ -212,25 +216,28 @@ export function WorkspaceSession({
   const savedReviewTarget = Boolean(savedRevision && savedRevision !== ARRIVING_REVISION);
   const reviewServerId = server?.id;
   const reviewServerVersion = server?.version;
+  const supportsReview = savedReviewTarget && Boolean(localFileId && client.fileIdentity) && kindForPath(initial.path) === "note" &&
+    (!client.sharedReviews || Boolean(client.projectId && reviewServerId && reviewServerVersion));
+  // Load both independent chunks together. As with the source and rendered
+  // editors, an import canceled by a full-page navigation retries on return.
+  const sessionCode = useModule(reviewSessions, active && supportsReview);
+  const remoteCode = useModule(reviewRemotes, active && supportsReview && Boolean(client.sharedReviews));
+  const sessionModule = sessionCode.module, remoteModule = remoteCode.module;
+  const reviewLoadError = active && supportsReview && (sessionCode.error || (client.sharedReviews && remoteCode.error));
   useEffect(() => {
-    if (!savedReviewTarget || !localFileId || !client.fileIdentity || kindForPath(initial.path) !== "note" ||
-        (client.sharedReviews && (!client.projectId || !reviewServerId || !reviewServerVersion))) return;
-    let alive = true;
-    void (async () => {
-      const { LocalReviewSession } = await import("../suggestions/session");
-      let persistence: SharedReviewPersistence | undefined;
-      if (client.sharedReviews && client.projectId && reviewServerId && reviewServerVersion) {
-        const { SupabaseReviewRemote } = await import("../suggestions/remote");
-        persistence = new SupabaseReviewRemote(loadedClient(), { projectId: client.projectId, fileId: reviewServerId,
-          baseVersion: reviewServerVersion, userId: client.sharedReviews.userId });
-      }
-      if (alive) setLocalReview(current => {
-        if (current?.scope === client.persistenceKey && current.path === initial.path && current.fileKey === localFileId && current.snapshot().review) return current;
-        return new LocalReviewSession(client.persistenceKey, localFileId, initial.path, formatForFilename(initial.path), persistence);
+    if (!supportsReview || !sessionModule || !localFileId) return;
+    let remote: SharedReviewPersistence | undefined;
+    if (client.sharedReviews) {
+      if (!remoteModule || !client.projectId || !reviewServerId || !reviewServerVersion) return;
+      remote = new remoteModule.SupabaseReviewRemote(loadedClient(), {
+        projectId: client.projectId, fileId: reviewServerId, baseVersion: reviewServerVersion, userId: client.sharedReviews.userId,
       });
-    })().catch(error => { if (alive) setReviewTransferError(error instanceof Error ? error.message : String(error)); });
-    return () => { alive = false; };
-  }, [client, initial.path, localFileId, reviewServerId, reviewServerVersion, savedReviewTarget]);
+    }
+    setLocalReview(current => {
+      if (current?.scope === client.persistenceKey && current.path === initial.path && current.fileKey === localFileId && current.snapshot().review) return current;
+      return new sessionModule.LocalReviewSession(client.persistenceKey, localFileId, initial.path, formatForFilename(initial.path), remote);
+    });
+  }, [supportsReview, sessionModule, remoteModule, client, initial.path, localFileId, reviewServerId, reviewServerVersion]);
   useEffect(() => () => localReview?.dispose(), [localReview]);
   useEffect(() => {
     if (!active || !localReview || kindForPath(initial.path) !== "note") return;
@@ -1666,6 +1673,9 @@ export function WorkspaceSession({
         <OriginalReviewDetails review={reviewSnapshot.completedReview.original_bundle} completed />
         <BannerAction onClick={() => void exportPreviousReview()}>Export original review</BannerAction>
       </section>}
+      {reviewLoadError && <Banner tone="danger" action={<BannerAction onClick={() => window.location.reload()}>Reload page</BannerAction>}>
+        Suggestions could not load. {reviewLoadError}
+      </Banner>}
       {reviewTransferError && !reviewSnapshot.error && <Banner tone="danger"
         action={<BannerAction onClick={() => setReviewTransferError(null)}>Dismiss</BannerAction>}>
         {reviewTransferError}

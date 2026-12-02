@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "../browser/fixtures.ts"
-import { fakeSupabase, person, signedIn } from "../browser/fake-supabase.ts"
+import { fakeSupabase, person, quiet, signedIn } from "../browser/fake-supabase.ts"
 import { recordFrameMessages, releaseTransactions } from "../browser/rendered-support.ts"
 import { APP_URL } from "../browser/urls.ts"
 
@@ -42,6 +42,9 @@ test("the phone workbench saves a rendered edit and reopens it from the file lis
   await expect.poll(() => fake.server.content(id, "log.md")).toContain(marker)
   expect(fake.server.content(id, "log.md")?.replace(marker, "")).toBe(source)
 
+  // The save receipt can arrive while the follow-up review read is still
+  // crossing the mocked backend. Here we verify reopening a finished save.
+  await quiet(fake)
   await page.reload()
   await expect(note.getByRole("textbox", { name: "Rendered document" })).toContainText(marker)
   await expect(save(page)).toHaveCount(0)

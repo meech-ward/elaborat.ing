@@ -37,6 +37,7 @@ const urlFor = (projectId: string, path: string) =>
 // Only fixed, user-facing validation messages can cross into model context.
 // Decoder, network and database errors can include untrusted or private text.
 const publicImportErrors = new Set([
+  'Choose an external image URL. For an image already in this project, use its file path.',
   'Use a public HTTPS image URL without credentials or a custom port.',
   'The image host could not be reached.',
   'The image download timed out. Try another URL.',

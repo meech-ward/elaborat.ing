@@ -41,9 +41,10 @@ corresponding implementation and verification status.
 
 ## T34: check live drawing and writing in Claude and ChatGPT, and answer three host questions
 
-**Status:** Waiting for phone checks, a signed-in panel and live-input
-observations. Both desktop hosts created files and displayed all five gallery
-drawings. See the [hosted checks](platform-notes.md#hosted-checks-on-2026-12-02).
+**Status:** Both desktop hosts created files and displayed the five drawings.
+The Claude iPhone app also displayed all five. Its live writes, the ChatGPT
+iPhone card behavior, signed-in panel and live-input measurements still need
+verification. See the [hosted checks](platform-notes.md#hosted-checks-on-2026-12-02).
 
 Run these in a new signed-in Claude chat and in ChatGPT after refreshing the
 connector, on a computer and on a phone. Record what appears in each host:
@@ -83,7 +84,7 @@ to answer the first question.
 
 ## T35: show D2 diagrams in chats whose policy doesn't let the card run D2's engine
 
-**Status:** Done for the verified Claude desktop host. The new D2 drawing
+**Status:** Done for the verified Claude desktop and iPhone hosts. The new D2 drawing
 rendered in its chat card on 2026-12-02. Keep the existing fallback for
 other hosts and revisit a hosted layout service when a supported host needs
 it. See [platform notes](platform-notes.md#hosted-checks-on-2026-12-02).
@@ -1089,6 +1090,12 @@ matters.
   files pass 2 MiB.
 
 ## Done
+
+- The files navigation owns the keyboard-operable explorer separator through
+  `aria-owns`. The pane library requires that separator to remain a direct DOM
+  child of the group. The browser accessibility snapshot includes it in the
+  navigation. Axe's DOM-based `region` rule still flags that sibling when
+  scanning the full page.
 
 - Browser checks now verify the project menu and restored file route after
   switching projects. The early-edit Format and Notion actions run against a

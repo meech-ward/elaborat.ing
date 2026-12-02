@@ -22,7 +22,9 @@ export async function importImageURL(raw: string, options: { network?: Network; 
   const race = <T>(promise: Promise<T>) => Promise.race([promise, timeout])
   try {
     for (let redirects = 0; redirects <= 3; redirects++) {
-      if (callbackProblem(raw, callbackPolicy())) fail('Use a public HTTPS image URL without credentials or a custom port.')
+      const problem = callbackProblem(raw, callbackPolicy())
+      if (problem === 'own_host') fail('Choose an external image URL. For an image already in this project, use its file path.')
+      if (problem) fail('Use a public HTTPS image URL without credentials or a custom port.')
       const url = new URL(raw)
       url.hash = ''
       const addresses = await race(publicAddresses(url.hostname, network))

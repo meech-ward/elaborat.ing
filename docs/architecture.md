@@ -1366,9 +1366,9 @@ The production server's tools are unchanged.
   `save_files` keep no view, so ordinary saves stay plain, and the app and
   the panel update when the save lands, as for any save.
 - **Decision: a drawing grows in small saves the person can watch
-  (`draw`).** Nothing can show while a model writes one tool call, and
-  ChatGPT sends no partial input, so a drawing written in one `write_file`
-  appears all at once. `draw` (`tools/draw.ts`) adds 1 to 50 elements to a
+  (`draw`).** A single `write_file` call publishes the finished drawing
+  in one save. The workbench can show each saved batch from `draw` while
+  the model prepares the next one. `draw` (`tools/draw.ts`) adds 1 to 50 elements to a
   `.excalidraw` drawing, the labels it makes included, creating it if there
   is none, and saves through `save_files` with the version it read, as
   `write_file` does. Each call costs a model about 5 to 8 s however many

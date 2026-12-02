@@ -1,5 +1,5 @@
 import { clickAt, press } from "./rendered-support.ts"
-import { readFileSync } from "node:fs"
+import { readdirSync, readFileSync } from "node:fs"
 import { unzipSync } from "fflate"
 import { proposedSource } from "../../src/features/suggestions/review.ts"
 import { FakeProjectServer } from "../../src/features/project-storage/fakeServer.ts"
@@ -323,6 +323,50 @@ test("a background review refresh keeps Suggest changes disabled until the curre
   } finally { release() }
   await suggest.click()
   await expect(reviewOf(page).getByRole("heading", { name: "Suggesting", exact: true })).toBeVisible()
+})
+
+function sharedReviewAsset() {
+  const assets = new URL("../../dist/assets/", import.meta.url)
+  const matching = readdirSync(assets).filter(name => /^remote-[\w-]+\.js$/.test(name) &&
+    readFileSync(new URL(name, assets), "utf8").includes("get_note_review"))
+  expect(matching).toHaveLength(1)
+  return `/assets/${matching[0]}`
+}
+
+test("a reload during a review module download recovers without showing a failed review", async ({ page }) => {
+  let release = () => {}, asked = false
+  const gate = new Promise<void>(resolve => { release = resolve })
+  const asset = sharedReviewAsset()
+  await page.route(`**${asset}`, async route => {
+    if (asked) return route.continue()
+    asked = true
+    await gate
+    await route.abort()
+  })
+  await openNote(page)
+  await expect.poll(() => asked).toBe(true)
+  // Finish the interrupted download while the outgoing document can still
+  // paint, as Firefox does during a real reload.
+  await page.evaluate(() => window.dispatchEvent(new Event("beforeunload")))
+  const interrupted = page.waitForEvent("requestfailed", request => request.url().endsWith(asset))
+  release()
+  await interrupted
+  await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+  await expect(page.getByRole("alert").filter({ hasText: /import|suggestions could not load/i })).toHaveCount(0)
+  await page.reload({ waitUntil: "domcontentloaded" })
+  await startSuggesting(page)
+  await expect(reviewOf(page).getByRole("heading", { name: "Suggesting", exact: true })).toBeVisible()
+})
+
+test("a failed review module on a current note recovers after reloading the page", async ({ page, appErrors }) => {
+  appErrors.expect("Suggestions could not load.")
+  await page.route(`**${sharedReviewAsset()}`, route => route.abort(), { times: 1 })
+  await openNote(page)
+  const error = page.getByRole("alert").filter({ hasText: "Suggestions could not load." })
+  await expect(error.getByRole("button", { name: "Reload page" })).toBeVisible()
+  await expect(sourceOf(page)).toContainText(FIRST)
+  await Promise.all([page.waitForEvent("domcontentloaded"), error.getByRole("button", { name: "Reload page" }).click()])
+  await startSuggesting(page)
 })
 
 test("saving a parent never accepts its embedded child's local proposals", async ({ page }) => {
