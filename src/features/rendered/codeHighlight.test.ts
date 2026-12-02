@@ -29,10 +29,22 @@ test('HTML and script-looking text is escaped, never injected as document markup
 });
 
 /** A fresh frame must not depend on another fence having loaded its grammar. */
-async function highlightFirstFence(code: string, language: string): Promise<string | null> {
+async function highlightFirstFence(code: string, language: string, stall: "once" | "always" | null = null): Promise<[string | null, string | null]> {
   const source = `
     import { highlightCode } from ${JSON.stringify(new URL('./codeHighlight.ts', import.meta.url).href)};
-    process.stdout.write(JSON.stringify(highlightCode(${JSON.stringify(code)}, ${JSON.stringify(language)})));
+    const highlight = () => highlightCode(${JSON.stringify(code)}, ${JSON.stringify(language)});
+    const now = Date.now;
+    const stall = ${JSON.stringify(stall)};
+    let reads = 0, elapsed = 0;
+    // TextMate checks wall time between regex scans. Simulate descheduling
+    // after scanning starts without adding machine-load or timing dependencies.
+    if (stall) Date.now = () => {
+      if (stall === "always" || ++reads === 3) elapsed += 3_000;
+      return now() + elapsed;
+    };
+    const first = highlight();
+    Date.now = now;
+    process.stdout.write(JSON.stringify([first, highlight()]));
   `;
   const child = Bun.spawn([process.execPath, '--eval', source], { stdout: 'pipe', stderr: 'pipe' });
   const [output, error, exitCode] = await Promise.all([
@@ -41,23 +53,36 @@ async function highlightFirstFence(code: string, language: string): Promise<stri
     child.exited,
   ]);
   if (exitCode !== 0) throw new Error(error);
-  return JSON.parse(output) as string | null;
+  return JSON.parse(output) as [string | null, string | null];
 }
 
 test('a first Markdown fence highlights its nested JavaScript', async () => {
-  const html = await highlightFirstFence('```javascript\nconst message = "hello";\n```', 'markdown');
+  const [html] = await highlightFirstFence('```javascript\nconst message = "hello";\n```', 'markdown');
   expect(html).toContain('style="color:var(--shiki-token-keyword)">const</span>');
 }, 15_000);
 
 test('a first MDX fence highlights its nested JavaScript', async () => {
-  const html = await highlightFirstFence('```javascript\nconst message = "hello";\n```', 'mdx');
+  const [html] = await highlightFirstFence('```javascript\nconst message = "hello";\n```', 'mdx');
   expect(html).toContain('style="color:var(--shiki-token-keyword)">const</span>');
 }, 15_000);
 
 test('a cold MDX expression has time to compile its embedded grammar', async () => {
-  const html = await highlightFirstFence('{(() => { const value = 42; return value; })()}', 'mdx');
+  const [html] = await highlightFirstFence('{(() => { const value = 42; return value; })()}', 'mdx');
   expect(html).toContain('style="color:var(--shiki-token-keyword)">const</span>');
   expect(html).toContain('style="color:var(--shiki-token-keyword)">return</span>');
+}, 15_000);
+
+test('a cold MDX fence retries an interrupted scan and caches the full nested highlight', async () => {
+  const [first, repeated] = await highlightFirstFence('```javascript\nconst message = "hello";\n```', 'mdx', 'once');
+  expect(first).toContain('style="color:var(--shiki-token-keyword)">const</span>');
+  expect(repeated).toBe(first);
+}, 15_000);
+
+test('a repeatedly interrupted line falls back to source text and can highlight on a later render', async () => {
+  const [first, later] = await highlightFirstFence('const safe = "<script>";', 'js', 'always');
+  expect(first).toBeNull();
+  expect(later).toContain('style="color:var(--shiki-token-keyword)">const</span>');
+  expect(later).not.toContain('<script>');
 }, 15_000);
 
 const commonLanguages: Array<[string, string]> = [

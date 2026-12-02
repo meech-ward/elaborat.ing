@@ -1912,11 +1912,14 @@ label and source remain unchanged. Grammar data ships inside the lazy
 highlighter and is registered together on first use, so optional embedded
 languages inside Markdown/MDX are available before output is cached. This
 follows Shiki's [fine-grained bundle guidance](https://shiki.style/guide/best-performance),
-without document-time imports, network access or WebAssembly. Unknown and
-unlabelled languages, and code over 32,000 characters, keep the escaped
-plain-text fallback and the existing bounded highlight cache. The per-line
-tokenization budget is two seconds: Shiki's 500 ms default can cut a normal
-cold C++ or embedded-language line short in Firefox before caching it.
+without document-time imports, network access or WebAssembly. The per-line
+tokenization budget is two seconds because Shiki's 500 ms default can cut
+cold C++ and embedded-language lines short in Firefox. TextMate reports when
+that budget expires, but Shiki's HTML renderer otherwise consumes partial
+tokens. The shared renderer retries one interrupted line per fence with the
+warmed grammar and its original parser state. It caches only completed HTML.
+A further timeout, an unknown or missing language, or code over 32,000
+characters uses the original escaped text.
 
 Code blocks also offer **Copy code**, including plain/unknown languages,
 read-only notes, live chat cards and nested component previews. Copy takes

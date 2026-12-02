@@ -39,6 +39,24 @@ async function highlighted(page: Page) {
   }
 }
 
+test("the first MDX fence in a cold preview highlights nested JavaScript", { tag: "@mobile-parity" }, async ({ page }) => {
+  const fake = await fakeSupabase(page)
+  const user = fake.server.remote(person.id)
+  const id = crypto.randomUUID()
+  const path = "first.md"
+  const code = '{(() => { const value = 42; return value; })()}'
+  await user.createProject(id, "Cold code fence")
+  await user.saveFiles(id, crypto.randomUUID(), [{ op: "put", path, content: ["```mdx", code, "```"].join("\n") }])
+  await signedIn(page)
+  await page.goto(new URL(`projects/${id}/${path}`, APP_URL).href)
+  await showView(page, "Rendered")
+  const output = page.frameLocator(FRAME).locator('[data-code-language="mdx"] .document-code-highlight .shiki code')
+  await expect(output).toHaveText(code, { timeout: 30_000 })
+  const keywords = output.locator('span[style*="--shiki-token-keyword"]')
+  await expect(keywords.filter({ hasText: /^const$/ })).toHaveCount(1)
+  await expect(keywords.filter({ hasText: /^return$/ })).toHaveCount(1)
+})
+
 for (const format of ["md", "mdx"] as const) {
   test(`${format} highlights C++ and common compiled, config and shell aliases without rewriting fences`, async ({ page }) => {
     const fake = await fakeSupabase(page)
