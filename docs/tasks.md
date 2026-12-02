@@ -392,32 +392,21 @@ journeys, bundle budgets and the hosted flow, including the supplied script.
 
 ## T54: rendered typing keeps up in long notes
 
-**Status:** Ready
+**Status:** Done in the workbench.
 
-Each keystroke in a note's Rendered view projects the whole note again on the
-page's main thread, with one full MDX parse (`compileProjection` in
-`src/features/rendered/instrumentation.ts`): in Bun, about 3.5 ms at 2 KB,
-24 ms at 20 KB and 118 ms at 100 KB, and slower in Firefox. A `srcdoc` frame
-shares that thread, so typing in a long note stalls. Measure two options
-against a 60 KB note, in Chromium and Firefox:
+Long rendered notes (32,768 UTF-16 units and above) parse and compile their
+complete source in a dedicated worker. The page rebuilds the source mapping
+against its own editor nodes and verifies every transaction before committing.
+Short notes and browsers without worker support use the same local compiler.
 
-- Project only the block that changed. Keep each top-level block's projection
-  by its source, and for an inline edit inside one block that adds or removes
-  no line break and no syntax at the start of a line, parse only that block
-  and splice it in. Markdown reads blocks in context (setext underlines, lazy
-  continuation lines, list interruption, link reference definitions, fences,
-  HTML blocks), so either check the whole document again later, when idle,
-  or take only edits proven not to depend on it, falling back to the full
-  parse.
-- Run `prepareFluidTransaction` and `projectFluidSource` in a Web Worker
-  (prosemirror-model and @mdx-js/mdx need no DOM). The main thread stays free
-  and only the ack waits, which the frame's optimistic editing already allows.
-
-Every edit stays exact: the projection-equality check still decides it, and
-compiled code is never reused across texts, since it holds absolute island
-offsets. Done when the faster option is built, its numbers before and after
-are in the pull request, and the rendered browser specs pass in both
-browsers.
+A 61,798-byte Markdown fixture with 114 formatted paragraphs was edited one
+character at a time in the production harness. Over ten warm edits on this Mac,
+the median longest main-page timer gap fell from 48 to 18 ms in Chromium and
+from 555 to 59 ms in Firefox. Median time to commit was 71 to 101 ms in
+Chromium and 579 to 488 ms in Firefox. These measurements include concurrent
+build activity. The Chromium and Firefox regression verifies the worker starts
+and the final source is exact. The mapping round-trip test covers marks,
+nested lists, component islands and entities.
 
 ## T55: show unlisted content before independent assets
 

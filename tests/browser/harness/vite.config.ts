@@ -1,4 +1,5 @@
 import path from "node:path"
+import { fileURLToPath } from "node:url"
 import { defineConfig } from "vite"
 import react, { reactCompilerPreset } from "@vitejs/plugin-react"
 import babel from "@rolldown/plugin-babel"
@@ -20,7 +21,10 @@ export default defineConfig({
     // The frame's page for a sandbox domain, served by tests/browser/sandbox-server.ts.
     previewFrame({ sandboxDir: path.join(import.meta.dirname, "dist-sandbox") }),
   ],
-  resolve: { alias: { "@": path.resolve(import.meta.dirname, "../../../src") } },
+  resolve: { alias: {
+    // Use the package's DOM-independent named entity table in the editor and its worker.
+    "decode-named-character-reference": fileURLToPath(import.meta.resolve("decode-named-character-reference")),
+    "@": path.resolve(import.meta.dirname, "../../../src") } },
   // ES module workers, as in the app's config.
   worker: { format: "es" },
   build: {

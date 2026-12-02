@@ -696,10 +696,8 @@ export async function projectFluidSource(
         }
         const root = roots.length,
           node = block(ast, pos, root);
-        const mapped = [...nodes]
-          .reverse()
-          .find((entry) => entry.node === node)!;
-        roots.push(mapped);
+        // block records children before their parent.
+        roots.push(nodes[nodes.length - 1]);
         content.push(node);
         pos += node.nodeSize;
       }
@@ -2168,6 +2166,7 @@ export async function prepareFluidTransaction(
   projection: FluidProjection,
   steps: readonly unknown[],
   syntaxHint?: FluidSyntaxHint,
+  project: typeof projectFluidSource = projectFluidSource,
 ): Promise<{
   patches: SourcePatch[];
   text: string;
@@ -2296,7 +2295,7 @@ export async function prepareFluidTransaction(
         );
         let projecting = projections.get(updated.text);
         if (!projecting) {
-          projecting = projectFluidSource(
+          projecting = project(
             updated.text,
             snapshot.format,
             candidate.components,

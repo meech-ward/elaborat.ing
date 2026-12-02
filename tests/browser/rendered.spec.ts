@@ -68,6 +68,21 @@ for (const format of ["md", "mdx"] as const) {
   })
 }
 
+test("a long rendered note is projected off the page thread and saves exact edits", async ({ page }) => {
+  const prose = "A paragraph of ordinary prose with an entity &amp; a **bold** word. ".repeat(8)
+  const original = "Opening line.\n\n" + Array.from({ length: 115 }, (_, i) => prose + i).join("\n\n")
+  const errors: string[] = []
+  const projected = page.waitForEvent("worker", worker => /projection\.worker/.test(worker.url()))
+  await open(page, original, "md", errors)
+  const worker = await projected
+  await expect(frameOf(page).getByText("Opening line.", { exact: true })).toBeVisible()
+  await clickEnd(page, "Opening line.")
+  await page.keyboard.type(" Confirmed.")
+  await expect.poll(() => source(page)).toBe(original.replace("Opening line.", "Opening line. Confirmed."))
+  expect(await worker.evaluate(() => self.name)).toBe("note-projection")
+  expect(errors).toEqual([])
+})
+
 test("MDX components run inside the frame, and the frame loads nothing", async ({ page }) => {
   const errors: string[] = []
   const requests: string[] = []

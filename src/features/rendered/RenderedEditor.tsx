@@ -1,3 +1,4 @@
+import { projectForEditor } from './backgroundProjection';
 /**
  * RenderedEditor: the editable rendered view of a note.
  *
@@ -55,7 +56,6 @@ import { SANDBOX_ORIGIN, sandboxFrameUrl } from "./sandboxFrame";
 import { handleCodeCopyRequest } from '../../preview/codeClipboard';
 import {
   codeFenceFromParagraph,
-  projectFluidSource,
   prepareFluidTransaction,
   fluidBlockPositionFrom,
   fluidPositionForSourceOffset,
@@ -790,7 +790,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
       return;
     let cancelled = false;
     const generation = ++epoch.current;
-    projectFluidSource(document.text, document.format, componentEnvironment,
+    projectForEditor(document.text, document.format, componentEnvironment,
       provisional ? {label: deferredLabel} : undefined).then(
       (projection) => {
         if (cancelled) return;
@@ -1528,6 +1528,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
               before,
               message.steps,
               message.syntax,
+              projectForEditor,
             ),
           commit: (result) => {
             if (
@@ -1811,7 +1812,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
             const patch = imageReferencePatch(captured.snapshot.text,reference,captured.path,next,captured.snapshot.format);
             const candidate = applySourcePatches(captured.snapshot,captured.snapshot.revision,[patch]);
             // A static image can occur inside JSX. Refuse a rewrite that its exact context cannot hold.
-            await projectFluidSource(candidate.text,candidate.format,captured.projection.components);
+            await projectForEditor(candidate.text,candidate.format,captured.projection.components);
             if (!current()) return false;
             pendingFocus.current = {revision:captured.snapshot.revision + 1,offset:patch.from + patch.insert.length};
             const applied = imageTarget.current.onPatch(captured.snapshot.revision,[patch]);

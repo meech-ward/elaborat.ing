@@ -1,4 +1,5 @@
 import path from "node:path"
+import { fileURLToPath } from "node:url"
 import { defineConfig, normalizePath, type Rolldown } from "vite"
 import react, { reactCompilerPreset } from "@vitejs/plugin-react"
 import babel from "@rolldown/plugin-babel"
@@ -211,7 +212,10 @@ export default defineConfig({
     // Only in `bun run build:visualize` (see the plugin).
     bundleVisualizer(),
   ],
-  resolve: { alias: { "@": path.resolve(import.meta.dirname, "./src") } },
+  resolve: { alias: {
+    // Use the package's DOM-independent named entity table in the editor and its worker.
+    "decode-named-character-reference": fileURLToPath(import.meta.resolve("decode-named-character-reference")),
+    "@": path.resolve(import.meta.dirname, "./src") } },
   // Workers are ES modules. Firefox (at least the build the browser tests
   // use) crashes the tab when a classic worker is stopped while it is still
   // starting, as when a note closes right after it opens; module workers don't.
