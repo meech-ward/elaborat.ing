@@ -126,8 +126,21 @@ test("a note left in Split opens in Rendered on a phone", async ({ page }) => {
 test("Split has no accessibility problems at 1280", async ({ page }) => {
   await openNote(page)
   await toSplit(page)
-  // The side panels' resize handle sits outside every landmark (see projects.spec.ts).
-  const results = await new AxeBuilder({ page }).exclude('[data-slot="resizable-handle"]').analyze()
+  const divider = page.getByRole("separator", { name: "Resize the source and the rendered note", exact: true })
+  await expect(divider).toHaveAttribute("aria-valuenow", /^\d/)
+  const controls = await divider.getAttribute("aria-controls")
+  expect(await page.evaluate(id => Boolean(id && document.getElementById(id)?.querySelector(".monaco-editor")), controls)).toBe(true)
+  const before = await divider.getAttribute("aria-valuenow")
+  await divider.focus()
+  await page.keyboard.press("ArrowRight")
+  await expect(divider).not.toHaveAttribute("aria-valuenow", before!)
+  const resized = await divider.getAttribute("aria-valuenow")
+  await view(page, "Source").click()
+  await expect(divider).toHaveCount(0)
+  await toSplit(page)
+  await expect(divider).toHaveAttribute("aria-valuenow", resized!)
+  // The explorer's divider has its own landmark and keyboard checks.
+  const results = await new AxeBuilder({ page }).exclude('[aria-label="Resize explorer"]').analyze()
   expect(results.violations.map((violation) => ({ id: violation.id, nodes: violation.nodes.map((node) => node.target) }))).toEqual([])
 })
 
