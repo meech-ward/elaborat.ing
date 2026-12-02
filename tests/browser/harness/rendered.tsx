@@ -25,6 +25,7 @@ let state = {
   componentGeneration: 0,
   active: true,
 }
+let beforeNextPatchPublish: (() => void) | undefined
 let pending = false
 let lastError: string | null = null
 let imageOriginals: Record<string,ImagePreview> = {}
@@ -164,7 +165,15 @@ function App() {
         sandboxOrigin={sandboxOrigin}
         onPatch={(revision, patches) => {
           try {
-            publish({ snapshot: store.applyPatches(revision, patches) })
+            const next = store.applyPatches(revision, patches)
+            const beforePublish = beforeNextPatchPublish
+            if (beforePublish) {
+              beforeNextPatchPublish = undefined
+              queueMicrotask(() => {
+                beforePublish()
+                publish({ snapshot: store.snapshot() })
+              })
+            } else publish({ snapshot: next })
             return true
           } catch {
             return false
@@ -200,7 +209,8 @@ const harness = {
   load: (text: string, format: DocumentSnapshot["format"], images?: Record<string, ImagePreview>) => publish({ snapshot: store.replaceDocument(text, format), resources: undefined, images }),
   /** The person's edit in the Source view: the same note, so the same editor and frame. */
   edit: (text: string) => publish({ snapshot: store.setText(text) }),
-  source: () => state.snapshot.text,
+  beforeNextPatchPublish: (callback: () => void) => { beforeNextPatchPublish = callback },
+  source: () => store.snapshot().text,
   state: () => ({ revision: state.snapshot.revision, pending, error: lastError }),
   setResources: (resources: Record<string, string>) => publish({ resources }),
   /** Image pixels by the key a note's image reference resolves to, as the workbench passes them. */

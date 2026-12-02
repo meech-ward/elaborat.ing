@@ -521,6 +521,9 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   const sentModules = useRef(new Set<string>());
   // What the frame was last told (Exposed above).
   const authority = useRef<Exposed | null>(null);
+  const epoch = useRef(0);
+  // A frame edit reaches the source store before React publishes that snapshot.
+  const acceptedFrameEdit = useRef<{ base: DocumentSnapshot; projection: Exposed; port: MessagePort } | null>(null);
   const snapshotAlive = useRef(true);
   const snapshotPreparing = useRef(false);
   const [snapshotRequested,setSnapshotRequested] = useState(false);
@@ -595,15 +598,25 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   const activatedDocumentAction = useEffectEvent((event: MessageEvent, frame: Window) => {
     const current = authority.current;
     const snapshot = latestDocument.current;
-    if (!current || current.text !== snapshot.text || current.revision !== snapshot.revision) return;
+    if (!current) return;
     const checked = checkChildMessage({data:event.data,source:event.source,expectedSource:frame,session,revision:current.revision});
     if (!checked.ok) return;
     const message = checked.message;
-    if (message.kind !== 'document-embed-action' && !(message.kind === 'shortcut' && message.key === 's' && (message.meta || message.ctrl) && !message.alt)) return;
     const activation = (navigator as Navigator & {userActivation?:{isActive:boolean}}).userActivation;
     if (activation?.isActive !== true) return;
-    if (message.kind === 'document-embed-action') embedController.current?.handle(message, true);
-    else if (externalFrame) onSave?.();
+    const matchesSnapshot = current.text === snapshot.text && current.revision === snapshot.revision;
+    if (message.kind === 'document-embed-action') {
+      if (matchesSnapshot) embedController.current?.handle(message, true);
+      return;
+    }
+    if (message.kind !== 'shortcut' || message.key !== 's' || (!message.meta && !message.ctrl) || message.alt) return;
+    if (!active || current.identity !== documentId || current.path !== documentPath || current.format !== snapshot.format) return;
+    if (!matchesSnapshot) {
+      const accepted = acceptedFrameEdit.current;
+      if (accepted?.projection !== current || accepted.base !== snapshot ||
+        accepted.port !== portRef.current || current.epoch !== epoch.current) return;
+    }
+    if (externalFrame) onSave?.();
     else frameRef.current?.dispatchEvent(new KeyboardEvent('keydown', {
       key:'s',code:'KeyS',metaKey:message.meta,ctrlKey:message.ctrl,
       bubbles:true,cancelable:true,
@@ -702,7 +715,6 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     null,
   );
   const hasExposed = exposed !== null;
-  const epoch = useRef(0);
   const imageTarget = useRef({documentId,documentPath,active,onPatch});
   const imageReadInFlight = useRef<{key:string;preview?:ImagePreview;identity?:number;path:string;text:string;revision:number;format:DocumentSnapshot['format'];port:MessagePort;reader:NonNullable<RenderedEditorProps['onReadImage']>} | null>(null);
   useLayoutEffect(() => {
@@ -738,7 +750,10 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     pendingOwners.current = { fluid: false, draft: false };
     pendingChangeListener.current?.(false);
   }, []);
-  useLayoutEffect(() => {latestDocument.current = document;});
+  useLayoutEffect(() => {
+    latestDocument.current = document;
+    if (acceptedFrameEdit.current?.base !== document) acceptedFrameEdit.current = null;
+  }, [document]);
   useLayoutEffect(() => {
     if (componentPending || componentFailure) {
       authority.current = null;
@@ -1620,6 +1635,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
             // The caret after the edit, in the document the source makes.
             const place = result.nearest;
             const after = place ? { anchor: place(message.after.anchor), head: place(message.after.head) } : message.after;
+            const base = latestDocument.current;
             authority.current = next;
             if (
               onPatch(before.revision, result.patches, {
@@ -1631,6 +1647,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
               authority.current = before;
               throw new Error("Source rejected the rendered transaction.");
             }
+            acceptedFrameEdit.current = latestDocument.current === base ? { base, projection: next, port } : null;
             setExposed(next);
             setEditNotice(null);
             onError?.(null);
