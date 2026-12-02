@@ -56,6 +56,7 @@ import { pencilSoundOn, setPencilSound } from '@/features/sketch/pencilSetting.t
 import { mergeLibraryUpdate, snapshotLibraryState } from './merge.ts';
 import type { LibrarySnapshot } from './merge.ts';
 import type { DrawingCanvasProps, DrawingScene } from './types.ts';
+import { drawingPasteMenu } from './contextMenuPaste.ts';
 import { ensureGeneratedNativeFont } from './nativeFontReady.ts';
 import { initialCanvasAppState } from './initialCanvasAppState.ts';
 import { arrivingElements, withOpacities } from './drawIn.ts';
@@ -334,6 +335,7 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
   const presentRef = useRef(present);
   const onChangeRef = useRef(onChange);
   const onErrorRef = useRef(onError);
+  const imagePasteRef = useRef(props.onImageFiles);
   const onScrollRef = useRef(onScrollChange);
   const onShownRef = useRef(onShown);
   const commentsRef = useRef(comments);
@@ -347,6 +349,7 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
   useEffect(() => {
     onChangeRef.current = onChange;
     onErrorRef.current = onError;
+    imagePasteRef.current = !viewOnly && props.active !== false ? props.onImageFiles : undefined;
     onScrollRef.current = onScrollChange;
     onShownRef.current = onShown;
     commentsRef.current = comments;
@@ -686,6 +689,11 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
   }, []);
 
   const handleLibraryChange: NativeOnChange = (elements, appState, files) => {
+    if (appState.contextMenu && props.onImageFiles && !viewOnly && props.active !== false) {
+      const menu = drawingPasteMenu(appState.contextMenu, appState, () =>
+        wrapperRef.current?.isConnected && imagePasteRef.current ? { scene: rawRef.current, insert: imagePasteRef.current } : null);
+      if (menu) apiRef.current?.updateScene({ appState: { contextMenu: menu }, captureUpdate: 'NEVER' });
+    }
     ui.set(canvasUiFrom(appState, ui.get()));
     layoutPins(elements, appState);
     let current: LibrarySnapshot;
