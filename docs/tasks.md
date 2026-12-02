@@ -801,9 +801,11 @@ matters.
   `Function('return this')` in `decimal.js-light` and indirect `eval` in
   `format`. Keep host CSP as the runtime boundary and avoid third-party source
   rewrites in an unrelated feature change.
-- A late sync completion that recovered a conflicting project id can navigate
-  back to that project after the person has left its page. Guard rekey-driven
-  navigation against an unmounted page without losing the recovered project.
+- If sync has reassigned a project's ID and is slow to finish, the still-open
+  workbench can briefly report “This project is not on this device.” With a
+  file tab open, leaving can show the same error until the new URL opens.
+  The delayed recovery tests in `tests/browser/projects.spec.ts` exercise
+  this interval. Keep draft protection when updating that view.
 - During mixed-version use, an old tab can clear and repeat an identical
   stopped state before a new tab observes it, leaving the optional prior
   explanation until the next new-version retry. A future storage revision
