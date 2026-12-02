@@ -326,7 +326,7 @@ above the choices. */
    comments, except in Split, where the uncovered half is too narrow to
    share its top with the focus panel. */
 .wb-native-view[data-canvas-bleed] > [data-canvas-stage] {
-  --canvas-area-top: 60px;
+  --canvas-area-top: max(60px, var(--canvas-notice-bottom, 0px));
   --canvas-area-left: var(--canvas-left, 0px);
   --canvas-area-right: var(--canvas-right, 0px);
 }
@@ -334,7 +334,7 @@ above the choices. */
   --canvas-area-left: var(--canvas-split, 50%);
 }
 .wb-app[data-focus="true"] .wb-native-view[data-canvas-bleed]:not([data-view="split"]) > [data-canvas-stage] {
-  --canvas-area-top: 0px;
+  --canvas-area-top: var(--canvas-notice-bottom, 0px);
 }
 .wb-native-view[data-canvas-bleed] .excalidraw .layer-ui__wrapper {
   top: var(--canvas-area-top);
@@ -348,7 +348,7 @@ above the choices. */
   margin-top: 58px;
 }
 .wb-native-view[data-canvas-bleed] .excalidraw .sidebar {
-  top: 76px;
+  top: max(76px, calc(var(--canvas-notice-bottom, 0px) + 16px));
   right: calc(var(--canvas-area-right) + 16px);
   bottom: 16px;
   border-radius: var(--radius-menu);
