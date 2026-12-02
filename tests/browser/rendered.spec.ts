@@ -37,6 +37,36 @@ async function clickEnd(page: Page, text: string) {
   await page.mouse.click(frame!.x + box.x, frame!.y + box.y)
 }
 
+test("the frame save shortcut uses the accepted source before React publishes its revision", async ({ page }) => {
+  const initial = "A short note.\n"
+  await open(page, initial, "md", [])
+  const frame = frameOf(page)
+  await expect(frame.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'true')
+  await page.evaluate(() => {
+    // Replay the active frame’s real shortcut at the exact point the source
+    // accepts the edit, before React publishes its new revision.
+    window.addEventListener("message", function hold(event) {
+      if (event.data?.kind !== "shortcut" || event.data.key !== "s") return
+      window.removeEventListener("message", hold, true)
+      window.renderedHarness.beforeNextPatchPublish(() => {
+        window.addEventListener("keydown", key => {
+          if (key.key === "s" && (key.ctrlKey || key.metaKey)) document.body.dataset.savedSource = window.renderedHarness.source()
+        }, { once: true })
+        window.dispatchEvent(event)
+      })
+      document.body.dataset.saveQueued = "true"
+    }, true)
+  })
+  await clickEnd(page, "A short note.")
+  await page.keyboard.press("ArrowRight")
+  await page.keyboard.press("ControlOrMeta+s")
+  await expect(page.locator("body")).toHaveAttribute("data-save-queued", "true")
+  await page.keyboard.insertText(" Updated.")
+  const edited = "A short note. Updated.\n"
+  await expect.poll(() => source(page)).toBe(edited)
+  await expect(page.locator("body")).toHaveAttribute("data-saved-source", edited)
+})
+
 test("typing in a rendered paragraph changes exactly that text in the source", async ({ page }) => {
   const errors: string[] = []
   const original = "# A note\n\nHello world.\n\nLeft *alone* here.\n"

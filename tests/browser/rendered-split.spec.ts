@@ -180,5 +180,5 @@ test("Cmd+S pressed inside the rendered note saves it", async ({ page }) => {
   // Once the edit has reached the document (Save is enabled), Cmd+S in the frame saves it.
   await expect(page.getByRole("button", { name: "Save", exact: true })).toBeEnabled()
   await paragraph.press("ControlOrMeta+s")
-  await expect.poll(() => fake.server.content(id, PATH)).toContain("Saved from the frame.")
+  await expect.poll(() => fake.server.content(id, PATH)).toBe(NOTE.replace("First paragraph here.", "First paragraph here. Saved from the frame."))
 })

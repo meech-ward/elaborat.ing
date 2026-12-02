@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { ChatGPTButton, ChatGPTPlanLabel } from "@/features/design-system"
-import { connectPlan, disconnectPlan, fetchPlanStatus, KeeperError, type PlanStatus } from "./api"
+import { connectPlan, disconnectPlan, KeeperError, type PlanStatus, watchPlanStatus } from "./api"
 
 type State = { kind: "loading" } | { kind: "ready"; status: PlanStatus } | { kind: "failed"; message: string }
 
@@ -16,16 +16,10 @@ export function PlanSettings() {
   const [state, setState] = useState<State>({ kind: "loading" })
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
-  useEffect(() => {
-    let alive = true
-    fetchPlanStatus().then(
-      (status) => alive && setState({ kind: "ready", status }),
-      (error: unknown) => alive && setState({ kind: "failed", message: messageOf(error) }),
-    )
-    return () => {
-      alive = false
-    }
-  }, [])
+  useEffect(() => watchPlanStatus(
+    status => setState({ kind: "ready", status }),
+    error => setState({ kind: "failed", message: messageOf(error) }),
+  ), [])
   const status = state.kind === "ready" ? state.status : null
   const connected = Boolean(status?.connected && status.plan)
   return (

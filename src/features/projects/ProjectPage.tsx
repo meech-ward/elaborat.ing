@@ -86,6 +86,8 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
     setError(null)
     try {
       const outcome = await library.syncProject(projectId, retryStopped, projectRequests.controller.signal)
+      // The library keeps the recovered files even if this page has since closed.
+      if (projectRequests.controller.signal.aborted) return
       if (outcome.projectId !== projectId) {
         await navigate({ href: projectHref(outcome.projectId), replace: true, ignoreBlocker: true })
       } else if (isCurrent()) {

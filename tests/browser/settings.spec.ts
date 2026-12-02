@@ -78,6 +78,43 @@ test("Settings opens from the home page", { tag: "@mobile-parity" }, async ({ pa
   await expect(page.getByRole("dialog", { name: "Settings" }).getByRole("combobox", { name: "Palette" })).toContainText("Supabase Green")
 })
 
+test("Settings handles a failed plan check and cancels pending checks on close or navigation", { tag: "@mobile-parity" }, async ({ page }) => {
+  await fakeSupabase(page)
+  await page.addInitScript(() => {
+    const fetch = window.fetch.bind(window)
+    window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+      if (input !== "/chatgpt/status") return fetch(input, init)
+      const attempt = Number(sessionStorage.getItem("plan-requests")) + 1
+      sessionStorage.setItem("plan-requests", String(attempt))
+      if (attempt === 1) return Promise.reject(new TypeError("Connection unavailable"))
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          sessionStorage.setItem("cancelled-plan-request", String(attempt))
+          reject(init.signal?.reason)
+        }, { once: true })
+      })
+    }) as typeof window.fetch
+  })
+
+  await page.goto(new URL("support", APP_URL).href)
+  const open = page.getByRole("button", { name: "Open Settings" })
+  const dialog = page.getByRole("dialog", { name: "Settings" })
+  await open.click()
+  await expect(dialog.getByText("The ChatGPT connection is not running here.", { exact: false })).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(dialog).toBeHidden()
+
+  await open.click()
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem("plan-requests"))).toBe("2")
+  await page.keyboard.press("Escape")
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem("cancelled-plan-request"))).toBe("2")
+
+  await open.click()
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem("plan-requests"))).toBe("3")
+  await page.goto(new URL("sign-up", APP_URL).href)
+  expect(await page.evaluate(() => sessionStorage.getItem("cancelled-plan-request"))).toBe("3")
+})
+
 test("the code editor and the drawing canvas take the chosen palette's colours, and the drawing stays unchanged", async ({ page }) => {
   const cherry = palettes.find((palette) => palette.id === "cherry-paper")!.light
   const scene = `${JSON.stringify({ type: "excalidraw", version: 2, elements: [], appState: { viewBackgroundColor: "#ffffff" }, files: {} })}\n`

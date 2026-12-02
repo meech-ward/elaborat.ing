@@ -488,7 +488,9 @@ on the projects home.
 **Decision: project ids are chosen by the client**, so projects can be created
 offline. If `create_project` answers "Project unavailable", the id already
 belongs to someone else: the client gives its local project a fresh id and
-never saves to the refused one.
+never saves to the refused one. If that project is still open when sync
+finishes, its page follows the new id. After the person leaves, the recovered
+files stay available from the projects list.
 
 **Decision: projects live on the device and sync per file.** The browser keeps
 every file in IndexedDB with three layers: the server's copy as last seen (id,

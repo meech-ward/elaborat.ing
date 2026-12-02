@@ -785,13 +785,6 @@ matters.
   is not a drawing failed once under parallel load (it passed 16 runs alone).
   Keep the assertions and use their traces to distinguish readiness races from
   application regressions.
-- A Save shortcut pressed in a rendered note's frame is dropped when it
-  arrives between an edit's acceptance and its React commit:
-  `activatedDocumentAction` (`src/features/rendered/RenderedEditor.tsx`)
-  checks the authority against the last committed document, and no keydown
-  follows. It is why `rendered-split.spec.ts`'s "Cmd+S pressed inside the
-  rendered note saves it" fails about 1 run in 6 under load. Check the
-  shortcut against the authority, or hold it until the commit.
 - Under Bun 1.3.10 on a Mac, Shiki does not read end-of-line JavaScript
   comments as comments, so their annotations (`// [!code focus]`) are ignored
   and `codeHighlight.test.ts`'s "comment annotations highlight ranges, focus
@@ -806,9 +799,11 @@ matters.
   `Function('return this')` in `decimal.js-light` and indirect `eval` in
   `format`. Keep host CSP as the runtime boundary and avoid third-party source
   rewrites in an unrelated feature change.
-- A late sync completion that recovered a conflicting project id can navigate
-  back to that project after the person has left its page. Guard rekey-driven
-  navigation against an unmounted page without losing the recovered project.
+- If sync has reassigned a project's ID and is slow to finish, the still-open
+  workbench can briefly report “This project is not on this device.” With a
+  file tab open, leaving can show the same error until the new URL opens.
+  The delayed recovery tests in `tests/browser/projects.spec.ts` exercise
+  this interval. Keep draft protection when updating that view.
 - During mixed-version use, an old tab can clear and repeat an identical
   stopped state before a new tab observes it, leaving the optional prior
   explanation until the next new-version retry. A future storage revision
@@ -912,12 +907,10 @@ matters.
   `markdownForm` (`src/features/rendered/nearestForm.ts`) drops spaces only at
   the start of a paragraph or heading: drop spaces and tabs right after a
   `hard_break` too.
-- Typing anywhere in a paragraph that holds a soft line break (a newline
-  typed in Source) turns the break into a space in the saved note, in both
-  browsers: prosemirror-view reads typed text back with
-  `preserveWhitespace: true`, which reads a newline as a space, and the result
-  is writable. Paragraphs with `whitespace: "pre"` may fix it; check how
-  pasting parses then.
+- **Done.** Typing in Rendered preserves soft line breaks entered in Source,
+  including inside bold text. Chromium and Firefox saved and reopened the
+  original newline. Browser checks also cover CRLF, explicit hard breaks,
+  multiline plain-text paste and formatted HTML paste.
 - Typing right after a soft line break that has a space before it can make
   it a hard break, and the edit is refused.
 - After a held line break (Shift+Enter at the end of a line), Home, PageUp

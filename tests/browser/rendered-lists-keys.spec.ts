@@ -315,6 +315,38 @@ test.describe("in the harness", () => {
     await expect(page.getByText(NOT_APPLIED)).toHaveCount(0)
   })
 
+  test("typing in bold across a source soft break keeps its marks, line endings and hard break", async ({ page }) => {
+    const initial = "**First\r\nsecond** and third\\\r\nfourth."
+    const mark = await load(page, initial, "mdx", /^First/)
+    await clickAt(page, "second", "First\nse".length)
+    await page.keyboard.type("X")
+    await accepted(page, mark)
+    await expect.poll(() => source(page)).toBe(initial.replace("second", "seXcond"))
+    await expect(frameOf(page).locator(".ProseMirror strong")).toHaveText("First\nseXcond")
+    await expect(lineBreaks(page)).toHaveCount(1)
+  })
+
+  test("pasting plain text and external HTML into softly broken prose keeps their clipboard whitespace rules", async ({ page }) => {
+    const initial = "first\nlast."
+    for (const [type, value, expected] of [
+      ["text/plain", "one  two\nthree", "one  two\n\nthree"],
+      ["text/html", "<p>one\n   <strong>two</strong></p>", "one **two**"],
+    ]) {
+      const mark = await load(page, initial, "md", /^first/)
+      await clickAt(page, "last.", initial.length - 1)
+      await press(page, "ArrowRight")
+      await frameOf(page).locator(".ProseMirror").evaluate((editor, [type, value]) => {
+        const clipboard = new DataTransfer()
+        clipboard.setData(type, value)
+        const event = new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: clipboard })
+        Object.defineProperty(event, "clipboardData", { value: clipboard })
+        editor.dispatchEvent(event)
+      }, [type, value])
+      await accepted(page, mark)
+      await expect.poll(() => source(page)).toBe(initial + expected)
+    }
+  })
+
   test("a line break typed over a word at the end of a line takes the word out, and it stays out when the caret leaves", async ({ page }) => {
     const mark = await load(page, "alpha bravo\n\nNext line.\n", "md", /^alpha bravo$/)
     await clickAt(page, "alpha bravo", 6)
@@ -444,7 +476,7 @@ test.describe("in the app", () => {
   test.describe.configure({ timeout: 60_000 })
   const NOTE = "# Steps\n\n- alpha\n- bravo\n- charlie\n\nTail paragraph.\n"
 
-  async function openNote(page: Page, note = NOTE) {
+  async function openNote(page: Page, note = NOTE, ready = /^bravo$/) {
     const fake = await fakeSupabase(page)
     const remote = fake.server.remote(person.id)
     const id = crypto.randomUUID()
@@ -453,10 +485,25 @@ test.describe("in the app", () => {
     await signedIn(page)
     await page.goto(new URL(`projects/${id}/notes/lists.md`, APP_URL).href)
     await page.getByRole("button", { name: "Rendered" }).click()
-    await expect(paragraph(page, /^bravo$/)).toBeVisible({ timeout: 15_000 })
+    await expect(paragraph(page, ready)).toBeVisible({ timeout: 15_000 })
+    return { id, server: fake.server }
   }
   const items = (page: Page) => frameOf(page).locator(".ProseMirror li")
   const nested = (page: Page) => frameOf(page).locator(".ProseMirror li li")
+
+  test("typing after a source soft break preserves the saved note across reload", async ({ page }) => {
+    const initial = "# Pastelwood\n\nPastelwood\nNext."
+    const added = " Saved from rendered."
+    const { id, server } = await openNote(page, initial, /^Pastelwood/)
+    await clickAt(page, "Next.", "Pastelwood\nNext.".length - 1)
+    await press(page, "ArrowRight")
+    await page.keyboard.type(added)
+    await page.keyboard.press("ControlOrMeta+s")
+    await expect.poll(() => server.content(id, "notes/lists.md")).toBe(initial + added)
+    await page.reload()
+    await page.getByRole("button", { name: "Rendered" }).click()
+    await expect.poll(() => paragraph(page, /^Pastelwood/).textContent()).toBe("Pastelwood\nNext." + added)
+  })
 
   test("Ctrl+Z after Tab in a list puts the caret back in the item, and Ctrl+Shift+Z keeps it there", async ({ page }) => {
     await openNote(page)

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { AssistantPanel, AssistantSheet, ChatGPTMark, confirmAction, type AssistantBodyProps } from "@/features/design-system"
-import { connectPlan, fetchPlanStatus, KeeperError } from "./api"
+import { connectPlan, KeeperError, watchPlanStatus } from "./api"
 import { chatFor } from "./chat"
 import { statusOf, type Connection } from "./status"
 import type { AssistantProps } from "./LazyAssistant"
@@ -46,14 +46,10 @@ export function AssistantView({ host, compact, open, onOpenChange, onBusyChange,
   // The connection is checked each time the panel opens (and on Try again).
   useEffect(() => {
     if (!open) return
-    let alive = true
-    fetchPlanStatus().then(
-      (status) => alive && setConnection({ kind: "ready", status }),
-      (error: unknown) => alive && setConnection({ kind: "failed", error: error instanceof KeeperError ? error.planError : { error: "error", message: String(error) } }),
+    return watchPlanStatus(
+      status => setConnection({ kind: "ready", status }),
+      error => setConnection({ kind: "failed", error: error instanceof KeeperError ? error.planError : { error: "error", message: String(error) } }),
     )
-    return () => {
-      alive = false
-    }
   }, [open, attempt])
 
   useEffect(() => onBusyChange(state.running), [state.running, onBusyChange])

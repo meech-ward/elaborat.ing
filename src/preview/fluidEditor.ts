@@ -21,7 +21,7 @@ import {
   sinkListItem,
   wrapInList,
 } from "prosemirror-schema-list";
-import { Fragment, type Node as PMNode } from "prosemirror-model";
+import { DOMParser, Fragment, type Node as PMNode, type ParseOptions } from "prosemirror-model";
 import { ReplaceStep, Step, type Mapping } from "prosemirror-transform";
 import { fluidSchema } from "../features/rendered/fluidSchema";
 import {
@@ -47,6 +47,15 @@ import type {
 } from "../features/rendered/protocol";
 import { blockShape, isStructuralHistoryBoundary } from "../features/source/renderedHistory";
 import { isReadOnly } from "./readOnly";
+
+/** The editable DOM already contains Markdown's soft breaks as literal newlines. */
+class EditorDOMParser extends DOMParser {
+  override parse(dom: Node, options: ParseOptions = {}): PMNode {
+    return super.parse(dom, { ...options, preserveWhitespace: "full" });
+  }
+}
+// Clipboard input uses parseSlice and keeps the schema's standard whitespace rules.
+const editorDOMParser = new EditorDOMParser(fluidSchema, DOMParser.fromSchema(fluidSchema).rules);
 
 type Selection = { anchor: number; head: number };
 type Operation = {
@@ -357,6 +366,7 @@ export class FluidEditor {
         return true;
       };
     this.view = new EditorView(mount, {
+      domParser: editorDOMParser,
       state: EditorState.create({
         schema: fluidSchema,
         plugins: [

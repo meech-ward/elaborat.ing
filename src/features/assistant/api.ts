@@ -34,10 +34,10 @@ export function post(path: string, body: unknown, signal?: AbortSignal): Promise
   return fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal })
 }
 
-async function call<T>(path: string, body: unknown = {}, signal?:AbortSignal): Promise<T> {
+async function call<T>(path: string, body: unknown = {}, signal?: AbortSignal): Promise<T> {
   let response: Response
   try {
-    response = await post(path, body,signal)
+    response = await post(path, body, signal)
   } catch {
     signal?.throwIfAborted()
     throw new KeeperError({ error: "error", message: NOT_RUNNING })
@@ -48,7 +48,37 @@ async function call<T>(path: string, body: unknown = {}, signal?:AbortSignal): P
   return json as T
 }
 
-export const fetchPlanStatus = (signal?:AbortSignal) => call<PlanStatus>("/chatgpt/status",{},signal)
+/** Read once for the open view. A suspended page resumes an unfinished check. */
+export function watchPlanStatus(ready: (status: PlanStatus) => void, failed: (error: unknown) => void) {
+  const events = new AbortController()
+  let reading: AbortController | undefined
+  const pause = () => reading?.abort()
+  const check = () => {
+    if (document.hidden || (reading && !reading.signal.aborted)) return
+    const request = new AbortController()
+    reading = request
+    void call<PlanStatus>("/chatgpt/status", {}, request.signal).then(
+      status => {
+        if (request.signal.aborted) return
+        events.abort()
+        ready(status)
+      },
+      error => {
+        if (request.signal.aborted) return
+        events.abort()
+        failed(error)
+      },
+    )
+  }
+  window.addEventListener("pagehide", pause, { signal: events.signal })
+  window.addEventListener("pageshow", check, { signal: events.signal })
+  document.addEventListener("visibilitychange", () => document.hidden ? pause() : check(), { signal: events.signal })
+  check()
+  return () => {
+    events.abort()
+    pause()
+  }
+}
 
 /** Starts Sign in with ChatGPT; the page goes to OpenAI and comes back here. `consent` asks again for plan use. */
 export async function connectPlan(consent = false): Promise<void> {
