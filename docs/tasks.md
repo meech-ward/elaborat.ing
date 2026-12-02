@@ -522,7 +522,7 @@ consent, revision, cancellation and offline regressions accompany the new checks
 
 ## T60: prove custom component capture inside the existing sandbox
 
-**Status:** Waiting (maintainer authorization to implement the feasibility check)
+**Status:** Done. The [capture findings](component-exports.md#verified-capture-behavior) cover Chromium, Firefox, WebKit and installed Safari.
 
 Follow [custom component exports and links](component-exports.md). Compare
 the exact published browser capture candidates against the production opaque
@@ -540,7 +540,7 @@ implementation only when the checks pass. This task changes no share access.
 
 ## T61: preserve visual custom components in Notion and Google Docs exports
 
-**Status:** Waiting (T60 and maintainer authorization to implement)
+**Status:** Implemented in the shared exporter. Chromium and Firefox verify the ZIP and DOCX, matched live and offscreen views, output pixels, value omission and cached offline repeat. See the [import checks](component-exports.md#verified-capture-behavior).
 
 Implement the proved path from [the proposal](component-exports.md) in common
 export preparation. Keep supported content editable and drawing/image exports

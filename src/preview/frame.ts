@@ -25,6 +25,7 @@ export function buildPreviewSrcdoc(embed?: DocumentFrameBootstrap, scriptUrl?: s
 
 /** Each frame module's code, as a file of its own that loads the first time a frame asks for it. */
 const FRAME_MODULE_CODE: Record<FrameModuleName, () => Promise<{ code: string }>> = {
+  capture: () => import("virtual:preview-frame/capture"),
   charts: () => import("virtual:preview-frame/charts"),
   highlighter: () => import("virtual:preview-frame/highlighter"),
 };

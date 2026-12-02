@@ -22,8 +22,8 @@ if (embeddedDocument && appParent) for (let depth = 1; depth < config.ancestor; 
 let port: MessagePort | null = null;
 
 /** Send the app a message. Nothing goes before the app has answered `ready`. */
-export function postToParent(message: unknown): void {
-  port?.postMessage(message);
+export function postToParent(message: unknown, transfer: Transferable[] = []): void {
+  port?.postMessage(message, transfer);
 }
 
 /**

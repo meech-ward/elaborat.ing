@@ -26,14 +26,12 @@ The shared conversion pipeline also powers [Notion export](notion-export.md).
 It expands embedded notes, creates native drawing and diagram images, captures
 matching current component output where available, and uses an isolated
 temporary preview for unopened components. Interactive components become
-static content. Custom form inputs and CSS layouts are not preserved; labels
-can run together when their layout came only from CSS. Unsupported content
-produces visible source or placeholders and conversion notes for review.
+static content. Bounded visual custom components retain their CSS layout,
+button labels and empty field boxes in an embedded PNG. The DOCX uses the
+component's CSS width and page limits, with authored alternative text where
+available. Unsupported content produces visible source or placeholders and
+conversion notes. See [capture behavior and limits](component-exports.md#verified-capture-behavior).
 Google Docs may change formatting on import.
-
-The [component export proposal](component-exports.md) covers an image fallback
-for visual custom components and links back to their document location.
-Whole-component PNG capture and these link targets are not implemented yet.
 
 In a project, current root and retained child drafts are included. In an
 unlisted reader, one saved shared bundle is frozen for the operation; reads
@@ -52,8 +50,8 @@ The source graph, image validation, immutable identities, quotas, cancellation
 and opaque-frame snapshot checks are shared with the Notion exporter. It
 never fetches remote document images or gives component code network access.
 A completed file is required before **Download DOCX** becomes available.
-The [progressive loading follow-ups](progressive-loading.md) remain pending;
-this explicit export action does not implement that app-wide loading pass.
+The [progressive loading checks](progressive-loading.md) cover the app before
+anyone opens the export dialog.
 
 ## Verification
 

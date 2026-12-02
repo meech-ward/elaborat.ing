@@ -1256,7 +1256,7 @@ export function WorkspaceSession({
     },
     run: () => { if (componentGate.kind === "ask") componentGate.run(); },
     sourceSnapshot: () => ({text: store.snapshot().text, pending: renderedPendingRef.current}),
-    exportSnapshot: () => localReview?.snapshot().review ? null : renderedApi.current?.exportSnapshot() ?? null,
+    exportSnapshot: signal => localReview?.snapshot().review ? null : renderedApi.current?.exportSnapshot(signal) ?? null,
   }), [documentEmbeds, initial.path, localReview, openFile, readOnly, doWrite, componentGate, store]);
   // What embedded copies show. A save of the tree also asks each session
   // whether an edit has just begun (sourceSnapshot), so none is skipped.
@@ -1466,10 +1466,10 @@ export function WorkspaceSession({
     sources.set(displayName, source);
     return {source, sources};
   }, [client, displayName, documentEmbeds, settle, store]);
-  const existingNotionSnapshot = useCallback((path: string, source: string) => {
-    const registered = documentEmbeds?.exportSnapshot(path, source);
+  const existingNotionSnapshot = useCallback((path: string, source: string, signal?: AbortSignal) => {
+    const registered = documentEmbeds?.exportSnapshot(path, source, signal);
     if (registered) return registered;
-    return !localReview?.snapshot().review && path === displayName && source === store.snapshot().text ? renderedApi.current?.exportSnapshot() ?? null : null;
+    return !localReview?.snapshot().review && path === displayName && source === store.snapshot().text ? renderedApi.current?.exportSnapshot(signal) ?? null : null;
   }, [displayName, documentEmbeds, localReview, store]);
   const notionProjectFileUrl = useCallback((path: string) => client.projectId
     ? `${location.origin}/projects/${encodeURIComponent(client.projectId)}/${path.split('/').map(encodeURIComponent).join('/')}` : null,
