@@ -42,8 +42,10 @@ export async function drawDiagram(path: string, { source, canvas, layout }: Diag
   if (!result.ok) {
     const message = result.diagnostics[0]?.message ?? "The diagram could not be laid out."
     if (message === LAYOUT_TIMEOUT) return { problem: "drawing", message }
-    // Where the engine does not run, every source fails as one with an error does: a diagram that surely lays out tells them apart.
-    return (await compileD2Diagram(SURE)).ok ? { problem: "source", message: d2ErrorLines(path, message).join("; ") } : { problem: "engine", message }
+    const diagnostics = d2ErrorLines(path, message)
+    if (diagnostics) return { problem: "source", message: diagnostics.join("; ") }
+    // A D2 diagnostic proves the engine ran. Probe only ambiguous plain-text failures.
+    return (await compileD2Diagram(SURE)).ok ? { problem: "source", message } : { problem: "engine", message }
   }
   const drawn = drawingSvg(parseDrawing(JSON.stringify({ elements: result.scene.elements })), MAX_SVG_CHARS, { diagram: true })
   if (!("svg" in drawn)) return { problem: "drawing", message: drawn.problem === "empty" ? "The diagram is empty." : "The diagram is too big to show here." }
