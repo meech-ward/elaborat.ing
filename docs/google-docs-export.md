@@ -50,8 +50,8 @@ The source graph, image validation, immutable identities, quotas, cancellation
 and opaque-frame snapshot checks are shared with the Notion exporter. It
 never fetches remote document images or gives component code network access.
 A completed file is required before **Download DOCX** becomes available.
-The [progressive loading follow-ups](progressive-loading.md) remain pending;
-this explicit export action does not implement that app-wide loading pass.
+The [progressive loading checks](progressive-loading.md) cover the app before
+anyone opens the export dialog.
 
 ## Verification
 

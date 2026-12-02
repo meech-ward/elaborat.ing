@@ -330,6 +330,5 @@ children, malformed or oversized fragments, revoked links, private project
 access, draft-only components, back/forward navigation and mobile accessibility.
 Keep shared source, tokens and account data out of committed test fixtures.
 
-The [task queue](tasks.md) records the current status of each follow-up. This proposal does
-not authorize the separate app-wide [progressive loading](progressive-loading.md)
-implementation or change the pending status of T55 through T59.
+The [task queue](tasks.md) records the current export work. The app’s
+[progressive loading checks](progressive-loading.md) cover the workbench and public reader.
