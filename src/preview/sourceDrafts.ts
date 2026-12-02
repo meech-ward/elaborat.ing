@@ -8,7 +8,7 @@ export type DraftSlot = { index: number; element: string; supported: boolean };
 type RangeEdit = Extract<ChildMessage, { kind: 'prose-edit' | 'prop-edit' }>;
 type ComponentEdit = Extract<ChildMessage, { kind: 'component-value-edit' }>;
 type Edit = RangeEdit | ComponentEdit;
-type Draft = DraftRegion & DraftValue & { baseline: string };
+type Draft = DraftRegion & DraftValue & { baseline: string; cell: boolean };
 type Pending = { message: Edit & { draftId: number }; submittedValue?: string; componentElement?: string; region?: DraftRegion };
 const key = (region: DraftRegion) => `${region.from}:${region.to}:${region.expected}`;
 const regionOf = (message: Edit): DraftRegion | undefined => 'from' in message ? message : undefined;
@@ -30,6 +30,8 @@ export class SourceDraftStore {
   private revision = -1;
   private drafts = new Map<string, Draft>();
   private pending: Pending[] = [];
+  private acceptedCell: Draft | null = null;
+  private reportedPending = false;
   private flight: Pending | null = null;
   private rendering = false;
   private nextDraftId = 0;
@@ -38,12 +40,23 @@ export class SourceDraftStore {
 
   constructor(private readonly send: (message: Edit) => void, private readonly pendingChanged: (pending: boolean) => void = () => {}) {}
 
-  capture(region: DraftRegion, draft: DraftValue, baseline: string) {
+  capture(region: DraftRegion, draft: DraftValue, baseline: string, cell = false) {
     if (draft.value === baseline && !draft.focused) this.drafts.delete(key(region));
-    else this.drafts.set(key(region), { ...region, ...draft, baseline });
+    else this.drafts.set(key(region), { ...region, ...draft, baseline, cell });
+    if (cell && !this.rendering) this.reportPending();
   }
 
   get(region: DraftRegion): DraftValue | undefined { return this.drafts.get(key(region)); }
+
+  /** Only the fresh compiled leaf can adopt the caret and text typed during its own save. */
+  cell(region: DraftRegion, baseline: string): DraftValue | undefined {
+    const cell = this.acceptedCell;
+    if (cell && cell.from === region.from && cell.to === region.to && cell.baseline === baseline) {
+      this.drafts.set(key(region), { ...cell, ...region });
+      this.acceptedCell = null;
+    }
+    return this.get(region);
+  }
 
   private retain(value: string | undefined, reason: string) {
     if (value !== undefined && !this.recovery.some(item => item.value === value && item.reason === reason))
@@ -59,10 +72,9 @@ export class SourceDraftStore {
     const settled = this.flight;
     if (settled?.message.draftId !== draftId) return null;
     if (outcome === 'rejected') this.retain(settled.submittedValue, reason ?? 'Source refused the edit.');
-    else {
-      const region = pendingRegion(settled), draft = region && this.drafts.get(key(region));
-      if (draft && draft.value === settled.submittedValue) this.drafts.delete(key(draft));
-    }
+    const region = pendingRegion(settled), draft = region && this.drafts.get(key(region));
+    if (draft && draft.value === settled.submittedValue && (outcome === 'noop' || draft.cell))
+      this.drafts.delete(key(draft));
     this.flight = null;
     this.flush();
     return settled.message;
@@ -103,7 +115,15 @@ export class SourceDraftStore {
       const submittedRegion = submitted && pendingRegion(submitted);
       const rebased = new Map<string, Draft>();
       for (const draft of this.drafts.values()) {
-        if (submittedRegion && key(draft) === key(submittedRegion) && draft.value === submitted?.submittedValue) continue;
+        if (submittedRegion && key(draft) === key(submittedRegion)) {
+          const patch = ack.patches.length === 1 ? ack.patches[0] : undefined;
+          if (draft.cell && submitted?.message.kind === 'prose-edit' && !submitted.message.shortcut &&
+              patch?.from === draft.from && patch.to === draft.to) {
+            this.acceptedCell = { ...draft, to: patch.from + patch.insertLength, baseline: submitted.message.value };
+            continue;
+          }
+          if (draft.value === submitted?.submittedValue) continue;
+        }
         const region = rebaseDraftRegion(draft, ack.patches);
         if (region) rebased.set(key(region), { ...draft, ...region });
         else this.retainDraft(draft, 'A source change overlaps this draft.');
@@ -133,6 +153,10 @@ export class SourceDraftStore {
   }
 
   finishRender(regions: readonly DraftRegion[]) {
+    if (this.acceptedCell) {
+      this.retainDraft(this.acceptedCell, 'The updated document no longer exposes the same table text.');
+      this.acceptedCell = null;
+    }
     const available = new Set(regions.map(key));
     for (const [id, draft] of this.drafts) {
       if (available.has(id)) continue;
@@ -155,8 +179,15 @@ export class SourceDraftStore {
     this.flush();
   }
 
+  private reportPending() {
+    const pending = !!this.flight || !!this.pending.length ||
+      [...this.drafts.values()].some(draft => draft.cell && draft.value !== draft.baseline);
+    if (pending !== this.reportedPending) this.pendingChanged(pending);
+    this.reportedPending = pending;
+  }
+
   private flush() {
-    this.pendingChanged(!!this.flight || !!this.pending.length);
+    this.reportPending();
     if (this.rendering || this.flight || !this.pending.length) return;
     this.flight = this.pending.shift()!;
     this.send(this.flight.message);
@@ -194,7 +225,7 @@ export function captureSourceDraft(element: HTMLElement) {
   const region = regionOfElement(element);
   if (!region) return;
   const value = element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement ? element.value : element.textContent ?? '';
-  store.capture(region, { value, ...selectionOf(element), focused: document.hasFocus() && document.activeElement === element }, element.dataset.authoringValue ?? '');
+  store.capture(region, { value, ...selectionOf(element), focused: document.hasFocus() && document.activeElement === element }, element.dataset.authoringValue ?? '', element.hasAttribute('data-authoring-cell'));
 }
 
 export function captureDraftsBeforeRender() {
@@ -210,7 +241,9 @@ export function startSourceDraft(region: DraftRegion, value: string, baseline: s
 }
 
 export function restoreSourceDraft(element: HTMLElement) {
-  const region = regionOfElement(element), draft = region && store.get(region);
+  const region = regionOfElement(element);
+  const baseline = element.dataset.authoringValue ?? '';
+  const draft = region && (element.hasAttribute('data-authoring-cell') ? store.cell(region, baseline) : store.get(region));
   if (!draft) return;
   if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
     element.value = draft.value;
@@ -223,6 +256,7 @@ export function restoreSourceDraft(element: HTMLElement) {
       window.getSelection()?.setBaseAndExtent(node, Math.min(draft.start, draft.value.length), node, Math.min(draft.end, draft.value.length));
     }
   }
+  return draft.value !== baseline;
 }
 
 export function setSourceDraftContext(session: string, revision: number, ack?: EditAck, slots: readonly DraftSlot[] = []) {

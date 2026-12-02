@@ -123,3 +123,29 @@ test('an active omitted-title draft survives a body ack and its own insertion ac
   expect(store.get(anchor)).toBeUndefined();
   expect(store.recovery).toEqual([]);
 });
+
+test('a focused table edit stays pending through its acknowledgement while newer input survives at the verified leaf', () => {
+  const states: boolean[] = [];
+  const store = new SourceDraftStore(() => {}, pending => states.push(pending));
+  store.beginRender('session-test', 1);
+  store.finishRender([region]);
+  const selection = { start: 2, end: 2, focused: true };
+  store.capture(region, { ...selection, value: 'A|B' }, 'Body', true);
+  expect(states).toEqual([true]);
+  store.queue({ ...body(), value: 'A|B' });
+  store.capture(region, { ...selection, value: 'A|B!' }, 'Body', true);
+  const next = { from: 20, to: 24, expected: 'A\\|B' };
+  store.beginRender('session-test', 2, { fromRevision: 1, draftId: 1, patches: [{ from: 20, to: 24, insertLength: 4 }] });
+  expect(store.cell({ ...next, to: 23 }, 'A|B')).toBeUndefined();
+  expect(store.cell(next, 'unrelated')).toBeUndefined();
+  expect(store.cell(next, 'A|B')).toMatchObject({ ...selection, value: 'A|B!' });
+  store.finishRender([next]);
+  expect(states).toEqual([true]);
+  store.queue({ ...body(2), ...next, value: 'A|B!' });
+  const final = { from: 20, to: 25, expected: 'A\\|B!' };
+  store.beginRender('session-test', 3, { fromRevision: 2, draftId: 2, patches: [{ from: 20, to: 24, insertLength: 5 }] });
+  expect(store.cell(final, 'A|B!')).toMatchObject(selection);
+  store.finishRender([final]);
+  expect(states).toEqual([true, false]);
+  expect(store.recovery).toEqual([]);
+});

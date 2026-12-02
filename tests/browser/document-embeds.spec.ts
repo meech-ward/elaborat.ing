@@ -3,6 +3,7 @@ import { expect, test, type FrameLocator, type Page } from './fixtures.ts'
 import { fakeSupabase, person, signedIn } from './fake-supabase.ts'
 import { APP_URL } from './urls.ts'
 import { showView } from './views.ts'
+import { recordFrameMessages, releaseTransactions } from './rendered-support.ts'
 
 test.describe.configure({ timeout: 90_000 })
 
@@ -259,6 +260,42 @@ test('removing an embed retains the child file and its unsaved draft', async ({p
   await expect(page.getByRole('tab', {name:`${CHILD}, unsaved changes`})).toHaveAttribute('aria-selected','true')
   await saveParent(page)
   await expect.poll(() => fake.server.content(id,CHILD)).toBe(CHILD_TEXT.replace('Editable child paragraph.','Editable child paragraph. RETAINED'))
+})
+
+test('closing a parent with an embedded edit in flight keeps the child draft after reload', async ({page}) => {
+  await recordFrameMessages(page)
+  const {fake, id} = await open(page, `# Parent\n\n<Document src="${CHILD}" />\n`)
+  const inner = child(root(page))
+  await expect(paragraph(inner)).toBeVisible()
+  await page.evaluate(() => { window.transactionGate.enabled = true })
+  await append(page, inner, ' preserved')
+  await page.waitForFunction(() => window.transactionGate.held.length > 0)
+  const tab = page.getByRole('tab', { name: new RegExp(PARENT) })
+  await tab.locator('[data-slot="tab-close"]').click()
+  await expect(paragraph(inner)).toBeVisible()
+  await releaseTransactions(page)
+  await expect(tab).toHaveCount(0)
+  await page.goto(new URL(`projects/${id}/${CHILD}`, APP_URL).href)
+  await showView(page, 'Rendered')
+  await expect(paragraph(root(page))).toHaveText('Editable child paragraph. preserved')
+  expect(fake.server.content(id, CHILD)).toBe(CHILD_TEXT)
+})
+
+test('table text becomes a durable draft while the cell stays focused @mobile-parity', async ({page}) => {
+  const source = '# Parent\n\n| A | B |\n| --- | --- |\n| First | Second |\n'
+  const {fake, id} = await open(page, source)
+  const cell = root(page).locator('tbody td').first().getByRole('textbox')
+  const box = await cell.boundingBox()
+  await cell.click({position: {x: box!.width - 1, y: box!.height / 2}})
+  await page.keyboard.press('End')
+  await page.keyboard.type(' draft')
+  await expect(cell).toHaveText('First draft')
+  await expect(page.locator('.wb-session:visible > [aria-live]').first()).toHaveText('Unsaved changes')
+  await expect(cell).toBeFocused()
+  await page.reload()
+  await showView(page, 'Rendered')
+  await expect(cell).toHaveText('First draft')
+  expect(fake.server.content(id, PARENT)).toBe(source)
 })
 
 test('closing and reopening a moved child preserves its inline connection and history', async ({page}) => {
