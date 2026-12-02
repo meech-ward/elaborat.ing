@@ -461,3 +461,51 @@ test('the phone export dialog is accessible, Cancel changes nothing, and ordinar
   expect(downloads).toBe(2)
   expect(fake.server.content(id, NOTE)).toBe(source)
 })
+
+test('an opted-in DOCX links to a saved private component and follows its file identity through a rename', async ({page, browser}) => {
+  const source = 'export const BadgeDemo = () => <strong>Local demo</strong>\n\n# Private document\n\n<BadgeDemo />'
+  const {fake,id} = await open(page, source)
+  const dialog = await exportDialog(page, 'Google Docs')
+  const links = dialog.getByRole('checkbox', {name:/Include interactive links/})
+  await expect(links).not.toBeChecked()
+  await links.check()
+  await dialog.getByRole('button', {name:'Prepare export'}).click()
+  await expect(dialog.getByRole('button', {name:'Download DOCX'})).toBeVisible({timeout:45_000})
+  const pending = page.waitForEvent('download')
+  await dialog.getByRole('button', {name:'Download DOCX'}).click()
+  const entries = await unzip(await pending)
+  const rels = new DOMParser().parseFromString(strFromU8(entries['word/_rels/document.xml.rels']), 'text/xml')
+  const document = new DOMParser().parseFromString(strFromU8(entries['word/document.xml']), 'text/xml')
+  const hyperlink = Array.from(document.getElementsByTagName('w:hyperlink')).find(node => node.textContent === 'Open interactive component')!
+  const relationship = Array.from(rels.getElementsByTagName('Relationship'))
+    .find(rel => rel.getAttribute('Id') === hyperlink.getAttribute('r:id'))!
+  const anchor = hyperlink.getAttribute('w:anchor')
+  const link = relationship.getAttribute('Target')! + (anchor ? '#' + anchor : '')
+  expect(link).toContain('/projects/' + id + '/' + NOTE + '#component=')
+  await dialog.getByRole('button', {name:'Close', exact:true}).first().click()
+  const visitor = await browser.newPage()
+  try {
+    await fakeSupabase(visitor)
+    await visitor.goto(link)
+    const login = visitor.getByRole('link', {name:'Sign in'})
+    await expect(login).toBeVisible()
+    expect(new URL((await login.getAttribute('href'))!, visitor.url()).searchParams.get('next')).toBe(new URL(link).pathname + new URL(link).hash)
+    await expect(visitor.locator(FRAME)).toHaveCount(0)
+    await signedIn(visitor)
+    await visitor.reload()
+    await expect(visitor.getByRole('heading', {name:'Project not found'})).toBeVisible()
+    await expect(visitor.locator(FRAME)).toHaveCount(0)
+  } finally { await visitor.close() }
+  await page.goto(link)
+  await expect(page.getByRole('button', {name:'Focus component'})).toBeVisible({timeout:25_000})
+  await expect(frame(page).getByText('Local demo')).toBeVisible()
+  const remote = fake.server.remote(person.id)
+  const version = fake.server.projects.get(id)!.files.get(NOTE)!.version
+  await remote.saveFiles(id, crypto.randomUUID(), [{op:'move', path:NOTE, to:'notes/moved.mdx', base_version:version,
+    content: source.replace('# Private document', '# Private document with unrelated changes')}])
+  await page.reload()
+  await expect(page).toHaveURL(new RegExp('/notes/moved\\.mdx#component='))
+  await expect(page.getByRole('button', {name:'Focus component'})).toBeVisible({timeout:25_000})
+  const moved = page.getByRole('tabpanel', {name:'notes/moved.mdx'}).frameLocator(FRAME)
+  await expect(moved.getByRole('heading', {name:'Private document with unrelated changes'})).toBeVisible()
+})

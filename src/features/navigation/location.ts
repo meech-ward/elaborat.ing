@@ -12,7 +12,10 @@ const Href = z.string().check(z.maxLength(2048))
 
 /** Parse the router's encoded href (not its decoded pathname, which could merge an encoded "/" into a separator). */
 export function parseProjectLocation(href: unknown): ProjectLocation {
-  const parsed = Href.safeParse(href)
+  // The component selector has its own size and shape boundary. An invalid
+  // selector must still leave a valid, readable document route.
+  const marker = typeof href === 'string' ? href.indexOf('#') : -1
+  const parsed = Href.safeParse(typeof href === 'string' && marker >= 0 && href.startsWith('#component=', marker) ? href.slice(0, marker) : href)
   if (!parsed.success) return invalid("That link is too long.")
   const match = /^\/projects\/([^/?#]+)(?:\/([^?#]*))?(?:[?#].*)?$/.exec(parsed.data)
   if (!match) return invalid("That is not a project link.")

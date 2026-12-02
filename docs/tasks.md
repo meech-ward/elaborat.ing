@@ -565,7 +565,7 @@ any supported-browser limitation explicitly. Keep all first-paint budgets.
 
 ## T62: link exported components to their place in the original document
 
-**Status:** Waiting (maintainer authorization to settle and implement target behavior)
+**Status:** Done
 
 Define the bounded, versioned target and safe fallback in
 [the proposal](component-exports.md). Reuse the current unlisted link or the
@@ -587,6 +587,13 @@ back/forward and mobile use. If matching is absent or ambiguous, show the
 document with a clear notice and do not select a different component.
 Standalone public component routes and persistent source IDs are separate
 decisions; source and sharing remain unchanged by exporting.
+
+The versioned fragment and checked renderer are documented in
+[the component link contract](component-exports.md#links-to-the-interactive-component).
+Browser regressions exercise links from actual ZIP and DOCX downloads,
+private access and rename, shared nested scrolling, keyboard focus, hidden
+tabs, history and revocation. Unit cases cover changed and ambiguous source,
+draft fallback, invalid targets and bounded instance chains.
 
 ## T63: show link discussions to the owner and the owner's agents
 

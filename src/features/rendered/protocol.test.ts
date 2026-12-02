@@ -346,6 +346,7 @@ describe('staleChildMessage', () => {
       'load-module': 'drop',
       rendered: 'drop',
       'render-request': 'drop',
+      'component-reveal-result': 'drop',
       'export-snapshot-result': 'drop',
       activity: 'drop',
       'render-error': 'drop',

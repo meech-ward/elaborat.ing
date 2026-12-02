@@ -15,16 +15,18 @@ export type NotionExportDialogProps = {
   projectFileUrl: (path: string) => string | null;
   format?: DocumentExportFormat;
   savedOnly?: boolean;
+  componentLinkRoot?: string | null;
   onClose: () => void;
 }
 
-export default function NotionExportDialog({path, client, capture, existingSnapshot, projectFileUrl, format = 'notion', savedOnly = false, onClose}: NotionExportDialogProps) {
+export default function NotionExportDialog({path, client, capture, existingSnapshot, projectFileUrl, format = 'notion', savedOnly = false, componentLinkRoot, onClose}: NotionExportDialogProps) {
   const policy = useCustomCodePolicy()
   const googleDocs = format === 'google-docs'
   const [result, setResult] = useState<NotionExportResult | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [progress, setProgress] = useState('Preparing the document')
   const [busy, setBusy] = useState(false)
+  const [includeLinks, setIncludeLinks] = useState(false)
   const [render, setRender] = useState<NotionRenderRequest | null>(null)
   const operation = useRef<AbortController | null>(null)
   const renderId = useRef(0)
@@ -63,7 +65,7 @@ export default function NotionExportDialog({path, client, capture, existingSnaps
     setBusy(true); setError(null); setResult(null)
     try {
       const sources = await capture()
-      const options = {path, client, ...sources, projectFileUrl,
+      const options = {componentLinkRoot: includeLinks ? componentLinkRoot : null, path, client, ...sources, projectFileUrl,
         signal: controller.signal, onProgress: setProgress, snapshot: (request: SnapshotRequest) => snapshot(request, controller)}
       const build = googleDocs
         ? (await import('./googleDocsExport')).buildGoogleDocsExport
@@ -89,6 +91,14 @@ export default function NotionExportDialog({path, client, capture, existingSnaps
             : 'Your current unsaved edits and embedded notes are included.'}</p>
           <p>{googleDocs ? 'Upload the downloaded DOCX to Google Drive, then open it with Google Docs.'
             : 'In Notion on desktop or web, choose Settings → Import → ZIP, then select the downloaded file.'}</p>
+          {componentLinkRoot && <label className="flex items-start gap-2">
+            <input type="checkbox" checked={includeLinks} disabled={busy} onChange={event => {
+              setIncludeLinks(event.currentTarget.checked); setResult(null)
+            }} />
+            <span>Include interactive links<span className="block text-muted-foreground">{savedOnly
+              ? 'Anyone who receives this export can open the latest whole shared document and its included files.'
+              : 'Recipients need access to the project. Links open the latest saved document.'}</span></span>
+          </label>}
           {busy ? <LoadingLine label={progress} /> : null}
           {error ? <Banner tone="danger" role="alert">{error}</Banner> : null}
           {result ? <>

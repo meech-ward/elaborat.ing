@@ -1,3 +1,4 @@
+import {registerComponentSurface, surfaceFor, type ComponentSurface} from '../component-links/reveal';
 /**
  * RenderedEditor: the editable rendered view of a note.
  *
@@ -133,6 +134,7 @@ export type RenderedEditorProps = {
   documentId?: number;
   /** Raw project identity, used to resolve ordinary relative Markdown image URLs. */
   documentPath?: string;
+  componentFileId?: string;
   componentEnvironment?: ComponentEnvironment;
   componentError?: string;
   componentPending?: boolean;
@@ -233,6 +235,7 @@ export type RenderedComments = {
 };
 
 export type RenderedEditorApi = {
+  componentSurface?: () => ComponentSurface | null | undefined;
   /** Static, untrusted HTML for source-owned outermost islands. No edits or file access. */
   exportSnapshot(): Promise<Array<{from: number; to: number; html: string}>>;
   /** Scroll the rendered text of source[from, to) into view and flash it; `focus` moves the keyboard to its start. */
@@ -354,7 +357,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     onSave,
     active = true,
     documentId,
-    documentPath = 'note.mdx',
+    componentFileId, documentPath = 'note.mdx',
     componentEnvironment,
     componentError,
     componentPending,
@@ -1136,11 +1139,47 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     onPlaceShown?.();
   }, [active, document.text, documentId, exposed, onPlaceShown, place, readyTick, session]);
 
+  // Expose only the acknowledged projection and its authenticated frame port.
+  useEffect(() => {
+    const frame = externalFrame ?? frameRef.current?.contentWindow;
+    if (!frame || !componentFileId || !active) return;
+    let live = true;
+    const unregister = registerComponentSurface(frame, () => {
+      const projection = authority.current, port = portRef.current;
+      if (!projection || !port || snapshotAcknowledged.current?.projection !== projection) return null;
+      const current = () => live && projection === authority.current && port === portRef.current &&
+        projection.text === latestDocument.current.text && projection.epoch === epoch.current;
+      if (!current()) return null;
+      return {fileId: componentFileId, text: projection.text, format: projection.format, islands: projection.islands, current,
+        child: id => embedController.current?.childFrame(id),
+        reveal: (island, from, expand, focus, signal, inside) => new Promise((resolve, reject) => {
+          if (!current()) {reject(new Error('The document changed.')); return;}
+          signal.throwIfAborted();
+          // Firefox requires the owning page to give keyboard focus to its iframe.
+          if (focus && !externalFrame) frameRef.current?.focus({preventScroll:true});
+          const request = newSessionToken();
+          const cancel = () => {cleanup(); reject(new Error('Component navigation expired.'));};
+          const receive = (event: MessageEvent) => {
+            if (event.data?.kind !== 'component-reveal-result' || event.data?.request !== request) return;
+            const result = childMessageSchema.safeParse(event.data);
+            if (!result.success || result.data.kind !== 'component-reveal-result' || !current() ||
+                result.data.session !== session || result.data.revision !== projection.revision || result.data.epoch !== projection.epoch) {cancel(); return;}
+            cleanup(); resolve(result.data);
+          };
+          const cleanup = () => {port.removeEventListener('message', receive); signal.removeEventListener('abort', cancel);};
+          port.addEventListener('message', receive);
+          signal.addEventListener('abort', cancel, {once:true});
+          port.postMessage({kind:'component-reveal', session, revision:projection.revision, epoch:projection.epoch, island:island.id, from, expand, focus, request, inside});
+        })};
+    });
+    return () => {live = false; unregister();};
+  }, [componentFileId, externalFrame, readyTick, session, active]);
   // The frame's answer to the place request being waited for.
   const placeAnswer = useRef<((found: FramePlace | null) => void) | null>(null);
   useEffect(() => {
     if (!apiRef) return;
     apiRef.current = {
+      componentSurface: () => surfaceFor(externalFrame ?? frameRef.current?.contentWindow),
       async exportSnapshot() {
         if (snapshotPreparing.current) throw new Error('Another component export is already running.');
         snapshotPreparing.current = true;
@@ -1225,7 +1264,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     return () => {
       apiRef.current = null;
     };
-  }, [apiRef, session]);
+  }, [apiRef, session, externalFrame]);
 
   // What the port handler below checks the frame's messages against and acts
   // with, as of the latest render: the document with the projection on screen
@@ -1363,6 +1402,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
             : {error:'The document changed while preparing the export.'});
         return;
       }
+      if (message.kind === 'component-reveal-result') return; // Answered by the active navigation request.
       if (message.kind === 'document-embed-open' || message.kind === 'document-embed-release' || message.kind === 'document-embed-action' || message.kind === 'document-embed-visibility') {
         const current = authority.current;
         const snapshot = latestDocument.current;

@@ -30,7 +30,7 @@ export function ProjectRoute({ children }: { children: (account: ProjectAccount)
       </PanelPage>
     )
   }
-  const next = typeof window === "undefined" ? "/" : `${window.location.pathname}${window.location.search}`
+  const next = href
   return (
     <PanelPage>
       <p>

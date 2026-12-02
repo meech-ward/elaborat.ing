@@ -6,6 +6,22 @@ import { postLinkToParent, postToParent } from './parentPort';
 type Entry = { srcdoc?: string; state: DocumentEmbedState };
 let context = { session: '', revision: -1 };
 const entries = new Map<string, Entry>();
+const revealable = new WeakMap<HTMLElement, {from: number; expand: () => string; frame: () => HTMLIFrameElement | null}>();
+function embeddedElementAt(root: HTMLElement, from: number): HTMLElement | undefined {
+  if (revealable.get(root)?.from === from && root.getClientRects().length) return root;
+  for (const element of root.querySelectorAll<HTMLElement>('section')) {
+    const view = revealable.get(element);
+    if (view?.from === from && element.getClientRects().length) return element;
+  }
+}
+export function embeddedFrameAt(root: HTMLElement, from: number): HTMLIFrameElement | null | undefined {
+  const section = embeddedElementAt(root, from);
+  return section && revealable.get(section)?.frame();
+}
+export function expandDocumentAt(root: HTMLElement, from: number): string | undefined {
+  const element = embeddedElementAt(root, from);
+  return element && revealable.get(element)?.expand();
+}
 const listeners = new Set<() => void>();
 const EMPTY: Entry = { state: {} };
 /** Before an embedded document reports its height, its box is this tall. */
@@ -51,6 +67,13 @@ export function DocumentEmbed({src, title, defaultCollapsed = false, from}: {
   // The page drops a request made for a revision it has moved on from, so
   // until it answers, the request goes again as the document's line moves.
   // Once it has answered, the document stays open wherever its line goes.
+  const section = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const node = section.current;
+    if (!node || !valid) return;
+    revealable.set(node, {from, frame: () => frame.current, expand: () => {setOpened(true); setExpanded(true); return id;}});
+    return () => {revealable.delete(node);};
+  }, [from, id, valid]);
   const at = useRef(from);
   useLayoutEffect(() => {
     at.current = from;
@@ -80,7 +103,7 @@ export function DocumentEmbed({src, title, defaultCollapsed = false, from}: {
     const message = {kind:'document-embed-action', ...context, id, action:next};
     postLinkToParent(message);
   };
-  return <section className="document-embed" data-document-embed={src} contentEditable={false}>
+  return <section ref={section} className="document-embed" data-document-embed={src} contentEditable={false}>
     <div className="document-embed-header">
       <button type="button" className="document-embed-toggle" aria-expanded={expanded} aria-controls={region}
         onClick={() => {setExpanded(!expanded);setOpened(true);}}>

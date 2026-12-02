@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from 'react'
-import { Link } from '@tanstack/react-router'
+import { Link, useRouterState } from '@tanstack/react-router'
+import {LazyComponentTargetNotice} from '../component-links/LazyComponentTargetNotice'
 import { Download, MessageSquare, MessageSquarePlus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
@@ -55,7 +56,7 @@ function SharedExportControl({token, bundle, existingSnapshot}: {token: string; 
       trigger={<Button variant="ghost" size="sm" className="h-10 gap-1.5 px-2.5 text-xs sm:text-sm" aria-label="Export" title="Export">
         <Download aria-hidden="true" className="size-4" />Export
       </Button>} />
-    {request ? <LazyNotionExportDialog key={request.format} path={request.path} client={request.client} format={request.format} savedOnly
+    {request ? <LazyNotionExportDialog key={request.format} path={request.path} client={request.client} format={request.format} savedOnly componentLinkRoot={location.origin + location.pathname}
       capture={request.capture}
       existingSnapshot={existingSnapshot} projectFileUrl={() => null} onClose={() => setRequest(null)} /> : null}
   </>
@@ -64,6 +65,7 @@ function SharedExportControl({token, bundle, existingSnapshot}: {token: string; 
 export function PublicFileContent({token, bundle, onUnavailable, onRequestImages, onReadFile}: {token: string; bundle: SharedBundle; onUnavailable: () => void; onRequestImages: (paths: string[]) => void; onReadFile: (path: string) => Promise<SharedFile>}) {
   const root = bundle.files.find(file => file.id === bundle.share.file_id)!
   const discussion = useSharedDiscussion(token, bundle, onUnavailable)
+  const hash = useRouterState({select: state => state.location.hash})
   const [separate, setSeparate] = useState<string | null>(null)
   const opened = bundle.files.find(file => file.path === separate)
   const snapshotSources = useRef(new Set<SnapshotSource>())
@@ -83,6 +85,7 @@ export function PublicFileContent({token, bundle, onUnavailable, onRequestImages
   return <main className="flex h-full min-h-0 w-full overflow-hidden" aria-labelledby="shared-file-title">
     <h1 id="shared-file-title" className="sr-only">{root.path.split('/').pop()}</h1>
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+      {hash.startsWith('component=') && <LazyComponentTargetNotice key={hash + ':' + bundle.share.revision} hash={'#' + hash} revision={bundle.share.revision} api={discussion.apiRef} />}
       <section aria-label="Shared file" className="min-h-0 min-w-0 flex-1">
         <SharedFileRenderer onReadFile={onReadFile} onRequestImages={onRequestImages} bundle={bundle} file={root} comments={discussion.comments} apiRef={discussion.apiRef} onOpenEmbedded={setSeparate} bottomInset={72}
           place={discussion.readingPlace} onPlaceShown={discussion.readingPlaceShown} registerSnapshot={registerSnapshot} />
