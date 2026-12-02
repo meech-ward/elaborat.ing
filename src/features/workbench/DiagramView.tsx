@@ -164,7 +164,7 @@ export function DiagramView({
   }, [source, scene]);
   const codeErrors = useMemo(() => {
     const errors = diagnostics.filter((entry) => entry.severity === "error").flatMap((entry) =>
-      d2ErrorLines(path, entry.message).map((message) => ({ ...entry, message })),
+      (d2ErrorLines(path, entry.message) ?? [entry.message]).map((message) => ({ ...entry, message })),
     );
     return errors.length > 0 ? errors : null;
   }, [diagnostics, path]);
@@ -380,7 +380,7 @@ export function DiagramView({
     try {
       const compiled = await compileD2Diagram(source);
       if (!compiled.ok) {
-        setNotice(`Not reset: the code does not compile (${d2ErrorLines(path, compiled.error).join("; ")}).`);
+        setNotice(`Not reset: the code does not compile (${d2ErrorLines(path, compiled.error)?.join("; ") ?? compiled.error}).`);
         return;
       }
       const fresh = await regenerateDiagram(compiled.diagram, null, { source, prior: null, baseScene: null });

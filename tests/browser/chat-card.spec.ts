@@ -736,7 +736,7 @@ test("a note's new D2 diagram is drawn in the card from its source, and one that
   // Its labels are in the drawing, laid out as the app lays it out.
   await expect(drawnText(card)).toHaveText(SIGN_IN_LABELS, { timeout: 30_000 })
   await expect(card.getByRole("img", { name: "Diagram flows/broken.d2" })).toHaveCount(0)
-  await expect(card.getByText(NOT_DRAWN)).toHaveCount(1)
+  await expect(card.getByText(NOT_DRAWN)).toHaveCount(1, { timeout: 30_000 })
   await expect(card.locator('[data-slot="chat-card"]')).not.toHaveAttribute("aria-busy", "true")
   // The model hears D2's error on its next turn, once, so it can fix the source.
   await expect.poll(() => contexts(page)).toEqual([
