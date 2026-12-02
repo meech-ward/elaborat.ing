@@ -20,7 +20,7 @@ export interface WorkspaceStore {
     refresh(): Promise<void>
   }
   stageImage?(path: string, bytes: Blob, asset: ImageAsset, noteDrafts?: Array<{ path: string; content: string; baseRevision: string | null }>, preview?: Blob): Promise<WorkspaceFile>
-  readImage?(path: string, preview?: boolean, signal?: AbortSignal): Promise<Blob>
+  readImage?(path: string, preview?: boolean, signal?: AbortSignal, expectedAssetId?: string): Promise<Blob>
   readImageAsset?(assetId: string, preview?: boolean): Promise<Blob>
   saveImages?(paths: string[], writes?: Array<{ path: string; content: string; expectedRevision: string | null }>): Promise<Array<{ path: string; revision: string; size: number }>>
   draftImageAsset?(path: string): Promise<ImageAsset | null>
@@ -86,13 +86,13 @@ export function projectWorkspace(
       const file = await store.stageImage(path, bytes, asset, noteDrafts, preview)
       return { ...file, revision: revisionOf(file.revision) }
     },
-    async readImage(path, preview, signal) {
-      try { return await store.readImage(path, preview) }
+    async readImage(path, preview, signal, expectedAssetId) {
+      try { return await store.readImage(path, preview, expectedAssetId) }
       catch (error) {
         if (!beforeRead || !(error instanceof FileStoreError) || !error.message.includes("has not downloaded completely")) throw error
         await beforeRead(path, signal)
         signal?.throwIfAborted()
-        return store.readImage(path, preview)
+        return store.readImage(path, preview, expectedAssetId)
       }
     },
     readImageAsset: (assetId, preview) => store.readImageAsset(assetId, preview),

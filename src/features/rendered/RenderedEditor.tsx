@@ -703,11 +703,11 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   );
   const hasExposed = exposed !== null;
   const epoch = useRef(0);
-  const imageTarget = useRef({documentId,documentPath,readOnly,active,onPatch});
-  const imageReadInFlight = useRef<{identity?:number;path:string;text:string;revision:number;format:DocumentSnapshot['format'];port:MessagePort;reader:NonNullable<RenderedEditorProps['onReadImage']>} | null>(null);
+  const imageTarget = useRef({documentId,documentPath,active,onPatch});
+  const imageReadInFlight = useRef<{key:string;preview?:ImagePreview;identity?:number;path:string;text:string;revision:number;format:DocumentSnapshot['format'];port:MessagePort;reader:NonNullable<RenderedEditorProps['onReadImage']>} | null>(null);
   useLayoutEffect(() => {
-    imageTarget.current = {documentId,documentPath,readOnly,active,onPatch};
-  }, [documentId,documentPath,readOnly,active,onPatch]);
+    imageTarget.current = {documentId,documentPath,active,onPatch};
+  }, [documentId,documentPath,active,onPatch]);
   // The newer saved version the note last took, for the projection below,
   // which writes each one in once; and the render that does, with the
   // position where the blocks it added start.
@@ -1298,7 +1298,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
       const {
         document, exposed, componentEnvironment, allowedResourcePaths, availableResourcePaths, documentId, documentPath, externalFrame,
         onActivity, onContentHeight, onEditResource, onError, onHistory, onInsertImage, onPatch, onPendingChange,
-        onPendingChangeProp, onReadImage, onShown, rejectPendingDraft, readOnly, currentPresentationRevision, resources,
+        onPendingChangeProp, onReadImage, onShown, rejectPendingDraft, currentPresentationRevision, resources,
       } = latest.current;
       const commitLocalEdit = (revision: number, patches: SourcePatch[], draftId?: number) => {
         // Keep a rebase lease only for the exact source result of this local
@@ -1815,25 +1815,30 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         refuse("Rejected stale rendered edit; source has changed.");
         return;
       }
+      // A module rebuild or approval change can replace the projection while
+      // the chooser is open without changing the note's source or revision.
+      const imageEditCurrent = () => {
+        const target = imageTarget.current, snapshot = latestDocument.current;
+        return snapshotAlive.current && target.active && !latest.current.readOnly && portRef.current === port && authority.current === exposed &&
+          target.documentId === documentId && target.documentPath === documentPath &&
+          snapshot.text === document.text && snapshot.revision === document.revision && snapshot.format === document.format;
+      };
       if (message.kind === 'insert-image') {
-        if (readOnly || !onInsertImage) { refuse('This note cannot accept images.'); return; }
+        if (!imageEditCurrent() || !onInsertImage) { refuse('This note cannot accept images.'); return; }
         if (!exposed.instrumentation.boundaries.some(boundary => boundary.id === message.boundary)) {
           refuse('Choose a current document position for the image.'); return;
         }
         try {
-          const captured = {identity:documentId,path:documentPath,snapshot:document,projection:exposed};
           const files = message.files ? imageFilesFromPayloads(message.files) : undefined;
           let committed = false;
           onInsertImage({files,commit:async images => {
             const target = imageTarget.current, snapshot = latestDocument.current;
-            if (committed || !target.active || target.readOnly || target.documentId !== captured.identity || target.documentPath !== captured.path ||
-                snapshot.text !== captured.snapshot.text || snapshot.revision !== captured.snapshot.revision ||
-                snapshot.format !== captured.snapshot.format || !authority.current) {
+            if (committed || !imageEditCurrent()) {
               setEditNotice('The note changed while choosing an image. Choose its position again.');
               return false;
             }
             try {
-              const result = insertImages(snapshot,snapshot.revision,captured.projection.instrumentation.boundaries,message.boundary,captured.path,images);
+              const result = insertImages(snapshot,snapshot.revision,exposed.instrumentation.boundaries,message.boundary,documentPath,images);
               pendingFocus.current = {revision:snapshot.revision + 1,offset:result.focus};
               const applied = target.onPatch(snapshot.revision,[result.patch]);
               if (applied === false) return false;
@@ -1849,26 +1854,20 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         return;
       }
       if (message.kind === 'image-edit') {
-        if (readOnly) { refuse('This note cannot change images.'); return; }
-        const captured = {identity:documentId,path:documentPath,snapshot:document,projection:exposed};
-        const current = () => {
-          const target = imageTarget.current, snapshot = latestDocument.current;
-          return !target.readOnly && target.active && target.documentId === captured.identity && target.documentPath === captured.path &&
-            snapshot.text === captured.snapshot.text && snapshot.revision === captured.snapshot.revision && snapshot.format === captured.snapshot.format;
-        };
+        if (!imageEditCurrent()) { refuse('This note cannot change images.'); return; }
         void import('../images/references').then(async ({parseImageReferences,imageReferencePatch}) => {
           const refs = await parseImageReferences(document.text,document.format,documentPath);
           const reference = refs.find(ref => ref.from === message.from && ref.key === message.key);
-          if (!reference || !current()) throw new Error('This image changed. Choose it again.');
+          if (!reference || !imageEditCurrent()) throw new Error('This image changed. Choose it again.');
           const apply = async (next: {path:string;alt:string;caption?:string} | null) => {
-            if (!current()) return false;
-            const patch = imageReferencePatch(captured.snapshot.text,reference,captured.path,next,captured.snapshot.format);
-            const candidate = applySourcePatches(captured.snapshot,captured.snapshot.revision,[patch]);
+            if (!imageEditCurrent()) return false;
+            const patch = imageReferencePatch(document.text,reference,documentPath,next,document.format);
+            const candidate = applySourcePatches(document,document.revision,[patch]);
             // A static image can occur inside JSX. Refuse a rewrite that its exact context cannot hold.
-            await projectForEditor(candidate.text,candidate.format,captured.projection.components);
-            if (!current()) return false;
-            pendingFocus.current = {revision:captured.snapshot.revision + 1,offset:patch.from + patch.insert.length};
-            const applied = imageTarget.current.onPatch(captured.snapshot.revision,[patch]);
+            await projectForEditor(candidate.text,candidate.format,exposed.components);
+            if (!imageEditCurrent()) return false;
+            pendingFocus.current = {revision:document.revision + 1,offset:patch.from + patch.insert.length};
+            const applied = imageTarget.current.onPatch(document.revision,[patch]);
             if (applied !== false) setEditNotice(null);
             return applied !== false;
           };
@@ -1893,17 +1892,18 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
       if (message.kind === 'view-image') {
         if (!viewerActive.current || !onReadImage) return;
         const previous = imageReadInFlight.current;
-        if (previous && previous.identity === documentId && previous.path === documentPath && previous.text === document.text &&
+        const preview = latestImages.current?.[message.key];
+        if (previous && previous.key === message.key && previous.preview === preview && previous.identity === documentId && previous.path === documentPath && previous.text === document.text &&
           previous.revision === document.revision && previous.format === document.format && previous.port === port && previous.reader === onReadImage) return;
         const snapshot = document;
         const identity = documentId, path = documentPath;
-        const reading = {identity,path,text:snapshot.text,revision:snapshot.revision,format:snapshot.format,port,reader:onReadImage};
+        const reading = {key:message.key,preview,identity,path,text:snapshot.text,revision:snapshot.revision,format:snapshot.format,port,reader:onReadImage};
         imageReadInFlight.current = reading;
         const stillCurrent = () => {
           const target = imageTarget.current, currentDocument = latestDocument.current;
           return snapshotAlive.current && viewerActive.current && target.active && target.documentId === identity && target.documentPath === path &&
             currentDocument.revision === snapshot.revision && currentDocument.text === snapshot.text && currentDocument.format === snapshot.format && portRef.current === port &&
-            latest.current.onReadImage === onReadImage;
+            imageReadInFlight.current === reading && latestImages.current?.[message.key] === preview && latest.current.onReadImage === onReadImage;
         };
         void import('../images/references').then(async ({parseImageReferences}) => {
           const refs = await parseImageReferences(snapshot.text,snapshot.format,path,

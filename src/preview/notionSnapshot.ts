@@ -66,15 +66,16 @@ export function serializeNotionSnapshot(root: Element, options: NotionSnapshotOp
       if (!safeImage(data)) throw new Error('A canvas could not be exported within the image limit.');
       append(`<img alt="Component canvas" src="${escape(data)}">`); return;
     }
-    if (tag === 'button') {
+    if (tag === 'button' || tag === 'label') {
       // Labels are document content; actions and current form values are not.
       // Resource inspection buttons contain their image, while their caption's
       // Edit action is purely workbench chrome.
       const parent = element.parentNode as Element | null;
-      if (parent?.nodeType === 1 && parent.tagName.toLowerCase() === 'figcaption') return;
-      append('<span>');
+      if (tag === 'button' && parent?.nodeType === 1 && parent.tagName.toLowerCase() === 'figcaption') return;
+      const outputTag = tag === 'label' ? 'label' : 'span';
+      append(`<${outputTag}>`);
       for (let index = 0; index < element.childNodes.length; index++) visit(element.childNodes.item(index)!, depth + 1);
-      append('</span>'); return;
+      append(`</${outputTag}>`); return;
     }
     const known = HTML.has(tag) || SVG.has(tag);
     if (known) {

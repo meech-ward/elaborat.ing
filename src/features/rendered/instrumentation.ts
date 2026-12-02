@@ -410,7 +410,12 @@ function emptyChildInsertion(source: string, component: SourceRange): number | u
  */
 function placedMessage(error: unknown): string {
   if (!(error instanceof Error)) return String(error);
-  const { line, column } = error as { line?: unknown; column?: unknown };
+  // JavaScriptCore puts its own throw site on ordinary errors. Only the
+  // parser's place identifies a position inside the document.
+  if (!("place" in error) || !error.place || typeof error.place !== "object") return error.message;
+  const place = "start" in error.place ? error.place.start : error.place;
+  if (!place || typeof place !== "object" || !("line" in place) || !("column" in place)) return error.message;
+  const { line, column } = place;
   return typeof line === "number" && typeof column === "number" && !/\d+:\d+/.test(error.message)
     ? `${error.message} (${line}:${column})`
     : error.message;

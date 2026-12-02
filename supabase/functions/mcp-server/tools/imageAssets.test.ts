@@ -8,7 +8,7 @@ import {
   InMemoryTransport,
   McpServer,
 } from 'npm:@modelcontextprotocol/server@2.0.0'
-import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.108.2'
+import { FunctionsHttpError, type SupabaseClient } from 'npm:@supabase/supabase-js@2.108.2'
 import {
   imagePreviewPayload,
   imageReferences,
@@ -40,7 +40,7 @@ const asset = {
   preview_type: 'image/png',
   preview_byte_length: pixels.length,
 }
-function fake(preview: Uint8Array = pixels) {
+function fake(preview: Uint8Array = pixels, importError?: FunctionsHttpError) {
   const calls: Array<[string, unknown?]> = []
   const supabase = {
     from(table: string) {
@@ -95,7 +95,7 @@ function fake(preview: Uint8Array = pixels) {
     functions: {
       invoke: async (name: string, args: unknown) => {
         calls.push(['invoke', { name, args }])
-        return { data: { asset }, error: null }
+        return importError ? { data: null, error: importError } : { data: { asset }, error: null }
       },
     },
   } as unknown as SupabaseClient
@@ -202,6 +202,38 @@ Deno.test('the model receives standard MCP image content with the verified bound
   } finally {
     await client.close()
     await server.close()
+  }
+})
+Deno.test('import_image returns only bounded public validation details and never commits a failed import', async () => {
+  const refused = 'Use a public HTTPS image URL without credentials or a custom port.'
+  const generic = 'The image could not be imported. Check the URL and project access, then try again.'
+  for (const [response, expected] of [
+    [Response.json({ error: refused }, { status: 400 }), refused],
+    [Response.json({ error: 'Callback failed: private_address' }, { status: 400 }), 'Use an image URL on a publicly reachable host.'],
+    [Response.json({ error: 'Unexpected internal detail' }, { status: 403 }), generic],
+    [Response.json({ error: refused }, { status: 502 }), generic],
+    [Response.json({ error: refused, other: 'a'.repeat(4096) }, { status: 400 }), generic],
+    [new Response('{', { status: 400, headers: { 'content-type': 'application/json' } }), generic],
+    [new Response(refused, { status: 400 }), generic],
+  ] as const) {
+    const f = fake(pixels, new FunctionsHttpError(response))
+    const server = new McpServer({ name: 'image-test', version: '1' })
+    registerImageTools(server, f.context)
+    const client = new Client({ name: 'test', version: '1' })
+    const [ct, st] = InMemoryTransport.createLinkedPair()
+    await server.connect(st)
+    await client.connect(ct)
+    try {
+      const result = await client.callTool({ name: 'import_image', arguments: {
+        project_id: project, path: 'assets/new.png', url: 'https://elaborat.ing/photo.png', mutation_id: id,
+      } })
+      assertEquals(result.isError, true)
+      assertEquals(result.content, [{ type: 'text', text: expected }])
+      assertEquals(f.calls.map(([name]) => name), ['invoke'])
+    } finally {
+      await client.close()
+      await server.close()
+    }
   }
 })
 Deno.test('explicit imports declare external access and commit verified assets with the caller-scoped client', async () => {

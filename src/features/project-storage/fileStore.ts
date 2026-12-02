@@ -297,13 +297,14 @@ export class ProjectFileStore {
   }
 
   /** Original bytes, or a bounded preview when one is available. Never a storage URL. */
-  async readImage(path: string, preview = false): Promise<Blob> {
+  async readImage(path: string, preview = false, expectedAssetId?: string): Promise<Blob> {
     checkPath(path)
     return this.db.transaction(this.partition, "readonly", async (tx) => {
       await this.project(tx)
       const file = await tx.getFile(this.projectId, path)
       const asset = file?.draft?.asset ?? file?.asset
       if (file?.kind !== "image" || !asset || (file.content === null && file.draft === null)) throw new FileStoreError(`${path} is not an image in this project.`)
+      if (expectedAssetId !== undefined && asset.id !== expectedAssetId) throw new FileStoreError("The image changed. Open it again.")
       const local = await tx.getAsset(this.projectId, asset.id)
       if (!local) throw new FileStoreError(`${path} has not downloaded completely. Connect and sync to download it.`)
       return preview && local.preview ? local.preview : local.bytes

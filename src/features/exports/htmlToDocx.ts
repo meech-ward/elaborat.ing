@@ -145,8 +145,10 @@ export async function htmlToDocx(input: Pick<PreparedDocumentExport, 'html' | 'a
     if (name === 'em' || name === 'i') next.italics = true
     if (name === 'u') next.underline = {type: api.UnderlineType.SINGLE}
     if (name === 's' || name === 'del') next.strike = true
-    if (name === 'sup') next.superScript = true
-    if (name === 'sub') next.subScript = true
+    if (name === 'sup' || name === 'sub') {
+      next.superScript = name === 'sup'
+      next.subScript = name === 'sub'
+    }
     if (name === 'code' || name === 'kbd' || name === 'samp') {next.font = 'Courier New'; next.size = 20}
     if (name === 'mark') next.shading = {fill: 'FFF2CC'}
     const result: ParagraphChild[] = []

@@ -479,6 +479,9 @@ test("the compiler's errors read as the instrumentation's, with their place, and
     expect(message).toStartWith("Invalid MDX: ");
     expect(parseErrorPosition(message!)).toEqual(place);
   }
+  const unplaced = await refused('<div {...props} key="item" />');
+  expect(unplaced).toBe("Invalid MDX: Expected `key` to come before any spread expressions");
+  expect(parseErrorPosition(unplaced!)).toBeNull();
   // A later stage of the compiler still names the note invalid.
   expect(await refused(duplicateLayout)).toStartWith("Invalid MDX: Unexpected duplicate layout");
   // The preview's own import check and the projection's own mapping keep

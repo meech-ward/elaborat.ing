@@ -59,9 +59,36 @@ type Node = {
 }
 type HtmlNode = {
   nodeType: number; nodeName: string; nodeValue: string | null
+  firstChild: HtmlNode | null; nextSibling: HtmlNode | null; parentNode: HtmlNode | null; textContent: string | null
   childNodes: {length: number; item(index: number): HtmlNode | null}
   getAttribute?: (name: string) => string | null
   hasAttribute?: (name: string) => boolean
+}
+
+// A captured list can include a text bullet originally drawn by its component.
+// The static HTML and DOCX both supply their own bullet for each unordered item.
+function removeSnapshotBullet(item: HtmlNode): void {
+  if (item.parentNode?.nodeName.toLowerCase() !== 'ul') return
+  let current: HtmlNode | null = item
+  while (current) {
+    let first: HtmlNode | null = current.firstChild
+    while (first && (first.nodeType === 8 || (first.nodeType === 3 && !first.nodeValue?.trim()))) first = first.nextSibling
+    if (!first) return
+    if (first.nodeType === 3) {
+      const text = first.nodeValue ?? ''
+      const marker = /^\s*[•◦○◯●](?:\s+|$)/u.exec(text)
+      if (marker && item.textContent?.trim() !== marker[0].trim()) first.nodeValue = text.slice(marker[0].length)
+      return
+    }
+    if (!['p', 'span', 'b', 'strong', 'i', 'em'].includes(first.nodeName.toLowerCase())) return
+    current = first
+  }
+}
+
+function staticContainer(tag: string, body: string): string {
+  if (tag === 'label') return `<span>${body}</span> `
+  if (tag === 'span' || tag === 'button') return `<span>${body}</span>`
+  return `<div>${body}</div>`
 }
 const escape = (value: string) => value.replace(/[&<>"']/g, char => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[char]!))
 const processor = (format: 'md' | 'mdx') => createProcessor({format, remarkPlugins: [remarkGfm, [remarkFrontmatter, ['yaml', 'toml']]]})
@@ -345,6 +372,7 @@ class Converter {
         }
         return this.asset(node ?? {type: 'html'}, 'image', src, alt, attr('title'))
       }
+      if (snapshot && tag === 'li') removeSnapshotBullet(item)
       const parts: string[] = []
       for (let i = 0; i < item.childNodes.length; i++) {const child = item.childNodes.item(i); if (child) parts.push(await visit(child))}
       const body = parts.join('')
@@ -353,7 +381,7 @@ class Converter {
       if (tag === 'i') tag = 'em'
       if (tag === 'summary') return `<p><strong>${body}</strong></p>`
       if (tag === 'form') return body
-      if (containers.has(tag)) return ['span', 'label', 'button'].includes(tag) ? `<span>${body}</span>` : `<div>${body}</div>`
+      if (containers.has(tag)) return staticContainer(tag, body)
       if (!semanticTags.has(tag)) {
         this.diagnose('unsupported', `The ${tag} element was flattened to its readable content.`, node)
         return body || `<span>[${escape(tag)} unavailable]</span>`
@@ -439,7 +467,7 @@ class Converter {
         if (name === 'b' || name === 'i') return `<${name === 'b' ? 'strong' : 'em'}>${body}</${name === 'b' ? 'strong' : 'em'}>`
         if (name === 'summary') return `<p><strong>${body}</strong></p>`
         if (name === 'form') return body
-        if (containers.has(name)) return ['span', 'label', 'button'].includes(name) ? `<span>${body}</span>` : `<div>${body}</div>`
+        if (containers.has(name)) return staticContainer(name, body)
         return name === 'br' || name === 'hr' ? `<${name} />` : `<${name}>${body}</${name}>`
       }
     }

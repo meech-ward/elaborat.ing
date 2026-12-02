@@ -739,10 +739,6 @@ See the scope for exact evidence and remaining host-specific checks.
 
 ## Small things
 
-- Verify `get_file_preview` image delivery in each supported MCP host/model
-  after fresh tool discovery, identifying an image-only feature without an
-  MCP App card. The deployed pipeline's synthetic PNG was visually checked
-  through an owner SQL read; this chat retained an older connector inventory.
 - Measure hosted supersession/disconnect-to-browser-cleanup timing with
   `enable_request_signal`. Keep the distinction between two database leases
   and actual provider browser overlap explicit.
@@ -777,25 +773,6 @@ See the scope for exact evidence and remaining host-specific checks.
 Found while doing other tasks; each is small or rare. Make one a task when it
 matters.
 
-- Recheck rendered image chooser authority when insertion or replacement
-  finishes. In `RenderedEditor`, a chooser opened before a same-source module
-  rebuild or code-approval revocation can outlive its captured projection.
-  Require that exact projection to remain authoritative and preparation to be
-  current before committing. Reproduce by opening the chooser, rebuilding
-  modules or withholding approval, then completing the image choice. Cover
-  both insertion and replacement; refused completion must preserve source and
-  staged drafts.
-
-- Pin private-note original-image inspection to one immutable asset identity.
-  `WorkspaceSession.readImageOriginal` reads file metadata and then reads bytes
-  by path in a separate transaction. Replacing an image at that path between
-  those reads can combine old dimensions/media type with newer bytes, or let
-  an older original arrive after the inline preview updates. Use the captured
-  immutable asset id and recheck its current binding before publishing. Cover
-  a same-path asset replacement while original loading is delayed. This
-  predates progressive loading; public share readers now bind their reader
-  identity to the share revision.
-
 - Investigate multiline composition insertion in Firefox's Source editor.
   Playwright's `keyboard.insertText` can insert the same text twice after
   returning from Rendered: one caret, a composition end followed by an
@@ -810,28 +787,10 @@ matters.
   shown; the global error event currently reports that shown tree's epoch.
   Keep late background errors from revoking a newer healthy projection.
 
-- Google Docs conversion of nested `sup` and `sub` elements can retain both
-  vertical-alignment flags on one text run. Clear the inherited opposing flag
-  and verify that the innermost element controls the exported alignment.
-- Static custom-form export drops input values and CSS layout intentionally,
-  but adjacent labels can become `EmailPassword` and source circle markers
-  can appear beside a second list bullet. Preserve readable separation and
-  choose one bullet representation without including entered form data.
-
-- The public `SharedBundle` schema spreads the image pixel schema's fields
-  for originals, losing its combined width-times-height refinement. Align that
-  metadata boundary with the existing 8 MP check; the shared export adapter
-  and image decoding still validate pixels before use. Keep malformed-image
-  coverage without weakening the existing byte or decoded-pixel bounds.
-
 - Consider an explicit local sign-out and account-switch flow. The current
   Sign out action uses Supabase's default global scope, which signs out
   other devices too. Cover session scope and account switching with tests
   so a reviewer account can be used without revoking personal sessions.
-- Preserve safe image import validation details when the `images` function
-  returns an HTTP error. The MCP wrapper currently exposes only "Edge Function
-  returned a non-2xx status code", hiding expected URL refusals such as an
-  own-host URL. Cover this boundary without weakening the URL restrictions.
 - Investigate intermittent browser checks: the animated image's
   reduced-motion Play/Pause check passed on retry during the sharing release,
   and `typing-errors.spec.ts`'s press of Canvas right after typing JSON that
@@ -845,17 +804,6 @@ matters.
   follows. It is why `rendered-split.spec.ts`'s "Cmd+S pressed inside the
   rendered note saves it" fails about 1 run in 6 under load. Check the
   shortcut against the authority, or hold it until the commit.
-- `side-panels.spec.ts`'s "the project panel switches to another project and
-  back to all projects" checks the project's URL before the workbench
-  replaces it with the restored note's (`/projects/<id>/b.md`), so it fails
-  now and then. Accept the opened file in that check, or check the note's URL
-  once its heading shows.
-- Two `workbench-typing.spec.ts` checks race the app. "Format and Export to
-  Notion chosen in an edit's first moments..." must open File actions within
-  the 300 ms before an edit shows as finishing: control that timer
-  (`page.clock`). "A note's Source check is there as soon as its tab comes
-  back" starts sampling at the tab's pointerdown, which in Firefox can come a
-  frame before the click that switches tabs: start at the click.
 - Under Bun 1.3.10 on a Mac, Shiki does not read end-of-line JavaScript
   comments as comments, so their annotations (`// [!code focus]`) are ignored
   and `codeHighlight.test.ts`'s "comment annotations highlight ranges, focus
@@ -863,9 +811,6 @@ matters.
   Bun 1.4.2, as on CI, it passes. If it fails under Bun 1.4, preserve the
   annotation assertions and find why before changing Shiki's regex engine or
   tokenization budget.
-- The explorer's resize separator sits outside the app's landmarks. A full
-  page axe scan reports `region`; checks scoped to the editor pass. Put the
-  separator inside an appropriate landmark without changing keyboard resizing.
 
 - The chat-card build audit retains its original direct `eval`, `new Function`
   and request checks, now ignoring JavaScript literals and comments. A broader
@@ -1083,13 +1028,6 @@ matters.
   with authoring on. Check whether the frame's `SourceBlock` handling
   (`src/preview/authoring.tsx`, `preview-entry.tsx`) can still be reached,
   and remove the path and its tests if not.
-- Under JavaScriptCore (Bun, Safari), Source underlines the wrong line for a
-  compiler error that has no place: `placedMessage`
-  (`src/features/rendered/instrumentation.ts`) appends any Error's line and
-  column, and a plain Error there carries its throw site, so "Expected `key`
-  to come before any spread expressions" reads "(344:27)", a line of
-  estree-util-build-jsx. Take a place only from a VFileMessage, or an error
-  with `place` or `position`, and test it under Bun.
 - The React Compiler skips `WorkspaceSession`, `WorkspaceWorkbench` and
   `RenderedEditor` silently ("Handle Import expressions", "Support
   ThrowStatement inside of try/catch", "Handle TryStatement with a
@@ -1165,6 +1103,17 @@ matters.
   files pass 2 MiB.
 
 ## Done
+
+- Browser checks now verify the project menu and restored file route after
+  switching projects. The early-edit Format and Notion actions run against a
+  controlled clock, and Source-check sampling starts on the returning tab’s
+  activation. See `side-panels.spec.ts` and `workbench-typing.spec.ts`.
+- Rendered image insertion and replacement require the same approved projection
+  that opened the chooser. A component rebuild or revoked approval preserves
+  the note and rolls back the chooser's staged files. Choosing a project image
+  that changes at the selected path requires selecting its new version.
+- Private notes bind original-image reads to the immutable asset shown inline.
+  Replacing an image at the same path during inspection discards the old reply.
 
 - Rendered table cells report pending changes immediately and save local drafts
   during typing pauses. Switching cells while an edit is being applied preserves

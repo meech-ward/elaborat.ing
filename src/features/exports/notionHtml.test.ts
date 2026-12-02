@@ -194,10 +194,18 @@ test('captured forms retain headings and labels while values, scripts and dialog
   const result = await sanitizeNotionHtml('<section><h2>Create account</h2><form action="https://evil.test" onsubmit="steal()"><label>Email<input type="email" value="private@example.com"></label><label>Password<input type="password" value="secret"></label><textarea>private draft</textarea><select><option value="secret-choice">Choice</option></select><button formaction="https://evil.test">Create account</button></form><script>steal()</script><dialog open>Hidden dialog</dialog></section>')
   expect(result.html).toContain('<h2>Create account</h2>')
   expect(result.html).toContain('Email')
-  expect(result.html).toContain('Password')
+  expect(result.html).toMatch(/<\/span>\s+<span>Password/)
   expect(result.html).toContain('<span>Create account</span>')
   expect(result.html).not.toMatch(/<form|<input|<textarea|<select|<button|<script|<dialog|action=|value=|private@example|secret|private draft|Hidden dialog|steal\(/)
   expect(result.diagnostics.length).toBeGreaterThan(0)
+})
+
+test('captured unordered list items have one marker and preserve their text and nested lists', async () => {
+  const result = await sanitizeNotionHtml('<ul><li><span>○</span><strong>Email</strong></li><li>• Password<ul><li>◦ More</li></ul></li><li>Circle ○ in text</li><li>○</li></ul><ol><li>○ Example</li></ol>')
+  expect(result.html).toContain('<li><span></span><strong>Email</strong></li>')
+  expect(result.html).toContain('<li>Password<ul><li>More</li></ul></li>')
+  expect(result.html).toContain('<li>Circle ○ in text</li><li>○</li>')
+  expect(result.html).toContain('<ol><li>○ Example</li></ol>')
 })
 
 test('snapshot images can only become package assets after bounded raster validation', async () => {

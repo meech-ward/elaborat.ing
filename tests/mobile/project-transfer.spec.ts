@@ -2,20 +2,13 @@ import { randomBytes } from "node:crypto"
 import { strFromU8, unzipSync, zipSync } from "fflate"
 import { expect, test, type Page } from "../browser/fixtures.ts"
 import { fakeSupabase, person, signedIn, type FakeSupabase } from "../browser/fake-supabase.ts"
+import { persistentImageTest } from "../browser/persistent-image-context.ts"
 import { phoneBackend, phoneOrigin } from "./httpsWorkbench.ts"
 import { chunkBytes } from "../../mobile/src/downloadBridge.ts"
 import { serveImageUploads } from "./imageUploadServer.ts"
 import { receiveExport } from "./receiveExport.ts"
 
-// The installed app keeps its IndexedDB in a persistent WKWebsiteDataStore.
-// WebKit's ephemeral store rejects Blob writes, including project images.
-const installed = test.extend<{ backend: FakeSupabase }>({
-  context: async ({ playwright, browserName, viewport, userAgent, deviceScaleFactor, isMobile, hasTouch, ignoreHTTPSErrors, serviceWorkers }, runTest) => {
-    const context = await playwright[browserName].launchPersistentContext("", {
-      viewport, userAgent, deviceScaleFactor, isMobile, hasTouch, ignoreHTTPSErrors, serviceWorkers,
-    })
-    try { await runTest(context) } finally { await context.close() }
-  },
+const installed = persistentImageTest.extend<{ backend: FakeSupabase }>({
   backend: async ({ page }, runTest) => {
     const fake = await fakeSupabase(page, { origin: phoneBackend })
     const server = await serveImageUploads(page, fake.server)

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react"
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
@@ -9,7 +9,8 @@ import { MAX_IMAGE_INTENT_FILES, MAX_IMAGE_INTENT_BYTES, decodeImageDataURL } fr
 import { MAX_IMAGE_BYTES, type ImageAsset } from "./types"
 import { safeImagePath } from "./paths"
 
-export type ImageChoice = { prepared?: PreparedImage; existingPath?: string; alt: string; caption?: string }
+type ProjectImageChoice = { path: string; assetId: string }
+export type ImageChoice = ({ prepared: PreparedImage; existing?: never } | { existing: ProjectImageChoice; prepared?: never }) & { alt: string; caption?: string }
 export type ImagePickerProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -20,7 +21,7 @@ export type ImagePickerProps = {
   files?: File[]
   /** Existing reference description, including an explicit empty decorative description. */
   initialAlt?: string
-  readImage?: (path: string, preview?: boolean) => Promise<Blob>
+  readImage?: (path: string, preview?: boolean, signal?: AbortSignal, expectedAssetId?: string) => Promise<Blob>
   onChoose?: (choice: ImageChoice) => Promise<void>
   onChooseMany?: (choices: ImageChoice[]) => Promise<void>
   importFromURL?: (url: string, signal?: AbortSignal) => Promise<PreparedImage>
@@ -52,7 +53,7 @@ function PickerContent({ projectId, target = "note", images, files = [], initial
   const [error, setError] = useState<string | null>(null)
   const [queue, setQueue] = useState<PreparedImage[]>([])
   const [confirmed, setConfirmed] = useState<ImageChoice[]>([])
-  const [existingPath, setExistingPath] = useState("")
+  const [existing, setExisting] = useState<ProjectImageChoice | null>(null)
   const [alt, setAlt] = useState(initialAlt ?? "")
   const [caption, setCaption] = useState("")
   const [edits, setEdits] = useState<{ key: string; x: string; y: string; cropWidth: string; cropHeight: string; width: string; height: string; lock: boolean } | null>(null)
@@ -60,7 +61,15 @@ function PickerContent({ projectId, target = "note", images, files = [], initial
   const [url, setURL] = useState("")
   const [preview, setPreview] = useState<string | null>(null)
   const prepared = queue[0]
-  const selected = images.find((image) => image.path === existingPath)
+  const selected = existing && images.find(image => image.path === existing.path && image.asset?.id === existing.assetId)
+  const existingPath = selected?.path ?? ''
+  const selectionFor = (path: string) => {
+    const asset = images.find(image => image.path === path)?.asset
+    return asset ? { path, assetId: asset.id } : null
+  }
+  const selectedId = selected?.asset?.id
+  const currentSelection = useRef(selectedId)
+  useLayoutEffect(() => { currentSelection.current = selectedId }, [selectedId])
   const asset = prepared?.asset ?? selected?.asset
   const busy = pending || inserting
   const edit = asset ? edits?.key === asset.id ? edits : { key: asset.id, x: "0", y: "0", cropWidth: String(asset.width), cropHeight: String(asset.height), width: String(asset.width), height: String(asset.height), lock: true } : null
@@ -68,15 +77,16 @@ function PickerContent({ projectId, target = "note", images, files = [], initial
   useEffect(() => {
     let live = true
     let objectURL: string | null = null
-    const blob = prepared ? Promise.resolve(prepared.preview) : existingPath && readImage ? readImage(existingPath, true) : null
+    const controller = new AbortController()
+    const blob = prepared ? Promise.resolve(prepared.preview) : existingPath && readImage ? readImage(existingPath, true, controller.signal, existing?.assetId) : null
     queueMicrotask(() => { if (live) setPreview(null) })
     if (blob) void blob.then((image) => {
       if (!live) return
       objectURL = URL.createObjectURL(image)
       setPreview(objectURL)
     }).catch((cause: unknown) => { if (live) setError(message(cause)) })
-    return () => { live = false; if (objectURL) URL.revokeObjectURL(objectURL) }
-  }, [prepared, existingPath, readImage])
+    return () => { live = false; controller.abort(); if (objectURL) URL.revokeObjectURL(objectURL) }
+  }, [prepared, existingPath, existing, readImage])
 
   useEffect(() => {
     if (!files.length) return
@@ -105,7 +115,7 @@ function PickerContent({ projectId, target = "note", images, files = [], initial
       if (run !== generation.current) return
       setQueue(next)
       setConfirmed([])
-      setExistingPath("")
+      setExisting(null)
       setAlt(initialAlt ?? "")
       setDecorative(initialAlt === "")
     } catch (cause) { if (run === generation.current) setError(message(cause)) }
@@ -113,9 +123,10 @@ function PickerContent({ projectId, target = "note", images, files = [], initial
   }
 
   const insert = async () => {
-    if (busy || (!prepared && !existingPath)) return
+    const source = prepared ? {prepared} : existing && selected ? {existing} : null
+    if (busy || !source) return
     if (!decorative && !alt.trim()) { setError("Describe the image, or choose Decorative."); return }
-    const choice: ImageChoice = { ...(prepared ? { prepared } : { existingPath }), alt: decorative ? "" : alt.trim(), ...(caption.trim() ? { caption: caption.trim() } : {}) }
+    const choice: ImageChoice = { ...source, alt: decorative ? "" : alt.trim(), ...(caption.trim() ? { caption: caption.trim() } : {}) }
     if (queue.length > 1) {
       setConfirmed((choices) => [...choices, choice])
       setQueue((items) => items.slice(1))
@@ -162,11 +173,12 @@ function PickerContent({ projectId, target = "note", images, files = [], initial
     {images.length > 0 && <div className="grid gap-2">
       <Label htmlFor={`${id}-existing`}>Choose from project</Label>
       <select id={`${id}-existing`} value={existingPath} disabled={busy} className="h-9 w-full rounded-button border border-input bg-field px-2 text-foreground"
-        onChange={(event) => { setExistingPath(event.target.value); setQueue([]); setConfirmed([]); setAlt(initialAlt ?? ""); setDecorative(initialAlt === ""); setError(null) }}>
+        onChange={(event) => { setExisting(selectionFor(event.target.value)); setQueue([]); setConfirmed([]); setAlt(initialAlt ?? ""); setDecorative(initialAlt === ""); setError(null) }}>
         <option value="">Choose an image</option>
-        {images.filter((image) => safeImagePath(image.path)).map((image) => <option key={image.path} value={image.path}>{image.path}</option>)}
+        {images.filter((image) => image.asset && safeImagePath(image.path)).map((image) => <option key={image.path} value={image.path}>{image.path}</option>)}
       </select>
     </div>}
+    {existing && !selected && <p role="status">The selected image changed. Choose it again.</p>}
     {importFromURL && <div className="grid gap-2">
       <Label htmlFor={`${id}-url`}>Import from URL</Label>
       <div className="flex gap-2"><Input id={`${id}-url`} type="url" value={url} disabled={busy} placeholder="https://example.com/image.png" onChange={(event) => setURL(event.target.value)} />
@@ -174,7 +186,7 @@ function PickerContent({ projectId, target = "note", images, files = [], initial
           const run = ++generation.current
           const signal = beginOperation()
           setPending(true); setError(null)
-          try { const imported = await importFromURL(url.trim(), signal); if (run !== generation.current) return; setQueue([imported]); setConfirmed([]); setExistingPath(""); setAlt(initialAlt ?? ""); setDecorative(initialAlt === "") }
+          try { const imported = await importFromURL(url.trim(), signal); if (run !== generation.current) return; setQueue([imported]); setConfirmed([]); setExisting(null); setAlt(initialAlt ?? ""); setDecorative(initialAlt === "") }
           catch (cause) { if (run === generation.current) setError(message(cause)) }
           finally { if (run === generation.current) setPending(false) }
         }}>Import</Button></div>
@@ -218,17 +230,18 @@ function PickerContent({ projectId, target = "note", images, files = [], initial
           setPending(true); setError(null)
           try {
             let image = prepared
-            if (!image && existingPath && readImage) image = await prepareImage(new File([await readImage(existingPath)], existingPath), projectId)
+            if (!image && existingPath && readImage) image = await prepareImage(new File([await readImage(existingPath, false, undefined, existing?.assetId)], existingPath), projectId)
             if (!image) throw new Error('Choose an image to edit.')
             const { transformImage } = await import('./transform')
             const transformed = await transformImage(image, { x: Number(edit.x), y: Number(edit.y), cropWidth: Number(edit.cropWidth), cropHeight: Number(edit.cropHeight), width: Number(edit.width), height: Number(edit.height) }, projectId, existingPath || undefined)
             if (run !== generation.current) return
-            setQueue((items) => [transformed, ...items.slice(1)]); setExistingPath(''); setEdits(null)
+            if (existing && currentSelection.current !== existing.assetId) throw new Error('The selected image changed. Choose it again.')
+            setQueue((items) => [transformed, ...items.slice(1)]); setExisting(null); setEdits(null)
           } catch (cause) { if (run === generation.current) setError(message(cause)) }
           finally { if (run === generation.current) setPending(false) }
         }}>Apply resize and crop</Button>
         {prepared?.original && <Button variant="ghost" disabled={busy} onClick={() => {
-          if (prepared.originalPath) { setExistingPath(prepared.originalPath); setQueue([]) }
+          if (prepared.originalPath) { setExisting(selectionFor(prepared.originalPath)); setQueue([]) }
           else setQueue((items) => [prepared.original!, ...items.slice(1)])
           setEdits(null); setError(null)
         }}>Reset to original</Button>}

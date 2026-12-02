@@ -273,10 +273,17 @@ test("discarding a tab during a typing burst cannot restore its discarded draft"
 
 /** Hold the edit of the next key, and choose `item` from the file's menu before that edit shows as finishing. */
 async function chooseAsEditStarts(page: Page, key: string, item: string) {
+  // Pin the current time while pausing so a busy runner cannot pass the requested instant.
+  const now = await page.evaluate(() => Date.now())
+  await page.clock.setFixedTime(now)
+  await page.clock.pauseAt(now)
+  await page.clock.setSystemTime(now)
   await page.evaluate(() => { window.transactionGate.enabled = true })
   await page.keyboard.type(key)
-  await page.waitForFunction(() => window.transactionGate.held.length > 0)
-  await page.getByRole("button", { name: "File actions" }).click()
+  await expect.poll(() => page.evaluate(() => window.transactionGate.held.length)).toBeGreaterThan(0)
+  // Let the menu paint without reaching the 300 ms finishing notice.
+  await page.getByRole("button", { name: "File actions" }).press("ArrowDown")
+  await page.clock.runFor(64)
   // The menu offers it in the edit's first moments: chosen now, it has to wait.
   const offered = await page.getByRole("menuitem", { name: item, exact: true }).evaluate((element) => {
     const on = element.getAttribute("aria-disabled") !== "true"
@@ -286,9 +293,11 @@ async function chooseAsEditStarts(page: Page, key: string, item: string) {
   expect(offered).toBe(true)
   expect(await page.evaluate(() => window.transactionGate.held.length)).toBeGreaterThan(0)
   await releaseTransactions(page)
+  await page.clock.resume()
 }
 
 test("Format and Export to Notion chosen in an edit's first moments wait for the edit, then run with it", async ({ page }) => {
+  await page.clock.install()
   const { fake, id } = await openProject(page, { "a.md": "# Title\n\nFirst paragraph.\n\n* one\n* two\n" }, "a.md")
   await expect(frameOf(page).getByText("First paragraph.", { exact: true })).toBeVisible()
   const [status, notice] = [page.locator(".wb-session > [aria-live]").first(), page.locator(".wb-session > [aria-live]").nth(1)]
@@ -316,25 +325,30 @@ test("a note's Source check is there as soon as its tab comes back, without movi
   await expect(banner).toBeVisible()
   await page.getByRole("button", { name: "b.md", exact: true }).click()
   await expect(page.getByRole("tab", { name: "b.md" })).toHaveAttribute("aria-selected", "true")
-  // Each frame from the press on the note's tab: is its source shown, and its banner with it?
-  await page.evaluate(() => {
-    const frames: Array<{ source: boolean; banner: boolean }> = []
-    Object.assign(window, { returnFrames: frames })
-    document.addEventListener("pointerdown", () => {
-      const start = performance.now()
-      const sample = () => {
-        const source = [...document.querySelectorAll(".monaco-editor")].some((editor) => (editor as HTMLElement).checkVisibility())
-        const banner = [...document.querySelectorAll('[role="alert"]')].some((alert) => alert.textContent?.includes("Source check:") && (alert as HTMLElement).checkVisibility())
-        frames.push({ source, banner })
-        if (performance.now() - start < 1500) requestAnimationFrame(sample)
-      }
-      requestAnimationFrame(sample)
-    }, { capture: true, once: true })
+  const tab = page.getByRole("tab", { name: /broken\.mdx/ })
+  // A pointer press can paint the old tab before the click activates this one.
+  type SourceFrame = { source: boolean; banner: boolean }
+  await tab.evaluate(tab => {
+    const samples = new Promise<SourceFrame[]>(resolve => {
+      tab.addEventListener("click", () => {
+        const frames: SourceFrame[] = []
+        const start = performance.now()
+        const sample = () => {
+          const source = tab.getAttribute("aria-selected") === "true" &&
+            [...document.querySelectorAll<HTMLElement>(".monaco-editor")].some(editor => editor.checkVisibility())
+          const banner = [...document.querySelectorAll<HTMLElement>('[role="alert"]')].some(alert => alert.textContent?.includes("Source check:") && alert.checkVisibility())
+          frames.push({ source, banner })
+          if (performance.now() - start < 1500) requestAnimationFrame(sample)
+          else resolve(frames)
+        }
+        requestAnimationFrame(sample)
+      }, { capture: true, once: true })
+    })
+    Object.assign(window, { sourceFrames: samples })
   })
-  await page.getByRole("tab", { name: /broken\.mdx/ }).click()
+  await tab.click()
   await expect(banner).toBeVisible()
-  await page.waitForTimeout(1600)
-  const frames = await page.evaluate(() => (window as unknown as { returnFrames: Array<{ source: boolean; banner: boolean }> }).returnFrames)
+  const frames = await page.evaluate(() => (window as unknown as { sourceFrames: Promise<SourceFrame[]> }).sourceFrames)
   expect(frames.filter((frame) => frame.source).length).toBeGreaterThan(0)
   expect(frames.filter((frame) => frame.source && !frame.banner)).toEqual([])
 })
