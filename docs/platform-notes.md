@@ -372,10 +372,27 @@ newly saved D2 file. The workbench had never opened that file, and the project
 contained no generated D2 drawing companion. This host can draw that diagram
 in the card. A separate saved note displayed all five of its drawing images.
 The first tool response contained three SVGs and marked the remaining two
-as deferred. Both deferred drawings appeared in the Claude card. The Projects panel in the same conversation displayed its
+as deferred. Both deferred drawings appeared in the Claude card. Claude also
+renamed a box and recolored another through `update_and_show`. The finished
+card showed the new label and blue fill. The Projects panel displayed its
 external-open fallback. The model separately called `get_file_preview` and
 correctly identified three randomized features from a stored drawing PNG.
 See [the preview observation](agent-visual-previews.md#remaining-client-and-transport-checks).
+
+ChatGPT in Safari on macOS created a separate private project through its
+installed connector. It saved a three-step signup drawing and a two-section
+note. The note's headings and prose appeared inside the chat card. A second
+note showed three drawings immediately and separate links for its two
+deferred drawings. Both links became drawing images in the same card.
+ChatGPT then added a fourth signup step with `draw` and updated the saved
+diagram. A separate connector read confirmed the renamed first box and blue
+fourth box in revision 7. ChatGPT appended the Rollout and Review sections to
+the note in two calls. Both headings were present in the saved revision 9.
+
+ChatGPT opened the project panel at each of two requested file URLs. Both
+frames loaded the app and showed its own sign-in screen. The app checks the
+panel pass after sign-in, so these observations establish frame loading.
+Checking a second pass still requires a signed-in session inside the panel.
 
 ## Browser isolation
 
