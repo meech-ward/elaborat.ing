@@ -58,7 +58,7 @@ import { blockModules, loadModule, ModuleNotLoaded, modulesAllowed } from "./mod
 import { ComponentPreview, type LinkSpot, type PreviewOutcome } from "./preview/ComponentPreview"
 import { codeBlock, highlightBlock, type Highlighter } from "./readingMarkup"
 import { pencilSoundOn, setPencilSound } from "@/features/sketch/pencilSetting"
-import { APP_ORIGIN, hasMeta, parseReadResult, parseShowResult, parseWriteResult, type CardEmbed, type CardFile } from "./toolResult"
+import { APP_ORIGIN, hasMeta, parseReadResult, parseShowResult, parseWriteResult, type CardEmbed, type CardFile, type CardWriteTool } from "./toolResult"
 
 const inputSchema = z.object({ path: z.string() })
 
@@ -169,9 +169,11 @@ export function ChatCard({ host }: { host: HostBridge }) {
   // The same, for the host's events; and the host's name, for card_report.
   const callable = useRef(false)
   const hostName = useRef<string | null>(null)
-  // update_and_show's card asked for the file as saved; the card went live, as which tool, and said so to the server.
+  // Whether update_and_show's card asked for the file as saved.
   const savedAsked = useRef(false)
-  const live = useRef<{ tool: "create_and_show" | "update_and_show"; reported: boolean } | null>(null)
+  const writeTool = useRef<CardWriteTool | null>(null)
+  const settled = useRef(false)
+  const reported = useRef(false)
   // The pencil sound of a drawing drawing in: on unless this viewer muted it. Never with reduced motion.
   const [pencilOn, setPencilOn] = useState(pencilSoundOn)
   const [reducedMotion] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches)
@@ -197,7 +199,7 @@ export function ChatCard({ host }: { host: HostBridge }) {
      * and each part of it that comes in keeps the engine running, however long it takes to write.
      */
     const goLive = (draft: LiveDraft) => {
-      live.current ??= { tool: draft.update ? "update_and_show" : "create_and_show", reported: false }
+      writeTool.current ??= draft.update ? "update_and_show" : "create_and_show"
       if (draft.kind === "diagram") startDiagramEngine()
       dispatch({ type: "live", path: draft.path, kind: draft.kind })
     }
@@ -220,14 +222,13 @@ export function ChatCard({ host }: { host: HostBridge }) {
     }
     /** Once a live card settles, tells the server how it went, once: the host, how many partial inputs it sent, and when. */
     const report = () => {
-      const card = live.current
-      if (!card || card.reported || !callable.current) return
-      card.reported = true
+      if (!settled.current || !writeTool.current || reported.current || !callable.current) return
+      reported.current = true
       const sent = host.partialInputs()
       host
         .callTool("card_report", {
           host: (hostName.current ?? "unknown").slice(0, 40),
-          tool: card.tool,
+          tool: writeTool.current,
           partials: sent.count,
           first_partial_ms: sent.firstMs,
           total_ms: Math.round(performance.now()),
@@ -248,7 +249,7 @@ export function ChatCard({ host }: { host: HostBridge }) {
           if (input.success) dispatch({ type: "input", path: input.data.path })
           const draft = modulesBlocked.current ? null : liveDraft(event.args)
           if (!draft) return
-          if (live.current) live.current.tool = draft.update ? "update_and_show" : "create_and_show"
+          writeTool.current = draft.update ? "update_and_show" : "create_and_show"
           if (feed.content !== null) return feed.push(draft.content, true)
           // No partial input: the input draws in quickly, unless the result comes with it (a conversation opened again).
           window.clearTimeout(graceTimer.current)
@@ -262,8 +263,11 @@ export function ChatCard({ host }: { host: HostBridge }) {
           window.clearTimeout(graceTimer.current)
           lastResult.current = event.result
           const shown = parseShowResult(event.result, host.openaiMeta())
+          // A host can mount the card with just its result, or send its result before the tool bridge is ready.
+          if (shown.ok && shown.writeTool) writeTool.current = shown.writeTool
           if (!shown.ok) {
             dispatch({ type: "problem", message: shown.message, tone: "danger" })
+            settled.current = true
             return report()
           }
           // A live view that has drawn finishes drawing quickly first, then the saved card takes its place:
@@ -273,6 +277,7 @@ export function ChatCard({ host }: { host: HostBridge }) {
           const view = feed.view
           if (!view) {
             dispatch({ type: "result", file: shown.file })
+            settled.current = true
             return report()
           }
           void view.finish().then(async () => {
@@ -284,6 +289,7 @@ export function ChatCard({ host }: { host: HostBridge }) {
               if (lastResult.current !== event.result) return
               dispatch({ type: "result", file: latest.file })
             }
+            settled.current = true
             report()
           })
           return
@@ -302,6 +308,7 @@ export function ChatCard({ host }: { host: HostBridge }) {
           }
           callable.current = event.canCallTools
           hostName.current = event.hostName
+          report()
           return setCanCallTools(event.canCallTools)
         case "globals": {
           if (lastResult.current === null || hasMeta(lastResult.current)) return

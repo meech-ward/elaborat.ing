@@ -394,6 +394,15 @@ frames loaded the app and showed its own sign-in screen. The app checks the
 panel pass after sign-in, so these observations establish frame loading.
 Checking a second pass still requires a signed-in session inside the panel.
 
+Production analytics returned no `card_live` receipts during the two
+ChatGPT write windows and three Claude write windows checked. The previous
+card skipped its report when the input and result arrived together. It could
+also miss a result delivered before the tool bridge was ready. The corrected
+card records the partial count when a host delivers just the saved write
+result, and waits for the bridge before sending its receipt. A restored
+conversation can deliver the same saved result. Check a fresh conversation
+and its save time when measuring live delivery.
+
 ## Browser isolation
 
 - **Chrome's Site Isolation groups processes by site** (scheme plus registrable

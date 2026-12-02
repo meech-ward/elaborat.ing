@@ -280,7 +280,8 @@ Deno.test('create_and_show creates a new note or drawing and shows it as show_fi
     assertEquals(saves[0][1], 'save_files')
     assertEquals((saves[0][2] as { changes: unknown }).changes, [{ op: 'put', path, content }])
     assertFalse(result.isError)
-    assertEquals(result.structuredContent, shown.structuredContent)
+    assert(shown.structuredContent && typeof shown.structuredContent === 'object')
+    assertEquals(result.structuredContent, { ...shown.structuredContent, write_tool: 'create_and_show' })
     assertEquals(result._meta, shown._meta)
     const url = `https://elaborat.ing/projects/${PROJECT}/${path}`
     assertEquals(result.content, [{ type: 'text', text: `Created ${path} (version 1) and showed it to the user. Open it in elaborat.ing: ${url}` }])
@@ -330,7 +331,8 @@ Deno.test('update_and_show saves a note or drawing as write_file does and shows 
     assertEquals(files[0].content, after)
     assertFalse(result.isError)
     assertEquals((result.structuredContent as { version: number }).version, 5)
-    assertEquals(result.structuredContent, shown.structuredContent)
+    assert(shown.structuredContent && typeof shown.structuredContent === 'object')
+    assertEquals(result.structuredContent, { ...shown.structuredContent, write_tool: 'update_and_show' })
     assertEquals(result._meta, shown._meta)
     const url = `https://elaborat.ing/projects/${PROJECT}/${path}`
     assertEquals(result.content, [{ type: 'text', text: `Saved ${path} as version 5 and showed it to the user. Open it in elaborat.ing: ${url}` }])
