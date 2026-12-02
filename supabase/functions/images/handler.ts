@@ -1,3 +1,5 @@
+import { readBoundedBody } from '../_shared/readBoundedBody.ts'
+
 export type ValidatedImage = {
   mediaType:
     | 'image/png'
@@ -158,40 +160,6 @@ export async function storeImage(
     preview_byte_length: image.thumbnail.byteLength,
   }
   return Response.json({ asset }, { headers: { 'Cache-Control': 'no-store' } })
-}
-export async function readBoundedBody(
-  req: Request,
-  maxBytes: number,
-  tooLarge: string,
-): Promise<Uint8Array> {
-  if (Number(req.headers.get('content-length')) > maxBytes) {
-    throw new Error(tooLarge)
-  }
-  if (!req.body) throw new Error('Choose an image')
-  const reader = req.body.getReader()
-  const chunks: Uint8Array[] = []
-  let total = 0
-  try {
-    while (true) {
-      const { done, value } = await reader.read()
-      if (done) break
-      total += value.byteLength
-      if (total > maxBytes) throw new Error(tooLarge)
-      chunks.push(value)
-    }
-  } catch (error) {
-    await reader.cancel().catch(() => {})
-    throw error
-  } finally {
-    reader.releaseLock()
-  }
-  const bytes = new Uint8Array(total)
-  let offset = 0
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset)
-    offset += chunk.byteLength
-  }
-  return bytes
 }
 export async function readImageBody(req: Request): Promise<Uint8Array> {
   return await readBoundedBody(

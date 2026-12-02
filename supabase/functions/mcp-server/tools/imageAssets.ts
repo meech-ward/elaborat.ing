@@ -14,6 +14,7 @@ import {
   ImageAssetSchema,
   imageDataURL,
 } from '../../../../src/features/images/types.ts'
+import { readBoundedBody } from '../../_shared/readBoundedBody.ts'
 import { mutationId, path, projectId, VIEW_CALLABLE } from './projects.ts'
 import { errorResult, jsonResult, runtimeErrorResult } from './result.ts'
 import type { ToolContext } from './types.ts'
@@ -32,6 +33,44 @@ const urlFor = (projectId: string, path: string) =>
   `https://elaborat.ing/projects/${projectId}/${
     path.split('/').map(encodeURIComponent).join('/')
   }`
+
+// Only fixed, user-facing validation messages can cross into model context.
+// Decoder, network and database errors can include untrusted or private text.
+const publicImportErrors = new Set([
+  'Use a public HTTPS image URL without credentials or a custom port.',
+  'The image host could not be reached.',
+  'The image download timed out. Try another URL.',
+  'The image URL redirects too many times.',
+  'The image URL could not be downloaded. Use a direct image URL.',
+  'The URL must point directly to a PNG, JPEG, WebP, GIF or SVG image.',
+  'The image URL returned an empty file.',
+  'Choose an image no larger than 5 MiB.',
+  'Choose an image up to 5 MiB',
+  'Choose an image with at most 8 million pixels.',
+  'Choose an SVG with at most 8 million pixels.',
+  'Choose a PNG, JPEG, WebP, GIF or SVG image.',
+  'This image could not be decoded. Choose another file.',
+  'SVG scripts and external resources are not supported.',
+])
+async function imageImportError(error: unknown): Promise<CallToolResult> {
+  const fallback = errorResult('The image could not be imported. Check the URL and project access, then try again.')
+  if (!error || typeof error !== 'object' || !('context' in error)) return fallback
+  const response = error.context
+  if (!(response instanceof Response) || response.status < 400 || response.status >= 500 ||
+    response.headers.get('content-type')?.split(';')[0].trim() !== 'application/json') return fallback
+  try {
+    const bytes = await readBoundedBody(response, 1024, 'Image error response exceeds its limit')
+    const result = z.object({ error: z.string().max(180) }).safeParse(JSON.parse(new TextDecoder().decode(bytes)))
+    if (result.success) {
+      const message = result.data.error
+      if (publicImportErrors.has(message)) return errorResult(message)
+      if (message === 'Callback failed: private_address' || message === 'Callback failed: unresolvable') {
+        return errorResult('Use an image URL on a publicly reachable host.')
+      }
+    }
+  } catch { /* Missing, malformed or oversized error details use the fixed fallback. */ }
+  return fallback
+}
 
 async function readImageRecord(
   supabase: SupabaseClient,
@@ -262,7 +301,7 @@ export function registerImageTools(server: McpServer, context: ToolContext) {
         `images?project_id=${project_id}&import=1`,
         { body: { url, asset_id: id } },
       )
-      if (imported.error) return runtimeErrorResult(imported.error)
+      if (imported.error) return await imageImportError(imported.error)
       const parsed = ImageAssetSchema.safeParse(imported.data?.asset)
       if (!parsed.success) {
         return errorResult(
