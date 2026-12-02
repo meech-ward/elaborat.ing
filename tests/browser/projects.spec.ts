@@ -1,3 +1,4 @@
+import { strToU8, zipSync } from "fflate"
 import AxeBuilder from "./axe.ts"
 import { expect, test, type Page } from "./fixtures.ts"
 import { FakeProjectServer } from "../../src/features/project-storage/fakeServer.ts"
@@ -119,6 +120,75 @@ test("offline, a new project waits on this device and is sent when the connectio
   await expect.poll(() => fake.server.projects.get(id)?.title).toBe("Written offline")
   await expect(page.getByRole("status").filter({ hasText: "Synced" })).toBeVisible()
 })
+
+for (const leave of [false, true]) {
+  test(`a recovered project keeps its files and ${leave ? "stays on the projects list after departure" : "opens its new URL while still on the project"}`, async ({ page, appErrors }) => {
+    const fake = await fakeSupabase(page)
+    await signedIn(page)
+    await home(page)
+    fake.offline = true
+    await page.getByLabel("Import a .zip file").setInputFiles({
+      name: "Recovery.zip", mimeType: "application/zip", buffer: Buffer.from(zipSync({ "note.md": strToU8("Keep my original text.") })),
+    })
+    await page.getByRole("status").getByRole("link", { name: "Recovery" }).click()
+    const tab = page.getByRole("tab", { name: "note.md" })
+    await expect(tab).toBeVisible()
+    if (leave) {
+      await tab.press("Delete")
+      await expect(tab).toHaveCount(0)
+    }
+    await quiet(fake)
+    const originalId = new URL(page.url()).pathname.split("/")[2]
+    const other = fake.server.remote(SOMEONE_ELSE)
+    await other.createProject(originalId, "Someone else's project")
+    await other.saveFiles(originalId, crypto.randomUUID(), [{ op: "put", path: "private.md", content: "Their text." }])
+
+    // Hold delivery to the page after the sync has durably moved and uploaded the files.
+    const returned = Promise.withResolvers<string>()
+    const release = Promise.withResolvers<void>()
+    await page.exposeFunction("holdRecoveredSync", (id: string) => {
+      returned.resolve(id)
+      return release.promise
+    })
+    await page.evaluate(id => {
+      const locks = navigator.locks
+      const request = locks.request.bind(locks)
+      Object.defineProperty(locks, "request", { value: async (...args: Parameters<LockManager["request"]>) => {
+        const result = await request(...args)
+        const recoveredId = (result as { projectId?: string } | null)?.projectId
+        if (args[0].endsWith(":" + id) && recoveredId && recoveredId !== id) {
+          const gate = window as unknown as { holdRecoveredSync(id: string): Promise<void> }
+          await gate.holdRecoveredSync(recoveredId)
+        }
+        return result
+      } })
+    }, originalId)
+    // The deliberately delayed outcome briefly leaves a workbench reading the replaced ID.
+    appErrors.expect("File list failed: This project is not on this device.")
+    fake.offline = false
+    await page.getByRole("button", { name: "Account and settings" }).click()
+    await page.getByRole("menuitem", { name: "Sync now" }).click()
+    const recoveredId = await returned.promise
+    expect(fake.server.content(recoveredId, "note.md")).toBe("Keep my original text.")
+    expect(fake.server.paths(originalId)).toEqual(["private.md"])
+    // The list marks the recovered project as syncing until the late caller settles.
+    if (leave) {
+      await page.getByRole("button", { name: /, project menu$/ }).click()
+      await page.getByRole("menuitem", { name: "All projects" }).click()
+      await expect(page.getByRole("heading", { name: "Your projects" })).toBeVisible()
+    }
+    release.resolve()
+    if (leave) {
+      const row = page.getByRole("listitem").filter({ has: page.getByRole("link", { name: "Recovery" }) })
+      await expect(row).toContainText("Synced")
+      await expect(page).toHaveURL(APP_URL)
+      await expect(row.getByRole("link")).toHaveAttribute("href", "/projects/" + recoveredId)
+    } else {
+      await expect(page).toHaveURL(new RegExp("/projects/" + recoveredId + "(/|$)"))
+      await expect(page.getByRole("tab", { name: "note.md" })).toBeVisible()
+    }
+  })
+}
 
 /** Someone else's project, shared with `person`: an invitation, or accepted already. */
 async function sharedWithMe(server: FakeProjectServer, title: string, files: Record<string, string>, accepted: boolean) {
