@@ -1,3 +1,4 @@
+import { cornerRadius } from "./drawingCorners.ts"
 import rough from 'npm:roughjs@4.6.6'
 import type { RoughGenerator } from 'npm:roughjs@4.6.6/bin/generator.js'
 
@@ -81,15 +82,6 @@ function points(element: Element): Point[] {
   return raw
     .filter((point): point is unknown[] => Array.isArray(point) && point.length >= 2)
     .map((point) => [num(point[0]), num(point[1])] as Point)
-}
-
-function cornerRadius(size: number, element: Element): number {
-  const roundness = element.roundness as { type?: number; value?: number } | null
-  if (roundness?.type === 3) {
-    const fixed = num(roundness.value, 32)
-    return size <= fixed / 0.25 ? size * 0.25 : fixed
-  }
-  return size * 0.25
 }
 
 function adjustRoughness(element: Element, width: number, height: number, linear: boolean): number {

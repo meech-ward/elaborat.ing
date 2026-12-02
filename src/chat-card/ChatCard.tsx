@@ -47,7 +47,7 @@ import { DottedPage } from "@/components/panel"
 import type { HostBridge } from "./bridge"
 import type { CardEditor, EmbedRef } from "./cardEditor"
 import { useLoadedFile } from "./cardDeferred"
-import { drawDiagrams, hasDiagramsToDraw, onNotDrawn, startDiagramEngine, useDrawnFile } from "./cardDiagrams"
+import { drawDiagrams, hasDiagramsToDraw, onNotDrawn, useDrawnFile } from "./cardDiagrams"
 import { CardNote, READING_CLASS } from "./cardNote"
 import { CardImage } from './cardImages';
 import { cardReducer, CARD_TEXT, INITIAL_CARD_STATE, type LiveKind } from "./cardState"
@@ -192,13 +192,9 @@ export function ChatCard({ host }: { host: HostBridge }) {
   const expanded = useRef(false)
 
   useEffect(() => {
-    /**
-     * Goes live: the first time, notes which tool is writing. A diagram starts D2's engine, for its drawing,
-     * and each part of it that comes in keeps the engine running, however long it takes to write.
-     */
+    /** Starts the live view and records which tool is writing. */
     const goLive = (draft: LiveDraft) => {
       live.current ??= { tool: draft.update ? "update_and_show" : "create_and_show", reported: false }
-      if (draft.kind === "diagram") startDiagramEngine()
       dispatch({ type: "live", path: draft.path, kind: draft.kind })
     }
     /**

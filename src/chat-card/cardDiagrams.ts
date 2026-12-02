@@ -96,14 +96,6 @@ export function drawDiagrams(file: CardFile): Promise<void> {
   return Promise.all([...toDraw(file)].map(([path, sent]) => draw(path, sent))).then(() => {})
 }
 
-/** Starts D2's engine for a diagram on its way, such as a .d2 file being written, or keeps it running while it comes. */
-export function startDiagramEngine(): void {
-  loadModule("diagram").then(
-    (module) => module.startEngine(),
-    () => {},
-  )
-}
-
 /**
  * `file` as the card shows it: each diagram it draws shown as drawn once it
  * is, as being laid out until then, and as the server sent it where it

@@ -8,4 +8,4 @@
 // First, before any module makes a schema: the view's policy has no 'unsafe-eval'.
 import "../jitless"
 
-export { drawDiagram, startEngine } from "../diagram/draw"
+export { drawDiagram } from "../diagram/draw"

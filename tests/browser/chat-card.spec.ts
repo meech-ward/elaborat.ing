@@ -109,6 +109,7 @@ type Host = {
   manual?: boolean
   dropsCallMeta?: boolean
   silent?: boolean
+  sameOriginCard?: boolean
   holdTools?: boolean
 }
 
@@ -147,7 +148,7 @@ async function openHost(page: Page, host: Host) {
   )
   await serveModules(page)
   await page.route("https://host.test/", (route) =>
-    route.fulfill({ contentType: "text/html", body: '<!doctype html><html><body style="margin:0"><iframe sandbox="allow-scripts" style="width:100%;height:900px;border:0"></iframe></body></html>' }),
+    route.fulfill({ contentType: "text/html", body: `<!doctype html><html><body style="margin:0"><iframe sandbox="allow-scripts${host.sameOriginCard ? " allow-same-origin" : ""}" style="width:100%;height:900px;border:0"></iframe></body></html>` }),
   )
   await page.goto("https://host.test/")
   await page.evaluate(
@@ -870,15 +871,65 @@ test("D2's engine loads only for a card with a diagram to draw", async ({ page }
 /** The workers running D2's engine on the page: each card starts its own, from a blob: URL. */
 const engines = (page: Page) => page.workers().filter((worker) => worker.url().startsWith("blob:")).length
 
-test("a card stops D2's engine once it has had nothing to lay out for 10 s, and starts it again for a later diagram", async ({ page }) => {
+test("cards sharing a storage bucket queue their D2 workers until the previous compile finishes", async ({ page, context }) => {
   test.setTimeout(90_000)
+  const second = await context.newPage()
+  const host: Host = { tools: true, theme: "light", manual: true, sameOriginCard: true, policy: "eval", result: null }
+  const [one, two] = await Promise.all([openHost(page, host), openHost(second, host)])
+  for (const client of [page, second]) {
+    await expect.poll(() => client.evaluate(() => (window as unknown as {ready?: boolean}).ready)).toBe(true)
+  }
+  let allowFirst!: () => void
+  const release = new Promise<void>((resolve) => { allowFirst = resolve })
+  await page.route(`${APP}/chat-card/d2-engine-*`, async (route) => {
+    await release
+    await route.fallback()
+  })
+  try {
+    await send(page, "ui/notifications/tool-result", noteShown({ [SIGN_IN]: SIGN_IN_D2 }))
+    await expect.poll(() => engines(page)).toBe(1)
+    await send(second, "ui/notifications/tool-result", noteShown({ [SIGN_IN]: CHANGED_D2 }))
+    await expect.poll(() => second.evaluate(async () =>
+      (await navigator.locks.query()).pending?.some((lock) => lock.name === "elaborat.ing/chat-card/d2"),
+    )).toBe(true)
+    expect(engines(second)).toBe(0)
+    allowFirst()
+    await expect(drawnText(one)).toHaveText(SIGN_IN_LABELS, { timeout: 30_000 })
+    await expect(drawnText(two).filter({ hasText: "Audit log" })).toHaveCount(1, { timeout: 30_000 })
+    await expect.poll(() => engines(page) + engines(second)).toBe(0)
+  } finally {
+    allowFirst()
+    await second.close()
+  }
+})
+
+test("a stalled worker releases its lock and shows a layout timeout", async ({ page }) => {
   await page.clock.install()
+  const host: Host = { tools: true, theme: "light", manual: true, sameOriginCard: true, policy: "eval", result: null }
+  const card = await openHost(page, host)
+  await expect.poll(() => page.evaluate(() => (window as unknown as {ready?: boolean}).ready)).toBe(true)
+  // A valid worker script that never responds to a request.
+  await page.route(`${APP}/chat-card/d2-worker-*`, (route) => route.fulfill({
+    contentType: "text/javascript", body: "self.onmessage = () => {}",
+    headers: { "access-control-allow-origin": "*" },
+  }))
+  await send(page, "ui/notifications/tool-result", noteShown({ [SIGN_IN]: SIGN_IN_D2 }))
+  await expect.poll(() => engines(page)).toBe(1)
+  await page.clock.fastForward(30_001)
+  await expect(card.getByText(NOT_DRAWN)).toBeVisible()
+  await expect.poll(() => engines(page)).toBe(0)
+  expect((await page.evaluate(() => navigator.locks.query())).held ?? []).toEqual([])
+  await expect.poll(() => contexts(page)).toEqual([
+    `The elaborat.ing card could not draw the diagram ${SIGN_IN}. The diagram took too long to lay out in this card.`,
+  ])
+})
+
+test("an opaque card releases D2 after layout and starts a worker only for a changed diagram", async ({ page }) => {
+  test.setTimeout(90_000)
   const result = noteShown({ [SIGN_IN]: SIGN_IN_D2 })
   const card = await openHost(page, { tools: true, theme: "light", policy: "eval", result })
   await expect(drawnText(card)).toHaveText(SIGN_IN_LABELS, { timeout: 30_000 })
-  expect(engines(page)).toBe(1)
-  // Its worker holds the engine's memory, a lot for a phone: it stops 10 s after the last layout.
-  await page.clock.fastForward(10_000)
+  expect(await cardFrame(page).evaluate(() => self.origin)).toBe("null")
   await expect.poll(() => engines(page)).toBe(0)
 
   // The same result shown again keeps its drawing, with no engine.
@@ -898,7 +949,7 @@ test("a card stops D2's engine once it has had nothing to lay out for 10 s, and 
   await card.getByRole("button", { name: "Save" }).click()
   await expect(card.getByText("Saved as v2.")).toBeVisible()
   await expect(drawnText(card).filter({ hasText: "Audit log" })).toHaveCount(1, { timeout: 30_000 })
-  expect(engines(page)).toBe(1)
+  await expect.poll(() => engines(page)).toBe(0)
 })
 
 // Component previews: a note's built-in and workspace components, and a
@@ -1468,7 +1519,7 @@ test("a live note's copy button follows its current code without copying the wri
   expect(await violations(page)).toEqual([])
 })
 
-test("a new D2 diagram writes in as source while its engine starts, and its drawing takes the source's place when the result comes", async ({ page }) => {
+test("a new D2 diagram writes in as source without starting a worker until the result needs layout", async ({ page }) => {
   test.setTimeout(60_000)
   const card = await openHost(page, { tools: true, theme: "light", policy: "eval", result: null, manual: true })
   await expect.poll(() => page.evaluate(() => (window as unknown as { ready?: boolean }).ready)).toBe(true)
@@ -1486,8 +1537,9 @@ test("a new D2 diagram writes in as source while its engine starts, and its draw
   }, NOT_DRAWN)
   await writeIn(page, SIGN_IN, SIGN_IN_D2, cutsOf(SIGN_IN_D2, 4))
   await expect(card.locator(".live-source")).toContainText("auth -> projects: session")
-  // D2's engine starts loading while the source comes in.
-  await expect.poll(() => asked(page)).toEqual(expect.arrayContaining(DIAGRAM_FILES))
+  // Partial source does not allocate or download an engine.
+  expect(asked(page).filter((name) => DIAGRAM_FILES.includes(name))).toEqual([])
+  expect(engines(page)).toBe(0)
 
   await send(page, "ui/notifications/tool-input", input(SIGN_IN, SIGN_IN_D2))
   const result = diagramShown("not_drawn", { source: SIGN_IN_D2 })

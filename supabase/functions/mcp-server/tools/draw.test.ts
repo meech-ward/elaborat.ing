@@ -579,7 +579,7 @@ Deno.test("an arrow's ends land 8 px outside an ellipse's, a diamond's and a tur
     { id: 'db', type: 'ellipse', x: 0, y: 0, width: 200, height: 100 },
     { id: 'check', type: 'diamond', x: 400, y: 300, width: 160, height: 120 },
     // A square turned 45°, level with the diamond's middle: a corner faces it, 50√2 from the square's middle.
-    { id: 'turned', type: 'rectangle', x: 0, y: 310, width: 100, height: 100, angle: Math.PI / 4 },
+    { id: 'turned', type: 'rectangle', x: 0, y: 310, width: 100, height: 100, angle: Math.PI / 4, roundness: null },
     { id: 'db-to-check', type: 'arrow', from: 'db', to: 'check' },
     { id: 'check-to-turned', type: 'arrow', from: 'check', to: 'turned' },
   ] as NewElement[])
@@ -613,6 +613,38 @@ Deno.test("an arrow's ends land 8 px outside an ellipse's, a diamond's and a tur
   const [, end] = endsOf(byId.get('check-to-turned')!)
   assertAlmostEquals(end[0], 50 + 50 * Math.SQRT2 + 8, 0.01)
   assertAlmostEquals(end[1], 360, 0.01)
+})
+
+Deno.test("arrows meet Excalidraw's rounded corner curve, including rotated and asymmetric approaches", () => {
+  for (const [size, roundness, radius] of [
+    [100, { type: 3 }, 25],
+    [240, { type: 3 }, 32],
+    [240, { type: 3, value: 8 }, 8],
+    [240, { type: 2 }, 60],
+  ] as const) {
+    for (const t of [0.1, 0.5, 0.8]) {
+      const width = size + 40
+      const height = size
+      // A point on the actual quadratic path, from its top edge to its right edge.
+      const x = width / 2 - radius * (1 - t) ** 2
+      const y = height / 2 - radius * t ** 2
+      const angle = Math.PI / 7
+      const px = x * Math.cos(angle) - y * Math.sin(angle)
+      const py = x * Math.sin(angle) + y * Math.cos(angle)
+      const distance = Math.hypot(px, py)
+      const shapes = [
+        { id: 'one', type: 'rectangle', x: -width / 2, y: -height / 2, width, height, angle, roundness },
+        { id: 'two', type: 'rectangle', x: 4 * px - width / 2, y: 4 * py - height / 2, width, height, angle, roundness },
+        { id: 'arrow', type: 'arrow', from: 'one', to: 'two' },
+      ]
+      const arrow = elementsOf(addElements(null, shapes as NewElement[]).content).find((element) => element.id === 'arrow')!
+      const [start, end] = endsOf(arrow)
+      assertAlmostEquals(start[0], px + 8 * px / distance, 0.02)
+      assertAlmostEquals(start[1], py + 8 * py / distance, 0.02)
+      assertAlmostEquals(end[0], 3 * px - 8 * px / distance, 0.02)
+      assertAlmostEquals(end[1], 3 * py - 8 * py / distance, 0.02)
+    }
+  }
 })
 
 Deno.test("an arrow's label sits on the middle of the arrow", async () => {

@@ -8,20 +8,12 @@
  * as the server draws the canvas the app saves (parseDrawing, drawingSvg).
  * So it looks as it will once the app has drawn it. Nothing is saved.
  */
-import { compileD2Diagram, getSharedD2 } from "@/features/structured/compiler"
+import { compileD2Diagram } from "@/features/structured/compiler"
 import { nativePathFor, projectDiagramArtifact } from "@/features/workbench/diagramArtifact"
 import { drawingSvg, MAX_SVG_CHARS, parseDrawing } from "../../../supabase/functions/mcp-server/tools/drawingSvg.ts"
 import type { DiagramSource } from "../embedText"
-import type { D2 } from "./d2Engine"
-
-/** Starts D2's engine, or keeps it running a while longer, for a diagram on its way. */
-export function startEngine(): void {
-  // In the card's build the shared instance is the card's own engine (d2Engine.ts).
-  getSharedD2().then(
-    (d2) => (d2 as D2).start(),
-    () => {},
-  )
-}
+import { d2ErrorLines } from "@/features/structured/d2ErrorLines"
+import { LAYOUT_TIMEOUT } from "./d2Engine"
 
 /**
  * A diagram drawn, as SVG, or why it was not: its source does not compile or
@@ -34,23 +26,6 @@ export type NotDrawn = { problem: "source" | "engine" | "drawing"; message: stri
 
 /** A diagram that lays out wherever D2's engine runs. */
 const SURE = "a"
-
-/**
- * D2's message for a source with errors, as plain text: where it lists them
- * (as JSON, each at its line in `index.d2`, the file it compiles), each
- * error's message at its line in the diagram's own file.
- */
-function plainErrors(path: string, message: string): string {
-  try {
-    const errors: unknown = JSON.parse(message)
-    if (Array.isArray(errors) && errors.length > 0 && errors.every((error) => typeof error?.errmsg === "string")) {
-      return errors.map((error: { errmsg: string }) => error.errmsg.replace(/^index\.d2:/, `${path}:`)).join("; ")
-    }
-  } catch {
-    // Not a list: D2's message as it is.
-  }
-  return message
-}
 
 /** The diagram at `path` as SVG, or why it could not be drawn. */
 export async function drawDiagram(path: string, { source, canvas, layout }: DiagramSource): Promise<Drawn> {
@@ -66,8 +41,9 @@ export async function drawDiagram(path: string, { source, canvas, layout }: Diag
   })
   if (!result.ok) {
     const message = result.diagnostics[0]?.message ?? "The diagram could not be laid out."
+    if (message === LAYOUT_TIMEOUT) return { problem: "drawing", message }
     // Where the engine does not run, every source fails as one with an error does: a diagram that surely lays out tells them apart.
-    return (await compileD2Diagram(SURE)).ok ? { problem: "source", message: plainErrors(path, message) } : { problem: "engine", message }
+    return (await compileD2Diagram(SURE)).ok ? { problem: "source", message: d2ErrorLines(path, message).join("; ") } : { problem: "engine", message }
   }
   const drawn = drawingSvg(parseDrawing(JSON.stringify({ elements: result.scene.elements })), MAX_SVG_CHARS, { diagram: true })
   if (!("svg" in drawn)) return { problem: "drawing", message: drawn.problem === "empty" ? "The diagram is empty." : "The diagram is too big to show here." }
