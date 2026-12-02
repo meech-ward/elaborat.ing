@@ -1085,6 +1085,12 @@ matters.
 
 ## Done
 
+- The files navigation owns the keyboard-operable explorer separator through
+  `aria-owns`. The pane library requires that separator to remain a direct DOM
+  child of the group. The browser accessibility snapshot includes it in the
+  navigation. Axe's DOM-based `region` rule still flags that sibling when
+  scanning the full page.
+
 - Browser checks now verify the project menu and restored file route after
   switching projects. The early-edit Format and Notion actions run against a
   controlled clock, and Source-check sampling starts on the returning tab’s

@@ -84,12 +84,16 @@ export function ProjectPanel({
  * The files panel, a navigation landmark: `children` are the search field,
  * the New buttons and the tree (FileSearch puts the results in the tree's place).
  */
-export function FilesPanel({ size, children }: { size: PanelRowSize; children: ReactNode }) {
+export function FilesPanel({ size, children, resizeHandleId }: {
+  size: PanelRowSize;
+  children: ReactNode;
+  resizeHandleId?: string;
+}) {
   const touch = size === "touch";
   return (
     <FloatingPanel
       variant={touch ? "flat" : "floating"}
-      render={<nav aria-label="Workspace files" />}
+      render={<nav aria-label="Workspace files" aria-owns={resizeHandleId} />}
       className={cn("flex min-h-0 flex-1 flex-col overflow-hidden", touch ? "min-h-60 p-2.5" : "px-2 py-2.5")}
     >
       {children}

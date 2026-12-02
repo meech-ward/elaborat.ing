@@ -208,6 +208,7 @@ export function WorkspaceWorkbench({
     setItem: (key: string, value: string) => window.localStorage.setItem(`${client.persistenceKey}:${key}`, value),
   }), [client.persistenceKey]);
   const tabListId = useId();
+  const explorerSeparatorId = useId();
   const tabId = (path: string) => `${tabListId}-${encodeURIComponent(path)}`;
   const [state, dispatch] = useReducer(navigationTabTransition, emptyNavigationTabs);
   // Latest committed tabs for async completions (rename): the callback
@@ -1241,7 +1242,7 @@ export function WorkspaceWorkbench({
       >
         {importInput}
       </ProjectPanel>
-      <FilesPanel size={panelSize}>
+      <FilesPanel size={panelSize} resizeHandleId={sidebar && !narrow && !focus ? explorerSeparatorId : undefined}>
         <FileSearch
           size={panelSize}
           search={local ? null : searchFiles}
@@ -1302,7 +1303,6 @@ export function WorkspaceWorkbench({
     <AssistantUiProvider value={import.meta.env.VITE_CHATGPT_PLAN && assistantHost ? { open: assistantOpen, busy: assistantBusy, setOpen: openAssistant } : null}>
     <SidebarProvider open={sidebar} onOpenChange={setSidebar} className="wb-sidebar-provider">
     <div
-      role="main"
       className="wb-app"
       data-compact={narrow}
       data-focus={focus && !narrow}
@@ -1334,14 +1334,14 @@ export function WorkspaceWorkbench({
             </ResizablePanel>
           )}
           {sidebar && !narrow && !focus && (
-            <ResizableHandle aria-label="Resize explorer" />
+            <ResizableHandle id={explorerSeparatorId} aria-label="Resize explorer" />
           )}
           <ResizablePanel
             id="workbench-editor"
             minSize={narrow ? "0%" : "320px"}
             className="wb-main-panel"
           >
-            <div className="wb-main">
+            <main className="wb-main">
               {narrow && navigationOutsideSession && <PhoneHeader back={navigation} className="relative" />}
               {/* One Tabs root for the tab line and the files' panels; sessions
               stay mounted in keepMounted panels. */}
@@ -1521,7 +1521,7 @@ export function WorkspaceWorkbench({
               </ResizablePanelGroup>
               </Tabs>
               </TablineProvider>
-            </div>
+            </main>
           </ResizablePanel>
         </ResizablePanelGroup>
         {/* The comments float beside the editor, 16 from it; in focus mode below its floating controls. */}
