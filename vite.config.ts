@@ -120,7 +120,8 @@ export default defineConfig(({ mode }) => ({
   // scripts/staging.ts also removes values Bun may have preloaded into env.
   ...(mode === "staging" ? { envDir: path.resolve(import.meta.dirname, "env/staging") } : {}),
   plugins: [
-    agentPreview(),
+    // The browser-only staging target has no agent renderer or MCP deployment.
+    mode !== "staging" && agentPreview(),
     // The assistant's live view draws with the MCP server's renderers, which
     // import packages as Deno does (see the plugin).
     npmSpecifiers(import.meta.dirname),
