@@ -588,6 +588,38 @@ After paragraph.
     await expect(page.getByText(/^Edit not applied:/)).toHaveCount(0)
   })
 
+  test("typing into a second table cell survives the first cell's acknowledgement", async ({ page }) => {
+    await openHarness(page)
+    const note = "Intro.\n\n| A | B |\n| --- | --- |\n| first | second |\n\nTail.\n"
+    await load(page, note, "mdx", "Tail.")
+    const cells = frameOf(page).locator("tbody td").getByRole("textbox")
+    await frameOf(page).locator("body").evaluate(() => {
+      const port = window.pagePort!
+      const send = port.postMessage.bind(port)
+      const held: unknown[] = []
+      port.postMessage = (data: unknown) => {
+        if ((data as { kind?: string })?.kind === "prose-edit") held.push(data)
+        else send(data)
+      }
+      Object.assign(window, { releaseCells: () => {
+        port.postMessage = send
+        for (const data of held) send(data)
+      } })
+    })
+    const end = async (column: number) => {
+      const box = (await cells.nth(column).boundingBox())!
+      await page.mouse.click(box.x + box.width - 1, box.y + box.height / 2)
+    }
+    await end(0)
+    await page.keyboard.type(" one")
+    await end(1)
+    await page.keyboard.type(" two")
+    await frameOf(page).locator("body").evaluate(() => (window as unknown as { releaseCells(): void }).releaseCells())
+    await expect.poll(() => source(page)).toBe(note.replace("| first | second |", "| first one | second two |"))
+    await expect(cells.last()).toBeFocused()
+    await expect(frameOf(page).getByText("An edit was interrupted. Recover your retained draft")).toHaveCount(0)
+  })
+
   test("a line break a frame sends for a table cell is refused, and the note keeps its rows", async ({ page }) => {
     await openHarness(page)
     const note = "Intro.\n\n| A | B |\n| --- | --- |\n| a | 1 |\n| b | 2 |\n\nMore text.\n"

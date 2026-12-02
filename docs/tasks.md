@@ -1010,19 +1010,6 @@ matters.
   beside a leaf selects the island, and typing then shows "crosses computed
   output" (`objectView` in `src/preview/fluidEditor.ts`,
   `src/preview/authoring.tsx`).
-- The source-draft store handles table cells (leaves that are not a
-  component's text) only halfway. `captureDraftsBeforeRender` captures them,
-  and rebasing them over the cell's own patch fails, so after every cell edit
-  the frame shows "An edit was interrupted. Recover your retained draft".
-  `restoreSourceDraft` never restores them, so text typed into a second cell
-  before the first cell's edit renders is lost when the table is made again,
-  and a click from one cell to another can lose the caret
-  (`src/preview/sourceDrafts.ts`).
-- Text typed into a table cell stays in the frame until Enter or the caret
-  leaves the cell, with no pending signal to the page: the note reads
-  "Saved", no draft is written, and closing the tab loses it without asking.
-  Send a pending signal for a cell's unsent text, or send it as it is typed
-  (`EditableText` in `src/preview/authoring.tsx`).
 - Pasting text with line breaks into a table cell is refused, as a cell is
   one line of the note; the frame could turn the line breaks into spaces.
 - Typing straight after leaving a code block's editor or a table cell can lose
@@ -1125,17 +1112,6 @@ matters.
   keystroke (`RenderedEditor`'s projection effect does not check `active`),
   so typing in Source compiles the note three times a key. Pause the
   projection while it is hidden, and project once when it shows.
-- Closing a tab with Discard right after a fast burst of typing can leave its
-  draft: an edit still on its way lands after the discard and the session
-  writes the draft back, or the discard stops with "This project changed
-  while discarding its draft. Try again." (the text is kept). Wait for the
-  session's pending edit, or freeze the session, before discarding
-  (`closeTab` in `WorkspaceWorkbench.tsx`).
-- Closing a tab while a document embedded in it has an edit on its way loses
-  that edit without asking, since `closeTab` checks only the closed file's
-  own session. Wait for each embedded descendant's `whenEditFinished` and
-  `persistDraft` first, walking them as `saveTree` does and as leaving the
-  page does.
 - Keys typed in Rendered while an edit is being checked wait in the frame, as
   one edit, until the app answers, so a forced reload or a crash loses them
   (leaving a note with unsaved changes asks first). Flush them on `pagehide`,
@@ -1167,6 +1143,13 @@ matters.
   files pass 2 MiB.
 
 ## Done
+
+- Rendered table cells report pending changes immediately and save local drafts
+  during typing pauses. Switching cells while an edit is being applied preserves
+  the next cell's text and caret. Closing a parent waits for embedded edits and
+  keeps the child drafts. Confirming Discard after fast typing removes only the
+  closing file's draft. Browser regressions cover editing, reload and close in
+  Chromium and Firefox, with table draft recovery on phone Chromium and WebKit.
 
 - Explorer files can be dragged onto a folder or Project root through the
   checked atomic move operation, with reference updates and open tabs

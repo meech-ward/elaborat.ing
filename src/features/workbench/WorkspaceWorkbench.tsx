@@ -809,32 +809,63 @@ export function WorkspaceWorkbench({
     )
       setPersistReady(true);
   };
+  const closingTab = useRef(false);
   const closeTab = async (path: string) => {
-    const tab = state.tabs.find((tab) => tab.path === path);
-    // Closing one view does not discard a draft still being edited inline.
-    if (documentEmbeds.isEmbedded(path)) {
+    if (closingTab.current) return;
+    closingTab.current = true;
+    const frozen = new Map<string, OperationSession>();
+    let discarded = false;
+    try {
+      // Even when a shared session stays mounted, its closing iframe can
+      // have accepted keys that have yet to reach the source buffer.
+      const finishEdits = async () => {
+        const paths = documentEmbeds.treePaths(path);
+        await Promise.all(paths.map(current => leaveSessions.current.get(current)?.whenEditFinished?.()));
+        return paths;
+      };
+      await finishEdits();
+      const tab = stateRef.current.tabs.find(tab => tab.path === path);
+      if (!tab) return;
+      const retained = documentEmbeds.isEmbedded(path);
+      const ownState = leaveSessions.current.get(path)?.state();
+      if (!retained && (ownState ? ownState.dirty || ownState.pending : tab.dirty) &&
+          !await confirmAction(
+            `Close ${path} and discard unsaved changes? Cancel to keep editing or save first.`,
+            { confirmLabel: "Discard" },
+          )) return;
+      // Re-read sessions and dependencies after the dialog. A subsequent
+      // edit must settle before freezing, otherwise the freeze rejects it.
+      const currentPaths = await finishEdits();
+      for (const current of currentPaths) {
+        const session = leaveSessions.current.get(current);
+        if (!session) continue;
+        const state = session.state();
+        if (state.pending || state.saving) throw new Error(`${current} still has an operation in progress. Try closing the tab again when it finishes.`);
+        session.freeze();
+        frozen.set(current, session);
+      }
+      // Discard belongs only to the closing file. Descendants keep their
+      // local drafts even when this was their last visible editing frame.
+      for (const current of currentPaths) {
+        if (current !== path || retained) await leaveSessions.current.get(current)?.persistDraft?.();
+      }
+      await client.flushLocalDrafts();
+      if (!retained) {
+        await client.discardLocalDraft(path);
+        discarded = true;
+        documentEmbeds.forget(path);
+        if (stateRef.current.active === path) dispatch({ type: "request", sequence: ++sequence.current });
+        closedDuringRestore.current.add(path);
+      }
       interacted.current = true;
       dispatch({ type: "close", path, discard: true });
-      if (restoreDone.current && tab) setPersistReady(true);
-      return;
+      if (restoreDone.current) setPersistReady(true);
+    } catch (error) {
+      setNotice(`Close stopped: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      for (const [current, session] of frozen) if (!discarded || current !== path) session.release();
+      closingTab.current = false;
     }
-    const ownState = leaveSessions.current.get(path)?.state();
-    if (
-      (ownState ? ownState.dirty || ownState.pending : tab?.dirty) &&
-      !(await confirmAction(
-        `Close ${path} and discard unsaved changes? Cancel to keep editing or save first.`,
-        { confirmLabel: "Discard" },
-      ))
-    )
-      return;
-    void client.discardLocalDraft(path).then(() => {
-      documentEmbeds.forget(path);
-      interacted.current = true;
-      if (stateRef.current.active === path) dispatch({ type: "request", sequence: ++sequence.current });
-      closedDuringRestore.current.add(path);
-      dispatch({ type: "close", path, discard: true });
-      if (restoreDone.current && tab) setPersistReady(true);
-    }).catch((error: unknown) => setNotice(`Close stopped: ${String(error)}`));
   };
   // In a chat's panel the workbench follows the agent (`follow`): once a
   // save one of the person's agents made to a note, drawing or diagram has

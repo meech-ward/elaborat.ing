@@ -286,8 +286,8 @@ export class DocumentEmbedSessions {
     return visit(path);
   }
 
-  /** Save each loaded descendant once, then its parent, through normal saves. */
-  async saveTree(path: string, includeRoot = true): Promise<string[]> {
+  /** Children before their parents, including a document only once across shared views. */
+  treePaths(path: string, includeRoot = true): string[] {
     const ordered: string[] = [];
     const visited = new Set<string>();
     const visit = (current: string) => {
@@ -297,8 +297,13 @@ export class DocumentEmbedSessions {
       if (current !== path || includeRoot) ordered.push(current);
     };
     visit(path);
+    return ordered;
+  }
+
+  /** Save each loaded descendant once, then its parent, through normal saves. */
+  async saveTree(path: string, includeRoot = true): Promise<string[]> {
     const failures: string[] = [];
-    for (const current of ordered) {
+    for (const current of this.treePaths(path, includeRoot)) {
       if (!this.busy(current)) continue;
       try {
         const session = this.sessions.get(current);

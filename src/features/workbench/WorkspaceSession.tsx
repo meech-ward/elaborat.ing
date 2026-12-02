@@ -463,6 +463,7 @@ export function WorkspaceSession({
     }
   };
 
+  const frozen = useRef(false);
   // Text that is not an edit is never kept as a draft: an arriving note's
   // empty start, or a clean saved copy while a newer one waits to be taken
   // (below; in a chat's panel, while the note is not on screen). As a draft
@@ -472,7 +473,7 @@ export function WorkspaceSession({
     [openFile.baseRevision, savedRevision],
   );
   useEffect(() => {
-    if (readOnly || notAnEdit(snapshot.dirty)) return;
+    if (frozen.current || readOnly || notAnEdit(snapshot.dirty)) return;
     let alive = true;
     void client.persistDrafts([{ path: initial.path, content: snapshot.text, baseRevision: openFile.baseRevision }]).catch((error: unknown) => {
       if (alive) setNotice(`Local draft could not be saved: ${error instanceof Error ? error.message : String(error)}`);
@@ -583,7 +584,6 @@ export function WorkspaceSession({
   const handleRenderedPending = useCallback((pending: boolean) => handleViewPending("standalone", pending), [handleViewPending]);
   const savingRef = useRef(false);
   const pendingOperation = useRef(0);
-  const frozen = useRef(false);
   const locked = blocked || Boolean(readOnly && !(review && commenter));
   useLayoutEffect(() => { frozen.current = locked; }, [locked]);
   useLayoutEffect(() => {

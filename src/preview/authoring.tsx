@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -54,13 +55,6 @@ export function settleDirectEdit(settled: DirectEditSettled) {
 }
 const sameTarget = (a: DirectEditTarget, b: DirectEditTarget) =>
   "block" in a ? "block" in b && a.block === b.block : "from" in b && a.from === b.from && a.to === b.to;
-/**
- * A text in an island (a table's cell) whose edit Enter sent: the caret
- * stays in it. Its island is made again for the note's new text, so the
- * caret goes to the new text at the same place in the note, with what was
- * typed in the old one meanwhile (`typed`, its text when it went).
- */
-let enterCommit: { session: string; revision: number; from: number; value: string; typed?: string } | null = null;
 export function setAuthoringPaths(paths: readonly string[]) {
   resourcePaths = paths;
   for (const listener of listeners) listener();
@@ -198,6 +192,7 @@ function EditableText(props: {
   literal?: boolean;
 }): ReactNode {
   const ref = useRef<HTMLSpanElement>(null);
+  const cell = !!props.leaf && !props.literal;
   const composing = useRef(false);
   // While an edit this text sent waits for the page's answer, it sends no
   // other. The answer is a new revision, or (for an edit that changed
@@ -216,8 +211,6 @@ function EditableText(props: {
       if (!edit || !element || answer.revision !== edit.revision || !sameTarget(answer.target, edit.target)) return;
       sent.current = null;
       waiting.current = false;
-      // No new text comes for it: the caret is still here.
-      if (enterCommit?.session === session && enterCommit.from === props.from) enterCommit = null;
       // A refused edit is not in the note, as the page's notice says: the
       // text shows the note's own again, unless the person has typed on. A
       // component's text keeps what was typed, which its draft holds
@@ -229,32 +222,6 @@ function EditableText(props: {
       settledListeners.delete(settled);
     };
   }, [props.value, props.literal, props.from, session]);
-  useLayoutEffect(() => {
-    if (props.literal && ref.current) restoreSourceDraft(ref.current);
-  }, [revision, props.from, props.leaf?.expected, props.literal]);
-  // The text a cell left with Enter became, in the note's new revision: the
-  // caret comes back, unless the person has put it somewhere else meanwhile.
-  useLayoutEffect(() => {
-    const element = ref.current, left = enterCommit;
-    if (!element || !left || left.session !== session || left.revision >= revision || left.from !== props.from) return;
-    enterCommit = null;
-    if (document.activeElement && document.activeElement !== document.body) return;
-    const typed = left.typed?.startsWith(left.value) ? left.typed.slice(left.value.length) : "";
-    if (typed) element.textContent = props.value + typed;
-    element.focus();
-    const range = document.createRange();
-    range.selectNodeContents(element);
-    range.collapse(false);
-    const selection = window.getSelection();
-    selection?.removeAllRanges();
-    selection?.addRange(range);
-  }, [revision, session, props.from, props.value]);
-  useLayoutEffect(() => {
-    const element = ref.current;
-    return () => {
-      if (element && enterCommit?.session === session && enterCommit.from === props.from) enterCommit.typed = element.textContent ?? "";
-    };
-  }, [session, props.from]);
   const clear = () => {
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
@@ -297,11 +264,25 @@ function EditableText(props: {
         shortcut: action === "shortcut",
         caret,
       };
-      if (props.literal && action === 'commit') queueRangeEdit({ kind: 'prose-edit', ...message });
+      if (cell || (props.literal && action === 'commit')) queueRangeEdit({ kind: 'prose-edit', ...message });
       else post({ kind: 'prose-edit', ...message });
     }
     return true;
   };
+  const scheduleCell = () => {
+    clear();
+    if (!composing.current) timer.current = setTimeout(() => submit('commit'), 350);
+  };
+  const resumeCell = useEffectEvent(scheduleCell);
+  // Acknowledged edits remount islands. Resume newer input against its fresh
+  // compiled range, including text typed while a different cell was saving.
+  useLayoutEffect(() => {
+    if (!ref.current || (!props.literal && !cell)) return;
+    const newerText = restoreSourceDraft(ref.current);
+    if (cell && newerText) resumeCell();
+    if (cell && newerText === undefined && ref.current.textContent !== props.value)
+      ref.current.textContent = props.value;
+  }, [revision, props.from, props.leaf?.expected, props.literal, props.value, cell]);
   if (readOnly)
     return <span data-source-text={`${props.from}:${props.leaf?.to ?? props.from + props.value.length}`}>{props.value}</span>;
   return (
@@ -312,6 +293,7 @@ function EditableText(props: {
       data-authoring-to={props.leaf?.to}
       data-authoring-expected={props.leaf?.expected}
       data-authoring-value={props.value}
+      data-authoring-cell={cell ? '' : undefined}
       data-authoring-block={props.block}
       contentEditable
       suppressContentEditableWarning
@@ -330,26 +312,31 @@ function EditableText(props: {
         composing.current = true;
         clear();
       }}
-      onCompositionEnd={() => {
+      onCompositionEnd={event => {
         composing.current = false;
+        if (cell) { captureSourceDraft(event.currentTarget); scheduleCell(); }
       }}
       onBlur={event => {
-        if (props.literal) captureSourceDraft(event.currentTarget);
+        // Replacing this island can blur the old DOM during the new render.
+        // Its text was already captured and rebased before replacement.
+        if (session !== context.session || revision !== context.revision) return;
+        if (props.literal || cell) captureSourceDraft(event.currentTarget);
         submit('commit');
       }}
       onInput={(event) => {
-        if (props.literal) captureSourceDraft(event.currentTarget);
+        if (props.literal || cell) captureSourceDraft(event.currentTarget);
         if (composing.current) return;
         clear();
         if (props.literal) return;
         const input = event.nativeEvent as InputEvent;
-        if (input.inputType !== "insertText") return;
+        if (input.inputType !== "insertText") { if (cell) scheduleCell(); return; }
         const text = event.currentTarget.textContent ?? "";
         if (
           (props.block && /^(#{1,6} |[-+*] |1\. |> )/.test(text)) ||
           /(?:\*\*.+\*\*|__.+__|~~.+~~|`.+`|\*[^*]+\*|_[^_]+_)/.test(text)
         )
           timer.current = setTimeout(() => submit("shortcut"), 250);
+        else if (cell) scheduleCell();
       }}
       onKeyDown={(event) => {
         if (event.nativeEvent.isComposing || composing.current) return;
@@ -373,15 +360,14 @@ function EditableText(props: {
           // note, with no line of its own to make and no line break to hold:
           // Enter and Shift+Enter send what was typed in it, and the caret
           // stays in it.
-          else if (submit("commit")) enterCommit = { session, revision, from: props.from, value: ref.current?.textContent ?? "" };
+          else submit("commit");
         }
         if (event.key === "Escape") {
           event.preventDefault();
           clear();
-          if (enterCommit?.session === session && enterCommit.from === props.from) enterCommit = null;
           if (ref.current) {
             ref.current.textContent = props.value;
-            if (props.literal) captureSourceDraft(ref.current);
+            if (props.literal || cell) captureSourceDraft(ref.current);
           }
           ref.current?.blur();
         }
@@ -400,7 +386,8 @@ function EditableText(props: {
         range.collapse(true);
         selection.removeAllRanges();
         selection.addRange(range);
-        if (props.literal) captureSourceDraft(event.currentTarget);
+        if (props.literal || cell) captureSourceDraft(event.currentTarget);
+        if (cell) scheduleCell();
       }}
       style={{
         cursor: "text",

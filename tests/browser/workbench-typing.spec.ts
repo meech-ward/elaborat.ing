@@ -245,6 +245,32 @@ test("leaving the page while a saved note's first edit is on its way asks first"
   await expect(page.getByRole("tab", { name: /, unsaved changes$/ })).toBeVisible()
 })
 
+test("discarding a tab during a typing burst cannot restore its discarded draft", async ({ page }) => {
+  const source = "# Title\n\nFirst paragraph.\n"
+  const { fake, id } = await openProject(page, { "a.md": source }, "a.md")
+  await caretAfter(page, "First paragraph.")
+  await page.evaluate(() => { window.transactionGate.enabled = true })
+  await page.keyboard.type(" Discard this.")
+  await page.waitForFunction(() => window.transactionGate.held.length > 0)
+  const confirmations: string[] = []
+  page.on("dialog", async dialog => {
+    confirmations.push(dialog.message())
+    await dialog.accept()
+  })
+  const tab = page.getByRole("tab", { name: /^a\.md/ })
+  await tab.locator('[data-slot="tab-close"]').click()
+  expect(confirmations).toEqual([])
+  await releaseTransactions(page)
+  await expect(tab).toHaveCount(0)
+  expect(confirmations).toHaveLength(1)
+  expect(confirmations[0]).toContain("discard unsaved changes")
+  await page.goto(projectUrl(id, "a.md"))
+  await page.getByRole("button", { name: "Rendered", exact: true }).click()
+  await expect(frameOf(page).getByText("First paragraph.", { exact: true })).toBeVisible()
+  await expect(page.locator(".wb-session > [aria-live]").first()).toHaveText("Saved")
+  expect(fake.server.content(id, "a.md")).toBe(source)
+})
+
 /** Hold the edit of the next key, and choose `item` from the file's menu before that edit shows as finishing. */
 async function chooseAsEditStarts(page: Page, key: string, item: string) {
   await page.evaluate(() => { window.transactionGate.enabled = true })
