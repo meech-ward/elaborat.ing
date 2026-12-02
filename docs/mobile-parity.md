@@ -231,7 +231,7 @@ TypeScript fits elaborat.ing's existing models and React Native runtime.
 
 This sequence records the original order and the criteria for each step.
 The local iPhone build includes the native library, source field and comment
-sheet. Physical-device acceptance is pending. Moving the workbench’s full
+sheet. A development-signed Release build installed on a physical iPhone. End-to-end device acceptance is pending. Moving the workbench’s full
 offline store to SQLite is conditional on the need described in step 4.
 
 **1. Establish the reference on a physical iPhone.** Use a signed Release
@@ -239,8 +239,7 @@ build and the corresponding web revision. Open a project link from Messages,
 edit a saved note, see the change on desktop, then edit it offline and
 reopen it after quitting the app. Record time from tapping the link to
 readable text and to the first accepted edit. Include a slow unrelated asset.
-These results provide the baseline for each replacement. Device installation,
-verified HTTPS links and this baseline are pending. [Delivery record](../mobile/README.md#validation-record)
+These results provide the baseline for each replacement. A signed build installed in place on the physical phone. Verified HTTPS links and the editing baseline are pending. [Delivery record](../mobile/README.md#validation-record)
 
 **2. Make comments the first native feature that writes shared data.** Keep
 the current workbench in charge of authentication and document saves. Give
