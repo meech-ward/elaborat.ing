@@ -63,8 +63,22 @@ select throws_ok($$select public.finish_note_review(pg_temp.project(),pg_temp.re
 select pg_temp.act('commenter');
 select is((select count(*)::int from public.note_reviews),1,'Accepted commenters can read durable suggestions');
 select is((select count(*)::int from public.note_review_decisions),1,'Accepted commenters can read decision history');
-select throws_ok($$select public.save_note_review(pg_temp.project(),pg_temp.file_id(),pg_temp.review(),1,1,gen_random_uuid(),pg_temp.payload())$$,'42501',null,'Commenters cannot gain file or review write access');
+select throws_ok($$select public.save_note_review(pg_temp.project(),pg_temp.file_id(),pg_temp.review(),1,1,gen_random_uuid(),pg_temp.payload() || '{"suggestions":[]}'::jsonb)$$,'42501',null,'Commenters cannot remove other people’s pending changes');
 select throws_ok($$select public.decide_note_review(pg_temp.project(),pg_temp.review(),1,gen_random_uuid(),'accept','first')$$,'42501',null,'Commenters cannot accept changes');
+savepoint commenter_work;
+create temp table contributor_state as select jsonb_set(pg_temp.payload(),'{suggestions}',(pg_temp.payload()->'suggestions') ||
+  '[{"id":"mine","from":24,"to":24,"expected":"","insert":"!"}]'::jsonb) as payload;
+select lives_ok($$select public.save_note_review(pg_temp.project(),pg_temp.file_id(),pg_temp.review(),1,1,gen_random_uuid(),payload) from contributor_state$$,'Commenters can add a separate suggestion');
+select is((select suggestion_authors ->> 'mine' from public.note_reviews where id=pg_temp.review()),pg_temp.person('commenter')::text,'New proposals are attributed to the authenticated commenter');
+select is((select suggestion_authors ->> 'first' from public.note_reviews where id=pg_temp.review()),pg_temp.person('owner')::text,'Earlier imported proposals retain their creator');
+select lives_ok($$select public.save_note_review(pg_temp.project(),pg_temp.file_id(),pg_temp.review(),2,1,gen_random_uuid(),jsonb_set(payload,'{suggestions,2,insert}','"!!"')) from contributor_state$$,'Commenters can revise their own suggestion');
+select throws_ok($$select public.save_note_review(pg_temp.project(),pg_temp.file_id(),pg_temp.review(),3,1,gen_random_uuid(),jsonb_set(payload,'{suggestions,0,insert}','"changed"')) from contributor_state$$,'42501',null,'Commenters cannot rewrite another contributor’s proposal');
+select is((select content from public.project_files where id=pg_temp.file_id()),pg_temp.base(),'Commenter proposals never change canonical source');
+select throws_ok($$select public.finish_note_review(pg_temp.project(),pg_temp.review(),3,gen_random_uuid())$$,'42501',null,'Commenters cannot close a shared review');
+select throws_ok($$select public.decide_note_review(pg_temp.project(),pg_temp.review(),3,gen_random_uuid(),'reject','first')$$,'42501',null,'Commenters cannot reject another proposal');
+select pg_temp.act('viewer');
+select throws_ok($$select public.save_note_review(pg_temp.project(),pg_temp.file_id(),pg_temp.review(),3,1,gen_random_uuid(),payload) from contributor_state$$,'42501',null,'Viewers cannot propose source changes');
+rollback to commenter_work;
 select pg_temp.act('viewer');
 select is((public.get_note_review(pg_temp.project(),pg_temp.file_id())#>>'{review,id}'),pg_temp.review()::text,'Accepted viewers may read the shared review');
 select throws_ok($$select public.decide_note_review(pg_temp.project(),pg_temp.review(),1,gen_random_uuid(),'reject',null)$$,'42501',null,'Viewers cannot reject suggestions');

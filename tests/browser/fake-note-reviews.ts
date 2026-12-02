@@ -13,6 +13,7 @@ export type FakeNoteReview = {
   version: number
   status: "open" | "closed"
   payload: ReviewState
+  suggestion_authors?: Record<string, string>
   original_bundle: ReviewState
   created_by: string
   updated_by: string
@@ -56,11 +57,11 @@ export class FakeNoteReviews {
 
   private now(): string { return new Date(Date.UTC(2026, 10, 17, 10, 0, ++this.ticks)).toISOString() }
 
-  private project(user: string, id: string, write = false) {
+  private project(user: string, id: string, rpc: string) {
     const project = this.server.projects.get(id)
     const role = project && this.server.role(user, project)
     if (!project || !role) throw new FakeNoteReviewError("42501", "Project unavailable")
-    if (write && role !== "owner" && role !== "editor") throw new FakeNoteReviewError("42501", "Editor access required")
+    if (rpc !== "get_note_review" && role !== "owner" && role !== "editor" && !(rpc === "save_note_review" && role === "commenter")) throw new FakeNoteReviewError("42501", "Editor access required")
     return project
   }
 
@@ -83,7 +84,7 @@ export class FakeNoteReviews {
   private async perform(user: string, rpc: string, args: Args): Promise<unknown> {
     if (this.server.offline) throw new RemoteError("network", "Failed to fetch")
     const projectId = String(args.project_id)
-    const project = this.project(user, projectId, rpc !== "get_note_review")
+    const project = this.project(user, projectId, rpc)
     if (rpc === "get_note_review") {
       const matches = [...this.records.values()].filter(record => record.project_id === projectId && record.file_id === args.file_id)
       matches.sort((a, b) => Number(b.status === "open") - Number(a.status === "open") || b.updated_at.localeCompare(a.updated_at))
@@ -120,7 +121,13 @@ export class FakeNoteReviews {
         if (record.file_id !== current.id || record.path !== current.path || record.base_version !== current.version || record.payload.base !== payload.base)
           throw new FakeNoteReviewError("40001", "The accepted file changed or moved. Reload it before trying again.")
         if (fingerprint(record.payload.provenance) !== fingerprint(payload.provenance)) throw new FakeNoteReviewError("22023", "Original review provenance cannot change")
-        record = { ...record, path: current.path, payload, version: record.version + 1, updated_by: user, updated_at: this.now() }
+        const previous = new Map(record.payload.suggestions.map(item => [item.id, item]))
+        const author = (id: string) => record.suggestion_authors?.[id] ?? record.created_by
+        if (this.server.role(user, project) === "commenter" && [...previous.values()].some(prior =>
+          author(prior.id) !== user && !payload.suggestions.some(next => next.id === prior.id && fingerprint(next) === fingerprint(prior))))
+          throw new FakeNoteReviewError("42501", "An editor must change another person's suggestion")
+        const suggestion_authors = Object.fromEntries(payload.suggestions.map(item => [item.id, previous.has(item.id) ? author(item.id) : user]))
+        record = { ...record, suggestion_authors, path: current.path, payload, version: record.version + 1, updated_by: user, updated_at: this.now() }
       }
       project.revision++
     } else {

@@ -189,7 +189,9 @@ export function WorkspaceSession({
   const reviewStale = Boolean(review?.suggestions.length && (localReview?.path !== initial.path || localReview?.scope !== client.persistenceKey ||
     localReview?.fileKey !== reviewFileIdentity || review.base !== store.snapshot().text || conflicted || openFile.serverChanged || blocked ||
     (reviewSnapshot.sharedReview && (reviewSnapshot.sharedReview.path !== initial.path || reviewSnapshot.sharedReview.file_id !== server?.id || reviewSnapshot.sharedReview.base_version !== server?.version))));
-  const editorReadOnly = readOnly ?? (reviewSnapshot.busy ? "Finishing the suggestion decision." : null);
+  const commenter = Boolean(client.sharedReviews?.commenter);
+  const canPropose = !readOnly || commenter;
+  const editorReadOnly = (review && commenter ? null : readOnly) ?? (reviewSnapshot.busy ? "Finishing the suggestion decision." : null);
   const reviewing = Boolean(review);
   const savedReviewTarget = Boolean(savedRevision && savedRevision !== ARRIVING_REVISION);
   const reviewServerId = server?.id;
@@ -582,7 +584,7 @@ export function WorkspaceSession({
   const savingRef = useRef(false);
   const pendingOperation = useRef(0);
   const frozen = useRef(false);
-  const locked = blocked || Boolean(readOnly);
+  const locked = blocked || Boolean(readOnly && !(review && commenter));
   useLayoutEffect(() => { frozen.current = locked; }, [locked]);
   useLayoutEffect(() => {
     onOperationSession?.(initial.path, {
@@ -939,7 +941,7 @@ export function WorkspaceSession({
   }, [client.sharedReviews, localReview]);
 
   const startReview = useCallback(() => {
-    if (!localReview || !localReview.snapshot().ready || readOnly || frozen.current || !isNote) return;
+    if (!localReview || !localReview.snapshot().ready || !canPropose || blocked || (frozen.current && !commenter) || !isNote) return;
     if (store.snapshot().dirty || renderedPendingRef.current || pendingOperation.current || savingRef.current ||
       !openFile.baseRevision || conflicted || openFile.serverChanged || openFile.save.stage === "conflict") {
       setNotice("Save your edits and finish resolving this file before suggesting changes.");
@@ -952,7 +954,7 @@ export function WorkspaceSession({
     } catch (error) {
       setNotice(error instanceof Error ? error.message : String(error));
     }
-  }, [conflicted, isNote, localReview, openFile, readOnly, resetEditorMessages, store]);
+  }, [blocked, canPropose, commenter, conflicted, isNote, localReview, openFile, resetEditorMessages, store]);
 
   const importSuggestions = useCallback(async (file: File) => {
     if (!localReview || !localReview.snapshot().ready || !isNote || readOnly || frozen.current) return;
@@ -1192,7 +1194,7 @@ export function WorkspaceSession({
     [client, keepReview, localReview, refreshList, settle, store],
   );
   const saveDocument = useCallback(async (): Promise<boolean> => {
-    if (readOnly) return false;
+    if (readOnly && !(commenter && localReview?.snapshot().review)) return false;
     if (localReview?.snapshot().review) {
       if (renderedPendingRef.current) await new Promise<void>(resolve => editWaiters.current.push(resolve));
       return keepReview();
@@ -1210,7 +1212,7 @@ export function WorkspaceSession({
       : target ? await doWrite(target, openFile.baseRevision, openFile.path ? "Saved" : "Created") : false;
     if (failures.length) setNotice(failures.join(" "));
     return ownSaved && failures.length === 0;
-  }, [documentEmbeds, initial.path, keepReview, localReview, openFile, doWrite, readOnly, store]);
+  }, [commenter, documentEmbeds, initial.path, keepReview, localReview, openFile, doWrite, readOnly, store]);
   // A registry save calls this file's own writer. Descendants are traversed
   // once by the registry, so repeated embeds never write the same file twice.
   useLayoutEffect(() => documentEmbeds?.register(initial.path, {
@@ -1502,12 +1504,12 @@ export function WorkspaceSession({
 
   const save = useCallback(() => { void saveDocument(); }, [saveDocument]);
   const sourceSave = useCallback(() => {
-    if (readOnly) {
-      setNotice(readOnly);
+    if (editorReadOnly) {
+      setNotice(editorReadOnly);
       return;
     }
     void saveDocument();
-  }, [readOnly, saveDocument]);
+  }, [editorReadOnly, saveDocument]);
   const openDocumentExport = async (format: DocumentExportFormat) => {
     settle();
     // Its capture refuses an edit still on its way: it opens once that has landed.
@@ -1522,8 +1524,8 @@ export function WorkspaceSession({
   // A menu opened in an edit's first moments shows them on: each action that
   // needs the edit waits for it when chosen (editLanded, doWrite).
   const fileActions: MenuEntry[] = [
-    ...(readOnly ? [] : [{ label: review ? (client.sharedReviews ? "Save suggestions" : "Keep review locally") : "Save", disabled: saveDisabled || reviewSnapshot.busy, onSelect: save }]),
-    ...(localReview && isNote && !readOnly && !review ? [{ label: client.sharedReviews ? "Suggest changes" : "Suggest changes locally", disabled: !reviewSnapshot.ready || pendingShown || !hasFile, onSelect: startReview }] : []),
+    ...(editorReadOnly ? [] : [{ label: review ? (client.sharedReviews ? "Save suggestions" : "Keep review locally") : "Save", disabled: saveDisabled || reviewSnapshot.busy, onSelect: save }]),
+    ...(localReview && isNote && canPropose && !review ? [{ label: client.sharedReviews ? "Suggest changes" : "Suggest changes locally", disabled: !reviewSnapshot.ready || pendingShown || !hasFile, onSelect: startReview }] : []),
     ...(localReview && isNote && !readOnly && !review ? [{ label: "Import suggestions", disabled: !reviewSnapshot.ready || pendingShown || !hasFile || snapshot.dirty || conflicted || blocked, onSelect: () => reviewImportInput.current?.click() }] : []),
     ...(!review && reviewSnapshot.completedReview ? [{ label: "Previous review", onSelect: () => setShowCompletedReview(true) }, { label: "Export previous review", onSelect: () => void exportPreviousReview() }] : []),
     ...(review ? [{ label: "Export proposed source", disabled: pendingShown, onSelect: () => void exportProposedSource() }] : []),
@@ -1569,7 +1571,7 @@ export function WorkspaceSession({
         disabled={pendingShown || blocked || openFile.save.stage === "saving"} readOnly={Boolean(readOnly)}
         onAccept={id => void acceptSuggestion(id)} onReject={id => void rejectSuggestion(id)} onStop={() => void stopReview()}
         onKeep={() => void keepReview()} onReload={() => void reloadReview()} onReveal={revealSuggestion} />}
-      {!review && reviewSnapshot.loading && <p role="status" className="px-3 py-2 text-sm">Loading suggestions…</p>}
+      {!review && !reviewSnapshot.ready && reviewSnapshot.loading && <p role="status" className="px-3 py-2 text-sm">Loading suggestions…</p>}
       {!review && reviewSnapshot.error && <Banner role={client.sharedReviews ? "status" : "alert"}
         action={<BannerAction onClick={() => void keepReview()}>Try loading suggestions again</BannerAction>}>{reviewSnapshot.error}</Banner>}
       {!review && showCompletedReview && reviewSnapshot.completedReview && <section aria-label="Previous review" className="local-suggestions">

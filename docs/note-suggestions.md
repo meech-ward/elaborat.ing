@@ -6,7 +6,8 @@ edit the proposed text. The suggestions panel shows the exact text added and rem
 Owners and editors can accept or reject one suggestion or all of them.
 
 A shared review uses the saved file’s stable server ID and a version for each edit.
-Members can read the review. Accepting checks the current project access, archive
+Members can read the review. Commenters can propose changes and revise their own proposals.
+Changing another contributor’s proposal or making a decision requires an owner or editor. Accepting checks the current project access, archive
 state, file path, exact saved source, file version and review version. The same
 transaction updates the note and records the decision. A retried mutation reuses
 its receipt. A stale proposal remains available for export.

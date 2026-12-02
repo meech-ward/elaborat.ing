@@ -15,6 +15,7 @@ export interface WorkspaceStore {
   /** Signed-in projects keep note reviews in Supabase. Absent for the accountless project. */
   readonly sharedReviews?: {
     readonly userId: string
+    readonly commenter: boolean
     /** Pull canonical files after an atomic server-side review decision. */
     refresh(): Promise<void>
   }

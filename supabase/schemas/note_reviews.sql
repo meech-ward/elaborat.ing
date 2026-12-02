@@ -9,6 +9,7 @@ create table public.note_reviews (
   version bigint not null default 1 check (version > 0),
   status text not null default 'open' check (status in ('open', 'closed')),
   payload jsonb not null check (jsonb_typeof(payload) = 'object' and octet_length(payload::text) <= 4194304),
+  suggestion_authors jsonb not null default '{}'::jsonb check (jsonb_typeof(suggestion_authors) = 'object'),
   original_bundle jsonb not null check (jsonb_typeof(original_bundle) = 'object' and octet_length(original_bundle::text) <= 4194304),
   created_by uuid references auth.users(id) on delete set null,
   updated_by uuid references auth.users(id) on delete set null,
@@ -290,11 +291,11 @@ create function private.save_note_review(project_id uuid, file_id uuid, review_i
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
   uid uuid := private.require_user(); p public.projects; review public.note_reviews; file public.project_files;
-  request_hash bytea; result jsonb;
+  request_hash bytea; result jsonb; authors jsonb;
 begin
   perform private.check_limit('saves_per_minute');
   if file_id is null or review_id is null or mutation_id is null or base_version is null then raise exception 'Review identifiers and saved version are required' using errcode = '22023'; end if;
-  p := private.lock_project_for_edit(project_id, true);
+  p := private.lock_project_for_comment(project_id, true);
   request_hash := sha256(convert_to(jsonb_build_array('save',project_id,file_id,review_id,expected_version,base_version,payload)::text, 'UTF8'));
   result := private.note_review_replay(project_id, mutation_id, request_hash); if result is not null then return result; end if;
   if p.archived_at is not null then raise exception 'Project is archived' using errcode = '55000'; end if;
@@ -316,7 +317,20 @@ begin
     if review.version <> expected_version or review.base_version <> file.version or review.path <> file.path or review.payload ->> 'base' <> file.content then
       raise exception 'This shared review changed. Reload it before saving.' using errcode = '40001'; end if;
     if payload -> 'provenance' is distinct from review.payload -> 'provenance' then raise exception 'Original review provenance cannot change' using errcode = '22023'; end if;
-    update public.note_reviews r set payload = save_note_review.payload, version = r.version + 1, updated_by = uid, updated_at = now()
+    -- A commenter can contribute to a shared review and revise their own proposals.
+    -- Decisions and edits to another person's proposal remain editor operations.
+    if private.project_role(p.id) = 'commenter' and exists (
+      select 1 from jsonb_array_elements(review.payload -> 'suggestions') previous
+      where coalesce(review.suggestion_authors ->> (previous ->> 'id'), review.created_by::text) is distinct from uid::text
+        and not exists (select 1 from jsonb_array_elements(payload -> 'suggestions') proposed where proposed = previous)
+    ) then raise exception 'Only an editor can change another person’s suggestion' using errcode = '42501'; end if;
+    -- Existing rows predate this map and initially belong to the review creator.
+    -- Carry authors for retained IDs and assign new IDs to the authenticated caller.
+    select coalesce(jsonb_object_agg(next_item ->> 'id', case when prior_item is null then to_jsonb(uid)
+      else coalesce(review.suggestion_authors -> (next_item ->> 'id'), to_jsonb(review.created_by), 'null'::jsonb) end), '{}'::jsonb)
+    into authors from jsonb_array_elements(payload -> 'suggestions') next_item
+      left join jsonb_array_elements(review.payload -> 'suggestions') prior_item on prior_item ->> 'id' = next_item ->> 'id';
+    update public.note_reviews r set suggestion_authors = authors, payload = save_note_review.payload, version = r.version + 1, updated_by = uid, updated_at = now()
       where r.id = review.id returning * into review;
   end if;
   update public.projects set revision = revision + 1, updated_at = now() where id = p.id;
