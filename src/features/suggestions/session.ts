@@ -53,6 +53,7 @@ export class LocalReviewSession {
   private decisionAttempt: { key: string; mutationId: string } | null = null;
   private refreshAgain = false;
   private disposed = false;
+  private refreshSignal?: AbortSignal;
 
   constructor(
     readonly scope: string,
@@ -141,16 +142,17 @@ export class LocalReviewSession {
   }
 
   /** Fresh cloud reads never replace an unsaved candidate or substitute a browser sidecar. */
-  async refresh(): Promise<void> {
+  async refresh(signal = this.refreshSignal): Promise<void> {
+    this.refreshSignal = signal;
     const remote = this.remote;
-    if (!remote || this.disposed) return;
+    if (!remote || this.disposed || signal?.aborted) return;
     if (this.loading || this.busy || this.keeping) { this.refreshAgain = true; return; }
     const generation = this.generation;
     this.loading = true;
     this.publish();
     try {
-      const record = await remote.load();
-      if (this.disposed) return;
+      const record = await remote.load(signal);
+      if (this.disposed || signal?.aborted) return;
       const current = this.sharedRecord ?? this.completedReview;
       const same = record?.id === current?.id && record?.version === current?.version && record?.status === current?.status;
       if (this.busy || this.keeping || this.keepTimer || this.generation !== this.keptGeneration || generation !== this.generation) {
@@ -161,7 +163,7 @@ export class LocalReviewSession {
       this.ready = true;
       this.error = null;
     } catch (error) {
-      this.fail(error);
+      if (!this.disposed && !signal?.aborted) this.fail(error);
     } finally {
       this.loading = false;
       this.publish();

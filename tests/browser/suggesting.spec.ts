@@ -308,6 +308,23 @@ test("Notion export uses accepted source and component output while the review r
   expect(fake.server.content(id, PATH)).toBe(source)
 })
 
+test("a background review refresh keeps Suggest changes disabled until the current access and review load", async ({ page }) => {
+  await openNote(page)
+  const actions = page.getByRole("button", { name: "File actions", exact: true })
+  const suggest = page.getByRole("menuitem", { name: "Suggest changes", exact: true })
+  await actions.click()
+  await expect(suggest).toBeEnabled()
+  let release!: () => void
+  const blocked = new Promise<void>(resolve => { release = resolve })
+  await page.route("**/rest/v1/rpc/get_note_review", async route => { await blocked; await route.fallback() }, { times: 1 })
+  try {
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+    await expect(suggest).toBeDisabled()
+  } finally { release() }
+  await suggest.click()
+  await expect(reviewOf(page).getByRole("heading", { name: "Suggesting", exact: true })).toBeVisible()
+})
+
 test("saving a parent never accepts its embedded child's local proposals", async ({ page }) => {
   const childPath = "notes/child.md"
   const childSource = "# Child\n\nAccepted child content.\n"

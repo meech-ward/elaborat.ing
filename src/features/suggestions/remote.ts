@@ -25,7 +25,7 @@ export class SharedReviewError extends Error {
 export interface SharedReviewPersistence {
   readonly kind: "server";
   dispose?(): void;
-  load(): Promise<SharedReviewRecord | null>;
+  load(signal?: AbortSignal): Promise<SharedReviewRecord | null>;
   save(payload: ReviewState, current: SharedReviewRecord | null, mutationId: string): Promise<SharedReviewRecord>;
   decide(current: SharedReviewRecord, decision: "accept" | "reject", suggestionId: string | null, mutationId: string): Promise<SharedReviewDecision>;
   finish(current: SharedReviewRecord, mutationId: string): Promise<SharedReviewRecord>;
@@ -45,7 +45,7 @@ export class SupabaseReviewRemote implements SharedReviewPersistence {
 
   dispose(): void { this.disposed = true; }
 
-  private async rpc(name: string, args: Record<string, unknown>): Promise<unknown> {
+  private async rpc(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
     let answer;
     try {
       if (this.disposed) throw new SharedReviewError("access", "This review session has closed. Reopen the note before changing its suggestions.");
@@ -56,12 +56,17 @@ export class SupabaseReviewRemote implements SharedReviewPersistence {
         throw new SharedReviewError("access", "The signed-in account changed. Reopen the note before changing its suggestions.");
       // The global client's auth may change while fetch waits. This one request
       // keeps the checked account's bearer, just as project-category writes do.
-      answer = await this.client.rpc(name, args).setHeader("Authorization", `Bearer ${session.access_token}`);
+      signal?.throwIfAborted();
+      const request = this.client.rpc(name, args).setHeader("Authorization", `Bearer ${session.access_token}`);
+      answer = await (signal ? request.abortSignal(signal) : request);
     } catch (error) {
       if (error instanceof SharedReviewError) throw error;
+      signal?.throwIfAborted();
       throw new SharedReviewError("network", "The shared review could not be reached. Keep this tab open and retry saving, or export the review.");
     }
+    signal?.throwIfAborted();
     if (answer.error) {
+      if (answer.status === 0) throw new SharedReviewError("network", "The shared review could not be reached. Keep this tab open and retry saving, or export the review.");
       const code = answer.error.code;
       if (code === "40001") throw new SharedReviewError("conflict", "This review or its saved file changed. Export your review before reloading the shared version.");
       if (code === "42501" || code === "403" || code === "55000") throw new SharedReviewError("access", "This shared review cannot be changed with your current access or project state.");
@@ -85,10 +90,10 @@ export class SupabaseReviewRemote implements SharedReviewPersistence {
     return this.checked(z.object({ review: z.unknown() }).parse(value).review);
   }
 
-  async load(): Promise<SharedReviewRecord | null> {
+  async load(signal?: AbortSignal): Promise<SharedReviewRecord | null> {
     const result = z.object({ review: z.nullable(z.unknown()) }).parse(await this.rpc("get_note_review", {
       project_id: this.context.projectId, file_id: this.context.fileId,
-    }));
+    }, signal));
     return result.review === null ? null : this.checked(result.review);
   }
 
