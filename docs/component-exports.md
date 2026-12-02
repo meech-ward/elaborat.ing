@@ -38,8 +38,9 @@ Code audit at `6f63d65`, checked on 2026-11-04:
   including dynamic widgets, also use that snapshot path.
 - The frame supplies rendered HTML and selected computed styles. The parent
   sanitizer keeps semantic content but drops presentation styles. DOCX applies
-  its own document styles. This explains why a CSS-driven form can become
-  adjacent labels such as `EmailPassword`.
+  its own document styles. The fallback now keeps adjacent field labels
+  readable and uses the list's own bullet when a captured unordered item
+  already begins with a decorative circle.
 - Form controls and their values are omitted before the reply leaves the
   frame. Whole HTML components do not become PNGs. Existing canvas and safe
   SVG content do become raster assets.

@@ -19,7 +19,7 @@ describe('static component snapshots', () => {
   test('passwords, other input values, menus, dialogs and executable markup cannot leave the frame', () => {
     const node = root('<p>Keep this result</p><form><label>Name</label><input value="private name"/><input type="password" value="password-secret"/><textarea>textarea-secret</textarea><select><option>selection-secret</option></select><button>Send</button></form><div role="dialog">modal-secret</div><div role="menu">menu-secret</div><script>script-secret</script><iframe src="https://external.example">frame-secret</iframe>');
     const html = serializeNotionSnapshot(node);
-    expect(html).toBe('<p>Keep this result</p>Name<span>Send</span>');
+    expect(html).toBe('<p>Keep this result</p><label>Name</label><span>Send</span>');
     expect(html).not.toMatch(/secret|private name|input|textarea|select|script|iframe|form/);
   });
 
@@ -39,7 +39,7 @@ describe('static component snapshots', () => {
 
   test('built-in authoring controls do not leak labels while rendered content and ordinary labels remain', () => {
     const html = serializeNotionSnapshot(root('<section><aside><strong>Callout title</strong><p>Callout content</p></aside><span class="callout-controls"><label class="authoring-prop-control">title<input value="draft title"/></label><label>tone<select><option>info</option></select></label></span><span><button>Count: 7</button><label class="authoring-prop-control">initial<input value="7"/></label><label class="authoring-prop-control">step<input value="2"/></label></span><form><label>Account name<input value="private name"/></label><button>Create account</button></form></section>'));
-    expect(html).toBe('<section><aside><strong>Callout title</strong><p>Callout content</p></aside><span><span>Count: 7</span></span>Account name<span>Create account</span></section>');
+    expect(html).toBe('<section><aside><strong>Callout title</strong><p>Callout content</p></aside><span><span>Count: 7</span></span><label>Account name</label><span>Create account</span></section>');
     expect(html).not.toMatch(/draft title|private name|initial|step|tone|<input|<select/);
   });
 

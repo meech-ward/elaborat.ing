@@ -4,6 +4,8 @@ import {unzipSync, strFromU8, zlibSync} from 'fflate'
 import {buildGoogleDocsExport, GOOGLE_DOCS_MIME} from './googleDocsExport'
 import {docxRaster, htmlToDocx} from './htmlToDocx'
 import {buildNotionExport, prepareDocumentExport, type NotionWorkspace} from './notionExport'
+import {serializeNotionSnapshot} from '@/preview/notionSnapshot'
+import {sanitizeNotionHtml} from './notionHtml'
 import type {WorkspaceFile} from '@/features/workbench/workspaceStore'
 
 const file = (path: string, content = ''): WorkspaceFile => ({path, content, savedContent: content,
@@ -38,6 +40,28 @@ function png(width: number, height: number) {
 }
 
 describe('browser generated Google Docs document', () => {
+  test('captured forms export separate field labels and native list bullets without field values', async () => {
+    const component = parse('<section><form><label>Email<input value="hidden-email"/></label><label>Password<input type="password" value="hidden-password"/></label></form><ul><li><span>○</span> Required</li><li>• Verified</li></ul></section>')
+    const snapshot = serializeNotionSnapshot(component.documentElement as unknown as Element)
+    const {html} = await sanitizeNotionHtml(snapshot)
+    const xml = xmlPart(unzipSync(await htmlToDocx({filenameStem: 'form', assets: [], html: `<html><body>${html}</body></html>`})))
+    expect(allText(xml)).toContain('Email Password')
+    expect(allText(xml)).not.toMatch(/hidden-(email|password)|[○•]/)
+    expect(Array.from(parse(xml).getElementsByTagName('w:numPr'))).toHaveLength(2)
+  })
+  test('the innermost superscript or subscript controls each editable run', async () => {
+    const source = '<p>plain<sup>up<sub>down</sub>up again</sup><sub>low<sup>high</sup>low again</sub>end</p>'
+    const result = await buildGoogleDocsExport({path: 'alignment.mdx', source, client})
+    const document = parse(xmlPart(unzipSync(result.bytes)))
+    const runs = Array.from(document.getElementsByTagName('w:r')).map(run => [
+      run.getElementsByTagName('w:t').item(0)?.textContent,
+      Array.from(run.getElementsByTagName('w:vertAlign'), align => align.getAttribute('w:val')),
+    ])
+    expect(runs).toEqual([
+      ['plain', []], ['up', ['superscript']], ['down', ['subscript']], ['up again', ['superscript']],
+      ['low', ['subscript']], ['high', ['superscript']], ['low again', ['subscript']], ['end', []],
+    ])
+  })
   test('semantic text becomes editable OOXML with headings, formatting, lists, tasks, code and fixed-width tables', async () => {
     const source = '# Editable document\n\n## Details\n\n日本語 – naïve 🧪 **Bold** *italic* ~~removed~~ and [a link](https://example.com/help?a=1&b=2).\n\n3. First\n4. Second\n   - Nested\n\n- [x] Completed\n- [ ] Remaining\n\n> Quoted paragraph\n\n```cpp\nint main() {\n  return 0;\n}\n```\n\n| Name | Value |\n| --- | --- |\n| Alpha | Editable |'
     const output = await buildGoogleDocsExport({path: 'notes/export.mdx', source, client})

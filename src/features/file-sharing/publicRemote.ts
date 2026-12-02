@@ -3,17 +3,19 @@ import { parseConfig } from '@/lib/config'
 import { loadClient } from '@/lib/supabase/client'
 import { RemoteThread } from '@/features/comments/remote'
 import { ProjectPath } from '@/features/project-storage/model'
+import { MAX_IMAGE_PIXELS } from '@/features/images/types'
 
 export const ShareToken = z.string().check(z.regex(/^[a-f0-9]{64}$/))
 const Version = z.int().check(z.nonnegative())
-const Pixel = z.object({
-  dataURL: z.string().check(z.maxLength(7_000_600), z.regex(/^data:image\/(?:png|jpeg|webp|gif|svg\+xml);base64,[A-Za-z0-9+/]+={0,2}$/)),
+const Dimensions = z.object({
   width: z.int().check(z.positive()),
   height: z.int().check(z.positive()),
-}).check(z.refine(p => p.width * p.height <= 8_000_000))
-const ImageDescriptor = z.object({path: ProjectPath, width: z.int().check(z.positive()), height: z.int().check(z.positive())})
-  .check(z.refine(p => p.width * p.height <= 8_000_000))
-const SharedImageSchema = z.object({path: ProjectPath, ...Pixel.shape, preview: Pixel})
+}).check(z.refine(p => p.width * p.height <= MAX_IMAGE_PIXELS))
+const Pixel = z.safeExtend(Dimensions, {
+  dataURL: z.string().check(z.maxLength(7_000_600), z.regex(/^data:image\/(?:png|jpeg|webp|gif|svg\+xml);base64,[A-Za-z0-9+/]+={0,2}$/)),
+})
+const ImageDescriptor = z.safeExtend(Dimensions, {path: ProjectPath})
+const SharedImageSchema = z.safeExtend(Pixel, {path: ProjectPath, preview: Pixel})
 const SharedFileSchema = z.object({id: z.uuid(), path: ProjectPath, content: z.string().check(z.maxLength(5 * 1024 * 1024)), version: Version})
 export const SharedBundle = z.object({
   share: z.object({id: z.uuid(), file_id: z.uuid(), path: ProjectPath, version: Version, revision: Version, archived: z.boolean()}),

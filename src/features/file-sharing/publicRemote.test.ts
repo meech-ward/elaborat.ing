@@ -20,6 +20,15 @@ describe('shared file boundaries', () => {
     expect(ShareToken.safeParse('a'.repeat(64)).success).toBe(true)
     for (const token of ['a'.repeat(63), 'a'.repeat(65), 'g'.repeat(64), '../secret', 'A'.repeat(64)]) expect(ShareToken.safeParse(token).success).toBe(false)
   })
+  test('bounds original and preview image area independently when the bundle arrives', () => {
+    const maximum = {width: 4000, height: 2000, dataURL: 'data:image/png;base64,AAAA'}
+    const tooLarge = {...maximum, height: 2001}
+    const image = {path: 'x.png', ...maximum, preview: maximum}
+    const parse = (value: typeof image) => SharedBundle.safeParse({...bundle(), images: [value]}).success
+    expect(parse(image)).toBe(true)
+    expect(parse({...image, ...tooLarge})).toBe(false)
+    expect(parse({...image, preview: tooLarge})).toBe(false)
+  })
   test('rejects leaked email addresses and private agent provenance in public discussion', () => {
     const thread = {id: SHARE, file_id: FILE, path: 'notes/a.md', file_deleted: false, file_version: 3, anchor: {kind: 'document'},
       created_at: '2026-11-03T00:00:00Z', resolved_at: null, resolved_by: null,

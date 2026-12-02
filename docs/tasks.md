@@ -739,10 +739,6 @@ See the scope for exact evidence and remaining host-specific checks.
 
 ## Small things
 
-- Verify `get_file_preview` image delivery in each supported MCP host/model
-  after fresh tool discovery, identifying an image-only feature without an
-  MCP App card. The deployed pipeline's synthetic PNG was visually checked
-  through an owner SQL read; this chat retained an older connector inventory.
 - Measure hosted supersession/disconnect-to-browser-cleanup timing with
   `enable_request_signal`. Keep the distinction between two database leases
   and actual provider browser overlap explicit.
@@ -796,20 +792,6 @@ matters.
   but a timer from a superseded component can throw after a newer tree is
   shown; the global error event currently reports that shown tree's epoch.
   Keep late background errors from revoking a newer healthy projection.
-
-- Google Docs conversion of nested `sup` and `sub` elements can retain both
-  vertical-alignment flags on one text run. Clear the inherited opposing flag
-  and verify that the innermost element controls the exported alignment.
-- Static custom-form export drops input values and CSS layout intentionally,
-  but adjacent labels can become `EmailPassword` and source circle markers
-  can appear beside a second list bullet. Preserve readable separation and
-  choose one bullet representation without including entered form data.
-
-- The public `SharedBundle` schema spreads the image pixel schema's fields
-  for originals, losing its combined width-times-height refinement. Align that
-  metadata boundary with the existing 8 MP check; the shared export adapter
-  and image decoding still validate pixels before use. Keep malformed-image
-  coverage without weakening the existing byte or decoded-pixel bounds.
 
 - Consider an explicit local sign-out and account-switch flow. The current
   Sign out action uses Supabase's default global scope, which signs out
