@@ -1793,10 +1793,14 @@ snapshots retain semantic content but flatten CSS layouts and omit form
 controls. [Custom component exports and links](component-exports.md) proposes
 editable conversion for supported structures, bounded PNG fallback for visual
 components, and links that reveal a component within its authorized document.
-The capture library, raster reply contract and target/reveal behavior require
-the T60 through T62 feasibility and implementation work. This is a research
-proposal; whole-component PNG capture and published component targets are not
-implemented. Preserve the current opaque sandbox and share authority.
+
+**Decision:** Exported component links are opt-in. They use the saved private
+project URL or the existing unlisted URL, together with bounded source and
+context fingerprints for each embedded document and the final component.
+The normal access checks, saved-code consent and the opaque renderer still
+apply. The renderer expands only checked document instances, scrolls without
+taking focus, and reports a missing or ambiguous target to the reader.
+See [the component link contract](component-exports.md#links-to-the-interactive-component).
 
 ## Component isolation
 

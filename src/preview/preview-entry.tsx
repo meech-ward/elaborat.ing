@@ -1,3 +1,4 @@
+import {embeddedFrameAt, expandDocumentAt} from './DocumentEmbed';
 /**
  * Isolated preview bootstrap (child frame).
  *
@@ -1193,6 +1194,43 @@ function onParentMessage(event: MessageEvent): void {
   });
   if (!checked.ok) return;
   const message = checked.message;
+  if (message.kind === 'component-reveal') {
+    if (message.session !== activeSession || message.revision !== activeRevision || message.epoch !== shownEpoch) return;
+    const root = currentIslandOffsets.has(message.island) && fluidEditor?.islands.get(message.island);
+    let child: string | undefined;
+    let visible = false;
+    let top = 0;
+    if (root && root.isConnected && root.getClientRects().length && getComputedStyle(root).visibility === 'visible') {
+      if (message.inside !== undefined) {
+        const frame = embeddedFrameAt(root, message.from);
+        if (frame) {
+          top = Math.max(0, Math.round(frame.getBoundingClientRect().top + window.scrollY + message.inside));
+          window.scrollTo({top: Math.max(0, top - Math.min(100, window.innerHeight / 4)), behavior:'instant'});
+        }
+      } else {
+        root.scrollIntoView({block:'center', inline:'nearest'});
+        top = Math.max(0, Math.round(root.getBoundingClientRect().top + window.scrollY));
+      }
+      if (message.expand) {
+        child = expandDocumentAt(root, message.from);
+        if (child && message.focus) embeddedFrameAt(root, message.from)?.focus({preventScroll:true});
+      }
+      visible = !message.expand || !!child;
+      if (message.focus && !message.expand) {
+        root.tabIndex = -1;
+        root.focus({preventScroll:true});
+      }
+    } else if (root && root.isConnected) {
+      let container = root.parentElement;
+      while (container && (!container.getClientRects().length || getComputedStyle(container).visibility !== 'visible')) {
+        container = container.parentElement;
+      }
+      container?.scrollIntoView({block:'center', inline:'nearest'});
+    }
+    postToParent({kind:'component-reveal-result', session:message.session, revision:message.revision, epoch:message.epoch,
+      request:message.request, visible, child, top});
+    return;
+  }
   if (message.kind === 'export-snapshot') {
     void exportSnapshot(message);
     return;

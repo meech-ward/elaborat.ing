@@ -27,8 +27,8 @@ export function useFileLocation() {
   }, [href])
   const router = useRouter()
   const navigate = useCallback(
-    (projectId: string, path: string | null, replace = false, ignoreBlocker = false) => {
-      const next = projectHref(projectId, path)
+    (projectId: string, path: string | null, replace = false, ignoreBlocker = false, componentHash = "") => {
+      const next = projectHref(projectId, path) + componentHash
       if (router.latestLocation.href === next) return Promise.resolve()
       return router.navigate({ href: next, replace, ignoreBlocker, resetScroll: false })
     },

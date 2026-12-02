@@ -1,9 +1,8 @@
 # Custom component exports and links
 
-**Status: research proposal, implementation pending.** The 2026-11-04 request
-authorizes research and documentation. The recommendations below extend the
-existing [Notion ZIP](notion-export.md) and [Google Docs DOCX](google-docs-export.md)
-exports; they are not implemented export behavior.
+The 2026-11-04 research proposal covers visual capture and interactive links
+for [Notion ZIP](notion-export.md) and [Google Docs DOCX](google-docs-export.md)
+exports. The component link contract below is implemented.
 
 Keep document content editable, capture visual components as images, and offer
 readers a link back to the interactive component in its original document.
@@ -12,7 +11,7 @@ A callout should retain editable text. Neither needs runnable MDX in Notion
 or Google Docs. An image records one export-time view; a link opens the latest
 saved document and does not restore transient component state.
 
-## What exists today
+## Baseline before these changes
 
 Code audit at `6f63d65`, checked on 2026-11-04:
 
@@ -241,65 +240,38 @@ long synchronous traversal.
 
 ## Links to the interactive component
 
-Prefer revealing the component within its document. It preserves imports,
-providers, lexical scope and surrounding explanation. An arbitrary MDX
-invocation is not necessarily a component file that can be opened on its own.
+Both export dialogs offer **Include interactive links**, initially off. A
+recipient following a link from a ZIP or DOCX opens the latest readable
+document. Private URLs use normal project access. Unlisted exports reuse
+the exact current share URL. Enabling links in an unlisted export gives
+recipients access to the latest whole shared document and its permitted
+dependencies. The export dialog explains this before preparation.
 
-| Export context | Proposed link behavior |
-|---|---|
-| Unlisted reader | Reuse that exact share URL with a bounded component target in its fragment. Resolve only inside the currently authorized bundle. |
-| Private project | Use its normal authenticated document URL. A draft-only target can fall back to the document because it may not exist in the saved version. |
-| No permitted destination | Export the image and label without inventing a public URL or enabling sharing. |
+An exported link targets the source-backed component invocation in its
+document. Its versioned fragment contains at most five steps, one for each
+embedded document instance and the final component. Each step contains a
+saved file UUID and version, source offsets, and bounded SHA-256 fingerprints
+for the document text, invocation and nearby context. Paths, source text,
+input values and credentials are absent from the fragment. The parser limits
+the fragment to 1,536 characters. Unsaved changes fall back to an ordinary
+link to the saved root. A root without a saved destination gets no link.
 
-Export must never enable, rotate or broaden a share link automatically. A
-public fragment is a display selector, not file-read authority. It must not
-select another project, request a path outside the bundle, carry account
-credentials or include typed values. Opening a link still checks the active
-share; already downloaded image bytes remain in the exported file after
-revocation.
+The resolver uses only the authorized private project or unlisted bundle.
+Identical document bytes resolve an exact parser-owned range. After an edit,
+the invocation must match uniquely or have unique matching context. Duplicate
+embeds are resolved independently along their full instance chains. A private
+root renamed within its project opens at its new canonical path. Unavailable
+or ambiguous targets leave the document readable and show a notice.
+Revoking an unlisted link revokes access through previously exported links.
 
-An unlisted URL is itself a bearer link. Including it in a ZIP or DOCX gives
-recipients, and potentially destination link-preview services, access to the
-latest whole shared document and its authorized dependencies. It is not limited
-to the pictured component or export-time revision. Offer **Include interactive
-links** as an explicit export option, initially off, with that scope explained
-before preparation. Private destinations keep their usual login/access checks.
-
-The first target format should be versioned and length-bounded. Use saved
-file identities, the ancestor document-instance chain, a source fingerprint
-and the saved revision. On an exact revision, resolve the specific instance.
-After unrelated edits, match only an unambiguous source/context fingerprint
-within the authorized graph. Do not publish raw render IDs as permanent anchors:
-they use content hashes plus duplicate occurrence and can change after edits.
-Matching should tolerate unrelated text edits, but cannot guarantee identity
-after the target itself changes without a persisted anchor.
-
-Private root URLs are path-based today. A file ID inside a fragment does not
-make an old path survive a rename: the private route must resolve the authorized
-ID before opening a stale path and navigate to its current canonical URL.
-Unlisted roots instead retain their existing token/file identity behavior.
-
-If a match is absent or ambiguous, keep the latest document readable and show
-a clear notice. Do not guess another identical login form. Persistent authored
-anchors can be a later, explicit source-format decision; do not silently add
-props to an arbitrary custom component or promise permanent positioning.
-
-This needs more than URL parsing. The current `revealRange` maps prose leaves
-and cannot reveal an arbitrary component island. Add a checked island/object
-reveal operation, resolve any collapsed ancestor documents, wait for their
-attachment and layout, then scroll within the correct frame. Add navigation,
-revision and revocation cancellation, nested-frame scroll offsets, fragment
-history handling and an accessible target announcement. Initial scrolling
-should not steal the caret; offer an explicit action to focus the component.
-
-Private targets may open in a persisted Source view. Select Rendered without
-discarding drafts, await its readiness and preserve invited-project custom-code
-consent. A target link is never consent to run code. Built-in tabs and custom
-collapsibles need their own reveal contract; where content remains hidden,
-reveal a visible enclosing island with a notice rather than simulating arbitrary
-clicks. One expression can produce several runtime widgets, so a generic target
-can identify that source island without identifying an individual `.map()` item.
-Do not accept URL-supplied CSS selectors or executable snippets.
+Private targets open in Rendered, retaining drafts and normal code consent.
+The checked renderer reveals a source island and expands only built-in
+literal document ancestors. Each nested frame is reached through its attached
+document capability. Scrolling and a status announcement place the component
+without taking the caret. **Focus component** moves focus on request. Hidden
+content receives a notice. A source expression producing several widgets
+identifies the expression as one island. History changes cancel pending
+navigation. Sharing settings and authored source do not change.
 
 Single-component public routes remain deferred. They need an invocation/context
 contract, handling for multiple instances, their own navigation and access
@@ -317,10 +289,8 @@ source already delivered to the browser.
    add bounded PNG capture and cancellation, and expose failures in the existing
    conversion review. Keep the helper out of every first-paint bundle and load
    it only on explicit preparation. No new model calls or account integrations.
-3. **T62, component link targets.** Implement bounded target parsing and checked
-   reveal against the existing project/share authority, including nested
-   documents and safe stale-target behavior. This can proceed independently
-   once its target contract is settled.
+3. **T62, component link targets.** The implemented contract is described under
+   [Links to the interactive component](#links-to-the-interactive-component).
 
 Capture fixtures must cover the reference login form's empty fields, states,
 labels, spacing, borders, fonts and buttons; Tailwind 4 colors, grid/flex,

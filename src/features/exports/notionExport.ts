@@ -1,3 +1,4 @@
+import { componentStep, componentFragment, type ComponentStep, type SourceRange } from '../component-links/target'
 import type { DocumentFormat } from '@/features/document'
 import { isDocumentPath } from '@/features/document/documentPaths'
 import { resolveImagePath } from '@/features/images/referencePaths'
@@ -23,6 +24,7 @@ export type NotionExportResult = {
 export type DocumentExportOptions = {
   path: string; source: string; client: NotionWorkspace; sources?: ReadonlyMap<string, string>;
   snapshot?: (request: SnapshotRequest) => Promise<StaticIsland[]>;
+  componentLinkRoot?: string | null;
   projectFileUrl?: (path: string) => string | null;
   signal?: AbortSignal; onProgress?: (message: string) => void;
 }
@@ -94,15 +96,29 @@ export async function prepareDocumentExport(options: DocumentExportOptions): Pro
   const client = frozenNotionWorkspace(options.client, sources, signal)
   const assets = createNotionAssets(client, signal)
   const converted = new Map<string, Promise<NotionHtmlResult>>()
+  // Repeated embeds have distinct target chains but share one frozen rendering.
+  const snapshots = new Map<string, Promise<StaticIsland[]>>()
+  const candidate = options.componentLinkRoot ? new URL(options.componentLinkRoot) : null
+  const linkRoot = candidate && ['http:', 'https:'].includes(candidate.protocol) && !candidate.username && !candidate.password ? candidate : null
+  if (linkRoot) {
+    linkRoot.hash = ''
+    linkRoot.search = ''
+  }
+  const rootSaved = linkRoot ? (await client.read(path)).server : null
   let instances = 0
-  const convert = async (current: string, text: string, ancestors: readonly string[]): Promise<NotionHtmlResult> => {
+  const convert = async (current: string, text: string, ancestors: readonly string[], chain: ComponentStep[] | null): Promise<NotionHtmlResult> => {
     signal?.throwIfAborted()
     if (++instances > 64) throw new Error('This export includes more than 64 embedded document instances.')
     if (ancestors.includes(current) || ancestors.length > 4) throw new Error('An embedded document is circular or exceeds four nested levels.')
     const cached = converted.get(current)
-    if (cached) return cached
+    if (cached && !linkRoot) return cached
     const next = [...ancestors, current]
-    let snapshots: Promise<StaticIsland[]> | undefined
+    const extendChain = async (range: SourceRange): Promise<ComponentStep[] | null> => {
+      if (!linkRoot || !chain) return null
+      const file = await client.read(current)
+      if (!file.server || file.unsynced || file.conflict || file.savedContent !== text) return null
+      return [...chain, await componentStep(file.server, text, range)]
+    }
     const format: DocumentFormat = /\.mdx$/i.test(current) ? 'mdx' : 'md'
     const result = notionHtml({source: text, path: current, format, signal,
       resolveAsset: async ref => {
@@ -121,15 +137,23 @@ export async function prepareDocumentExport(options: DocumentExportOptions): Pro
       resolveDocument: async ref => {
         if (!isDocumentPath(ref.src)) throw new Error('Choose an embedded note in this project.')
         options.onProgress?.(`Including ${ref.src}`)
-        return convert(ref.src, (await client.read(ref.src)).content, next)
+        return convert(ref.src, (await client.read(ref.src)).content, next, await extendChain(ref))
       },
       raster: dataURL => assets.raster(dataURL),
       vector: svg => notionVector(svg, dataURL => assets.raster(dataURL), signal),
       snapshot: options.snapshot ? async ref => {
         options.onProgress?.(`Rendering ${current}`)
-        snapshots ??= options.snapshot!({path: current, source: text, format, client})
-        const island = (await snapshots).find(island => island.from === ref.from && island.to === ref.to)
+        let capture = snapshots.get(current)
+        if (!capture) {
+          capture = options.snapshot!({path: current, source: text, format, client})
+          snapshots.set(current, capture)
+        }
+        const island = (await capture).find(island => island.from === ref.from && island.to === ref.to)
         return island ? {html: island.html} : null
+      } : undefined,
+      componentLink: linkRoot && rootSaved ? async range => {
+        const steps = await extendChain(range)
+        return steps ? {href: linkRoot.href + componentFragment(steps), fallback: false} : {href: linkRoot.href, fallback: true}
       } : undefined,
       rewriteLink: (href, owner) => {
         if (href.startsWith('#')) return href
@@ -142,7 +166,7 @@ export async function prepareDocumentExport(options: DocumentExportOptions): Pro
     return result
   }
   options.onProgress?.('Converting the document')
-  const result = await convert(path, source, [])
+  const result = await convert(path, source, [], [])
   signal?.throwIfAborted()
   const title = notionExportName(path)
   const html = `<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><title>${escape(title)}</title><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><article>${result.html}</article></body></html>\n`

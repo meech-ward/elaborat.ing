@@ -33,6 +33,7 @@ export type NotionHtmlOptions = {
   format: 'md' | 'mdx'
   resolveAsset?: (reference: NotionAssetReference) => Promise<NotionImage | null>
   resolveDocument?: (reference: NotionDocumentReference) => Promise<NotionHtmlResult | null>
+  componentLink?: (range: NotionSourceRange) => Promise<{href: string; fallback: boolean} | null>
   snapshot?: (reference: NotionSnapshotReference) => Promise<NotionSnapshot | null>
   raster?: (dataURL: string) => Promise<string>
   vector?: (svg: string) => Promise<string>
@@ -249,6 +250,12 @@ class Converter {
     this.diagnose('missing-asset', `The ${kind} ${src} was not included in the export.`, node)
     return `<span>[${escape(alt || `${kind}: ${src}`)} unavailable]</span>`
   }
+  async linkedComponent(node: Node, html: string): Promise<string> {
+    const link = await this.options.componentLink?.(this.range(node))
+    if (!link || !/^https?:\/\//i.test(link.href) || !safeLink(link.href)) return html
+    const label = link.fallback ? 'Open saved document' : 'Open interactive component'
+    return html + ` <a href="${escape(link.href)}">${label}</a>`
+  }
   async snapshot(node: Node): Promise<string | null> {
     const source = this.source(node)
     try {
@@ -266,13 +273,14 @@ class Converter {
   async unsupported(node: Node, message: string, allowSnapshot = true): Promise<string> {
     if (allowSnapshot && !this.hasInvalidResource(node)) {
       const snapshot = await this.snapshot(node)
-      if (snapshot !== null) return snapshot
+      if (snapshot !== null) return this.linkedComponent(node, snapshot)
     }
     const source = this.source(node)
     this.diagnose('unsupported', message, node)
     const label = `<span>[${escape(node.name ?? 'MDX expression')} could not be rendered; source follows]</span>`
     const code = `<code>${escape(source || node.value || node.name || node.type)}</code>`
-    return node.type === 'mdxJsxTextElement' || node.type === 'mdxTextExpression' ? `${label}${code}` : `<div>${label}<pre>${code}</pre></div>`
+    const html = node.type === 'mdxJsxTextElement' || node.type === 'mdxTextExpression' ? `${label}${code}` : `<div>${label}<pre>${code}</pre></div>`
+    return allowSnapshot ? this.linkedComponent(node, html) : html
   }
 
   async html(value: string, node?: Node, snapshot = false): Promise<string> {
@@ -402,7 +410,7 @@ class Converter {
     // must use that outer snapshot before looking for unavailable child ranges.
     if (knownBuiltins.has(name) && needsSnapshot(node) && !this.hasInvalidResource(node)) {
       const snapshot = await this.snapshot(node)
-      if (snapshot !== null) return snapshot
+      if (snapshot !== null) return this.linkedComponent(node, snapshot)
     }
     const titled = ['Note', 'Warning', 'Important', 'Callout', 'ExampleCard', 'Tab'].includes(name)
     const titleName = name === 'Tab' ? 'name' : 'title'
