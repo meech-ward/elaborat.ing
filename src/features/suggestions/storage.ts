@@ -1,4 +1,6 @@
 import { z } from "zod/mini"
+import { LOCAL_PROJECT_LOCK } from "../project-storage/localProject"
+import { localReviewScope, readTransfer } from "./transferState"
 import type { ReviewState } from "./review"
 import { checkedReview, MAX_REVIEW_DRAFT_BYTES, ReviewFields } from "./validation"
 export { MAX_REVIEW_SOURCE_BYTES, MAX_REVIEW_DRAFT_BYTES, MAX_REVIEW_SUGGESTIONS } from "./validation"
@@ -113,7 +115,9 @@ export async function saveReviewDraft(
   const draft = record === null ? null : checkedDraft(record)
 
   try {
-    return await locks.request(key, () => {
+    const write = () => locks.request(key, () => {
+      if (scope === localReviewScope && readTransfer(storage)?.fileIds.includes(fileKey))
+        throw new ReviewDraftStorageError("This local review is moving to your account. Export any newer changes still open in this tab.")
       const current = readStored(storage, key)
       if ((current?.token ?? null) !== expectedToken) throw new ReviewDraftConflictError()
       if (draft === null) {
@@ -128,6 +132,7 @@ export async function saveReviewDraft(
       storage.setItem(key, raw)
       return { ...draft, token }
     })
+    return await (scope === localReviewScope ? locks.request(LOCAL_PROJECT_LOCK, write) : write())
   } catch (error) {
     if (error instanceof ReviewDraftConflictError || error instanceof ReviewDraftStorageError) throw error
     throw new ReviewDraftStorageError(recoveryMessage)

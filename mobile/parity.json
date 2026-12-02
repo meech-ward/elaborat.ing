@@ -33,6 +33,13 @@
     "deviceCheck": "Open File actions on a saved file, compare its original saves, and restore a version while preserving newer history."
   },
   {
+    "name": "Note suggestions and checked decisions",
+    "delivery": "shared",
+    "surfaces": ["src/features/suggestions"],
+    "checks": ["tests/mobile/note-review.spec.ts", "tests/browser/remote-review.spec.ts", "tests/browser/suggesting.spec.ts"],
+    "deviceCheck": "Propose text in a saved note, return to its review and accept it. Verify review edits stay in the proposed text when an older shell uses the shared editor."
+  },
+  {
     "name": "Rendered Markdown, MDX components and embedded documents",
     "delivery": "shared",
     "surfaces": ["src/features/document", "src/features/rendered", "src/features/custom-code", "src/preview"],

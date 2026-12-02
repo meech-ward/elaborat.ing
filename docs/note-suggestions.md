@@ -24,3 +24,10 @@ their authenticated actors. **Previous review** opens the latest completed revie
 The accountless project keeps a bounded local sidecar with a checked identity and
 a Web Lock for writes across tabs. Returning to editing clears the completed local
 sidecar. Export suggestions first to retain it.
+
+When you sign in, a pending review makes even an unchanged starter note part
+of the project that moves to your account. Open the note to restore the
+transferred suggestions to a shared review, or download its review bundle.
+The recovery copy stays on the device until restoration succeeds. Existing
+reviews and a changed saved base protect their own versions. Returning to
+the destination account resumes an interrupted move.

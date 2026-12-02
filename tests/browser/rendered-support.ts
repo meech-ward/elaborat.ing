@@ -106,8 +106,8 @@ export async function settled(page: Page) {
 }
 
 /** Page coordinates of a visible character in a frame paragraph (measured, never set). */
-export async function point(page: Page, text: string, offset: number) {
-  const target = paragraph(page, text)
+export async function point(page: Page, text: string, offset: number, selector = FRAME) {
+  const target = page.frameLocator(selector).locator("p").filter({ hasText: text }).first()
   await target.scrollIntoViewIfNeeded()
   const local = await target.evaluate((element, offset) => {
     const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
@@ -128,12 +128,12 @@ export async function point(page: Page, text: string, offset: number) {
     }
     throw new Error("That character is not in the paragraph")
   }, offset)
-  const frame = await page.locator(FRAME).boundingBox()
+  const frame = await page.locator(selector).boundingBox()
   return { x: frame!.x + local.x, y: frame!.y + local.y }
 }
 
-export async function clickAt(page: Page, text: string, offset: number) {
-  const at = await point(page, text, offset)
+export async function clickAt(page: Page, text: string, offset: number, selector = FRAME) {
+  const at = await point(page, text, offset, selector)
   await page.mouse.click(at.x, at.y)
 }
 

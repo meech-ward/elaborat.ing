@@ -202,6 +202,7 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
   // Saves sync shortly after they happen, a burst of them together.
   const [delayedSync] = useState(() => new Delayed(SYNC_DELAY_MS))
   useEffect(() => () => delayedSync.cancel(), [delayedSync])
+  const commenter = entry?.role === "commenter" && !entry.archived
   const workspace = useMemo(
     () =>
       Object.assign(projectWorkspace(fileStoreFor(library, projectId), {
@@ -210,8 +211,8 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
         },
         subscribeSync: (listener) => library.subscribe(listener),
         beforeRead: (path, signal) => library.requestFile(projectId, path, signal ? AbortSignal.any([signal, projectRequests.controller.signal]) : projectRequests.controller.signal),
-      }), account.local ? {} : { sharedReviews: { userId: account.userId, commenter: entry?.role === "commenter" && !entry.archived, refresh: async () => { await syncNow() } } }),
-    [account.local, account.online, account.userId, delayedSync, entry?.archived, entry?.role, library, projectId, projectRequests, syncNow],
+      }), account.local ? {} : { sharedReviews: { userId: account.userId, commenter, refresh: async () => { await syncNow() } } }),
+    [account.local, account.online, account.userId, commenter, delayedSync, library, projectId, projectRequests, syncNow],
   )
 
   // The files panel's search: the server's search in this project.

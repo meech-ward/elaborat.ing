@@ -1,3 +1,4 @@
+import { clickAt, press } from "./rendered-support.ts"
 import { readFileSync } from "node:fs"
 import { unzipSync } from "fflate"
 import { FakeProjectServer } from "../../src/features/project-storage/fakeServer.ts"
@@ -47,9 +48,7 @@ async function replaceSource(page: Page, source: string) {
   await showView(page, "Source")
   await sourceOf(page).click()
   await expect.poll(() => page.evaluate(() => Boolean(document.activeElement?.closest(".monaco-editor")))).toBe(true)
-  // Playwright's desktop devices give Monaco a Windows user agent even
-  // when the test host is macOS, so its model commands use Control.
-  await page.keyboard.press("Control+a")
+  await page.keyboard.press("ControlOrMeta+a")
   await page.keyboard.press("Backspace")
   await expect(sourceOf(page)).not.toContainText("# Review")
   // Type through Monaco's ordinary keyboard path. Firefox's synthetic
@@ -60,8 +59,8 @@ async function replaceSource(page: Page, source: string) {
       await page.keyboard.press("Enter")
       // The new line is the document's last line. Replace any automatic
       // indentation so the helper types exactly the supplied source bytes.
-      await page.keyboard.press("Home")
-      await page.keyboard.press("Shift+End")
+      await press(page, "Home")
+      await press(page, "Shift+End")
       await page.keyboard.press("Delete")
     }
     await page.keyboard.type(line)
@@ -70,10 +69,10 @@ async function replaceSource(page: Page, source: string) {
 
 async function typeAtParagraphEnd(page: Page, text: string, addition: string) {
   await showView(page, "Rendered")
-  const paragraph = frameOf(page).locator("p").filter({ hasText: text }).first()
+  const paragraph = frameOf(page).locator('.ProseMirror[contenteditable="true"] p').filter({ hasText: text }).first()
   await expect(paragraph).toContainText(text)
-  await paragraph.click()
-  await page.keyboard.press("End")
+  await clickAt(page, text, text.length - 1, 'iframe[title="Isolated document preview"]:visible')
+  await page.keyboard.press("ArrowRight")
   await page.keyboard.type(addition)
   await expect(paragraph).toHaveText(`${text}${addition}`)
 }
@@ -171,9 +170,9 @@ test("undo in Rendered undoes a Source proposal and redo retains it as a proposa
   const { fake, id } = await openNote(page)
   await startSuggesting(page)
   await sourceOf(page).click()
-  await page.keyboard.press("Control+Home")
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowUp" : "Control+Home")
   for (let line = 0; line < 4; line++) await page.keyboard.press("ArrowDown")
-  await page.keyboard.press("End")
+  await press(page, "End")
   await page.keyboard.type("UNDO")
   await expect(sourceOf(page)).toContainText(`${FIRST}UNDO`)
   await showView(page, "Rendered")
@@ -236,7 +235,7 @@ test("a moved file cannot accept its earlier local proposal, and the proposal ca
   expect(fake.server.content(id, PATH)).toBeUndefined()
 })
 
-test("a commenter can propose a change while canonical source and review decisions stay read-only", {tag: "@mobile-parity"}, async ({ page }) => {
+test("a commenter can propose a change while canonical source and review decisions stay read-only", async ({ page }) => {
   const server = new FakeProjectServer()
   const owner = server.remote("5d6e7f80-9a1b-4c2d-8e3f-4a5b6c7d8e9f")
   const id = crypto.randomUUID()
@@ -255,9 +254,13 @@ test("a commenter can propose a change while canonical source and review decisio
   await replaceSource(page, NOTE.replace(FIRST, "Proposal from the commenter."))
   const review = reviewOf(page)
   await expect(review.getByRole("status")).toHaveText("Suggestions saved to the project.")
-  await expect(review.getByRole("button", {name:"Accept suggestion", exact:true})).toBeDisabled()
-  await expect(review.getByRole("button", {name:"Reject suggestion", exact:true})).toBeDisabled()
-  expect([...fake.reviews.records.values()][0].payload.suggestions.length).toBe(1)
+  const proposals = [...fake.reviews.records.values()][0].payload.suggestions
+  expect(proposals.some(patch => patch.insert.includes("Proposal from the commenter."))).toBe(true)
+  for (const name of ["Accept suggestion", "Reject suggestion"]) {
+    const buttons = review.getByRole("button", { name, exact: true })
+    await expect(buttons).toHaveCount(proposals.length)
+    for (const button of await buttons.all()) await expect(button).toBeDisabled()
+  }
   expect(server.content(id, PATH)).toBe(NOTE)
 })
 
