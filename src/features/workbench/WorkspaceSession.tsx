@@ -409,33 +409,34 @@ export function WorkspaceSession({
           const file = await client.read(ref.path);
           if (!live) return;
           if (file.kind !== "image" || !file.asset) {delete dimensions[ref.key];showDimensions();remove(ref.key);return;}
+          const assetId = file.asset.id;
           dimensions[ref.key] = {width:file.asset.width,height:file.asset.height};
           showDimensions();
           // An immutable identity change removes the old pixels before waiting
           // for its replacement; other validated, ready images stay in place.
-          if (assetIds.get(ref.key) !== file.asset.id) remove(ref.key);
+          if (assetIds.get(ref.key) !== assetId) remove(ref.key);
           if (pixels[ref.key]) return;
-          let pending = loaded.get(file.asset.id);
+          let pending = loaded.get(assetId);
           if (!pending) {
-            const cached = documentImageCache.current.get(file.asset.id);
+            const cached = documentImageCache.current.get(assetId);
             pending = cached ? Promise.resolve(cached) : (async () => {
-              try { return await documentImage(await client.readImage!(ref.path), controller.signal); }
+              try { return await documentImage(await client.readImage!(ref.path, false, controller.signal, assetId), controller.signal); }
               catch {
                 controller.signal.throwIfAborted();
-                return documentImage(await client.readImage!(ref.path, true), controller.signal);
+                return documentImage(await client.readImage!(ref.path, true, controller.signal, assetId), controller.signal);
               }
             })();
-            loaded.set(file.asset.id, pending);
+            loaded.set(assetId, pending);
           }
           let image = await pending;
           if (!live || pixels[ref.key]) return;
           if (total + image.dataURL.length > 20 * 1024 * 1024) {
-            image = await documentImage(await client.readImage!(ref.path, true), controller.signal);
+            image = await documentImage(await client.readImage!(ref.path, true, controller.signal, assetId), controller.signal);
           }
           if (!live || pixels[ref.key] || total + image.dataURL.length > 20 * 1024 * 1024) return;
           total += image.dataURL.length;
-          documentImageCache.current.set(file.asset.id, image);
-          assetIds.set(ref.key, file.asset.id);
+          documentImageCache.current.set(assetId, image);
+          assetIds.set(ref.key, assetId);
           rememberAssetIds();
           pixels[ref.key] = image;
           show({ ...pixels });
@@ -459,6 +460,8 @@ export function WorkspaceSession({
   }, [previewActive, client, initial.path, viewDocument.docId, viewDocument.text, viewDocument.format, imageModuleSources, imageGeneration]);
   const readImageOriginal = useCallback(async (key: string): Promise<ImagePreview> => {
     if (!client.readImage) throw new Error("Image viewing is unavailable.");
+    const shownAssetId = imageAssetIds.current.get(key);
+    if (!shownAssetId) throw new Error("The image is unavailable.");
     const [{ parseImageReferences }, { imageDataURL }] = await Promise.all([import("../images/references"), import("../images/types")]);
     const current = localReview?.snapshot().document ?? store.snapshot();
     const refs = await parseImageReferences(current.text, current.format, initial.path, JSON.parse(imageModuleSources));
@@ -466,8 +469,12 @@ export function WorkspaceSession({
     if (!ref) throw new Error("This image is no longer in the document.");
     const file = await client.read(ref.path);
     if (file.kind !== "image" || !file.asset) throw new Error("The image is unavailable.");
-    const blob = await client.readImage(ref.path);
-    return { dataURL: imageDataURL(new Uint8Array(await blob.arrayBuffer()), file.asset.media_type), width: file.asset.width, height: file.asset.height };
+    if (file.asset.id !== shownAssetId) throw new Error("The image changed. Open it again.");
+    const blob = await client.readImage(ref.path, false, undefined, shownAssetId);
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    if ((await client.read(ref.path)).asset?.id !== shownAssetId || imageAssetIds.current.get(key) !== shownAssetId)
+      throw new Error("The image changed. Open it again.");
+    return { dataURL: imageDataURL(bytes, file.asset.media_type), width: file.asset.width, height: file.asset.height };
   }, [client, initial.path, imageModuleSources, localReview, store]);
   const chooseImages = async (choices: ImageChoice[]) => {
     if (!imageRequest || readOnly || frozen.current || !client.stageImage) throw new Error("This document cannot be changed right now.");
@@ -501,10 +508,11 @@ export function WorkspaceSession({
           await client.stageImage(path, image.bytes, { ...image.asset, draft_note: initial.path, ...(originalPath ? { original_path: originalPath } : {}) }, [], image.preview);
           staged.push(path);
           selected.push({ path, alt: choice.alt, ...(choice.caption ? { caption: choice.caption } : {}) });
-        } else if (choice.existingPath) {
-          const file = await client.read(choice.existingPath);
+        } else {
+          const file = await client.read(choice.existing.path);
           if (file.kind !== "image" || !file.asset) throw new Error("Choose an image from this project.");
-          selected.push({ path: choice.existingPath, alt: choice.alt, ...(choice.caption ? { caption: choice.caption } : {}) });
+          if (file.asset.id !== choice.existing.assetId) throw new Error("The selected image changed. Choose it again.");
+          selected.push({ path: choice.existing.path, alt: choice.alt, ...(choice.caption ? { caption: choice.caption } : {}) });
         }
       }
       if (!selected.length || !await imageRequest.commit(selected)) throw new Error("The document changed while choosing images. Insert them again at the new position.");
