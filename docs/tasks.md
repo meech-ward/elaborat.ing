@@ -817,12 +817,6 @@ matters.
   returns an HTTP error. The MCP wrapper currently exposes only "Edge Function
   returned a non-2xx status code", hiding expected URL refusals such as an
   own-host URL. Cover this boundary without weakening the URL restrictions.
-- Record the exact successful release SHA as a GitHub production deployment
-  and reject an older or divergent candidate before any deployment writes.
-  The newest-green resolver can otherwise roll back a newer reviewed manual
-  release when an older CI run finishes or a manual run leaves its SHA empty.
-  Compare the successful deployment's SHA to the resolved candidate, rather
-  than using the workflow run's head, which can name a different checkout.
 - Investigate intermittent browser checks: the animated image's
   reduced-motion Play/Pause check passed on retry during the sharing release,
   and `typing-errors.spec.ts`'s press of Canvas right after typing JSON that

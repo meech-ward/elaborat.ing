@@ -39,6 +39,7 @@ on:
 permissions:
   contents: read
   actions: read
+  deployments: read
 
 # One deploy at a time. Each one deploys the newest commit CI has passed on
 # main, not the commit that triggered it (see the first step).
@@ -97,6 +98,15 @@ jobs:
           test -n "$sha" || { echo "::error::CI has not passed on main yet. Push to main and let CI pass first."; exit 1; }
           echo "::notice::Deploying $sha (CI run $number), the newest commit CI passed on main. Triggered by ${TRIGGER_SHA:-a hand run on $GITHUB_SHA}."
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Check the candidate against the last successful production release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE: ${{ steps.commit.outputs.sha }}
+        run: node scripts/production-deployment.mjs check "$CANDIDATE"
       # An unset [db.vault] value is skipped without a word, so check first.
       - name: Check that the secrets are set
         run: |
@@ -270,3 +280,20 @@ jobs:
           echo "status $status"
           if [ "$status" -ge 300 ]; then cat response.json; exit 1; fi
           python3 -c 'import json; r = json.load(open("response.json")); print({k: r.get(k) for k in ("passkey_enabled", "webauthn_rp_id", "webauthn_rp_origins")})'
+
+  record-production:
+    needs: [supabase, app, config, mcp-server]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      deployments: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Record the commit successfully deployed by every job
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE: ${{ needs.supabase.outputs.sha }}
+        run: node scripts/production-deployment.mjs record "$CANDIDATE"

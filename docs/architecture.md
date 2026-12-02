@@ -231,6 +231,11 @@ or fixes; automatic releases and manual runs without the input retain the
 newest-green-commit rule. Follow-up fixes preserve file-share tokens and are
 checked against the already issued links.
 
+Before the first deployment write, the workflow compares the selected SHA with
+the latest GitHub production receipt. Older and divergent candidates stop.
+After the backend, app, config and MCP jobs succeed, the workflow records the
+exact deployed SHA and a link to the run. A retry of that SHA reuses the receipt.
+
 - **No `supabase link`.** Linking reads the project's API keys, which needs a
   token that can see every secret key. Each command takes `--project-ref`
   instead, which also makes `db push` connect through the IPv4 pooler.
