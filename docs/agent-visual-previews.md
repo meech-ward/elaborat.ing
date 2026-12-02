@@ -402,11 +402,15 @@ had neither created this file nor read its source.
 
 On the same date, ChatGPT in Safari on macOS correctly identified a bicycle
 from a randomly selected, neutrally named PNG using only `get_image_preview`.
-That verifies model image delivery for a stored image asset. This ChatGPT
-connector exposed `get_image_preview` for image files. Its tool list omitted
-`get_file_preview`, and the existing image tool returned “No image” for the
-separate Excalidraw fixture. The drawing preview needs a check in ChatGPT
-with the updated tool list. Phone hosts still need a check.
+That verifies model image delivery for a stored image asset. The existing
+private connector initially omitted `get_file_preview`. In ChatGPT Settings,
+**Plugins**, **elaborating**, **Refresh tools** made the tool available in a
+new chat. The model picker showed **Power**. The first call reported the
+correct drawing version and a text summary. On a second call, explicitly
+asked to inspect the returned image attachment, ChatGPT identified a red
+rectangle and a small black circle centered below it. All three properties
+matched the independent fixture. Neither the prompt nor the model's other
+tools supplied those details. Phone hosts still need a check.
 
 Retain normal build, typecheck, lint, Bun, Edge Function, database, migration,
 bundle and browser checks. Full note/MDX capture needs its own saved dependency

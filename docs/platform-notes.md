@@ -394,6 +394,11 @@ frames loaded the app and showed its own sign-in screen. The app checks the
 panel pass after sign-in, so these observations establish frame loading.
 Checking a second pass still requires a signed-in session inside the panel.
 
+After the private ChatGPT connector refreshed its tools, ChatGPT also
+identified the shape, color and position in a separate stored drawing
+through `get_file_preview`. It inspected the returned image attachment on
+its second call. See [the blind preview checks](agent-visual-previews.md#remaining-client-and-transport-checks).
+
 Production analytics returned no `card_live` receipts during the two
 ChatGPT write windows and three Claude write windows checked. The previous
 card skipped its report when the input and result arrived together. It could
