@@ -1226,6 +1226,15 @@ function onParentMessage(event: MessageEvent): void {
   if (message.kind === 'component-reveal') {
     if (message.session !== activeSession || message.revision !== activeRevision || message.epoch !== shownEpoch) return;
     const root = currentIslandOffsets.has(message.island) && fluidEditor?.islands.get(message.island);
+    // Embedded notes first render in a short placeholder. Their parent
+    // applies the measured content height asynchronously; scrolling before
+    // that reply moves a different viewport and can leave the target offscreen.
+    const requiredHeight = Math.min(MAX_DOCUMENT_EMBED_HEIGHT, Math.ceil(document.body.getBoundingClientRect().height));
+    if (embeddedDocument && window.innerHeight + 1 < requiredHeight) {
+      postToParent({kind:'component-reveal-result', session:message.session, revision:message.revision,
+        epoch:message.epoch, request:message.request, visible:false, pendingLayout:true, top:0});
+      return;
+    }
     let child: string | undefined;
     let visible = false;
     let top = 0;

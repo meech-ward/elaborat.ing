@@ -954,6 +954,26 @@ for (const width of [390, 1280]) test(`the shared document fills the viewport an
 })
 
 test('exported component links expand only the chosen shared document instance @mobile-parity', async ({page, appErrors}) => {
+  // Hold the child's height update after its content is ready. The browser
+  // must keep finding the target until the real iframe size reaches its parent.
+  await page.addInitScript(() => {
+    if (self !== top || sessionStorage.getItem('released-link-height')) return
+    const gate = window as Window & {releaseLinkHeight?: () => void; heldLinkHeight?: boolean}
+    const send = MessagePort.prototype.postMessage
+    const waiting: Array<() => void> = []
+    MessagePort.prototype.postMessage = function (message, options?: Transferable[] | StructuredSerializeOptions) {
+      const dispatch = () => send.call(this, message, Array.isArray(options) ? {transfer: options} : options)
+      if (location.hash.startsWith('#component=') && message?.kind === 'document-embed-state' && message.state.height > 300) {
+        gate.heldLinkHeight = true
+        waiting.push(dispatch)
+      } else dispatch()
+    }
+    gate.releaseLinkHeight = () => {
+      MessagePort.prototype.postMessage = send
+      sessionStorage.setItem('released-link-height', 'yes')
+      waiting.forEach(release => release())
+    }
+  })
   const embed = '<Document src="notes/child.mdx" defaultCollapsed />'
   const paragraphs = 'A paragraph before the next interactive section.\n\n'.repeat(24)
   const tabs = '<Tabs>\n<Tab name="Overview">Summary</Tab>\n<Tab name="Details">\n\n' + embed + '\n\n</Tab>\n</Tabs>'
@@ -976,6 +996,9 @@ test('exported component links expand only the chosen shared document instance @
   expect(links[1].startsWith(href + '#component=')).toBe(true)
   await dialog.getByRole('button', {name:'Close', exact:true}).first().click()
   await page.goto(links[1])
+  await expect.poll(() => page.evaluate(() => (window as Window & {heldLinkHeight?: boolean}).heldLinkHeight)).toBe(true)
+  await expect(page.getByText('Finding the linked component…')).toBeVisible()
+  await page.evaluate(() => (window as Window & {releaseLinkHeight?: () => void}).releaseLinkHeight?.())
   const toggles = frame(page).locator('[data-document-embed] button[aria-expanded]')
   await expect(page.getByText('Linked component in view.', {exact:false})).toBeVisible({timeout:25_000})
   await expect(toggles.nth(0)).toHaveAttribute('aria-expanded','false')

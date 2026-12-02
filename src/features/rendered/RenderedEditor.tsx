@@ -1159,18 +1159,24 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           // Firefox requires the owning page to give keyboard focus to its iframe.
           if (focus && !externalFrame) frameRef.current?.focus({preventScroll:true});
           const request = newSessionToken();
+          let retry: number | undefined;
+          const send = () => {
+            if (!current() || signal.aborted) {cancel(); return;}
+            port.postMessage({kind:'component-reveal', session, revision:projection.revision, epoch:projection.epoch, island:island.id, from, expand, focus, request, inside});
+          };
           const cancel = () => {cleanup(); reject(new Error('Component navigation expired.'));};
           const receive = (event: MessageEvent) => {
             if (event.data?.kind !== 'component-reveal-result' || event.data?.request !== request) return;
             const result = childMessageSchema.safeParse(event.data);
             if (!result.success || result.data.kind !== 'component-reveal-result' || !current() ||
                 result.data.session !== session || result.data.revision !== projection.revision || result.data.epoch !== projection.epoch) {cancel(); return;}
+            if (result.data.pendingLayout) {retry = window.setTimeout(send, 45); return;}
             cleanup(); resolve(result.data);
           };
-          const cleanup = () => {port.removeEventListener('message', receive); signal.removeEventListener('abort', cancel);};
+          const cleanup = () => {window.clearTimeout(retry); port.removeEventListener('message', receive); signal.removeEventListener('abort', cancel);};
           port.addEventListener('message', receive);
           signal.addEventListener('abort', cancel, {once:true});
-          port.postMessage({kind:'component-reveal', session, revision:projection.revision, epoch:projection.epoch, island:island.id, from, expand, focus, request, inside});
+          send();
         })};
     });
     return () => {live = false; unregister();};
