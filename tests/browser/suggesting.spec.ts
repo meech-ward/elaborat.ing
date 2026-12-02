@@ -1,3 +1,4 @@
+import { press } from "./rendered-support.ts"
 import { readFileSync } from "node:fs"
 import { unzipSync } from "fflate"
 import { FakeProjectServer } from "../../src/features/project-storage/fakeServer.ts"
@@ -47,9 +48,7 @@ async function replaceSource(page: Page, source: string) {
   await showView(page, "Source")
   await sourceOf(page).click()
   await expect.poll(() => page.evaluate(() => Boolean(document.activeElement?.closest(".monaco-editor")))).toBe(true)
-  // Playwright's desktop devices give Monaco a Windows user agent even
-  // when the test host is macOS, so its model commands use Control.
-  await page.keyboard.press("Control+a")
+  await page.keyboard.press("ControlOrMeta+a")
   await page.keyboard.press("Backspace")
   await expect(sourceOf(page)).not.toContainText("# Review")
   // Type through Monaco's ordinary keyboard path. Firefox's synthetic
@@ -60,8 +59,8 @@ async function replaceSource(page: Page, source: string) {
       await page.keyboard.press("Enter")
       // The new line is the document's last line. Replace any automatic
       // indentation so the helper types exactly the supplied source bytes.
-      await page.keyboard.press("Home")
-      await page.keyboard.press("Shift+End")
+      await press(page, "Home")
+      await press(page, "Shift+End")
       await page.keyboard.press("Delete")
     }
     await page.keyboard.type(line)
@@ -73,7 +72,7 @@ async function typeAtParagraphEnd(page: Page, text: string, addition: string) {
   const paragraph = frameOf(page).locator("p").filter({ hasText: text }).first()
   await expect(paragraph).toContainText(text)
   await paragraph.click()
-  await page.keyboard.press("End")
+  await press(page, "End")
   await page.keyboard.type(addition)
   await expect(paragraph).toHaveText(`${text}${addition}`)
 }
@@ -173,7 +172,7 @@ test("undo in Rendered undoes a Source proposal and redo retains it as a proposa
   await sourceOf(page).click()
   await page.keyboard.press("Control+Home")
   for (let line = 0; line < 4; line++) await page.keyboard.press("ArrowDown")
-  await page.keyboard.press("End")
+  await press(page, "End")
   await page.keyboard.type("UNDO")
   await expect(sourceOf(page)).toContainText(`${FIRST}UNDO`)
   await showView(page, "Rendered")
@@ -236,7 +235,7 @@ test("a moved file cannot accept its earlier local proposal, and the proposal ca
   expect(fake.server.content(id, PATH)).toBeUndefined()
 })
 
-test("a commenter can propose a change while canonical source and review decisions stay read-only", {tag: "@mobile-parity"}, async ({ page }) => {
+test("a commenter can propose a change while canonical source and review decisions stay read-only", async ({ page }) => {
   const server = new FakeProjectServer()
   const owner = server.remote("5d6e7f80-9a1b-4c2d-8e3f-4a5b6c7d8e9f")
   const id = crypto.randomUUID()

@@ -1,3 +1,4 @@
+import { press } from "./rendered-support.ts"
 import { expect, test, type Page } from "./fixtures.ts"
 import { sectionAnchor, textAnchor } from "../../src/features/comments/placement.ts"
 import { FakeProjectServer } from "../../src/features/project-storage/fakeServer.ts"
@@ -146,13 +147,13 @@ test("offline, Comment over a selection shows off and says why, in Source and in
   await expect(panel(page).getByText("Comments need a connection")).toBeVisible()
   const off = page.getByRole("button", { name: "Comments need a connection" })
   await sourceLines(page).getByText("Create a project.").click()
-  await page.keyboard.press("End")
-  await page.keyboard.press("Shift+Home")
+  await press(page, "End")
+  await press(page, "Shift+Home")
   await expect(off).toBeVisible()
   await expect(off).toBeDisabled()
   await expect(commentButton(page)).toHaveCount(0)
   await frameOf(page).getByText("Sign up with an email link.").click({ position: { x: 1, y: 6 } })
-  await page.keyboard.press("Shift+End")
+  await press(page, "Shift+End")
   await expect(off).toBeVisible()
   await expect(off).toBeDisabled()
 })
@@ -162,7 +163,7 @@ test("the Comment button sits beside the selection, on its line, clear of the ot
   const frame = frameOf(page)
   const words = frame.getByText("Create a project.")
   await words.click({ position: { x: 1, y: 6 } })
-  await page.keyboard.press("Shift+End")
+  await press(page, "Shift+End")
   const button = (await commentButton(page).boundingBox())!
   const frameBox = (await page.locator(FRAME).boundingBox())!
   const text = await words.evaluate((element) => {
@@ -176,8 +177,8 @@ test("the Comment button sits beside the selection, on its line, clear of the ot
   // In Source too: beside the selected line's end.
   await page.getByRole("button", { name: "Source", exact: true }).click()
   await sourceLines(page).getByText("Create a project.").click()
-  await page.keyboard.press("End")
-  await page.keyboard.press("Shift+Home")
+  await press(page, "End")
+  await press(page, "Shift+Home")
   const line = (await sourceLines(page).getByText("Create a project.").boundingBox())!
   const source = (await commentButton(page).boundingBox())!
   expect(source.x).toBeGreaterThanOrEqual(line.x + line.width)
@@ -202,8 +203,8 @@ test("a thread whose text is deleted is no longer marked", async ({ page }) => {
 test("a selection in Source is commented on from its Comment button", async ({ page }) => {
   const { fake } = await seeded(page, { threads: false, view: "Source" })
   await sourceLines(page).getByText("Create a project.").click()
-  await page.keyboard.press("End")
-  await page.keyboard.press("Shift+Home")
+  await press(page, "End")
+  await press(page, "Shift+Home")
   await commentButton(page).click()
   await send(page, "Name the project first.")
 
@@ -221,7 +222,7 @@ test("a selection in Rendered is commented on, and so is a heading pointed at", 
   const frame = frameOf(page)
   // Select a list item's words.
   await frame.getByText("Create a project.").click({ position: { x: 1, y: 6 } })
-  await page.keyboard.press("Shift+End")
+  await press(page, "Shift+End")
   await commentButton(page).click()
   await send(page, "Name the project first.")
   await expect(thread(page, "“Create a project.”").getByText("Name the project first.")).toBeVisible()
@@ -254,8 +255,8 @@ test("the comment key comments on a heading's section in Source, and elsewhere s
   await expect(panel(page)).toBeHidden()
 
   // The editor's context menu comments on a selection.
-  await page.keyboard.press("End")
-  await page.keyboard.press("Shift+Home")
+  await press(page, "End")
+  await press(page, "Shift+Home")
   await sourceLines(page).getByText("Create a project.").click({ button: "right" })
   // Comment comes first, with the key beside it. (The menu can ignore a click
   // that comes too soon after it opens, so it is chosen with the keyboard.)
@@ -335,14 +336,14 @@ test("a detached thread is attached to other text from its card, and its new tex
   await card.getByRole("button", { name: "Attach to text" }).click()
   await expect(prompt).toBeFocused()
   await sourceLines(page).getByText("Create a project.").click()
-  await page.keyboard.press("End")
-  await page.keyboard.press("Shift+Home")
+  await press(page, "End")
+  await press(page, "Shift+Home")
   await sourceLines(page).getByText("Create a project.").click({ button: "right" })
   await expect(page.getByRole("menuitem").first()).toHaveAccessibleName(/^Attach here/)
   await expect(page.getByRole("menuitem", { name: /^Comment/ })).toHaveCount(0)
   await frame.getByText("Create a project.").click({ position: { x: 1, y: 6 } })
   await expect(page.getByRole("menuitem")).toHaveCount(0)
-  await page.keyboard.press("Shift+End")
+  await press(page, "Shift+End")
   await page.getByRole("button", { name: "Attach here", exact: true }).click()
 
   // The card shows its new quote, and the text is marked in both views.
@@ -407,8 +408,8 @@ test("a viewer sees commented text but is offered no Comment", async ({ page }) 
   const frame = frameOf(page)
   await expect(frame.locator(".comment-highlight")).toHaveText(["where agents help", "Steps"])
   await sourceLines(page).getByText("Create a project.").click()
-  await page.keyboard.press("End")
-  await page.keyboard.press("Shift+Home")
+  await press(page, "End")
+  await press(page, "Shift+Home")
   await frame.getByRole("heading", { name: "Steps" }).hover()
   await expect(commentButton(page)).toHaveCount(0)
   await expect(page.getByRole("button", { name: "Comment on section" })).toHaveCount(0)
