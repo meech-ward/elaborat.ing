@@ -252,6 +252,22 @@ remain operational follow-up. The 20-second Source guard is deliberately
 generous relative to the observed 1.065 to 2.106 seconds below; it catches a
 hung CI view rather than defining an end-user latency target.
 
+### Hosted observations on December 2, 2026
+
+On staging release `8d5352d`, a fresh authenticated desktop Chromium context
+opened a synthetic shared note. From navigation to visible note text took
+3.457 seconds. Reloading the same note took 1.152 seconds. The owner then
+accepted a commenter's proposal in the browser. The server retained both file
+versions and recorded the two actors.
+
+On a physical iPhone 14 Pro with the production release `c4a4e4c`, opening an
+HTTPS link with the app terminated showed the welcome note and its callout
+within 2.262 seconds. A second cold open of a different, previously edited
+note showed its saved text within 1.510 seconds. The phone accepted another
+edit within 4.713 seconds of that link opening. Each result describes one
+observation. The devices, documents and starting conditions differ from the
+November public-share baseline. See the [physical device checks](../mobile/README.md).
+
 ### Local fixture observations
 
 The 2026-11-04 production-browser run used headless Chromium and Firefox on

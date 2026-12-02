@@ -280,8 +280,7 @@ Deno.test('create_and_show creates a new note or drawing and shows it as show_fi
     assertEquals(saves[0][1], 'save_files')
     assertEquals((saves[0][2] as { changes: unknown }).changes, [{ op: 'put', path, content }])
     assertFalse(result.isError)
-    assert(shown.structuredContent && typeof shown.structuredContent === 'object')
-    assertEquals(result.structuredContent, { ...shown.structuredContent, write_tool: 'create_and_show' })
+    assertEquals(result.structuredContent, shown.structuredContent)
     assertEquals(result._meta, shown._meta)
     const url = `https://elaborat.ing/projects/${PROJECT}/${path}`
     assertEquals(result.content, [{ type: 'text', text: `Created ${path} (version 1) and showed it to the user. Open it in elaborat.ing: ${url}` }])
@@ -331,8 +330,7 @@ Deno.test('update_and_show saves a note or drawing as write_file does and shows 
     assertEquals(files[0].content, after)
     assertFalse(result.isError)
     assertEquals((result.structuredContent as { version: number }).version, 5)
-    assert(shown.structuredContent && typeof shown.structuredContent === 'object')
-    assertEquals(result.structuredContent, { ...shown.structuredContent, write_tool: 'update_and_show' })
+    assertEquals(result.structuredContent, shown.structuredContent)
     assertEquals(result._meta, shown._meta)
     const url = `https://elaborat.ing/projects/${PROJECT}/${path}`
     assertEquals(result.content, [{ type: 'text', text: `Saved ${path} as version 5 and showed it to the user. Open it in elaborat.ing: ${url}` }])
@@ -520,50 +518,6 @@ Deno.test('update_and_show gives a shape and an arrow written again in the short
   // What it kept is as it was.
   for (const id of ['db', 'db-label']) assertEquals(JSON.stringify(now.get(id)), JSON.stringify(was.get(id)), id)
   assertEquals(box.boundElements, [{ type: 'text', id: 'api-label' }, { type: 'arrow', id: 'api-to-db' }])
-})
-
-/** Runs `use` with console.log captured: the lines it printed. */
-async function withLog<T>(use: () => Promise<T>): Promise<{ lines: string[]; value: T }> {
-  const lines: string[] = []
-  const original = console.log
-  console.log = (...args: unknown[]) => lines.push(args.map(String).join(' '))
-  try {
-    return { lines, value: await use() }
-  } finally {
-    console.log = original
-  }
-}
-
-Deno.test('card_report logs one line with the caller and how the live card went, stores nothing, and takes only what the view sends', async () => {
-  await withClient([], async (client, queries) => {
-    const report = (args: Record<string, unknown>) => withLog(() => client.callTool({ name: 'card_report', arguments: args }) as Promise<CallToolResult>)
-    const streamed = { host: 'Claude', tool: 'update_and_show', partials: 42, first_partial_ms: 380, total_ms: 9120 }
-    const quiet = { host: 'chatgpt', tool: 'create_and_show', partials: 0, first_partial_ms: null, total_ms: 2400 }
-    for (const sent of [streamed, quiet]) {
-      const { lines, value } = await report(sent)
-      assert(!value.isError, JSON.stringify(value))
-      assertEquals(lines.map((line) => JSON.parse(line)), [{ event: 'card_live', user: ME, ...sent }])
-      assertEquals(value.content, [{ type: 'text', text: 'Noted.' }])
-      assertEquals(value.structuredContent, undefined)
-    }
-    assertEquals(queries, [], 'it reads and writes nothing in Supabase')
-
-    const bad = [
-      { ...streamed, host: '' },
-      { ...streamed, host: 'x'.repeat(41) },
-      { ...streamed, tool: 'write_file' },
-      { ...streamed, partials: -1 },
-      { ...streamed, partials: 1.5 },
-      { ...streamed, first_partial_ms: 'soon' },
-      { ...streamed, total_ms: 86_400_001 },
-      { host: 'Claude', tool: 'update_and_show', partials: 1, first_partial_ms: 10 },
-    ]
-    for (const sent of bad) {
-      const { lines, value } = await report(sent)
-      assert(value.isError, `accepted ${JSON.stringify(sent)}`)
-      assertEquals(lines, [], `logged ${JSON.stringify(sent)}`)
-    }
-  })
 })
 
 Deno.test('a note\'s Drawing and Diagram tags become embeds; other MDX stays text, imports go', () => {

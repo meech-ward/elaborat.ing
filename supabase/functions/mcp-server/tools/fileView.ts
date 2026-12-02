@@ -28,17 +28,16 @@ import type { ToolContext } from './types.ts'
 // path that exists. update_and_show changes one the same way, saving as
 // write_file does: the view first reads the file as saved (read_file), shows
 // what stays at once and draws in what changes. Quiet changes stay with
-// write_file, which has no view. card_report is the view's own: it logs how
-// a live card went, to learn which hosts send the input as it is written.
-// card_embed is the view's own too: it sends one drawing or diagram that did
-// not fit in show_file's result.
+// write_file, which has no view. The view calls card_embed for a drawing
+// or diagram that did not fit in show_file's result.
 // https://modelcontextprotocol.io/docs/extensions/apps
 // https://developers.openai.com/apps-sdk/mcp-apps-in-chatgpt
 
 /** Change the URI when the HTML changes: hosts cache the view by it. */
-export const FILE_VIEW_URI = 'ui://elaborating/file-view-v64.html'
+export const FILE_VIEW_URI = 'ui://elaborating/file-view-v65.html'
 /** Earlier URIs still served, with the current HTML, until hosts refresh the tool list. */
 const OLD_FILE_VIEW_URIS = [
+  'ui://elaborating/file-view-v64.html',
   'ui://elaborating/file-view-v63.html',
   'ui://elaborating/file-view-v62.html',
   'ui://elaborating/file-view-v61.html',
@@ -128,9 +127,6 @@ export const FILE_VIEW_META = {
 
 /** The files create_and_show makes and update_and_show changes: notes, drawings and diagrams. */
 const SHOWN_AS_MADE = /\.(md|mdx|excalidraw|d2)$/i
-
-/** The longest a card_report's times may be: a day, in ms. */
-const DAY_MS = 86_400_000
 
 /**
  * Characters of a note rendered in the view; the rest is a click away. A
@@ -412,7 +408,6 @@ export async function showFilePayload(
       ],
       structuredContent: {
         project_id,
-        ...(made ? { write_tool: made === 'created' ? 'create_and_show' : 'update_and_show' } : {}),
         path: data.path,
         kind,
         version: data.version,
@@ -590,32 +585,6 @@ export function registerFileView(server: McpServer, context: ToolContext): void 
         if (error instanceof DrawError) return errorResult(error.message)
         return runtimeErrorResult(error)
       }
-    }
-  )
-
-  // How a live card went, from the card itself, once it settles: which host,
-  // whether it sent the input as it was written (partials) and when. One log
-  // line of the function, read from its logs; nothing is stored, so it is
-  // not destructive, and it is not read-only, since it logs.
-  server.registerTool(
-    'card_report',
-    {
-      title: 'Card report',
-      description:
-        'Report the file view’s timing and partial-input counts for a card to the server log. This app-only tool stores no project data.',
-      inputSchema: z.object({
-        host: z.string().min(1).max(40).describe("The host's name, as it gave it."),
-        tool: z.enum(['create_and_show', 'update_and_show']),
-        partials: z.number().int().min(0).max(1_000_000).describe('How many times the host sent the input so far.'),
-        first_partial_ms: z.number().int().min(0).max(DAY_MS).nullable().describe('When the first came, in ms after the card started; null for none.'),
-        total_ms: z.number().int().min(0).max(DAY_MS).describe('When the card settled, in ms after it started.'),
-      }),
-      annotations: { title: 'Card report', readOnlyHint: false, destructiveHint: false, openWorldHint: false },
-      _meta: { ui: { visibility: ['app'] }, 'openai/widgetAccessible': true },
-    },
-    ({ host, tool, partials, first_partial_ms, total_ms }) => {
-      console.log(JSON.stringify({ event: 'card_live', user: context.userClaims.id, host, tool, partials, first_partial_ms, total_ms }))
-      return { content: [{ type: 'text', text: 'Noted.' }] }
     }
   )
 

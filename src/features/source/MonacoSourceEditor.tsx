@@ -154,6 +154,9 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
       // Keep word suggestions local to this model, like our own providers.
       wordBasedSuggestions: "currentDocument",
       quickSuggestions: { other: true, comments: false, strings: true },
+      // A completed word still starts a new line when its automatic
+      // suggestion would only replace it with the same text.
+      acceptSuggestionOnEnter: "smart",
       // The suggestions list reads as the library's menus: rows of names
       // (no kind icons) at a menu row's height and size (index.css draws
       // the rest).
