@@ -19,7 +19,6 @@ const publicEnvironment = {
   STAGING_APP_ORIGIN: appOrigin,
   VITE_SANDBOX_ORIGIN: "",
   VITE_CHATGPT_PLAN: "",
-  VITE_LOCAL_SUGGESTIONS: "1",
   VITE_SIGNUPS_DISABLED: "1",
 }
 const environment = {
@@ -73,7 +72,7 @@ test("deployment requires a nonproduction project and public values that match t
     { STAGING_SUPABASE_DB_PASSWORD: "" },
     { STAGING_SUPABASE_SECRET_KEY: "sb_publishable_wrong_role" },
   ]) expect(() => stagingSettings({ ...environment, ...invalid }, publicEnvironment)).toThrow()
-  for (const invalid of [{ VITE_SANDBOX_ORIGIN: "https://production-sandbox.test" }, { VITE_CHATGPT_PLAN: "1" }, { VITE_LOCAL_SUGGESTIONS: "0" }, { VITE_SIGNUPS_DISABLED: "0" }, { VITE_SIGNUPS_DISABLED: undefined }]) {
+  for (const invalid of [{ VITE_SANDBOX_ORIGIN: "https://production-sandbox.test" }, { VITE_CHATGPT_PLAN: "1" }, { VITE_SIGNUPS_DISABLED: "0" }, { VITE_SIGNUPS_DISABLED: undefined }]) {
     expect(() => stagingSettings(environment, { ...publicEnvironment, ...invalid })).toThrow()
   }
 })

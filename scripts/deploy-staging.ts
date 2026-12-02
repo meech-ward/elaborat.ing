@@ -48,8 +48,8 @@ export function stagingSettings(environment: Environment, publicEnvironment: Env
   if (appOrigin !== STAGING_APP_ORIGIN || publicEnvironment.STAGING_APP_ORIGIN !== appOrigin) {
     throw new Error("Use the exact staging.elaborat.ing origin in env/staging/.env.staging.")
   }
-  if (publicEnvironment.VITE_SANDBOX_ORIGIN || publicEnvironment.VITE_CHATGPT_PLAN || publicEnvironment.VITE_LOCAL_SUGGESTIONS !== "1" || publicEnvironment.VITE_SIGNUPS_DISABLED !== "1") {
-    throw new Error("Staging must disable public signup and use its local suggestion build and srcdoc previews without the hosted assistant.")
+  if (publicEnvironment.VITE_SANDBOX_ORIGIN || publicEnvironment.VITE_CHATGPT_PLAN || publicEnvironment.VITE_SIGNUPS_DISABLED !== "1") {
+    throw new Error("Staging must disable public signup and use srcdoc previews without the hosted assistant.")
   }
   const accessToken = required(environment, "STAGING_SUPABASE_ACCESS_TOKEN")
   const databasePassword = required(environment, "STAGING_SUPABASE_DB_PASSWORD")

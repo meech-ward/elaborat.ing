@@ -12,7 +12,7 @@ describe("staging launcher isolation", () => {
       PATH: "/usr/local/bin:/usr/bin", HOME: "/users/example", NODE_ENV: "production",
       VITE_SUPABASE_URL: "https://production.example", VITE_SUPABASE_PUBLISHABLE_KEY: "production-public-key",
       VITE_SANDBOX_ORIGIN: "https://production-sandbox.example", VITE_CHATGPT_PLAN: "production-flag",
-      VITE_LOCAL_SUGGESTIONS: "0", VITE_NEW_UNEXPECTED_FLAG: "production-value", VITE_: "also-remove",
+      VITE_SIGNUPS_DISABLED: "0", VITE_NEW_UNEXPECTED_FLAG: "production-value", VITE_: "also-remove",
       OPTIONAL: undefined,
     }
     const before = { ...inherited }
@@ -31,7 +31,7 @@ describe("staging launcher isolation", () => {
       'VITE_SUPABASE_PUBLISHABLE_KEY="stage-public-key"',
       'VITE_SANDBOX_ORIGIN=""',
       'VITE_CHATGPT_PLAN=""',
-      'export VITE_LOCAL_SUGGESTIONS="1"',
+      'export VITE_SIGNUPS_DISABLED="1"',
       'STAGING_APP_ORIGIN="https://stage.example"',
     ].join("\n")
     const polluted = [
@@ -39,7 +39,7 @@ describe("staging launcher isolation", () => {
       'VITE_SUPABASE_PUBLISHABLE_KEY="production-public-key"',
       'VITE_SANDBOX_ORIGIN="https://production-sandbox.example"',
       'VITE_CHATGPT_PLAN="production-flag"',
-      'VITE_LOCAL_SUGGESTIONS="0"',
+      'VITE_SIGNUPS_DISABLED="0"',
     ].join("\n")
     try {
       await Promise.all([
