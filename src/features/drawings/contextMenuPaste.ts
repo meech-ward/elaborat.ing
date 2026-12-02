@@ -1,0 +1,86 @@
+// Excalidraw's context-menu action reads the system clipboard directly. Its
+// onPaste callback runs after native image insertion, so customize that one
+// action through the typed menu state. Shapes and text still use its parser.
+import type { ExcalidrawProps } from '@excalidraw/excalidraw/types';
+import type { DrawingCanvasProps, DrawingScene } from './types.ts';
+import { canvasToScene } from './canvasView.ts';
+
+type AppState = Parameters<NonNullable<ExcalidrawProps['onChange']>>[1];
+type Menu = NonNullable<AppState['contextMenu']>;
+type PasteTarget = { scene: DrawingScene; insert: NonNullable<DrawingCanvasProps['onImageFiles']> };
+const managed = new WeakSet<Menu>();
+
+async function readClipboard(): Promise<File[] | ClipboardEvent | { error: string }> {
+  const clipboard = navigator.clipboard;
+  const event = new ClipboardEvent('paste', { clipboardData: new DataTransfer() });
+  const transfer = event.clipboardData;
+  if (!transfer) throw new Error('Clipboard unavailable');
+  let items: ClipboardItems = [];
+  try {
+    items = await clipboard.read();
+  } catch (error) {
+    if (!clipboard?.readText) throw error;
+    transfer.setData('text/plain', await clipboard.readText());
+  }
+
+  // MIME types on one item are alternate representations of that item.
+  const imageItems = items.flatMap((item) => {
+    const type = item.types.find((value) => value.startsWith('image/'));
+    return type ? [{ item, type }] : [];
+  });
+  if (imageItems.length) {
+    const { MAX_IMAGE_INTENT_BYTES, MAX_IMAGE_INTENT_FILES } = await import('../images/transport.ts');
+    if (imageItems.length > MAX_IMAGE_INTENT_FILES) return { error: 'Choose up to eight images at a time.' };
+    const images: File[] = [];
+    let total = 0;
+    for (const { item, type } of imageItems) {
+      const blob = await item.getType(type);
+      total += blob.size;
+      if (total > MAX_IMAGE_INTENT_BYTES) return { error: 'Choose up to 20 MiB of images at a time.' };
+      images.push(new File([blob], 'Pasted image', { type }));
+    }
+    return images;
+  }
+  for (const item of items) {
+    for (const type of ['text/plain', 'text/html']) {
+      if (item.types.includes(type)) transfer.setData(type, await (await item.getType(type)).text());
+    }
+  }
+  // The native handler also treats standalone SVG markup as an image.
+  const svg = transfer.getData('text/plain').trim();
+  if (svg.startsWith('<svg') && svg.endsWith('</svg>')) {
+    return [new File([svg], 'Pasted image.svg', { type: 'image/svg+xml' })];
+  }
+  return event;
+}
+
+export function drawingPasteMenu(menu: Menu, state: AppState, target: () => PasteTarget | null): Menu | null {
+  if (managed.has(menu)) return null;
+  const index = menu.items.findIndex((item) => item && typeof item === 'object' && item.name === 'paste');
+  const native = menu.items[index];
+  if (!native || typeof native !== 'object') return null;
+  const position = canvasToScene({ x: menu.left, y: menu.top }, { zoom: state.zoom.value, scrollX: state.scrollX, scrollY: state.scrollY });
+  const items = [...menu.items];
+  items[index] = {
+    ...native,
+    async perform(_elements, _state, _formData, app) {
+      const initial = target();
+      if (!initial) return false;
+      try {
+        const data = await readClipboard();
+        const current = target();
+        if (!current || current.scene !== initial.scene) return false;
+        if ('error' in data) return { captureUpdate: 'NEVER', appState: { errorMessage: data.error } };
+        if (Array.isArray(data)) current.insert(data, position);
+        else await app.pasteFromClipboard(data);
+      } catch (error) {
+        if (error instanceof DOMException && error.name === 'AbortError') return false;
+        return { captureUpdate: 'NEVER', appState: { errorMessage: 'Clipboard access failed. Use the keyboard paste shortcut or upload an image.' } };
+      }
+      return false;
+    },
+  };
+  const next = { ...menu, items };
+  managed.add(next);
+  return next;
+}

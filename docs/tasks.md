@@ -542,7 +542,7 @@ implementation only when the checks pass. This task changes no share access.
 
 ## T61: preserve visual custom components in Notion and Google Docs exports
 
-**Status:** Implemented in the shared exporter. Chromium and Firefox verify the ZIP and DOCX, matched live and offscreen views, output pixels, value omission and cached offline repeat. See the [import checks](component-exports.md#verified-capture-behavior).
+**Status:** Done. Private imports in Notion and Google Docs preserved the form graphic and editable surrounding text. Chromium and Firefox verify the ZIP and DOCX, matched live and offscreen views, output pixels, value omission and cached offline repeat. See the [import checks](component-exports.md#verified-capture-behavior).
 
 Implement the proved path from [the proposal](component-exports.md) in common
 export preparation. Keep supported content editable and drawing/image exports
@@ -751,25 +751,11 @@ See the scope for exact evidence and remaining host-specific checks.
   build tag and remain valid until relevant saved inputs change; deployment
   must not imply they were regenerated with the newest renderer.
 
-- Excalidraw's own context-menu Paste calls its clipboard handler directly,
-  bypassing the drawing wrapper's DOM paste interception. Route image bytes
-  from that action through the automatic drawing-image resize and batch
-  budget, while preserving native shape/text paste. Keyboard image paste,
-  uploads and drops already use the bounded insertion path.
-
-- Before enabling the local suggesting experiment in production, reduce the
-  project's first-paint JavaScript to its bundle budget. A visualize build with
-  `VITE_LOCAL_SUGGESTIONS=1` currently downloads 358.6 kB gzip against a 356 kB
-  budget; the production flag-off build passes at 355.2 kB. Keep the experiment
-  behind its flag while moving review-only code out of the initial download.
-
 - Extend staging to MCP, chat cards and event delivery. Generalize the
   remaining production origin constants, build chat-card assets against the
   staging origin and configure a separate preview sandbox before enabling the
   staging MCP upstream. Browser staging currently uses its separate database
   and the supported inline component frame; see [staging](staging.md).
-
-
 Found while doing other tasks; each is small or rare. Make one a task when it
 matters.
 
