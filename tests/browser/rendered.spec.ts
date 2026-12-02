@@ -47,6 +47,27 @@ test("typing in a rendered paragraph changes exactly that text in the source", a
   expect(errors).toEqual([])
 })
 
+for (const format of ["md", "mdx"] as const) {
+  test(`a bare URL inside square brackets renders as a link in ${format} and survives an adjacent edit`, async ({ page }) => {
+    const errors: string[] = []
+    const url = "https://example.com/page"
+    const review = `[Read the review here: ${url}]`
+    const original = `${review}\n\nNext paragraph.\n`
+    await open(page, original, format, errors)
+
+    const link = frameOf(page).getByRole("link", { name: url, exact: true })
+    await expect(link).toBeVisible()
+    await expect(link).toHaveAttribute("href", url)
+    await expect(frameOf(page).locator("p").filter({ hasText: "Read the review here" })).toHaveText(review)
+
+    await frameOf(page).getByText("Next paragraph.", { exact: true }).click()
+    await page.keyboard.press("End")
+    await page.keyboard.insertText(" Edited.")
+    await expect.poll(() => source(page)).toBe(`${review}\n\nNext paragraph. Edited.\n`)
+    expect(errors).toEqual([])
+  })
+}
+
 test("MDX components run inside the frame, and the frame loads nothing", async ({ page }) => {
   const errors: string[] = []
   const requests: string[] = []

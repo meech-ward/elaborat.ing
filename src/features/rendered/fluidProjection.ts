@@ -114,6 +114,11 @@ const range = (node: Ast) => {
     throw new Error("Projection node has no authoritative source range");
   return { from, to };
 };
+
+// GFM can create a bracketed autolink and its surrounding text without
+// offsets. In that case render their positioned parent as one island.
+const hasRange = (node: Ast) =>
+  node.position?.start.offset != null && node.position?.end.offset != null;
 /**
  * The column a list item's blocks start at, as CommonMark reads it: after
  * its marker and one to four spaces, or one past the marker when the line
@@ -437,7 +442,7 @@ export async function projectFluidSource(
         link: "link",
       } as Record<string, string>
     )[ast.type];
-    if (markName && ast.children?.length) {
+    if (markName && ast.children?.length && ast.children.every(hasRange)) {
       const frame: Frame = {
         mark: fluidSchema.marks[markName].create(
           ast.type === "link"
@@ -465,12 +470,14 @@ export async function projectFluidSource(
   const isContainer = (ast: Ast): boolean =>
     ["list", "listItem", "blockquote"].includes(ast.type);
   const isPlainBlock = (ast: Ast): boolean =>
-    ["paragraph", "heading", "thematicBreak"].includes(ast.type);
+    ast.type === "thematicBreak" ||
+    ((ast.type === "paragraph" || ast.type === "heading") && (ast.children ?? []).every(hasRange));
   /** `column`: where its container's blocks start (`contentColumn`), null in a quote. */
   const block = (ast: Ast, pos: number, root: number, column: number | null = 0): PMNode => {
     const { from, to } = range(ast);
     let node: PMNode;
-    if (ast.type === "paragraph" || ast.type === "heading") {
+    if (ast.type === "thematicBreak") node = fluidSchema.node("horizontal_rule");
+    else if (isPlainBlock(ast)) {
       const content: PMNode[] = [];
       let at = pos + 1;
       for (const child of ast.children ?? []) {
@@ -522,9 +529,7 @@ export async function projectFluidSource(
           ...(ast.pad ? { pad: ast.pad } : {}),
         });
       }
-    } else if (ast.type === "thematicBreak")
-      node = fluidSchema.node("horizontal_rule");
-    else if (isContainer(ast)) {
+    } else if (isContainer(ast)) {
       // Mixed containers keep ordinary prose in the one ProseMirror host so
       // native selection stays continuous. Only genuinely complex children
       // (fences, tables, components) become islands inside the container; an

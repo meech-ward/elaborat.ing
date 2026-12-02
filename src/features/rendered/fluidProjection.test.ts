@@ -92,6 +92,29 @@ test("decoded escapes/entities remain source-mapped and unrelated MDX stays exac
   expect(next.text).toBe(text.replace("&amp;", "plus"));
 });
 
+for (const format of ["md", "mdx"] as const) {
+  test(`bracketed autolinks protect only the prose without source positions in ${format}`, async () => {
+    const url = "https://example.com/page";
+    const quote = `[Review here: ${url}]`;
+    const bold = `**${url}**`;
+    const text = `> ${quote}\n\n[See ${bold} here]\n\nOrdinary ${url}\n`;
+    const projection = await projectFluidSource(text, format);
+
+    expect(projection.doc.child(0).type.name).toBe("blockquote");
+    expect(projection.doc.child(0).firstChild!.type.name).toBe("object");
+    expect(projection.doc.child(1).textContent).toBe("[See  here]");
+    expect(projection.islands.map(({ from, to, inline }) => [text.slice(from, to), inline]))
+      .toEqual([[quote, false], [bold, true]]);
+    expect(projection.doc.child(2).lastChild!.marks[0].attrs.href).toBe(url);
+
+    const pos = fluidPositionForSourceOffset(projection, text.indexOf("here]"))!;
+    const next = await prepareFluidTransaction({ text, format, revision: 0 }, projection, [
+      replace(pos, pos + 4, "there"),
+    ]);
+    expect(next.text).toBe(text.replace(" here]", " there]"));
+  });
+}
+
 test("cross-format replacement retains the unselected portion and original neighboring delimiters", async () => {
   const text = guard + "Alpha __bold__ omega. __untouched__" + tail;
   const next = await edit(text, [replace(4, 9, "X")]);
