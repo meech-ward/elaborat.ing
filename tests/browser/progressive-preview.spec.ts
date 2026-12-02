@@ -166,7 +166,10 @@ test('Source does no preview decoding or diagram work, and a ready image appears
   });
   const engines: string[] = [];
   page.on('request', request => {
-    if (/\/assets\/(?:diagramEmbed|d2|diagramEngine|excalidraw)[^/]*\.js$/.test(new URL(request.url()).pathname)) engines.push(request.url());
+    // Monaco uses the D2 syntax grammar in Source. Track renderers, workers
+    // and the layout WASM so this assertion measures preview work.
+    const path = new URL(request.url()).pathname;
+    if (/\/assets\/(?:diagramEmbed|d2Engine|diagramEngine|excalidraw)[^/]*\.js$|\/assets\/d2-[^/]+\.(?:js|wasm)$/.test(path)) engines.push(request.url());
   });
   const fake = await fakeSupabase(page);
   const remote = fake.server.remote(person.id);
