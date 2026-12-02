@@ -22,7 +22,7 @@ type Version = {
   kind: "text"
   asset: null
   deleted: boolean
-  content: string
+  content: string | null
   author_id: string
   created_at: string
 }
@@ -35,7 +35,7 @@ async function expand(details: Locator) {
   if (await details.getAttribute("open") === null) await details.locator(":scope > summary").click()
 }
 
-async function openProject(page: Page, viewer = false) {
+async function openProject(page: Page, viewer = false, replaceDeleted = false) {
   const server = new FakeProjectServer()
   const ownerId = viewer ? OTHER : person.id
   const remote = server.remote(ownerId)
@@ -54,6 +54,11 @@ async function openProject(page: Page, viewer = false) {
     file_id: fileId, project_id: id, version: index + 1, path: PATH, kind: "text", asset: null, deleted: false,
     content, author_id: index === 2 ? collaborator : ownerId, created_at: TIMES[index],
   }))
+  if (replaceDeleted) {
+    await remote.saveFiles(id, crypto.randomUUID(), [{ op: "delete", path: PATH, base_version: 4 }])
+    rows.push({ ...rows[3], version: 5, deleted: true, content: null, created_at: "2026-11-13T12:00:00.000Z" })
+    await remote.saveFiles(id, crypto.randomUUID(), [{ op: "put", path: PATH, content: "Independent replacement" }])
+  }
   const original = structuredClone(rows)
   const fake = await fakeSupabase(page, { server })
   const reads: URL[] = []
@@ -61,11 +66,15 @@ async function openProject(page: Page, viewer = false) {
   // reads for this file use these complete, immutable historical records.
   await page.route("**/rest/v1/file_versions?**", async route => {
     const url = new URL(route.request().url())
+    if (url.searchParams.get("select") === "file_id,version,path,created_at,deleted"
+      && url.searchParams.get("project_id") === `eq.${id}` && url.searchParams.get("deleted") === "eq.true") {
+      return route.fulfill({ json: rows.filter(row => row.deleted).map(({ file_id, version, path, created_at, deleted }) => ({ file_id, version, path, created_at, deleted })) })
+    }
     if (url.searchParams.get("file_id") !== `eq.${fileId}`) return route.fallback()
     if (fake.offline) return route.abort("internetdisconnected")
     reads.push(url)
     const current = server.projects.get(id)!.files.get(PATH)
-    if (current && current.version > 4 && !rows.some(row => row.version === current.version)) {
+    if (current?.id === fileId && current.version > 4 && !rows.some(row => row.version === current.version)) {
       rows.push({ ...rows[3], version: current.version, content: current.content, created_at: "2026-11-13T12:00:00.000Z", author_id: ownerId })
     }
     const condition = url.searchParams.get("version")
@@ -143,6 +152,54 @@ test("restoring an individual save creates a new revision-checked save and keeps
   expect(fake.server.projects.get(id)!.files.get(PATH)!.version).toBe(revision + 1)
   expect(fake.server.projects.get(id)!.history.map(row => row.version)).toEqual([1, 2, 3, 4, revision + 1])
   expect(rows.filter(row => row.version <= 4)).toEqual(original)
+})
+
+async function openDeletedHistory(page: Page) {
+  const menu = page.getByRole("button", { name: "History, project menu", exact: true })
+  if (!await menu.isVisible()) await page.getByRole("button", { name: "Back to files and projects" }).click()
+  await menu.click()
+  await page.getByRole("menuitem", { name: "Deleted files", exact: true }).click()
+  const listing = page.getByRole("dialog", { name: "Deleted files", exact: true })
+  await listing.getByRole("button", { name: /notes\/plan\.md.*Deleted in version 5/ }).click()
+  const dialog = history(page)
+  await expand(day(dialog, "November 12, 2026"))
+  await expand(version(dialog, 3))
+  return dialog
+}
+
+test("a deleted file with an occupied path can be recovered as a new file from its own history", { tag: "@mobile-parity" }, async ({ page }) => {
+  const { fake, id, fileId, rows, original } = await openProject(page, false, true)
+  const project = fake.server.projects.get(id)!
+  const replacement = structuredClone(project.files.get(PATH))
+  const historyBefore = structuredClone(project.history)
+  const dialog = await openDeletedHistory(page)
+  const recover = version(dialog, 3).getByRole("button", { name: "Recover version 3" })
+  await recover.click()
+  await expect(dialog.getByRole("status")).toContainText(`A file or folder already uses ${PATH}`)
+  expect(saves(fake)).toHaveLength(0)
+  const destination = "notes/recovered.md"
+  await dialog.getByRole("textbox", { name: "Recover to path" }).fill(destination)
+  await recover.click()
+  await expect(dialog.getByRole("status")).toContainText(`Version 3 recovered to ${destination}`)
+  await expect.poll(() => fake.server.content(id, destination)).toBe(TEXTS[2])
+  const copy = project.files.get(destination)!
+  expect(copy.id).not.toBe(fileId)
+  expect(copy.id).not.toBe(replacement!.id)
+  expect(project.files.get(PATH)).toEqual(replacement)
+  expect(project.history).toEqual([...historyBefore, { fileId: copy.id, version: copy.version, deleted: false }])
+  expect(saves(fake).at(-1)?.postDataJSON().changes).toEqual([{ op: "put", path: destination, content: TEXTS[2] }])
+  expect(rows).toEqual(original)
+  await dialog.getByRole("button", { name: "Deleted files", exact: true }).click()
+  await expect(page.getByRole("dialog", { name: "Deleted files", exact: true }).getByRole("button", { name: /Deleted in version 5/ })).toBeVisible()
+})
+
+test("a viewer can read the retired identity's saves without any recovery controls", async ({ page }) => {
+  const { fake } = await openProject(page, true, true)
+  const dialog = await openDeletedHistory(page)
+  await expect(version(dialog, 3).locator(".editor.modified")).toContainText("Intermediate save.")
+  await expect(dialog.getByRole("button", { name: /Recover version/ })).toHaveCount(0)
+  await expect(dialog.getByRole("textbox", { name: "Recover to path" })).toHaveCount(0)
+  expect(saves(fake)).toHaveLength(0)
 })
 
 test("an unsaved draft blocks restore and keeps the draft", async ({ page }) => {

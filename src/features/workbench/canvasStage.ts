@@ -30,11 +30,15 @@ export function useCanvasStage(fullBleed: boolean) {
     const stage = ref.current;
     const editor = stage?.closest<HTMLElement>(".wb-main-panel");
     if (!fullBleed || !stage || !editor) return;
+    const content = stage.closest<HTMLElement>(".wb-vertical-panels");
     // The editor panel starts 16px right of the side panels, or of the
     // window's edge, and ends 16px left of the comments panel, or of the window's edge.
     const place = () => {
       const box = editor.getBoundingClientRect();
       const half = Math.round(box.left + box.width / 2);
+      // Notices take space above the editor while the full-bleed canvas stays fixed.
+      const noticeBottom = content && editor.querySelector(".wb-notice") ? content.getBoundingClientRect().top : 0;
+      stage.style.setProperty("--canvas-notice-bottom", `${noticeBottom}px`);
       stage.style.setProperty("--canvas-left", `${Math.max(0, box.left - 16)}px`);
       stage.style.setProperty("--canvas-right", `${Math.max(0, Math.round(stage.getBoundingClientRect().right - box.right - 16))}px`);
       // On the view, so the controls beside the stage can keep clear of it too.
@@ -43,6 +47,7 @@ export function useCanvasStage(fullBleed: boolean) {
     place();
     const observer = new ResizeObserver(place);
     observer.observe(editor);
+    if (content) observer.observe(content);
     return () => observer.disconnect();
   }, [fullBleed]);
   return [ref, onScrollChange] as const;

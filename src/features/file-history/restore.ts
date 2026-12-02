@@ -2,7 +2,8 @@ import type { ImageAsset } from "../images/types"
 import { downloadImageAsset } from "../images/assetDownload"
 import { nativePathFor, readDiagramCompanion } from "../workbench/diagramFiles"
 import type { WorkspaceFile, WorkspaceFileRef, WorkspaceStore } from "../workbench/workspaceStore"
-import type { FileVersion } from "./remote"
+import { projectPathProblem } from "../project-storage/model"
+import type { DeletedFile, FileVersion, FileVersionContent } from "./remote"
 import { HistoryRestoreError } from "./errors"
 
 export { HistoryRestoreError } from "./errors"
@@ -98,4 +99,49 @@ export async function restoreVersion(input: RestoreInput): Promise<string> {
     await workspace.save([{ kind: "write", path: file.path, content: content!, expectedRevision: file.revision, requireClean: true, expectedServer: file.server }])
   }
   return file.path
+}
+
+/** Recover a new identity. A formerly shared or replaced identity stays retired. */
+export async function recoverDeletedVersion(input: Pick<RestoreInput, "workspace" | "projectId" | "readOnly" | "isDirty" | "downloadImage" | "prepareDiagram"> & {
+  deleted: DeletedFile; version: FileVersionContent; destination: string
+}): Promise<void> {
+  const { workspace, projectId, version, deleted, destination } = input
+  if (input.readOnly) throw new HistoryRestoreError(input.readOnly)
+  if (version.file_id !== deleted.file_id || version.deleted || version.version >= deleted.version || version.content === null)
+    throw new HistoryRestoreError("Choose a saved version before this file was deleted.")
+  const invalid = projectPathProblem(destination)
+  if (invalid) throw new HistoryRestoreError(invalid)
+  const extension = deleted.path.match(/(?:\.excalidraw\.md|\.[^/.]+)$/i)?.[0]
+  if (extension && !destination.toLowerCase().endsWith(extension.toLowerCase()))
+    throw new HistoryRestoreError(`Choose a path ending in ${extension}.`)
+  const diagram = version.kind === "text" && /\.d2$/i.test(destination)
+  const targets = diagram ? [destination, nativePathFor(destination), destination + ".json"] : [destination]
+  const check = async () => {
+    await workspace.flushLocalDrafts()
+    const { files, directories } = await workspace.listEntries()
+    for (const path of targets) {
+      if (input.isDirty?.(path) || directories.includes(path) || files.some(file => file.path === path || path.startsWith(file.path + "/")))
+        throw new HistoryRestoreError(`A file or folder already uses ${path}. Choose another path.`)
+    }
+  }
+  await check()
+  const absent = { expectedRevision: null, expectedServer: null, requireClean: true } as const
+  if (version.kind === "image") {
+    if (!version.asset || !workspace.cacheImage) throw new HistoryRestoreError("This image is unavailable on this device.")
+    const download = input.downloadImage ?? downloadImageAsset
+    const [bytes, preview] = await Promise.all([download(projectId, version.asset), download(projectId, version.asset, true)])
+    await workspace.cacheImage(bytes, version.asset, preview)
+    await check()
+    await workspace.save([{ kind: "asset", path: destination, asset: version.asset, ...absent }])
+  } else if (diagram) {
+    const generated = await (input.prepareDiagram ?? prepareDiagram)(version.content, targets[1], null, null)
+    await check()
+    await workspace.save([
+      { kind: "write", path: destination, content: version.content, ...absent },
+      { kind: "write", path: targets[1], content: generated.native, ...absent },
+      { kind: "write", path: targets[2], content: generated.sidecar, ...absent },
+    ])
+  } else {
+    await workspace.save([{ kind: "write", path: destination, content: version.content, ...absent }])
+  }
 }

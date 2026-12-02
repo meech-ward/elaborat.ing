@@ -429,10 +429,15 @@ the local transaction rechecks that copies are clean before writing. Identical
 content is already current and creates no misleading restore. Images reuse
 their immutable asset after caching verified bytes. A D2 source restore
 regenerates its canvas with the current layout and freehand additions, and
-saves source, canvas and sidecar atomically. Deleted versions remain visible
-in history; restoring content means choosing a non-deleted save of an existing
-file. Browsing deleted files independently of the current file tree is outside
-this surface.
+saves source, canvas and sidecar atomically.
+
+The project menu's Deleted files view pages deletion records under the same
+project read policy. Each record opens the history of that specific file ID,
+even if the path has since been reused. A project writer can recover an
+earlier save to a free path as a new file through the normal create and sync
+checks. The deleted ID, its history, comments, reviews and sharing stay with
+the original. Image recovery reuses the immutable project asset. D2 recovery
+creates its source, a regenerated canvas and its sidecar together at free paths.
 
 The project first-paint budget was deliberately refreshed with
 `check:bundle --update` for this feature, retaining every other page's budget.

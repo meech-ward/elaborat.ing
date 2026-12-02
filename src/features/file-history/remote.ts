@@ -41,6 +41,9 @@ export type FileVersionContent = z.infer<typeof FileVersionContent>
 export type FileHistoryPage = { versions: FileVersion[]; more: boolean; previous: FileVersion | null }
 export type FileHistoryAuthor = Pick<RemoteMember, "user_id" | "name" | "email">
 
+const DeletedFile = z.object({ file_id: fields.file_id, version: Version, path: ProjectPath, created_at: Timestamp, deleted: z.literal(true) })
+export type DeletedFile = z.infer<typeof DeletedFile>
+
 export interface FileHistoryRemote {
   /** Complete calendar days, newest first; before excludes that UTC day and every later day. */
   list(projectId: string, fileId: string, before?: string): Promise<FileHistoryPage>
@@ -79,6 +82,28 @@ export class SupabaseFileHistoryRemote implements FileHistoryRemote {
     if (row.file_id !== fileId || (row.asset && !row.asset.object_key.startsWith(`${projectId}/`))) {
       throw new RemoteError("invalid", "The saved version does not belong to this file.")
     }
+  }
+
+  /** Tombstones are immutable. File UUID orders deletions from the same project revision. */
+  async deleted(projectId: string, before?: Pick<DeletedFile, "version" | "file_id">) {
+    z.uuid().parse(projectId)
+    let query = this.supabase.from("file_versions").select("file_id,version,path,created_at,deleted")
+      .eq("project_id", projectId).eq("deleted", true)
+    if (before) {
+      Version.parse(before.version)
+      z.uuid().parse(before.file_id)
+      query = query.or(`version.lt.${before.version},and(version.eq.${before.version},file_id.lt.${before.file_id})`)
+    }
+    const rows = z.array(DeletedFile).check(z.maxLength(PAGE + 1)).parse(await this.read(
+      query.order("version", { ascending: false }).order("file_id", { ascending: false }).limit(PAGE + 1),
+    ))
+    let previous = before
+    for (const row of rows) {
+      if (previous && (row.version > previous.version || (row.version === previous.version && row.file_id >= previous.file_id)))
+        throw new RemoteError("invalid", "Deleted files arrived out of order.")
+      previous = row
+    }
+    return { files: rows.slice(0, PAGE), more: rows.length > PAGE }
   }
 
   async list(projectId: string, fileId: string, before?: string): Promise<FileHistoryPage> {
