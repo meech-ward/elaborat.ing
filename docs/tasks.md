@@ -764,25 +764,6 @@ See the scope for exact evidence and remaining host-specific checks.
 Found while doing other tasks; each is small or rare. Make one a task when it
 matters.
 
-- Recheck rendered image chooser authority when insertion or replacement
-  finishes. In `RenderedEditor`, a chooser opened before a same-source module
-  rebuild or code-approval revocation can outlive its captured projection.
-  Require that exact projection to remain authoritative and preparation to be
-  current before committing. Reproduce by opening the chooser, rebuilding
-  modules or withholding approval, then completing the image choice. Cover
-  both insertion and replacement; refused completion must preserve source and
-  staged drafts.
-
-- Pin private-note original-image inspection to one immutable asset identity.
-  `WorkspaceSession.readImageOriginal` reads file metadata and then reads bytes
-  by path in a separate transaction. Replacing an image at that path between
-  those reads can combine old dimensions/media type with newer bytes, or let
-  an older original arrive after the inline preview updates. Use the captured
-  immutable asset id and recheck its current binding before publishing. Cover
-  a same-path asset replacement while original loading is delayed. This
-  predates progressive loading; public share readers now bind their reader
-  identity to the share revision.
-
 - Investigate multiline composition insertion in Firefox's Source editor.
   Playwright's `keyboard.insertText` can insert the same text twice after
   returning from Rendered: one caret, a composition end followed by an
@@ -1152,6 +1133,13 @@ matters.
   files pass 2 MiB.
 
 ## Done
+
+- Rendered image insertion and replacement require the same approved projection
+  that opened the chooser. A component rebuild or revoked approval preserves
+  the note and rolls back the chooser's staged files. Choosing a project image
+  that changes at the selected path requires selecting its new version.
+- Private notes bind original-image reads to the immutable asset shown inline.
+  Replacing an image at the same path during inspection discards the old reply.
 
 - Rendered table cells report pending changes immediately and save local drafts
   during typing pauses. Switching cells while an edit is being applied preserves

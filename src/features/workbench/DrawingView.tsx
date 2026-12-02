@@ -499,7 +499,7 @@ export function DrawingView({
     }
   };
   const insertImages = async (choices: ImageChoice[]) => prepareAndInsertImages(choices.map((choice) => async () => {
-    const bytes = choice.prepared?.bytes ?? (choice.existingPath && client.readImage ? await client.readImage(choice.existingPath) : null);
+    const bytes = choice.prepared?.bytes ?? (choice.existing && client.readImage ? await client.readImage(choice.existing.path, false, undefined, choice.existing.assetId) : null);
     if (!bytes) throw new Error("Choose an image from this project, or upload one.");
     return { bytes, alt: choice.alt };
   }), imageTarget.current);

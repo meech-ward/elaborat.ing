@@ -1372,8 +1372,11 @@ function onParentMessage(event: MessageEvent): void {
     // than the ones applied last are dropped.
     if (message.revision < imagesRevision) return;
     imagesRevision = message.revision;
+    const previous = imageTable;
     imageTable = Object.assign(message.reset ? Object.create(null) : {...imageTable},
       Object.fromEntries(message.images.map(({key,...pixels}) => [key,pixels])));
+    // An open viewer belongs to the inline pixels from which it was opened.
+    if (Object.keys(originalImages).some(key => previous[key]?.dataURL !== imageTable[key]?.dataURL)) originalImages = Object.create(null);
     for (const {key, width, height} of message.images) if (!imageSizes.has(key)) imageSizes.set(key, {width, height});
     for (const listener of imageListeners) listener();
     return;
