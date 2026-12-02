@@ -79,6 +79,18 @@ test("typing in the source view saves on this device and reaches the server", as
   await expect.poll(() => serverContent(fake, id, "a.md")).toBe("# Title\nTyped here.")
 })
 
+test("Enter inserts a newline after a fully typed automatic word suggestion", async ({ page }) => {
+  const initial = "# Pastelwood\n\n"
+  const { fake, id } = await openProject(page, { "a.md": initial }, "a.md")
+  await typeAtEnd(page, "Past")
+  const suggestions = page.getByRole("listbox", { name: "Suggest" })
+  const word = suggestions.getByRole("option", { name: /^Pastelwood\b/ }).or(suggestions.getByRole("listitem", { name: /^Pastelwood\b/ }))
+  await expect(word).toBeVisible()
+  await page.keyboard.type("elwood\nNext.")
+  await page.keyboard.press("ControlOrMeta+s")
+  await expect.poll(() => serverContent(fake, id, "a.md")).toBe(initial + "Pastelwood\nNext.")
+})
+
 /** Open a.md's rendered view and type at the end of its paragraph, with the edit held back from the source until `releaseTransactions`. */
 async function typeHeldInRendered(page: Page) {
   await recordFrameMessages(page)
