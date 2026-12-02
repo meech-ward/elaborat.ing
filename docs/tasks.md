@@ -832,9 +832,6 @@ matters.
   Bun 1.4.2, as on CI, it passes. If it fails under Bun 1.4, preserve the
   annotation assertions and find why before changing Shiki's regex engine or
   tokenization budget.
-- The explorer's resize separator sits outside the app's landmarks. A full
-  page axe scan reports `region`; checks scoped to the editor pass. Put the
-  separator inside an appropriate landmark without changing keyboard resizing.
 
 - The chat-card build audit retains its original direct `eval`, `new Function`
   and request checks, now ignoring JavaScript literals and comments. A broader
@@ -1052,13 +1049,6 @@ matters.
   with authoring on. Check whether the frame's `SourceBlock` handling
   (`src/preview/authoring.tsx`, `preview-entry.tsx`) can still be reached,
   and remove the path and its tests if not.
-- Under JavaScriptCore (Bun, Safari), Source underlines the wrong line for a
-  compiler error that has no place: `placedMessage`
-  (`src/features/rendered/instrumentation.ts`) appends any Error's line and
-  column, and a plain Error there carries its throw site, so "Expected `key`
-  to come before any spread expressions" reads "(344:27)", a line of
-  estree-util-build-jsx. Take a place only from a VFileMessage, or an error
-  with `place` or `position`, and test it under Bun.
 - The React Compiler skips `WorkspaceSession`, `WorkspaceWorkbench` and
   `RenderedEditor` silently ("Handle Import expressions", "Support
   ThrowStatement inside of try/catch", "Handle TryStatement with a

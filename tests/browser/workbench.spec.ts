@@ -915,6 +915,18 @@ test("twelve open tabs at 1280: +N lists the rest, and the active or focused tab
   expect(axe.violations).toEqual([])
 })
 
+test("the explorer resize control is reachable from the main landmark and adjusts by keyboard", async ({ page }) => {
+  await openProject(page, { "note.md": "# A note\n" }, "note.md");
+  const resize = page.getByRole("main").getByRole("separator", { name: "Resize explorer" });
+  await expect(resize).toBeVisible();
+  const original = await resize.getAttribute("aria-valuenow");
+  await resize.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(resize).not.toHaveAttribute("aria-valuenow", original!);
+  const landmarks = await new AxeBuilder({ page }).withRules(["region", "landmark-main-is-top-level", "landmark-one-main"]).analyze();
+  expect(landmarks.violations).toEqual([]);
+});
+
 test.describe("on a phone", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
 

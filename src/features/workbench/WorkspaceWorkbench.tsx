@@ -1302,6 +1302,7 @@ export function WorkspaceWorkbench({
     <AssistantUiProvider value={import.meta.env.VITE_CHATGPT_PLAN && assistantHost ? { open: assistantOpen, busy: assistantBusy, setOpen: openAssistant } : null}>
     <SidebarProvider open={sidebar} onOpenChange={setSidebar} className="wb-sidebar-provider">
     <div
+      role="main"
       className="wb-app"
       data-compact={narrow}
       data-focus={focus && !narrow}
@@ -1340,7 +1341,7 @@ export function WorkspaceWorkbench({
             minSize={narrow ? "0%" : "320px"}
             className="wb-main-panel"
           >
-            <main className="wb-main">
+            <div className="wb-main">
               {narrow && navigationOutsideSession && <PhoneHeader back={navigation} className="relative" />}
               {/* One Tabs root for the tab line and the files' panels; sessions
               stay mounted in keepMounted panels. */}
@@ -1520,7 +1521,7 @@ export function WorkspaceWorkbench({
               </ResizablePanelGroup>
               </Tabs>
               </TablineProvider>
-            </main>
+            </div>
           </ResizablePanel>
         </ResizablePanelGroup>
         {/* The comments float beside the editor, 16 from it; in focus mode below its floating controls. */}
