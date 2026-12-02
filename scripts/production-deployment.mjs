@@ -9,7 +9,9 @@ export function checkProductionRelease(api, repository, sha) {
   const path = `repos/${repository}`;
   const [last] = api(`${path}/deployments?environment=production&task=${task}&per_page=1`);
   if (!last || last.sha === sha) return last;
-  const { status } = api(`${path}/compare/${last.sha}...${sha}`);
+  // The comparison can contain megabytes of file patches. Ask gh to emit only
+  // the ancestry verdict before its output reaches Node's subprocess buffer.
+  const { status } = api(`${path}/compare/${last.sha}...${sha}`, undefined, '{status}');
   if (status !== 'ahead') throw new Error(`Refusing to replace production ${last.sha} with ${sha} (${status}).`);
   return last;
 }
@@ -31,8 +33,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const [mode, sha] = process.argv.slice(2);
   const repository = process.env.GITHUB_REPOSITORY;
   if (!repository) throw new Error('Expected GITHUB_REPOSITORY.');
-  const api = (endpoint, body) => JSON.parse(execFileSync('gh', [
+  const api = (endpoint, body, select) => JSON.parse(execFileSync('gh', [
     'api', endpoint, ...(body ? ['--method', 'POST', '--input', '-'] : []),
+    ...(select ? ['--jq', select] : []),
   ], { encoding: 'utf8', input: body ? JSON.stringify(body) : undefined }));
   if (mode === 'check') checkProductionRelease(api, repository, sha);
   else if (mode === 'record') {

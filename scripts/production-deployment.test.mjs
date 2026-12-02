@@ -21,6 +21,17 @@ test('first release, new descendant and same-release retry pass preflight', () =
   }
 });
 
+test('large comparisons request only the ancestry verdict from gh', () => {
+  const api = (path, body, select) => {
+    if (path.includes('/deployments?')) return [{ sha: previous }];
+    expect(path).toBe(`repos/org/repo/compare/${previous}...${candidate}`);
+    expect(body).toBeUndefined();
+    expect(select).toBe('{status}');
+    return { status: 'ahead' };
+  };
+  expect(checkProductionRelease(api, 'org/repo', candidate)).toEqual({ sha: previous });
+});
+
 test('an older green build or divergent manual candidate cannot replace production', () => {
   for (const status of ['behind', 'diverged']) {
     const { api, writes } = fixture(previous, status);
