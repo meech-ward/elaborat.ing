@@ -14,6 +14,7 @@ import { MonacoFile } from "./monacoFile";
 import { languageForFormat } from "./modelSync";
 import { appendedFrom, mapThroughText } from "../document/writeIn";
 import { typeInSource, type SourceTypeIn } from "./sourceTypeIn";
+import { sourceChangePatches } from "./sourceChangePatches";
 
 /**
  * VS Code-like Markdown/MDX source editor (Monaco, workers bundled locally).
@@ -178,6 +179,10 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
     const recorded = new Map<number, { before?: SourceSelection; after?: SourceSelection }>();
     // Replaying the shell's steps: the parent already has their text.
     let replaying = false;
+    // Always advance these on model events, including replay and outside
+    // flushes. The next edit's ranges belong to the model just shown.
+    let previousFileText = fileText(model);
+    let previousBomLength = Number(fileText(model).startsWith("\ufeff"));
     const selectionAt = (selection: SourceSelection) => {
       const anchor = positionAt(model, selection.anchor);
       const head = positionAt(model, selection.head);
@@ -441,10 +446,13 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
         // The editor's view event can precede the model's public event. Publish
         // here, after MonacoFile has applied that same change to the raw source.
         if (!applyingRendered) renderedGroup = undefined;
-        if (replaying) return;
         const text = fileText(model);
+        const patches = live.current.captureChanges ? sourceChangePatches(previousFileText, text, previousBomLength, event) : undefined;
+        previousFileText = text;
+        previousBomLength = Number(fileText(model).startsWith("\ufeff"));
+        if (replaying) return;
         documentSync.emitted(text);
-        live.current.onChange(text);
+        live.current.onChange(text, patches);
         updateComments();
       }),
       editor.onDidFocusEditorText(() => {
