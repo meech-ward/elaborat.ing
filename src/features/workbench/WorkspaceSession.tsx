@@ -231,18 +231,54 @@ export function WorkspaceSession({
     })().catch(error => { if (alive) setReviewTransferError(error instanceof Error ? error.message : String(error)); });
     return () => { alive = false; };
   }, [client, initial.path, localFileId, reviewServerId, reviewServerVersion, savedReviewTarget]);
-  useEffect(() => {
-    if (kindForPath(initial.path) === "note" && (client.sharedReviews || !readOnly)) void localReview?.restore();
-  }, [client.sharedReviews, initial.path, localReview, readOnly]);
   useEffect(() => () => localReview?.dispose(), [localReview]);
   useEffect(() => {
-    if (!localReview || !client.sharedReviews) return;
-    const reload = () => { void localReview.refresh(); };
-    const unsubscribe = client.subscribe(change => { if (change === "files") reload(); });
+    if (!active || !localReview || kindForPath(initial.path) !== "note") return;
+    if (!client.sharedReviews) {
+      if (!readOnly) void localReview.restore();
+      return;
+    }
+    // A review read belongs to the visible note. WebKit can refuse a new
+    // cross-origin fetch after navigation begins, even while auth is resolving.
+    let reads = new AbortController();
+    let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+    const pause = () => {
+      clearTimeout(refreshTimer);
+      refreshTimer = undefined;
+      reads.abort();
+    };
+    const reload = () => {
+      if (!reads.signal.aborted && document.visibilityState !== "hidden") void localReview.refresh(reads.signal);
+    };
+    const resume = () => {
+      if (reads.signal.aborted) reads = new AbortController();
+      reload();
+    };
+    const visibility = () => { if (document.visibilityState === "hidden") pause(); else resume(); };
+    reload();
+    // A save publishes draft, file and sync notifications for the same change.
+    // One refresh serves the burst while an explicit focus/online read stays immediate.
+    const unsubscribe = client.subscribe(change => {
+      if (change !== "files" || refreshTimer !== undefined || reads.signal.aborted) return;
+      refreshTimer = setTimeout(() => { refreshTimer = undefined; reload(); }, 150);
+    });
+    window.addEventListener("beforeunload", pause);
+    document.addEventListener("visibilitychange", visibility);
+    window.addEventListener("pagehide", pause);
+    window.addEventListener("pageshow", resume);
     window.addEventListener("online", reload);
-    window.addEventListener("focus", reload);
-    return () => { unsubscribe(); window.removeEventListener("online", reload); window.removeEventListener("focus", reload); };
-  }, [client, localReview]);
+    window.addEventListener("focus", resume);
+    return () => {
+      pause();
+      unsubscribe();
+      window.removeEventListener("beforeunload", pause);
+      document.removeEventListener("visibilitychange", visibility);
+      window.removeEventListener("pagehide", pause);
+      window.removeEventListener("pageshow", resume);
+      window.removeEventListener("online", reload);
+      window.removeEventListener("focus", resume);
+    };
+  }, [active, client, initial.path, localReview, readOnly]);
   // Split is desktop only: at compact widths a stored Split shows Rendered.
   const compact = useCompactWorkbench();
   const [mode, setMode] = useState<Mode>(() => {
@@ -1559,8 +1595,8 @@ export function WorkspaceSession({
   // needs the edit waits for it when chosen (editLanded, doWrite).
   const fileActions: MenuEntry[] = [
     ...(editorReadOnly ? [] : [{ label: review ? (client.sharedReviews ? "Save suggestions" : "Keep review locally") : "Save", disabled: saveDisabled || reviewSnapshot.busy, onSelect: save }]),
-    ...(localReview && isNote && canPropose && !review ? [{ label: !reviewSnapshot.ready && reviewSnapshot.loading ? "Loading suggestions…" : client.sharedReviews ? "Suggest changes" : "Suggest changes locally", disabled: !reviewSnapshot.ready || pendingShown || !hasFile, onSelect: startReview }] : []),
-    ...(localReview && isNote && !readOnly && !review ? [{ label: "Import suggestions", disabled: !reviewSnapshot.ready || pendingShown || !hasFile || snapshot.dirty || conflicted || blocked, onSelect: () => reviewImportInput.current?.click() }] : []),
+    ...(localReview && isNote && canPropose && !review ? [{ label: !reviewSnapshot.ready && reviewSnapshot.loading ? "Loading suggestions…" : client.sharedReviews ? "Suggest changes" : "Suggest changes locally", disabled: !reviewSnapshot.ready || reviewSnapshot.loading || pendingShown || !hasFile, onSelect: startReview }] : []),
+    ...(localReview && isNote && !readOnly && !review ? [{ label: "Import suggestions", disabled: !reviewSnapshot.ready || reviewSnapshot.loading || pendingShown || !hasFile || snapshot.dirty || conflicted || blocked, onSelect: () => reviewImportInput.current?.click() }] : []),
     ...(!review && reviewSnapshot.completedReview ? [{ label: "Previous review", onSelect: () => setShowCompletedReview(true) }, { label: "Export previous review", onSelect: () => void exportPreviousReview() }] : []),
     ...(review ? [{ label: "Export proposed source", disabled: pendingShown, onSelect: () => void exportProposedSource() }] : []),
     ...(review ? [{ label: "Export suggestions", disabled: pendingShown || reviewSnapshot.busy, onSelect: () => void exportSuggestions() }] : []),

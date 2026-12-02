@@ -229,7 +229,7 @@ export async function filePreviewPayload(
 export function registerFilePreview(server: McpServer, context: ToolContext): void {
   server.registerTool('get_file_preview', {
     title: 'Inspect drawing',
-    description: 'Read the stored PNG preview of a saved Excalidraw drawing or D2 diagram, with exact input versions and snapshot identifier. Saves prepare previews in the background; a pending response indicates when to retry. Reading never starts rendering. An optional crop requires its overview snapshot and uses the stored image resolution.',
+    description: 'Inspect the stored PNG of a saved Excalidraw drawing or D2 diagram. On a ready result, inspect the returned image block or image attachment for visual details. The text gives the saved version and a link. A pending result says when to retry. Reading never starts rendering. An optional crop requires the overview snapshot and uses the stored image resolution.',
     inputSchema: mcpInputSchema,
     annotations: { title: 'Inspect drawing', readOnlyHint: true, destructiveHint: false, openWorldHint: false },
   }, (input, ctx) => filePreviewPayload(context, input, ctx.mcpReq.signal))
