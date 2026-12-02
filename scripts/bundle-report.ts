@@ -73,7 +73,7 @@ const PAGES: Page[] = [
   {
     id: "embed",
     name: "In a chat's panel, projects (/embed)",
-    start: ["src/routes/index.tsx?tsr-split=component", "src/features/embed/EmbedRoot.tsx"],
+    start: ["src/routes/index.tsx?tsr-split=component", "src/features/embed/EmbedRoot.tsx", "src/features/projects/ProjectList.tsx"],
     note: "the embed's own chunk loads with the first route; a project there adds the project page's chunks",
   },
   { id: "shared-file", name: "Unlisted file (/s/<token>)", start: ["src/routes/s.$token.tsx?tsr-split=component"], note: "the public shell paints before the file and its renderer load" },

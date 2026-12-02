@@ -392,7 +392,14 @@ card and identify an image-only feature. Record exact combinations and narrow
 support claims if a host cannot consume image content. This chat's connector
 inventory did not refresh to include `get_file_preview`, so the owner SQL PNG
 observation above does not establish image delivery through that tool in a
-particular MCP host. No such host-specific observation is recorded yet.
+particular MCP host.
+
+On 2026-12-02, Claude Desktop for macOS (Fable 5.2, Low) called
+`get_file_preview` on version 2 of a separate, unlabeled synthetic drawing.
+The model received only the stored image. It identified all three randomized
+details: an orange diamond and a small dark circle on the right. The model
+had neither created this file nor read its source. ChatGPT and phone checks
+remain open.
 
 Retain normal build, typecheck, lint, Bun, Edge Function, database, migration,
 bundle and browser checks. Full note/MDX capture needs its own saved dependency

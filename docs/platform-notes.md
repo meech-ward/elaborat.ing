@@ -379,6 +379,20 @@ Re-check it against OpenAI's pages linked below.
   [Apps SDK reference](https://developers.openai.com/apps-sdk/reference),
   [the `_meta` fix](https://community.openai.com/t/mcp-apps-ui-notifications-tool-result-missing-meta-in-chatgpt/1375226)
 
+### Hosted checks on 2026-12-02
+
+Claude Desktop for macOS with Fable 5.2 (Low) created a private test project
+through the installed connector. Its completed Markdown note card showed its
+headings and prose. Its D2 card showed three table boxes and two arrows for a
+newly saved D2 file. The workbench had never opened that file, and the project
+contained no generated D2 drawing companion. This host can draw that diagram
+in the card. A separate saved note displayed all five of its drawing images.
+The first tool response contained three SVGs and marked the remaining two
+as deferred. Both deferred drawings appeared in the Claude card. The Projects panel in the same conversation displayed its
+external-open fallback. The model separately called `get_file_preview` and
+correctly identified three randomized features from a stored drawing PNG.
+See [the preview observation](agent-visual-previews.md#remaining-client-and-transport-checks).
+
 ## Browser isolation
 
 - **Chrome's Site Isolation groups processes by site** (scheme plus registrable
