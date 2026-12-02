@@ -84,10 +84,6 @@ Deno.test('every tool states whether it reads, destroys and reaches outside the 
   assertEquals(update?.title, 'Change and show')
   assertEquals(update?.annotations, { title: 'Change and show', readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false })
   assertEquals(update?._meta, { ui: { resourceUri: FILE_VIEW_URI, visibility: ['model'] } })
-  // card_report logs how a live card went, for the view only, and stores nothing.
-  const report = tools.find((tool) => tool.name === 'card_report')
-  assertEquals(report?.annotations, { title: 'Card report', readOnlyHint: false, destructiveHint: false, openWorldHint: false })
-  assertEquals(report?._meta, { ui: { visibility: ['app'] }, 'openai/widgetAccessible': true })
   // panel_pass adds a short-lived pass for the panel's view, and changes nothing of the person's.
   const pass = tools.find((tool) => tool.name === 'panel_pass')
   assertEquals(pass?.annotations, { title: 'Panel pass', readOnlyHint: false, destructiveHint: false, openWorldHint: false })

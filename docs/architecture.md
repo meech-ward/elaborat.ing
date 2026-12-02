@@ -1525,14 +1525,9 @@ The production server's tools are unchanged.
   the live card's footer, and on the canvas, at the bottom right (the top
   right on a phone), while elements are sketched in. It is silent with
   reduced motion, and where the browser keeps the audio held back.
-- **A live card says how it went.** When a live card settles, it calls
-  `card_report` once, a view-only tool (`ui.visibility: ["app"]`) that
-  validates the host's name (at most 40 characters), the tool, how many
-  partial inputs the host sent and when the first came and when the card
-  settled (ms after it started), writes one log line of the function,
-  `{"event":"card_live","user":<caller>,...}`, and stores nothing, as
-  `panel_origins` does. It shows which hosts send the input as it is
-  written.
+- Live cards render the host's available input and settle on the saved file.
+  Desktop and iPhone host behavior is recorded in the
+  [December 2026 checks](platform-notes.md#hosted-checks-on-2026-12-02).
 - **The card is built from the component library.** `src/chat-card` is a
   small React app on the library's components and the Supabase Green
   palette, light or dark as the host says; its states are on `/style-guide`.
