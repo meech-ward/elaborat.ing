@@ -237,7 +237,7 @@ test("a starter with a review moves once to its signed-in account without saving
   expect((await db.listProjects("account-one"))).toHaveLength(1)
   expect(await db.listProjects(LOCAL_PARTITION)).toHaveLength(0)
   expect((await db.transaction("account-one", "readonly", tx => tx.getFile(project,"hello.md")))!.content).toBe(draft().base)
-  expect(loadTransferredReview(workspacePersistenceKey("account-one", project), id)).toEqual({ path: "hello.md", draft: saved })
+  expect(loadTransferredReview(workspacePersistenceKey("account-one", project), id)).toEqual({ path: "hello.md", draft: saved! })
   expect(loadReviewDraft(workspacePersistenceKey("account-two", project), id)).toBeNull()
   await expect(saveReviewDraft(localReviewScope, id, draft(), null)).rejects.toBeInstanceOf(ReviewDraftStorageError)
 })
@@ -259,6 +259,6 @@ test("interrupted review transfers retain one destination, refuse a switched acc
   const afterCopy = prepareReviewTransfer(files, "first")!
   expect(afterCopy.projectId).toBe(attempt.projectId)
   afterCopy.finished()
-  expect(loadTransferredReview(workspacePersistenceKey("first", attempt.projectId), fileId)).toEqual({ path: "original.md", draft: kept })
+  expect(loadTransferredReview(workspacePersistenceKey("first", attempt.projectId), fileId)).toEqual({ path: "original.md", draft: kept! })
   expect(loadReviewDraft(workspacePersistenceKey("second", attempt.projectId), fileId)).toBeNull()
 })

@@ -1,4 +1,4 @@
-import { press } from "./rendered-support.ts"
+import { clickAt, press } from "./rendered-support.ts"
 import { readFileSync } from "node:fs"
 import { unzipSync } from "fflate"
 import { FakeProjectServer } from "../../src/features/project-storage/fakeServer.ts"
@@ -71,8 +71,8 @@ async function typeAtParagraphEnd(page: Page, text: string, addition: string) {
   await showView(page, "Rendered")
   const paragraph = frameOf(page).locator('.ProseMirror[contenteditable="true"] p').filter({ hasText: text }).first()
   await expect(paragraph).toContainText(text)
-  await paragraph.click()
-  await press(page, "End")
+  await clickAt(page, text, text.length - 1, 'iframe[title="Isolated document preview"]:visible')
+  await page.keyboard.press("ArrowRight")
   await page.keyboard.type(addition)
   await expect(paragraph).toHaveText(`${text}${addition}`)
 }
