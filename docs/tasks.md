@@ -41,11 +41,12 @@ corresponding implementation and verification status.
 
 ## T34: check live drawing and writing in Claude and ChatGPT, and answer three host questions
 
-**Status:** Waiting (ChatGPT with the connector, phone checks and remaining live-input observations; the Claude desktop results are in [platform notes](platform-notes.md#hosted-checks-on-2026-12-02))
+**Status:** Waiting for phone checks, a signed-in panel and live-input
+observations. Both desktop hosts created files and displayed all five gallery
+drawings. See the [hosted checks](platform-notes.md#hosted-checks-on-2026-12-02).
 
-An agent can't sign in to these chats. A person runs these in Claude (in a new
-chat) and in ChatGPT (refresh the connector first), on a computer and on a
-phone, and reports what they saw:
+Run these in a new signed-in Claude chat and in ChatGPT after refreshing the
+connector, on a computer and on a phone. Record what appears in each host:
 
 1. "In my elaborat.ing project, make a drawing `art/signup-flow.excalidraw` of
    a signup flow and let me watch you draw it." Shapes draw in while the agent

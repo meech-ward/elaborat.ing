@@ -692,7 +692,7 @@ export type FrameRect = z.infer<typeof frameRectSchema>;
 /** Child -> parent: result or edit messages. */
 export const childMessageSchema = z.discriminatedUnion("kind", [
   z.strictObject({kind: z.literal('component-reveal-result'), session: z.string().check(z.minLength(8)),
-    revision: whole, epoch: whole, request: snapshotRequestId, visible: z.boolean(), child: z.optional(snapshotId), top: whole}),
+    revision: whole, epoch: whole, request: snapshotRequestId, visible: z.boolean(), pendingLayout: z.optional(z.literal(true)), child: z.optional(snapshotId), top: whole}),
   z.strictObject({
     kind: z.literal('export-snapshot-result'), session: z.string().check(z.minLength(8)),
     revision: whole, epoch: whole, request: snapshotRequestId,
