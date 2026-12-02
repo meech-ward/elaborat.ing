@@ -907,12 +907,10 @@ matters.
   `markdownForm` (`src/features/rendered/nearestForm.ts`) drops spaces only at
   the start of a paragraph or heading: drop spaces and tabs right after a
   `hard_break` too.
-- Typing anywhere in a paragraph that holds a soft line break (a newline
-  typed in Source) turns the break into a space in the saved note, in both
-  browsers: prosemirror-view reads typed text back with
-  `preserveWhitespace: true`, which reads a newline as a space, and the result
-  is writable. Paragraphs with `whitespace: "pre"` may fix it; check how
-  pasting parses then.
+- **Done.** Typing in Rendered preserves soft line breaks entered in Source,
+  including inside bold text. Chromium and Firefox saved and reopened the
+  original newline. Browser checks also cover CRLF, explicit hard breaks,
+  multiline plain-text paste and formatted HTML paste.
 - Typing right after a soft line break that has a space before it can make
   it a hard break, and the edit is refused.
 - After a held line break (Shift+Enter at the end of a line), Home, PageUp
