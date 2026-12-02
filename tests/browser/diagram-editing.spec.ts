@@ -143,9 +143,19 @@ test("a code change reaches the canvas on Regenerate, and a syntax error keeps t
   await page.keyboard.type("c ->")
   appErrors.expect("connection missing destination")
   await menuAction(page, "Regenerate")
-  await expect(page.getByRole("alert").filter({ hasText: "[d2/syntax]" })).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByRole("alert").filter({ hasText: "[d2/syntax]" })).toContainText(/flow\.d2:\d+:\d+: connection missing destination/, { timeout: 30_000 })
   await expect(status(page)).toContainText("The code does not compile, so the last valid canvas was kept.")
   expect(await elementCount(page)).toBe(second)
+})
+
+test("opening an invalid D2 source shows each diagnostic on its own line", async ({ page, appErrors }) => {
+  appErrors.expect("connection missing destination")
+  await openProject(page, { "broken.d2": "x -> {\n" }, "broken.d2")
+  const alert = page.getByRole("alert").filter({ hasText: "[d2/syntax]" })
+  await expect(alert.locator("p").filter({ hasText: "[d2/syntax]" })).toHaveText([
+    "[d2/syntax] broken.d2:1:1: connection missing destination",
+    "[d2/syntax] broken.d2:1:6: maps must be terminated with }",
+  ], { timeout: 30_000 })
 })
 
 type SceneElement = { id: string; x: number; y: number; width: number; height: number; isDeleted?: boolean; points?: [number, number][] }

@@ -111,36 +111,40 @@ pass where the view can read it; the tool is the view's alone.
 
 ## T39: the diagram view shows D2's errors as plain lines
 
-**Status:** Ready (check it first)
+**Status:** Done
 
-D2 reports compile errors as a JSON list naming a made-up file, `index.d2`.
-The chat card turns them into `path:line:col: message` (`plainErrors` in
-`src/chat-card/diagram/draw.ts`); the app's diagram view
-(`src/features/workbench/DiagramView.tsx`) seems to show them as they come.
-Check on screen with a diagram that doesn't compile, and if so, reuse the
-card's function.
+The workbench previously displayed D2's JSON diagnostic list, including its
+virtual entry path. Workbench and card now use the same formatter. The
+workbench shows a separate line for each compiler diagnostic with the actual
+file path and D2's line and column. Opening invalid code and regenerating
+an existing diagram use the same display and keep the last valid canvas.
 
 ## T40: arrows meet rounded rectangles at their outline
 
-**Status:** Ready
+**Status:** Done
 
-`draw` and the short form give a new rectangle rounded corners (Excalidraw's
-adaptive roundness), but an arrow placed between two shapes stops at the
-rectangle's square box (`reach` in
-`supabase/functions/mcp-server/tools/drawingCompletion.ts`), so an arrow
-meeting a corner at an angle stops up to about 13 px short of the rounded
-outline. Use the rounded outline. The card's live view bundles this code, so
-rebuild the card and bump `FILE_VIEW_URI`.
+Drawing completion now measures the same quadratic corner curve Excalidraw
+draws, including adaptive, proportional and explicit corner radii. The saved
+and live versions share the calculation and retain the normal 8 px binding
+gap. The drawing tests cover straight sides, square corners, rotated shapes
+and asymmetric approaches to rounded corners.
 
 ## T41: one D2 engine at a time across chat cards
 
-**Status:** Ready
+**Status:** Waiting (host coordination for a global cap across isolated cards)
 
-Each chat card that lays out a diagram starts D2's engine in a worker (about
-165 MB, `src/chat-card/diagram/d2Engine.ts`) and stops it once idle, but cards
-whose layouts start less than 10 s apart run two engines at once (about 920 MB
-at the peak), as when an agent writes two diagrams back to back. That can be
-too much for a phone. Share one engine between cards, or queue their layouts.
+Cards that share a storage bucket use an exclusive Web Lock around each
+layout. Each card creates its worker only for an actual compile, terminates
+it on completion or failure and stops a stalled compile after 30 seconds.
+Live source needs no engine. These changes remove idle worker overlap when
+diagrams arrive back to back. Cached results need no worker.
+
+Opaque cards cannot acquire a shared Web Lock, and distinct host-provided
+origins or storage partitions have different lock managers. Active compiles
+in those cards can still overlap. A hard cap across them requires a
+cooperating host or a service that coordinates layout. The existing host
+policy declares no new frame or connection origins.
+[Diagram worker and isolation](architecture.md#agents-mcp)
 
 ## T43: prove the image asset contract and validation
 

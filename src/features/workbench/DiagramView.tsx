@@ -9,6 +9,7 @@ import { saveDrawingFile } from "@/features/drawings/serialize.ts";
 import { LocalConflictError, type LocalChange } from "@/features/project-storage/fileStore";
 import type { ConflictChoice } from "@/features/project-storage/sync";
 import { SourceEditor, type SourceEditorApi } from "@/features/source";
+import { d2ErrorLines } from "@/features/structured/d2ErrorLines";
 import { compileD2Diagram } from "@/features/structured/compiler";
 import { diagramSidecarText } from "@/features/structured/diagramPersistence";
 import { changedGeneratedLabels, isNodeLabel, synchronizeLabels, type LabelEdit } from "@/features/structured/labelSync";
@@ -159,9 +160,11 @@ export function DiagramView({
     latest.current = { source, scene };
   }, [source, scene]);
   const codeErrors = useMemo(() => {
-    const errors = diagnostics.filter((entry) => entry.severity === "error");
+    const errors = diagnostics.filter((entry) => entry.severity === "error").flatMap((entry) =>
+      d2ErrorLines(path, entry.message).map((message) => ({ ...entry, message })),
+    );
     return errors.length > 0 ? errors : null;
-  }, [diagnostics]);
+  }, [diagnostics, path]);
   const shownErrors = useSettledError(codeErrors, typing, diagnosed === source);
 
   const changeSource = useCallback((text: string) => {
@@ -374,7 +377,7 @@ export function DiagramView({
     try {
       const compiled = await compileD2Diagram(source);
       if (!compiled.ok) {
-        setNotice(`Not reset: the code does not compile (${compiled.error}).`);
+        setNotice(`Not reset: the code does not compile (${d2ErrorLines(path, compiled.error).join("; ")}).`);
         return;
       }
       const fresh = await regenerateDiagram(compiled.diagram, null, { source, prior: null, baseScene: null });
@@ -399,7 +402,7 @@ export function DiagramView({
     } finally {
       setRegenerating(false);
     }
-  }, [scene, regenerating, pendingLabels.length, settle, source]);
+  }, [scene, regenerating, pendingLabels.length, settle, source, path]);
 
   // Split: code changes reach the canvas as they are typed, as Regenerate
   // does, without its notices.

@@ -1176,15 +1176,18 @@ The production server's tools are unchanged.
   the card's page; it answers the same compile requests as the app's worker
   (`d2EngineClient.ts`, `d2EngineServe.ts`). The first diagram in a chat
   downloads about 6 MB (cached after that), only when a card has a diagram to
-  draw, or as a `.d2` file is written live, so the engine is ready when the
-  result comes, and the drawing then takes the source's place (the live card
-  waits for it up to 4 s, its footer saying the diagram is being laid out).
-  The worker holds about 165 MB of the page's memory once the engine runs,
-  and a phone's host can kill a page that takes too much (two cards' engines
-  took about 1 GB in WebKit), so the card stops it once it has had nothing to
-  lay out for 10 s, while a `.d2` being written keeps it running; a later
-  diagram starts it again and is drawn in about 1.8 s instead of 0.2 s
-  (WebKit as an iPhone).
+  draw. A live card keeps showing the source while the model writes it. Once
+  the saved result arrives, the footer reports layout progress, and the drawing
+  takes the source's place. The card starts a worker only for an actual
+  compile and terminates it as soon as the compile settles. The first compile
+  includes cold startup. Workers previously retained about 165 MB while idle,
+  and overlapping engines reached about 1 GB in the WebKit phone measurement.
+  Where sibling cards share a storage bucket, an exclusive Web Lock queues their
+  compiles, including startup and teardown. Opaque sandbox frames and distinct
+  storage partitions cannot share this lock. They retain per-card serial
+  compiles with immediate teardown. Simultaneous active compiles across those
+  isolated cards can still overlap. A global cap there would need host or
+  service coordination. [Web Locks scope](https://www.w3.org/TR/web-locks/#lock-scope)
   **The view's CSP is unchanged:** everything comes
   as scripts from the origin it already declares for them (`resourceDomains`,
   no connect or frame domains), since a fetch of the wasm (the app's way since

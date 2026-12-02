@@ -12,12 +12,9 @@
  * does; where it does not, the worker or the engine stops, and every compile
  * fails.
  *
- * While its worker runs, the engine holds about 165 MB of the page's memory,
- * and a phone's host can kill a page that takes too much, with no warning the
- * card could catch. So once the engine has had nothing to lay out for
- * IDLE_MS, the card stops its worker, and starts it again for the next
- * diagram, which then waits for the engine to load (about 1.8 s instead of
- * 0.2 s, measured in WebKit as an iPhone).
+ * The shared compiler serializes this card's compiles. A Web Lock queues
+ * workers across cards that share a storage bucket. Isolated cards can
+ * only bound their own workers, so there is no speculative or idle worker.
  */
 import type { D2CompileRequest } from "@/features/structured/compiler.ts"
 import { D2EngineClient } from "@/features/structured/d2EngineClient.ts"
@@ -26,9 +23,12 @@ import type { D2Diagram } from "@/features/structured/types.ts"
 /** The engine's two scripts, which scripts/build-chat-card.ts sets. */
 declare const CARD_D2_ENGINE: readonly string[]
 
-/** How long the engine's worker runs once it has nothing left to lay out. */
-const IDLE_MS = 10_000
-
+/** Avoid starting a worker for every embed when the host blocks the scripts. */
+const RETRY_MS = 10_000
+/** A stalled worker must eventually release its memory and any held lock. */
+const COMPILE_TIMEOUT_MS = 30_000
+export const LAYOUT_TIMEOUT = "The diagram took too long to lay out in this card."
+const ENGINE_LOCK = "elaborat.ing/chat-card/d2"
 /** The worker's own script, which imports the engine's: one blob: URL, for each time the worker starts. */
 let workerScript: string | undefined
 const workerUrl = () =>
@@ -37,40 +37,47 @@ const workerUrl = () =>
   ))
 
 export class D2 {
-  /** The engine, while its worker runs. */
-  private engine: D2EngineClient<object> | null = null
-  /** The compiles not answered yet. */
-  private laying = 0
-  private idle = 0
-
-  constructor() {
-    this.start()
-  }
-
-  /** Starts the engine's worker if it is stopped. It runs for IDLE_MS from now, and for as long as it lays a diagram out. */
-  start(): D2EngineClient<object> {
-    this.engine ??= new D2EngineClient(new Worker(workerUrl()), {})
-    this.rest()
-    return this.engine
-  }
+  private unavailable: { until: number; error: Error } | null = null
 
   async compile(request: D2CompileRequest): Promise<{ diagram: D2Diagram }> {
-    this.laying++
+    let acquired = false
     try {
-      return await this.start().compile(request)
-    } finally {
-      this.laying--
-      this.rest()
+      // An opaque frame has no storage bucket. A non-opaque host may also
+      // deny storage, either at property access or on the request itself.
+      if (self.origin !== "null" && navigator.locks) {
+        return await navigator.locks.request(ENGINE_LOCK, () => {
+          acquired = true
+          return this.run(request)
+        })
+      }
+    } catch (error) {
+      if (acquired || !(error instanceof DOMException && error.name === "SecurityError")) throw error
     }
+    return this.run(request)
   }
 
-  /** Stops the worker IDLE_MS from now, unless a compile comes first. */
-  private rest() {
-    window.clearTimeout(this.idle)
-    if (this.laying > 0) return
-    this.idle = window.setTimeout(() => {
-      this.engine?.worker.terminate()
-      this.engine = null
-    }, IDLE_MS)
+  private async run(request: D2CompileRequest): Promise<{ diagram: D2Diagram }> {
+    if (this.unavailable && this.unavailable.until > Date.now()) throw this.unavailable.error
+    const rememberFailure = (error: Error) => {
+      this.unavailable = { until: Date.now() + RETRY_MS, error }
+    }
+    let worker: Worker
+    try {
+      worker = new Worker(workerUrl())
+    } catch (error) {
+      if (error instanceof Error) rememberFailure(error)
+      throw error
+    }
+    worker.addEventListener("error", (event) => rememberFailure(new Error(event.message || "The diagram engine stopped.")))
+    let timer: number | undefined
+    try {
+      const deadline = new Promise<never>((_, reject) => {
+        timer = window.setTimeout(() => reject(new Error(LAYOUT_TIMEOUT)), COMPILE_TIMEOUT_MS)
+      })
+      return await Promise.race([new D2EngineClient(worker, {}).compile(request), deadline])
+    } finally {
+      window.clearTimeout(timer)
+      worker.terminate()
+    }
   }
 }

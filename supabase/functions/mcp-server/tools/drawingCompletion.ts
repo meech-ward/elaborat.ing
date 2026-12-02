@@ -1,7 +1,9 @@
+import { cornerRadius } from "./drawingCorners.ts"
+
 // Completing a drawing's elements: draw's completion, which draw, the writes
 // that save a drawing (create_and_show, update_and_show, write_file, and the
 // in-app assistant's write_file) and the chat card's live view all use, so
-// each makes the same elements. Plain TypeScript with no imports, so Deno,
+// each makes the same elements. Plain TypeScript, so Deno,
 // Bun and the browser import it as it is.
 //
 // Two shortcuts, like Excalidraw's element skeletons
@@ -385,7 +387,24 @@ function reach(shape: Element, [dx, dy]: Point): number {
   const v = Math.abs(dy * Math.cos(angle) - dx * Math.sin(angle))
   if (shape.type === 'ellipse') return 1 / Math.hypot(u / a, v / b)
   if (shape.type === 'diamond') return 1 / (u / a + v / b)
-  return Math.min(a / u, b / v)
+  const box = Math.min(a / u, b / v)
+  if (shape.type !== 'rectangle' || !shape.roundness) return box
+  const r = cornerRadius(2 * Math.min(a, b), shape)
+  if (box * u <= a - r || box * v <= b - r || r === 0) return box
+
+  // Excalidraw draws each corner as a quadratic Bézier, controlled by
+  // the square corner. In the first quadrant the ray crosses it once.
+  let from = 0
+  let to = 1
+  for (let i = 0; i < 32; i++) {
+    const t = (from + to) / 2
+    const x = a - r * (1 - t) ** 2
+    const y = b - r * t ** 2
+    if (u * y > v * x) from = t
+    else to = t
+  }
+  const t = (from + to) / 2
+  return Math.hypot(a - r * (1 - t) ** 2, b - r * t ** 2)
 }
 
 /**
