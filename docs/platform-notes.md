@@ -399,6 +399,16 @@ identified the shape, color and position in a separate stored drawing
 through `get_file_preview`. It inspected the returned image attachment on
 its second call. See [the blind preview checks](agent-visual-previews.md#remaining-client-and-transport-checks).
 
+On the connected iPhone, Claude 1.261123.51 opened the same synthetic
+conversation. Its accessibility tree showed the signup drawing as an image
+within the screen bounds. Three scrolls through the gallery exposed all five
+drawings as on-screen images, including the two deferred by the first tool
+response. ChatGPT 1.2026.321 opened its own synthetic conversation. On-device
+text recognition found the exact note path and its Rollout and Review
+headings. These observations cover reopening saved conversations on a phone.
+Both phone models also identified a fresh drawing from its stored preview.
+See the [blind preview observations](agent-visual-previews.md#remaining-client-and-transport-checks).
+
 Production analytics returned no `card_live` receipts during the two
 ChatGPT write windows and three Claude write windows checked. The previous
 card skipped its report when the input and result arrived together. It could
