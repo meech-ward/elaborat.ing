@@ -52,11 +52,10 @@ This workspace's ignored `.env.local` is connected to production as requested,
 so that local app can open your existing work. Saves there affect your real
 documents. Both local servers can run together on their different ports.
 
-The suggesting experiment is enabled in staging. Pending suggestions remain
-in that browser's local storage and are not shared between devices or users.
-Accepting and saving a suggestion writes the accepted note to the selected
-backend. Production users do not get the prototype until it is merged and
-deployed there.
+A signed-in project owner, editor or commenter can propose changes to a
+saved note. The staging database keeps those proposals across devices. An
+owner or editor can accept them into the saved note. In the signed-out
+workspace, suggestions and decisions stay on the device.
 
 ## GitHub deployment
 
