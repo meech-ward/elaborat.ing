@@ -410,7 +410,23 @@ correct drawing version and a text summary. On a second call, explicitly
 asked to inspect the returned image attachment, ChatGPT identified a red
 rectangle and a small black circle centered below it. All three properties
 matched the independent fixture. Neither the prompt nor the model's other
-tools supplied those details. Phone hosts still need a check.
+tools supplied those details.
+
+On the connected iPhone, ChatGPT 1.2026.321 opened the existing synthetic
+project conversation. A fresh neutral drawing had never appeared in that
+chat. The phone asked for `get_file_preview`, explicitly requested the
+returned image attachment and gave the model no visual hints. Within ten
+seconds its answer identified a blue diamond with the small dark mark above
+it. All three details matched the independently generated file. The synced
+chat's tool activity also identified the phone-check drawing as the file it
+previewed.
+
+Claude for iPhone 1.261123.51 received the same request in its own test
+project with a different newly generated drawing. The phone showed the
+connector's one-time read request for the exact file. Once approved, the
+model identified its large blue rectangle and the small dark mark on the
+right. The phone tests recorded the app versions; neither exposed the
+underlying model identifier during these checks.
 
 Retain normal build, typecheck, lint, Bun, Edge Function, database, migration,
 bundle and browser checks. Full note/MDX capture needs its own saved dependency
