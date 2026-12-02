@@ -75,6 +75,13 @@
     "deviceCheck": "After initial preparation, disable networking, force-close the app and reopen a project and unsaved edit. Reconnect, reconcile a conflict and accept an available workbench update."
   },
   {
+    "name": "Open the original component from an exported document",
+    "delivery": "shared",
+    "surfaces": ["src/features/component-links"],
+    "checks": ["tests/browser/file-sharing-public.spec.ts", "tests/browser/notion-export.spec.ts"],
+    "deviceCheck": "Follow an exported link and focus the named component in its expanded document."
+  },
+  {
     "name": "Project import, project ZIP, Notion and Google Docs export",
     "delivery": "shared",
     "surfaces": ["src/features/exports"],
