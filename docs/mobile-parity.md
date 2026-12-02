@@ -232,8 +232,8 @@ TypeScript fits elaborat.ing's existing models and React Native runtime.
 This sequence records the original order and the criteria for each step.
 The local iPhone build includes the native library, source field and comment
 sheet. A physical iPhone launched the signed Release build and opened the
-sign-in form and the guest welcome note through incoming links. The
-[device record](../mobile/README.md#december-1-signed-iphone-delivery) lists
+sign-in form and the guest welcome note through incoming links. iOS also opened a production HTTPS project link in the app, where a native source edit survived a cold restart. The
+[device record](../mobile/README.md#december-2-production-iphone-acceptance) lists
 the remaining checks. Moving the workbench’s full offline store to SQLite
 is conditional on the need described in step 4.
 
@@ -242,7 +242,7 @@ build and the corresponding web revision. Open a project link from Messages,
 edit a saved note, see the change on desktop, then edit it offline and
 reopen it after quitting the app. Record time from tapping the link to
 readable text and to the first accepted edit. Include a slow unrelated asset.
-These results provide the baseline for each replacement. A signed build installed in place on the physical phone. Verified HTTPS links and the editing baseline are pending. [Delivery record](../mobile/README.md#validation-record)
+The signed build installed in place on the physical phone. On a cold HTTPS open, its saved guest note was readable within 1.510 seconds and its next native edit appeared within 4.713 seconds. A Messages tap, cross-device sync and offline editing with a slow unrelated asset still need physical verification. [Delivery record](../mobile/README.md#december-2-production-iphone-acceptance)
 
 **2. Make comments the first native feature that writes shared data.** Keep
 the current workbench in charge of authentication and document saves. Give
