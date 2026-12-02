@@ -797,10 +797,6 @@ matters.
   Sign out action uses Supabase's default global scope, which signs out
   other devices too. Cover session scope and account switching with tests
   so a reviewer account can be used without revoking personal sessions.
-- Preserve safe image import validation details when the `images` function
-  returns an HTTP error. The MCP wrapper currently exposes only "Edge Function
-  returned a non-2xx status code", hiding expected URL refusals such as an
-  own-host URL. Cover this boundary without weakening the URL restrictions.
 - Investigate intermittent browser checks: the animated image's
   reduced-motion Play/Pause check passed on retry during the sharing release,
   and `typing-errors.spec.ts`'s press of Canvas right after typing JSON that
