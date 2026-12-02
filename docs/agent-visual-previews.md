@@ -398,8 +398,15 @@ On 2026-12-02, Claude Desktop for macOS (Fable 5.2, Low) called
 `get_file_preview` on version 2 of a separate, unlabeled synthetic drawing.
 The model received only the stored image. It identified all three randomized
 details: an orange diamond and a small dark circle on the right. The model
-had neither created this file nor read its source. ChatGPT and phone checks
-remain open.
+had neither created this file nor read its source.
+
+On the same date, ChatGPT in Safari on macOS correctly identified a bicycle
+from a randomly selected, neutrally named PNG using only `get_image_preview`.
+That verifies model image delivery for a stored image asset. This ChatGPT
+connector exposed `get_image_preview` for image files. Its tool list omitted
+`get_file_preview`, and the existing image tool returned “No image” for the
+separate Excalidraw fixture. The drawing preview needs a check in ChatGPT
+with the updated tool list. Phone hosts still need a check.
 
 Retain normal build, typecheck, lint, Bun, Edge Function, database, migration,
 bundle and browser checks. Full note/MDX capture needs its own saved dependency
