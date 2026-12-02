@@ -41,7 +41,7 @@ corresponding implementation and verification status.
 
 ## T34: check live drawing and writing in Claude and ChatGPT, and answer three host questions
 
-**Status:** Waiting (a person signed in to Claude and to ChatGPT with the elaborat.ing connector)
+**Status:** Waiting (ChatGPT with the connector, phone checks and remaining live-input observations; the Claude desktop results are in [platform notes](platform-notes.md#hosted-checks-on-2026-12-02))
 
 An agent can't sign in to these chats. A person runs these in Claude (in a new
 chat) and in ChatGPT (refresh the connector first), on a computer and on a
@@ -82,13 +82,14 @@ to answer the first question.
 
 ## T35: show D2 diagrams in chats whose policy doesn't let the card run D2's engine
 
-**Status:** Waiting (T34's answer for Claude, then a decision on cost)
+**Status:** Done for the verified Claude desktop host. The new D2 drawing
+rendered in its chat card on 2026-12-02. Keep the existing fallback for
+other hosts and revisit a hosted layout service when a supported host needs
+it. See [platform notes](platform-notes.md#hosted-checks-on-2026-12-02).
 
-The chat card lays out a new or changed D2 diagram itself, with D2's
-WebAssembly engine in a `blob:` worker (`src/chat-card/diagram/`). A host
-whose view policy allows neither `'wasm-unsafe-eval'` nor `blob:` workers
-can't run it, and the MCP Apps spec's default policy has neither, so Claude
-probably can't. There the card shows a link, and the model hears it can offer
+The chat card lays out a new or changed D2 diagram with D2's WebAssembly
+engine in a `blob:` worker (`src/chat-card/diagram/`). Its operation depends
+on the host's worker and WebAssembly policy. When a host blocks the engine, the card shows a link, and the model hears it can offer
 an Excalidraw drawing instead.
 
 To show the diagram anyway, it has to be laid out on a server and sent as an
