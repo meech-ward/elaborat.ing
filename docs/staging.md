@@ -60,9 +60,9 @@ deployed there.
 
 ## GitHub deployment
 
-Push the `staging` branch to deploy that exact commit. The workflow builds the
-app and runs typecheck, lint, unit and deployment guard tests before changing
-hosted resources. Backend deployment applies committed migrations, configures
+A push to `staging` starts CI. Desktop and phone browser tests, the database
+upgrade tests, function checks, bundle budgets and applicable native builds
+must pass. CI then deploys the commit if it is still the staging branch tip. Backend deployment applies committed migrations, configures
 the private image bucket and staging Auth, then publishes a separate Worker.
 There is no automatic merge or promotion to `main`. Merge a reviewed change
 into `main` when ready to use the existing production release process.
@@ -105,9 +105,6 @@ For a manual deployment from an authenticated shell, supply the same six
 `bun run deploy:staging`. The helper rejects missing credentials, production
 targets and destinations that differ from committed staging configuration
 before any hosted writes. It never runs `supabase link`.
-
-GitHub's manual workflow button becomes available once the workflow exists
-on the default branch. Pushes to `staging` work before that merge.
 
 ## Current limits
 

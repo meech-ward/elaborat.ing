@@ -161,7 +161,11 @@ export async function deployStaging(options: DeployOptions = {}): Promise<void> 
     }
     await cli("Setting staging invitation policy", ["secrets", "set", "--env-file", functionEnvironment])
     await cli("Deploying staging browser functions", ["functions", "deploy", ...STAGING_BROWSER_FUNCTIONS, "--use-api"])
-    await cli("Applying staging migrations and Vault configuration", ["db", "push"])
+    await run({
+      label: "Applying staging migrations and Vault configuration",
+      command: [bun, "scripts/push-migrations.mjs", "--project-ref", settings.projectId, "--workdir", root],
+      cwd: root, env: supabaseEnv,
+    })
     log("Provisioning the private staging image bucket")
     await (options.provision ?? provisionImageBucket)(settings.projectURL, settings.secretKey, canonical)
     await cli("Checking staging Auth configuration", ["config", "diff"], temporary)

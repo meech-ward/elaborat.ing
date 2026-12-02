@@ -9,8 +9,8 @@ on:
 # A newer push to a branch cancels the older run there. On main every run
 # finishes, because the app deploys only after a run on main passes.
 concurrency:
-  group: ci-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || 'latest' }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: ci-${{ github.ref }}-${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/staging') && github.sha || 'latest' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/staging' }}
 
 jobs:
   mobile-changes:
@@ -250,3 +250,16 @@ jobs:
             (cd "$function" && deno check --frozen . && deno test --frozen --permit-no-files)
             echo "::endgroup::"
           done
+
+  deploy-staging:
+    needs: [app, browser, functions, migrations, migration-upgrade, mobile, mobile-changes, mobile-android, mobile-ios]
+    if: >-
+      ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/staging'
+          && needs.app.result == 'success' && needs.browser.result == 'success'
+          && needs.functions.result == 'success' && needs.migrations.result == 'success'
+          && needs.migration-upgrade.result == 'success' && needs.mobile.result == 'success'
+          && needs.mobile-changes.result == 'success'
+          && (needs.mobile-android.result == 'success' || needs.mobile-android.result == 'skipped')
+          && (needs.mobile-ios.result == 'success' || needs.mobile-ios.result == 'skipped') }}
+    uses: ./.github/workflows/staging.yml
+    secrets: inherit

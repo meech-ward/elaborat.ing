@@ -157,7 +157,10 @@ test("bootstrap runs the browser backend, Vault migrations and private bucket be
     run: async step => {
       calls.push(step.label)
       expect(step.cwd).toBe(root)
-      if (step.command.includes("supabase@2.118.0")) {
+      if (step.command.includes("scripts/push-migrations.mjs")) {
+        expect(step.command).toEqual(["/cached/bun", "scripts/push-migrations.mjs", "--project-ref", projectId, "--workdir", root])
+        expect(step.env.SUPABASE_ACCESS_TOKEN).toBe(environment.STAGING_SUPABASE_ACCESS_TOKEN)
+      } else if (step.command.includes("supabase@2.118.0")) {
         expect(step.command[step.command.indexOf("--project-ref") + 1]).toBe(projectId)
         expect(step.env.SUPABASE_ACCESS_TOKEN).toBe(environment.STAGING_SUPABASE_ACCESS_TOKEN)
         if (step.command.includes("functions")) {

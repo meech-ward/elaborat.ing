@@ -1,12 +1,8 @@
 name: Deploy staging
 
-# A push can run this workflow before it is merged into the default branch.
-# GitHub's manual Run workflow button requires the workflow on the default
-# branch; pushing staging remains the initial deployment trigger.
+# CI calls this workflow after the candidate passes its checks.
 on:
-  push:
-    branches: [staging]
-  workflow_dispatch: {}
+  workflow_call: {}
 
 permissions:
   contents: read
@@ -69,7 +65,15 @@ jobs:
         run: bun test scripts/staging.test.ts scripts/deploy-staging.test.ts scripts/provision-image-bucket.test.ts
       # Only the deploy process receives credentials. Its orchestrator
       # validates the staging target before backend or Cloudflare writes.
+      - name: Check that this revision is still the staging branch tip
+        id: tip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tip=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/staging" --jq .object.sha)
+          if [ "$tip" = "$GITHUB_SHA" ]; then echo 'current=true' >> "$GITHUB_OUTPUT"; fi
       - name: Deploy this staging revision
+        if: steps.tip.outputs.current == 'true'
         env:
           STAGING_SUPABASE_PROJECT_ID: ${{ vars.STAGING_SUPABASE_PROJECT_ID }}
           STAGING_SUPABASE_PUBLISHABLE_KEY: ${{ vars.STAGING_SUPABASE_PUBLISHABLE_KEY }}
