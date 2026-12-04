@@ -168,13 +168,15 @@ configuration and a registration and sign-in on a supported Android device.
    Use an HTTPS staging copy of the candidate web revision. Run the candidate
    shell and the oldest shell version still supported against it. For each
    distributed iPhone build, add its public build number and exact source commit
-   to [supported builds](../mobile/supported-iphone-builds.json), for example
-   `{"build":"1","commit":"<40-character commit>"}`. CI loads the bridge
-   controllers and phone journeys from each listed revision and runs them against
-   the candidate web assets. The list is empty until the first distribution.
-   Include a
-   cold launch, warm link with an open draft, session switch, interrupted save,
-   and offline restart for changes that affect those paths.
+   to [supported builds](../mobile/supported-iphone-builds.json). TestFlight
+   0.1.0 (1) was built from `6c820cb7dbcd4a6de9c8313aef6ddfe12c941dd7`.
+   CI runs each recorded revision’s bridge controllers and iPhone WebKit
+   journeys against the candidate web assets and mock backend. Build 1’s
+   test checkout adds the module marker Playwright needs for the bridge
+   imports. Its save-and-reopen journey waits for the pending review request
+   before reloading. Installed checks include a cold launch, warm link with
+   an open draft, session switch, interrupted save and offline restart for
+   changes that affect those paths.
 5. **Coordinate releases across the store boundary.** Web-only changes use
    the existing web release and update flow. A new native dependency,
    entitlement, intent filter or bridge previously absent from a binary ships

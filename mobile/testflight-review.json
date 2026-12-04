@@ -1,0 +1,11 @@
+{
+  "appId": "6841778249",
+  "groupName": "Public beta",
+  "publicLinkLimit": 1000,
+  "betaDescription": "A workspace for Markdown notes, drawings and diagrams. Write in a rendered editor or edit the source, organize files into projects, and work with your documents on iPhone and the web. Try it without an account using a workspace on your device, or sign in to sync projects.",
+  "whatToTest": "Create and open projects, edit notes in the rendered and source editors, and confirm that saved changes are present after reopening the app. Try drawings, diagrams, sharing and links from the web. Please report crashes, missing edits, keyboard problems and layouts that are difficult to use on your phone.",
+  "feedbackEmail": "sam@notjust.software",
+  "marketingUrl": "https://elaborat.ing",
+  "privacyPolicyUrl": "https://elaborat.ing/privacy",
+  "reviewNotes": "To try the local workspace without signing in, choose Start writing on the initial screen. Open the welcome note or create a note, edit it, save it and reopen it. File actions > Source opens the native source editor. Local work is stored on the device. Signing in enables cloud project sync and account sharing. The app loads its editor from https://elaborat.ing; an internet connection is needed on the first visit."
+}

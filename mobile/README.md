@@ -59,16 +59,61 @@ workbench needs a connection.
   with the publishing team and include them in the ad hoc provisioning
   profile, then distribute the signed build's install link.
   [Expo internal distribution](https://docs.expo.dev/build/internal-distribution/)
-- **Ongoing beta updates.** TestFlight can distribute successive builds to
-  the same testers without per-phone provisioning. It requires an App Store
-  Connect app and a signed beta upload. The `testflight` build profile
-  increments the iOS build number in the publisher’s Expo project. From
-  `mobile/`, the release commands are `eas build --platform ios --profile testflight`
-  and `eas submit --platform ios --profile testflight --id <EAS-build-ID>`.
-  [Expo build profiles](https://docs.expo.dev/eas/json/) · [Apple TestFlight](https://developer.apple.com/testflight/)
+- **Owner's iPhones.** In App Store Connect, create the internal
+  **Personal devices** group with **Enable automatic distribution** selected,
+  add the existing owner as its tester, and assign the processed build if
+  it is missing from the group. Accept the invitation with the owner’s Apple
+  Account. On each iPhone, open TestFlight, install elaborat.ing and enable
+  **Automatic Updates** for the app. Apple supports up to 30 devices per tester.
+  [App Store Connect group setup](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers/) · [TestFlight for testers](https://testflight.apple.com/)
+- **iPhones with other Apple Accounts.** Create the external **Public beta**
+  group with a public link limited to 1,000 testers. The review copy and
+  published contact details are in [testflight-review.json](testflight-review.json).
+  Add an eligible processed build, enter **What to Test**,
+  and submit it for TestFlight App Review when Apple requests it. Select
+  **Automatically notify testers**. After approval, invite the intended Apple
+  Accounts by email or share the group's TestFlight public link. A public
+  link can have a tester limit and can be disabled. On each phone, open the
+  invitation in TestFlight, tap **Install** and enable **Automatic Updates**.
+  [Apple's external testing guide](https://developer.apple.com/help/app-store-connect/test-a-beta-version/invite-external-testers/)
 
 Verify launch with the Mac disconnected, an account save visible on a second
 device, offline draft recovery and an in-place update on the target iPhones.
+
+### Publish a native TestFlight update
+
+Use the Mac signed in to the publishing Apple Developer account in Xcode.
+Install the project's Bun version, Node 24, full Xcode and CocoaPods. From
+`mobile/` in a clean commit, run `bun run ios:testflight --check` to verify
+the checkout and local toolchain. Run **`bun run ios:testflight`** to archive,
+verify and upload a Release build. For a signed local rehearsal, use
+`bun run ios:testflight --archive-only`.
+
+The command builds the committed mobile app and shared bridge in a temporary
+directory. It checks the signed bundle and team identifier, universal links,
+web credentials, bundled JavaScript and the workspace and authentication
+origins embedded in the archived app. Releases use the origins in the committed
+Expo configuration. The default signing team is
+`7GT6EK8D4J`. Forks with their own app identity can set
+`ELABORATING_IOS_TEAM_ID`. Each attempt keeps its archive, export outputs,
+private log and release receipt in its own ignored `mobile/build/testflight/`
+directory. Xcode manages upload build numbers. The receipt records the
+archive build, public origins and source commit.
+
+After Apple finishes processing the upload, verify its version and assigned
+build number under **TestFlight → iOS Builds**. For each external
+release, add the processed build to the external group, complete any review
+Apple requests, and notify testers. The existing public link or email enrollment
+continues to give testers access to subsequent approved builds in that group.
+Phones with automatic updates enabled receive builds available to their group.
+Builds are available for up to 90 days.
+The installed app loads the hosted workbench, so compatible workbench updates
+ship with the normal web release. Shell or native dependency changes need a
+new TestFlight build. [TestFlight builds](https://appstoreconnect.apple.com/apps/6841778249/testflight)
+
+The iOS configuration records the owner's existing export compliance declaration
+for this build's encryption. Reassess that declaration if the app's use of
+cryptography changes. [Apple's encryption declaration key](https://developer.apple.com/documentation/bundleresources/information-property-list/itsappusesnonexemptencryption)
 
 ## Run a development build
 
@@ -262,7 +307,7 @@ Xcode archived the Release shell from `6c820cb7dbcd4a6de9c8313aef6ddfe12c941dd7`
 - The initial development-signed IPA installed and launched on a wired physical iPhone. Its signature omitted the associated domains. The replacement archive is version `0.1.0 (1)` with application identifier `7GT6EK8D4J.ing.elaborat.mobile`. Both the signature and embedded personal-team provisioning profile verified. The binary includes `applinks:elaborat.ing` and `webcredentials:elaborat.ing`.
 - CoreDevice installed the replacement over the first build on an `iPhone15,2` running iOS 26.6.2 (23G90). The app installation path changed while its Documents, Library, Preferences and WebKit directory metadata remained intact. The replacement launched the signed-out home. Delivering the HTTPS sign-in route to the running app displayed its sign-in form. The custom link to the guest welcome note opened its text and embedded drawing. This was a same-build-number replacement. Unsaved draft recovery and a later TestFlight build upgrade still need physical acceptance.
 - Xcode exported a separate App Store Connect IPA for the same bundle ID, version, build and personal team. Its distribution signature enables beta reporting, disables debugger attachment and includes both associated domains. The local IPA SHA-256 is `a25624c523e66dc8235009512a9a78f1cef9d9435c7850eca6813ae983d0b5b1`.
-- Apple accepted version `0.1.0 (1)` on December 2 at 03:44 UTC and completed processing. After the owner’s encryption declaration, TestFlight showed “Ready to Submit” with 90 days remaining. This status allows internal distribution or submission for external beta review. The build has no tester group or invitations. The personal-team app record uses Apple ID `6841778249`, the bundle ID as its SKU, US English and Limited Access. [TestFlight builds](https://appstoreconnect.apple.com/apps/6841778249/testflight) · [Apple’s build statuses](https://developer.apple.com/help/app-store-connect/reference/app-uploads/app-build-statuses/)
+- Apple accepted version `0.1.0 (1)` on December 2 at 03:44 UTC and completed processing. After the owner’s encryption declaration, TestFlight showed “Ready to Submit” with 90 days remaining. This status allows internal distribution or submission for external beta review. At that check, the build had no tester group or invitations. The personal-team app record uses Apple ID `6841778249`, the bundle ID as its SKU, US English and Limited Access. [TestFlight builds](https://appstoreconnect.apple.com/apps/6841778249/testflight) · [Apple’s build statuses](https://developer.apple.com/help/app-store-connect/reference/app-uploads/app-build-statuses/)
 - The original 22 iPhone WebKit journeys from the archived source passed against the browser-test build of web candidate `d64be33` under Node 24.8 on macOS.
 
 ### December 2 production iPhone acceptance

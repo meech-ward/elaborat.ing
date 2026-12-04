@@ -25,6 +25,8 @@ const config: ExpoConfig = {
     supportsTablet: true,
     associatedDomains: [`applinks:${workspace.hostname}`, `webcredentials:${workspace.hostname}`],
     infoPlist: {
+      // The owner's declaration for build 1. Reassess when adding cryptography.
+      ITSAppUsesNonExemptEncryption: false,
       WKAppBoundDomains: [workspace.hostname],
       NSCameraUsageDescription: "Take a photo to add it to your project.",
       NSPhotoLibraryUsageDescription: "Choose a photo to add it to your project.",

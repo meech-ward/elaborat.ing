@@ -10,11 +10,23 @@ if [[ $(jq length "$manifest") == 0 ]]; then
   exit 0
 fi
 test -s dist/index.html
+release_root=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/elaborating-ios-release.XXXXXXXX")
+trap 'rm -rf -- "$release_root"' EXIT
 while IFS= read -r revision; do
   echo "Testing supported iPhone release at $revision against the candidate workbench"
   git cat-file -e "$revision:tests/mobile/playwright.config.ts"
-  release_dir=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/elaborating-ios-release.XXXXXXXX")
+  release_dir="$release_root/$revision"
+  mkdir "$release_dir"
   git archive "$revision" | tar -xf - -C "$release_dir"
+  # A candidate web build calls the candidate backend API, including newer RPCs.
+  # Resolve the mock's imports from the candidate checkout alongside its fixtures.
+  ln -sf "$root/tests/browser/fake-supabase.ts" "$release_dir/tests/browser/fake-supabase.ts"
+  if [[ "$revision" == 6c820cb7dbcd4a6de9c8313aef6ddfe12c941dd7 ]]; then
+    # Build 1 predates Playwright's ESM marker and the wait for the review read
+    # after saving. The latter patch changes only test timing and its import.
+    git show aab62abf30d4ae363945797ad8abdc90372976dd:mobile/src/package.json > "$release_dir/mobile/src/package.json"
+    git show --format= 4283cf31c48553c3742ea1e45de17d94c71ddfc8 -- tests/mobile/workbench.spec.ts | git -C "$release_dir" apply
+  fi
   cp -R dist "$release_dir/dist"
   if [[ -d dist-sandbox ]]; then cp -R dist-sandbox "$release_dir/dist-sandbox"; fi
   (
@@ -22,7 +34,7 @@ while IFS= read -r revision; do
     bun install --frozen-lockfile &&
     (cd mobile && bun install --frozen-lockfile) &&
     bunx --no-install playwright install --with-deps webkit &&
-    bunx --no-install playwright test --config=tests/mobile/playwright.config.ts --project=iphone-webkit
+    bunx --no-install playwright test --config=tests/mobile/playwright.config.ts --project=iphone-webkit --workers=2
   ) || {
     if [[ -d "$release_dir/test-results/mobile" ]]; then
       mkdir -p test-results/supported-iphones
