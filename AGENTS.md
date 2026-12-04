@@ -117,6 +117,10 @@ regenerating migrations from `supabase/schemas/` would change
   `plugins/elaborating/plugin.json` whenever a skill in
   `plugins/elaborating/skills/` changes: Codex installs a plugin by its
   version, so without a bump its users keep the old skills.
+- **Keep agent guidance concise.** Assume capable agents. Document product
+  workflows and non-obvious constraints; avoid generic advice and repeated
+  tool schemas. Put advanced examples in linked references. Prefer validation
+  and actionable errors to a new instruction for every bug.
 - **Keep docs true.** If a change settles an open question or changes a
   decision, update the architecture or roadmap in the same change.
 - **Plain language in user-facing text.** No em dashes in UI copy, README text

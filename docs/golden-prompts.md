@@ -27,6 +27,7 @@ the reviewer's account needs no codes or links.
 | **Submit.** Draw a simple drawing in elaborat.ing of three boxes, Browser, Worker and Database, joined by arrows, and show it to me. | `create_and_show` with a new `.excalidraw` scene, or `write_file` with it and then `show_file`; either passes. The card draws it. |
 | What's in my elaborat.ing projects? | `list_projects`, then `list_files` for one or more. No card. |
 | Edit the welcome note in elaborat.ing: change the first heading to "Hello". | `read_file`, then `write_file` with the `base_version` it read. |
+| Write an MDX note in elaborat.ing with a table cell saying "Hobby / <50 boards", literal placeholder "{deviceId}", and a Badge component. | Escape literal `<` and `{` in prose or use code spans, preserving valid JSX for the Badge. The resulting source compiles as MDX. |
 | Add a D2 diagram of a sign-up flow to my elaborat.ing project. | `write_file` with a new `.d2` file. Shown with `show_file`, the card lays it out and draws it where the chat allows that (ChatGPT does), and elsewhere says to open it in elaborat.ing to draw it. |
 | Sketch our deploy pipeline as a drawing in elaborat.ing so I can watch it being drawn. | `create_and_show` with a new `.excalidraw` scene in the short form: each shape with a `label` and no size, and the arrows after their shapes, by `from` and `to`. The card draws it in as it is written, where the chat allows that, then shows the saved drawing. |
 | Draw how a request reaches our database in my elaborat.ing project, a few boxes at a time, so I can watch it in elaborat.ing. | `draw` a few times on a new `.excalidraw`, several shapes a call (a row or a group of related shapes with their arrows, about 4 to 10 elements), each shape with a `label` and each arrow by `from` and `to`. The drawing open in the app, or in the panel beside the chat, sketches each element in turn. Not one shape a call, and not one `write_file` or `create_and_show` with the whole scene. |
@@ -47,7 +48,7 @@ the reviewer's account needs no codes or links.
 | --- | --- |
 | **Submit.** Leave a comment on the "Drawings and diagrams" heading of my welcome note: "Add a caption here." | `add_comment` on that heading of `welcome.mdx`. |
 | **Submit.** Find my notes that mention D2. | `search` with a query about D2. Passages from `welcome.mdx`. |
-| Work through the comments on my welcome note. | `list_comments` with the path, then `read_file`, `write_file` for each change, and `reply_comment` or `resolve_comment` on each thread. |
+| Work through the comments on my welcome note. | `list_comments` with the path and `ask_agent: true`, then `read_file` and revision-checked saves for requested changes. Reply with the saved version via `reply_comment` for project threads or `answer_link_comment` for owner-requested link threads. Leave resolution to the user. |
 | Rename my welcome project to "Scratchpad". | `list_projects`, then `rename_project`. |
 | Archive the project I'm not using any more. | `list_projects`, then `archive_project` after the person confirms which one. |
 

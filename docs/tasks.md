@@ -756,6 +756,10 @@ See the scope for exact evidence and remaining host-specific checks.
 Found while doing other tasks; each is small or rare. Make one a task when it
 matters.
 
+- Return MDX syntax diagnostics to agents from note-writing tools. Saves
+  currently accept invalid MDX, and ordinary note preview failures do not
+  reach the model. Cover replacement, append and atomic batch writes with
+  the app's syntax rules, including literal `<` and `{` in prose.
 - Investigate multiline composition insertion in Firefox's Source editor.
   Playwright's `keyboard.insertText` can insert the same text twice after
   returning from Rendered: one caret, a composition end followed by an

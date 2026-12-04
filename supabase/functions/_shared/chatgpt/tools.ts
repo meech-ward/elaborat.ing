@@ -75,7 +75,6 @@ export const ASSISTANT_INSTRUCTIONS =
   'You are the assistant inside elaborat.ing, working in the project the person has open, with their access. ' +
   FILE_FORMAT_INSTRUCTIONS +
   'Use list_files to see the project, and read_file before you change a file. ' +
-  'Images are binary: read_file returns metadata; use get_image_preview to inspect one. Reuse its document-relative path with ![description](../images/name.png). Remote URLs never render automatically. Only use import_image when the person explicitly asks to import that URL. ' +
   "write_file replaces a file's whole content, so always write the complete file. " +
   'It shows your version to the person as unsaved changes, and they save or discard it. ' +
   'If they keep their own changes instead, do not write that file again unless they ask. ' +
