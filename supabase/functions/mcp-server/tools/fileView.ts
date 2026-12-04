@@ -129,14 +129,8 @@ export const FILE_VIEW_META = {
 /** The files create_and_show makes and update_and_show changes: notes, drawings and diagrams. */
 const SHOWN_AS_MADE = /\.(md|mdx|excalidraw|d2)$/i
 
-/**
- * Characters of a note rendered in the view; the rest is a click away. A
- * note this long takes about 45,000 characters of `_meta` for its HTML and
- * source, and one that is all a table of short cells about 92,000, which
- * leaves the drawings room under MAX_META_CHARS. At 40,000, a data table's
- * HTML and source alone passed it.
- */
-const PREVIEW_LIMIT = 20_000
+/** Maximum source length of a read-only excerpt when the whole note does not fit. */
+const EXCERPT_LIMIT = 20_000
 /** Different drawings and diagrams drawn for one note; later ones show as links. */
 export const MAX_EMBEDS = 8
 /**
@@ -337,10 +331,21 @@ async function drawEmbeds(
 /** show_file's and card_embed's answer for a path with no file the user can read. */
 const noFile = (path: string) => errorResult(`No file at ${path} in this project. Use list_files to see what exists.`)
 
-function preview(content: string): { source: string; truncated: boolean } {
-  if (content.length <= PREVIEW_LIMIT) return { source: content, truncated: false }
-  const cut = content.lastIndexOf('\n', PREVIEW_LIMIT)
-  return { source: content.slice(0, cut > 0 ? cut : PREVIEW_LIMIT), truncated: true }
+function notePreview(content: string, limit = content.length <= MAX_META_CHARS ? content.length : EXCERPT_LIMIT, prefix = '') {
+  for (;;) {
+    const truncated = limit < content.length
+    const cut = truncated ? content.lastIndexOf('\n', limit) : -1
+    const source = truncated ? content.slice(0, cut > 0 ? cut : limit) : content
+    const meta: Record<string, unknown> = truncated ? {} : { [SOURCE_META_KEY]: source }
+    const room = MAX_META_CHARS - JSON.stringify(meta).length
+    const rendered = room > 0 ? renderNote(source, room) : null
+    if (rendered) {
+      meta[HTML_META_KEY] = prefix + rendered.html
+      if (JSON.stringify(meta).length <= MAX_META_CHARS) return { source, truncated, rendered, meta }
+    }
+    // An excerpt has HTML only. A dense table can take several attempts, even under EXCERPT_LIMIT.
+    limit = !truncated && source.length > EXCERPT_LIMIT ? EXCERPT_LIMIT : Math.floor(source.length / 2)
+  }
 }
 
 /**
@@ -367,27 +372,28 @@ export async function showFilePayload(
     const kind = data.kind === 'image' ? 'image' : fileKind(data.path)
     const url = fileUrl(project_id, data.path)
     const content = String(data.content ?? '')
-    const note = kind === 'note' ? preview(content) : null
-    const rendered = note ? renderNote(note.source) : null
-    const refs: EmbedRef[] = rendered?.embeds ?? (kind === 'drawing' || kind === 'diagram' ? [{ kind, path: data.path }] : [])
+    let note = kind === 'note' ? notePreview(content) : null
     // An MDX note shown whole whose components the HTML shows as text: the view previews them from these.
-    const previewed = rendered?.mdx && note && !note.truncated && data.path.toLowerCase().endsWith('.mdx')
+    const previewed = note?.rendered.mdx && !note.truncated && data.path.toLowerCase().endsWith('.mdx')
     const modules = previewed ? await componentSources(supabase, project_id, content) : null
     // Only a previewed note's custom components ask first, naming who last changed the files they come from.
     const shared = modules ? await sharedWithUser(supabase, project_id, userClaims?.id) : false
     const editors = shared && modules ? await componentEditors(supabase, project_id, [data.path, ...Object.keys(modules)], userClaims?.id) : null
     // The view's part of the result, which the drawings fit beside.
-    const meta: Record<string, unknown> = {
-      ...(rendered ? { [HTML_META_KEY]: rendered.html } : {}),
-      // The whole note, for editing in the view; a note too long to show whole is not edited there.
-      ...(note && !note.truncated ? { [SOURCE_META_KEY]: content } : {}),
-    }
+    let meta = note?.meta ?? {}
     // Component files that would take it past the cap, where a chat may show no card at all, stay out:
     // the view then shows the HTML, which starts by saying why.
     const components = modules && { modules, ...(editors ? { editors } : {}) }
     const componentsSent = components !== null && JSON.stringify({ ...meta, [COMPONENTS_META_KEY]: components }).length <= MAX_META_CHARS
     if (componentsSent) meta[COMPONENTS_META_KEY] = components
-    else if (components && rendered) meta[HTML_META_KEY] = COMPONENTS_TOO_BIG + rendered.html
+    else if (components && note) {
+      meta[HTML_META_KEY] = COMPONENTS_TOO_BIG + note.rendered.html
+      if (JSON.stringify(meta).length > MAX_META_CHARS) {
+        note = notePreview(content, Math.min(EXCERPT_LIMIT, content.length - 1), COMPONENTS_TOO_BIG)
+        meta = note.meta
+      }
+    }
+    const refs: EmbedRef[] = note?.rendered.embeds ?? (kind === 'drawing' || kind === 'diagram' ? [{ kind, path: data.path }] : [])
     const { embeds, svgs, diagrams } =
       refs.length > 0 ? await drawEmbeds(supabase, project_id, refs, roomBeside(meta), { [data.path]: content }) : { embeds: [], svgs: {}, diagrams: {} }
     if (Object.keys(svgs).length > 0) meta[SVG_META_KEY] = svgs

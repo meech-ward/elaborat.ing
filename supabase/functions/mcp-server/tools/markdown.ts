@@ -42,10 +42,39 @@ type Node = {
   value?: unknown
   alt?: unknown
   url?: string
+  title?: string
   identifier?: string
   children?: Node[]
   data?: Record<string, unknown>
   position?: { start: { offset?: number }; end: { offset?: number } }
+}
+
+/** GFM pads each table row to the header width. References can also repeat a long URL on every use. */
+function fitsExpansion(tree: Node, limit: number): boolean {
+  const references = new Map<string, number>()
+  const definitions = new Map<string, number>()
+  function visit(node: Node): void {
+    if (limit < 0) return
+    if (node.type === 'table' && node.children) {
+      limit -= 9 * node.children.length * (node.children[0]?.children?.length ?? 0) // <td></td>
+    } else if (node.type === 'definition' && node.identifier && !definitions.has(node.identifier)) {
+      const scheme = /^([^:/?#]*):/.exec(node.url ?? '')?.[1]
+      const allowed = schema.protocols?.href
+      const dropped = scheme !== undefined && allowed?.length && !allowed.includes(scheme)
+      // Rehype removes this href. Keep its disallowed scheme marker short so converting each reference stays bounded.
+      if (dropped) node.url = ':'
+      definitions.set(node.identifier, (dropped ? 0 : (node.url?.length ?? 0)) + (node.title?.length ?? 0))
+    } else if (node.type === 'projectImage') {
+      const properties = node.data?.hProperties as { dataProjectImage: string }
+      limit -= properties.dataProjectImage.length
+    } else if (node.type === 'linkReference' && node.identifier) {
+      references.set(node.identifier, (references.get(node.identifier) ?? 0) + 1)
+    }
+    for (const child of node.children ?? []) visit(child)
+  }
+  visit(tree)
+  for (const [id, uses] of references) limit -= uses * (definitions.get(id) ?? 0)
+  return limit >= 0
 }
 
 const EMBED_TAG = /^<(Drawing|Diagram)\s+src=(?:"([^"]{1,4096})"|'([^']{1,4096})')\s*\/>$/
@@ -225,17 +254,24 @@ const schema: Schema = {
  * A note's sanitized HTML, the drawings and diagrams it embeds, in order,
  * and whether it has MDX the HTML shows as text or leaves out.
  */
-export function renderNote(source: string): { html: string; embeds: EmbedRef[]; mdx: boolean } {
+type RenderedNote = { html: string; embeds: EmbedRef[]; mdx: boolean }
+export function renderNote(source: string): RenderedNote
+export function renderNote(source: string, maxHtmlChars: number): RenderedNote | null
+export function renderNote(source: string, maxHtmlChars?: number): RenderedNote | null {
   const found: Found = { embeds: [], mdx: false, imageDefinitions:new Map() }
-  const processor = unified()
+  const tree = unified()
     .use(remarkParse)
     .use(remarkFrontmatter, ['yaml', 'toml'])
     .use(remarkGfm)
-    .use(() => (tree) => {normalizeImageFigures(tree);transform(tree as Node, found, true, source)})
+    .parse(source)
+  normalizeImageFigures(tree)
+  transform(tree as Node, found, true, source)
+  if (maxHtmlChars !== undefined && !fitsExpansion(tree as Node, maxHtmlChars)) return null
+  const processor = unified()
     .use(remarkRehype)
     .use(rehypeSanitize, schema)
     .use(rehypeStringify)
-  const html = String(processor.processSync(source))
+  const html = String(processor.stringify(processor.runSync(tree)))
   return { html, embeds: found.embeds, mdx: found.mdx }
 }
 

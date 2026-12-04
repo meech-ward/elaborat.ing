@@ -956,6 +956,66 @@ Deno.test('show_file sends no component files for a Markdown note, a note withou
   assertFalse(COMPONENTS_META_KEY in (long.result._meta ?? {}))
 })
 
+Deno.test('show_file previews all seven charts in a long MDX note when its serialized view fits', async () => {
+  const chart = '<ChartContainer><BarChart data={[{ name: "Week", value: 3 }]}><Bar dataKey="value" /></BarChart></ChartContainer>'
+  const section = 'A published measurement for the weekly report. '.repeat(105)
+  const source = '# Measurements\n\n' + Array.from({ length: 7 }, () => section + '\n\n' + chart).join('\n\n')
+  const { result } = await showFile('report.mdx', [file('report.mdx', source)])
+  assert(source.length > 30_000)
+  assertEquals((result.structuredContent as { truncated: boolean }).truncated, false)
+  assertEquals(result._meta?.[SOURCE_META_KEY], source)
+  assertEquals(result._meta?.[COMPONENTS_META_KEY], { modules: {} })
+  assertEquals(String(result._meta?.[HTML_META_KEY]).split('&#x3C;ChartContainer>').length - 1, 7)
+  assert(JSON.stringify(result._meta).length <= MAX_META_CHARS)
+})
+
+Deno.test('show_file accepts the exact metadata limit and keeps the component warning under the same limit', async () => {
+  const report = (padding: number) => `---\nlabel: "${'x'.repeat(padding)}"\n---\n\n# Report\n\n<BarChart />`
+  const initial = await showFile('report.mdx', [file('report.mdx', report(0))])
+  const padding = MAX_META_CHARS - JSON.stringify(initial.result._meta).length
+  const full = await showFile('report.mdx', [file('report.mdx', report(padding))])
+  assertEquals(JSON.stringify(full.result._meta).length, MAX_META_CHARS)
+  assertEquals(full.result._meta?.[COMPONENTS_META_KEY], { modules: {} })
+  assertEquals(full.result._meta?.[SOURCE_META_KEY], report(padding))
+
+  const over = await showFile('report.mdx', [file('report.mdx', report(padding + 1))])
+  assert(JSON.stringify(over.result._meta).length <= MAX_META_CHARS)
+  assertStringIncludes(String(over.result._meta?.[HTML_META_KEY]), 'too big for a chat card')
+  assertEquals((over.result.structuredContent as { truncated: boolean }).truncated, true)
+  assertFalse(SOURCE_META_KEY in (over.result._meta ?? {}))
+  assertFalse(COMPONENTS_META_KEY in (over.result._meta ?? {}))
+})
+
+Deno.test('show_file returns bounded read-only HTML when a table with sparse rows would expand beyond the card', async () => {
+  const table = ['| Cell '.repeat(60) + '|', '| --- '.repeat(60) + '|', ...Array(300).fill('| 1 |')].join('\n')
+  const source = '# Report\n\n' + table + '\n\n<BarChart />'
+  const { result } = await showFile('report.mdx', [file('report.mdx', source)])
+  assertEquals((result.structuredContent as { truncated: boolean }).truncated, true)
+  assertStringIncludes(String(result._meta?.[HTML_META_KEY]), '<h1>Report</h1>')
+  assertFalse(SOURCE_META_KEY in (result._meta ?? {}))
+  assertFalse(COMPONENTS_META_KEY in (result._meta ?? {}))
+  assert(JSON.stringify(result._meta).length <= MAX_META_CHARS)
+})
+
+Deno.test('show_file keeps a note with many references to a long destination within the card budget', async () => {
+  const source = '# Sources\n\n' + '[Footage][clip]\n'.repeat(140) + '\n[clip]: https://example.org/' + 'a'.repeat(1_000)
+  const { result } = await showFile('sources.md', [file('sources.md', source)])
+  assertEquals((result.structuredContent as { truncated: boolean }).truncated, true)
+  assertStringIncludes(String(result._meta?.[HTML_META_KEY]), '<h1>Sources</h1>')
+  assertFalse(SOURCE_META_KEY in (result._meta ?? {}))
+  assert(JSON.stringify(result._meta).length <= MAX_META_CHARS)
+})
+
+Deno.test('show_file preserves an editable chart note when the sanitizer drops its repeated custom URL', async () => {
+  const source = '[ref]: obsidian:open?' + 'a'.repeat(2_200) + '\n\n' + '[Open][ref] '.repeat(60) + '\n\n<BarChart />'
+  const { result } = await showFile('sources.mdx', [file('sources.mdx', source)])
+  assertEquals((result.structuredContent as { truncated: boolean }).truncated, false)
+  assertEquals(result._meta?.[HTML_META_KEY], renderMarkdown(source))
+  assertEquals(result._meta?.[SOURCE_META_KEY], source)
+  assertEquals(result._meta?.[COMPONENTS_META_KEY], { modules: {} })
+  assertFalse(String(result._meta?.[HTML_META_KEY]).includes('obsidian:'))
+})
+
 Deno.test('show_file sends a note whose component files would pass the cap without them, and its HTML says why', async () => {
   const big = `export const Chart = () => <p>${'x'.repeat(MAX_META_CHARS)}</p>\n`
   const { result } = await showFile('notes/plan.mdx', [file('notes/plan.mdx', COMPONENT_NOTE), file('components/chart.mdx', big)])

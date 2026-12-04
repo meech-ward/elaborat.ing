@@ -1226,12 +1226,14 @@ The production server's tools are unchanged.
   `_meta`, which reaches the view but not the model. A diagram the app has not
   drawn from its source yet is drawn by the card (below). Limits: 8 different
   files drawn per note, 110,000 characters of SVG each, and 120,000
-  characters of `_meta` per result, as JSON: the note's HTML (of its first
-  20,000 characters), its source and its component files, then the SVG, then
-  what the card draws a diagram from in what that leaves. A note whose HTML,
-  source and component files would pass that goes without its component
-  files: the card shows the server's HTML, which then starts with a callout
-  that says why. Where code
+  characters of `_meta` per result, measured as JSON. A complete note's
+  sanitized HTML and source get room first, so long MDX notes that fit can
+  show their charts. If the pair exceeds the budget, the card shows read-only
+  HTML from at most the first 20,000 source characters. It never compiles or
+  edits a partial note. Component files that fit go next. When they exceed
+  the remaining budget, the HTML starts with a callout explaining how to see
+  the components in the app. The rest of the budget goes to SVGs and then
+  the files the card draws diagrams from. Where code
   execution is on, Claude keeps a result of more than about 150,000
   characters as a file, and the view then gets no result to show (its MCP
   Apps troubleshooting page). A drawing or diagram that does not fit in what
