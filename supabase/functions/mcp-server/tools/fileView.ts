@@ -34,9 +34,10 @@ import type { ToolContext } from './types.ts'
 // https://developers.openai.com/apps-sdk/mcp-apps-in-chatgpt
 
 /** Change the URI when the HTML changes: hosts cache the view by it. */
-export const FILE_VIEW_URI = 'ui://elaborating/file-view-v66.html'
+export const FILE_VIEW_URI = 'ui://elaborating/file-view-v67.html'
 /** Earlier URIs still served, with the current HTML, until hosts refresh the tool list. */
 const OLD_FILE_VIEW_URIS = [
+  'ui://elaborating/file-view-v66.html',
   'ui://elaborating/file-view-v65.html',
   'ui://elaborating/file-view-v64.html',
   'ui://elaborating/file-view-v63.html',
