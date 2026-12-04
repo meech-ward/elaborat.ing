@@ -46,6 +46,11 @@ sheet.
 
 ## Install on an iPhone
 
+The [public TestFlight invitation](https://testflight.apple.com/join/vuKY8xEZ)
+is limited to 1,000 testers. As of December 4, 2026, build **0.1.0 (1)** is
+**Waiting for Review**. Apple will allow enrollment after approval.
+Automatic tester notifications are enabled for this build.
+
 Use a signed Release build for daily use on a phone. It bundles the React
 Native code so launching it away from the Mac works. The first visit to the
 workbench needs a connection.
