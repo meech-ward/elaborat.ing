@@ -1349,6 +1349,67 @@ test("a chart in a note draws in the preview, with the charts' library loaded fo
   expect(await violations(page)).toEqual([])
 })
 
+function chartReport() {
+  const sections = Array.from({ length: 7 }, (_, series) => {
+    const rows = Array.from({ length: 94 }, (_, day) => ({
+      day, observed: (day + series) % 11, expected: (day + series + 4) % 13, observations: 120 + day,
+    }))
+    return [
+      `export const series${series} = ${JSON.stringify(rows)}`,
+      `## Measurements ${series + 1}`,
+      [
+        `<ChartContainer config={{ observed: { label: "Observed", color: "#d400df" } }} aria-label="Series ${series + 1}" style={{ height: 150 }}>`,
+        `  <LineChart data={series${series}}>`,
+        '    <XAxis dataKey="day" />',
+        '    <Line dataKey="observed" stroke="var(--color-observed)" strokeWidth={3} dot={false} isAnimationActive={false} />',
+        '  </LineChart>',
+        '</ChartContainer>',
+      ].join("\n"),
+    ].join("\n\n")
+  })
+  return ["# Measurement report", ...sections, "End of measurements."].join("\n\n")
+}
+
+for (const width of [1000, 390]) {
+  test(`a data-heavy note paints its line charts in a ${width}px ChatGPT card`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 850 })
+    const note = chartReport()
+    expect(note.length).toBeGreaterThan(39_000)
+    expect(note.length).toBeLessThan(41_000)
+    const result = withComponents(note, {})
+    result._meta["elaborat.ing/html"] = "<pre><code>export const series0</code></pre>"
+    const card = await openHost(page, { tools: true, theme: "light", chatgpt: true, result })
+    const report = preview(page, PATH)
+    await expect(report.getByText("End of measurements.")).toBeVisible()
+    await expect(report.locator(".recharts-line-curve")).toHaveCount(7)
+    await expect(card.getByText("export const series0")).toBeHidden()
+
+    // Sample real screenshots on both sides of the former 20,000-character limit.
+    for (const series of [1, 7]) {
+      const plot = report.getByRole("group", { name: `Series ${series}`, exact: true }).locator("svg.recharts-surface")
+      const png = await plot.screenshot()
+      const linePixels = await page.evaluate(async (base64) => {
+        const image = new Image()
+        image.src = "data:image/png;base64," + base64
+        await image.decode()
+        const canvas = document.createElement("canvas")
+        canvas.width = image.naturalWidth
+        canvas.height = image.naturalHeight
+        const context = canvas.getContext("2d")!
+        context.drawImage(image, 0, 0)
+        const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data
+        let colored = 0
+        for (let i = 0; i < pixels.length; i += 4) {
+          if (pixels[i] > 160 && pixels[i + 1] < 50 && pixels[i + 2] > 175) colored++
+        }
+        return colored
+      }, png.toString("base64"))
+      expect(linePixels, `painted line in series ${series}`).toBeGreaterThan(100)
+    }
+    expect(await violations(page)).toEqual([])
+  })
+}
+
 for (const policy of ["default", "default-said"] as const) {
   test(`where the host allows only the default policy, the card shows the server's HTML, read-only, and says why (${policy === "default" ? "found on Edit" : "said up front"})`, async ({ page }) => {
     const card = await openHost(page, { tools: true, theme: "light", policy, result: withComponents(COMPONENT_NOTE, { "components/metric.mdx": METRIC, "components/sneaky.mdx": SNEAKY }) })
