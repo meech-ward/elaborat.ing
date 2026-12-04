@@ -51,6 +51,16 @@ is limited to 1,000 testers. As of December 4, 2026, build **0.1.0 (1)** is
 **Waiting for Review**. Apple will allow enrollment after approval.
 Automatic tester notifications are enabled for this build.
 
+Before submitting another build, read back **TestFlight → Test Information**
+after saving. Include the beta description, feedback email, marketing and
+privacy URLs, review contact details, and detailed review notes. Select
+**Sign-in required** and supply the dedicated review account in Apple's
+private fields: guest mode does not cover cloud projects, sharing or comments.
+Verify a fresh password-only sign-in and the synthetic **Apple Review**
+project's note, drawing, diagram and comment. Keep its credentials outside the
+repository and its sample data available throughout review. The stored review
+fields and this account flow were verified on December 4, 2026.
+
 Use a signed Release build for daily use on a phone. It bundles the React
 Native code so launching it away from the Mac works. The first visit to the
 workbench needs a connection.
