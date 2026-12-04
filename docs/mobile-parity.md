@@ -46,6 +46,14 @@ the same deployed web feature once each client accepts the web update. A
 client using a cached offline release catches up after reconnecting. The
 native app has its own on-device web storage, separate from Safari or Chrome.
 
+Incoming document updates use the same workbench on every surface. The
+automated `concurrent-updates.spec.ts` journeys check incoming edits above,
+within and below the reading viewport, a caret left outside the viewport,
+and read-only collaborators. These journeys run through the phone Chromium
+and WebKit parity checks. `save-continuity.spec.ts` checks the desktop sidebar,
+tabs and preview during local saves and background sync; the library's unit
+checks also cover another browser tab updating the shared local database.
+
 On iPhone, the shell subscribes to incoming URLs before reading both the
 cold launch URL and the one Expo retained while JavaScript was starting.
 A newer live link takes precedence. The trusted destination can replace

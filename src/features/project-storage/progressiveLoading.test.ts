@@ -40,7 +40,7 @@ test("a cold open publishes the requested file before unrelated metadata and kee
   expect(await library.open(id, "selected.md")).toBe(true)
   expect((await new ProjectFileStore(db, partition, id).read("selected.md")).content).toBe("# Requested text")
   expect(await record(db, id)).toMatchObject({ revision: 0, partial: { metadata: false } })
-  expect(library.getState().entries[0]).toMatchObject({ status: "preparing" })
+  expect(library.getState().entries[0]).toMatchObject({ status: "preparing", preparation: { initial: true } })
   await expect(new ProjectFileStore(db, partition, id).snapshot()).rejects.toThrow("not downloaded completely")
   await expect(new ProjectFileStore(db, partitionKey("https://example.supabase.co", OTHER), id).read("selected.md")).rejects.toThrow("not on this device")
   blocked.resolve()
@@ -57,7 +57,7 @@ test("each verified image is published while another image is blocked, with at m
   let active = 0
   let maximum = 0
   const pending = new Map<string, number>()
-  const sync = new ProjectSync(db, { ...remote, downloadImage: async (project, asset, preview) => {
+  const library = new ProjectLibrary(db, { ...remote, downloadImage: async (project, asset, preview) => {
     if (!pending.has(asset.id)) { active++; maximum = Math.max(maximum, active) }
     pending.set(asset.id, (pending.get(asset.id) ?? 0) + 1)
     try {
@@ -68,14 +68,15 @@ test("each verified image is published while another image is blocked, with at m
       if (left === 0) { pending.delete(asset.id); active-- } else pending.set(asset.id, left)
     }
   } }, partition)
-  sync.subscribe(() => { void db.transaction(partition, "readonly", tx => tx.getAsset(id, assets[1].id)).then(asset => { if (asset) firstReady.resolve() }) })
-  const download = sync.download(entry)
+  const stop = library.subscribeFiles(id, () => { void db.transaction(partition, "readonly", tx => tx.getAsset(id, assets[1].id)).then(asset => { if (asset) firstReady.resolve() }) })
+  const download = library.sync.download(entry)
   await firstReady.promise
   expect(await record(db, id)).toMatchObject({ revision: 0, partial: { metadata: true } })
   expect(await db.transaction(partition, "readonly", tx => tx.getAsset(id, assets[0].id))).toBeNull()
   expect(maximum).toBeLessThanOrEqual(3)
   blocked.resolve()
   await download
+  stop()
   expect(await record(db, id)).toMatchObject({ revision: entry.revision })
   expect(await record(db, id)).not.toHaveProperty("partial")
 })

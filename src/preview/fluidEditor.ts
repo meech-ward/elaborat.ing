@@ -47,6 +47,7 @@ import type {
 } from "../features/rendered/protocol";
 import { blockShape, isStructuralHistoryBoundary } from "../features/source/renderedHistory";
 import { isReadOnly } from "./readOnly";
+import { mapReadingAnchor, readingAnchor } from "./readingPosition";
 
 /** The editable DOM already contains Markdown's soft breaks as literal newlines. */
 class EditorDOMParser extends DOMParser {
@@ -1003,6 +1004,7 @@ export class FluidEditor {
     const fluid = message.fluid;
     if (!fluid) return;
     const reset = "doc" in fluid && (fluid.reset || fluid.epoch !== this.epoch);
+    const preserveSelection = this.epoch >= 0 && this.session === message.session;
     this.session = message.session;
     this.revision = message.revision;
     // The new document has the code block, if the parent made one.
@@ -1017,15 +1019,23 @@ export class FluidEditor {
       this.historyPending = null;
       this.group++;
       const doc = fluidSchema.nodeFromJSON(fluid.doc);
+      const previous = this.view.state;
       let state = EditorState.create({ doc, plugins: this.view.state.plugins });
-      if (fluid.selection) {
+      // An unchanged selected paragraph can sit between separate edits.
+      // Mapping the whole changed stretch would collapse that selection to
+      // one end even though its text still exists unchanged.
+      const map = (position: number) => mapReadingAnchor(readingAnchor(previous.doc, position), doc);
+      const selection = fluid.selection ?? (preserveSelection ? {
+        anchor: map(previous.selection.anchor), head: map(previous.selection.head),
+      } : undefined);
+      if (selection) {
         const clamp = (value: number) =>
           Math.max(0, Math.min(value, doc.content.size));
         state = state.apply(
           state.tr.setSelection(
             TextSelection.between(
-              doc.resolve(clamp(fluid.selection.anchor)),
-              doc.resolve(clamp(fluid.selection.head)),
+              doc.resolve(clamp(selection.anchor)),
+              doc.resolve(clamp(selection.head)),
             ),
           ),
         );

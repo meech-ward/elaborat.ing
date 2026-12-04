@@ -38,12 +38,13 @@ import { createPortal, flushSync } from "react-dom";
 import { captureDraftsBeforeRender, setSourceDraftContext, finishSourceDraftRender, queueRangeEdit, queueComponentValueEdit, settleSourceDraft } from './sourceDrafts';
 import { FluidEditor } from "./fluidEditor";
 import { typeIn, typeInPlugin, type TypeIn } from "./typeIn";
-import { TextSelection, type EditorState } from "prosemirror-state";
+import { TextSelection } from "prosemirror-state";
 import { mapThroughDoc } from "../features/document/writeIn";
 import { Note, Warning, Important, Instruction, SideBySide, SideBySideBlock, ExampleCard, Tabs, Tab, type SideBySideProps } from '../features/rendered/documentBlocks';
 import { InlineLiteral } from './InlineLiteral';
 import { isReadOnly, setReadOnly, subscribeReadOnly, useReadOnly } from './readOnly';
 import {SavedFocusLease} from './savedFocusHandoff';
+import { captureReadingPosition, restoreReadingPosition } from './readingPosition';
 import { CodeFence } from '../features/rendered/codeFence';
 import { LAZY_CHART_COMPONENTS } from './lazyCharts';
 import {withExportSignal} from './withExportSignal';
@@ -997,12 +998,11 @@ async function renderDocument(pending: PendingRender): Promise<void> {
       const editor = fluidEditor;
       const Content = fluidContent;
       const shown = editor.view.state;
-      // A new document that replaces the one on screen without placing the
-      // caret (such as a newer saved version an agent saved) keeps the
-      // person's caret and selection where they were in it.
-      const replaced =
+      // External updates keep the text being read at its current viewport
+      // position. A caret left elsewhere in the note does not own scrolling.
+      const reading =
         whole && shownEpoch !== -1 && (whole.reset || whole.epoch !== shownEpoch) && !whole.selection
-          ? shown
+          ? captureReadingPosition(editor.view)
           : null;
       // What a newer saved version added, the first time this frame shows
       // it, writes in (typeIn.ts), from where the one before is still
@@ -1027,7 +1027,6 @@ async function renderDocument(pending: PendingRender): Promise<void> {
       for (const listener of slotListeners) listener();
       setAuthoringContext(pending.session, pending.revision, pending.authoring);
       editor.receive({ session: pending.session, revision: pending.revision, fluid: projection });
-      if (replaced) keepSelection(editor, replaced);
       if (marksKept) commentMarks = { ...commentMarks!, revision: pending.revision };
       else applyCommentMarks();
       root.render(
@@ -1043,6 +1042,7 @@ async function renderDocument(pending: PendingRender): Promise<void> {
           editor.view.focus();
       } else if (!pending.focusHandoff?.capture) savedFocusLease.cancel();
       finishSourceDraftRender(pending.slots.flatMap(slot => [...slot.props, ...(slot.titleInsertion ? [slot.titleInsertion] : [])]));
+      restoreReadingPosition(editor.view, reading);
       // Writing in stops with the document it was writing into.
       if (editor.view.state.doc !== shown.doc) {
         typing?.finish();
@@ -1671,20 +1671,6 @@ if (typeof IntersectionObserver !== "undefined" && document.documentElement) {
   new IntersectionObserver((entries) => {
     if (entries.some((entry) => entry.isIntersecting)) showPlace();
   }).observe(document.documentElement);
-}
-
-/**
- * The editor took a new document in place of `shown`'s: put the person's
- * caret and selection back where they were, mapped through what changed
- * (src/features/document/writeIn.ts), instead of at the top. A selection
- * alone: focus and scroll stay as they are.
- */
-function keepSelection(editor: FluidEditor, shown: EditorState): void {
-  const { state } = editor.view;
-  const place = mapThroughDoc(shown.doc, state.doc);
-  const at = (pos: number) => state.doc.resolve(Math.max(0, Math.min(place(pos), state.doc.content.size)));
-  const kept = TextSelection.between(at(shown.selection.anchor), at(shown.selection.head));
-  if (!kept.eq(state.selection)) editor.view.dispatch(state.tr.setSelection(kept));
 }
 
 // Comments. The parent sends the commented text as document ranges for a

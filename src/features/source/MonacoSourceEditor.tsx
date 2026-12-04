@@ -15,6 +15,7 @@ import { languageForFormat } from "./modelSync";
 import { appendedFrom, mapThroughText } from "../document/writeIn";
 import { typeInSource, type SourceTypeIn } from "./sourceTypeIn";
 import { sourceChangePatches } from "./sourceChangePatches";
+import { mapReadingOffset } from "./readingOffset";
 
 /**
  * VS Code-like Markdown/MDX source editor (Monaco, workers bundled locally).
@@ -734,6 +735,13 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
     const following = Boolean(editor && live.current.visible && (typingRef.current?.following || followingEnd(editor, typedAtRef.current)));
     // A newer saved version the note took (src/features/document/writeIn.ts).
     const arrived = writeIn?.documentId === documentId && writeIn.text === documentText;
+    const visibleRange = arrived && live.current.visible ? editor?.getVisibleRanges()[0] : undefined;
+    let readingPosition = visibleRange?.getStartPosition();
+    // Prefer a real line over an empty separator whose text is ambiguous.
+    if (readingPosition && visibleRange) {
+      while (readingPosition.lineNumber < visibleRange.endLineNumber && !model.getLineContent(readingPosition.lineNumber).trim())
+        readingPosition = new monaco.Position(readingPosition.lineNumber + 1, 1);
+    }
     // The text shown and the person's selections in it (file offsets), before it is replaced.
     const shown =
       arrived && editor
@@ -743,6 +751,11 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
               anchor: offsetAt(model, selection.getSelectionStart()),
               head: offsetAt(model, selection.getPosition()),
             })),
+            viewport: readingPosition ? {
+              offset: offsetAt(model, readingPosition),
+              inset: editor.getTopForPosition(readingPosition.lineNumber, readingPosition.column) - editor.getScrollTop(),
+              left: editor.getScrollLeft(),
+            } : null,
           }
         : null;
     const writtenOffset = writing === null ? null : offsetAt(model,model.getPositionAt(writing));
@@ -759,7 +772,9 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
     // view.
     if (replaced && arrived) {
       if (editor && shown && shown.selections.length > 0) {
-        const place = mapThroughText(shown.text, documentText);
+        // A save can edit both ends around a selected, unchanged line.
+        // Preserve that line before falling back to the changed range.
+        const place = (offset: number) => mapReadingOffset(shown.text, documentText, offset);
         editor.setSelections(
           shown.selections.map(({ anchor, head }) => {
             const start = positionAt(model, place(anchor));
@@ -769,6 +784,16 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
         );
       }
       const from = appendedFrom(writeIn.before, writeIn.text);
+      // Model replacement and selection rebasing must not turn a passive
+      // reader's old caret into a navigation request. Keep the visible text
+      // at the same height even when a save inserts or removes lines above it.
+      if (editor && shown?.viewport && !(following && from !== null)) {
+        const at = positionAt(model, mapReadingOffset(shown.text, documentText, shown.viewport.offset));
+        editor.setScrollPosition({
+          scrollTop: editor.getTopForPosition(at.lineNumber, at.column) - shown.viewport.inset,
+          scrollLeft: shown.viewport.left,
+        }, monaco.editor.ScrollType.Immediate);
+      }
       if (from !== null && editor && shown) {
         const start = writtenOffset === null ? from : Math.min(from, mapThroughText(shown.text, documentText)(writtenOffset));
         typingRef.current = live.current.visible ? typeInSource(editor, model.getOffsetAt(positionAt(model,start)), following) : null;

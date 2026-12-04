@@ -333,6 +333,33 @@ function sharedReviewAsset() {
   return `/assets/${matching[0]}`
 }
 
+test("a note's menu receives its review actions when the requested code finishes behind another tab", async ({ page }) => {
+  let release = () => {}, asked = false
+  const gate = new Promise<void>(resolve => { release = resolve })
+  await page.route(`**${sharedReviewAsset()}`, async route => {
+    asked = true
+    await gate
+    await route.continue()
+  })
+  const { fake, id } = await openNote(page, NOTE, PATH, { "other.md": "# Other\n" })
+  const fileId = fake.server.projects.get(id)!.files.get(PATH)!.id
+  await expect.poll(() => asked).toBe(true)
+  await page.getByRole("navigation", { name: "Workspace files" }).getByRole("button", { name: "other.md", exact: true }).click()
+  await expect(page.getByRole("tab", { name: "other.md", exact: true })).toHaveAttribute("aria-selected", "true")
+  await page.getByRole("tab", { name: PATH, exact: true }).click({ button: "right" })
+  const menu = page.getByRole("menu", { name: "File actions" })
+  await expect(menu.getByRole("menuitem", { name: "Save", exact: true })).toBeVisible()
+  release()
+  await expect(menu.getByRole("menuitem", { name: "Suggest changes", exact: true })).toBeVisible()
+  await expect(menu.getByRole("menuitem", { name: "Import suggestions", exact: true })).toBeVisible()
+  // Loading code for a visited tab does not start a hidden review request.
+  expect(fake.requests.filter(request => request.url().endsWith("/rpc/get_note_review") && request.postDataJSON()?.file_id === fileId)).toHaveLength(0)
+  await page.keyboard.press("Escape")
+  await page.getByRole("tab", { name: PATH, exact: true }).click()
+  await page.getByRole("button", { name: "File actions", exact: true }).click()
+  await expect(menu.getByRole("menuitem", { name: "Suggest changes", exact: true })).toBeEnabled()
+})
+
 test("a reload during a review module download recovers without showing a failed review", async ({ page }) => {
   let release = () => {}, asked = false
   const gate = new Promise<void>(resolve => { release = resolve })

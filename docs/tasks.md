@@ -1038,12 +1038,6 @@ matters.
   `RenderedEditor` with it, once more after each one. Place the threads in a
   child that the deferral renders alone, or keep the comments prop the same
   while the marks are.
-- Library state changes reach an open workspace as `files` changes:
-  `ProjectPage` passes `library.subscribe` as `subscribeSync`, so opening File
-  actions (which refreshes the project list) lists the project three times
-  and renders the workbench six times, and a save's sync about sixteen times.
-  Tell the workspace once per sync that changed this project's files or
-  folders.
 - Once Rendered has shown, its hidden editor keeps projecting every Source
   keystroke (`RenderedEditor`'s projection effect does not check `active`),
   so typing in Source compiles the note three times a key. Pause the
@@ -1079,6 +1073,16 @@ matters.
   files pass 2 MiB.
 
 ## Done
+
+- Library status and catalog refreshes no longer report unchanged workspace
+  files. Open projects observe their durable saved copies, server versions,
+  draft and conflict markers, folders and image readiness. A second browser
+  tab's already-synced changes are still discovered. Ready images continue
+  to publish while other downloads wait. Ordinary background preparation
+  stays in the sync indicator instead of inserting a temporary sidebar
+  banner. Initial preparation and failures keep their notices. Unit checks
+  cover those subscriptions; `save-continuity.spec.ts` checks retained sidebar,
+  tab and preview elements and sidebar position across local and incoming saves.
 
 - The files navigation owns the keyboard-operable explorer separator through
   `aria-owns`. The pane library requires that separator to remain a direct DOM

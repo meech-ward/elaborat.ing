@@ -220,8 +220,13 @@ export function WorkspaceSession({
     (!client.sharedReviews || Boolean(client.projectId && reviewServerId && reviewServerVersion));
   // Load both independent chunks together. As with the source and rendered
   // editors, an import canceled by a full-page navigation retries on return.
-  const sessionCode = useModule(reviewSessions, active && supportsReview);
-  const remoteCode = useModule(reviewRemotes, active && supportsReview && Boolean(client.sharedReviews));
+  // Once requested by a visible note, finish the shared code load even if
+  // another tab opens first. Its right-click actions still need to update.
+  // Review data reads remain scoped to the active note below.
+  const [reviewRequested, setReviewRequested] = useState(active && supportsReview);
+  if (active && supportsReview && !reviewRequested) setReviewRequested(true);
+  const sessionCode = useModule(reviewSessions, reviewRequested && supportsReview);
+  const remoteCode = useModule(reviewRemotes, reviewRequested && supportsReview && Boolean(client.sharedReviews));
   const sessionModule = sessionCode.module, remoteModule = remoteCode.module;
   const reviewLoadError = active && supportsReview && (sessionCode.error || (client.sharedReviews && remoteCode.error));
   useEffect(() => {

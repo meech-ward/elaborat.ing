@@ -32,7 +32,7 @@ export type ProjectEntry = {
   stopped: LocalProject["syncError"]
   stoppedDetail?: string | null
   archived: boolean
-  preparation?: { metadata: boolean; images: number; total: number; error?: string }
+  preparation?: { initial: boolean; metadata: boolean; images: number; total: number; error?: string }
 }
 
 /**
@@ -70,6 +70,9 @@ export type LibraryState = {
   loaded: boolean
 }
 
+type FileObservation = { metadata: string; saved: Array<string | null> }
+type FileSubscription = { listeners: Set<() => void>; observed: FileObservation | null }
+
 /** Files with changes the server does not have: saved but not synced, unsaved edits, or a conflict. */
 const waiting = (files: LocalFile[]) => files.filter((file) => isDirty(file) || file.draft !== null || file.conflict !== null)
 
@@ -92,6 +95,8 @@ export class ProjectLibrary {
   /** The last load asked for, which the next one waits for. */
   private loading: Promise<void> = Promise.resolve()
   private readonly listeners = new Set<() => void>()
+  private readonly fileSubscriptions = new Map<string, FileSubscription>()
+  private readonly preparedProjects = new Set<string>()
 
   constructor(
     private readonly db: ProjectDatabase,
@@ -116,6 +121,29 @@ export class ProjectLibrary {
     this.listeners.add(listener)
     return () => {
       this.listeners.delete(listener)
+    }
+  }
+
+  /**
+   * Observe this project's durable files, including writes another browser
+   * tab already synced into the shared database. Library status changes do
+   * not themselves mean the file list changed. Keep observations only for
+   * open workspaces and compare source strings directly, without copying
+   * whole documents into a serialized cache.
+   */
+  subscribeFiles(projectId: string, listener: () => void): () => void {
+    let subscription = this.fileSubscriptions.get(projectId)
+    if (!subscription) {
+      subscription = { listeners: new Set(), observed: null }
+      this.fileSubscriptions.set(projectId, subscription)
+      // Establish the observation and catch a write racing the first list.
+      void this.load().catch(() => {})
+    }
+    subscription.listeners.add(listener)
+    const current = subscription
+    return () => {
+      current.listeners.delete(listener)
+      if (current.listeners.size === 0 && this.fileSubscriptions.get(projectId) === current) this.fileSubscriptions.delete(projectId)
     }
   }
 
@@ -144,13 +172,38 @@ export class ProjectLibrary {
     const local = await this.db.listProjects(this.partition)
     const entries: ProjectEntry[] = []
     const deleted: DeletedProject[] = []
+    const observations = new Map<string, { subscription: FileSubscription; observed: FileObservation }>()
     for (const project of local) {
-      const files = await this.db.transaction(this.partition, "readonly", (tx) => tx.listFiles(project.id))
+      // Revision zero can also be a completely prepared empty project.
+      if (!project.partial || project.revision > 0) this.preparedProjects.add(project.id)
+      const subscription = this.fileSubscriptions.get(project.id)
+      const { files, folders, cached } = await this.db.transaction(this.partition, "readonly", async tx => {
+        const files = await tx.listFiles(project.id)
+        return {
+          files,
+          folders: subscription ? await tx.listFolders(project.id) : [],
+          // Blob handles expose size/type without reading or decoding bytes.
+          // Plain-text projects do not visit the image cache for observations.
+          cached: project.partial || subscription && files.some(file => file.kind === "image") ? await tx.listAssets(project.id) : [],
+        }
+      })
+      if (subscription) observations.set(project.id, {
+        subscription,
+        observed: {
+          metadata: JSON.stringify({
+            files: files.map(file => [file.localId, file.path, file.kind, file.asset, file.base?.id, file.base?.version,
+              isDirty(file), Boolean(file.draft), file.draft?.asset, file.conflict?.pathTaken, file.conflict?.current?.id, file.conflict?.current?.version]),
+            folders: folders.filter(folder => folder.local).map(folder => folder.path),
+            images: cached.map(asset => [asset.id, asset.asset, asset.bytes.size, asset.bytes.type, asset.preview?.size, asset.preview?.type]),
+          }),
+          saved: files.map(file => file.content),
+        },
+      })
       if (project.syncError === "deleted") {
         deleted.push({ id: project.id, title: project.pendingTitle ?? project.title, unsaved: waiting(files).length })
         continue
       }
-      const assets = project.partial ? new Set((await this.db.transaction(this.partition, "readonly", tx => tx.listAssets(project.id))).filter(asset => asset.preview).map(asset => asset.id)) : null
+      const assets = project.partial ? new Set(cached.filter(asset => asset.preview).map(asset => asset.id)) : null
       const images = files.flatMap(file => file.kind === "image" && file.asset ? [file.asset.id] : [])
       const conflict = files.some((file) => file.conflict !== null)
       const unsynced = !project.created || project.pending !== null || project.pendingTitle !== null || files.some(isDirty)
@@ -162,7 +215,7 @@ export class ProjectLibrary {
         stopped: project.syncError,
         stoppedDetail: project.syncError ? project.syncErrorDetail ?? null : null,
         archived: project.archivedAt !== null,
-        ...(project.partial ? { preparation: { metadata: project.partial.metadata, images: images.filter(id => assets?.has(id)).length, total: images.length, ...(this.preparationErrors.has(project.id) ? { error: this.preparationErrors.get(project.id)! } : {}) } } : {}),
+        ...(project.partial ? { preparation: { initial: !this.preparedProjects.has(project.id), metadata: project.partial.metadata, images: images.filter(id => assets?.has(id)).length, total: images.length, ...(this.preparationErrors.has(project.id) ? { error: this.preparationErrors.get(project.id)! } : {}) } } : {}),
       })
     }
     for (const gone of this.removed.values()) if (!deleted.some((entry) => entry.id === gone.id)) deleted.push(gone)
@@ -173,6 +226,17 @@ export class ProjectLibrary {
     }
     entries.sort((a, b) => a.title.localeCompare(b.title) || (a.id < b.id ? -1 : 1))
     this.set({ entries, deleted, loaded: true })
+    for (const [projectId, subscription] of this.fileSubscriptions) {
+      if (!observations.has(projectId)) observations.set(projectId, { subscription, observed: { metadata: "missing", saved: [] } })
+    }
+    for (const [projectId, { subscription, observed }] of observations) {
+      if (this.fileSubscriptions.get(projectId) !== subscription) continue
+      const before = subscription.observed
+      subscription.observed = observed
+      if (before?.metadata === observed.metadata && before.saved.length === observed.saved.length
+        && before.saved.every((content, index) => content === observed.saved[index])) continue
+      for (const listener of [...subscription.listeners]) listener()
+    }
   }
 
   /**

@@ -211,7 +211,7 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
         afterSave: () => {
           if (account.online) delayedSync.run(() => void syncNow())
         },
-        subscribeSync: (listener) => library.subscribe(listener),
+        subscribeSync: (listener) => library.subscribeFiles(projectId, listener),
         beforeRead: (path, signal) => library.requestFile(projectId, path, signal ? AbortSignal.any([signal, projectRequests.controller.signal]) : projectRequests.controller.signal),
       }), account.local ? {} : { sharedReviews: { userId: account.userId, commenter, refresh: async () => { await syncNow() } } }),
     [account.local, account.online, account.userId, commenter, delayedSync, library, projectId, projectRequests, syncNow],
@@ -343,7 +343,7 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
           {readOnly}
         </Banner>
       ) : null}
-      {entry?.preparation ? (
+      {entry?.preparation && (entry.preparation.initial || entry.preparation.error) ? (
         <Banner tone={entry.preparation.error ? "warn" : "info"} action={entry.preparation.error && account.online ? <BannerAction onClick={() => void syncNow(true)}>Retry preparation</BannerAction> : undefined}>
           {entry.preparation.error ?? (entry.preparation.metadata
             ? `Preparing the offline copy: ${entry.preparation.images} of ${entry.preparation.total} images ready. You can use the files that have loaded.`

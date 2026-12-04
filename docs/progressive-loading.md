@@ -64,6 +64,11 @@ gaps; it is not a claim that every route has been measured or has the same bug.
 - Prioritize visible content before optional prefetch and offline caching.
   Do not restart a healthy view, lose interaction state, or replace its source
   with stale work when a later asset or request completes.
+- Incoming saved copies preserve the passage being read at its viewport
+  position, including when another editor adds or removes content above it.
+  Background sync keeps the file explorer and open tabs in place. First-open
+  preparation and actionable failures remain visible; an ordinary save does
+  not insert and remove a preparation banner.
 
 ## Historical audit before implementation
 

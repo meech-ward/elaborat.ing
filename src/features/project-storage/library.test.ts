@@ -50,17 +50,159 @@ test("missing optional diagram companions in a complete project do not publish f
   await put(store, "flow.d2", "a -> b")
   await here.syncProject(id)
   const client = projectWorkspace(store, {
-    afterSave: () => {}, subscribeSync: listener => here.subscribe(listener),
+    afterSave: () => {}, subscribeSync: listener => here.subscribeFiles(id, listener),
     beforeRead: (path, signal) => here.requestFile(id, path, signal),
   })
-  const state = here.getState(), changes: WorkspaceChange[] = []
+  const changes: WorkspaceChange[] = []
   const stop = client.subscribe(change => changes.push(change))
+  await here.load()
+  changes.length = 0
+  const state = here.getState()
   for (let pass = 0; pass < 3; pass++) {
     for (const path of ["flow.excalidraw", "flow.d2.json"])
       await expect(client.read(path)).rejects.toBeInstanceOf(MissingFileError)
   }
   expect(changes).toEqual([])
   expect(here.getState()).toBe(state)
+  stop()
+})
+
+test("workspace file subscriptions ignore catalog and sync status but publish saved copies", async () => {
+  const server = new FakeProjectServer()
+  const { db, library: here } = library(server)
+  const id = await here.create("Notes")
+  const other = await here.create("Elsewhere")
+  const store = new ProjectFileStore(db, partition, id)
+  await put(store, "a.md", "original")
+  await here.syncProject(id)
+  await here.syncProject(other)
+  const changes: WorkspaceChange[] = []
+  const client = projectWorkspace(store, {
+    afterSave: () => {}, subscribeSync: listener => here.subscribeFiles(id, listener),
+  })
+  const stop = client.subscribe(change => changes.push(change))
+
+  await here.load()
+  changes.length = 0
+  await here.refresh()
+  await here.syncProject(id)
+  await put(new ProjectFileStore(db, partition, other), "b.md", "elsewhere")
+  await here.syncProject(other)
+  expect(changes).toEqual([])
+
+  const original = await client.read("a.md")
+  await client.write("a.md", { content: "saved here", expectedRevision: original.revision })
+  expect(changes).toEqual(["files"])
+  await here.syncProject(id)
+  // The acknowledgment changes the server identity/version and unsynced marker once.
+  expect(changes).toEqual(["files", "files"])
+
+  changes.length = 0
+  const saved = server.projects.get(id)!.files.get("a.md")!
+  await server.remote(OWNER).saveFiles(id, crypto.randomUUID(), [{ op: "put", path: "a.md", content: "saved elsewhere", base_version: saved.version }])
+  await here.syncProject(id)
+  expect(changes).toEqual(["files"])
+  expect((await client.read("a.md")).content).toBe("saved elsewhere")
+  stop()
+})
+
+test("a second tab's already-synced files and folders are discovered without another remote pull", async () => {
+  const server = new FakeProjectServer()
+  const { db, library: here } = library(server)
+  const elsewhere = new ProjectLibrary(db, server.remote(OWNER), partition)
+  const id = await here.create("Shared on this device")
+  const store = new ProjectFileStore(db, partition, id)
+  await put(store, "a.md", "original")
+  await here.syncProject(id)
+  let changes = 0
+  const stop = here.subscribeFiles(id, () => { changes++ })
+  await here.load()
+  changes = 0
+
+  await put(new ProjectFileStore(db, partition, id), "a.md", "saved in the other tab")
+  await elsewhere.syncProject(id)
+  const pulls = server.calls.filter(call => call.method === "changedFiles").length
+  await here.refresh()
+  expect(server.calls.filter(call => call.method === "changedFiles").length).toBe(pulls)
+  expect(changes).toBe(1)
+
+  await new ProjectFileStore(db, partition, id).createDirectory("empty")
+  await elsewhere.syncProject(id)
+  await here.refresh()
+  expect(changes).toBe(2)
+  await here.refresh()
+  expect(changes).toBe(2)
+  await elsewhere.sync.forget(id)
+  await here.load()
+  expect(changes).toBe(3)
+  await here.load()
+  expect(changes).toBe(3)
+  stop()
+})
+
+test("the first update to a prepared empty project stays a background preparation", async () => {
+  const server = new FakeProjectServer()
+  const remote = server.remote(OWNER)
+  const held = Promise.withResolvers<void>()
+  const reached = Promise.withResolvers<void>()
+  let hold = false
+  let reads = 0
+  const here = new ProjectLibrary(new MemoryProjectDatabase(), {
+    ...remote,
+    listProjects: async () => {
+      if (hold && ++reads === 2) { reached.resolve(); await held.promise }
+      return remote.listProjects()
+    },
+  }, partition)
+  const id = await here.create("Empty")
+  await here.syncProject(id)
+  await remote.saveFiles(id, crypto.randomUUID(), [{ op: "put", path: "first.md", content: "First update" }])
+  hold = true
+  const syncing = here.syncProject(id)
+  await reached.promise
+  await here.load()
+  expect(here.getState().entries[0].preparation).toMatchObject({ initial: false, metadata: true })
+  held.resolve()
+  await syncing
+})
+
+test("a workspace observes draft and conflict markers without treating draft keystrokes as saved files", async () => {
+  const server = new FakeProjectServer()
+  const { db, library: here } = library(server)
+  const id = await here.create("Notes")
+  const store = new ProjectFileStore(db, partition, id)
+  await put(store, "a.md", "original")
+  await here.syncProject(id)
+  let changes = 0
+  const stop = here.subscribeFiles(id, () => { changes++ })
+  await here.load()
+  changes = 0
+  const base = await store.read("a.md")
+  await store.persistDrafts([{ path: "a.md", content: "draft", baseRevision: base.revision }])
+  await store.flushDrafts()
+  await here.load()
+  expect(changes).toBe(1)
+  await store.persistDrafts([{ path: "a.md", content: "longer draft", baseRevision: base.revision }])
+  await store.flushDrafts()
+  await here.load()
+  expect(changes).toBe(1)
+  await store.discardDraft("a.md")
+  await here.load()
+  expect(changes).toBe(2)
+
+  const version = server.projects.get(id)!.files.get("a.md")!.version
+  await server.remote(OWNER).saveFiles(id, crypto.randomUUID(), [{ op: "put", path: "a.md", content: "remote", base_version: version }])
+  await put(store, "a.md", "local")
+  await here.load()
+  const beforeConflict = changes
+  await here.syncProject(id)
+  expect(changes).toBeGreaterThan(beforeConflict)
+  expect((await store.listEntries()).files[0].conflict).toBe(true)
+  const beforeResolve = changes
+  await here.sync.resolve(id, "a.md", "theirs")
+  await here.load()
+  expect(changes).toBe(beforeResolve + 1)
+  expect((await store.read("a.md")).content).toBe("remote")
   stop()
 })
 

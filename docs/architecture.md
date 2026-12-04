@@ -605,6 +605,15 @@ sends `{ "revision": n }` as the event `changed` on `project:<id>`. Anyone who
 can read the project may receive it, and no client may send. Devices then
 fetch the changes through reads that check access every time.
 
+**Decision: background saves preserve the reader's place.** An incoming saved
+copy updates an open note in place. Rendered and Source views anchor the visible
+text and its position within the viewport through insertions and deletions above
+it; an old caret elsewhere in the note does not request navigation. Selection,
+focus and unsaved local drafts retain their existing guarantees. Explicit
+navigation and following an appended section while already reading at the end
+keep their existing behavior. Routine background preparation stays in the sync
+status rather than inserting a first-download banner into the workbench.
+
 The signal carries nothing else because a channel's access is checked when a
 client joins it and again when the client sends a refreshed token, not for
 each message. The app keeps that window short itself: removing a member raises
