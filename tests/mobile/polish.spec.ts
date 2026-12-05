@@ -46,7 +46,8 @@ test("touch source requires deliberate editing, dismisses input and saves throug
   await expect(input).toHaveAttribute("contenteditable", "false")
   await page.getByRole("button", { name: "Edit source", exact: true }).click()
   await expect(input).toHaveAttribute("contenteditable", "true")
-  await input.press("ControlOrMeta+End")
+  const modifier = test.info().project.name.startsWith("iphone-") ? "Meta" : "ControlOrMeta"
+  await input.press(`${modifier}+End`)
   await page.keyboard.insertText("Next café stop.\n")
   await page.getByRole("button", { name: "Done editing", exact: true }).click()
   await expect(input).toHaveAttribute("contenteditable", "false")

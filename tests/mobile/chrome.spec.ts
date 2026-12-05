@@ -14,7 +14,7 @@ test("native file actions use the active scope and report full-screen changes", 
   const focused: boolean[] = []
   await page.exposeFunction("receiveChrome", (raw: string) => {
     const report = readChromeReport(phoneOrigin, capability, phoneOrigin, raw)
-    if (report?.type === "chrome-state" && report.state) state = report
+    if (report?.type === "chrome-state") state = report
     if (report?.type === "chrome-focus") focused.push(report.focused)
   })
   const script = chromeInstallScript(phoneOrigin, capability, { top: 88, bottom: 34, left: 0, right: 0 })
@@ -26,6 +26,9 @@ test("native file actions use the active scope and report full-screen changes", 
     observer.observe(document, {childList:true});
   }` })
   await page.goto(phoneOrigin + `/projects/${id}/note.md`)
+  // The file header can change its action scope while the document's lazy
+  // editor mounts. Start the interaction once its actual content is ready.
+  await expect(page.frameLocator('iframe[title="Isolated document preview"]').getByText("Read here.")).toBeVisible()
   await expect.poll(() => state?.type === "chrome-state" && state.state?.path).toBe("note.md")
   await expect.poll(() => state?.type === "chrome-state" && state.state?.actions.some(action => action.id === "view:source")).toBe(true)
   const scope = () => { if (state?.type !== "chrome-state" || !state.state) throw Error("No native header"); return state.state.scope }
@@ -33,16 +36,19 @@ test("native file actions use the active scope and report full-screen changes", 
   await expect(page.getByRole("textbox", { name: "Source text" })).toHaveCount(0)
   await page.evaluate(chromeCommandScript(phoneOrigin, scope(), "view:source"))
   await expect(page.getByRole("button", { name: "Edit source", exact: true })).toBeVisible()
+  await expect.poll(() => state?.type === "chrome-state" && state.state?.actions.find(action => action.id === "view:source")?.checked).toBe(true)
   await page.evaluate(chromeCommandScript(phoneOrigin, scope(), "focus"))
   await expect(page.locator('.wb-app[data-focus="true"]')).toBeVisible()
   await expect.poll(() => focused.at(-1)).toBe(true)
   await page.getByRole("button", { name: "Exit full screen", exact: true }).click()
   await expect.poll(() => focused.at(-1)).toBe(false)
-  await page.evaluate(chromeCommandScript(phoneOrigin, scope(), "files"))
+  const documentScope = scope()
+  await page.evaluate(chromeCommandScript(phoneOrigin, documentScope, "files"))
   await expect(page.getByRole("region", { name: "Files and projects" })).toBeVisible()
   await expect(page.getByRole("button", { name: "New file", exact: true })).toBeVisible()
   // A queued native menu command cannot change the document behind Files.
-  await page.evaluate(chromeCommandScript(phoneOrigin, scope(), "view:rendered"))
+  await expect.poll(() => state?.type === "chrome-state" && state.state === null).toBe(true)
+  await page.evaluate(chromeCommandScript(phoneOrigin, documentScope, "view:rendered"))
   await page.getByRole("button", { name: "Back to document", exact: true }).click()
   await expect(page.getByRole("button", { name: "Edit source", exact: true })).toBeVisible()
   await page.goto(phoneOrigin + "/search")
