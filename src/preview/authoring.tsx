@@ -407,9 +407,11 @@ function EditableText(props: {
 }
 
 const ordinary = ["Paragraph", "Heading", "Bullet list", "Quote", "Divider", "Image"];
-export function BlockPicker({ blockPositionAt }: {
+export function BlockPicker({ blockPositionAt, insertionPosition }: {
   /** The clicked top-level editor block, or -1 for space before the note. */
   blockPositionAt?: (event: MouseEvent | ClipboardEvent | DragEvent) => number | null;
+  /** Selection when editing, otherwise the block in the middle of the viewport. */
+  insertionPosition?: () => number | null;
 }): ReactNode {
   const dialog = useRef<HTMLDialogElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -425,9 +427,17 @@ export function BlockPicker({ blockPositionAt }: {
   // positions change with every keystroke, and a closed dialog would make
   // them again each time.
   const [open, setOpen] = useState(false);
+  const [openedAt, setOpenedAt] = useState<{ session: string; revision: number } | null>(null);
   const paths = useSyncExternalStore(subscribe, getPaths);
   const { session, revision, metadata } = useSyncExternalStore(subscribe, getAuthoringContext);
   const readOnly = useReadOnly();
+  const stale = open && openedAt !== null && (openedAt.session !== session || openedAt.revision !== revision);
+  const capturePosition = () => {
+    returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : trigger.current;
+    const position = insertionPosition?.();
+    const at = position == null ? null : position < 0 ? "start" : metadata?.blockBoundaries?.find(entry => entry.position === position)?.boundary;
+    setBoundary(at ?? metadata?.boundaries.at(-1)?.id ?? "start");
+  };
   useEffect(() => {
     const ingest = (event: ClipboardEvent | DragEvent) => {
       const files = [...(event instanceof ClipboardEvent ? event.clipboardData?.files ?? [] : event.dataTransfer?.files ?? [])];
@@ -567,6 +577,7 @@ export function BlockPicker({ blockPositionAt }: {
                 setElement(name);
                 setPath("");
                 setBoundary(menuBoundary.current);
+                setOpenedAt({ session, revision });
                 setOpen(true);
                 dialog.current?.showModal();
               } else insert(name, menuBoundary.current);
@@ -579,8 +590,10 @@ export function BlockPicker({ blockPositionAt }: {
       <button
         ref={trigger}
         type="button"
+        onPointerDown={capturePosition}
+        onKeyDown={event => { if (event.key === "Enter" || event.key === " ") capturePosition(); }}
         onClick={() => {
-          returnFocus.current = trigger.current;
+          setOpenedAt({ session, revision });
           setOpen(true);
           dialog.current?.showModal();
         }}
@@ -597,6 +610,7 @@ export function BlockPicker({ blockPositionAt }: {
       >
         <div>
           <h2>Insert block</h2>
+          {stale && <p role="alert">The document changed while this picker was open. Close it and choose the insertion position again.</p>}
           <label>
             Block type
             <select
@@ -665,7 +679,7 @@ export function BlockPicker({ blockPositionAt }: {
             </button>
             <button
               type="button"
-              disabled={resource && !choices.includes(path)}
+              disabled={stale || (resource && !choices.includes(path))}
               onClick={() => {
                 // Forms are intentionally forbidden by the preview sandbox.
                 // A native button still supports Enter/Space activation without

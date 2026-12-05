@@ -2,8 +2,8 @@
   {
     "name": "Projects, membership and personal categories",
     "delivery": "shared",
-    "surfaces": ["src/routes/index.tsx", "src/routes/projects.$projectId.tsx", "src/routes/projects.$projectId.index.tsx", "src/features/projects", "src/features/project-categories"],
-    "checks": ["tests/browser/local-project.spec.ts", "tests/browser/projects.spec.ts", "tests/browser/members.spec.ts", "tests/browser/project-categories.spec.ts", "tests/browser/read-only.spec.ts", "tests/browser/deleted-project.spec.ts"]
+    "surfaces": ["src/routes/index.tsx", "src/routes/search.tsx", "src/routes/projects.$projectId.tsx", "src/routes/projects.$projectId.index.tsx", "src/features/projects", "src/features/project-categories"],
+    "checks": ["tests/mobile/polish.spec.ts", "src/features/projects/search.test.ts", "tests/browser/local-project.spec.ts", "tests/browser/projects.spec.ts", "tests/browser/members.spec.ts", "tests/browser/project-categories.spec.ts", "tests/browser/read-only.spec.ts", "tests/browser/deleted-project.spec.ts"]
   },
   {
     "name": "Sign-in, registration, recovery, passkeys and OAuth consent",
@@ -125,9 +125,9 @@
   {
     "name": "Native navigation, clipboard, deep links and browser handoff",
     "delivery": "native",
-    "surfaces": ["mobile/App.tsx", "mobile/src/WorkspaceControls.tsx", "mobile/src/links.ts", "mobile/src/incomingLinks.ts", "mobile/src/navigation.ts", "src/lib/mobileNavigation.ts"],
-    "checks": ["mobile/src/incomingLinks.test.ts", "tests/mobile/sync-conflicts.spec.ts", "mobile/src/links.test.ts", "mobile/src/associations.test.ts", "mobile/src/navigation.test.ts", "worker/appLinks.test.ts", "tests/browser/navigation.spec.ts", "tests/mobile/workbench.spec.ts"],
-    "deviceCheck": "Open a project link with the app closed, immediately after a normal launch, and while the app is already running. Edit a note, then go back, open a pasted link and reload. Exercise the draft guard. Copy, share and open the canonical project link in the system browser."
+    "surfaces": ["mobile/modules/workspace-navigation", "mobile/src/NativeNavigation.tsx", "mobile/src/chromeBridge.ts", "shared/mobileChrome.ts", "src/features/workbench/nativeChrome.ts", "mobile/App.tsx", "mobile/src/WorkspaceControls.tsx", "mobile/src/links.ts", "mobile/src/incomingLinks.ts", "mobile/src/navigation.ts", "src/lib/mobileNavigation.ts"],
+    "checks": ["tests/mobile/chrome.spec.ts", "mobile/src/chromeBridge.test.ts", "mobile/src/incomingLinks.test.ts", "tests/mobile/sync-conflicts.spec.ts", "mobile/src/links.test.ts", "mobile/src/associations.test.ts", "mobile/src/navigation.test.ts", "worker/appLinks.test.ts", "tests/browser/navigation.spec.ts", "tests/mobile/workbench.spec.ts"],
+    "deviceCheck": "Open a project link with the app closed, immediately after a normal launch, and while the app is already running. Edit a note, then go back, open a pasted link and reload. Complete and cancel UIKit back gestures, exercise the draft guard, and check full screen in portrait and landscape. Copy, share and open the canonical project link in the system browser."
   },
   {
     "name": "Native file handoff",
@@ -147,8 +147,8 @@
     "name": "iPhone project library",
     "delivery": "native",
     "surfaces": ["shared/libraryContract.ts", "mobile/src/LibraryScreen.tsx", "src/features/projects/mobileLibrary.ts"],
-    "checks": ["tests/browser/project-categories.spec.ts", "tests/mobile/library.spec.ts", "src/features/projects/mobileLibrary.test.ts", "mobile/src/librarySession.test.ts"],
-    "deviceCheck": "Open the local project signed out. Sign in, create and open a project, then use Full library to manage its members and categories. Verify the library after returning from another app."
+    "checks": ["mobile/src/libraryPages.test.ts", "tests/browser/project-categories.spec.ts", "tests/mobile/library.spec.ts", "src/features/projects/mobileLibrary.test.ts", "mobile/src/librarySession.test.ts"],
+    "deviceCheck": "Open the local project signed out. Sign in, create and open a project, scroll to load more projects, filter a category, then use Manage to edit its members and categories. Verify the library after returning from another app."
   },
   {
     "name": "iPhone source editor and typing recovery",

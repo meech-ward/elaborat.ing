@@ -16,7 +16,7 @@ const config: ExpoConfig = {
   name: "elaborat.ing",
   slug: "elaborating-mobile",
   scheme: "elaborating",
-  version: "0.1.0",
+  version: "0.2.0",
   icon: "./assets/icon.png",
   platforms: ["ios", "android"],
   ios: {

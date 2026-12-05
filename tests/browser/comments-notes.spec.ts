@@ -104,7 +104,7 @@ test("commented text is marked in both views and follows edits elsewhere in the 
 
   // Two lines typed at the top of the source move the marks down with their text.
   await sourceLines(page).click()
-  await page.keyboard.press("ControlOrMeta+Home")
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowUp" : "Control+Home")
   await page.keyboard.type("Read this first.\n\n")
   await expect(marker(page, 5)).toBeVisible()
   await expect(marker(page, 7)).toBeVisible()

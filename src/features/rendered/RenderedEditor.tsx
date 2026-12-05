@@ -2132,7 +2132,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         /> : null}
         {railShown && (
           // A column at the right of the note, beside the lines it marks (as the source's).
-          <div className="relative w-12 shrink-0 overflow-hidden">
+          <div className="rendered-comment-rail relative w-12 shrink-0 overflow-hidden">
             {commentMarkers.map((marker) => {
               const count = marker.ids.length;
               return (

@@ -6,18 +6,19 @@ import { statusLabel } from "./statusLabel"
 export type LibraryHome =
   | { kind: "guest"; open: (action: "local" | "sign-in" | "sign-up") => Promise<void> }
   | { kind: "account"; state: LibraryState; online: boolean; error: string | null
+      categories?: { id: string; name: string; project_ids: string[] }[]
       open: (id: string) => Promise<void>
       create: (title: string, current: () => boolean) => Promise<void> }
 const fields = { scope: z.uuid(), id: z.uuid() }
 const commandSchema: z.ZodMiniType<LibraryCommand> = z.union([
-  z.object({ ...fields, action: z.literal("search"), query: z.string().check(z.maxLength(200)), offset: z.int().check(z.nonnegative()) }),
+  z.object({ ...fields, action: z.literal("search"), query: z.string().check(z.maxLength(200)), offset: z.int().check(z.nonnegative()), category: z.optional(z.nullable(z.uuid())) }),
   z.object({ ...fields, action: z.literal("open"), projectId: z.uuid() }),
   z.object({ ...fields, action: z.literal("create"), title: z.string().check(z.maxLength(320)) }),
   z.object({ ...fields, action: z.enum(["local", "sign-in", "sign-up"]) }),
 ])
 const excerpt = (text: string) => text.length > 600 ? text.slice(0, 599) + "…" : text
 
-function page(home: LibraryHome, scope: string, query: string, requestedOffset: number): LibraryPage {
+function page(home: LibraryHome, scope: string, query: string, requestedOffset: number, category: string | null): LibraryPage {
   if (home.kind === "guest") return {
     scope, kind: "guest", offline: false, loaded: true, error: null, query: "", offset: 0,
     total: 0, invitations: 0, deleted: 0, rows: [],
@@ -25,15 +26,20 @@ function page(home: LibraryHome, scope: string, query: string, requestedOffset: 
   const { state } = home
   const offline = !home.online || state.offline
   const needle = query.trim().toLowerCase()
-  const matches = state.entries.filter(entry => entry.title.toLowerCase().includes(needle))
+  const categories = home.categories ?? []
+  const selected = categories.find(value => value.id === category)
+  const matches = state.entries.filter(entry => entry.title.toLowerCase().includes(needle) && (!selected || selected.project_ids.includes(entry.id)))
+    .sort((a, b) => Number(a.archived) - Number(b.archived) || a.title.localeCompare(b.title, undefined, { numeric: true }) || a.id.localeCompare(b.id))
   const offset = Math.min(requestedOffset, Math.max(0, Math.floor((matches.length - 1) / LIBRARY_PAGE_SIZE) * LIBRARY_PAGE_SIZE))
   return {
     scope, kind: "account", offline, loaded: state.loaded, query, offset, total: matches.length,
     invitations: state.invitations.length, deleted: state.deleted.length, error: home.error ? excerpt(home.error) : null,
+    categories: categories.map(value => ({ id: value.id, name: excerpt(value.name) })), category: selected?.id ?? null,
     rows: matches.slice(offset, offset + LIBRARY_PAGE_SIZE).map(entry => ({
       id: entry.id, title: excerpt(entry.title), role: entry.role, archived: entry.archived,
       status: excerpt(statusLabel(entry, state.syncing.includes(entry.id))),
       available: !offline || entry.status !== "not-downloaded",
+      categories: categories.filter(value => value.project_ids.includes(entry.id)).map(value => excerpt(value.name)),
     })),
   }
 }
@@ -44,11 +50,12 @@ export function installLibraryHome(host: EventTarget, currentHome: () => Library
   const current = () => active && atHome()
   let query = ""
   let offset = 0
+  let category: string | null = null
   let previous: string | undefined
   let creating: { id: string; title: string; result: Promise<LibraryResult>; pending: boolean } | undefined
 
   function publish(force = false) {
-    const next = current() ? page(currentHome(), scope, query, offset) : null
+    const next = current() ? page(currentHome(), scope, query, offset, category) : null
     const serialized = JSON.stringify(next)
     if (force || serialized !== previous) {
       previous = serialized
@@ -66,6 +73,7 @@ export function installLibraryHome(host: EventTarget, currentHome: () => Library
     if (data.action === "search") {
       query = data.query
       offset = data.offset
+      category = data.category ?? null
       publish(true)
       return { ok: true }
     }

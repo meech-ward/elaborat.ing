@@ -8,6 +8,7 @@ export type LibraryRow = {
   archived: boolean
   status: string
   available: boolean
+  categories?: string[]
 }
 export type LibraryPage = {
   scope: string
@@ -21,9 +22,11 @@ export type LibraryPage = {
   total: number
   rows: LibraryRow[]
   error: string | null
+  categories?: { id: string; name: string }[]
+  category?: string | null
 }
 export type LibraryCommand =
-  | { scope: string; id: string; action: "search"; query: string; offset: number }
+  | { scope: string; id: string; action: "search"; query: string; offset: number; category?: string | null }
   | { scope: string; id: string; action: "open"; projectId: string }
   | { scope: string; id: string; action: "create"; title: string }
   | { scope: string; id: string; action: "local" | "sign-in" | "sign-up" }

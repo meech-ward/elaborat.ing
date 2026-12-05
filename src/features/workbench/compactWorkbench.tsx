@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 
-export const compactWorkbenchQuery = "(max-width: 650px), (pointer: coarse) and (max-width: 950px) and (max-height: 500px)";
+export const compactWorkbenchQuery = "(max-width: 650px), (pointer: coarse) and (max-height: 500px)";
 
 // Every compact-aware view shares one browser query and one listener.
 // Subscribers only choose presentation; no session or project state lives here.

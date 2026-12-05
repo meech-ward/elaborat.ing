@@ -19,9 +19,9 @@ const projectUrl = (id: string, path?: string) => new URL(`projects/${id}${path 
 const frameOf = (page: Page) => page.frameLocator(FRAME)
 // The heading comes first, so paragraph n is the nth paragraph element.
 const paragraph = (page: Page, n: number) => frameOf(page).locator("p").nth(n - 1)
-const sourceEditor = (page: Page) => page.locator(".monaco-editor:visible")
+const sourceEditor = (page: Page) => page.locator(".monaco-editor:visible, .touch-source:visible .cm-editor")
 // A line of the source editor starting paragraph n (the editor draws spaces as no-break spaces).
-const sourceLine = (page: Page, n: number) => sourceEditor(page).locator(".view-line").filter({ hasText: new RegExp(`^Paragraph\\s${n}\\s`) })
+const sourceLine = (page: Page, n: number) => sourceEditor(page).locator(".view-line, .cm-line").filter({ hasText: new RegExp(`^Paragraph\\s${n}\\s`) })
 
 async function openNote(page: Page): Promise<{ fake: FakeSupabase; id: string }> {
   const fake = await fakeSupabase(page)
@@ -41,7 +41,7 @@ async function openNote(page: Page): Promise<{ fake: FakeSupabase; id: string }>
 const sourceShows = (page: Page, text: string) =>
   sourceEditor(page).evaluate((editor, text) => {
     const box = editor.getBoundingClientRect()
-    return [...editor.querySelectorAll(".view-line")].some((row) => {
+    return [...editor.querySelectorAll(".view-line, .cm-line")].some((row) => {
       const at = row.getBoundingClientRect()
       return (row.textContent ?? "").replaceAll(" ", " ").includes(text) && at.top >= box.top && at.bottom <= box.bottom
     })
@@ -67,7 +67,7 @@ const firstParagraphInFrame = (page: Page) =>
 const firstParagraphInSource = (page: Page) =>
   sourceEditor(page).evaluate((editor) => {
     const top = editor.getBoundingClientRect().top
-    const starts = [...editor.querySelectorAll(".view-line")]
+    const starts = [...editor.querySelectorAll(".view-line, .cm-line")]
       .map((row) => ({ top: row.getBoundingClientRect().top, text: (row.textContent ?? "").replaceAll(" ", " ") }))
       .filter((row) => row.top >= top && /^Paragraph \d+ /.test(row.text))
       .sort((a, b) => a.top - b.top)
@@ -90,11 +90,15 @@ async function caretInRendered(page: Page, n: number, right: number) {
 async function scrollSource(page: Page, done: () => Promise<boolean>) {
   await sourceEditor(page).hover()
   for (let step = 0; step < 150 && !(await done()); step++) await page.mouse.wheel(0, 100)
+  // Wheel input is applied on the compositor's next frame. Observe the
+  // settled reading position before handing it to the other view.
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
   expect(await done()).toBe(true)
 }
 
 /** Scroll the source editor until paragraph n starts in view, and put the caret at its start, then `right` characters on. */
 async function caretInSource(page: Page, n: number, right: number) {
+  await enableSourceTyping(page)
   await scrollSource(page, () => sourceShows(page, `Paragraph ${n} of`))
   await sourceLine(page, n).click({ position: { x: 1, y: 4 } })
   for (let step = 0; step < right; step++) await page.keyboard.press("ArrowRight")
@@ -107,13 +111,20 @@ async function savedText(page: Page, fake: FakeSupabase, id: string) {
   return fake.server.content(id, PATH)
 }
 
+async function enableSourceTyping(page: Page) {
+  await expect(sourceEditor(page)).toBeVisible()
+  const edit = page.getByRole("button", { name: "Edit source", exact: true })
+  if (await edit.isVisible()) await edit.click()
+}
+
 function journeys() {
-  test("the caret in Rendered is where Source opens: in view, with the keyboard", async ({ page }) => {
+  test("the caret in Rendered is where Source opens and explicit touch editing uses it", async ({ page }) => {
     const { fake, id } = await openNote(page)
     await caretInRendered(page, 45, "Paragraph ".length)
 
     await showView(page, "Source")
     await expect.poll(() => sourceShows(page, "Paragraph 45 of")).toBe(true)
+    await enableSourceTyping(page)
     await page.keyboard.type("XYZ")
     expect(await savedText(page, fake, id)).toBe(NOTE.replace("Paragraph 45 ", "Paragraph XYZ45 "))
   })
@@ -125,6 +136,7 @@ function journeys() {
 
     await showView(page, "Source")
     await expect.poll(() => sourceShows(page, "Paragraph 45 of")).toBe(true)
+    await enableSourceTyping(page)
     await page.keyboard.type("Section")
     expect(await savedText(page, fake, id)).toBe(NOTE.replace("Paragraph 45 ", "Section 45 "))
   })
@@ -171,7 +183,6 @@ function journeys() {
     await showView(page, "Source")
     await scrollSource(page, async () => (await firstParagraphInSource(page)) > 30)
     const top = await firstParagraphInSource(page)
-
     await showView(page, "Rendered")
     await expect.poll(() => inFrameView(paragraph(page, top))).toBe(true)
   })

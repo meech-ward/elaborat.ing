@@ -17,14 +17,19 @@ export function useDepartureGuard(projectId: string, opened: boolean) {
   const [departure] = useState(() => new DepartureBarrier())
   const [error, setError] = useState<string | null>(null)
   const leaveGuard = useRef<PrepareProjectLeave | null>(null)
+  const mountedWorkbench = useRef(false)
   const registerLeaveGuard = useCallback((guard: PrepareProjectLeave | null) => {
+    if (guard) mountedWorkbench.current = true
     leaveGuard.current = guard
   }, [])
 
   const prepareDeparture = useCallback(async () => {
     const finish = departure.begin()
     try {
-      if (!leaveGuard.current && opened) throw new Error("Wait for the project to finish opening before leaving.")
+      // The lazy workbench registers in a layout effect, before it can receive
+      // input. Back is safe while it is still loading; there are no live edits.
+      // Once mounted, a missing guard must still refuse an unsafe departure.
+      if (!leaveGuard.current && opened && mountedWorkbench.current) throw new Error("Wait for the project to finish opening before leaving.")
       const release = leaveGuard.current ? await leaveGuard.current() : () => {}
       let released = false
       return () => {

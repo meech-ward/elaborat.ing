@@ -227,6 +227,15 @@ export function createSourceSession(origin: string, capability: string, inject: 
       publish({ opening: true })
       readDocument()
     },
+    openInline() {
+      const meta = view.available
+      if (!meta || view.editor || view.opening || pending) return
+      // Recover old native drafts before handing this file to the shared editor.
+      let recovered = true
+      try { recovered = recovery.read(recoveryKey(meta)) !== null } catch { /* The existing recovery screen reports the failure. */ }
+      if (meta.inline && !recovered) dispatch({ id: uuid(), scope: meta.scope, revision: meta.revision, action: "advanced" })
+      else { publish({ opening: true }); readDocument() }
+    },
     select(scope: string, generation: number, selection: SourceSelection) {
       if (view.editor?.scope !== scope || view.editor.generation !== generation) return
       cursor = boundedSelection(view.editor.text, selection)

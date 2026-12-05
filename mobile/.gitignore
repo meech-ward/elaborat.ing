@@ -1,6 +1,6 @@
 .expo/
-ios/
-android/
+/ios/
+/android/
 build/
 *.mobileprovision
 *.p12

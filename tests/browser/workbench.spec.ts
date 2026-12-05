@@ -50,10 +50,13 @@ async function remembered(page: Page, path: string) {
     .toBe(true)
 }
 
-const editorText = (page: Page) => page.locator(".monaco-editor:visible .view-lines").first()
+const editorText = (page: Page) => page.locator(".monaco-editor:visible .view-lines, .touch-source:visible .cm-content").first()
 
 /** Put the caret at the end of the visible source editor and type. */
 async function typeAtEnd(page: Page, text: string) {
+  await expect(editorText(page)).toBeVisible()
+  const edit = page.getByRole("button", { name: "Edit source", exact: true })
+  if (await edit.isVisible()) await edit.click()
   await editorText(page).click()
   await page.keyboard.press("ControlOrMeta+End")
   await page.keyboard.type(text)

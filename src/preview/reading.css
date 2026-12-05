@@ -247,17 +247,24 @@ body {
     min-height: 40px;
   }
 }
-/* Insert block waits at the end of the note, out of sight until the note is
-   pointed at or it has focus (C5 draws a note without it). Touch screens,
-   which cannot point, show it while the note is being edited. */
+/* Pointer users insert at the end or through the context menu. Touch users
+   need an entry point that remains reachable in a long document. */
 @media (hover: hover) {
   body:not(:hover) #root > .authoring-insert:not(:focus-within) {
     opacity: 0;
   }
 }
 @media (hover: none) {
-  body:not(:focus-within) #root > .authoring-insert {
-    display: none;
+  #root > .authoring-insert > button {
+    position: fixed;
+    z-index: 25;
+    bottom: max(12px, env(safe-area-inset-bottom));
+    left: max(12px, env(safe-area-inset-left));
+    min-height: 44px;
+    border-radius: 24px;
+    background: var(--panel);
+    color: var(--text);
+    box-shadow: 0 2px 12px #0002;
   }
 }
 

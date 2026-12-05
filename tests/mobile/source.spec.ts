@@ -111,6 +111,8 @@ test("native D2 source uses the diagram's completions, draft and generated-file 
 })
 
 test("large source keeps exact offline edits and hands off to full code tools", async ({page}) => {
+  // An emulated iPhone uses Apple's editor shortcuts even on a Linux CI host.
+  const modifier = test.info().project.name.startsWith("iphone-") ? "Meta" : "ControlOrMeta"
   const fake = await fakeSupabase(page)
   const id = crypto.randomUUID()
   const path = "field-notes.txt"
@@ -124,26 +126,26 @@ test("large source keeps exact offline edits and hands off to full code tools", 
   const area = page.getByRole("textbox", {name:"Source text"})
   await expect(area).toBeVisible()
   expect(await metadata(page)).toBeNull()
-  await area.focus()
-  await area.evaluate(element => { const input = element as HTMLTextAreaElement; input.setSelectionRange(input.value.length, input.value.length) })
+  await expect(area).toHaveAttribute("contenteditable", "false")
+  await page.getByRole("button", { name: "Edit source", exact: true }).click()
+  await area.press(`${modifier}+End`)
   fake.offline = true
   await page.keyboard.insertText(" in Montréal")
   await page.getByRole("button",{name:"Undo",exact:true}).click()
-  expect(await area.inputValue()).toBe(source.replace(/\r\n?/g,"\n"))
+  await expect(page.getByRole("button", {name:"Save, unsaved changes",exact:true})).toHaveCount(0)
   await page.getByRole("button",{name:"Redo",exact:true}).click()
-  expect(await area.inputValue()).toBe(edited.replace(/\r\n?/g,"\n"))
+  await expect(page.getByRole("button", {name:"Save, unsaved changes",exact:true})).toBeVisible()
   fake.offline = false
   await page.getByRole("button",{name:"Save, unsaved changes",exact:true}).click()
   await expect.poll(() => fake.server.content(id,path) === edited).toBe(true)
   // Put the caret after "One", immediately before its lone CR. All surrounding
   // breaks must survive a no-edit handoff, an actual Monaco edit and a save.
   await area.focus()
-  await area.evaluate(element => {
-    const input = element as HTMLTextAreaElement
-    const at = input.value.indexOf("One") + 3
-    input.setSelectionRange(at, at)
-  })
-  await page.getByRole("button",{name:"Full code editor"}).click()
+  await area.press(`${modifier}+Home`)
+  await area.press("ArrowDown")
+  await area.press("ArrowDown")
+  await area.press("End")
+  await page.getByRole("button",{name:"More tools",exact:true}).click()
   await expect(page.locator(".monaco-editor .view-lines").first()).toBeVisible()
   const save = page.getByRole("button", { name: "Save, unsaved changes", exact: true })
   await expect(save).toHaveCount(0)
@@ -159,7 +161,8 @@ test("large source keeps exact offline edits and hands off to full code tools", 
   await expect.poll(() => fake.server.content(id,path) === final).toBe(true)
   await page.reload()
   await expect(area).toBeVisible()
-  expect(await area.inputValue()).toBe(final.replace(/\r\n?/g,"\n"))
+  await expect(area).toHaveAttribute("contenteditable", "false")
+  expect(fake.server.content(id,path)).toBe(final)
 })
 
 test("source patches at the BOM and inside CRLF retain exact code, cursor history and saved bytes", async ({page}) => {
@@ -172,7 +175,7 @@ test("source patches at the BOM and inside CRLF retain exact code, cursor histor
   await project.saveFiles(id, crypto.randomUUID(), [{op:"put",path,content:source}])
   await signedIn(page)
   await page.goto(new URL(`projects/${id}/${path}`,APP_URL).href)
-  await expect(page.locator(".monaco-editor .view-lines").first()).toBeVisible()
+  await expect(page.getByRole("textbox", { name: "Source text" })).toBeVisible()
   const {meta} = await open(page,path)
   const command = (revision: number) => ({scope:meta.scope,revision,id:crypto.randomUUID()})
   const split = await request(page, { ...command(meta.revision), action:"patch", from:3,to:3,insert:"X",

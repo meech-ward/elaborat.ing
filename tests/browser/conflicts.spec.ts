@@ -84,7 +84,11 @@ async function reconnect(page: Page, fake: FakeSupabase) {
 /** Save "My line" as the note's last line on this device, while offline. */
 async function saveMyLine(page: Page, fake: FakeSupabase) {
   fake.offline = true
-  await page.locator(".monaco-editor:visible .view-lines").first().click()
+  const editor = page.locator(".monaco-editor:visible .view-lines, .touch-source:visible .cm-content").first()
+  await expect(editor).toBeVisible()
+  const touch = page.getByRole("button", { name: "Edit source", exact: true })
+  if (await touch.isVisible()) await touch.click()
+  await editor.click()
   await page.keyboard.press("ControlOrMeta+End")
   await page.keyboard.type("My line")
   await page.keyboard.press("ControlOrMeta+s")

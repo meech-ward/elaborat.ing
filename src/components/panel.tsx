@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils"
 export function DottedPage({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
+      data-dotted-page=""
       className={cn(
         "min-h-svh bg-(--bg) bg-[radial-gradient(var(--dot)_1px,transparent_1.4px)] bg-size-[22px_22px]",
         className,

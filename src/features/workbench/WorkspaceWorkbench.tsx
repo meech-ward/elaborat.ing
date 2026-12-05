@@ -239,6 +239,11 @@ export function WorkspaceWorkbench({
   // The side panels start open on a desktop; on a phone `sidebar` is the files
   // screen, which shows over the open file until a file is opened.
   const [sidebar, setSidebar] = useState(() => !narrow);
+  useEffect(() => {
+    const showFiles = () => setSidebar(true);
+    window.addEventListener("elaborating:show-files:v1", showFiles);
+    return () => window.removeEventListener("elaborating:show-files:v1", showFiles);
+  }, []);
   const [panel, setPanel] = useState(false);
   // The comments of the file on screen (from the project page), and their
   // panel; without an account the panel only links to sign-up.
@@ -280,6 +285,15 @@ export function WorkspaceWorkbench({
   const [explorerWidth, setExplorerWidth] = useState(264);
   // Focus mode (desktop): only the file and its controls; not kept across reloads.
   const [focus, setFocus] = useState(false);
+  useEffect(() => {
+    const toggle = () => setFocus(value => !value);
+    window.addEventListener("elaborating:toggle-focus:v1", toggle);
+    return () => window.removeEventListener("elaborating:toggle-focus:v1", toggle);
+  }, []);
+  useLayoutEffect(() => {
+    window.dispatchEvent(new CustomEvent("elaborating:chrome-focus:v1", { detail: focus }));
+    return () => { window.dispatchEvent(new CustomEvent("elaborating:chrome-focus:v1", { detail: false })); };
+  }, [focus]);
   // Where the active file's controls go in the editor's top line (desktop).
   const [tablineSlot, setTablineSlot] = useState<HTMLElement | null>(null);
   const [bottomHeight, setBottomHeight] = useState(190);
@@ -1229,11 +1243,16 @@ export function WorkspaceWorkbench({
   // The project, the files and the account: down the side on a desktop, the files screen on a phone.
   const sidePanels = (
     <>
+      {narrow && !embedded && <nav aria-label="Workspace navigation" className="flex items-center gap-2">
+        <Link to="/" className={buttonVariants({ variant: "secondary", size: "touch" })}>Home</Link>
+        <Link to="/search" className={buttonVariants({ variant: "ghost", size: "touch" })}>Search everything</Link>
+        {!hideSessions && <Button variant="ghost" size="touch" className="ml-auto" onClick={() => setSidebar(false)}>Back to document</Button>}
+      </nav>}
       <ProjectPanel
         ref={projectPanel}
         size={panelSize}
         name={projectName}
-        menu={[...projectMenu, ...projectActions]}
+        menu={[...(narrow ? projectMenu.filter(entry => entry.group !== "projects") : projectMenu), ...projectActions]}
         menuProps={closingMenu}
         onShare={onShare}
         actions={<AgentChangesEntry size={panelSize} />}
@@ -1305,7 +1324,7 @@ export function WorkspaceWorkbench({
     <div
       className="wb-app"
       data-compact={narrow}
-      data-focus={focus && !narrow}
+      data-focus={focus}
       data-comment-draft={(narrow && commentsUi.panelOpen && commentsUi.request !== null) || undefined}
       data-comment-attach={(narrow && commentsUi.panelOpen && commentsUi.attaching !== null) || undefined}
       ref={shell}
@@ -1540,6 +1559,7 @@ export function WorkspaceWorkbench({
         )}
       </div>
       {narrow && !hideSessions && state.active && <CommentsSurface compact />}
+      {narrow && focus && <div className="wb-exit-focus"><RoundIconButton label="Exit full screen" onClick={() => setFocus(false)}><Minimize2 /></RoundIconButton></div>}
       {import.meta.env.VITE_CHATGPT_PLAN && assistantHost && narrow && (
         <LazyAssistant host={assistantHost} compact open={assistantOpen && !hideSessions} onOpenChange={openAssistant} onBusyChange={setAssistantBusy} />
       )}

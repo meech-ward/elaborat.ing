@@ -10,6 +10,8 @@ import { classifyLink, shareableWorkbenchLink, workbenchLink } from "./links"
 import { Button, Chevron, colors, fonts } from "./theme"
 
 interface WorkspaceControlsProps {
+  hideBar?: boolean
+  toolsRequest?: number
   currentUrl: string
   workspaceOrigin: string
   canGoBack: boolean
@@ -56,6 +58,12 @@ export function WorkspaceControls(props: WorkspaceControlsProps) {
     const hide = Keyboard.addListener("keyboardDidHide", () => setKeyboardUp(false))
     return () => { show.remove(); hide.remove() }
   }, [])
+
+  const [lastToolsRequest, setLastToolsRequest] = useState(props.toolsRequest)
+  if (props.toolsRequest !== lastToolsRequest) {
+    setLastToolsRequest(props.toolsRequest)
+    if (props.toolsRequest) setVisible(true)
+  }
 
   function showTools() {
     setError("")
@@ -110,7 +118,7 @@ export function WorkspaceControls(props: WorkspaceControlsProps) {
 
   return (
     <>
-      {!keyboardUp && (
+      {!props.hideBar && !keyboardUp && (
         <View style={styles.bar}>
           <Direction back enabled={props.canGoBack} onPress={props.onBack} />
           <Direction enabled={props.canGoForward} onPress={props.onForward} />
