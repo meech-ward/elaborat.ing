@@ -119,7 +119,8 @@ test("source selection posts through the native comment bridge and retains an in
   const input = page.getByRole("textbox", { name: "Source text" })
   await expect(input).toHaveAttribute("contenteditable", "false")
   await input.click()
-  await input.press("ControlOrMeta+Home")
+  const modifier = test.info().project.name.startsWith("iphone-") ? "Meta" : "ControlOrMeta"
+  await input.press(`${modifier}+Home`)
   await page.keyboard.press("ArrowDown")
   await page.keyboard.press("ArrowDown")
   await page.keyboard.press("Home")

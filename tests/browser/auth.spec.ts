@@ -2,6 +2,7 @@ import AxeBuilder from "./axe.ts"
 import { expect, test } from "./fixtures.ts"
 import { emailTokenHash, fakeSupabase, otpCode, person as user, signedIn, SUPABASE } from "./fake-supabase.ts"
 import { APP_URL } from "./urls.ts"
+import { navigationScript } from "../../mobile/src/navigation"
 
 // Sign-in and an agent's consent request, against the stand-in Supabase in
 // fake-supabase.ts (the build points at it through `.env.browser-test`).
@@ -88,11 +89,14 @@ test("an expired email link still permits a fresh password sign-in", { tag: "@mo
 })
 
 test("a warm email link verifies while the installed app is already waiting at sign-in", { tag: "@mobile-parity" }, async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "userAgent", { value: navigator.userAgent + " ElaboratingMobile/1" })
+  })
   const seen = await fakeAuth(page)
   await page.goto(new URL("sign-in", APP_URL).href)
   await expect(page.getByRole("button", { name: "Email me a sign-in link" })).toBeVisible()
   const fragment = new URLSearchParams({ token_hash: emailTokenHash, type: "email", redirect_to: new URL(consentNext, APP_URL).href })
-  await page.evaluate(url => window.dispatchEvent(new CustomEvent("elaborating:navigate:v1", { cancelable: true, detail: { action: "open", url } })), new URL(`sign-in#${fragment}`, APP_URL).href)
+  await page.evaluate(navigationScript(new URL(APP_URL).origin, { action: "open", url: new URL(`sign-in#${fragment}`, APP_URL).href }))
   await expect(page.getByText("Authorize Claude")).toBeVisible()
   expect(new URL(page.url()).hash).toBe("")
   expect(seen.filter(request => new URL(request.url()).pathname.endsWith("/verify"))).toHaveLength(1)

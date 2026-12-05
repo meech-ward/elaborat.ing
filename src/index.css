@@ -14,8 +14,15 @@ body {
 }
 /* These routes can be the first screen in the installed shell, before the
    workbench stylesheet has loaded. UIKit reports its actual bar and insets. */
-html[data-native-chrome="1"] :is(.auth-page, .global-search-page) {
+html[data-native-chrome="1"] .global-search-page {
   padding: var(--native-top, 0px) var(--native-right, 0px) var(--native-bottom, 0px) var(--native-left, 0px);
+}
+/* Standalone pages include full project management, account and legal pages.
+   Borders reserve the native bar without replacing each page's own padding.
+   The file explorer is already inside the inset workbench. */
+html[data-native-chrome="1"] [data-dotted-page]:not(.wb-app *) {
+  border: solid transparent;
+  border-width: var(--native-top, 0px) var(--native-right, 0px) var(--native-bottom, 0px) var(--native-left, 0px);
 }
 html[data-native-chrome="1"] .global-search-web-navigation { display: none; }
 body:has(.wb-exit-focus) .app-update-ready {

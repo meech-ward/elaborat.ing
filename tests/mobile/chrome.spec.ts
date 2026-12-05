@@ -50,4 +50,10 @@ test("native file actions use the active scope and report full-screen changes", 
   await expect(search).toBeVisible()
   // UIKit already supplies the title and Home control above the web content.
   expect((await search.boundingBox())!.y).toBeLessThan(150)
+  for (const route of ["/", "/privacy"]) {
+    await page.goto(phoneOrigin + route)
+    const header = page.locator('[data-slot="app-bar"]')
+    await expect(header).toBeVisible()
+    expect((await header.boundingBox())!.y).toBeGreaterThanOrEqual(88)
+  }
 })

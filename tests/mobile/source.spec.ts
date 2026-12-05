@@ -111,6 +111,8 @@ test("native D2 source uses the diagram's completions, draft and generated-file 
 })
 
 test("large source keeps exact offline edits and hands off to full code tools", async ({page}) => {
+  // An emulated iPhone uses Apple's editor shortcuts even on a Linux CI host.
+  const modifier = test.info().project.name.startsWith("iphone-") ? "Meta" : "ControlOrMeta"
   const fake = await fakeSupabase(page)
   const id = crypto.randomUUID()
   const path = "field-notes.txt"
@@ -126,7 +128,7 @@ test("large source keeps exact offline edits and hands off to full code tools", 
   expect(await metadata(page)).toBeNull()
   await expect(area).toHaveAttribute("contenteditable", "false")
   await page.getByRole("button", { name: "Edit source", exact: true }).click()
-  await area.press("ControlOrMeta+End")
+  await area.press(`${modifier}+End`)
   fake.offline = true
   await page.keyboard.insertText(" in Montréal")
   await page.getByRole("button",{name:"Undo",exact:true}).click()
@@ -139,7 +141,7 @@ test("large source keeps exact offline edits and hands off to full code tools", 
   // Put the caret after "One", immediately before its lone CR. All surrounding
   // breaks must survive a no-edit handoff, an actual Monaco edit and a save.
   await area.focus()
-  await area.press("ControlOrMeta+Home")
+  await area.press(`${modifier}+Home`)
   await area.press("ArrowDown")
   await area.press("ArrowDown")
   await area.press("End")
