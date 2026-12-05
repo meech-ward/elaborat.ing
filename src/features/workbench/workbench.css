@@ -366,3 +366,36 @@ above the choices. */
   --color-on-primary-container: var(--tool-on-ink);
   --color-surface-low: var(--island);
 }
+
+/* The current iOS shell owns the system bar and reports its actual bounds.
+   Older shells and ordinary browsers keep the shared safe-area layout. */
+html[data-native-chrome="1"] .wb-app {
+  padding: var(--native-top, 0px) var(--native-right, 0px) var(--native-bottom, 0px) var(--native-left, 0px);
+}
+html[data-native-chrome="1"] .wb-app[data-compact="true"] .wb-session,
+html[data-native-chrome="1"] .wb-app[data-compact="true"] .wb-native-stage:not(:has(.excalidraw)) { padding-top: 0; }
+html[data-native-chrome="1"] .wb-app[data-compact="true"] [data-canvas-stage] { --canvas-area-top: 0px; }
+html[data-native-chrome="1"] [data-files-screen] { top: var(--native-top, 0px); bottom: var(--native-bottom, 0px); }
+html[data-native-chrome="1"] .wb-app[data-compact="true"][data-focus="true"],
+.wb-app[data-compact="true"][data-focus="true"] { padding: 0; }
+.wb-app[data-compact="true"][data-focus="true"] .wb-session,
+.wb-app[data-compact="true"][data-focus="true"] .wb-native-stage:not(:has(.excalidraw)) { padding-top: 0; }
+.wb-app[data-compact="true"][data-focus="true"] [data-slot="phone-header"] { display: none; }
+.wb-exit-focus { position: absolute; z-index: 35; right: max(12px, env(safe-area-inset-right)); bottom: max(12px, var(--native-bottom, env(safe-area-inset-bottom))); }
+@media (max-width: 650px), (pointer: coarse) and (max-height: 500px) {
+  /* Commented passages remain marked and open their thread in the document.
+     A separate desktop marker column must not shrink a phone's reading area. */
+  .rendered-comment-rail { display: none; }
+}
+@media (pointer: coarse) and (max-height: 500px) {
+  .wb-app[data-compact="true"] [data-slot="phone-header"] { padding: 6px 10px; }
+  .wb-app[data-compact="true"] .wb-session,
+  .wb-app[data-compact="true"] .wb-native-stage:not(:has(.excalidraw)) { padding-top: 52px; }
+  html[data-native-chrome="1"] .wb-app[data-compact="true"] .wb-session,
+  html[data-native-chrome="1"] .wb-app[data-compact="true"] .wb-native-stage:not(:has(.excalidraw)),
+  .wb-app[data-compact="true"][data-focus="true"] .wb-session { padding-top: 0; }
+}
+/* Keep Source's editing controls reachable when its native bar is hidden. */
+.wb-app[data-compact="true"][data-focus="true"] .touch-source [aria-label="Source tools"] {
+  padding-top: env(safe-area-inset-top);
+}

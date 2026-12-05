@@ -4,6 +4,7 @@ import { APP_URL } from "../browser/urls.ts"
 import { commentInstallScript } from "../../mobile/src/commentBridge.ts"
 import { createCommentSession } from "../../mobile/src/commentSession.ts"
 
+import { showView } from "../browser/views.ts"
 import { phoneOrigin, phoneBackend } from "./httpsWorkbench.ts"
 
 const notePath = "field-notes.md"
@@ -108,4 +109,29 @@ test("a phone shell without native comments can still post on the selected passa
   await field.press("ControlOrMeta+Enter")
   await expect(sheet.getByText("Mark this on the map.", { exact: true })).toBeVisible()
   expect(fake.comments.threads.map(thread => thread.anchor)).toMatchObject([{ kind: "text", quote: { exact: quote } }])
+})
+
+
+test("source selection posts through the native comment bridge and retains an inline thread mark", async ({ page }) => {
+  const { fake } = await openPhoneNote(page)
+  const bridge = await installBridge(page)
+  await showView(page, "Source")
+  const input = page.getByRole("textbox", { name: "Source text" })
+  await expect(input).toHaveAttribute("contenteditable", "false")
+  await input.click()
+  await input.press("ControlOrMeta+Home")
+  await page.keyboard.press("ArrowDown")
+  await page.keyboard.press("ArrowDown")
+  await page.keyboard.press("Home")
+  await page.keyboard.press("Shift+End")
+  await page.getByRole("button", { name: "Comment", exact: true }).click()
+  await expect.poll(bridge.state).toMatchObject({ mode: "compose", quote, canWrite: true })
+  await bridge.send("Source comments stay attached.")
+  await bridge.reveal()
+  const mark = input.getByRole("button", { name: `Open comment on ${quote}` })
+  await expect(mark).toBeVisible()
+  await expect(input).toHaveAttribute("contenteditable", "false")
+  await mark.click()
+  await expect.poll(bridge.state).toMatchObject({ mode: "thread", quote })
+  expect(fake.requests.filter(request => request.url().endsWith("/rpc/add_comment"))).toHaveLength(1)
 })

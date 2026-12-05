@@ -1,5 +1,5 @@
 import { Link, useMatchRoute, useNavigate } from "@tanstack/react-router"
-import { Settings } from "lucide-react"
+import { Search, Settings } from "lucide-react"
 import { useState } from "react"
 import { buttonVariants } from "@/components/ui/button"
 import { AccountPill, AppBar, Banner, IconButton } from "@/features/design-system"
@@ -36,6 +36,7 @@ export function AccountHeader() {
       <AppBar
         home={home}
         actions={
+          <><Link to="/search" aria-label="Search projects and documents" className={buttonVariants({ variant: "ghost", size: "icon" })}><Search aria-hidden="true" /></Link>
           <AccountPill
             email={state.email ?? "your account"}
             menu={[
@@ -51,6 +52,7 @@ export function AccountHeader() {
               },
             ]}
           />
+          </>
         }
         below={error && <Banner tone="danger">Not signed out: {error}</Banner>}
       />

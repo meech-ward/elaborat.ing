@@ -25,7 +25,7 @@ export function AuthPage({
   children: ReactNode
 }) {
   return (
-    <DottedPage className="flex flex-col">
+    <DottedPage className="auth-page flex flex-col">
       <AccountHeader />
       <main className="flex flex-1 justify-center px-3 pt-[6vh] pb-12 sm:px-4 sm:pt-[10vh]">
         <Card className="h-fit w-full max-w-[400px] gap-5">

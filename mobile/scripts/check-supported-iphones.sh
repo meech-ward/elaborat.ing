@@ -26,6 +26,9 @@ while IFS= read -r revision; do
     # after saving. The latter patch changes only test timing and its import.
     git show aab62abf30d4ae363945797ad8abdc90372976dd:mobile/src/package.json > "$release_dir/mobile/src/package.json"
     git show --format= 4283cf31c48553c3742ea1e45de17d94c71ddfc8 -- tests/mobile/workbench.spec.ts | git -C "$release_dir" apply
+    # Touch Source now uses CodeMirror. Adapt only browser DOM interactions;
+    # keep the shipped native bridge/controllers and exact-byte assertions.
+    git -C "$release_dir" apply --unidiff-zero "$root/mobile/compat/0.1-touch-source-tests.patch"
   fi
   cp -R dist "$release_dir/dist"
   if [[ -d dist-sandbox ]]; then cp -R dist-sandbox "$release_dir/dist-sandbox"; fi

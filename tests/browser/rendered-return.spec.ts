@@ -60,7 +60,7 @@ function journeys() {
     const saved = saves(fake)
 
     await showView(page, "Source")
-    await expect(page.locator(".monaco-editor:visible")).toBeVisible()
+    await expect(page.locator(".monaco-editor:visible, .touch-source:visible .cm-editor")).toBeVisible()
     await showView(page, "Rendered")
     await expect(page.locator(FRAME)).toBeVisible()
     await expect.poll(async () => Math.abs((await scrollTop(page)) - before)).toBeLessThanOrEqual(2)

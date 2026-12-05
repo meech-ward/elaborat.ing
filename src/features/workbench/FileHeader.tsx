@@ -1,4 +1,5 @@
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
+import { useNativeFileHeader } from "./nativeChrome";
 import { MoreHorizontal, Save } from "lucide-react";
 import {
   ActionMenu,
@@ -61,7 +62,11 @@ export function FileHeader({
   const showHistory = useFileHistory();
   const fileActions = showHistory ? [...actions, { label: "Version history", onSelect: () => showHistory(path) }] : actions;
   useFileActions(path, fileActions);
+  const comments = useRef<HTMLDivElement>(null);
+  const native = useNativeFileHeader({ path, active, view, save, actions: fileActions,
+    comments: () => comments.current?.querySelector<HTMLButtonElement>("[data-comments-toggle]")?.click() });
   const desktop = useDesktopFrame();
+  if (native) return <div hidden ref={comments}><CommentsToggle size="touch" /></div>;
   if (desktop)
     return (
       <TablineActions active={active}>
@@ -90,7 +95,7 @@ export function FileHeader({
       <CommentsToggle size="touch" />
       {import.meta.env.VITE_CHATGPT_PLAN && <AssistantToggle size="touch" />}
       <ActionMenu
-        entries={fileActions}
+        entries={[...fileActions, { label: "Full screen", onSelect: () => window.dispatchEvent(new Event("elaborating:toggle-focus:v1")) }]}
         choice={choice}
         contentProps={{ align: "end", "aria-label": "File actions" }}
         trigger={

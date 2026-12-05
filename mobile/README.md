@@ -1,7 +1,7 @@
 # elaborat.ing for iOS and Android
 
 The iPhone app opens the same projects and saved files as elaborat.ing on
-the web. It has a native project library, file finder, source editor, note
+the web. It has a native project library, UIKit navigation, file finder, note
 comment sheet, deep links and iOS sharing. The workbench supplies rich editing,
 Excalidraw, D2, account permissions, offline sync and the Google Docs exporter.
 The candidate native features require the matching HTTPS workbench.
@@ -9,11 +9,21 @@ The candidate native features require the matching HTTPS workbench.
 
 ### Try the library and source editor
 
-Open **Projects** to search or create a project, or choose **Start writing** for
-the device-local workspace. Open a note, choose **Source**, type and tap
-**Save**. **Done** returns to the original file. **Source tools** opens undo,
-redo, suggestions and the full editor. Native typing has SQLite recovery
-if iOS interrupts the app before the workbench acknowledges an edit.
+Open **Home** to browse projects and their categories, or choose **Start writing**
+for the device-local workspace. The library loads more projects as you scroll.
+The magnifying glass searches project titles, file names and document contents.
+
+Open a note and choose **Source** in **File actions**. Source stays in the same
+page with highlighted, wrapped code. **Edit source** enables typing; **Done
+editing** dismisses the keyboard. **Save** uses the shared document and sync
+queue. **More tools** opens the desktop editor with the same text and selection.
+An older native editor with an unacknowledged SQLite draft opens its recovery
+flow before switching to the new inline editor.
+
+Use **Home** or the native back gesture to return to the library. Dirty or busy
+documents use the explicit departure guard before leaving. **Full screen**
+hides the navigation bar; the floating exit button restores it. The rendered
+page keeps **Insert block** within reach while reading.
 
 ### Try the native comments candidate
 
@@ -27,7 +37,8 @@ and workbenches use the existing web composer.
 
 ### Files, history and project transfers
 
-From an open file, tap **Back to files and projects**. Each file or folder
+From an open file, choose **File actions → Manage files**, or **Files → Manage
+files**. Each file or folder
 has an actions menu for operations such as Rename and Move. An open file
 also offers **Close file**. A dirty file asks before discarding its edits.
 
@@ -272,6 +283,42 @@ domain and a signed device. A cold install contacts the workbench before it
 can prepare offline content.
 
 ## Validation record
+
+### December 5 mobile polish candidate
+
+Version 0.2.0 uses UIKit navigation, a continuous project library, shared
+project/document search and inline highlighted Source. The installed Release
+was tested on a dedicated iPhone 16 Pro Max simulator running iOS 27.0, against
+an HTTPS build of the matching workbench.
+
+- The native navigation checks exercised cancelled and completed interactive
+  back gestures, dirty-draft protection, keyboard dismissal, full screen,
+  portrait, landscape and dark appearance.
+- Password sign-in, filename search, inline editing, Save and reopening ran
+  against the hosted backend. An independent API read verified the simulator's
+  saved text and retained original content at revision 2. The synthetic QA
+  project was archived; the existing Apple Review project was preserved.
+- The root unit suite passed 1,950 tests with 13 skips. The native suite passed
+  all 43 tests. TypeScript, lint, Expo dependency checks, both platform exports,
+  chat-card regeneration and all seven first-paint bundle checks passed.
+- The shipped 0.1 iPhone bridge passed all 22 compatibility journeys against
+  the candidate workbench. Its archived tests have a narrow DOM-interaction
+  patch for CodeMirror; the archived bridge code and exact-byte save assertions
+  remain unchanged.
+- Phone-browser coverage includes direct/warm email links, expired-link recovery,
+  Source comments and selection, incoming-save reading continuity, search,
+  insertion, native menu scoping, full screen and landscape. The final CI run
+  supplies the complete browser and native-build release result.
+
+The embedded projects page measured 266.6 kB gzip, just above its previous
+266 kB limit. Its budget is now 280 kB, the prescribed 5% margin, to cover the
+shared project/category metadata and search entry point. Other budgets are
+unchanged. CodeMirror, Monaco, charts and compilers remain outside first paint.
+
+No physical iPhone was available for this update. A real Proton Mail tap,
+verified iOS universal-link dispatch, dictation/VoiceOver and an upgrade with
+an existing device draft are distinct physical acceptance checks; simulator
+results do not claim those checks passed.
 
 On November 25, 2026, version 0.1.0 was built from the working tree based on
 `3cc8b66` using Expo SDK 58, React Native 0.88.1 and Xcode 27.1. The iOS

@@ -5,9 +5,15 @@ import { showView } from "./views.ts"
 
 const path = "notes/long.md"
 const text = `# Reading source\n\n${Array.from({ length: 90 }, (_, index) => `Paragraph ${index + 1}: a line that stays in place while another person saves.`).join("\n\n")}\n`
-const editor = (page: Page) => page.locator(".monaco-editor:visible").first()
+const editor = (page: Page) => page.locator(".monaco-editor:visible, .touch-source:visible .cm-editor").first()
 
 async function scrollSource(page: Page, distance: number) {
+  const touch = page.locator(".touch-source:visible .cm-scroller")
+  if (await touch.count()) {
+    await touch.evaluate((element, amount) => { element.scrollTop += amount }, distance)
+    await expect.poll(() => touch.evaluate(element => element.scrollTop)).toBeGreaterThan(0)
+    return
+  }
   if (page.context().browser()?.browserType().name() !== "webkit") {
     await page.mouse.wheel(0, distance)
     return
@@ -26,6 +32,7 @@ async function scrollSource(page: Page, distance: number) {
 
 async function selectedSourceText(page: Page) {
   return editor(page).evaluate(element => {
+    if (element.classList.contains("cm-editor")) return window.getSelection()?.toString() ?? null
     const native = element.querySelector(".native-edit-context") as (HTMLElement & {
       editContext?: { text: string; selectionStart: number; selectionEnd: number }
     }) | null
@@ -38,8 +45,8 @@ async function selectedSourceText(page: Page) {
 
 async function sourceLines(page: Page) {
   return editor(page).evaluate(element => {
-    const viewport = element.getBoundingClientRect()
-    return [...element.querySelectorAll(".view-line")].map(line => ({
+    const viewport = (element.querySelector(".cm-scroller") ?? element).getBoundingClientRect()
+    return [...element.querySelectorAll(".view-line, .cm-line")].map(line => ({
       text: (line.textContent ?? "").replaceAll("\u00a0", " "),
       top: line.getBoundingClientRect().top - viewport.top,
       bottom: line.getBoundingClientRect().bottom - viewport.top,
@@ -79,7 +86,11 @@ for (const staleCaret of [false, true]) test(`source reading keeps its visible l
   await page.goto(new URL(`projects/${id}/${path}`, APP_URL).href)
   await showView(page, "Source")
   await expect(editor(page)).toBeVisible()
-  if (staleCaret) await editor(page).locator(".view-line").filter({ hasText: "# Reading source" }).click()
+  if (staleCaret) {
+    const edit = page.getByRole("button", { name: "Edit source", exact: true })
+    if (await edit.isVisible()) await edit.click()
+    await editor(page).locator(".view-line, .cm-line").filter({ hasText: "# Reading source" }).click()
+  }
   await editor(page).hover()
   const deep = async () => (await sourceLines(page)).some(line => /^Paragraph (?:[3-9]\d)/.test(line.text))
   // Monaco advances wheel events in bounded steps instead of using their raw distance.
@@ -113,8 +124,10 @@ test("source selection stays on unchanged words when a remote save edits both en
   await showView(page, "Source")
   await expect(editor(page)).toBeVisible()
   await editor(page).hover()
-  const target = editor(page).locator(".view-line").filter({ hasText: /^Paragraph\s35:/ })
+  const target = editor(page).locator(".view-line, .cm-line").filter({ hasText: /^Paragraph\s35:/ })
   for (let step = 0; step < 150 && !await target.isVisible(); step++) await scrollSource(page, 100)
+  const edit = page.getByRole("button", { name: "Edit source", exact: true })
+  if (await edit.isVisible()) await edit.click()
   // Select the same word using the input supported by each browser.
   // Android's native text input handles Home; iPhone does not send it to
   // Monaco, so use its direct word selection as on desktop.
@@ -130,7 +143,7 @@ test("source selection stays on unchanged words when a remote save edits both en
   // Replacing the selection proves that its actual range, not just its
   // appearance or the viewport, stayed on the unchanged words.
   await page.keyboard.insertText("Reading")
-  await expect(editor(page).locator(".view-line").filter({ hasText: /^Reading\s35:/ })).toBeVisible()
+  await expect(editor(page).locator(".view-line, .cm-line").filter({ hasText: /^Reading\s35:/ })).toBeVisible()
   await page.getByRole("button", { name: "File actions", exact: true }).click()
   await page.getByRole("menuitem", { name: "Save", exact: true }).click()
   await expect.poll(() => fake.server.content(id, path)).toBe(changed.replace("Paragraph 35:", "Reading 35:"))

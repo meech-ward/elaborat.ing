@@ -21,6 +21,28 @@ explains how native input and shared document operations work together.
 The [Mac proposal](macos-plan.md) applies that principle to SwiftUI windows
 and a shared editor pane. It is an option for future work.
 
+**Native navigation and source (December 2026 decision).**
+The iPhone shell uses UIKit's `UINavigationController` for the library
+and workspace, through a small local Expo view module. UIKit owns the bar,
+push/pop animation and interactive back gesture. The adapter retains the
+existing React children and WebView when the workspace is behind the library.
+This is deliberate: a conventional navigation stack that unmounts its WebView
+on pop would discard its live bridge, pending edits and document view state.
+The workbench remains attached to the window while hidden, as required by
+the native edit acknowledgement flow. Dirty or busy editors disable the
+interactive pop; explicit navigation still runs the shared departure guards.
+Native chrome is capability-detected, so older shells retain the web controls.
+Touch source uses a lazy CodeMirror view of the same source buffer, history
+and revision-checked saves. It opens in reading mode with an explicit editing
+action; desktop keeps Monaco. Its read-only view preserves the reading position
+across incoming edits and rendered/source switches. Native menu commands are
+scoped to the current file and yield while a dialog or the file manager owns
+input. See the [validation record](../mobile/README.md#validation-record) for
+simulator evidence and the remaining physical-device checks.
+[UIKit navigation](https://developer.apple.com/documentation/uikit/uinavigationcontroller) ·
+[Expo native views](https://docs.expo.dev/modules/native-view-tutorial/) ·
+[CodeMirror editing and read-only facets](https://codemirror.net/docs/ref/)
+
 **D2 on iPhone WebKit.** The pinned Go/Wasm compiler can overflow the worker's
 stack during initialization. On that specific startup failure the workbench
 runs the same assets in an opaque, network-disabled sandboxed frame, using a

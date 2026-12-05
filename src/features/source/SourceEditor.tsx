@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { SOURCE_TEXT_LIMIT } from "../../../shared/sourceContract";
 import type { DocumentSnapshot, SourcePatch } from "@/features/document";
 import type { CommentMark, NoteCommentRequest } from "@/features/comments";
 import { Banner, BannerAction, LoadingLine, type Shortcut } from "@/features/design-system";
@@ -92,7 +91,7 @@ const codeEditor = moduleLoader(() => import("./MonacoSourceEditor"));
 
 /** Start loading the code editor, for example when the pointer reaches the view switch. */
 export function preloadSourceEditor(): void {
-  codeEditor.preload();
+  (window.matchMedia("(pointer: coarse)").matches ? touchEditor : codeEditor).preload();
 }
 
 /**
@@ -123,7 +122,7 @@ export function SourceEditor(props: SourceEditorProps) {
   // composition and history if later typing crosses the native bridge's limit.
   const [mode, setMode] = useState<"touch" | "code" | "code-with-touch-controls" | null>(null);
   if (visible && !mode) {
-    setMode(documentText.length > SOURCE_TEXT_LIMIT && window.matchMedia("(pointer: coarse)").matches ? "touch" : "code");
+    setMode(window.matchMedia("(pointer: coarse)").matches ? "touch" : "code");
   }
   const pendingPlace = useRef<NotePlace | null>(null);
   const originalShown = props.onShown;

@@ -93,28 +93,34 @@ installed-app and physical-device results.
 ### iPhone library, source and sync
 
 The native project library reads the same account's project list as Home. It
-can search, create and open projects and open the device-local workspace.
-Full library opens the shared interface for invitations, members, categories
-and settings. File search and deep links enter the same guarded router.
+shows categories, filters titles and loads more rows while scrolling. Manage
+opens the shared interface for invitations, members and settings. Global
+search matches project titles, file names and document contents through the
+existing access-controlled services; offline search uses cached titles and
+file names. File search and deep links enter the same guarded router.
 
-The Source button opens an iOS multiline text input for supported text files,
-including Markdown, MDX and D2, up to 262,144 UTF-16 code units. It sends
-range edits, undo, redo, completion requests and explicit Save to the active
-workbench editor. Rendered editing, graphics and the full source tools remain
-available in the shared workspace. D2 Save preserves an existing layout;
-Regenerate explicitly rebuilds it. Files over this limit use a touch text field in the shared workbench with
-the same source buffer, undo and saves. Full code editor opens the desktop
-tools when needed. Physical keyboard, dictation, marked text and large-file usability
-are part of device acceptance.
+UIKit owns the Home/workspace navigation stack, bar, menus and interactive
+back gesture. The persistent workbench remains mounted behind Home so its
+bridge and pending edits survive a native transition. Actual navigation-bar
+bounds and safe-area insets reach the workbench through a scoped bridge.
+Full screen hides the bar while keeping its exit available. Native menus
+reject stale document scopes and disabled actions. Older shells retain the
+web controls. Android continues to use the shared compact workbench.
 
-SQLite holds the last unacknowledged text and in-flight edit, keyed by
-origin, account partition, project and stable file identity. A checkpoint and
-bounded replacements avoid rewriting whole documents on typical keystrokes.
-A divergent recovered draft shows both options before replacing the current
-document. Confirmed drafts and saved revisions go through the workbench's
-existing IndexedDB and sync queue. Deleting an account asks the phone to
-clear its recovery records. Signing out preserves that account's local work
-for its next sign-in, following the web behavior.
+Source opens in place using a lazy CodeMirror view on touch devices. Syntax
+highlighting, wrapping, selection, undo, redo and saves share the existing
+source buffer. Reading mode does not open the keyboard; Edit source enables
+input and Done editing blurs it. More tools transfers text and selection to
+Monaco. D2 Save preserves the layout; Regenerate explicitly rebuilds it.
+Remote saves preserve the visible source line independently of an old caret.
+
+Earlier iOS source sheets used a native multiline input and SQLite recovery
+for unacknowledged edits. Those recovery records remain supported: a pending
+journal opens that recovery flow before inline source. Current inline editing
+uses the workbench's IndexedDB draft and sync queue, like rendered editing.
+Deleting an account clears its recovery records; signing out preserves its
+local work for the next sign-in. Physical dictation, marked text and mail-app
+link handling still require device acceptance beyond simulator checks.
 
 Backgrounding the app requests a draft flush. Returning to the app rechecks
 project access, open files and discussions because a sleeping phone can miss

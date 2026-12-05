@@ -59,6 +59,7 @@ export async function receiveTestImage(server: FakeProjectServer, url: URL, byte
 
 /** The one-time code the stand-in Auth accepts for `person`. */
 export const otpCode = "123456"
+export const emailTokenHash = "synthetic-email-token-hash-123456"
 
 type Options = {
   server?: FakeProjectServer
@@ -283,7 +284,7 @@ export async function fakeSupabase(page: Page, options: Options = {}): Promise<F
       }
       if (path.endsWith("/verify")) {
         const body = request.postDataJSON() ?? {}
-        if (body.email === person.email && body.token === otpCode) return json(route, session())
+        if (body.email === person.email && body.token === otpCode || body.type === "email" && body.token_hash === emailTokenHash) return json(route, session())
         return json(route, { code: 403, error_code: "otp_expired", msg: "Token has expired or is invalid" }, 403)
       }
       // A provider sign-in starts with the browser going to Auth's authorize URL.
@@ -430,6 +431,15 @@ export async function fakeSupabase(page: Page, options: Options = {}): Promise<F
     // Table reads (everything fits in the first page here)
     if (url.searchParams.has("or") || (path.endsWith("/project_folders") && query("path", "gt") !== undefined)) return json(route, [])
     const projectId = query("project_id", "eq")
+    if (!projectId && path.endsWith("/project_files") && query("path", "ilike")) {
+      const pattern = query("path", "ilike")!.slice(1, -1).replace(/\\(.)/g, "$1").toLocaleLowerCase()
+      const matches = [...server.projects.values()]
+        .filter(project => project.owner === person.id || project.members.get(person.id)?.acceptedAt)
+        .flatMap(project => [...project.files.values()].filter(file => file.path.toLocaleLowerCase().includes(pattern))
+          .map(file => ({ project_id: project.id, path: file.path })))
+        .sort((a, b) => a.path.localeCompare(b.path)).slice(0, 50)
+      return json(route, matches)
+    }
     // Who last changed some files: `path=in.(a,"b,c")`, quoted where a value has a comma or parenthesis.
     if (projectId && path.endsWith("/project_files") && url.searchParams.get("select")?.includes("updated_by")) {
       const list = query("path", "in") ?? "()"

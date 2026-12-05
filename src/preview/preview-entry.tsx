@@ -747,6 +747,25 @@ function blockPositionAt(event: globalThis.MouseEvent | ClipboardEvent | DragEve
   const position = view.state.doc.resolve(view.posAtDOM(block, 0));
   return position.depth ? position.before(1) : position.pos;
 }
+function insertionPosition(): number | null {
+  // The desktop end-of-document button retains its existing insertion point.
+  if (!matchMedia("(pointer: coarse)").matches) return null;
+  const view = fluidEditor?.view;
+  if (!view || fluidEditor?.hasPendingEdits) return null;
+  const selection = window.getSelection();
+  if (view.hasFocus() && selection?.anchorNode && view.dom.contains(selection.anchorNode)) {
+    const position = view.state.doc.resolve(view.posAtDOM(selection.anchorNode, selection.anchorOffset));
+    return position.depth ? position.before(1) : position.pos;
+  }
+  let block: Element | null = null;
+  for (const child of view.dom.children) {
+    if (child.getBoundingClientRect().top > innerHeight / 2) break;
+    block = child;
+  }
+  if (!block) return -1;
+  const position = view.state.doc.resolve(view.posAtDOM(block, 0));
+  return position.depth ? position.before(1) : position.pos;
+}
 /** The fluid render epoch the editor shows; -1 before its first render. */
 let shownEpoch = -1;
 /** What a newer saved version added, writing in (typeIn.ts). */
@@ -1032,7 +1051,7 @@ async function renderDocument(pending: PendingRender): Promise<void> {
       root.render(
         <StrictMode>
           <DocumentBody key={`${bodyScope}:${bodyGeneration}`} content={Content} />
-          <BlockPicker blockPositionAt={blockPositionAt} />
+          <BlockPicker blockPositionAt={blockPositionAt} insertionPosition={insertionPosition} />
         </StrictMode>,
       );
       });

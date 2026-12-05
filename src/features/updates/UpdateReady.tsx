@@ -29,7 +29,7 @@ export function UpdateReady() {
   return (
     // A small floating panel at the bottom right holding the button in the
     // callout's colours (accentSoft), as the library draws news to act on.
-    <FloatingPanel render={<div role="status" />} className="fixed right-4 bottom-12 z-40 p-1.5">
+    <FloatingPanel render={<div role="status" />} className="app-update-ready fixed right-4 bottom-12 z-40 p-1.5">
       <Button
         variant="ghost"
         className="h-auto rounded-tile bg-accent-soft px-3 py-2.5 text-accent-soft-text hover:bg-accent-soft hover:text-accent-soft-text hover:underline active:bg-accent-soft"

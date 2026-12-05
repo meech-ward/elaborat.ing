@@ -12,6 +12,15 @@ body {
   background-color: var(--color-background);
   color: var(--color-foreground);
 }
+/* These routes can be the first screen in the installed shell, before the
+   workbench stylesheet has loaded. UIKit reports its actual bar and insets. */
+html[data-native-chrome="1"] :is(.auth-page, .global-search-page) {
+  padding: var(--native-top, 0px) var(--native-right, 0px) var(--native-bottom, 0px) var(--native-left, 0px);
+}
+html[data-native-chrome="1"] .global-search-web-navigation { display: none; }
+body:has(.wb-exit-focus) .app-update-ready {
+  bottom: calc(max(12px, var(--native-bottom, env(safe-area-inset-bottom))) + 60px);
+}
 
 /* The editor panes scroll internally; the page itself must never overflow
    horizontally at 390px. min-w-0 on the flex children does the real work. */
