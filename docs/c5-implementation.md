@@ -308,3 +308,34 @@ Development-signed Release 0.2.0 build 3 is prepared for the same preview
 origin. Its signature, bundled JavaScript, associated domains and provisioning
 for the owner's phone were verified. The phone remains on build 2. No new
 web publication, TestFlight upload or production deployment occurred.
+
+## Internal TestFlight delivery, December 11
+
+At the owner's request, the verified preview archive was exported through
+Xcode's standard App Store Connect distribution flow with internal testing
+only enabled. The source is committed as `6551049` on `codex/c5-native-design`.
+The existing archive preserves its explicitly configured preview origin,
+associated domains and build number; the committed defaults still target
+production. No new web deployment or Git push was part of this upload.
+
+Apple accepted version **0.2.0 (3)** and finished processing it. App Store
+Connect shows **Testing** in the existing **Personal devices** internal group,
+with the owner already enrolled. Automatic distribution assigned the build.
+The testing notes were saved and read back. Open TestFlight, select
+elaborat.ing and update to build 3.
+
+The exact uploaded IPA passed strict/deep signature verification and has an
+App Store distribution profile, beta reporting enabled and debugging disabled.
+Its bundled JavaScript matches the tested archive byte for byte. IPA SHA-256:
+`3be57f5292399574116ee0125d0cc24348ed3e7dd5f31b884bdc7bf822da239f`.
+
+Xcode reported nonblocking missing upstream dSYMs for React,
+ReactNativeDependencies and Hermes. Apple accepted the build; crash
+symbolication within those dependencies remains a follow-up. The app's
+release receipt, upload logs and signed IPA are retained locally; signing
+material and raw logs remain in ignored storage.
+
+The corrected build was not installed by the agent on the disconnected phone.
+Physical header acceptance, an in-place TestFlight update with retained drafts,
+and the previously recorded manual accessibility checks remain open. The
+local design handoff now links the TestFlight receipt and current availability.

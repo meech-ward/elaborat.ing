@@ -295,8 +295,12 @@ December 11 C5 follow-up: the iOS WebView now supplies an adaptive native
 background so UIKit's frosted header stays dark above a dark document. The
 rendered-header regression fails before the correction and passes afterward
 in Dark, Light and System modes, with both system appearances and cold
-launches. Document/canvas full screen and both landscapes pass. Signed
-development build 0.2.0 (3) is prepared; the owner's phone still has build 2.
+launches. Document/canvas full screen and both landscapes pass. Version
+0.2.0 (3) is uploaded, processed and available in the internal **Personal
+devices** TestFlight group. It uses the same C5 preview as the directly
+installed build 2; production web is unchanged. The uploaded IPA's signature,
+distribution profile, version and bundled JavaScript were verified. The
+corrected header still needs the owner's physical-phone acceptance.
 Back-swipe code is unchanged following the owner's report that it works.
 See the [C5 record](../docs/c5-implementation.md) for remaining acceptance.
 

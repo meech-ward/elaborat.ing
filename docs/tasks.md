@@ -741,6 +741,11 @@ See the scope for exact evidence and remaining host-specific checks.
 
 ## Small things
 
+- Restore upstream React, ReactNativeDependencies and Hermes dSYMs for iOS
+  distribution. The December 11 TestFlight upload of 0.2.0 (3) succeeded with
+  missing-symbol warnings; verify matching UUIDs and symbol upload so crashes
+  inside these dependencies can be symbolicated. See the
+  [delivery record](c5-implementation.md#internal-testflight-delivery-december-11).
 - Measure hosted supersession/disconnect-to-browser-cleanup timing with
   `enable_request_signal`. Keep the distinction between two database leases
   and actual provider browser overlap explicit.
