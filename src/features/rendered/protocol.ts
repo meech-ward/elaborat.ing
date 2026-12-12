@@ -577,6 +577,7 @@ export const parentMessageSchema = z.union([
   }),
   z.object({
     kind: z.literal("reading-preferences"),
+    nativeControls: z.optional(z.boolean()),
     session: z.string().check(z.minLength(8)),
     preferences: readingPreferencesSchema,
     bottomInset: z.optional(whole.check(z.maximum(256))),
@@ -584,6 +585,7 @@ export const parentMessageSchema = z.union([
     immersive: z.optional(z.boolean()),
     textScale: z.optional(z.number().check(z.minimum(0.5), z.maximum(4))),
   }),
+  z.object({ kind: z.literal("insert-menu"), session: z.string().check(z.minLength(8)) }),
   z.object({
     kind: z.literal("authoring-paths"),
     session: z.string().check(z.minLength(8)),

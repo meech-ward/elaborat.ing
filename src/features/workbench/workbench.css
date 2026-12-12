@@ -459,3 +459,9 @@ html[data-native-surface="1"] .wb-app[data-compact="true"]:not([data-focus="true
 }
 
 .canvas-save-failure { position: absolute !important; z-index: 40 !important; top: max(80px, var(--native-top, 0px)); inset-inline: 16px; max-height: 35%; overflow: auto; }
+
+/* UIKit owns the installed app's navigation material and device-edge controls. */
+html[data-native-chrome="1"] .wb-app[data-compact="true"] .wb-session::after { display: none; }
+html[data-native-edge-controls="1"] :is(.wb-focus-control, .wb-view-controls) { display: none; }
+html[data-native-surface="1"], html[data-native-surface="1"] body { height: 100%; overflow: hidden; overscroll-behavior: none; }
+html[data-native-surface="1"] .wb-app { position: fixed; inset: 0; height: 100%; }

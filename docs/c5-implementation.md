@@ -375,3 +375,22 @@ work to preserve before the preview origin changes.
 The owner's additional Pro Max navigation, scrolling, controls and code-quality
 feedback is tracked in [native corrections](c5-native-corrections.md). Those
 items remain open and are separate from the authentication correction.
+
+### Authentication correction delivered, December 11
+
+0.2.0 (4), source `323a657`, is Testing in the existing Personal devices internal
+group. Apple accepted the upload, processed the build, and saved its authentication
+test notes. The distributed IPA signature, distribution profile, domains and
+bundled JavaScript were verified. Existing passkey and fresh magic-link
+round trips still require the owner’s phone. The new Pro Max issues remain
+open in [native corrections](c5-native-corrections.md).
+
+### Native correction work paused, December 11
+
+The owner requested a pause. The current UI correction candidate is local and
+unfinished; it has not been distributed. Compilation succeeds, but installed
+Pro Max checks fail before reaching document controls/library rows. The full
+[paused handoff](c5-native-corrections.md) records all 12 reported issues,
+confirmed versus suspected causes, changes, failed/pending checks and resume
+order. TestFlight 0.2.0 (4) remains the authentication-only delivery, awaiting
+the owner’s physical passkey and magic-link checks. Resume only when asked.

@@ -1,10 +1,12 @@
-import { useLayoutEffect, useRef } from "react"
+import { useLayoutEffect, useMemo, useRef } from "react"
 import * as z from "zod/mini"
 import { observeMobileWorkspaceInput } from "./mobileWorkspaceInput"
+import { projectPage } from "./projectBrowser"
 import { kindForPath } from "./session"
 
 const request = z.discriminatedUnion("action", [
   z.object({ action: z.literal("probe") }),
+  z.object({ action: z.literal("browse"), key: z.uuid(), folder: z.string().check(z.maxLength(1024)), query: z.string().check(z.maxLength(200)), offset: z.int().check(z.nonnegative()) }),
   z.object({ action: z.literal("open"), key: z.uuid(), path: z.string().check(z.maxLength(1024)) }),
   z.object({ action: z.literal("search"), key: z.uuid(), query: z.string().check(z.maxLength(200)), offset: z.int().check(z.nonnegative()) }),
 ])
@@ -23,8 +25,8 @@ function mobileFilePage(paths: Iterable<string>, query: string, offset: number) 
   return { rows, total }
 }
 
-type Scope = { key: string; projectId: string; route: string }
-type Inventory = { visible: string[]; drafts: string[]; open: (path: string) => void }
+type Scope = { key: string; projectId: string; route: string; title?: string; version?: string }
+type Inventory = { directories?: string[]; visible: string[]; drafts: string[]; open: (path: string) => void }
 
 export function answerMobileFiles(raw: unknown, scope: Scope, inventory: Inventory) {
   const parsed = request.safeParse(raw)
@@ -38,15 +40,21 @@ export function answerMobileFiles(raw: unknown, scope: Scope, inventory: Invento
     open(data.path)
     return true
   }
+  if (data.action === "browse") return projectPage([...visible, ...drafts], inventory.directories ?? [], data.folder, data.query, data.offset)
   // A pending tab with no saved file is already visible in the explorer.
   function *paths() { yield* visible; yield* drafts }
   return mobileFilePage(paths(), data.query, data.offset)
 }
 
-export function useMobileFiles(enabled: boolean, projectId: string, href: string, visible: string[], drafts: string[], open: (path: string) => void) {
-  const names = useRef({ visible, drafts, open })
-  useLayoutEffect(() => { names.current = { visible, drafts, open } }, [visible, drafts, open])
+export function useMobileFiles(enabled: boolean, projectId: string, href: string, visible: string[], drafts: string[], open: (path: string) => void, title?: string, directories: string[] = [], problem: string | null = null) {
+  const inventoryKey = JSON.stringify([visible, drafts, directories])
+  // A list update refreshes the native destination without replacing its route.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const version = useMemo(() => crypto.randomUUID(), [inventoryKey])
+  const names = useRef({ visible, drafts, open, directories })
+  useLayoutEffect(() => { names.current = { visible, drafts, open, directories } }, [visible, drafts, open, directories])
   useLayoutEffect(() => {
+    if (problem) window.dispatchEvent(new CustomEvent("elaborating:project-status:v1", { detail: { projectId, title: title ?? "Project", loading: false, error: problem.slice(0, 2000) } }))
     if (!enabled || window !== window.top || !navigator.userAgent.includes("ElaboratingMobile/")) return
     const route = location.pathname
     let scope: Scope | null = null
@@ -54,7 +62,7 @@ export function useMobileFiles(enabled: boolean, projectId: string, href: string
     function update(checkNow = false) {
       const available = input.allows(checkNow)
       if (available === Boolean(scope)) return
-      scope = available ? { key: crypto.randomUUID(), route, projectId } : null
+      scope = available ? { key: crypto.randomUUID(), route, projectId, title, version } : null
       window.dispatchEvent(new Event("elaborating:file-availability:v1"))
     }
     const handle = (event: Event) => {
@@ -69,5 +77,5 @@ export function useMobileFiles(enabled: boolean, projectId: string, href: string
       window.removeEventListener("elaborating:file-request:v1", handle)
       window.dispatchEvent(new Event("elaborating:file-availability:v1"))
     }
-  }, [enabled, projectId, href])
+  }, [enabled, projectId, href, title, version, problem])
 }

@@ -7,7 +7,7 @@ import { observeMobileWorkspaceInput } from "./mobileWorkspaceInput"
 
 export const nativeChrome = () => typeof document !== "undefined" && window === window.top && document.documentElement.dataset.nativeChrome === "1"
 
-type Header = { path: string; active: boolean; view?: FileHeaderView; save: { disabled: boolean; onSave(): void } | null; actions: readonly MenuEntry[]; status: string; comments(): void }
+type Header = { path: string; active: boolean; view?: FileHeaderView; save: { disabled: boolean; onSave(): void } | null; actions: readonly MenuEntry[]; status: string; canInsert?: boolean; comments(): void }
 export function useNativeFileHeader(header: Header) {
   const native = nativeChrome()
   const bridge = typeof document !== "undefined" && window === window.top && (native || document.documentElement.dataset.nativeSurface === "1")
@@ -24,6 +24,7 @@ export function useNativeFileHeader(header: Header) {
       dirty: Boolean(value.save), saveEnabled: Boolean(value.save && !value.save.disabled),
       status: value.status,
       sourceInput: !value.view || value.view.value === "source",
+      canInsert: Boolean(value.canInsert && value.view?.value === "rendered"),
       surface: value.view?.names === "canvas" && value.view.value !== "source" ? "canvas" : "document",
       actions: [
         ...(value.view?.views.map(mode => ({ id: `view:${mode}`, label: viewLabel(mode, value.view!.names), checked: mode === value.view!.value })) ?? []),
@@ -52,6 +53,7 @@ export function useNativeFileHeader(header: Header) {
       const id: unknown = event.detail.id
       const value = current.current
       if (id === "save") { if (value.save && !value.save.disabled) value.save.onSave() }
+      else if (id === "insert") window.dispatchEvent(new Event("elaborating:insert-block:v1"))
       else if (id === "comments") value.comments()
       else if (id === "files") window.dispatchEvent(new Event("elaborating:show-files:v1"))
       else if (id === "focus") window.dispatchEvent(new Event("elaborating:toggle-focus:v1"))
@@ -78,6 +80,7 @@ export function useNativeFileHeader(header: Header) {
     // The current callback is read from the ref; the scope binds action identity.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bridge, header.active, scope])
-  // Immersive canvases own edge controls. UIKit still owns the destination.
-  return native && !(header.view?.names === "canvas" && header.view.value !== "source")
+  // New shells also own canvas edge buttons; older shells retain the shared
+  // floating header while keeping the same document destination.
+  return native && (document.documentElement.dataset.nativeEdgeControls === "1" || !(header.view?.names === "canvas" && header.view.value !== "source"))
 }

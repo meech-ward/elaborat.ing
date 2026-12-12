@@ -501,6 +501,17 @@ export function BlockPicker({ blockPositionAt, insertionPosition }: {
       dismiss();
     };
   }, [blockPositionAt, metadata, readOnly, revision, session]);
+  useEffect(() => {
+    if (readOnly) return;
+    const show = () => {
+      capturePosition();
+      setOpenedAt({ session, revision });
+      setOpen(true);
+      dialog.current?.showModal();
+    };
+    window.addEventListener("elaborating:insert-block:v1", show);
+    return () => window.removeEventListener("elaborating:insert-block:v1", show);
+  });
   const selectedBoundary = metadata?.boundaries.some(
     (entry) => entry.id === boundary,
   )

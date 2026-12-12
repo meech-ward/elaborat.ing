@@ -22,8 +22,8 @@ The [Mac proposal](macos-plan.md) applies that principle to SwiftUI windows
 and a shared editor pane. It is an option for future work.
 
 **Native navigation and source (December 2026 decision).**
-The iPhone shell uses UIKit's `UINavigationController` for the library
-and workspace, through a small local Expo view module. UIKit owns the bar,
+The iPhone shell uses UIKit's `UINavigationController` for Projects, project
+files, folders and the open document, through a local Expo view module. UIKit owns the bar,
 push/pop animation and interactive back gesture. The adapter retains the
 existing React children and WebView when the workspace is behind the library.
 This is deliberate: a conventional navigation stack that unmounts its WebView
@@ -31,17 +31,24 @@ on pop would discard its live bridge, pending edits and document view state.
 The workbench remains attached to the window while hidden, as required by
 the native edit acknowledgement flow. Dirty or busy editors disable the
 interactive pop; explicit navigation still runs the shared departure guards.
-Returns within the workspace, such as a document opened from Search, use
-WebKit's native back/forward gesture instead of popping the workspace to Home.
-Only one gesture owner is enabled for the current destination, and dirty
-documents disable both. Search replaces its query in the current router entry;
-returning restores the query and result scroll position without adding typing
-or Rendered/Source changes to the navigation stack.
-Native Home retains its account-scoped view identity, query, category and
+The iOS adapter disables WebKit back/forward gestures and retains UIKit's own
+gesture delegates. Document Back returns to project contents, followed by
+Projects. Rendered/Source changes stay inside that document destination.
+Project files use a paged native table fed by the existing workbench inventory;
+the adapter transports names and routes, never a second document store.
+Projects and project files use `UISearchController` to search in place, with
+the integrated magnifier on iOS 26 and later. Root actions and category filters
+use `UIMenu`. Device-edge buttons are UIKit siblings of the retained WebView,
+independent of its reading width or scrolling containers. Canvas uses these
+floating buttons with system bars hidden; its drawing tools remain shared
+editor UI. New capability flags retain the older shell's shared controls.
+Native Projects retains its account-scoped view identity, query, category and
 loaded pages across workbench visits. Presentation identity is separate from
-the command capability: departed scopes are inactive, returning Home receives
+the command capability: departed scopes are inactive, returning Projects receives
 a fresh scope, and account changes discard the retained presentation.
 Native chrome is capability-detected, so older shells retain the web controls.
+The December 11 corrections are subject to the installed acceptance checks in
+[the native correction record](c5-native-corrections.md).
 Touch source uses a lazy CodeMirror view of the same source buffer, history
 and revision-checked saves. Editable source accepts input directly; focusing
 the text opens the keyboard and Hide keyboard dismisses it without saving.

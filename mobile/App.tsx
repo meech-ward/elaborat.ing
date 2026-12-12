@@ -1,3 +1,5 @@
+import { workspaceLinkAction } from "./src/workspaceLinkAction"
+import { useProjectBrowser } from "./src/projectBrowser"
 import Constants from "expo-constants"
 import { NativeNavigation, type NavigationAction } from "./src/NativeNavigation"
 import { canvasBackScript, chromeInstallScript, chromeCommandScript, exitFocusScript, readChromeReport } from "./src/chromeBridge"
@@ -14,7 +16,7 @@ import * as z from "zod/mini"
 import { createDownloads } from "./src/downloads"
 import { FileSwitcher, useFileSwitcher } from "./src/FileSwitcher"
 import { listenForWorkspaceLinks } from "./src/incomingLinks"
-import { classifyLink, workbenchLink } from "./src/links"
+import { classifyLink, shareableWorkbenchLink, workbenchLink } from "./src/links"
 import { historyScript, navigationScript, oauthReturn, type NavigationIntent } from "./src/navigation"
 import { WorkspaceControls } from "./src/WorkspaceControls"
 import { Brand, Button, colors } from "./src/theme"
@@ -71,6 +73,11 @@ function Workspace() {
     if (ready.current) inject(installChrome)
   }, [installChrome, inject])
   const switcher = useFileSwitcher(origin, capability, currentUrl, inject)
+  const project = useProjectBrowser(origin, capability, inject)
+  const matchedProject = new URL(currentUrl).pathname.match(/^\/projects\/([a-f0-9-]+)(?:\/(.*))?$/i)
+  const projectRoute = matchedProject && z.uuid().safeParse(matchedProject[1]).success ? matchedProject : null
+  const projectVisible = Boolean(projectRoute)
+  const documentVisible = Boolean(projectRoute?.[2])
   const library = useLibrary(origin, capability, currentUrl, inject)
   // Both native editors dispatch only from user or lifecycle events.
   // eslint-disable-next-line react-hooks/refs
@@ -83,10 +90,10 @@ function Workspace() {
   const comments = useMemo(() => createCommentSession(origin, capability, inject, randomUUID), [capability, inject])
   const commentView = useSyncExternalStore(comments.subscribe, comments.snapshot)
   const sheet = commentView.sheet
-  const immersive = !failed && !library.visible && !sheet && !editorOpen && (focused || canvasOverlay || chrome?.surface === "canvas")
+  const immersive = !failed && (!projectVisible || documentVisible) && !library.visible && !sheet && !editorOpen && (focused || canvasOverlay || chrome?.surface === "canvas")
   useEffect(() => {
     void setImmersive(immersive).catch(() => { /* System bars remain available if the OS refuses. */ })
-    return () => { void setImmersive(false) }
+    return () => { void setImmersive(false).catch(() => { /* The OS retains control of system bars. */ }) }
   }, [immersive])
   const iosScript = Platform.OS === "ios"
     ? sourceInstallScript(origin, capability) + library.script + appearanceScript(origin, capability) + cleanupScript(origin, capability)
@@ -158,15 +165,15 @@ function Workspace() {
   const hasPreviousEntry = nativeHistory.back || pageHistory.back
   const back = hasPreviousEntry || currentUrl !== origin + "/"
   const forward = nativeHistory.forward || pageHistory.forward
-  // UIKit owns Home <-> workbench. WebKit owns history inside the workbench
-  // (for example Search -> document), including its native cancelled swipe.
-  const workbenchBack = hasPreviousEntry && pageHistory.backPath !== "/"
+  // UIKit owns Projects -> project/folders -> document. Presentation changes
+  // inside a document do not create destinations or competing WebKit gestures.
   const canGestureBack = !failed && !focused && !canvasOverlay && !editorOpen && !sheet &&
     (chrome ? !chrome.dirty : currentUrl === origin + "/search")
   const goBack = useCallback(() => {
-    if (hasPreviousEntry) browser.current?.goBack()
+    if (NativeNavigation && projectRoute) navigate({ action: "open", url: origin + (documentVisible ? "/projects/" + projectRoute[1] : "/") })
+    else if (hasPreviousEntry) browser.current?.goBack()
     else navigate({ action: "open", url: origin + "/" })
-  }, [hasPreviousEntry, navigate])
+  }, [hasPreviousEntry, navigate, projectRoute, documentVisible])
   useEffect(() => {
     const handler = BackHandler.addEventListener("hardwareBackPress", () => {
       if (canvasOverlay) { inject(canvasBackScript(origin)); return true }
@@ -216,12 +223,35 @@ function Workspace() {
     ready.current = false
     editing.disconnect()
     library.reset()
+    project.reset()
     comments.reset()
     setFailed(true)
   }
 
   const nativeAction = (event: NavigationAction) => {
     if (event.action === "home") goBack()
+    else if (event.action === "project" && projectRoute) navigate({ action: "open", url: origin + "/projects/" + projectRoute[1] })
+    else if (event.action === "projects") navigate({ action: "open", url: origin + "/" })
+    else if (event.action === "folder") project.search(event.id ?? "", "")
+    else if (event.action === "openFile" && event.id) project.choose(event.id)
+    else if (event.action === "projectSearch") project.search(project.folder, event.id ?? "")
+    else if (event.action === "moreFiles") project.more()
+    else if ((event.action === "searchProjects" || event.action === "category") && library.page) library.action(library.page.scope, {
+      action: "search", query: event.action === "searchProjects" ? event.id ?? "" : library.page.query,
+      offset: 0, category: event.action === "category" ? event.id || null : library.page.category ?? null,
+    })
+    else if (event.action === "createProject" && library.page) library.action(library.page.scope, { action: "create", title: event.id ?? "" })
+    else if (event.action === "manageProjects") library.fullLibrary()
+    else if (event.action === "shareLink" || event.action === "copyLink" || event.action === "openBrowser") {
+      const link = shareableWorkbenchLink(currentUrl, origin)
+      if (link) void workspaceLinkAction(event.action, link).catch(() => Alert.alert("Link unavailable", "Try the link action again."))
+    }
+    else if (event.action === "reload") navigate({ action: "reload" })
+    else if (event.action === "openLink") {
+      const target = workbenchLink(event.id?.trim() ?? "", origin)
+      if (target) navigate({ action: "open", url: target })
+      else Alert.alert("Invalid workspace link", "Enter a link to this workspace.")
+    }
     else if (event.action === "files") switcher.open()
     else if (event.action === "search") navigate({ action: "open", url: origin + "/search" })
     else if (event.action === "tools") setToolsRequest(value => value + 1)
@@ -245,7 +275,7 @@ function Workspace() {
               // background. Transparent defaults leave a pale blur in Dark mode.
               style={[styles.web, Platform.OS === "ios" && styles.webSurface]} applicationNameForUserAgent="ElaboratingMobile/1"
               contentInsetAdjustmentBehavior="never" automaticallyAdjustContentInsets={false}
-              limitsNavigationsToAppBoundDomains allowsInlineMediaPlayback allowsBackForwardNavigationGestures={!NativeNavigation || (canGestureBack && workbenchBack)}
+              limitsNavigationsToAppBoundDomains allowsInlineMediaPlayback allowsBackForwardNavigationGestures={!NativeNavigation}
               allowFileAccess={false} allowFileAccessFromFileURLs={false} allowUniversalAccessFromFileURLs={false}
               mixedContentMode="never" thirdPartyCookiesEnabled={false} geolocationEnabled={false}
               // Handle every scheme here. The library launches unmatched schemes itself.
@@ -277,6 +307,7 @@ function Workspace() {
                 downloads.reset()
                 switcher.reset()
                 library.reset()
+                project.reset()
                 editing.disconnect()
                 comments.reset()
                 setPageHistory({ back: false, forward: false, backPath: null })
@@ -308,7 +339,10 @@ function Workspace() {
                 if (data.startsWith('{"type":"comment-') && comments.receive(url, data)) return
                 if (Platform.OS === "ios" && data.startsWith('{"type":"source-') && editing.receive(url, data)) return
                 if (Platform.OS === "ios" && data.startsWith('{"type":"library-') && library.receive(url, data)) return
-                if (switcher.receive(url, data)) return
+                if (data.startsWith('{"type":"file-') || data.startsWith('{"type":"project-')) {
+                  project.receive(url, data)
+                  if (switcher.receive(url, data) || data.startsWith('{"type":"project-page"')) return
+                }
                 if (data.length < 16384) {
                   try {
                     const raw: unknown = JSON.parse(data)
@@ -354,11 +388,16 @@ function Workspace() {
     <View style={styles.screen}>
       <StatusBar hidden={immersive} barStyle={scheme === "dark" ? "light-content" : "dark-content"} />
       {NativeNavigation ? <NativeNavigation style={styles.web}
-        workspaceVisible={!library.visible && (currentUrl !== origin + "/" || library.hidden)}
+        projectVisible={projectVisible}
+        project={{ projectId: projectRoute?.[1] ?? "", title: project.scope?.title ?? project.title, folder: project.folder, query: project.query,
+          rows: project.page.rows, total: project.page.total, busy: project.busy || project.loading, error: project.error }}
+        library={{ account: library.page?.kind === "account", query: library.page?.query ?? "", category: library.page?.category ?? "", categories: library.page?.categories ?? [] }}
+        workspaceVisible={!library.visible && (projectVisible ? documentVisible : currentUrl !== origin + "/" || library.hidden)}
         documentTitle={chrome?.title ?? (currentUrl.endsWith("/sign-in") ? "Sign in" : currentUrl.endsWith("/search") ? "Search" : "elaborat.ing")}
         documentStatus={chrome?.status ?? ""}
-        focused={focused || canvasOverlay} immersive={immersive} barHidden={barHidden} canSwipeBack={canGestureBack && !workbenchBack}
-        fileActions={chrome?.actions ?? []} filesAvailable={switcher.available} showSave={Boolean(chrome?.dirty)} saveEnabled={Boolean(chrome?.saveEnabled)}
+        canvas={chrome?.surface === "canvas"}
+        focused={focused || canvasOverlay} immersive={immersive} barHidden={barHidden} canSwipeBack={projectVisible && !documentVisible || canGestureBack}
+        canShareLink={Boolean(shareableWorkbenchLink(currentUrl, origin))} canInsert={Boolean(chrome?.canInsert)} fileActions={chrome?.actions ?? []} filesAvailable={switcher.available} showSave={Boolean(chrome?.dirty)} saveEnabled={Boolean(chrome?.saveEnabled)}
         onAction={({ nativeEvent }) => nativeAction(nativeEvent)}
         onInsets={({ nativeEvent }) => setChromeInsets(nativeEvent)}>
         <View collapsable={false} style={styles.nativeScreen}>

@@ -425,7 +425,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     const sent = presented.current?.port === port ? presented.current : null;
     if (sent?.appearance !== appearance) port.postMessage({ kind: "appearance", session, ...appearance });
     if (sent?.reading !== reading || sent.bottomInset !== bottomInset || sent.topInset !== topInset || sent.immersive !== immersive || sent.textScale !== textScale)
-      port.postMessage({ kind: "reading-preferences", session, preferences: reading, bottomInset, topInset, immersive, textScale });
+      port.postMessage({ kind: "reading-preferences", session, nativeControls: window.document.documentElement.dataset.nativeEdgeControls === "1", preferences: reading, bottomInset, topInset, immersive, textScale });
     presented.current = { port, appearance, reading, bottomInset, topInset, immersive, textScale };
   }, [session]);
   // The frame's document: the sandbox domain's page, or the `srcdoc`. Each
@@ -897,6 +897,13 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     const port = portRef.current;
     if (port) present(port);
   }, [appearance, reading, bottomInset, topInset, immersive, textScale, readyTick, present]);
+
+  useEffect(() => {
+    if (!active || externalFrame || displayReadOnly) return;
+    const insert = () => { portRef.current?.postMessage({ kind: "insert-menu", session }); };
+    window.addEventListener("elaborating:insert-block:v1", insert);
+    return () => window.removeEventListener("elaborating:insert-block:v1", insert);
+  }, [active, externalFrame, displayReadOnly, session]);
 
   // The note's image pixels as of the latest render, whose sizes a whole
   // render carries (below).

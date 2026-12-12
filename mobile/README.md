@@ -402,3 +402,17 @@ The production association endpoint first returned verified JSON at 07:07:55 UTC
 After deployment, XCTest asked iOS to open the production HTTPS project URL with the app terminated. The app came to the foreground and displayed both the welcome heading and its callout within 2.262 seconds. Selecting **File actions → Source** on the new guest note exposed the native source editor. It accepted keyboard input, displayed “Draft on this device,” saved the text and displayed “Saved file.” A cold HTTPS reopen showed the saved phrase within 1.510 seconds. A second edit appeared in the native field within 4.713 seconds of opening the URL and also saved successfully.
 
 Each timing is a single observation on the connected phone and includes the test interactions and checks. The physical sequence used iOS system URL dispatch and a device-local guest project. A Messages tap, desktop synchronization, airplane-mode editing, a deliberately slow unrelated asset and installing a later TestFlight build with an unsaved draft are still pending.
+
+### Native interaction corrections and engineering checks
+
+The December 11 owner feedback is tracked in
+[the native corrections record](../docs/c5-native-corrections.md). The new
+project destination and device controls must pass installed iPhone journeys
+before that record is closed.
+
+`bun run lint` in `mobile/` (or `bun run lint:mobile` at the repository root)
+uses Expo SDK 58's ESLint configuration plus typed `no-floating-promises` and
+`no-misused-promises` against the app's strict TypeScript project. CI runs it
+in the mobile job after the pinned install. The web job retains its own
+configuration. ESLint 9.39.5 and typescript-eslint 8.69.0 match the repository
+toolchain; the latter declares support for TypeScript 6.0.3.

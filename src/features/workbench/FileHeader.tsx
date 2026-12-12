@@ -52,6 +52,7 @@ export function FileHeader({
   save,
   actions,
   status: suppliedStatus,
+  canInsert = false,
 }: {
   path: string;
   active: boolean;
@@ -62,6 +63,7 @@ export function FileHeader({
   save: { disabled: boolean; onSave: () => void } | null;
   actions: readonly MenuEntry[];
   status?: string;
+  canInsert?: boolean;
 }) {
   const storedStatus = useFileStatus(path);
   const status = suppliedStatus ?? (save ? "Unsaved" : storedStatus);
@@ -70,7 +72,7 @@ export function FileHeader({
   useFileActions(path, fileActions);
   const comments = useRef<HTMLDivElement>(null);
   const viewChanged = useRef(false);
-  const native = useNativeFileHeader({ path, active, view, save, status, actions: fileActions,
+  const native = useNativeFileHeader({ path, active, view, save, status, canInsert, actions: fileActions,
     comments: () => comments.current?.querySelector<HTMLButtonElement>("[data-comments-toggle]")?.click() });
   const desktop = useDesktopFrame();
   const headerElement = useRef<HTMLDivElement>(null);

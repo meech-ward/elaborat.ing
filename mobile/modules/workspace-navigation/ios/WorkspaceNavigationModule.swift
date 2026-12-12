@@ -1,11 +1,15 @@
 import ExpoModulesCore
 import UIKit
+import WebKit
 
 public class WorkspaceNavigationModule: Module {
   public func definition() -> ModuleDefinition {
     Name("WorkspaceNavigation")
     View(WorkspaceNavigationView.self) {
       Events("onAction", "onInsets")
+      Prop("projectVisible") { (view: WorkspaceNavigationView, value: Bool) in view.projectVisible = value; view.updateStack() }
+      Prop("project") { (view: WorkspaceNavigationView, value: [String: Any]) in view.updateProject(value) }
+      Prop("library") { (view: WorkspaceNavigationView, value: [String: Any]) in view.libraryControls.install(on: view.homeController, data: value) }
       Prop("workspaceVisible") { (view: WorkspaceNavigationView, value: Bool) in view.workspaceVisible = value; view.updateStack() }
       Prop("documentTitle") { (view: WorkspaceNavigationView, value: String) in view.workspaceController.title = value; view.updateTitle() }
       Prop("documentStatus") { (view: WorkspaceNavigationView, value: String) in view.documentStatus = value; view.updateTitle() }
@@ -16,6 +20,9 @@ public class WorkspaceNavigationModule: Module {
       Prop("fileActions") { (view: WorkspaceNavigationView, value: [[String: Any]]) in view.actions = value; view.updateBar() }
       Prop("showSave") { (view: WorkspaceNavigationView, value: Bool) in view.showSave = value; view.updateBar() }
       Prop("saveEnabled") { (view: WorkspaceNavigationView, value: Bool) in view.saveEnabled = value; view.updateBar() }
+      Prop("canShareLink") { (view: WorkspaceNavigationView, value: Bool) in view.canShareLink = value; view.updateBar() }
+      Prop("canInsert") { (view: WorkspaceNavigationView, value: Bool) in view.canInsert = value; view.updateBar() }
+      Prop("canvas") { (view: WorkspaceNavigationView, value: Bool) in view.canvas = value; view.updateBar() }
       Prop("filesAvailable") { (view: WorkspaceNavigationView, value: Bool) in view.filesAvailable = value; view.updateBar() }
     }
   }
@@ -27,28 +34,49 @@ final class WorkspaceContentController: UIViewController {
   var immersive = false {
     didSet { setNeedsUpdateOfHomeIndicatorAutoHidden(); parent?.setNeedsUpdateOfHomeIndicatorAutoHidden() }
   }
+  var overlay: UIView? { didSet { oldValue?.removeFromSuperview(); if let overlay { view.addSubview(overlay) } } }
+  private weak var contentScrollView: UIScrollView?
   var layoutChanged: (() -> Void)?
   override var prefersHomeIndicatorAutoHidden: Bool { immersive }
   var content: UIView? {
-    didSet { oldValue?.removeFromSuperview(); if let content { view.addSubview(content) }; view.setNeedsLayout() }
+    didSet { oldValue?.removeFromSuperview(); if let content { view.insertSubview(content, at: 0) }; view.setNeedsLayout() }
   }
   override func viewDidLayoutSubviews() {
     super.viewDidLayoutSubviews()
     content?.frame = view.bounds
+    overlay?.frame = view.bounds
+    func scrollView(in view: UIView) -> UIScrollView? {
+      if let web = view as? WKWebView { return web.scrollView }
+      if let scroll = view as? UIScrollView { return scroll }
+      return view.subviews.lazy.compactMap { scrollView(in: $0) }.first
+    }
+    if let content, let scroll = scrollView(in: content), scroll !== contentScrollView {
+      contentScrollView = scroll
+      setContentScrollView(scroll, for: .top)
+      if #available(iOS 26.0, *) { scroll.topEdgeEffect.style = .soft }
+    }
+    if #available(iOS 26.0, *) { contentScrollView?.topEdgeEffect.isHidden = immersive }
     layoutChanged?()
   }
 }
 
-public final class WorkspaceNavigationView: ExpoView, UINavigationControllerDelegate, UIGestureRecognizerDelegate {
+public final class WorkspaceNavigationView: ExpoView, UINavigationControllerDelegate {
   let onAction = EventDispatcher()
   let onInsets = EventDispatcher()
   let homeController = WorkspaceContentController()
   let workspaceController = WorkspaceContentController()
+  let projectController = WorkspaceProjectController()
+  private var folderControllers: [String: WorkspaceProjectController] = [:]
+  private var projectFolder = ""
+  private var projectIdentity = ""
+  let libraryControls = WorkspaceLibraryControls()
+  private let edgeControls = WorkspaceEdgeControls()
   private let navigation = UINavigationController()
   private var reactChildren: [UIView] = []
   private var attached = false
   private var changing = false
   private var previousInsets: NSDictionary = [:]
+  var projectVisible = false
   var workspaceVisible = false
   var focusMode = false
   var immersive = false
@@ -57,6 +85,9 @@ public final class WorkspaceNavigationView: ExpoView, UINavigationControllerDele
   var showSave = false
   var saveEnabled = false
   var filesAvailable = false
+  var canInsert = false
+  var canvas = false
+  var canShareLink = false
   var actions: [[String: Any]] = []
   var documentStatus = ""
   private let documentLabel = UILabel()
@@ -64,11 +95,18 @@ public final class WorkspaceNavigationView: ExpoView, UINavigationControllerDele
 
   required init(appContext: AppContext? = nil) {
     super.init(appContext: appContext)
-    homeController.title = "Home"
-    homeController.navigationItem.backButtonTitle = "Home"
+    homeController.title = "Projects"
+    homeController.navigationItem.backButtonTitle = "Projects"
     homeController.navigationItem.backButtonDisplayMode = .minimal
     homeController.edgesForExtendedLayout = .all
     workspaceController.edgesForExtendedLayout = .all
+    workspaceController.overlay = edgeControls
+    edgeControls.action = { [weak self] id in
+      guard let self else { return }
+      if id == "back" { self.onAction(["action": self.projectVisible ? "project" : "projects"]) }
+      else if id == "save" { self.onAction(["action": "save"]) }
+      else { self.onAction(["action": "file", "id": id]) }
+    }
     documentLabel.font = .preferredFont(forTextStyle: .subheadline)
     documentLabel.adjustsFontForContentSizeCategory = true
     documentLabel.lineBreakMode = .byTruncatingTail
@@ -85,6 +123,8 @@ public final class WorkspaceNavigationView: ExpoView, UINavigationControllerDele
     documentLabel.isAccessibilityElement = false
     statusLabel.isAccessibilityElement = false
     workspaceController.navigationItem.titleView = title
+    projectController.action = { [weak self] event in self?.onAction(event) }
+    libraryControls.action = { [weak self] event in self?.onAction(event) }
     navigation.delegate = self
     navigation.view.backgroundColor = .systemBackground
     navigation.navigationBar.tintColor = UIColor { trait in
@@ -123,10 +163,6 @@ public final class WorkspaceNavigationView: ExpoView, UINavigationControllerDele
         navigation.view.frame = bounds
         navigation.didMove(toParent: parent)
         attached = true
-        navigation.interactivePopGestureRecognizer?.delegate = self
-        if #available(iOS 26.0, *) {
-          navigation.interactiveContentPopGestureRecognizer?.delegate = self
-        }
         updateGestureAvailability()
       }
       updateStack()
@@ -175,13 +211,44 @@ public final class WorkspaceNavigationView: ExpoView, UINavigationControllerDele
     super.safeAreaInsetsDidChange()
     reportInsets()
   }
+  func updateProject(_ data: [String: Any]) {
+    let identity = data["projectId"] as? String ?? ""
+    if identity != projectIdentity {
+      projectIdentity = identity
+      folderControllers.removeAll()
+    }
+    projectFolder = data["folder"] as? String ?? ""
+    var path = ""
+    for segment in projectFolder.split(separator: "/") {
+      path = path.isEmpty ? String(segment) : path + "/" + segment
+      if folderControllers[path] == nil {
+        let controller = WorkspaceProjectController()
+        controller.action = { [weak self] event in self?.onAction(event) }
+        controller.title = String(segment)
+        folderControllers[path] = controller
+      }
+    }
+    if projectFolder.isEmpty { projectController.update(data) }
+    else { folderControllers[projectFolder]?.update(data) }
+    updateStack()
+  }
+  private var projectStack: [UIViewController] {
+    guard projectVisible else { return [] }
+    var result: [UIViewController] = [projectController]
+    var path = ""
+    for segment in projectFolder.split(separator: "/") {
+      path = path.isEmpty ? String(segment) : path + "/" + segment
+      if let controller = folderControllers[path] { result.append(controller) }
+    }
+    return result
+  }
   func updateStack() {
     guard attached, !changing else { return }
-    let isWorkspace = navigation.topViewController === workspaceController
-    guard isWorkspace != workspaceVisible else { updateBar(); return }
+    let desired: [UIViewController] = [homeController] + projectStack + (workspaceVisible ? [workspaceController] : [])
+    guard navigation.viewControllers != desired else { updateBar(); return }
     changing = true
     // UIKit provides its standard transition, including Reduce Motion behavior.
-    navigation.setViewControllers(workspaceVisible ? [homeController, workspaceController] : [homeController], animated: window != nil && !UIAccessibility.isReduceMotionEnabled)
+    navigation.setViewControllers(desired, animated: window != nil && !UIAccessibility.isReduceMotionEnabled)
     updateBar()
   }
   private func parkWorkbenchIfNeeded() {
@@ -202,9 +269,16 @@ public final class WorkspaceNavigationView: ExpoView, UINavigationControllerDele
   public func navigationController(_ navigationController: UINavigationController, didShow viewController: UIViewController, animated: Bool) {
     let wasChanging = changing
     changing = false
+    if viewController !== workspaceController { parkWorkbenchIfNeeded() }
     if viewController === homeController {
-      parkWorkbenchIfNeeded()
-      if !wasChanging && workspaceVisible { onAction(["action": "home"]) }
+      if !wasChanging && (workspaceVisible || projectVisible) { onAction(["action": "projects"]) }
+    }
+    if !wasChanging && viewController is WorkspaceProjectController {
+      if workspaceVisible { onAction(["action": "project"]) }
+      else {
+        let folder = folderControllers.first { $0.value === viewController }?.key ?? ""
+        if folder != projectFolder { onAction(["action": "folder", "id": folder]) }
+      }
     }
     updateBar()
     reportInsets()
@@ -212,15 +286,9 @@ public final class WorkspaceNavigationView: ExpoView, UINavigationControllerDele
     // Reconcile it after that transition rather than dropping the navigation.
     if wasChanging { updateStack() }
   }
-  public override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-    var isPop = gestureRecognizer === navigation.interactivePopGestureRecognizer
-    if #available(iOS 26.0, *) { isPop = isPop || gestureRecognizer === navigation.interactiveContentPopGestureRecognizer }
-    if !isPop { return super.gestureRecognizerShouldBegin(gestureRecognizer) }
-    return canSwipeBack && !focusMode && !changing && navigation.topViewController === workspaceController && navigation.viewControllers.count > 1
-  }
   private func updateGestureAvailability() {
     // Only the native recognizers belonging to the current return are enabled.
-    let enabled = canSwipeBack && !focusMode && !changing && navigation.topViewController === workspaceController && navigation.viewControllers.count > 1
+    let enabled = canSwipeBack && !focusMode && !changing && navigation.viewControllers.count > 1
     navigation.interactivePopGestureRecognizer?.isEnabled = enabled
     if #available(iOS 26.0, *) {
       navigation.interactiveContentPopGestureRecognizer?.isEnabled = enabled
@@ -239,13 +307,26 @@ public final class WorkspaceNavigationView: ExpoView, UINavigationControllerDele
   }
   func updateBar() {
     updateGestureAvailability()
-    navigation.setNavigationBarHidden((focusMode || immersive || barHidden) && workspaceVisible, animated: false)
+    edgeControls.available = workspaceVisible && !actions.isEmpty
+    edgeControls.fullScreen = focusMode
+    edgeControls.canInsert = canInsert
+    edgeControls.canvas = canvas
+    edgeControls.showSave = showSave
+    edgeControls.saveEnabled = saveEnabled
+    edgeControls.actions = actions
+    edgeControls.update()
+    let hidden = (focusMode || immersive || barHidden) && workspaceVisible
+    if navigation.isNavigationBarHidden != hidden {
+      navigation.setNavigationBarHidden(hidden, animated: window != nil && !changing && !UIAccessibility.isReduceMotionEnabled)
+    }
     workspaceController.immersive = (focusMode || immersive) && workspaceVisible
     navigation.parent?.setNeedsUpdateOfHomeIndicatorAutoHidden()
-    homeController.navigationItem.rightBarButtonItems = [button("magnifyingglass", label: "Search projects and documents", action: "search"), button("ellipsis", label: "Workspace tools", action: "tools")]
     // Explicit back goes through the workbench's departure guard. UIKit's
     // interactive pop is enabled only for clean, settled document state.
-    workspaceController.navigationItem.leftBarButtonItem = button("chevron.backward", label: "Back", action: "home")
+    workspaceController.navigationItem.backAction = UIAction { [weak self] _ in
+      guard let self else { return }
+      self.onAction(["action": self.projectVisible ? "project" : "projects"])
+    }
     var menuItems: [UIMenuElement] = []
     for action in actions {
       guard let id = action["id"] as? String, let title = action["label"] as? String else { continue }
@@ -255,8 +336,19 @@ public final class WorkspaceNavigationView: ExpoView, UINavigationControllerDele
       menuItems.append(UIAction(title: title, attributes: attributes, state: action["checked"] as? Bool == true ? .on : .off) { [weak self] _ in self?.onAction(["action": "file", "id": id]) })
     }
     menuItems.append(UIAction(title: "Search projects and documents", image: UIImage(systemName: "magnifyingglass")) { [weak self] _ in self?.onAction(["action": "search"]) })
-    menuItems.append(UIAction(title: "Workspace tools", image: UIImage(systemName: "ellipsis")) { [weak self] _ in self?.onAction(["action": "tools"]) })
-    let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis.circle"), menu: UIMenu(children: menuItems))
+    menuItems.append(UIAction(title: "Open workspace link", image: UIImage(systemName: "link")) { [weak self] _ in
+      guard let self else { return }
+      self.libraryControls.openLink(on: self.workspaceController)
+    })
+    menuItems.append(UIAction(title: "Reload", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in self?.onAction(["action": "reload"]) })
+    if canShareLink {
+    for (title, image, action) in [("Share link", "square.and.arrow.up", "shareLink"), ("Copy link", "doc.on.doc", "copyLink"), ("Open in browser", "safari", "openBrowser")] {
+      menuItems.append(UIAction(title: title, image: UIImage(systemName: image)) { [weak self] _ in self?.onAction(["action": action]) })
+    }
+    }
+    let fileMenu = UIMenu(children: menuItems)
+    edgeControls.fileMenu = fileMenu
+    let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis.circle"), menu: fileMenu)
     more.accessibilityLabel = "File actions"
     var right: [UIBarButtonItem] = []
     if !actions.isEmpty || filesAvailable { right.append(more) }

@@ -18,6 +18,7 @@ export function useFileSwitcher(origin: string, capability: string, currentUrl: 
   function receive(url: string, raw: string) {
     const data = readFileReport(origin, capability, url, raw)
     if (!data) return false
+    if (data.type === "project-status") return true
     if (data.type === "file-status") {
       setScope(data.scope)
       setPanel(previous => previous && data.scope?.key === previous.key ? previous : null)

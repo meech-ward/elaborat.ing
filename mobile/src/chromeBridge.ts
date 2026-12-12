@@ -6,6 +6,7 @@ const state = z.object({ scope: z.uuid(), path: z.string().check(z.maxLength(819
   surface: z.optional(z.enum(["document", "canvas"])),
   status: z.optional(z.string().check(z.maxLength(120))),
   sourceInput: z.optional(z.boolean()),
+  canInsert: z.optional(z.boolean()),
 }) satisfies z.ZodMiniType<ChromeState>
 const report = z.union([
   z.object({ type: z.literal("chrome-overlay"), capability: z.string(), open: z.boolean(), focused: z.boolean() }),
@@ -21,6 +22,8 @@ export function chromeInstallScript(origin: string, capability: string, insets: 
   return `(() => {
     if (window !== top || location.origin !== ${JSON.stringify(origin)} || !window.ReactNativeWebView) return;
     document.documentElement.dataset.nativeSurface = '1';
+    document.documentElement.dataset.nativeEdgeControls = ${JSON.stringify(nativeNavigation ? '1' : '0')};
+    document.documentElement.dataset.nativeProjectBrowser = ${JSON.stringify(nativeNavigation ? '1' : '0')};
     document.documentElement.dataset.nativeChrome = ${JSON.stringify(nativeNavigation ? "1" : "0")};
     const emit = report => window.ReactNativeWebView.postMessage(JSON.stringify({...report, capability:${JSON.stringify(capability)}}));
     if (!window.__elaboratingChromeInstalled) {

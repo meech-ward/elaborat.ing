@@ -1338,7 +1338,12 @@ function onParentMessage(event: MessageEvent): void {
     receiveFrameModule(message);
     return;
   }
+  if (message.kind === "insert-menu") {
+    window.dispatchEvent(new Event("elaborating:insert-block:v1"));
+    return;
+  }
   if (message.kind === "reading-preferences") {
+    document.documentElement.dataset.nativeControls = String(Boolean(message.nativeControls));
     const previousTop = Number.parseFloat(getComputedStyle(document.body).paddingTop);
     const previousScroll = window.scrollY;
     document.documentElement.style.setProperty('--reading-bottom-inset', `${message.bottomInset ?? 0}px`);

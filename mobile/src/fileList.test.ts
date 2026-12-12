@@ -11,10 +11,13 @@ test("an old workbench reports unavailable; only an open project's explicit quer
   const port = new EventTarget()
   const reports: string[] = []
   const window = Object.assign(port, { ReactNativeWebView: { postMessage: (message: string) => reports.push(message) } })
-  const context = { window, top: window, location: new URL(origin + scope.route), CustomEvent }
+  const context = { window, top: window, location: new URL(origin + scope.route), CustomEvent, Event }
   const parsed = () => readFileReport(origin, capability, origin + scope.route, reports.at(-1)!)
   runInNewContext(fileStatusScript(origin, capability), context)
   expect(parsed()).toMatchObject({ type: "file-status", scope: null })
+  const status = { projectId, title: "Field notes", loading: false, error: "The project is unavailable." }
+  port.dispatchEvent(new CustomEvent("elaborating:project-status:v1", { detail: status }))
+  expect(parsed()).toMatchObject({ type: "project-status", status })
   const selected: string[] = []
   port.addEventListener("elaborating:file-request:v1", event => {
     const detail = (event as CustomEvent).detail

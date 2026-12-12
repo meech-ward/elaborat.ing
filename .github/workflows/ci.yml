@@ -100,7 +100,7 @@ jobs:
       - run: bun install --frozen-lockfile
         working-directory: mobile
       - run: bun mobile/scripts/check-parity.ts
-      - run: bun run typecheck && bun run test && bun run export
+      - run: bun run lint && bun run typecheck && bun run test && bun run export
         working-directory: mobile
       - run: bun run build:browser-test
       - run: npx playwright install --with-deps chromium webkit

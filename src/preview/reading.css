@@ -21,7 +21,7 @@ body {
   max-width: var(--reading-width);
   margin-inline: auto;
 }
-/* Insert block and its dialog are native controls (the sandboxed frame loads
+/* Insert block and its dialog are browser controls (the sandboxed frame loads
    none of the app's components), drawn as the component library draws an
    outline and a primary button, a dialog, a select field and a menu, from
    the same tokens and sizes. The browser keeps their keyboard use: the
@@ -477,6 +477,8 @@ figure[data-resource][data-pixels="false"] > figcaption {
 body { padding-top: max(var(--reading-top-inset, 0px), 30px); }
 @media (max-width: 500px) { body { padding-top: max(var(--reading-top-inset, 0px), 4px); } }
 html[data-immersive="true"] :is(.authoring-insert, .callout-controls, [data-document-actions], .fluid-toolbar) { display: none !important; }
-html[data-immersive="true"] body { padding-top: 4px; }
+html[data-immersive="true"] body { padding-top: max(var(--reading-top-inset, 0px), 16px); }
 /* Editable text uses a caret and selection, not a rectangular focus ring. */
 :where([contenteditable="true"][data-authoring-from], .ProseMirror):focus-visible { outline: none; box-shadow: none; }
+
+html[data-native-controls="true"] .authoring-insert > button { display: none; }

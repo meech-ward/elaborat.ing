@@ -1658,6 +1658,7 @@ export function WorkspaceSession({
     <div className="wb-session">
       {componentHash && <LazyComponentTargetNotice key={componentHash + ':' + openFile.baseRevision} hash={componentHash} revision={openFile.baseRevision ?? ''} api={renderedApi} />}
       <FileHeader
+        canInsert={isNote && !editorReadOnly}
         path={initial.path}
         active={active}
         navigation={navigation}

@@ -79,6 +79,17 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
   const download = useProjectDownload(library, onError, setNotice)
   const entry = state.entries.find((candidate) => candidate.id === projectId)
   const syncing = state.syncing.includes(projectId)
+  useEffect(() => {
+    const report = () => window.dispatchEvent(new CustomEvent("elaborating:project-status:v1", { detail: {
+      projectId, title: account.local ? "Local project" : entry?.title ?? "Project",
+      loading: opened === "opening" && !error,
+      error: deleted ? "This project has been deleted." : opened === "missing" ? "This project is unavailable." : error,
+    } }));
+    window.addEventListener("elaborating:project-status-probe:v1", report);
+    report();
+    return () => window.removeEventListener("elaborating:project-status-probe:v1", report);
+  }, [projectId, account.local, entry?.title, opened, error, deleted]);
+
   const [syncRequests] = useState(() => new SyncRequests())
 
   const syncNow = useCallback(async (retryStopped = false) => {

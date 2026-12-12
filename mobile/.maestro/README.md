@@ -21,8 +21,9 @@ the inline source view, terminates the app, and checks the reopened text and
 
 The navigation script uses public XCTest drag APIs to check cancelled and
 completed UIKit transitions, dirty-draft protection, and one-step return after
-Source/Rendered switches. It also checks cancelled/completed WebKit returns to
-Search, the retained query, and the following return to Home. Use a clean,
+Source/Rendered switches. It also checks the Projects → project files → document
+hierarchy, retained project search, native menus, fixed device-edge controls,
+and repeated vertical drags without opening the keyboard. Use a clean,
 disposable guest welcome note: the test
 edits and saves it. The result directory contains an `.xcresult` bundle.
 Each XCTest journey opens its own cold navigation session in portrait. The
@@ -42,6 +43,9 @@ The XCTest suite also audits the document and a filled native comment sheet
 with Apple's accessibility audit API, checks that comment controls fit above
 the keyboard, and reopens the retained reply. Serve `fixtures/c5-comments.html`
 at `/s/c5-comments.html` on the same local HTTPS origin before running the suite.
+Serve `fixtures/c5-library.html` at `/s/c5-library.html` for the isolated native
+Projects search/category/menu journey. It publishes synthetic project names
+through the real library interface; it does not validate account access or sync.
 One narrowly matched Dynamic Type warning for `comment-composer` is retained
 as an attachment rather than failing the audit: React Native scales its font
 directly, and the installed SE was measured at 17pt normally and 60.707pt at

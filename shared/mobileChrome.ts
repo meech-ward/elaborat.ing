@@ -1,6 +1,6 @@
 /** Optional native chrome. Older shells continue to render the shared header. */
 export type ChromeAction = { id: string; label: string; disabled?: boolean; destructive?: boolean; checked?: boolean }
-export type ChromeState = { scope: string; path: string; title: string; dirty: boolean; saveEnabled: boolean; actions: ChromeAction[]; surface?: "document" | "canvas"; status?: string; sourceInput?: boolean }
+export type ChromeState = { scope: string; path: string; title: string; dirty: boolean; saveEnabled: boolean; actions: ChromeAction[]; surface?: "document" | "canvas"; status?: string; sourceInput?: boolean; canInsert?: boolean }
 export type Insets = { top: number; bottom: number; left: number; right: number }
 export type ReservedRegion = { x: number; y: number; width: number; height: number; kind: "occlusion" | "division" }
 export type ChromeInsets = Insets & {

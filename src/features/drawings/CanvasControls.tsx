@@ -103,7 +103,7 @@ export function CanvasControls({
     const area = areaRef.current;
     if (!area || viewOnly) return;
     // It reports the area's size once it starts watching, and on every change.
-    const observer = new ResizeObserver(() => setFit(size === "touch" ? Math.max(2, Math.floor((area.clientWidth - 32 - 8 - 48) / 50)) : islandToolsFitting(area.clientWidth)));
+    const observer = new ResizeObserver(() => setFit(size === "touch" ? Math.max(2, Math.floor((area.clientWidth - 32 - 112 - 8 - 48) / 50)) : islandToolsFitting(area.clientWidth)));
     observer.observe(area);
     return () => observer.disconnect();
   }, [areaRef, size, viewOnly]);
@@ -203,7 +203,7 @@ export function CanvasControls({
           size={size}
           className={
             size === "touch"
-              ? "pointer-events-auto absolute bottom-[calc(var(--control-bottom-left,16px)+60px)] left-1/2 -translate-x-1/2"
+              ? "pointer-events-auto absolute bottom-[max(var(--control-bottom-left,16px),var(--safe-bottom,16px))] left-1/2 -translate-x-1/2"
               : "pointer-events-auto absolute top-4 left-1/2 -translate-x-1/2"
           }
         >
@@ -233,8 +233,8 @@ export function CanvasControls({
           className="pointer-events-auto absolute bottom-4 left-4"
         />
       )}
-      <Button variant="ghost" aria-label="Fit drawing" onClick={commands.fit}
-        className={cn(toolButtonVariants({ size }), "canvas-fit pointer-events-auto absolute bottom-[var(--control-bottom-left,16px)] left-1/2 -translate-x-1/2 bg-island")}><Scan /></Button>
+      {(viewOnly || size === "default") && <Button variant="ghost" aria-label="Fit drawing" onClick={commands.fit}
+        className={cn(toolButtonVariants({ size }), "canvas-fit pointer-events-auto absolute bottom-[var(--control-bottom-left,16px)] left-1/2 -translate-x-1/2 bg-island")}><Scan /></Button>}
       {sound && <PencilSound store={sound.store} onToggle={sound.onToggle} size={size} />}
       </>}
     </div>

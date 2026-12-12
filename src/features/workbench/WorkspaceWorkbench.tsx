@@ -335,15 +335,19 @@ export function WorkspaceWorkbench({
   }, []);
   useLayoutEffect(() => {
     window.dispatchEvent(new CustomEvent("elaborating:chrome-focus:v1", { detail: focus }));
-    return () => { window.dispatchEvent(new CustomEvent("elaborating:chrome-focus:v1", { detail: false })); };
+
   }, [focus]);
   useLayoutEffect(() => {
     window.dispatchEvent(new CustomEvent("elaborating:chrome-scroll:v1", { detail: topHidden && !focus }));
-    return () => { window.dispatchEvent(new CustomEvent("elaborating:chrome-scroll:v1", { detail: false })); };
+
   }, [topHidden, focus]);
+  useLayoutEffect(() => () => {
+    window.dispatchEvent(new CustomEvent("elaborating:chrome-focus:v1", { detail: false }));
+    window.dispatchEvent(new CustomEvent("elaborating:chrome-scroll:v1", { detail: false }));
+  }, []);
   const presentation = useMemo(() => ({ focus, exitFocus,
     textScale: Math.max(0.5, Math.min(4, geometry?.textScale ?? 1)),
-    topInset: focus || !narrow ? 0 : nativeChrome() ? restingTop : headerSize?.path === state.active ? headerSize.height : Math.max(16, geometry?.safe?.top ?? geometry?.top ?? 0) + 60,
+    topInset: !narrow ? 0 : focus ? Math.max(geometry?.safe?.top ?? 0, ...(geometry?.regions?.filter(region => region.kind === "occlusion" && region.y < 100).map(region => region.y + region.height) ?? [])) + 16 : nativeChrome() ? restingTop + 16 : headerSize?.path === state.active ? headerSize.height : Math.max(16, geometry?.safe?.top ?? geometry?.top ?? 0) + 60,
     bottomInset: focus ? 0 : Math.max(geometry?.bottom ?? 0, narrow ? 76 : 0),
   }), [focus, exitFocus, geometry, restingTop, narrow, headerSize, state.active]);
   // Where the active file's controls go in the editor's top line (desktop).
@@ -635,7 +639,7 @@ export function WorkspaceWorkbench({
     appliedCommand.current = command.version;
     const tab = state.tabs.find(tab => tab.path === command.path);
     const saved = tab && (savedSessions.current.has(tab.path) || Boolean(tab.revision) && tab.savedContent !== null);
-    void navigate(projectId, saved ? tab.path : null, command.replace);
+    void navigate(projectId, (saved || nativeChrome()) && tab ? tab.path : null, command.replace);
   }, [state.locationCommand, state.tabs, navigate, projectId]);
 
   useEffect(() => {
@@ -663,7 +667,7 @@ export function WorkspaceWorkbench({
       unresolvedRestore.current = transient;
       const current = locationRef.current.target;
       dispatch({ type: "restored", files: successes, order: stored?.openPaths, activePath: stored?.activePath ?? defaultFile?.path ?? null,
-        activate: !interacted.current && current.kind === "workspace" && current.path === null });
+        activate: document.documentElement.dataset.nativeProjectBrowser !== "1" && !interacted.current && current.kind === "workspace" && current.path === null });
       restoreDone.current = true;
       setPersistReady(true);
       // A remembered tab whose file is gone (deleted or renamed elsewhere, for
@@ -1113,7 +1117,7 @@ export function WorkspaceWorkbench({
   // A D2 diagram's generated canvas and layout files stay out of the tree.
   const visiblePaths = hideGeneratedFiles(files.map((file) => file.path));
   const tree = buildFolderTree(visiblePaths, directories, draftPaths);
-  useMobileFiles(listed && !listError && !invalidLink, projectId, href, visiblePaths, draftPaths, openFromNavigation);
+  useMobileFiles(listed && !listError && !invalidLink, projectId, href, visiblePaths, draftPaths, openFromNavigation, projectName, directories, listError ?? invalidLink);
   // A file with no saved copy: renaming it only changes the name it will be saved under.
   const neverSaved = (path: string) => draftPaths.includes(path) || files.some((file) => file.path === path && file.revision === null);
   const treeIsEmpty =

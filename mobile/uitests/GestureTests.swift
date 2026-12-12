@@ -84,7 +84,7 @@ final class GestureTests: XCTestCase {
       XCTAssertTrue(exit.isHittable)
       XCTAssertEqual(exit.frame.midX, original.midX, accuracy: 2)
       XCTAssertEqual(exit.frame.midY, original.midY, accuracy: 2)
-      for hidden in ["Back", "File actions", "More tools", "Fit drawing", "Hide keyboard"] {
+      for hidden in ["Back", "File actions", "More tools", "Fit drawing", "Hide keyboard", "Document view", "Insert block"] {
         XCTAssertFalse(control(hidden, in: app).exists, "\(hidden) must leave the accessibility tree in Focus.")
       }
       capture("\(name)-\(suffix)-focus", in: app)
@@ -93,6 +93,120 @@ final class GestureTests: XCTestCase {
     }
     XCUIDevice.shared.orientation = .portrait
   }
+  func testProjectHierarchyAndNativeMenu() {
+    continueAfterFailure = false
+    let app = XCUIApplication(bundleIdentifier: "ing.elaborat.mobile")
+    open(app)
+    XCTAssertTrue(app.buttons["File actions"].waitForExistence(timeout: 30))
+    choose("Source", in: app)
+    choose("Rendered", in: app)
+    app.buttons["Back"].tap()
+    let files = app.tables["Project files and folders"]
+    XCTAssertTrue(files.waitForExistence(timeout: 10))
+    let note = files.cells.containing(.staticText, identifier: "welcome.mdx").firstMatch
+    XCTAssertTrue(note.waitForExistence(timeout: 10))
+    capture("project-files-native", in: app)
+    note.tap()
+    XCTAssertTrue(app.buttons["File actions"].waitForExistence(timeout: 10))
+    drag(app, end: 0.2, hold: 0.3)
+    XCTAssertTrue(app.buttons["File actions"].exists)
+    drag(app, end: 0.95)
+    XCTAssertTrue(files.waitForExistence(timeout: 10))
+    app.navigationBars.buttons.element(boundBy: 0).tap()
+    XCTAssertTrue(app.navigationBars["Projects"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["Start writing"].waitForExistence(timeout: 10))
+    app.buttons["Project actions"].tap()
+    XCTAssertTrue(app.buttons["Open workspace link"].waitForExistence(timeout: 5))
+    capture("projects-native-menu", in: app)
+    app.buttons["Open workspace link"].tap()
+    XCTAssertTrue(app.alerts["Open workspace link"].waitForExistence(timeout: 5))
+    app.alerts.buttons["Cancel"].tap()
+    app.buttons["Start writing"].tap()
+    XCTAssertTrue(files.waitForExistence(timeout: 10))
+  }
+
+  func testScrollingKeepsKeyboardClosedAndControlsFixed() {
+    continueAfterFailure = false
+    let app = XCUIApplication(bundleIdentifier: "ing.elaborat.mobile")
+    open(app)
+    XCTAssertTrue(app.buttons["File actions"].waitForExistence(timeout: 30))
+    for mode in ["Rendered", "Source"] {
+      choose(mode, in: app)
+      if app.buttons["Hide keyboard"].exists && app.keyboards.firstMatch.exists { app.buttons["Hide keyboard"].tap() }
+      let focus = app.buttons["Full screen"]
+      XCTAssertTrue(focus.waitForExistence(timeout: 10))
+      let original = focus.frame
+      let window = app.windows.firstMatch
+      for step in 0..<6 {
+        let down = step % 2 == 0
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: down ? 0.75 : 0.35))
+          .press(forDuration: 0.01, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: down ? 0.35 : 0.75)), withVelocity: .slow, thenHoldForDuration: 0)
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "A scroll must not focus the \(mode) editor.")
+        XCTAssertEqual(focus.frame.midX, original.midX, accuracy: 1)
+        XCTAssertEqual(focus.frame.midY, original.midY, accuracy: 1)
+      }
+      capture("scroll-\(mode)-controls-fixed", in: app)
+    }
+  }
+
+  func testLandscapeControlsUseDeviceEdges() {
+    continueAfterFailure = false
+    let app = XCUIApplication(bundleIdentifier: "ing.elaborat.mobile")
+    open(app)
+    XCTAssertTrue(app.buttons["File actions"].waitForExistence(timeout: 30))
+    choose("Rendered", in: app)
+    for orientation in [UIDeviceOrientation.landscapeLeft, .landscapeRight] {
+      orient(orientation, in: app)
+      let bounds = app.windows.firstMatch.frame
+      let focus = app.buttons["Full screen"], view = app.buttons["Document view"]
+      XCTAssertTrue(focus.isHittable)
+      XCTAssertTrue(view.isHittable)
+      XCTAssertGreaterThan(focus.frame.midX, bounds.maxX - 120)
+      XCTAssertLessThan(view.frame.midX, bounds.minX + 120)
+      let original = focus.frame
+      focus.tap()
+      let exit = app.buttons["Exit full screen"]
+      XCTAssertTrue(exit.waitForExistence(timeout: 5))
+      XCTAssertEqual(exit.frame.midX, original.midX, accuracy: 2)
+      XCTAssertEqual(exit.frame.midY, original.midY, accuracy: 2)
+      XCTAssertFalse(app.buttons["Document view"].exists)
+      XCTAssertFalse(app.buttons["Insert block"].exists)
+      capture("landscape-native-focus", in: app)
+      exit.tap()
+    }
+  }
+
+  func testProjectsSearchAndCategoriesInPlace() {
+    continueAfterFailure = false
+    let app = XCUIApplication(bundleIdentifier: "ing.elaborat.mobile")
+    app.terminate()
+    app.open(URL(string: "elaborating://s/c5-library.html")!)
+    XCTAssertTrue(app.navigationBars["Projects"].waitForExistence(timeout: 30))
+    XCTAssertTrue(app.staticTexts["Field notes"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.staticTexts["Garden plans"].exists)
+    XCTAssertFalse(app.searchFields["Search projects"].isHittable)
+    app.buttons["Search"].tap()
+    let query = app.searchFields["Search projects"]
+    XCTAssertTrue(query.waitForExistence(timeout: 5))
+    query.tap()
+    query.typeText("Field")
+    XCTAssertTrue(app.staticTexts["Garden plans"].waitForNonExistence(timeout: 5))
+    XCTAssertTrue(app.staticTexts["Field notes"].exists)
+    XCTAssertFalse(app.buttons["Back"].exists, "Searching must not push a destination.")
+    capture("projects-native-inline-search", in: app)
+    app.buttons["Cancel"].tap()
+    XCTAssertTrue(app.staticTexts["Garden plans"].waitForExistence(timeout: 5))
+    app.buttons["Filter projects by category"].tap()
+    app.buttons["Work"].tap()
+    XCTAssertTrue(app.staticTexts["Garden plans"].waitForNonExistence(timeout: 5))
+    XCTAssertTrue(app.staticTexts["Field notes"].exists)
+    capture("projects-native-category-filter", in: app)
+    app.buttons["Project actions"].tap()
+    app.buttons["New project"].tap()
+    XCTAssertTrue(app.alerts["New project"].waitForExistence(timeout: 5))
+    app.alerts.buttons["Cancel"].tap()
+  }
+
   func testDocumentFocusAcrossOrientations() {
     continueAfterFailure = false
     let app = XCUIApplication(bundleIdentifier: "ing.elaborat.mobile")
@@ -105,10 +219,10 @@ final class GestureTests: XCTestCase {
     continueAfterFailure = false
     let app = XCUIApplication(bundleIdentifier: "ing.elaborat.mobile")
     open(app, file: "sketch.excalidraw")
-    XCTAssertTrue(app.buttons["Fit drawing"].waitForExistence(timeout: 45))
+    XCTAssertTrue(app.buttons["More tools"].waitForExistence(timeout: 45))
     if app.buttons["Got it"].exists { app.buttons["Got it"].tap() }
     checkFocus(app, name: "canvas")
-    XCTAssertTrue(app.buttons["Fit drawing"].exists)
+    XCTAssertTrue(app.buttons["More tools"].exists)
   }
   func testCancelledCompletedAndGuardedBack() {
     continueAfterFailure = false
@@ -120,8 +234,9 @@ final class GestureTests: XCTestCase {
     XCTAssertTrue(app.buttons["File actions"].exists)
     XCTAssertFalse(app.buttons["Start writing"].exists)
     drag(app, end: 0.95)
-    XCTAssertTrue(app.buttons["Start writing"].waitForExistence(timeout: 10))
-    app.buttons["Start writing"].tap()
+    let files = app.tables["Project files and folders"]
+    XCTAssertTrue(files.waitForExistence(timeout: 10))
+    files.cells.containing(.staticText, identifier: "welcome.mdx").firstMatch.tap()
     XCTAssertTrue(app.buttons["File actions"].waitForExistence(timeout: 10))
 
     choose("Source", in: app)
@@ -141,29 +256,27 @@ final class GestureTests: XCTestCase {
     app.buttons["Save"].tap()
     XCTAssertTrue(app.buttons["Save"].waitForNonExistence(timeout: 10))
     choose("Rendered", in: app)
-    // Source/Rendered are local state. One native pop still returns to Home.
+    // Source/Rendered are local state. One native pop returns to project files.
     drag(app, end: 0.95)
-    XCTAssertTrue(app.buttons["Start writing"].waitForExistence(timeout: 10))
-    app.buttons["Start writing"].tap()
+    XCTAssertTrue(files.waitForExistence(timeout: 10))
+    files.cells.containing(.staticText, identifier: "welcome.mdx").firstMatch.tap()
     XCTAssertTrue(app.buttons["File actions"].waitForExistence(timeout: 10))
   }
 
-  func testSearchReturnsToQuery() {
+  func testProjectSearchReturnsToQuery() {
     continueAfterFailure = false
     let app = XCUIApplication(bundleIdentifier: "ing.elaborat.mobile")
     open(app)
     XCTAssertTrue(app.buttons["File actions"].waitForExistence(timeout: 30))
-    XCTAssertTrue(app.buttons["Back"].waitForExistence(timeout: 10))
     app.buttons["Back"].tap()
-    XCTAssertTrue(app.buttons["Start writing"].waitForExistence(timeout: 10))
-    app.buttons["Search projects and documents"].tap()
-    let query = app.searchFields["Search projects and documents"]
+    let files = app.tables["Project files and folders"]
+    XCTAssertTrue(files.waitForExistence(timeout: 10))
+    app.buttons["Search"].tap()
+    let query = app.searchFields["Search project files"]
     XCTAssertTrue(query.waitForExistence(timeout: 10))
     query.tap()
-    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
     query.typeText("welcome")
-    XCTAssertEqual(query.value as? String, "welcome")
-    let result = app.links.matching(NSPredicate(format: "label BEGINSWITH %@", "welcome.mdx")).firstMatch
+    let result = files.cells.containing(.staticText, identifier: "welcome.mdx").firstMatch
     XCTAssertTrue(result.waitForExistence(timeout: 10))
     result.tap()
     XCTAssertTrue(app.buttons["File actions"].waitForExistence(timeout: 15))
@@ -173,9 +286,7 @@ final class GestureTests: XCTestCase {
     XCTAssertTrue(query.waitForExistence(timeout: 10))
     XCTAssertEqual(query.value as? String, "welcome")
     XCTAssertTrue(result.waitForExistence(timeout: 10))
-    app.buttons["Back"].tap()
-    XCTAssertTrue(app.buttons["Start writing"].waitForExistence(timeout: 10))
-    app.buttons["Start writing"].tap()
+    capture("project-search-restored", in: app)
   }
 
   func testDocumentAccessibility() throws {
