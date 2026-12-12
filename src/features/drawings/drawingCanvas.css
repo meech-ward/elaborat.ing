@@ -31,3 +31,7 @@
 [data-slot="drawing-canvas"] .excalidraw.excalidraw--view-mode .App-bottom-bar {
   display: none;
 }
+
+/* Keep the measurable area mounted: hiding chrome must not refit the scene. */
+[data-slot="canvas-controls"][data-immersive="true"] > * { display: none !important; }
+[data-slot="drawing-canvas"][data-immersive="true"] .excalidraw :is(.layer-ui__wrapper, .App-menu, .footer-center, .excalidraw-contextMenuContainer) { display: none !important; }

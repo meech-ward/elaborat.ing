@@ -1,1 +1,1 @@
-{"platforms":["apple"],"apple":{"modules":["WorkspaceNavigationModule"]}}
+{"platforms":["apple","android"],"apple":{"modules":["WorkspaceNavigationModule"],"reactDelegateHandlers":["WorkspaceRootDelegate"]},"android":{"modules":["ing.elaborat.navigation.WorkspaceNavigationModule"]}}

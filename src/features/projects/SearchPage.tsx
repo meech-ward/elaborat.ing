@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from "react"
-import { Link, useNavigate } from "@tanstack/react-router"
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
+import { Link, useElementScrollRestoration, useNavigate, useSearch } from "@tanstack/react-router"
 import { ArrowUpRight, FileText, Folder, Search } from "lucide-react"
 import { AccountHeader } from "@/features/auth"
 import { Banner, SearchField } from "@/features/design-system"
@@ -24,12 +24,29 @@ export function SearchPage() {
 function SearchResults({ account }: { account: ProjectAccount }) {
   const library = libraryFor(account)
   const state = useLibraryState(library)
-  const [query, setQuery] = useState("")
+  const { q: routeQuery = "" } = useSearch({ from: "/search" })
+  const [input, setInput] = useState<{ query: string; request: number } | null>(null)
+  const inputRequest = useRef(0)
+  const query = input?.query ?? routeQuery
+  const scrollEntry = useElementScrollRestoration({ getElement: () => window })
+  const [returnTo] = useState(() => ({ query, scrollEntry }))
+  const restored = useRef(false)
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<{ query: string; hits: ProjectSearchHit[]; warning: string | null; complete: boolean } | null>(null)
   const onError = useCallback((message: string) => setError(message), [])
   useBackgroundRefresh(library, onError)
   const navigate = useNavigate()
+  // Replace the search entry as the query changes. Back from a result restores
+  // the query without making every keystroke another navigation destination.
+  const setQuery = (q: string) => {
+    // A controlled input must update in this event, before async routing.
+    // Older navigation completions cannot overwrite more recent keystrokes.
+    const request = ++inputRequest.current
+    setInput({ query: q, request })
+    void navigate({ to: "/search", search: { q: q || undefined }, replace: true, resetScroll: false }).then(() => {
+      setInput(current => current?.request === request ? null : current)
+    }, () => setError("The search address could not update. Try again."))
+  }
   const trimmed = query.trim()
   const projects = state.entries.filter(entry => !entry.archived && entry.title.toLocaleLowerCase().includes(trimmed.toLocaleLowerCase()))
   useEffect(() => {
@@ -66,8 +83,17 @@ function SearchResults({ account }: { account: ProjectAccount }) {
   }, [account.local, account.online, library, state.entries, trimmed])
   const answered = result?.query === trimmed ? result : null
   const hits = answered?.hits ?? []
+  useLayoutEffect(() => {
+    // Results arrive after the route itself. Restore again once they can
+    // support the original offset, without reopening the search keyboard.
+    if (restored.current || !answered?.complete) return
+    restored.current = true
+    if (returnTo.query === query && returnTo.scrollEntry) {
+      window.scrollTo({ top: returnTo.scrollEntry.scrollY, left: returnTo.scrollEntry.scrollX, behavior: "instant" })
+    }
+  }, [answered?.complete, query, returnTo])
   return <>
-    <div role="search"><SearchField size="touch" autoFocus aria-label="Search projects and documents" placeholder="Projects, file names, or words in a document"
+    <div role="search"><SearchField size="touch" autoFocus={!query} aria-label="Search projects and documents" placeholder="Projects, file names, or words in a document"
       value={query} onChange={event => setQuery(event.target.value)} onClear={() => setQuery("")} maxLength={200}
       onKeyDown={event => {
         if (event.key === "Escape") setQuery("")

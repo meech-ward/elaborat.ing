@@ -1,0 +1,21 @@
+import { createContext, useContext } from "react"
+import type { WorkspaceFileRef } from "./workspaceStore"
+import type { PanelSync } from "./SidePanels"
+
+export type FileStatusContextValue = { files: readonly WorkspaceFileRef[]; sync?: PanelSync | null; local: boolean }
+export const FileStatusContext = createContext<FileStatusContextValue>({ files: [], local: false })
+
+export function fileStatus(file: Pick<WorkspaceFileRef, "draft" | "conflict" | "unsynced" | "server"> | undefined,
+  sync: PanelSync | null | undefined, local: boolean) {
+  if (file?.conflict) return "Conflict"
+  if (file?.draft) return "Unsaved"
+  if (local) return "Saved locally"
+  if (file?.unsynced) return sync?.status === "failed" ? "Not synced" : sync?.text === "Syncing" ? "Syncing" : "Waiting to sync"
+  if (file?.server) return sync?.status === "offline" ? "Saved locally" : "Synced"
+  return "Saved locally"
+}
+
+export function useFileStatus(path: string) {
+  const { files, sync, local } = useContext(FileStatusContext)
+  return fileStatus(files.find(file => file.path === path), sync, local)
+}

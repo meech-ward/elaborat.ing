@@ -7,6 +7,8 @@ const sheet = z.object({
   quote: z.string(), attached: z.boolean(), canReveal: z.boolean(),
   canWrite: z.boolean(), writeBlocked: z.nullable(z.string()),
   messages: z.array(z.object({ id: z.string(), author: z.string(), body: z.string() })),
+  draftKey: z.optional(z.string().check(z.maxLength(4096))),
+  draft: z.optional(z.string().check(z.maxLength(200_000))),
   moreMessages: z.optional(z.boolean()),
 }) satisfies z.ZodMiniType<CommentSheetState>
 const result = z.discriminatedUnion("ok", [

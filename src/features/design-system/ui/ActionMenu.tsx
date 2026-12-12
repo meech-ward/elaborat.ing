@@ -60,11 +60,13 @@ type DropdownContentProps = Omit<ComponentProps<typeof DropdownMenuContent>, "ch
 export function ActionMenu({
   entries,
   choice,
+  heading,
   trigger,
   contentProps,
   ...root
 }: DropdownRootProps & {
   entries: readonly MenuEntry[]
+  heading?: ReactNode
   /** A choice shown first, as radio items under its label; choosing closes the menu. */
   choice?: MenuChoice
   /** The element that opens the menu; Base UI renders it as the trigger. */
@@ -76,6 +78,7 @@ export function ActionMenu({
     <DropdownMenu {...root}>
       <DropdownMenuTrigger render={trigger} />
       <DropdownMenuContent {...contentProps}>
+        {heading && <DropdownMenuGroup><DropdownMenuLabel className="max-w-[min(28rem,80vw)] whitespace-normal break-words">{heading}</DropdownMenuLabel></DropdownMenuGroup>}
         {choice && (
           <DropdownMenuGroup>
             <DropdownMenuLabel>{choice.label}</DropdownMenuLabel>

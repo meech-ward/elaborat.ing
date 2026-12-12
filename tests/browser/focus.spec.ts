@@ -2,7 +2,7 @@ import { expect, test, type Page } from "./fixtures.ts"
 import { fakeSupabase, person, signedIn } from "./fake-supabase.ts"
 import { APP_URL } from "./urls.ts"
 
-// Focus mode (desktop): only the file and its controls, and a way out.
+// Focus mode (desktop): only the file and a stable way out.
 
 test.describe.configure({ timeout: 60_000 })
 
@@ -25,11 +25,11 @@ test("focus mode hides the side panels and tabs, and Exit full screen brings the
   await page.keyboard.press("ControlOrMeta+Period")
   await expect(files).toHaveCount(0)
   await expect(tab).toBeHidden()
-  await expect(page.getByRole("button", { name: "Source" })).toBeVisible()
+  await expect(page.getByRole("button", { name: "Source", exact: true })).toBeHidden()
   await page.getByRole("button", { name: "Exit full screen" }).click()
   await expect(files).toBeVisible()
   await expect(tab).toBeVisible()
-  await page.getByRole("button", { name: "Focus" }).click()
+  await page.getByRole("button", { name: "Full screen", exact: true }).click()
   await expect(files).toHaveCount(0)
 })
 

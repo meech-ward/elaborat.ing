@@ -34,11 +34,14 @@ test("direct target opened during restoration retains remembered tab order and s
   expect(state.tabs[1]).toBe(target);
   expect(state.locationCommand).toBeNull();
 });
-test("open pushes; close, rename and move replace; restored identities deduplicate", () => {
+test("first open and explicit links push; file replacement, close and move preserve the opener", () => {
   let state = transition(emptyNavigationTabs, {type:"restored",files:[file("first.mdx"),file("next.mdx")],activePath:"first.mdx"});
   expect(state.locationCommand?.replace).toBe(true);
   state = transition(state, {type:"select",path:"next.mdx"});
+  expect(state.locationCommand?.replace).toBe(true);
+  state = transition(state, {type:"select",path:"first.mdx",push:true});
   expect(state.locationCommand?.replace).toBe(false);
+  state = transition(state, {type:"select",path:"next.mdx"});
   state = transition(state, {type:"restored",files:[file("next.mdx")],activePath:"first.mdx"});
   expect(state.tabs).toHaveLength(2);
   state = transition(state, {type:"renamed",from:"next.mdx",to:"renamed.mdx",content:"# fresh",revision:"new"});

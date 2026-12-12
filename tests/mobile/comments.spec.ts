@@ -117,7 +117,7 @@ test("source selection posts through the native comment bridge and retains an in
   const bridge = await installBridge(page)
   await showView(page, "Source")
   const input = page.getByRole("textbox", { name: "Source text" })
-  await expect(input).toHaveAttribute("contenteditable", "false")
+  await expect(input).toHaveAttribute("contenteditable", "true")
   await input.click()
   const modifier = test.info().project.name.startsWith("iphone-") ? "Meta" : "ControlOrMeta"
   await input.press(`${modifier}+Home`)
@@ -131,7 +131,7 @@ test("source selection posts through the native comment bridge and retains an in
   await bridge.reveal()
   const mark = input.getByRole("button", { name: `Open comment on ${quote}` })
   await expect(mark).toBeVisible()
-  await expect(input).toHaveAttribute("contenteditable", "false")
+  await expect(input).toHaveAttribute("contenteditable", "true")
   await mark.click()
   await expect.poll(bridge.state).toMatchObject({ mode: "thread", quote })
   expect(fake.requests.filter(request => request.url().endsWith("/rpc/add_comment"))).toHaveLength(1)

@@ -180,7 +180,7 @@ export function ProjectList({ account, categorySelection }: { account: ProjectAc
   useMobileLibrary({ kind: "account", state, online: account.online, error,
     categories: categories.state.categories.filter(category => category.archived_at === null),
     open: id => navigate({ href: projectHref(id) }), create: createAndOpen,
-  }, !categorySelection && !embedded ? library.partition + (account.online ? "/online" : "/offline") : null)
+  }, !categorySelection && !embedded ? library.partition + (account.online ? "/online" : "/offline") : null, library.partition)
 
   const create = async (event: React.FormEvent) => {
     event.preventDefault()

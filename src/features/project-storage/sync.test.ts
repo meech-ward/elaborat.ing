@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { MemoryProjectDatabase, type ProjectDatabase } from "./database"
 import type { ProjectRemote } from "./remote"
 import { ProjectSync } from "./sync"
 import { OTHER, OWNER, device, FakeProjectServer, put, shared } from "./testing"
@@ -95,7 +96,7 @@ test("a file deleted on the server compares as missing there", async () => {
   expect(await b.files(id).conflictCopies("a.md")).toEqual({ mine: "from B", theirs: null })
 })
 
-test("taking theirs drops this device's change; keeping both saves it beside theirs", async () => {
+test("taking theirs and keeping both retain this device's change beside theirs", async () => {
   const server = new FakeProjectServer()
   const [a, b] = [device(server), device(server)]
   const id = await shared(server, a, b, { "a.md": "base", "n/b.md": "base" })
@@ -109,7 +110,7 @@ test("taking theirs drops this device's change; keeping both saves it beside the
   await b.sync.resolve(id, "a.md", "theirs")
   await b.sync.resolve(id, "n/b.md", "both")
   expect(await b.sync.sync(id)).toEqual({ status: "synced", projectId: id })
-  expect(server.paths(id)).toEqual(["a.md", "n/b (my copy).md", "n/b.md"])
+  expect(server.paths(id)).toEqual(["a (my copy).md", "a.md", "n/b (my copy).md", "n/b.md"])
   expect(server.content(id, "n/b (my copy).md")).toBe("B")
   expect((await b.files(id).read("a.md")).content).toBe("A")
   expect((await b.files(id).read("n/b.md")).content).toBe("A")
@@ -336,7 +337,8 @@ test("a pulled file waits while a file with local changes holds its path", async
   expect((await b.record(id, "a.md"))?.conflict?.current?.content).toBe("new file")
   await b.sync.resolve(id, "a.md", "theirs")
   await b.sync.sync(id)
-  expect(await b.paths(id)).toEqual(["a.md", "b.md"])
+  expect(await b.paths(id)).toEqual(["a (my copy).md", "a.md", "b.md"])
+  expect((await b.files(id).read("a (my copy).md")).content).toBe("B's edit")
   expect((await b.files(id).read("a.md")).content).toBe("new file")
   expect((await b.files(id).read("b.md")).content).toBe("original")
   expect((await b.project(id))?.revision).toBe(server.projects.get(id)!.revision)
@@ -603,4 +605,63 @@ test("a project refused by a per-account limit stays on the device and is create
   server.limited = null
   expect(await a.sync.sync(id)).toEqual({ status: "synced", projectId: id })
   expect(server.projects.has(id)).toBe(true)
+})
+
+for (const choice of ["mine", "theirs", "both"] as const) {
+  test(`resolving with ${choice} retains the alternative and latest unsaved draft`, async () => {
+    const server = new FakeProjectServer(), a = device(server), b = device(server)
+    const id = await shared(server, a, b, { "note.md": "base" })
+    await put(a.files(id), "note.md", "remote saved")
+    await a.sync.sync(id)
+    await put(b.files(id), "note.md", "local saved")
+    await b.sync.sync(id)
+    await b.files(id).persistDrafts([{ path: "note.md", content: "local unsaved", baseRevision: (await b.files(id).read("note.md")).revision }])
+    await b.files(id).flushDrafts()
+    const result = await b.sync.resolve(id, "note.md", choice)
+    expect(result.retainedPaths).toEqual([choice === "mine" ? "note (other copy).md" : "note (my copy).md"])
+    const copy = await b.files(id).read(result.retainedPaths[0])
+    expect(copy.content).toBe(choice === "mine" ? "remote saved" : "local unsaved")
+    expect(copy.savedContent).toBe(choice === "mine" ? "remote saved" : "local saved")
+    await b.sync.sync(id)
+    expect(server.content(id, "note.md")).toBe(choice === "mine" ? "local saved" : "remote saved")
+    expect(server.content(id, result.retainedPaths[0])).toBe(copy.savedContent!)
+    expect((await b.files(id).read(choice === "mine" ? "note.md" : result.retainedPaths[0])).content).toBe("local unsaved")
+  })
+}
+
+test("conflict retention keeps diagram companions together and avoids occupied sibling names", async () => {
+  const server = new FakeProjectServer(), a = device(server), b = device(server)
+  const id = await shared(server, a, b, { "flow.d2": "base", "flow.excalidraw": "scene base", "flow.d2.json": "layout base" })
+  await put(a.files(id), "flow.d2", "server source")
+  await a.sync.sync(id)
+  await put(b.files(id), "flow.d2", "local source")
+  await put(b.files(id), "flow.excalidraw", "local scene")
+  await put(b.files(id), "flow (my copy).excalidraw", "unrelated drawing")
+  await b.files(id).createDirectories(["flow (my copy 2).d2"])
+  await b.sync.sync(id)
+  const result = await b.sync.resolve(id, "flow.d2", "theirs")
+  expect(result.retainedPaths).toEqual(["flow (my copy 3).d2", "flow (my copy 3).excalidraw", "flow (my copy 3).d2.json"])
+  expect((await b.files(id).read(result.retainedPaths[1])).content).toBe("local scene")
+  expect((await b.files(id).read("flow (my copy).excalidraw")).content).toBe("unrelated drawing")
+})
+
+test("a failed recovery copy rolls back resolution and retry retains both originals", async () => {
+  const inner = new MemoryProjectDatabase()
+  let fail = false
+  const db: ProjectDatabase = { listProjects: p => inner.listProjects(p), transaction: (p, mode, work) => inner.transaction(p, mode, tx => work({ ...tx,
+    putFile: async file => { if (fail && file.path.includes("copy")) throw new DOMException("Storage full", "QuotaExceededError"); await tx.putFile(file) },
+  })) }
+  const server = new FakeProjectServer(), a = device(server), b = device(server, OWNER, db)
+  const id = await shared(server, a, b, { "note.md": "base" })
+  await put(a.files(id), "note.md", "remote")
+  await a.sync.sync(id)
+  await put(b.files(id), "note.md", "local")
+  await b.sync.sync(id)
+  fail = true
+  await expect(b.sync.resolve(id, "note.md", "theirs")).rejects.toThrow("Storage full")
+  expect(await b.files(id).conflictCopies("note.md")).toEqual({ mine: "local", theirs: "remote" })
+  fail = false
+  const receipt = await b.sync.resolve(id, "note.md", "theirs")
+  expect(receipt.retainedPaths).toEqual(["note (my copy).md"])
+  expect((await b.files(id).read("note (my copy).md")).content).toBe("local")
 })

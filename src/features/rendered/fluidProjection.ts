@@ -913,6 +913,31 @@ function canonicalFrame(
   throw new Error("Unsupported inline mark");
 }
 type SyntaxFrame = Pick<Frame, "mark" | "open" | "close">;
+/** Change only an existing inline link's destination, retaining its label and title bytes. */
+function linkDestinationPatch(projection: FluidProjection, step: AddMarkStep): SourcePatch | null {
+  if (step.mark.type !== fluidSchema.marks.link) return null;
+  const frame = projection.mapping.leaves.flatMap(leaf => leaf.frames).find(frame =>
+    frame.mark.type === step.mark.type && frame.pos === step.from && frame.end === step.to &&
+    frame.mark.attrs.title === step.mark.attrs.title && frame.open === "[");
+  if (!frame) return null;
+  const prefix = /^\]\([\t\r\n ]*/.exec(frame.close)?.[0];
+  if (!prefix) return null;
+  const angle = frame.close[prefix.length] === "<";
+  const start = prefix.length + (angle ? 1 : 0);
+  let end = start, depth = 0;
+  for (; end < frame.close.length; end++) {
+    const char = frame.close[end];
+    if (char === "\\") { end++; continue; }
+    if (angle ? char === ">" : depth === 0 && /[\s)]/.test(char)) break;
+    if (!angle && char === "(") depth++;
+    else if (!angle && char === ")") depth--;
+  }
+  if (end >= frame.close.length) return null;
+  const from = frame.to - frame.close.length + start, to = frame.to - frame.close.length + end;
+  const destination = String(step.mark.attrs.href).replace(/[\\<>\r\n]/g, char => encodeURIComponent(char));
+  const insert = angle ? destination : /\s/.test(destination) ? `<${destination}>` : destination.replace(/[()]/g, "\\$&");
+  return { from, to, expected: projection.text.slice(from, to), insert };
+}
 /** A delimiter `inlineSource` wrote: where in its output, and whether it opens a mark. */
 type Delimiter = { at: number; text: string; opens: boolean };
 function inlineSource(
@@ -2235,6 +2260,7 @@ export async function prepareFluidTransaction(
     }
     // An attempt that does not apply to this step gives null.
     const attempts: Array<() => SourcePatch | null> = [];
+    if (step instanceof AddMarkStep) attempts.push(() => linkDestinationPatch(candidate, step));
     if (heading) attempts.push(() => heading);
     if (task) attempts.push(() => task);
     if (step instanceof ReplaceStep && !step.slice.size && result.doc.childCount === candidate.doc.childCount - 1) {

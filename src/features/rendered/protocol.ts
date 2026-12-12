@@ -580,6 +580,9 @@ export const parentMessageSchema = z.union([
     session: z.string().check(z.minLength(8)),
     preferences: readingPreferencesSchema,
     bottomInset: z.optional(whole.check(z.maximum(256))),
+    topInset: z.optional(whole.check(z.maximum(256))),
+    immersive: z.optional(z.boolean()),
+    textScale: z.optional(z.number().check(z.minimum(0.5), z.maximum(4))),
   }),
   z.object({
     kind: z.literal("authoring-paths"),
@@ -624,6 +627,11 @@ export const parentMessageSchema = z.union([
     error: z.optional(z.string().check(z.maxLength(2000))),
   }),
   // Show commented text (a document range): scroll to it, flash it, and take the keyboard if asked.
+  z.strictObject({
+    kind: z.literal("comment-current-selection"),
+    session: z.string().check(z.minLength(8)),
+    revision: whole,
+  }),
   z.strictObject({
     kind: z.literal("comment-reveal"),
     session: z.string().check(z.minLength(8)),
@@ -834,6 +842,8 @@ export const childMessageSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("activity"),
     session: z.string().check(z.minLength(1)),
+    scroll: z.optional(z.number().check(z.minimum(0), z.maximum(10000000))),
+    editing: z.optional(z.boolean()),
   }),
   // The note needs a part of the frame's own code that loads on first use
   // (src/preview/frameModules.ts): charts, or code highlighting.

@@ -1,3 +1,6 @@
+import { Undo2, Redo2, Keyboard, Wrench, Bold, Italic, Code, Heading2, List, Quote } from "lucide-react"
+import { useWorkbenchPresentation } from "../workbench/WorkbenchPresentation"
+import { formatSelection, type SelectionFormat } from "./formatSelection"
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { Annotation, Compartment, EditorState, StateEffect, StateField, Transaction } from "@codemirror/state"
 import { Decoration, EditorView, drawSelection, highlightActiveLine, keymap, lineNumbers, type DecorationSet } from "@codemirror/view"
@@ -18,6 +21,7 @@ import { CommentActionButton } from "@/features/design-system/ui/CommentMarker"
 import { commentHighlightClass } from "@/features/design-system/ui/commentHighlightClass"
 
 const external = Annotation.define<boolean>()
+const documentEditing = (preserveTop = false) => window.dispatchEvent(new CustomEvent("elaborating:document-interaction:v1", { detail: { editing: true, preserveTop } }))
 const replaceMarks = StateEffect.define<DecorationSet>()
 const commentMarks = StateField.define<DecorationSet>({
   create: () => Decoration.none,
@@ -46,11 +50,11 @@ const d2 = StreamLanguage.define({ token(stream) {
   stream.next(); return null
 } })
 const theme = EditorView.theme({
-  "&": { height: "100%", backgroundColor: "var(--panel)", color: "var(--text)", fontSize: "16px" },
+  "&": { height: "100%", backgroundColor: "var(--panel)", color: "var(--text)", fontSize: "calc(16px * var(--native-text-scale, 1))" },
   ".cm-scroller": { overflow: "auto", fontFamily: "var(--font-mono, Menlo, monospace)", lineHeight: "1.6", overscrollBehavior: "contain" },
-  ".cm-content": { padding: "12px 0 80px", caretColor: "var(--text)" },
+  ".cm-content": { padding: "max(12px, var(--source-top-inset, 0px)) 0 140px", caretColor: "var(--text)" },
   ".cm-line": { padding: "0 12px" },
-  ".cm-gutters": { backgroundColor: "var(--panel)", color: "var(--muted)", border: "none", fontSize: "12px" },
+  ".cm-gutters": { paddingTop: "max(0px, calc(var(--source-top-inset, 0px) - 12px))", backgroundColor: "var(--panel)", color: "var(--muted)", border: "none", fontSize: "12px" },
   ".cm-activeLine, .cm-activeLineGutter": { backgroundColor: "color-mix(in srgb, var(--accent) 7%, transparent)" },
   "&.cm-focused": { outline: "none" },
   "&.cm-focused .cm-selectionBackground, .cm-selectionBackground": { backgroundColor: "color-mix(in srgb, var(--accent) 24%, transparent)" },
@@ -59,6 +63,7 @@ const theme = EditorView.theme({
 /** Touch-capable code view. The shared buffer still owns patches, history and saves. */
 export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHandoff; onFull(): void }) {
   const { handoff, documentId, documentText, visible, readOnly, onShown } = props
+  const presentation = useWorkbenchPresentation()
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
   const current = useRef(props)
@@ -67,6 +72,7 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
   const editable = useRef(new Compartment())
   const typing = useRef<{ kind: string; head: number; until: number; group: string } | null>(null)
   const used = useRef(false)
+  const usedText = useRef(false)
   useLayoutEffect(() => { current.current = props }, [props])
   const commentOnSelection = () => {
     const editor = view.current, comments = current.current.comments
@@ -98,9 +104,12 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
     }
     const history = (direction: "undo" | "redo") => {
       typing.current = null
+      documentEditing()
       if (!current.current.readOnly) sync(handoff.api.history(direction).selection)
       return true
     }
+    let scrollingUntil = 0
+    const manualScroll = () => { used.current = true; scrollingUntil = performance.now() + 1_000 }
     const editor = new EditorView({
       parent: host.current,
       state: EditorState.create({ doc: displayText(handoff.buffer.getValue()), extensions: [
@@ -111,7 +120,16 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
           if (info === "json") return json().language
           return null
         }}),
-        editable.current.of([EditorState.readOnly.of(true), EditorView.editable.of(false)]),
+        editable.current.of([EditorState.readOnly.of(Boolean(readOnly)), EditorView.editable.of(!readOnly)]),
+        EditorView.coveredMargins.of(editor => {
+          const owner = editor.dom.closest<HTMLElement>(".touch-source")
+          if (!owner) return null
+          const toolbar = owner.querySelector<HTMLElement>(".touch-source-tools")
+          const tools = toolbar?.getBoundingClientRect()
+          const inset = Number.parseFloat(getComputedStyle(owner).getPropertyValue("--source-top-inset")) || 0
+          return { elt: toolbar ?? owner, top: Math.max(owner.getBoundingClientRect().top, inset),
+            ...(tools?.height ? { bottom: tools.top } : {}) }
+        }),
         EditorView.contentAttributes.of({ "aria-label": "Source text", autocapitalize: "off", autocorrect: "off", spellcheck: "false", tabindex: "0" }),
         keymap.of([
           { key: "Mod-z", run: () => history("undo"), shift: () => history("redo") },
@@ -138,9 +156,27 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
             event.preventDefault()
             return history(event.inputType === "historyUndo" ? "undo" : "redo")
           },
-          focus() { used.current = true },
-          wheel() { used.current = true },
-          touchstart() { used.current = true },
+          focus() {
+            scrollingUntil = 0
+            used.current = true
+            usedText.current = true
+            setEditing(true)
+            // Do not place the returning header over the second tap of a
+            // word-selection gesture. Actual edits reveal Save below.
+            documentEditing(true)
+          },
+          blur() { scrollingUntil = 0; setEditing(false) },
+          scroll() {
+            // Caret reveal, undo and keyboard resizing also scroll this element.
+            // Only the person's scroll (including its momentum) hides chrome.
+            if (!editor.hasFocus && performance.now() < scrollingUntil) {
+              scrollingUntil = performance.now() + 1_000
+              window.dispatchEvent(new CustomEvent("elaborating:document-interaction:v1", { detail: { scroll: Math.max(0, editor.scrollDOM.scrollTop) } }))
+            }
+          },
+          wheel: manualScroll,
+          touchstart: manualScroll,
+          touchmove: manualScroll,
           pointerdown() { used.current = true },
         }),
         EditorView.updateListener.of(update => {
@@ -154,6 +190,7 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
           }
           if (!update.docChanged) { if (update.selectionSet) typing.current = null; return }
           if (update.transactions.some(t => t.annotation(external))) return
+          documentEditing()
           const before = update.startState.selection.main
           const after = update.state.selection.main
           const change = touchEdit(handoff.buffer.getValue(), update.state.doc.toString(), before, after)
@@ -170,8 +207,7 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
     const reveal = (selection: SourceSelection, focus = false, edit = false) => {
       sync(selection)
       if (focus) {
-        // Revealing a comment is still reading. Only explicit editor focus
-        // or Edit source enables input and summons the phone keyboard.
+        // Explicit focus and selection handoffs continue editing at the caret.
         if (edit && !current.current.readOnly) {
           setEditing(true)
           editor.dispatch({ effects: editable.current.reconfigure([EditorState.readOnly.of(false), EditorView.editable.of(true)]) })
@@ -185,14 +221,15 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
       place() {
         if (!used.current) return null
         const source = handoff.buffer.getValue()
-        if (!editor.state.readOnly) return { selection: { anchor: sourceOffset(source, editor.state.selection.main.anchor), head: sourceOffset(source, editor.state.selection.main.head) } }
+        if (usedText.current) return { selection: { anchor: sourceOffset(source, editor.state.selection.main.anchor), head: sourceOffset(source, editor.state.selection.main.head) } }
         let first = editor.lineBlockAtHeight(Math.max(0, editor.scrollDOM.scrollTop - editor.documentPadding.top))
         while ((first.top + editor.documentPadding.top < editor.scrollDOM.scrollTop || !editor.state.sliceDoc(first.from, first.to).trim()) && first.to < editor.state.doc.length) first = editor.lineBlockAt(first.to + 1)
         return { top: sourceOffset(source, first.from) }
       },
       showPlace(place) {
         used.current = false
-        reveal("selection" in place ? place.selection : { anchor: place.top, head: place.top })
+        const selection = "selection" in place
+        reveal(selection ? place.selection : { anchor: place.top, head: place.top }, selection, selection)
       },
     })
     return () => { detach(); editor.destroy(); view.current = null }
@@ -238,41 +275,71 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
   }, [handoff, props.comments, documentText])
   useLayoutEffect(() => {
     view.current?.dispatch({ effects: editable.current.reconfigure([
-      EditorState.readOnly.of(Boolean(readOnly) || !editing), EditorView.editable.of(!readOnly && editing),
+      EditorState.readOnly.of(Boolean(readOnly)), EditorView.editable.of(!readOnly),
     ]) })
-  }, [editing, readOnly])
+  }, [readOnly])
   useEffect(() => {
     if (visible) { view.current?.requestMeasure(); onShown?.() }
-    else used.current = false
+    else { used.current = false; usedText.current = false }
   }, [visible, onShown])
+  useEffect(() => {
+    if (!visible || !editing) return
+    let frame = 0
+    const reveal = () => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => {
+        const editor = view.current
+        if (editor?.hasFocus) editor.dispatch({ effects: EditorView.scrollIntoView(editor.state.selection.main.head, { y: "nearest" }) })
+      })
+    }
+    // Opening the real keyboard changes the covered area without changing
+    // the selection. Keep the current line above the newly placed toolbar.
+    reveal()
+    window.visualViewport?.addEventListener("resize", reveal)
+    window.addEventListener("resize", reveal)
+    return () => { cancelAnimationFrame(frame); window.visualViewport?.removeEventListener("resize", reveal); window.removeEventListener("resize", reveal) }
+  }, [visible, editing])
 
   function history(direction: "undo" | "redo") {
     typing.current = null
     if (readOnly) return
+    documentEditing()
     const result = handoff.api.history(direction)
     view.current?.dispatch({ changes: { from: 0, to: view.current.state.doc.length, insert: displayText(result.text) },
       selection: { anchor: displayOffset(result.text, result.selection.anchor), head: displayOffset(result.text, result.selection.head) }, annotations: external.of(true) })
   }
-  function toggleEditing() {
+  function format(kind: SelectionFormat) {
     const editor = view.current
-    if (!editor) return
-    if (editing) {
-      editor.contentDOM.blur()
-      queueMicrotask(() => setEditing(false))
-    } else {
-      setEditing(true)
-      editor.dispatch({ effects: editable.current.reconfigure([EditorState.readOnly.of(false), EditorView.editable.of(true)]) })
-      editor.focus()
-    }
+    if (!editor || readOnly) return
+    documentEditing()
+    const selection = editor.state.selection.main
+    const source = handoff.buffer.getValue()
+    const result = formatSelection(source, {
+      anchor: sourceOffset(source, selection.anchor), head: sourceOffset(source, selection.head),
+    }, kind)
+    if (!result) return
+    typing.current = null
+    handoff.api.applyExternalPatches([result.patch], { before: result.before, after: result.after, group: crypto.randomUUID() })
+    const text = handoff.buffer.getValue()
+    editor.dispatch({ changes: sourceReplacement(editor.state.doc.toString(), displayText(text)),
+      selection: { anchor: displayOffset(text, result.after.anchor), head: displayOffset(text, result.after.head) }, annotations: external.of(true) })
+    editor.focus()
   }
-  return <div hidden={!visible} className="touch-source flex h-full min-h-0 flex-col" data-editing={editing}>
-    <div className="flex min-h-11 shrink-0 items-center gap-1 border-b border-[var(--panel-border)] px-2 text-sm" role="toolbar" aria-label="Source tools">
-      <button type="button" className="min-h-11 px-3" disabled={Boolean(readOnly)} onClick={() => history("undo")}>Undo</button>
-      <button type="button" className="min-h-11 px-3" disabled={Boolean(readOnly)} onClick={() => history("redo")}>Redo</button>
-      <button type="button" className="ml-auto min-h-11 px-3 font-semibold" disabled={Boolean(readOnly)} onClick={toggleEditing}>{editing ? "Done editing" : "Edit source"}</button>
-      <button type="button" className="min-h-11 px-3" onClick={() => { view.current?.contentDOM.blur(); props.onFull() }}>More tools</button>
+  return <div hidden={!visible} className="touch-source relative flex h-full min-h-0 flex-col" data-editing={editing}
+    style={{ "--source-top-inset": `${presentation.topInset}px` } as React.CSSProperties}>
+    <div className="touch-source-tools" role="toolbar" aria-label="Source tools" hidden={!editing || presentation.focus}
+      onMouseDown={event => event.preventDefault()}>
+      <button type="button" aria-label="Undo" disabled={Boolean(readOnly)} onClick={() => history("undo")}><Undo2 /></button>
+      <button type="button" aria-label="Redo" disabled={Boolean(readOnly)} onClick={() => history("redo")}><Redo2 /></button>
+      <div className="touch-source-formats" role="group" aria-label="Formatting">
+      {([["bold", Bold, "Bold"], ["italic", Italic, "Italic"], ["code", Code, "Inline code"],
+        ["heading", Heading2, "Heading"], ["list", List, "Bullet list"], ["quote", Quote, "Quote"]] as const).map(([kind, Icon, label]) =>
+        <button key={kind} type="button" aria-label={label} disabled={Boolean(readOnly)} onClick={() => format(kind)}><Icon /></button>)}
+      </div>
+      <button type="button" aria-label="More source tools" onClick={props.onFull}><Wrench /></button>
+      <button type="button" aria-label="Hide keyboard" onClick={() => view.current?.contentDOM.blur()}><Keyboard /></button>
     </div>
-    {hasSelection && (props.comments?.canComment || props.comments?.offline) && <div className="shrink-0 border-b border-[var(--panel-border)] px-3 py-1">
+    {hasSelection && (props.comments?.canComment || props.comments?.offline) && <div data-selection-actions className="absolute right-4 top-28 z-20">
       <CommentActionButton size="touch" attach={props.comments.attaching} disabled={!props.comments.canComment}
         title={props.comments.offline ? "Connect to comment" : undefined} onPointerDown={event => event.preventDefault()} onClick={commentOnSelection} />
     </div>}

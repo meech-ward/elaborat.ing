@@ -133,6 +133,14 @@ test('reading space for floating controls is optional and bounded at the frame b
   for (const bottomInset of [-1, 257, 1.5, Infinity, '72px']) expect(check({...data, bottomInset})).toBe(false);
 });
 
+test('a current-selection comment request is bound to its frame session and revision', () => {
+  const data = {kind: 'comment-current-selection', session: 'session-1234', revision: 7};
+  expect(checkParentMessage({data, source: FRAME, activeSession: data.session}).ok).toBe(true);
+  expect(checkParentMessage({data, source: FRAME, activeSession: 'another-session'}).ok).toBe(false);
+  for (const revision of [-1, 1.5, Infinity, '7'])
+    expect(checkParentMessage({data: {...data, revision}, source: FRAME, activeSession: data.session}).ok).toBe(false);
+});
+
 test('embedded document requests and auto-height messages are bounded and revision-checked', () => {
   const data = {kind:'document-embed-open',session:'session-1234',revision:7,id:'embed',path:'child.mdx',from:42};
   expect(checkChildMessage({data,source:FRAME,expectedSource:FRAME,session:data.session,revision:7}).ok).toBe(true);

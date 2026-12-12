@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import type { LibraryCommand, LibraryPage, LibraryResult } from "../../../shared/libraryContract"
 import type { LibraryState } from "../project-storage/library"
-import { installLibraryHome, type LibraryHome } from "./mobileLibrary"
+import { createLibraryHomeState, installLibraryHome, type LibraryHome } from "./mobileLibrary"
 
 function harness(initial: LibraryHome) {
   const host = new EventTarget()
@@ -73,4 +73,23 @@ test("guest scopes can open the local project and never read or mutate the accou
   expect((await home.send({ scope, id: crypto.randomUUID(), action: "local" })).ok).toBe(true)
   expect(actions).toEqual(["local"])
   home.bridge.dispose()
+})
+
+test("returning Home restores its filter and page under a fresh command scope", async () => {
+  const host = new EventTarget(), retained = createLibraryHomeState()
+  const value: { page: LibraryPage | null } = { page: null }
+  host.addEventListener("elaborating:library-state:v1", event => { value.page = (event as CustomEvent).detail })
+  const home: LibraryHome = { kind: "account", online: true, state: initialState(), error: null, open: async () => {}, create: async () => {} }
+  const send = (command: LibraryCommand) => new Promise<LibraryResult>(reply => host.dispatchEvent(new CustomEvent("elaborating:library-command:v1", { detail: { command, reply } })))
+  const first = installLibraryHome(host, () => home, () => true, retained)
+  const oldScope = value.page!.scope
+  await send({ id: crypto.randomUUID(), scope: oldScope, action: "search", query: "Title", offset: 24 })
+  const rows = value.page!.rows
+  first.dispose()
+  expect(value.page).toBeNull()
+  const second = installLibraryHome(host, () => home, () => true, retained)
+  expect(value.page).toMatchObject({ identity: retained.identity, query: "Title", offset: 24, rows })
+  expect(value.page!.scope).not.toBe(oldScope)
+  expect((await send({ id: crypto.randomUUID(), scope: oldScope, action: "create", title: "Stale" })).ok).toBe(false)
+  second.dispose()
 })

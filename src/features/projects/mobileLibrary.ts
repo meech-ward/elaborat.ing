@@ -44,18 +44,18 @@ function page(home: LibraryHome, scope: string, query: string, requestedOffset: 
   }
 }
 
-export function installLibraryHome(host: EventTarget, currentHome: () => LibraryHome, atHome: () => boolean) {
+export type LibraryHomeState = { identity: string; query: string; offset: number; category: string | null }
+export const createLibraryHomeState = (): LibraryHomeState => ({ identity: crypto.randomUUID(), query: "", offset: 0, category: null })
+
+export function installLibraryHome(host: EventTarget, currentHome: () => LibraryHome, atHome: () => boolean, state = createLibraryHomeState()) {
   const scope = crypto.randomUUID()
   let active = true
   const current = () => active && atHome()
-  let query = ""
-  let offset = 0
-  let category: string | null = null
   let previous: string | undefined
   let creating: { id: string; title: string; result: Promise<LibraryResult>; pending: boolean } | undefined
 
   function publish(force = false) {
-    const next = current() ? page(currentHome(), scope, query, offset, category) : null
+    const next = current() ? { ...page(currentHome(), scope, state.query, state.offset, state.category), identity: state.identity } : null
     const serialized = JSON.stringify(next)
     if (force || serialized !== previous) {
       previous = serialized
@@ -71,9 +71,9 @@ export function installLibraryHome(host: EventTarget, currentHome: () => Library
       return { ok: true }
     }
     if (data.action === "search") {
-      query = data.query
-      offset = data.offset
-      category = data.category ?? null
+      state.query = data.query
+      state.offset = data.offset
+      state.category = data.category ?? null
       publish(true)
       return { ok: true }
     }

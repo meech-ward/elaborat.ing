@@ -207,6 +207,10 @@ export interface DrawingCanvasApi {
 
 /** Props for the controlled native canvas. Shell owns scene + saves. */
 export interface DrawingCanvasProps {
+  /** Hide controls without changing the tool, scene or viewport. */
+  immersive?: boolean;
+  /** Generated diagrams offer layout tools, not freehand creation tools. */
+  generated?: boolean;
   /** Controlled scene. A new identity from outside is applied to the canvas. */
   scene: DrawingScene;
   /** Fires only for authored changes, with the next full scene. */

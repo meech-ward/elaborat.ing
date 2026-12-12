@@ -1,0 +1,86 @@
+appId: ing.elaborat.mobile
+name: C5 direct editing, rotation and immersive presentation
+---
+- stopApp
+- openLink: elaborating://projects/6c0ca1a0-0000-4000-8000-000000000001/welcome.mdx
+- repeat:
+    times: 3
+    commands:
+      - runFlow:
+          when:
+            visible: 'Open in .*elaborat.*'
+          commands:
+            - tapOn: "Open"
+- extendedWaitUntil:
+    visible: "Start writing|File actions"
+    timeout: 45000
+- runFlow:
+    when:
+      visible: "Start writing"
+    commands:
+      - tapOn: "Start writing"
+- extendedWaitUntil:
+    visible: "File actions"
+    timeout: 45000
+- runFlow:
+    when:
+      visible: "Update ready"
+    commands:
+      - tapOn: "Update ready"
+      - extendedWaitUntil:
+          visible: "File actions"
+          timeout: 45000
+- takeScreenshot: c5-document-portrait
+- tapOn: "File actions"
+- tapOn: "Source"
+- extendedWaitUntil:
+    visible: "Source text"
+    timeout: 30000
+# WebKit exposes the full scrollable text view; its center may be offscreen.
+- tapOn:
+    point: "45%,22%"
+- runFlow:
+    when:
+      visible: "Continue"
+    commands:
+      - tapOn: "Continue"
+- assertVisible: "Hide keyboard"
+- takeScreenshot: c5-source-keyboard
+- inputText: "x"
+- takeScreenshot: c5-source-typing
+- eraseText: 1
+- tapOn: "Hide keyboard"
+- tapOn: "File actions"
+- tapOn: "Rendered"
+- tapOn: "Full screen"
+- runFlow:
+    when:
+      visible: "Got it"
+    commands:
+      - tapOn: "Got it"
+- assertVisible: "Exit full screen"
+- assertNotVisible: "File actions"
+- assertNotVisible: "Hide keyboard"
+- takeScreenshot: c5-document-focus
+- setOrientation: LANDSCAPE_LEFT
+- waitForAnimationToEnd:
+    timeout: 5000
+- takeScreenshot: c5-focus-landscape-left
+- assertVisible: "Exit full screen"
+- setOrientation: LANDSCAPE_RIGHT
+- waitForAnimationToEnd:
+    timeout: 5000
+- takeScreenshot: c5-focus-landscape-right
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn: "Exit full screen"
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - pressKey: Back
+- assertVisible: "File actions"
+- takeScreenshot: c5-document-landscape
+- setOrientation: PORTRAIT

@@ -2,7 +2,7 @@
    the chat card shares): the body at the reader's text size, 16px on a
    phone, and the controls the frame adds to a note. */
 body {
-  font-size: var(--reading-font-size);
+  font-size: calc(var(--reading-font-size) * var(--native-text-scale, 1));
   line-height: 1.6;
 }
 #root {
@@ -258,14 +258,18 @@ body {
   #root > .authoring-insert > button {
     position: fixed;
     z-index: 25;
-    bottom: max(12px, env(safe-area-inset-bottom));
-    left: max(12px, env(safe-area-inset-left));
-    min-height: 44px;
+    bottom: max(16px, env(safe-area-inset-bottom));
+    left: 50%;
+    transform: translateX(-50%);
+    width: 48px;
+    min-height: 48px;
     border-radius: 24px;
     background: var(--panel);
     color: var(--text);
     box-shadow: 0 2px 12px #0002;
   }
+  #root > .authoring-insert > button .insert-block-label { display: none; }
+  #root > .authoring-insert > button .insert-block-icon { font-size: 26px; line-height: 1; }
 }
 
 /* A callout's controls (its title and tone) float on its top edge at the
@@ -443,7 +447,7 @@ figure[data-resource][data-pixels="false"] > figcaption {
 
 @media (max-width: 500px) {
   body {
-    font-size: var(--reading-mobile-font-size);
+    font-size: calc(var(--reading-mobile-font-size) * var(--native-text-scale, 1));
   }
   figure[data-resource] {
     min-height: 130px;
@@ -468,3 +472,11 @@ figure[data-resource][data-pixels="false"] > figcaption {
 .project-image-description > button { margin: .5rem .5rem 0 0; }
 .project-image-description textarea { width: 100%; min-width: 0; }
 .reading-document figcaption { font-size: .9em; color: var(--muted-foreground); margin-top: .5rem; }
+
+/* Scroll behind the native bar without clipping the document viewport. */
+body { padding-top: max(var(--reading-top-inset, 0px), 30px); }
+@media (max-width: 500px) { body { padding-top: max(var(--reading-top-inset, 0px), 4px); } }
+html[data-immersive="true"] :is(.authoring-insert, .callout-controls, [data-document-actions], .fluid-toolbar) { display: none !important; }
+html[data-immersive="true"] body { padding-top: 4px; }
+/* Editable text uses a caret and selection, not a rectangular focus ring. */
+:where([contenteditable="true"][data-authoring-from], .ProseMirror):focus-visible { outline: none; box-shadow: none; }

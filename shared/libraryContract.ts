@@ -12,6 +12,8 @@ export type LibraryRow = {
 }
 export type LibraryPage = {
   scope: string
+  /** Opaque presentation identity; scopes still expire on every departure. */
+  identity?: string
   kind: "account" | "guest"
   offline: boolean
   loaded: boolean

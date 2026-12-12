@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore, type RefObject } from "react";
-import { Volume2, VolumeX } from "lucide-react";
+import { Scan, Volume2, VolumeX } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import {
@@ -33,6 +33,7 @@ export interface CanvasCommands {
   toggleLibrary: () => void;
   openMermaid: () => void;
   zoomTo: (zoom: number) => void;
+  fit: () => void;
   /** Excalidraw's own element, which takes the keyboard for its shortcuts. */
   canvas: () => HTMLElement | null;
 }
@@ -75,7 +76,11 @@ export function CanvasControls({
   viewOnly,
   comment = null,
   sound = null,
+  immersive = false,
+  generated = false,
 }: {
+  immersive?: boolean;
+  generated?: boolean;
   store: CanvasUiStore;
   commands: CanvasCommands;
   /** The area element, which the canvas reads to fit and zoom the scene. */
@@ -96,16 +101,17 @@ export function CanvasControls({
   const [fit, setFit] = useState<number | null>(null);
   useEffect(() => {
     const area = areaRef.current;
-    if (!area || size !== "default" || viewOnly) return;
+    if (!area || viewOnly) return;
     // It reports the area's size once it starts watching, and on every change.
-    const observer = new ResizeObserver(() => setFit(islandToolsFitting(area.clientWidth)));
+    const observer = new ResizeObserver(() => setFit(size === "touch" ? Math.max(2, Math.floor((area.clientWidth - 32 - 8 - 48) / 50)) : islandToolsFitting(area.clientWidth)));
     observer.observe(area);
     return () => observer.disconnect();
   }, [areaRef, size, viewOnly]);
-  const shown = size === "default" && fit !== null ? islandTools.default.slice(0, fit) : islandTools[size];
+  const available = generated ? [canvasTools.hand, canvasTools.select] : islandTools[size];
+  const shown = fit === null ? available : available.slice(0, fit);
   // Read here, not when this module loads: the design system's style guide
   // imports this feature, so its exports can still be loading then.
-  const more = (Object.values(canvasTools) as CanvasTool[]).filter((tool) => !shown.includes(tool));
+  const more = (generated ? [] : Object.values(canvasTools) as CanvasTool[]).filter((tool) => !shown.includes(tool));
   const current = islandTool(ui.tool);
   const pick = (tool: string) => commands.pickTool(nativeTool(tool));
   // Where the keyboard goes once More tools closes: the canvas after a tool
@@ -132,7 +138,7 @@ export function CanvasControls({
           },
         ]
       : []),
-    ...[...more.map((tool) => ({ ...tool, group: "tools" })), ...extraTools].map((tool) => ({
+    ...[...more.map((tool) => ({ ...tool, group: "tools" })), ...(generated ? [] : extraTools)].map((tool) => ({
       label: tool.label,
       shortcut: tool.shortcut,
       group: tool.group,
@@ -171,22 +177,33 @@ export function CanvasControls({
     { label: "Redo", shortcut: redoKey.label, keyShortcuts: redoKey.aria, group: "history", disabled: !history.redo, onSelect: commands.redo },
   ];
   // Phones have no keys to show.
-  const menu = size === "touch" ? entries.map((entry) => ({ ...entry, shortcut: undefined })) : entries;
+  const navigationEntries: MenuEntry[] = [
+    { label: "Fit drawing", onSelect: commands.fit, group: "zoom" },
+    { label: "Zoom in", onSelect: () => commands.zoomTo(ui.zoom + ZOOM_STEP), group: "zoom" },
+    { label: "Zoom out", onSelect: () => commands.zoomTo(ui.zoom - ZOOM_STEP), group: "zoom" },
+    { label: "Reset zoom", onSelect: () => commands.zoomTo(1), group: "zoom" },
+  ];
+  const allowedEntries = [...navigationEntries, ...entries.filter(entry => !generated || !["Mermaid to Excalidraw", "Library", "Keep tool active"].includes(entry.label))];
+  const menu = size === "touch" ? allowedEntries.map((entry) => ({ ...entry, shortcut: undefined })) : allowedEntries;
   const finalFocus = () => (after === "canvas" ? (commands.canvas() ?? true) : after !== "stay");
   const inMore = more.some((tool) => tool.id === current) || extraTools.some((tool) => tool.id === current);
   return (
     <div
       ref={areaRef}
       data-slot="canvas-controls"
+      data-immersive={immersive || undefined}
+      aria-hidden={immersive || undefined}
+      inert={immersive || undefined}
       data-selection={ui.selected || undefined}
       className="pointer-events-none absolute top-[var(--canvas-area-top,0px)] right-[var(--canvas-area-right,0px)] bottom-0 left-[var(--canvas-area-left,0px)] z-[3]"
     >
+      {!immersive && <>
       {!viewOnly && (
         <CanvasIsland
           size={size}
           className={
             size === "touch"
-              ? "pointer-events-auto absolute bottom-[22px] left-1/2 -translate-x-1/2"
+              ? "pointer-events-auto absolute bottom-[calc(var(--control-bottom-left,16px)+60px)] left-1/2 -translate-x-1/2"
               : "pointer-events-auto absolute top-4 left-1/2 -translate-x-1/2"
           }
         >
@@ -216,14 +233,17 @@ export function CanvasControls({
           className="pointer-events-auto absolute bottom-4 left-4"
         />
       )}
+      <Button variant="ghost" aria-label="Fit drawing" onClick={commands.fit}
+        className={cn(toolButtonVariants({ size }), "canvas-fit pointer-events-auto absolute bottom-[var(--control-bottom-left,16px)] left-1/2 -translate-x-1/2 bg-island")}><Scan /></Button>
       {sound && <PencilSound store={sound.store} onToggle={sound.onToggle} size={size} />}
+      </>}
     </div>
   );
 }
 
 /**
  * The pencil sound's mute button, as the chat card has it: in an island of
- * its own at the bottom right (the top right on a phone, clear of the tools)
+ * its own beside the fullscreen control (above the tools on a phone)
  * while elements are sketched in, and never otherwise. The icon says whether
  * the sound is on; the choice is remembered for this viewer.
  */
@@ -243,7 +263,7 @@ function PencilSound({ store, onToggle, size }: { store: SketchSoundStore; onTog
     </Button>
   );
   return (
-    <CanvasIsland size={size} className={size === "touch" ? "pointer-events-auto absolute top-3 right-3" : "pointer-events-auto absolute right-4 bottom-4"}>
+    <CanvasIsland size={size} className={size === "touch" ? "pointer-events-auto absolute top-3 right-3" : "pointer-events-auto absolute right-[calc(var(--control-right,16px)+60px)] bottom-4"}>
       {size === "touch" ? button : <Hint label={on ? "Mute the pencil sound" : "Turn the pencil sound on"} side="top">{button}</Hint>}
     </CanvasIsland>
   );

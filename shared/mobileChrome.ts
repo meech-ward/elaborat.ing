@@ -1,4 +1,15 @@
 /** Optional native chrome. Older shells continue to render the shared header. */
 export type ChromeAction = { id: string; label: string; disabled?: boolean; destructive?: boolean; checked?: boolean }
-export type ChromeState = { scope: string; path: string; title: string; dirty: boolean; saveEnabled: boolean; actions: ChromeAction[] }
-export type ChromeInsets = { top: number; bottom: number; left: number; right: number }
+export type ChromeState = { scope: string; path: string; title: string; dirty: boolean; saveEnabled: boolean; actions: ChromeAction[]; surface?: "document" | "canvas"; status?: string; sourceInput?: boolean }
+export type Insets = { top: number; bottom: number; left: number; right: number }
+export type ReservedRegion = { x: number; y: number; width: number; height: number; kind: "occlusion" | "division" }
+export type ChromeInsets = Insets & {
+  /** Physical safe areas, separate from the visible navigation bar. */
+  safe?: Insets;
+  /** Coordinates are local window points, never display pixels. */
+  regions?: ReservedRegion[];
+  width?: number;
+  height?: number;
+  /** Current platform text scaling, independent of drawing/window coordinates. */
+  textScale?: number;
+}

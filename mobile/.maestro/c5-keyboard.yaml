@@ -1,0 +1,28 @@
+appId: ing.elaborat.mobile
+name: Source keyboard clearance and dismissal
+---
+- stopApp
+- openLink: elaborating://projects/6c0ca1a0-0000-4000-8000-000000000001/welcome.mdx
+- extendedWaitUntil:
+    visible: "File actions"
+    timeout: 30000
+- tapOn: "File actions"
+- tapOn: "Source"
+- assertVisible: "Source text"
+- tapOn:
+    point: "40%,18%"
+- assertVisible: "Hide keyboard"
+- inputText: "Keyboard clearance. "
+- takeScreenshot: c5-fold-keyboard
+- tapOn: "Hide keyboard"
+- extendedWaitUntil:
+    notVisible: "Hide keyboard"
+    timeout: 10000
+- assertVisible: "Save(, unsaved changes)?"
+- takeScreenshot: c5-fold-dismissed
+- tapOn: "Save(, unsaved changes)?"
+- extendedWaitUntil:
+    notVisible: "Save(, unsaved changes)?"
+    timeout: 15000
+- tapOn: "File actions"
+- tapOn: "Rendered"

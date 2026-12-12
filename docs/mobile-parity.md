@@ -68,7 +68,7 @@ those bytes to the OS in a temporary file. Only the top-level trusted
 document can use these adapters. A custom MDX component keeps the web
 sandbox's existing permissions.
 
-### iPhone comment sheet
+### iOS and Android comment sheet
 
 In the candidate app and web workbench, selecting text in a saved project
 note and choosing Comment opens a React Native sheet. It can post, reply,
@@ -77,7 +77,7 @@ The editor keeps the anchor and saved file revision. It checks the active
 account, route and permissions when it receives a command. The phone reuses
 the same submission ID and text after an uncertain send. Both composers
 use the same Unicode length rule.
-[Shared contract](../shared/commentContract.ts) · [Workbench adapter](../src/features/comments/mobileComments.ts) · [iPhone sheet](../mobile/src/CommentSheet.tsx)
+[Shared contract](../shared/commentContract.ts) · [Workbench adapter](../src/features/comments/mobileComments.ts) · [Native sheet](../mobile/src/CommentSheet.tsx)
 
 More actions opens the full comments panel. The full panel also handles the
 discussion list, link discussions, resolved threads, discussions already
@@ -98,6 +98,8 @@ opens the shared interface for invitations, members and settings. Global
 search matches project titles, file names and document contents through the
 existing access-controlled services; offline search uses cached titles and
 file names. File search and deep links enter the same guarded router.
+Returning from a search result restores its query and scroll position. Query
+changes replace the search entry rather than adding back destinations.
 
 UIKit owns the Home/workspace navigation stack, bar, menus and interactive
 back gesture. The persistent workbench remains mounted behind Home so its
@@ -106,11 +108,15 @@ bounds and safe-area insets reach the workbench through a scoped bridge.
 Full screen hides the bar while keeping its exit available. Native menus
 reject stale document scopes and disabled actions. Older shells retain the
 web controls. Android continues to use the shared compact workbench.
+For history within the workbench, WebKit owns the iOS back gesture while the
+UIKit pop is disabled. Both gesture paths remain disabled for dirty documents;
+explicit Back continues through the shared departure guard.
 
 Source opens in place using a lazy CodeMirror view on touch devices. Syntax
 highlighting, wrapping, selection, undo, redo and saves share the existing
-source buffer. Reading mode does not open the keyboard; Edit source enables
-input and Done editing blurs it. More tools transfers text and selection to
+source buffer. The editor accepts input directly when its file is writable;
+tapping the text opens the keyboard and Hide keyboard blurs it. More source
+tools transfers text and selection to
 Monaco. D2 Save preserves the layout; Regenerate explicitly rebuilds it.
 Remote saves preserve the visible source line independently of an old caret.
 

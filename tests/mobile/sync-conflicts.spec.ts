@@ -95,6 +95,7 @@ test("Keep both recovers the offline phone save and the desktop save after recon
     await expect(comparison.locator(".editor.modified")).toContainText(desktopLine)
     await comparison.getByRole("button", { name: "Keep both" }).tap()
     await expect(conflict).toHaveCount(0)
+    await expect(page.getByRole("button", { name: "Open retained copy" })).toBeVisible()
     await expect.poll(() => phone.server.content(id, copy)).toBe(initial + phoneLine)
     expect(phone.server.content(id, note)).toBe(initial + desktopLine)
 

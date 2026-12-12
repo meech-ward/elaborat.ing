@@ -26,6 +26,13 @@ test("changing the active note while the picker is open refuses the stale insert
   await page.getByRole("button", { name: "Save", exact: true }).click()
   await expect(page.getByRole("tab", { name: "stale.mdx", exact: true })).toBeVisible()
   await page.getByRole("button", { name: "Rendered", exact: true }).click()
+  // File tabs and view changes replace their location. Create an actual
+  // navigation entry to exercise Back while the image modal is open.
+  await page.evaluate(() => {
+    const target = location.href
+    history.replaceState(history.state, "", new URL("welcome.mdx", target))
+    history.pushState(history.state, "", target)
+  })
   const frame = page.frameLocator('iframe[title="Isolated document preview"]:visible')
   await frame.getByText("Anchor paragraph.", { exact: true }).click({ button: "right" })
   await frame.getByRole("menuitem", { name: "Image", exact: true }).click()

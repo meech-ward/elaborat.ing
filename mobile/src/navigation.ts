@@ -24,15 +24,20 @@ export function historyScript(origin: string, capability: string) {
     if (window !== top || location.origin !== ${JSON.stringify(origin)}) return;
     const index = () => Number.isSafeInteger(history.state?.__TSR_index) ? history.state.__TSR_index : 0;
     let furthest = index();
+    const paths = new Map([[index(), location.pathname]]);
     const report = () => window.ReactNativeWebView.postMessage(JSON.stringify({
       type: "history", capability: ${JSON.stringify(capability)}, path: location.pathname,
-      back: index() > 0, forward: index() < furthest
+      back: index() > 0, forward: index() < furthest, backPath: paths.get(index() - 1) ?? null
     }));
     for (const method of ["pushState", "replaceState"]) {
       const original = history[method];
       history[method] = function(...args) {
         const result = original.apply(this, args);
-        if (method === "pushState") furthest = index();
+        if (method === "pushState") {
+          furthest = index();
+          for (const key of paths.keys()) if (key >= index()) paths.delete(key);
+        }
+        paths.set(index(), location.pathname);
         report();
         return result;
       };

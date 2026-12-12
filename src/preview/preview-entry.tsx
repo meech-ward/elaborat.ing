@@ -36,6 +36,7 @@ import {
 import { createRoot } from "react-dom/client";
 import { createPortal, flushSync } from "react-dom";
 import { captureDraftsBeforeRender, setSourceDraftContext, finishSourceDraftRender, queueRangeEdit, queueComponentValueEdit, settleSourceDraft } from './sourceDrafts';
+import { showLinkActions } from "./linkActions";
 import { FluidEditor } from "./fluidEditor";
 import { typeIn, typeInPlugin, type TypeIn } from "./typeIn";
 import { TextSelection } from "prosemirror-state";
@@ -315,6 +316,26 @@ for (const type of ["keydown", "pointerdown", "wheel", "touchstart"]) {
     { capture: true, passive: true },
   );
 }
+
+// Presentation events carry no document operation or navigation authority.
+let chromeScrollFrame = 0;
+let suppressedChromeScroll: number | null = null;
+window.addEventListener("scroll", () => {
+  if (chromeScrollFrame) return;
+  chromeScrollFrame = requestAnimationFrame(() => {
+    chromeScrollFrame = 0;
+    if (suppressedChromeScroll !== null && Math.abs(window.scrollY - suppressedChromeScroll) < 2) {
+      suppressedChromeScroll = null;
+      return;
+    }
+    if (activeSession && document.documentElement.dataset.immersive !== "true")
+      postToParent({ kind: "activity", session: activeSession, scroll: Math.max(0, window.scrollY) });
+  });
+}, { passive: true });
+window.addEventListener("focusin", event => {
+  if (activeSession && event.target instanceof Element && event.target.closest('[contenteditable="true"], textarea, input'))
+    postToParent({ kind: "activity", session: activeSession, editing: true });
+});
 
 // The page never zooms on phones and tablets (docs/architecture.md): a pinch
 // over the frame must not zoom the app's page either. iOS Safari ignores the
@@ -1318,7 +1339,18 @@ function onParentMessage(event: MessageEvent): void {
     return;
   }
   if (message.kind === "reading-preferences") {
+    const previousTop = Number.parseFloat(getComputedStyle(document.body).paddingTop);
+    const previousScroll = window.scrollY;
     document.documentElement.style.setProperty('--reading-bottom-inset', `${message.bottomInset ?? 0}px`);
+    document.documentElement.style.setProperty('--reading-top-inset', `${message.topInset ?? 0}px`);
+    document.documentElement.dataset.immersive = String(Boolean(message.immersive));
+    document.documentElement.style.setProperty('--native-text-scale', String(message.textScale ?? 1));
+    document.documentElement.style.fontSize = `${16 * (message.textScale ?? 1)}px`;
+    if (previousScroll > previousTop) {
+      const nextTop = Number.parseFloat(getComputedStyle(document.body).paddingTop);
+      window.scrollTo({ top: previousScroll + nextTop - previousTop, behavior: "instant" });
+      suppressedChromeScroll = window.scrollY;
+    }
     for (const [property, value] of Object.entries(
       readingStyle(message.preferences),
     ))
@@ -1364,6 +1396,13 @@ function onParentMessage(event: MessageEvent): void {
   if (message.kind === "comment-reveal") {
     // Ranges are for the revision on screen; one for another is dropped.
     if (fluidEditor?.shownRevision === message.revision) fluidEditor.revealCommentRange(message.from, message.to, message.focus);
+    return;
+  }
+  if (message.kind === "comment-current-selection") {
+    // The floating action can be clicked before the debounced geometry
+    // report arrives. Read the actual selection at the moment of the action.
+    const selected = canComment() && fluidEditor?.shownRevision === message.revision ? selectedText() : null;
+    if (selected) postToParent({ kind: "comment-shortcut", session: activeSession, revision: activeRevision, ...selected.range });
     return;
   }
   if (message.kind === "place-request") {
@@ -1677,7 +1716,12 @@ function showPlace(): void {
     // Its middle in the middle, when it is out of view.
     const caret = view.coordsAtPos(selection.head);
     const height = scroller.clientHeight;
-    if (caret.top < 0 || caret.bottom > height) scroller.scrollTop += (caret.top + caret.bottom - height) / 2;
+    const style = getComputedStyle(document.documentElement);
+    const top = Math.min(height / 3, Math.max(FOLLOW_MARGIN, Number.parseFloat(style.getPropertyValue('--reading-top-inset')) || 0));
+    const bottom = height - Math.min(height / 3, Math.max(FOLLOW_MARGIN, Number.parseFloat(style.getPropertyValue('--reading-bottom-inset')) || 0));
+    // A visible caret can still sit behind the floating header or tools.
+    // Bring handoffs into the usable reading area, with context around them.
+    if (caret.top < top || caret.bottom > bottom) scroller.scrollTop += (caret.top + caret.bottom - top - bottom) / 2;
   } else if (place.top !== undefined) {
     placed = false;
     scroller.scrollTop += view.coordsAtPos(Math.min(place.top, size)).top - FOLLOW_MARGIN;
@@ -1862,11 +1906,20 @@ window.addEventListener(
 // (it called preventDefault) and selections that end on a link are left alone.
 document.addEventListener("click", (event) => {
   if (event.defaultPrevented || event.button !== 0 || !(event.target instanceof Element)) return;
-  const link = event.target.closest("a[href]");
+  const link = event.target.closest<HTMLAnchorElement>("a[href]");
   if (!link) return;
   event.preventDefault();
   const href = link.getAttribute("href") ?? "";
   if (!document.getSelection()?.isCollapsed) return;
+  if (fluidEditor?.view.editable && fluidEditor.view.dom.contains(link) && !link.closest("[data-fluid-object]")) {
+    showLinkActions(fluidEditor, link, href => {
+      if (href.startsWith("#")) {
+        let id = href.slice(1); try { id = decodeURIComponent(id); } catch { /* literal heading */ }
+        (document.getElementById(id) ?? document.getElementsByName(id)[0])?.scrollIntoView({ block: "start" });
+      } else if (activeSession && href.trim()) postLinkToParent({ kind: "open-link", session: activeSession, revision: activeRevision, href: href.slice(0, 2048) });
+    });
+    return;
+  }
   if (href.startsWith("#")) {
     let id = href.slice(1);
     try {

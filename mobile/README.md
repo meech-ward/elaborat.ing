@@ -6,6 +6,7 @@ comment sheet, deep links and iOS sharing. The workbench supplies rich editing,
 Excalidraw, D2, account permissions, offline sync and the Google Docs exporter.
 The candidate native features require the matching HTTPS workbench.
 [Architecture and parity checks](../docs/mobile-parity.md)
+ · [C5 implementation and current acceptance](../docs/c5-implementation.md)
 
 ### Try the library and source editor
 
@@ -14,23 +15,29 @@ for the device-local workspace. The library loads more projects as you scroll.
 The magnifying glass searches project titles, file names and document contents.
 
 Open a note and choose **Source** in **File actions**. Source stays in the same
-page with highlighted, wrapped code. **Edit source** enables typing; **Done
-editing** dismisses the keyboard. **Save** uses the shared document and sync
-queue. **More tools** opens the desktop editor with the same text and selection.
+page with highlighted, wrapped code. Tap the text to edit; **Hide keyboard**
+dismisses the keyboard. **Save** uses the shared document and sync
+queue. **More source tools** opens the desktop editor with the same text and selection.
 An older native editor with an unacknowledged SQLite draft opens its recovery
 flow before switching to the new inline editor.
 
-Use **Home** or the native back gesture to return to the library. Dirty or busy
+Use **Back** or the native back gesture to return to the opener. Search keeps
+its query and result position. Dirty or busy
 documents use the explicit departure guard before leaving. **Full screen**
-hides the navigation bar; the floating exit button restores it. The rendered
-page keeps **Insert block** within reach while reading.
+hides app controls and requests immersive system bars, leaving one exit icon
+in the same position. The exit restores normal controls. Reading scroll hides
+only the top bar and keeps its frosted edge and bottom controls. Canvases fill
+the window by default; their fullscreen mode leaves only the exit icon. System
+navigation remains available through the platform gesture.
 
 ### Try the native comments candidate
 
-Use an iPhone build and an HTTPS workbench from this checkout. Sign in, open
+Use an iOS or Android build and an HTTPS workbench from this checkout. Sign in, open
 a saved project note and select a sentence in the rendered editor. Choose
 **Comment** and post from the native sheet. Open the same note on desktop,
-click the marked sentence and reply. On the phone, use **Show in document**
+click the marked sentence and reply. Dismissing the native sheet retains its
+draft and caret; an uncertain post retries with the same submission ID. On the
+phone, use **Show in document**
 to reveal the passage, or **More actions** for the full web discussion.
 Posting requires an online account with commenting access. Older shells
 and workbenches use the existing web composer.
@@ -283,6 +290,15 @@ domain and a signed device. A cold install contacts the workbench before it
 can prepare offline content.
 
 ## Validation record
+
+December 11 C5 follow-up: the iOS WebView now supplies an adaptive native
+background so UIKit's frosted header stays dark above a dark document. The
+rendered-header regression fails before the correction and passes afterward
+in Dark, Light and System modes, with both system appearances and cold
+launches. Document/canvas full screen and both landscapes pass. Signed
+development build 0.2.0 (3) is prepared; the owner's phone still has build 2.
+Back-swipe code is unchanged following the owner's report that it works.
+See the [C5 record](../docs/c5-implementation.md) for remaining acceptance.
 
 ### December 5 mobile polish candidate
 

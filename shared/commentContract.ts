@@ -1,6 +1,9 @@
 /** Both renderers use this contract. The web editor retains the anchor and file revision. */
 export type CommentSheetState = {
   scope: string
+  /** Stable, account/file/thread-scoped key. Older hosts omit it. */
+  draftKey?: string
+  draft?: string
   mode: "compose" | "thread"
   fileName: string
   quote: string
@@ -16,7 +19,7 @@ export type CommentSheetState = {
 /** Reuse the send ID and body when retrying an unacknowledged submission. */
 export type CommentCommand =
   | { scope: string; id: string; action: "send"; body: string }
-  | { scope: string; id: string; action: "close" | "web" | "reveal" }
+  | { scope: string; id: string; action: "close" | "web" | "reveal"; draft?: string }
 
 export type CommentResult = { ok: true } | { ok: false; error: string }
 

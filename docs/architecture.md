@@ -31,10 +31,21 @@ on pop would discard its live bridge, pending edits and document view state.
 The workbench remains attached to the window while hidden, as required by
 the native edit acknowledgement flow. Dirty or busy editors disable the
 interactive pop; explicit navigation still runs the shared departure guards.
+Returns within the workspace, such as a document opened from Search, use
+WebKit's native back/forward gesture instead of popping the workspace to Home.
+Only one gesture owner is enabled for the current destination, and dirty
+documents disable both. Search replaces its query in the current router entry;
+returning restores the query and result scroll position without adding typing
+or Rendered/Source changes to the navigation stack.
+Native Home retains its account-scoped view identity, query, category and
+loaded pages across workbench visits. Presentation identity is separate from
+the command capability: departed scopes are inactive, returning Home receives
+a fresh scope, and account changes discard the retained presentation.
 Native chrome is capability-detected, so older shells retain the web controls.
 Touch source uses a lazy CodeMirror view of the same source buffer, history
-and revision-checked saves. It opens in reading mode with an explicit editing
-action; desktop keeps Monaco. Its read-only view preserves the reading position
+and revision-checked saves. Editable source accepts input directly; focusing
+the text opens the keyboard and Hide keyboard dismisses it without saving.
+Desktop keeps Monaco. The source view preserves the reading position
 across incoming edits and rendered/source switches. Native menu commands are
 scoped to the current file and yield while a dialog or the file manager owns
 input. See the [validation record](../mobile/README.md#validation-record) for
@@ -42,6 +53,69 @@ simulator evidence and the remaining physical-device checks.
 [UIKit navigation](https://developer.apple.com/documentation/uikit/uinavigationcontroller) ·
 [Expo native views](https://docs.expo.dev/modules/native-view-tutorial/) ·
 [CodeMirror editing and read-only facets](https://codemirror.net/docs/ref/)
+
+**C5 presentation (December 10, 2026 decision).** Rendered/Source and Focus
+are states of the same open file, with one source buffer and history. Following
+an internal document link records a return destination; changing its view does
+not. Normal documents scroll under translucent top controls. Reading scroll
+collapses only those controls. Explicit fullscreen hides all application
+controls except the same-position exit button and asks the native shell to
+hide system bars. Canvas is full bleed normally, with its name in File actions;
+canvas Focus also retains only the exit button. Neither mode disables system
+navigation. The OS decides when its home indicator and transient bars appear.
+
+Geometry comes from the current native window, its per-edge safe areas and
+reserved regions, including Android separating folds. Canvas viewport state
+survives resize and Focus; Fit is a separate explicit action. The expanded
+sidebar and compact Files destination retain separate visibility, so folding
+does not cover the open document. Compact document content clears native bars
+on either side while the canvas background fills the window. During a partial
+fold, the usable pane selects compact/expanded presentation even when the
+overall window size is unchanged; overlapping fold and bar clearances are not
+added twice. Older shells keep
+the shared web controls. Editable links offer explicit Open/Edit actions;
+destination changes preserve the label's Markdown and use the shared undo
+history. The native comment composer runs on both iOS and Android; older shells
+keep the web composer. Dismissal retains text and caret, and an uncertain post
+retains its submission ID when reopened. Conflict resolution retains the alternative and any unsaved draft
+before completing its atomic write. See [C5 implementation and acceptance](c5-implementation.md)
+for the evidence and outstanding native acceptance checks.
+
+Search updates its controlled input synchronously and retains that value until
+the matching URL replacement completes. A previous navigation completion cannot
+replace newer keystrokes. The URL still owns restored queries, so returning from
+a result or reopening the page restores the same search. This follows React's
+[controlled input contract](https://react.dev/reference/react-dom/components/input).
+
+Shared dialog zoom and transition effects opt out when
+[Reduce Motion](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/At-rules/@media/prefers-reduced-motion)
+is enabled. The dialog's focus and dismissal behavior stays the same.
+The native shell also reports iOS Reduce Transparency to the shared document
+edge. iOS 18.6 can report this preference through UIKit while its WebView CSS
+media query remains false. The origin-bound bridge supplements the CSS query,
+updates when the system setting changes and leaves older shells on their CSS
+fallback. Fullscreen still removes the edge entirely.
+
+The iOS WebView also receives the shell's adaptive native background. UIKit's
+scroll-edge material samples that native scroll-view surface, independently
+of the document's CSS palette. Leaving it transparent produced a pale header
+over a correctly dark document. The standard material and native controls stay
+in place; Dark, Light and System mode changes update their backing surface.
+
+The iOS document title and save status form one accessible heading, without
+duplicate child announcements. At enlarged native text sizes, comment sheets
+use short visible action labels with complete accessibility labels and place
+actions below the composer in portrait or beside it in short landscape. The
+quote explicitly shrinks to leave room for Done. Content and buttons stay within the sheet width without capping the
+system font scale.
+The native comment sheet uses keyboard-avoidance padding on both platforms;
+only iOS adds its page-sheet presentation offset. The previous Android height
+wrapper retained its first landscape height when the thread returned to
+portrait, collapsing the next keyboard-open layout. The edge-to-edge Android
+modal still needs keyboard avoidance even though it requests `adjustResize`.
+Android comment input uses the documented
+[`disableFullscreenUI`](https://reactnative.dev/docs/0.88/textinput#disablefullscreenui)
+option so its quote and posting controls remain available while editing.
 
 **D2 on iPhone WebKit.** The pinned Go/Wasm compiler can overflow the worker's
 stack during initialization. On that specific startup failure the workbench

@@ -9,7 +9,7 @@ type MobileComments = Pick<ProjectCommentsValue, "userId" | "owner" | "viewer" |
   & { store: Pick<ProjectCommentsValue["store"], "add" | "reply" | "threads" | "projectId"> }
 const command: z.ZodMiniType<CommentCommand> = z.union([
   z.object({ scope: z.uuid(), id: z.uuid(), action: z.literal("send"), body: z.string().check(z.maxLength(COMMENT_MAX_LENGTH * 2)) }),
-  z.object({ scope: z.uuid(), id: z.uuid(), action: z.enum(["close", "web", "reveal"]) }),
+  z.object({ scope: z.uuid(), id: z.uuid(), action: z.enum(["close", "web", "reveal"]), draft: z.optional(z.string().check(z.maxLength(COMMENT_MAX_LENGTH * 2))) }),
 ])
 const stale = { ok: false, error: "This discussion has changed. Open it again." } as const
 const eventName = (name: string) => `elaborating:comment-${name}:v1`
@@ -35,7 +35,7 @@ function selection(comments: MobileComments, route: string) {
 }
 
 type Target = NonNullable<ReturnType<typeof selection>>
-function describe(comments: MobileComments, target: Target, scope: string): CommentSheetState {
+function describe(comments: MobileComments, target: Target, scope: string, submissions: CommentSubmissions): CommentSheetState {
   const { file, request, thread } = target
   const view = thread ? threadViews([thread], comments.controller.placesFor(file.fileId), comments, "note").open[0] : undefined
   const anchor = view?.anchor
@@ -43,7 +43,10 @@ function describe(comments: MobileComments, target: Target, scope: string): Comm
     ?? (anchor?.kind === "text" ? anchor.quote : anchor?.kind === "section" ? anchor.heading : "Whole note")
   const placed = thread ? comments.controller.placesFor(file.fileId).get(thread.id) : undefined
   return {
-    scope, mode: request ? "compose" : "thread", fileName: file.path, quote,
+    scope,
+    draftKey: JSON.stringify([comments.userId, comments.store.projectId, file.fileId, request ? submissions.formKey(request) : thread!.id]),
+    draft: submissions.readDraft(request ?? thread!.id),
+    mode: request ? "compose" : "thread", fileName: file.path, quote,
     attached: !view?.detached, canReveal: Boolean(placed?.attached && placed.range),
     canWrite: comments.canWrite, writeBlocked: comments.canWrite ? null : comments.writeBlocked ?? "You can read comments in this project.",
     messages: view?.comments.map(entry => {
@@ -119,7 +122,7 @@ export function installMobileComments(host: EventTarget, context: () => MobileCo
       if (!session || !alreadyShowing) {
         session = { key: crypto.randomUUID(), userId: value.userId, store: value.store, controller: value.controller, target, route: route() }
       }
-      const state = boundedSheet(describe(value, target, session.key), alreadyShowing)
+      const state = boundedSheet(describe(value, target, session.key, submissions), alreadyShowing)
       if (state) {
         emit(state, JSON.stringify(state), force)
         return
@@ -136,18 +139,15 @@ export function installMobileComments(host: EventTarget, context: () => MobileCo
     const active = session
     if (!parsed.success || !value || !target || !active || active.key !== parsed.data.scope || !current(active, value, target)) return stale
     const data = parsed.data
-    if (data.action !== "send" && active.pending && (data.action !== "reveal" || describe(value, target, active.key).canReveal)) {
-      const owner = target.request ?? target.thread!.id
-      submissions.release(owner, active.pending.reservation)
-    }
+    if (data.action !== "send" && data.draft !== undefined) submissions.writeDraft(target.request ?? target.thread!.id, data.draft)
     if (data.action === "web") {
       webController = value.controller
       refresh()
       return { ok: true }
     }
     if (data.action === "close" || data.action === "reveal") {
-      if (data.action === "reveal" && !describe(value, target, active.key).canReveal) return stale
-      value.controller.setPanelOpen(false)
+      if (data.action === "reveal" && !describe(value, target, active.key, submissions).canReveal) return stale
+      value.controller.setPanelOpen(false, true)
       if (data.action === "reveal" && target.thread) value.controller.reveal(target.thread.id)
       refresh()
       return { ok: true }
@@ -162,7 +162,7 @@ export function installMobileComments(host: EventTarget, context: () => MobileCo
       if (last.saved) return { ok: true }
     }
     const owner = target.request ?? target.thread!.id
-    const reservation = submissions.begin(owner, data.body.trim())
+    const reservation = submissions.begin(owner, data.body.trim(), false, data.id)
     const attempt: NonNullable<Session["pending"]> = { commandId: data.id, body: data.body, reservation, saved: false }
     active.pending = attempt
     const save = async (): Promise<CommentResult> => {

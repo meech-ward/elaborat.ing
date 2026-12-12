@@ -1,3 +1,4 @@
+import { useWorkbenchPresentation } from "../workbench/WorkbenchPresentation";
 import { projectForEditor } from './backgroundProjection';
 import {registerComponentSurface, surfaceFor, type ComponentSurface} from '../component-links/reveal';
 /**
@@ -353,7 +354,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     documentEmbedHost,
     embeddedAncestors,
     onContentHeight,
-    bottomInset = 0,
+    bottomInset: suppliedBottomInset = 0,
     minViewportHeight = 320,
     onSave,
     active = true,
@@ -409,18 +410,23 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   // and what the frame on a port was last sent of them. A frame gets them
   // the moment it has its port, before anything about the note, so the
   // note's first paint is in them whenever its render comes.
-  const presentation = useRef({ appearance, reading, bottomInset });
+  const workbenchPresentation = useWorkbenchPresentation();
+  const topInset = externalFrame ? 0 : workbenchPresentation.topInset;
+  const immersive = workbenchPresentation.focus;
+  const textScale = workbenchPresentation.textScale;
+  const bottomInset = Math.max(suppliedBottomInset, workbenchPresentation.bottomInset);
+  const presentation = useRef({ appearance, reading, bottomInset, topInset, immersive, textScale });
   useLayoutEffect(() => {
-    presentation.current = { appearance, reading, bottomInset };
+    presentation.current = { appearance, reading, bottomInset, topInset, immersive, textScale };
   });
   const presented = useRef<{ port: MessagePort } & typeof presentation.current | null>(null);
   const present = useCallback((port: MessagePort) => {
-    const { appearance, reading, bottomInset } = presentation.current;
+    const { appearance, reading, bottomInset, topInset, immersive, textScale } = presentation.current;
     const sent = presented.current?.port === port ? presented.current : null;
     if (sent?.appearance !== appearance) port.postMessage({ kind: "appearance", session, ...appearance });
-    if (sent?.reading !== reading || sent.bottomInset !== bottomInset)
-      port.postMessage({ kind: "reading-preferences", session, preferences: reading, bottomInset });
-    presented.current = { port, appearance, reading, bottomInset };
+    if (sent?.reading !== reading || sent.bottomInset !== bottomInset || sent.topInset !== topInset || sent.immersive !== immersive || sent.textScale !== textScale)
+      port.postMessage({ kind: "reading-preferences", session, preferences: reading, bottomInset, topInset, immersive, textScale });
+    presented.current = { port, appearance, reading, bottomInset, topInset, immersive, textScale };
   }, [session]);
   // The frame's document: the sandbox domain's page, or the `srcdoc`. Each
   // loads once and every render arrives on its port (sent again when the
@@ -890,7 +896,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   useEffect(() => {
     const port = portRef.current;
     if (port) present(port);
-  }, [appearance, reading, bottomInset, readyTick, present]);
+  }, [appearance, reading, bottomInset, topInset, immersive, textScale, readyTick, present]);
 
   // The note's image pixels as of the latest render, whose sizes a whole
   // render carries (below).
@@ -1474,6 +1480,8 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
       }
       if (message.kind === "activity") {
         onActivity?.();
+        if (!externalFrame && frameRef.current && !frameRef.current.closest("[hidden], [inert]"))
+          window.dispatchEvent(new CustomEvent("elaborating:document-interaction:v1", { detail: message }));
         return;
       }
       if (message.kind === "place") {
@@ -2183,9 +2191,11 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           attach={comments.attaching}
           className="absolute z-10 pointer-coarse:h-10 pointer-coarse:px-3.5"
           style={{ top: selectionAction.top, left: selectionAction.left }}
+          onMouseDown={event => event.preventDefault()}
           onClick={() => {
             setSelectionAction(null);
-            comments.onComment(selectionAction.request, selectionAction.source);
+            const current = authority.current;
+            if (current) portRef.current?.postMessage({ kind: "comment-current-selection", session, revision: current.revision });
           }}
         />
       )}
@@ -2221,7 +2231,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
       >
           <DialogContent className="rv-dialog translate-x-0 translate-y-0" finalFocus={false} showCloseButton={false}>
             {viewer ? (
-              <ResourceViewer key={viewer.path} path={viewer.path} svg={viewer.svg} />
+              <ResourceViewer key={viewer.path} path={viewer.path} svg={viewer.svg} onClose={() => closeViewer(viewer.path)} />
             ) : null}
           </DialogContent>
       </Dialog>

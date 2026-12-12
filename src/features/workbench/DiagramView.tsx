@@ -1,3 +1,4 @@
+import { useWorkbenchPresentation } from "./WorkbenchPresentation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Banner, BannerAction, PhoneHeader, commandShortcut, confirmAction, isApplePlatform, type MenuEntry } from "@/features/design-system";
 // Excalidraw's own layout, for the generated canvas.
@@ -144,6 +145,7 @@ export function DiagramView({
   const [regenerating, setRegenerating] = useState(false);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [persistenceFailure, setPersistenceFailure] = useState<{ message: string; retry: "draft" | "save" } | null>(null);
   const [pendingLabels, setPendingLabels] = useState<LabelEdit[]>([]);
   const [labelError, setLabelError] = useState<string | null>(null);
   /** A save was refused because one of the three files changed after editing began. */
@@ -252,7 +254,7 @@ export function DiagramView({
     ]);
   }, [booted, scene, readOnly, client, path, source, baseRevision, savedRevision, dirty, savedNativeBytes, nativePath, nativeRevision, sidecarText, savedSidecarBytes, sidecarPath, sidecarRevision]);
   useEffect(() => {
-    void persistDraft().catch((error: unknown) => setNotice(`Could not keep unsaved edits on this device: ${message(error)}`));
+    void persistDraft().then(() => setPersistenceFailure(failure => failure?.retry === "draft" ? null : failure), (error: unknown) => setPersistenceFailure({ message: message(error), retry: "draft" }));
   }, [persistDraft]);
 
   useEffect(() => {
@@ -484,11 +486,12 @@ export function DiagramView({
       }
       setConflict(null);
       setChangedElsewhere(null);
+      setPersistenceFailure(null);
       setNotice(`Saved ${path} and its generated files.`);
       return true;
     } catch (error) {
       if (error instanceof LocalConflictError) setConflict({ path: error.path, revision: error.currentRevision, content: error.currentContent });
-      else setNotice(`Not saved: ${message(error)} Your edits are kept.`);
+      else { setPersistenceFailure({ message: message(error), retry: "save" }); setNotice(`Not saved: ${message(error)} Your edits are kept.`); }
       return false;
     } finally {
       setSaving(false);
@@ -619,6 +622,7 @@ export function DiagramView({
   }, [scene, baseName, settle]);
 
   const fullBleed = desktop && active && view !== "source" && booted && !bootError && scene !== null;
+  const { focus } = useWorkbenchPresentation();
   const [stageRef, onStageScroll] = useCanvasStage(fullBleed);
 
   // Comments on the generated canvas's elements (they hang on its file, so a
@@ -689,6 +693,7 @@ export function DiagramView({
         active={active}
         navigation={navigation}
         view={viewHeader}
+        status={readOnly ? "View only" : persistenceFailure ? "Not saved" : saving ? "Saving locally" : undefined}
         save={!readOnly && dirty && !savingAtOpen ? { disabled: saving, onSave: () => void save() } : null}
         actions={[
           ...(readOnly ? [] : [{ label: regenerating ? "Regenerating…" : "Regenerate", disabled: regenerating, onSelect: () => void regenerate() }]),
@@ -699,6 +704,10 @@ export function DiagramView({
           { label: "PNG", onSelect: () => void exportPng() },
         ] satisfies MenuEntry[]}
       />
+      {persistenceFailure && <Banner role="alert" tone="danger" className="canvas-save-failure" action={<BannerAction onClick={() => {
+        if (persistenceFailure.retry === "save") void save();
+        else void persistDraft().then(() => setPersistenceFailure(null), error => setPersistenceFailure({ message: message(error), retry: "draft" }));
+      }}>Retry local save</BannerAction>}>Your edits are still open. {persistenceFailure.message}</Banner>}
 
       {/* The saved state, the diagram's counts and the last notice, for
           screen readers: Save and the tab's unsaved dot show it on screen. */}
@@ -799,6 +808,8 @@ export function DiagramView({
       </div>
       <div hidden={view === "source"} className="wb-native-stage" data-canvas-stage="" ref={stageRef}>
         <DrawingCanvas
+          immersive={focus}
+          generated
           scene={scene}
           onChange={changeCanvas}
           theme={theme}

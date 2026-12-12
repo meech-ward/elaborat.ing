@@ -52,6 +52,7 @@ const router = createRouter({
   defaultPendingComponent: PendingPage,
   defaultPendingMs: 100,
   defaultPendingMinMs: 300,
+  scrollRestoration: true,
 })
 
 if (!embedded && window === window.top && navigator.userAgent.includes("ElaboratingMobile/1")) {

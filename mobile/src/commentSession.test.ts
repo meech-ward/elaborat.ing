@@ -65,3 +65,39 @@ test("only reports from the expected workbench and installed capability reach th
   expect(session.receive(origin, JSON.stringify({ ...raw, state: { ...note, messages: "invalid" } }))).toBe(false)
   expect(session.snapshot().sheet).toBeNull()
 })
+
+
+test("dismiss and reopen restore the discussion draft and caret, isolated from other accounts", () => {
+  const { session, state, reply, last } = setup()
+  const sheet = { ...note, draftKey: "account/project/file/thread" }
+  state(sheet)
+  const input = { text: "Keep this reply", selection: { start: 5, end: 9 } }
+  session.edit(scope, input)
+  session.leave(scope, "close")
+  expect(last()).toMatchObject({ action: "close", draft: input.text })
+  reply(last(), { ok: true })
+  state({ ...sheet, scope: crypto.randomUUID() })
+  expect(session.snapshot().input).toEqual(input)
+  state({ ...sheet, scope: crypto.randomUUID(), draftKey: "another-account/project/file/thread" })
+  expect(session.snapshot().input.text).toBe("")
+  session.reset()
+})
+
+test("an unconfirmed reply survives dismissal and uses its original ID in a reopened scope", () => {
+  const { session, state, reply, last } = setup()
+  const sheet = { ...note, draftKey: "account/project/file/thread" }
+  state(sheet)
+  session.send(scope, "Posted once")
+  const sent = last()
+  reply(sent, { ok: false, error: "No acknowledgement" })
+  session.leave(scope, "close")
+  reply(last(), { ok: true })
+  const nextScope = crypto.randomUUID()
+  state({ ...sheet, scope: nextScope })
+  expect(session.snapshot()).toMatchObject({ retryOnly: true, input: { text: "Posted once" } })
+  session.send(nextScope, "Posted once")
+  expect(last()).toMatchObject({ id: sent.id, scope: nextScope, body: "Posted once" })
+  reply(last(), { ok: true })
+  expect(session.snapshot()).toMatchObject({ retryOnly: false, input: { text: "" } })
+  session.reset()
+})

@@ -1,13 +1,14 @@
 import Constants from "expo-constants"
 import { NativeNavigation, type NavigationAction } from "./src/NativeNavigation"
-import { chromeInstallScript, chromeCommandScript, readChromeReport } from "./src/chromeBridge"
+import { canvasBackScript, chromeInstallScript, chromeCommandScript, exitFocusScript, readChromeReport } from "./src/chromeBridge"
 import type { ChromeInsets, ChromeState } from "../shared/mobileChrome"
+import { setImmersive, useAndroidGeometry } from "./src/immersive"
 import { randomUUID } from "expo-crypto"
 import { clearInitialURL, getLinkingURL } from "expo-linking"
 import * as Browser from "expo-web-browser"
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
-import { ActivityIndicator, Alert, Appearance, AppState, BackHandler, Linking, Platform, StatusBar, StyleSheet, Text, useColorScheme, View } from "react-native"
-import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context"
+import { ActivityIndicator, Alert, Appearance, AppState, BackHandler, KeyboardAvoidingView, Linking, Platform, StatusBar, StyleSheet, Text, useColorScheme, useWindowDimensions, View } from "react-native"
+import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context"
 import { WebView } from "react-native-webview"
 import * as z from "zod/mini"
 import { createDownloads } from "./src/downloads"
@@ -25,26 +26,33 @@ import { createSourceSession } from "./src/sourceSession"
 import { sourceInstallScript } from "./src/sourceBridge"
 import { forgetSourceAccount, sourceRecovery } from "./src/sourceRecovery"
 import { SourceEditorSheet } from "./src/SourceEditorSheet"
-import { appearanceScript, cleanupAcknowledgment, cleanupScript, forgottenPartition, lifecycleScript } from "./src/lifecycle"
+import { appearanceScript, cleanupAcknowledgment, cleanupScript, forgottenPartition, lifecycleScript, reducedTransparencyScript } from "./src/lifecycle"
+import { useReducedTransparency } from "./src/useReducedTransparency"
 
 const origin: string = Constants.expoConfig?.extra?.workspaceOrigin ?? "https://elaborat.ing"
 const authOrigin: string = Constants.expoConfig?.extra?.authOrigin ?? ""
-const historyReport = z.object({ type: z.literal("history"), capability: z.string(), path: z.string(), back: z.boolean(), forward: z.boolean() })
+const historyReport = z.object({ type: z.literal("history"), capability: z.string(), path: z.string(), back: z.boolean(), forward: z.boolean(), backPath: z.optional(z.nullable(z.string())) })
 const appearanceReport = z.object({ type: z.literal("appearance"), capability: z.string(), mode: z.enum(["light", "dark", "system"]) })
 
 function Workspace() {
   const scheme = useColorScheme()
+  const reducedTransparency = useReducedTransparency()
   const browser = useRef<WebView<object>>(null)
   const [initialUrl, setInitialUrl] = useState<string | null>(null)
   const [currentUrl, setCurrentUrl] = useState(origin + "/")
   const [failed, setFailed] = useState(false)
   const [chrome, setChrome] = useState<ChromeState | null>(null)
+  const [canvasOverlay, setCanvasOverlay] = useState(false)
   const [focused, setFocused] = useState(false)
+  const [barHidden, setBarHidden] = useState(false)
+  const safe = useSafeAreaInsets()
+  const { fontScale } = useWindowDimensions()
+  const androidGeometry = useAndroidGeometry()
   const [chromeInsets, setChromeInsets] = useState<ChromeInsets>({ top: 0, bottom: 0, left: 0, right: 0 })
   const [toolsRequest, setToolsRequest] = useState(0)
   const [reloadKey, setReloadKey] = useState(0)
   const [nativeHistory, setNativeHistory] = useState({ back: false, forward: false })
-  const [pageHistory, setPageHistory] = useState({ back: false, forward: false })
+  const [pageHistory, setPageHistory] = useState<{ back: boolean; forward: boolean; backPath: string | null }>({ back: false, forward: false, backPath: null })
   const [capability] = useState(randomUUID)
   const ready = useRef(false)
   const firstPageLoaded = useRef(false)
@@ -56,10 +64,12 @@ function Workspace() {
   const authLinkDelivered = useRef(false)
   const browserCallback = useRef<string | null>(null)
   const source = useMemo(() => initialUrl ? { uri: initialUrl } : undefined, [initialUrl])
+  const geometry = useMemo(() => ({ ...(NativeNavigation ? chromeInsets : androidGeometry ?? { ...safe, safe }), textScale: fontScale }), [chromeInsets, safe, androidGeometry, fontScale])
+  const installChrome = chromeInstallScript(origin, capability, geometry, Boolean(NativeNavigation)) + reducedTransparencyScript(origin, reducedTransparency)
   const inject = useCallback((script: string) => browser.current?.injectJavaScript(script), [])
   useEffect(() => {
-    if (ready.current && NativeNavigation) inject(chromeInstallScript(origin, capability, chromeInsets))
-  }, [capability, chromeInsets, inject])
+    if (ready.current) inject(installChrome)
+  }, [installChrome, inject])
   const switcher = useFileSwitcher(origin, capability, currentUrl, inject)
   const library = useLibrary(origin, capability, currentUrl, inject)
   // Both native editors dispatch only from user or lifecycle events.
@@ -73,8 +83,13 @@ function Workspace() {
   const comments = useMemo(() => createCommentSession(origin, capability, inject, randomUUID), [capability, inject])
   const commentView = useSyncExternalStore(comments.subscribe, comments.snapshot)
   const sheet = commentView.sheet
+  const immersive = !failed && !library.visible && !sheet && !editorOpen && (focused || canvasOverlay || chrome?.surface === "canvas")
+  useEffect(() => {
+    void setImmersive(immersive).catch(() => { /* System bars remain available if the OS refuses. */ })
+    return () => { void setImmersive(false) }
+  }, [immersive])
   const iosScript = Platform.OS === "ios"
-    ? commentInstallScript(origin, capability) + sourceInstallScript(origin, capability) + library.script + appearanceScript(origin, capability) + cleanupScript(origin, capability)
+    ? sourceInstallScript(origin, capability) + library.script + appearanceScript(origin, capability) + cleanupScript(origin, capability)
     : ""
   useEffect(() => () => comments.reset(), [comments])
   // The adapter stores this callback and invokes it only in response to a file transfer.
@@ -143,17 +158,24 @@ function Workspace() {
   const hasPreviousEntry = nativeHistory.back || pageHistory.back
   const back = hasPreviousEntry || currentUrl !== origin + "/"
   const forward = nativeHistory.forward || pageHistory.forward
+  // UIKit owns Home <-> workbench. WebKit owns history inside the workbench
+  // (for example Search -> document), including its native cancelled swipe.
+  const workbenchBack = hasPreviousEntry && pageHistory.backPath !== "/"
+  const canGestureBack = !failed && !focused && !canvasOverlay && !editorOpen && !sheet &&
+    (chrome ? !chrome.dirty : currentUrl === origin + "/search")
   const goBack = useCallback(() => {
     if (hasPreviousEntry) browser.current?.goBack()
     else navigate({ action: "open", url: origin + "/" })
   }, [hasPreviousEntry, navigate])
   useEffect(() => {
     const handler = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (canvasOverlay) { inject(canvasBackScript(origin)); return true }
+      if (focused) { inject(exitFocusScript(origin)); return true }
       if (back) goBack()
       return back
     })
     return () => handler.remove()
-  }, [back, goBack])
+  }, [back, focused, canvasOverlay, goBack, inject])
 
   async function openExternal(url: string) {
     if (classifyLink(url, origin) !== "external") return
@@ -199,7 +221,7 @@ function Workspace() {
   }
 
   const nativeAction = (event: NavigationAction) => {
-    if (event.action === "home") navigate({ action: "open", url: origin + "/" })
+    if (event.action === "home") goBack()
     else if (event.action === "files") switcher.open()
     else if (event.action === "search") navigate({ action: "open", url: origin + "/search" })
     else if (event.action === "tools") setToolsRequest(value => value + 1)
@@ -217,10 +239,13 @@ function Workspace() {
         <View style={styles.web}>
           <View style={styles.web} accessibilityElementsHidden={library.visible} importantForAccessibility={library.visible ? "no-hide-descendants" : "auto"}>
             <WebView<object>
+              hideKeyboardAccessoryView={Boolean(chrome?.sourceInput)}
               ref={browser} key={reloadKey} source={source}
-              style={styles.web} applicationNameForUserAgent="ElaboratingMobile/1"
+              // UIKit's scroll-edge material samples the native scroll-view
+              // background. Transparent defaults leave a pale blur in Dark mode.
+              style={[styles.web, Platform.OS === "ios" && styles.webSurface]} applicationNameForUserAgent="ElaboratingMobile/1"
               contentInsetAdjustmentBehavior="never" automaticallyAdjustContentInsets={false}
-              limitsNavigationsToAppBoundDomains allowsInlineMediaPlayback allowsBackForwardNavigationGestures={!NativeNavigation}
+              limitsNavigationsToAppBoundDomains allowsInlineMediaPlayback allowsBackForwardNavigationGestures={!NativeNavigation || (canGestureBack && workbenchBack)}
               allowFileAccess={false} allowFileAccessFromFileURLs={false} allowUniversalAccessFromFileURLs={false}
               mixedContentMode="never" thirdPartyCookiesEnabled={false} geolocationEnabled={false}
               // Handle every scheme here. The library launches unmatched schemes itself.
@@ -235,20 +260,26 @@ function Workspace() {
                 if (classifyLink(targetUrl, origin) === "workbench") navigate({ action: "open", url: targetUrl })
                 else void openExternal(targetUrl)
               }}
-              injectedJavaScriptBeforeContentLoaded={NativeNavigation ? chromeInstallScript(origin, capability, chromeInsets) : undefined}
+              injectedJavaScriptBeforeContentLoaded={installChrome}
               injectedJavaScriptForMainFrameOnly
-              injectedJavaScript={(NativeNavigation ? chromeInstallScript(origin, capability, chromeInsets) : "") + historyScript(origin, capability) + downloads.script + switcher.script + iosScript}
-              onLoadStart={() => {
+              injectedJavaScript={installChrome + historyScript(origin, capability) + downloads.script + switcher.script + commentInstallScript(origin, capability) + iosScript}
+              onLoadStart={({ nativeEvent }) => {
                 if (reloadKey !== viewGeneration.current) return
+                // Android also emits this event for pushState/replaceState.
+                // Those settled history updates keep the same document and
+                // bridge; clearing readiness would strand the next deep link.
+                if (Platform.OS === "android" && !nativeEvent.loading) return
                 ready.current = false
+                setCanvasOverlay(false)
                 setChrome(null)
                 setFocused(false)
+                setBarHidden(false)
                 downloads.reset()
                 switcher.reset()
                 library.reset()
                 editing.disconnect()
                 comments.reset()
-                setPageHistory({ back: false, forward: false })
+                setPageHistory({ back: false, forward: false, backPath: null })
               }}
               onLoad={({nativeEvent}) => {
                 if (reloadKey !== viewGeneration.current || classifyLink(nativeEvent.url, origin) !== "workbench") return
@@ -266,13 +297,15 @@ function Workspace() {
               }}
               onMessage={({ nativeEvent: { url, data } }) => {
                 if (reloadKey !== viewGeneration.current || classifyLink(url, origin) !== "workbench") return
-                if (NativeNavigation && data.startsWith('{"type":"chrome-')) {
+                if (data.startsWith('{"type":"chrome-')) {
                   const report = readChromeReport(origin, capability, url, data)
+                  if (report?.type === "chrome-overlay") setCanvasOverlay(report.open)
                   if (report?.type === "chrome-state") setChrome(report.state)
                   if (report?.type === "chrome-focus") setFocused(report.focused)
+                  if (report?.type === "chrome-scroll") setBarHidden(report.hidden)
                   return
                 }
-                if (Platform.OS === "ios" && data.startsWith('{"type":"comment-') && comments.receive(url, data)) return
+                if (data.startsWith('{"type":"comment-') && comments.receive(url, data)) return
                 if (Platform.OS === "ios" && data.startsWith('{"type":"source-') && editing.receive(url, data)) return
                 if (Platform.OS === "ios" && data.startsWith('{"type":"library-') && library.receive(url, data)) return
                 if (switcher.receive(url, data)) return
@@ -299,7 +332,7 @@ function Workspace() {
                       const state = message.data
                       if (state.capability === capability && state.path.startsWith("/") && !state.path.startsWith("//")) {
                         setCurrentUrl(origin + state.path)
-                        setPageHistory({ back: state.back, forward: state.forward })
+                        setPageHistory({ back: state.back, forward: state.forward, backPath: state.backPath ?? null })
                       }
                       return
                     }
@@ -319,11 +352,12 @@ function Workspace() {
   </>
   return (
     <View style={styles.screen}>
-      <StatusBar barStyle={Platform.OS === "ios" && scheme === "dark" ? "light-content" : "dark-content"} />
+      <StatusBar hidden={immersive} barStyle={scheme === "dark" ? "light-content" : "dark-content"} />
       {NativeNavigation ? <NativeNavigation style={styles.web}
         workspaceVisible={!library.visible && (currentUrl !== origin + "/" || library.hidden)}
         documentTitle={chrome?.title ?? (currentUrl.endsWith("/sign-in") ? "Sign in" : currentUrl.endsWith("/search") ? "Search" : "elaborat.ing")}
-        focused={focused} canSwipeBack={Boolean(chrome && !chrome.dirty && editorView.available && !editorOpen && !sheet)}
+        documentStatus={chrome?.status ?? ""}
+        focused={focused || canvasOverlay} immersive={immersive} barHidden={barHidden} canSwipeBack={canGestureBack && !workbenchBack}
         fileActions={chrome?.actions ?? []} filesAvailable={switcher.available} showSave={Boolean(chrome?.dirty)} saveEnabled={Boolean(chrome?.saveEnabled)}
         onAction={({ nativeEvent }) => nativeAction(nativeEvent)}
         onInsets={({ nativeEvent }) => setChromeInsets(nativeEvent)}>
@@ -334,8 +368,8 @@ function Workspace() {
           </View>
         </View>
         <View collapsable={false} style={styles.nativeScreen}>{workbench}</View>
-      </NativeNavigation> : <SafeAreaView style={styles.web}>{workbench}</SafeAreaView>}
-      {!failed && <WorkspaceControls hideBar={Boolean(NativeNavigation)} toolsRequest={toolsRequest} workspaceOrigin={origin} currentUrl={currentUrl} canGoBack={back} canGoForward={forward}
+      </NativeNavigation> : <KeyboardAvoidingView style={styles.web} behavior="height">{workbench}</KeyboardAvoidingView>}
+      {!failed && <WorkspaceControls hideBar={Boolean(NativeNavigation) || Boolean(chrome) || immersive} toolsRequest={toolsRequest} workspaceOrigin={origin} currentUrl={currentUrl} canGoBack={back} canGoForward={forward}
         onEditSource={Platform.OS === "ios" && editorView.available ? editing.openInline : undefined}
         onProjects={library.visible ? undefined : () => {
           if (library.available && currentUrl === origin + "/") library.open()
@@ -346,7 +380,7 @@ function Workspace() {
         onReload={() => navigate({ action: "reload" })} onOpenLink={url => navigate({ action: "open", url })} />}
       {!failed && <FileSwitcher controller={switcher} onManage={chrome ? () => inject(chromeCommandScript(origin, chrome.scope, "files")) : undefined} />}
       {!failed && Platform.OS === "ios" && <SourceEditorSheet session={editing} view={editorView} />}
-      {!failed && sheet && <CommentSheet key={sheet.scope} state={sheet} sending={commentView.sending}
+      {!failed && sheet && <CommentSheet key={sheet.scope} state={sheet} input={commentView.input} onInput={input => comments.edit(sheet.scope, input)} sending={commentView.sending}
         error={commentView.error} sentCount={commentView.sentCount} retryOnly={commentView.retryOnly}
         onSend={body => comments.send(sheet.scope, body)} onClose={() => comments.leave(sheet.scope, "close")}
         onReveal={() => comments.leave(sheet.scope, "reveal")} onWeb={() => comments.leave(sheet.scope, "web")} />}
@@ -361,6 +395,7 @@ export default function App() {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.paper },
   web: { flex: 1 },
+  webSurface: { backgroundColor: colors.paper },
   nativeScreen: { ...StyleSheet.absoluteFill, backgroundColor: colors.paper },
   loading: { ...StyleSheet.absoluteFill, alignItems: "center", justifyContent: "center", backgroundColor: colors.paper },
   recovery: { flex: 1, justifyContent: "center", alignItems: "flex-start", alignSelf: "center", maxWidth: 480, padding: 28, gap: 16 },

@@ -12,7 +12,7 @@ export function useLibrary(origin: string, capability: string, currentUrl: strin
   const view = useSyncExternalStore(session.subscribe, session.snapshot)
   const script = useMemo(() => Platform.OS === "ios" ? libraryInstallScript(origin, capability) : "", [origin, capability])
   useEffect(() => () => session.reset(), [session])
-  const available = Platform.OS === "ios" && !!view.page && currentUrl === origin + "/"
+  const available = Platform.OS === "ios" && view.active && !!view.page && currentUrl === origin + "/"
   return { ...session, ...view, available, visible: available && !view.hidden, script }
 }
 
@@ -39,7 +39,7 @@ function Home({ controller, page }: { controller: Controller; page: LibraryPage 
   const [requestedOffset, setRequestedOffset] = useState(0)
   if (pages.page !== page) setPages(appendLibraryPage(pages, page))
   if (category && page.categories && !page.categories.some(item => item.id === category)) setCategory(null)
-  const inputLocked = controller.busy || controller.uncertain
+  const inputLocked = !controller.active || controller.busy || controller.uncertain
   const full = () => { Keyboard.dismiss(); controller.fullLibrary() }
   const search = (value: string, offset = 0, nextCategory = category) => {
     setQuery(value)
@@ -128,7 +128,7 @@ function Home({ controller, page }: { controller: Controller; page: LibraryPage 
 }
 
 export function LibraryScreen({ controller }: { controller: Controller }) {
-  return controller.visible && controller.page ? <Home key={controller.page.scope} controller={controller} page={controller.page} /> : null
+  return controller.visible && controller.page ? <Home key={controller.page.identity ?? controller.page.scope} controller={controller} page={controller.page} /> : null
 }
 
 const s = StyleSheet.create({

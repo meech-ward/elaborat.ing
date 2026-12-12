@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { useNativeFileHeader } from "./nativeChrome";
 import { MoreHorizontal, Save } from "lucide-react";
 import {
@@ -20,6 +20,8 @@ import { CommentsToggle } from "@/features/comments";
 import { AssistantToggle } from "@/features/assistant";
 import { TablineActions, useDesktopFrame, useFileActions } from "./tabline";
 import { useFileHistory } from "../file-history/context";
+import { useWorkbenchPresentation } from "./WorkbenchPresentation";
+import { useFileStatus } from "./fileStatus";
 
 export type FileHeaderView = {
   value: EditorView;
@@ -49,6 +51,7 @@ export function FileHeader({
   view,
   save,
   actions,
+  status: suppliedStatus,
 }: {
   path: string;
   active: boolean;
@@ -58,15 +61,35 @@ export function FileHeader({
   /** Save, while there are unsaved edits (null otherwise). */
   save: { disabled: boolean; onSave: () => void } | null;
   actions: readonly MenuEntry[];
+  status?: string;
 }) {
+  const storedStatus = useFileStatus(path);
+  const status = suppliedStatus ?? (save ? "Unsaved" : storedStatus);
   const showHistory = useFileHistory();
   const fileActions = showHistory ? [...actions, { label: "Version history", onSelect: () => showHistory(path) }] : actions;
   useFileActions(path, fileActions);
   const comments = useRef<HTMLDivElement>(null);
-  const native = useNativeFileHeader({ path, active, view, save, actions: fileActions,
+  const viewChanged = useRef(false);
+  const native = useNativeFileHeader({ path, active, view, save, status, actions: fileActions,
     comments: () => comments.current?.querySelector<HTMLButtonElement>("[data-comments-toggle]")?.click() });
   const desktop = useDesktopFrame();
-  if (native) return <div hidden ref={comments}><CommentsToggle size="touch" /></div>;
+  const headerElement = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const element = headerElement.current;
+    if (!active || !element) return;
+    const report = () => {
+      const height = element.getBoundingClientRect().height;
+      if (height > 0) window.dispatchEvent(new CustomEvent("elaborating:header-size:v1", { detail: { path, height } }));
+    };
+    const observer = new ResizeObserver(report);
+    observer.observe(element); report();
+    return () => observer.disconnect();
+  }, [active, path, native, desktop]);
+  const { focus } = useWorkbenchPresentation();
+  const viewControls = view && <div className="wb-view-controls" hidden={focus}>
+    <ViewSwitch floating aria-label={view.label} views={view.views} names={view.names} value={view.value} onValueChange={view.onChange} />
+  </div>;
+  if (native) return <><div hidden ref={comments}><CommentsToggle size="touch" /></div>{viewControls}</>;
   if (desktop)
     return (
       <TablineActions active={active}>
@@ -88,16 +111,22 @@ export function FileHeader({
       label: viewLabel(entry.value, view.names),
       keyShortcuts: viewShortcut(entry.digit, apple).aria,
     })),
-    onValueChange: (next) => view.onChange(next as EditorView),
+    onValueChange: (next) => { viewChanged.current = true; view.onChange(next as EditorView); },
   };
   return (
-    <PhoneHeader back={navigation}>
+    <><PhoneHeader ref={headerElement} back={navigation} title={view?.names === "canvas" && view.value !== "source" ? undefined :
+      <div className="min-w-0 flex-1 text-center leading-tight">
+        <div className="truncate text-xs font-medium" title={path}>{path.split("/").at(-1)}</div>
+        <div className="truncate text-[calc(10px*var(--native-text-scale,1))] text-muted-foreground" role="status">{status}</div>
+      </div>}>
       <CommentsToggle size="touch" />
       {import.meta.env.VITE_CHATGPT_PLAN && <AssistantToggle size="touch" />}
       <ActionMenu
-        entries={[...fileActions, { label: "Full screen", onSelect: () => window.dispatchEvent(new Event("elaborating:toggle-focus:v1")) }]}
+        onOpenChange={open => { if (open) viewChanged.current = false; }}
+        heading={<><div>{path}</div><div className="font-normal text-muted-foreground" role="status">{status}</div></>}
+        entries={[{ label: "Manage files", onSelect: () => window.dispatchEvent(new Event("elaborating:show-files:v1")) }, ...fileActions, { label: "Full screen", onSelect: () => window.dispatchEvent(new Event("elaborating:toggle-focus:v1")) }]}
         choice={choice}
-        contentProps={{ align: "end", "aria-label": "File actions" }}
+        contentProps={{ align: "end", "aria-label": "File actions", finalFocus: () => !viewChanged.current }}
         trigger={
           <RoundIconButton label="File actions">
             <MoreHorizontal />
@@ -105,10 +134,10 @@ export function FileHeader({
         }
       />
       {save && (
-        <RoundIconButton label="Save" dirty disabled={save.disabled} onClick={save.onSave}>
+        <RoundIconButton label="Save" dirty disabled={save.disabled} onMouseDown={event => event.preventDefault()} onClick={save.onSave}>
           <Save />
         </RoundIconButton>
       )}
-    </PhoneHeader>
+    </PhoneHeader>{viewControls}</>
   );
 }

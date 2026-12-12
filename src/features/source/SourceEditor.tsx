@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Undo2, Redo2, Keyboard } from "lucide-react";
+import { useWorkbenchPresentation } from "../workbench/WorkbenchPresentation";
 import type { DocumentSnapshot, SourcePatch } from "@/features/document";
 import type { CommentMark, NoteCommentRequest } from "@/features/comments";
 import { Banner, BannerAction, LoadingLine, type Shortcut } from "@/features/design-system";
@@ -101,6 +103,7 @@ export function preloadSourceEditor(): void {
  * drawing only on its canvas, never loads Monaco.
  */
 export function SourceEditor(props: SourceEditorProps) {
+  const presentation = useWorkbenchPresentation();
   const { visible, apiRef, documentText, documentId, onChange, readOnly } = props;
   const [handoff] = useState(() => createSourceHandoff(props.initialText, props.documentId));
   useEffect(() => {
@@ -150,10 +153,11 @@ export function SourceEditor(props: SourceEditorProps) {
     const editor = <MonacoSourceEditor {...props} handoff={handoff} onShown={fullShown} />;
     if (mode === "code") return editor;
     // iOS can send Undo to Monaco's input textarea without undoing the document.
-    return <div hidden={!visible} className="flex h-full min-h-0 flex-col">
-      <div role="group" aria-label="Source history" className="flex min-h-11 shrink-0 items-center gap-1 border-b px-2 text-sm">
-        <button type="button" className="min-h-11 px-3" disabled={Boolean(readOnly)} onClick={() => handoff.api.history("undo")}>Undo</button>
-        <button type="button" className="min-h-11 px-3" disabled={Boolean(readOnly)} onClick={() => handoff.api.history("redo")}>Redo</button>
+    return <div hidden={!visible} className="relative flex h-full min-h-0 flex-col" style={{ paddingTop: presentation.topInset }}>
+      <div role="group" aria-label="Source history" className="touch-source-tools" hidden={presentation.focus} onMouseDown={event => event.preventDefault()}>
+        <button type="button" aria-label="Undo" disabled={Boolean(readOnly)} onClick={() => handoff.api.history("undo")}><Undo2 /></button>
+        <button type="button" aria-label="Redo" disabled={Boolean(readOnly)} onClick={() => handoff.api.history("redo")}><Redo2 /></button>
+        <button type="button" aria-label="Hide keyboard" onClick={() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); }}><Keyboard /></button>
       </div>
       <div className="min-h-0 flex-1">{editor}</div>
     </div>;

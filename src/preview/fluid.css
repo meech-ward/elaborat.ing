@@ -94,3 +94,8 @@
 }
 .custom-component-controls input[type=checkbox] { width: 20px; height: 20px; }
 .custom-component-controls legend { font-size: .85em; color: var(--muted); }
+
+.document-link-actions { position: fixed; z-index: 120; display: flex; flex-wrap: wrap; max-width: calc(100vw - 16px); background: var(--panel); border: 1px solid var(--panel-border); border-radius: 12px; box-shadow: 0 3px 16px #0002; }
+.document-link-actions button, .document-link-editor button { min-height: 48px; padding: 8px 12px; background: transparent; color: inherit; border: 0; cursor: pointer; }
+.document-link-editor { color: var(--text); background: var(--panel); border: 1px solid var(--panel-border); border-radius: 16px; padding: 20px; max-width: min(440px, calc(100vw - 32px)); }
+.document-link-editor input { display: block; width: 100%; min-height: 48px; font: inherit; color: inherit; background: transparent; margin-top: 8px; }

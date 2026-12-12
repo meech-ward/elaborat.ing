@@ -637,9 +637,9 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
     if (!api || !loadedRef.current || !boundsNative) return;
     const area = visibleArea();
     const placed = placedRef.current;
-    placedRef.current = area;
     if (!area) return;
-    if (openWantedRef.current || fittedRef.current.length > 0) {
+    placedRef.current = area;
+    if (openWantedRef.current) {
       openWantedRef.current = false;
       const elements = api.getSceneElements();
       const view = elements.length > 0 ? openingViewport(boundsNative(elements), area, OPENING_MARGIN[compact ? 'touch' : 'default']) : null;
@@ -663,7 +663,6 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
     // Hidden while a sketch goes: the rest shows at once, in silence.
     if (!shown) drawingInRef.current?.sketch.finish(false);
     if (!shown || wasShown) return;
-    openWantedRef.current = true;
     // After the page has placed the canvas area (its effects run after this
     // one). Once unmounted there is no area, so this does nothing.
     requestAnimationFrame(placeScene);
@@ -763,6 +762,12 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
       const state = api.getAppState();
       setViewport(api, zoomViewport({ zoom: state.zoom.value, scrollX: state.scrollX, scrollY: state.scrollY }, area, zoom));
     },
+    fit: () => {
+      const api = apiRef.current, area = visibleArea();
+      if (!api || !area || !boundsNative || !api.getSceneElements().length) return;
+      const view = openingViewport(boundsNative(api.getSceneElements()), area, OPENING_MARGIN[compact ? 'touch' : 'default']);
+      if (view) setViewport(api, view);
+    },
     canvas: canvasElement,
   };
 
@@ -832,6 +837,8 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
         event.stopPropagation();
         imageInputRef.current?.click();
       }}
+      data-immersive={props.immersive || undefined}
+      onContextMenuCapture={props.immersive ? event => { event.preventDefault(); event.stopPropagation(); } : undefined}
       onWheelCapture={onUse}
       onPointerDownCapture={onUseDown}
       onPointerUp={pickToComment ? onPickUp : undefined}
@@ -903,9 +910,9 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
           />
           {/* Arriving elements are sketched in here (sketchIn.ts): over the canvas, under its selection and controls. */}
           <div ref={sketchHostRef} data-slot="canvas-sketch" className="pointer-events-none absolute inset-0 z-[1]" />
-          {pins && pins.length > 0 && <CanvasPins pins={pins} places={pinStore} onOpen={openPin} />}
-          {canComment && comments && <ElementMenuComment store={ui} wrapperRef={wrapperRef} shortcut={comments.shortcut} onComment={commentFromMenu} />}
-          {pickToComment && comments && (
+          {!props.immersive && pins && pins.length > 0 && <CanvasPins pins={pins} places={pinStore} onOpen={openPin} />}
+          {!props.immersive && canComment && comments && <ElementMenuComment store={ui} wrapperRef={wrapperRef} shortcut={comments.shortcut} onComment={commentFromMenu} />}
+          {!props.immersive && pickToComment && comments && (
             <SelectedElementComment
               place={commentButton}
               size={compact ? 'touch' : 'default'}
@@ -915,6 +922,8 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
             />
           )}
           <CanvasControls
+            immersive={props.immersive}
+            generated={props.generated}
             store={ui}
             commands={commands}
             areaRef={areaRef}

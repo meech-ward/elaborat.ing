@@ -1,0 +1,24 @@
+appId: ing.elaborat.mobile
+name: Consecutive links retain the native workspace bridge
+---
+- stopApp
+- openLink: elaborating://projects/6c0ca1a0-0000-4000-8000-000000000001/welcome.mdx
+- extendedWaitUntil:
+    visible: "Welcome to elaborat.ing"
+    timeout: 45000
+- openLink: elaborating://projects/6c0ca1a0-0000-4000-8000-000000000001/sketch.excalidraw
+- extendedWaitUntil:
+    visible: "Fit drawing"
+    timeout: 30000
+- runFlow:
+    when:
+      visible: "Got it"
+    commands:
+      - tapOn: "Got it"
+- openLink: elaborating://projects/6c0ca1a0-0000-4000-8000-000000000001/welcome.mdx
+- extendedWaitUntil:
+    visible: "Welcome to elaborat.ing"
+    timeout: 30000
+- assertNotVisible: "Fit drawing"
+- assertVisible: "File actions"
+- takeScreenshot: c5-warm-link-return

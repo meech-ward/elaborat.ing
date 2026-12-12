@@ -49,3 +49,10 @@ export function appearanceScript(origin: string, capability: string) {
     update();
   })(); true;`
 }
+
+export function reducedTransparencyScript(origin: string, reduced: boolean | null) {
+  return `(() => {
+    if (window !== top || location.origin !== ${JSON.stringify(origin)} || !window.ReactNativeWebView || ${reduced === null}) return;
+    document.documentElement.dataset.nativeReduceTransparency = ${JSON.stringify(reduced ? "1" : "0")};
+  })(); true;`
+}

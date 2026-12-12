@@ -1,3 +1,4 @@
+import { useWorkbenchPresentation } from "./WorkbenchPresentation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 // Excalidraw's own layout. Without it the canvas sizes itself to its content,
 // which grows without limit.
@@ -147,6 +148,7 @@ export function DrawingView({
   const { typing, typed, settle } = useTyping();
   const shownError = useSettledError(sourceError, typing);
   const [notice, setNotice] = useState<string | null>(null);
+  const [persistenceFailure, setPersistenceFailure] = useState<{ message: string; retry: "draft" | "save" } | null>(null);
   const [saving, setSaving] = useState(false);
   const [conflict, setConflict] = useState<{ revision: string; content: string | null } | null>(null);
   const [changedElsewhere, setChangedElsewhere] = useState<{ revision: string; content: string } | null>(null);
@@ -180,7 +182,7 @@ export function DrawingView({
     await client.persistDrafts([{ path, content: currentText(), baseRevision }]);
   }, [client, path, currentText, baseRevision, readOnly, dirty, savedRevision]);
   useEffect(() => {
-    void persistDraft().catch((error: unknown) => setNotice(`Could not keep unsaved edits on this device: ${message(error)}`));
+    void persistDraft().then(() => setPersistenceFailure(failure => failure?.retry === "draft" ? null : failure), (error: unknown) => setPersistenceFailure({ message: message(error), retry: "draft" }));
   }, [persistDraft]);
 
   useEffect(() => {
@@ -342,12 +344,14 @@ export function DrawingView({
       setBaseRevision(saved.revision);
       setConflict(null);
       setChangedElsewhere(null);
+      setPersistenceFailure(null);
       setNotice(`Saved ${path}.`);
     } catch (error) {
       if (error instanceof LocalConflictError) {
         setConflict({ revision: error.currentRevision, content: error.currentContent });
         setNotice(null);
       } else {
+        setPersistenceFailure({ message: message(error), retry: "save" });
         setNotice(`Save failed: ${message(error)}`);
       }
     } finally {
@@ -538,6 +542,7 @@ export function DrawingView({
 
   const duplicateKey = commandShortcut("D", isApplePlatform());
   const fullBleed = desktop && active && view !== "source" && scene !== null;
+  const { focus } = useWorkbenchPresentation();
   const [stageRef, onStageScroll] = useCanvasStage(fullBleed);
   // In Split the canvas is view-only while the source does not parse.
   const canvasViewOnly = Boolean(readOnly) || (view === "split" && sourceError !== null);
@@ -549,6 +554,7 @@ export function DrawingView({
         active={active}
         navigation={navigation}
         view={viewHeader}
+        status={readOnly ? "View only" : persistenceFailure ? "Not saved" : saving ? "Saving locally" : undefined}
         save={!readOnly && dirty ? { disabled: saving, onSave: () => void save() } : null}
         actions={[
           ...(readOnly ? [] : [{ label: "Save", disabled: saving, onSelect: () => void save() }]),
@@ -559,6 +565,10 @@ export function DrawingView({
           { label: "Excalidraw", onSelect: exportNative },
         ] satisfies MenuEntry[]}
       />
+      {persistenceFailure && <Banner role="alert" tone="danger" className="canvas-save-failure" action={<BannerAction onClick={() => {
+        if (persistenceFailure.retry === "save") void save();
+        else void persistDraft().then(() => setPersistenceFailure(null), error => setPersistenceFailure({ message: message(error), retry: "draft" }));
+      }}>Retry local save</BannerAction>}>Your edits are still open. {persistenceFailure.message}</Banner>}
 
       {imagePicker && client.projectId && <LazyImagePicker
         open={imagePicker} onOpenChange={setImagePicker} projectId={client.projectId} target="drawing"
@@ -649,6 +659,7 @@ export function DrawingView({
       {scene && (
         <div hidden={view === "source"} className="wb-native-stage" data-canvas-stage="" ref={stageRef}>
           <DrawingCanvas
+          immersive={focus}
             scene={scene}
             onChange={(next) => {
               if (frozen.current || canvasViewOnly) return;

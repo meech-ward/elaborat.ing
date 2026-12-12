@@ -62,6 +62,7 @@ export type DownloadOptions = {
 }
 
 export type ConflictChoice = "mine" | "theirs" | "both"
+export type ConflictResolution = { retainedPaths: string[] }
 
 /** A guard against a bug turning one sync into an endless loop; normal syncs stop long before. */
 const MAX_ROUNDS = 1000
@@ -630,17 +631,42 @@ export class ProjectSync {
    * Settle a conflicted file.
    * - mine: keep this device's version; the next sync replaces the server's.
    *   Not possible when the path is taken: move the file to another path instead.
-   * - theirs: take the server's copy and drop this device's changes to the file.
+   * - theirs: take the server's copy, retaining this device's version beside it.
    * - both: keep this device's version as a new file next to it, and take the server's.
    */
-  async resolve(projectId: string, path: string, choice: ConflictChoice): Promise<void> {
-    await this.locked(projectId, () =>
+  async resolve(projectId: string, path: string, choice: ConflictChoice): Promise<ConflictResolution> {
+    const retainedPaths = await this.locked(projectId, () =>
       this.db.transaction(this.partition, "readwrite", async (tx) => {
         const file = await tx.getFile(projectId, path)
         if (!file?.conflict) throw new Error(`${path} has no conflict to resolve.`)
         const { current, pathTaken } = file.conflict
+        const retainedPaths: string[] = []
+        // Copy before resolving, in the same transaction. A quota/write failure
+        // leaves the conflict and both originals intact. Drafts remain drafts.
+        const retain = async (other: boolean) => {
+          const source = other ? current : file
+          if (!source || (source.content === null && (other || !file.draft))) return
+          const copy = await copyPath(tx, projectId, file.path, other ? "other copy" : "my copy")
+          const originals = [file.path, ...companionPaths(file.path)]
+          const destinations = [copy, ...companionPaths(copy)]
+          const batch = crypto.randomUUID()
+          for (let i = 0; i < originals.length; i++) {
+            const member = i === 0 ? file : await tx.getFile(projectId, originals[i])
+            if (!member) continue
+            const version = other ? member.conflict ? member.conflict.current : member.base : member
+            if (!version || (version.content === null && (other || !member.draft))) continue
+            await tx.putFile({
+              ...member, localId: crypto.randomUUID(), path: destinations[i],
+              content: version.content, kind: version.kind ?? "text",
+              asset_id: version.asset_id ?? null, asset: version.asset ?? null,
+              base: null, batch, draft: other ? null : member.draft, conflict: null,
+            })
+            retainedPaths.push(destinations[i])
+          }
+        }
         if (choice === "mine") {
           if (pathTaken) throw new Error(`${path} is taken on the server. Keep both, or move the file to another path.`)
+          await retain(true)
           const serverPath = file.base?.path ?? file.path
           const base = current ? { id: current.id, path: serverPath, version: current.version, content: current.content, ...(current.kind === "image" ? { kind: "image" as const, asset_id: current.asset_id, asset: current.asset } : {}) } : null
           if (base === null && file.content === null) {
@@ -649,23 +675,15 @@ export class ProjectSync {
           } else {
             await tx.putFile({ ...file, base, conflict: null })
           }
-          return
+          return retainedPaths
         }
-        if (choice === "both" && file.content !== null) {
-          await tx.putFile({
-            ...file,
-            localId: crypto.randomUUID(),
-            path: await copyPath(tx, projectId, file.path),
-            base: null,
-            batch: null,
-            draft: null,
-            conflict: null,
-          })
-        }
+        await retain(false)
         await takeTheirs(tx, projectId, file, current)
+        return retainedPaths
       }),
     )
     this.emit({ type: "changed", projectId })
+    return { retainedPaths }
   }
 }
 
@@ -792,7 +810,13 @@ async function takeTheirs(tx: StorageTransaction, projectId: string, file: Local
 }
 
 /** A free sibling path for a kept copy: "notes/a (my copy).md", then "(my copy 2)" and so on. */
-async function copyPath(tx: StorageTransaction, projectId: string, path: string): Promise<string> {
+async function copyPath(tx: StorageTransaction, projectId: string, path: string, label: string): Promise<string> {
+  const files = await tx.listFiles(projectId), folders = await tx.listFolders(projectId)
+  const occupied = new Set([...files.map(file => file.path), ...folders.map(folder => folder.path)])
+  // A directory may exist only implicitly through one of its children.
+  for (const name of [...occupied]) {
+    for (let slash = name.indexOf("/"); slash !== -1; slash = name.indexOf("/", slash + 1)) occupied.add(name.slice(0, slash))
+  }
   const slash = path.lastIndexOf("/")
   const dir = path.slice(0, slash + 1)
   const name = path.slice(slash + 1)
@@ -800,8 +824,8 @@ async function copyPath(tx: StorageTransaction, projectId: string, path: string)
   const stem = dot > 0 ? name.slice(0, dot) : name
   const extension = dot > 0 ? name.slice(dot) : ""
   for (let n = 1; n < 1000; n++) {
-    const candidate = `${dir}${stem} (my copy${n > 1 ? ` ${n}` : ""})${extension}`
-    if (!(await tx.getFile(projectId, candidate))) return candidate
+    const candidate = `${dir}${stem} (${label}${n > 1 ? ` ${n}` : ""})${extension}`
+    if ([candidate, ...companionPaths(candidate)].every(path => !occupied.has(path))) return candidate
   }
   throw new Error("Could not find a free name for the copy.")
 }

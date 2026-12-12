@@ -150,8 +150,8 @@ export class CommentsController {
     return this.places.get(fileId) ?? NO_PLACES
   }
 
-  setPanelOpen(open: boolean): void {
-    this.set(open ? { panelOpen: true } : { panelOpen: false, activeThreadId: null, request: null, attaching: null })
+  setPanelOpen(open: boolean, retainDraft = false): void {
+    this.set(open || retainDraft ? { panelOpen: open } : { panelOpen: false, activeThreadId: null, request: null, attaching: null })
   }
 
   /** The thread open in the panel, or null. */

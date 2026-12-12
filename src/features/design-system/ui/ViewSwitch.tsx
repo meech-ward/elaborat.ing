@@ -74,7 +74,7 @@ export function ViewSwitch({
               aria-label={label}
               aria-keyshortcuts={shortcut.aria}
               className={cn(
-                "pointer-coarse:h-10 pointer-coarse:w-11",
+                "pointer-coarse:h-[48px] pointer-coarse:w-[48px] pointer-coarse:[&_svg]:size-[20px]",
                 floating && "rounded-full aria-pressed:bg-seg aria-pressed:shadow-none",
               )}
             >

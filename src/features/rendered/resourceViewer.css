@@ -93,3 +93,13 @@
 }
 @media (max-width: 800px) { .rv-hint { display: none; } }
 @media (prefers-reduced-motion: reduce) { .rv-dialog[data-slot="dialog-content"] { animation: none; transition: none; } }
+
+.rv-dialog[data-slot="dialog-content"] { inset: 0; width: 100dvw; height: 100dvh; border: 0; border-radius: 0; }
+.rv-surface { position: relative; flex: 1; min-height: 0; display: flex; }
+.rv-header { position: absolute; inset: var(--control-top-left, 16px) var(--control-right, 16px) auto var(--control-left, 16px); z-index: 3; padding: 0; border: 0; flex-direction: row-reverse; pointer-events: none; }
+.rv-header > button { pointer-events: auto; background: var(--panel); border-radius: 50%; }
+.rv-control { width: 48px; height: 48px; min-width: 48px; }
+.rv-controls { left: var(--control-left, 16px); bottom: calc(var(--control-bottom-left, 16px) + 60px); transform: none; max-width: calc(100% - 32px); }
+.rv-focus { position: absolute; z-index: 4; right: var(--control-right, 16px); bottom: var(--control-bottom-right, 16px); }
+.rv-surface[data-focus="true"] :is(.rv-header, .rv-controls, .rv-hint) { display: none; }
+.rv-surface[data-focus="true"] .rv-viewport { outline: none; }

@@ -28,11 +28,13 @@ name: Native back gestures and draft protection
 - assertVisible: "File actions"
 - tapOn: "File actions"
 - tapOn: "Source"
-- assertVisible: "Edit source"
+- assertVisible: "Source text"
 - takeScreenshot: source-dark-reading
-- tapOn: "Edit source"
+# WebKit exposes the full scrollable text view; its center may be offscreen.
+- tapOn:
+    point: "45%,22%"
 - inputText: "Native gesture draft. "
-- tapOn: "Done editing"
+- tapOn: "Hide keyboard"
 - assertVisible: "Save"
 - swipe:
     start: "1%,50%"

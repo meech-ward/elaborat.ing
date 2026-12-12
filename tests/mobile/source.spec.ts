@@ -126,8 +126,8 @@ test("large source keeps exact offline edits and hands off to full code tools", 
   const area = page.getByRole("textbox", {name:"Source text"})
   await expect(area).toBeVisible()
   expect(await metadata(page)).toBeNull()
-  await expect(area).toHaveAttribute("contenteditable", "false")
-  await page.getByRole("button", { name: "Edit source", exact: true }).click()
+  await expect(area).toHaveAttribute("contenteditable", "true")
+  await area.click()
   await area.press(`${modifier}+End`)
   fake.offline = true
   await page.keyboard.insertText(" in Montréal")
@@ -145,7 +145,7 @@ test("large source keeps exact offline edits and hands off to full code tools", 
   await area.press("ArrowDown")
   await area.press("ArrowDown")
   await area.press("End")
-  await page.getByRole("button",{name:"More tools",exact:true}).click()
+  await page.getByRole("button",{name:"More source tools",exact:true}).click()
   await expect(page.locator(".monaco-editor .view-lines").first()).toBeVisible()
   const save = page.getByRole("button", { name: "Save, unsaved changes", exact: true })
   await expect(save).toHaveCount(0)
@@ -161,7 +161,7 @@ test("large source keeps exact offline edits and hands off to full code tools", 
   await expect.poll(() => fake.server.content(id,path) === final).toBe(true)
   await page.reload()
   await expect(area).toBeVisible()
-  await expect(area).toHaveAttribute("contenteditable", "false")
+  await expect(area).toHaveAttribute("contenteditable", "true")
   expect(fake.server.content(id,path)).toBe(final)
 })
 

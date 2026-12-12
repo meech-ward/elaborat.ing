@@ -1029,15 +1029,18 @@ test("a link in a rendered note opens the file it names in a tab, says when ther
   const frame = page.getByRole("tabpanel", { name: "README.mdx" }).frameLocator('iframe[title="Isolated document preview"]')
 
   await frame.getByRole("link", { name: "The marble" }).click()
+  await frame.getByRole("button", { name: "Open link", exact: true }).click()
   await expect(page.getByRole("tab", { name: "brainstorm/marble.mdx" })).toHaveAttribute("aria-selected", "true")
 
   await page.getByRole("tab", { name: "README.mdx" }).click()
   await frame.getByRole("link", { name: "Missing" }).click()
+  await frame.getByRole("button", { name: "Open link", exact: true }).click()
   await expect(page.getByText("There's no brainstorm/missing.mdx in this project.")).toBeVisible()
   await expect(page.getByRole("tab", { name: "README.mdx" })).toHaveAttribute("aria-selected", "true")
 
   const popup = page.waitForEvent("popup")
   await frame.getByRole("link", { name: "Example" }).click()
+  await frame.getByRole("button", { name: "Open link", exact: true }).click()
   expect((await popup).url()).toBe("https://example.com/docs")
   // The note stays where it was: the frame never navigated.
   await expect(frame.getByRole("heading", { name: "Start here" })).toBeVisible()

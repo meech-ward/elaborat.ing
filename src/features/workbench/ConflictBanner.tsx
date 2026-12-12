@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog";
-import { Banner, BannerAction, DiffBlock, confirmAction } from "@/features/design-system";
+import { Banner, BannerAction, DiffBlock } from "@/features/design-system";
 import { countElementChanges } from "@/features/drawings/serialize.ts";
 import { parseDrawingFile } from "@/features/drawings/parse.ts";
 import { darkPicture } from "@/features/drawings/presentation.ts";
@@ -43,7 +43,6 @@ export function ConflictBanner({ name, path, client, compareAs, noun, hasUnsaved
 
   /** True once resolved, false if the person chose to keep their unsaved edits after all. Throws when the choice fails. */
   const settle = async (choice: ConflictChoice): Promise<boolean> => {
-    if (hasUnsavedEdits() && choice !== "mine" && !(await confirmAction(`Your unsaved edits to this ${noun} will be replaced. Continue?`, { confirmLabel: "Replace them" }))) return false;
     setResolving(true);
     onNotice(null);
     try {
@@ -51,7 +50,7 @@ export function ConflictBanner({ name, path, client, compareAs, noun, hasUnsaved
     } finally {
       setResolving(false);
     }
-    onNotice(choice === "mine" ? "Keeping your version." : choice === "theirs" ? "Took the other version." : "Kept both: your version is saved as a copy.");
+    onNotice(choice === "mine" ? "Keeping your version; the other version is retained as a copy." : "Took the other version; your version and unsaved edits are retained as a copy.");
     return true;
   };
 
@@ -95,7 +94,7 @@ export function ConflictBanner({ name, path, client, compareAs, noun, hasUnsaved
         </span>
       }
     >
-      {name} was changed on another device too, so its sync stopped. Choose which version to keep.
+      {name} was changed on another device too, so its sync stopped. Choose which version to use for this {noun}. The alternative is retained as a copy.
       {copies ? (
         <CompareDialog
           name={name}
@@ -154,7 +153,7 @@ function CompareDialog({ name, path, copies, compareAs, unsaved, resolving, erro
             <DrawingComparison theirs={theirs} mine={mine} path={path} />
           )
         ) : null}
-        {unsaved ? <p className="wb-compare-note">Your unsaved edits are not shown here. Keep mine keeps them; the other choices replace them.</p> : null}
+        {unsaved ? <p className="wb-compare-note">Your unsaved edits are not shown here. Keep mine leaves them in this file; the other choices retain them in your copy.</p> : null}
         {error ? (
           <p role="alert" className={dialogError}>
             {error}

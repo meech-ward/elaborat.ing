@@ -1,0 +1,79 @@
+appId: ing.elaborat.mobile
+name: C5 native comment draft, keyboard and retry
+---
+- stopApp
+- openLink: elaborating://s/c5-comments.html
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - repeat:
+          times: 3
+          commands:
+            - runFlow:
+                when:
+                  visible: 'Open in .*elaborat.*'
+                commands:
+                  - tapOn: "Open"
+- extendedWaitUntil:
+    visible: "Comment on passage"
+    timeout: 45000
+- tapOn: "Comment on passage"
+- assertVisible:
+    id: comment-composer
+- waitForAnimationToEnd:
+    timeout: 5000
+- tapOn:
+    id: comment-composer
+- inputText: "Keep this draft."
+- assertVisible: "Post comment"
+- takeScreenshot: c5-comment-keyboard
+- tapOn: "Done"
+- assertVisible: "Draft retained. Reopen the passage."
+- tapOn: "Comment on passage"
+- assertVisible: "Keep this draft."
+- setOrientation: LANDSCAPE_LEFT
+- waitForAnimationToEnd:
+    timeout: 5000
+- tapOn:
+    id: comment-composer
+- assertVisible: "Done"
+- assertVisible: "Post comment"
+- takeScreenshot: c5-comment-landscape
+- setOrientation: LANDSCAPE_RIGHT
+- waitForAnimationToEnd:
+    timeout: 5000
+- tapOn:
+    id: comment-composer
+- assertVisible: "Done"
+- assertVisible: "Post comment"
+- assertVisible: "Keep this draft."
+- takeScreenshot: c5-comment-landscape-right
+- tapOn: "Post comment"
+- assertVisible: "Comment thread"
+- setOrientation: PORTRAIT
+- waitForAnimationToEnd:
+    timeout: 5000
+- tapOn:
+    id: comment-composer
+- inputText: "A reply saved once."
+- assertVisible: "A reply saved once."
+- tapOn: "Post reply"
+- assertVisible: "Retry post"
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn: "Done"
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - pressKey: Back
+- tapOn: "Comment on passage"
+- assertVisible: "A reply saved once."
+- assertVisible: "Retry post"
+- tapOn: "Retry post"
+- assertVisible: "A reply saved once."
+- tapOn: "More actions"
+- assertVisible: "Full discussion has 2 posts. Draft:"

@@ -117,7 +117,9 @@ test("Compare shows a note's two versions as a diff, and Keep mine from there re
 
   await dialog.getByRole("button", { name: "Keep mine" }).click()
   await expect(dialog).toBeHidden()
-  await expect(page.getByText("Keeping your version.")).toBeVisible()
+  await expect(page.getByText("Keeping your version; the other version is retained as a copy.")).toBeVisible()
+  await expect(page.getByRole("button", { name: "Open retained copy" })).toBeVisible()
+  await expect.poll(() => fake.server.content(id, "a (other copy).md")).toContain("Their line")
   await expect(page.getByRole("alert").filter({ hasText: "was changed on another device too" })).toHaveCount(0)
   await expect.poll(() => fake.server.content(id, "a.md")).toContain("My line")
   expect(fake.server.content(id, "a.md")).not.toContain("Their line")
@@ -185,7 +187,8 @@ test("Compare shows a drawing's two versions as pictures with what changed, and 
 
   await dialog.getByRole("button", { name: "Keep theirs" }).click()
   await expect(dialog).toBeHidden()
-  await expect(status).toContainText("Took the other version.")
+  await expect(status).toContainText("Took the other version; your version and unsaved edits are retained as a copy.")
+  await expect(page.getByRole("button", { name: "Open retained copy" })).toBeVisible()
   await expect(status).toContainText("2 elements")
   await expect(page.getByRole("alert").filter({ hasText: "was changed on another device too" })).toHaveCount(0)
   expect(fake.server.content(id, "sketch.excalidraw")).toBe(theirs)

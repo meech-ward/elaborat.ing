@@ -245,8 +245,9 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
 
   const resolveConflict = useCallback(
     async (path: string, choice: ConflictChoice) => {
-      await library.sync.resolve(projectId, path, choice)
+      const resolution = await library.sync.resolve(projectId, path, choice)
       if (account.online) await syncNow()
+      return resolution
     },
     [account.online, library, projectId, syncNow],
   )

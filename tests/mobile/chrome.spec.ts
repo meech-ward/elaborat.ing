@@ -35,7 +35,7 @@ test("native file actions use the active scope and report full-screen changes", 
   await page.evaluate(chromeCommandScript(phoneOrigin, crypto.randomUUID(), "view:source"))
   await expect(page.getByRole("textbox", { name: "Source text" })).toHaveCount(0)
   await page.evaluate(chromeCommandScript(phoneOrigin, scope(), "view:source"))
-  await expect(page.getByRole("button", { name: "Edit source", exact: true })).toBeVisible()
+  await expect(page.getByRole("textbox", { name: "Source text" })).toHaveAttribute("contenteditable", "true")
   await expect.poll(() => state?.type === "chrome-state" && state.state?.actions.find(action => action.id === "view:source")?.checked).toBe(true)
   await page.evaluate(chromeCommandScript(phoneOrigin, scope(), "focus"))
   await expect(page.locator('.wb-app[data-focus="true"]')).toBeVisible()
@@ -43,6 +43,16 @@ test("native file actions use the active scope and report full-screen changes", 
   await page.getByRole("button", { name: "Exit full screen", exact: true }).click()
   await expect.poll(() => focused.at(-1)).toBe(false)
   const documentScope = scope()
+  // Native accessibility text sizes reach both engines without remounting
+  // the file or scaling the canvas/window geometry.
+  await page.evaluate(chromeInstallScript(phoneOrigin, capability, { top: 88, bottom: 34, left: 0, right: 0, textScale: 2 }))
+  await expect(page.getByRole("textbox", { name: "Source text" })).toHaveCSS("font-size", "32px")
+  await page.evaluate(chromeCommandScript(phoneOrigin, scope(), "view:rendered"))
+  const frame = page.frameLocator('iframe[title="Isolated document preview"]')
+  await expect(frame.getByText("Read here.")).toHaveCSS("font-size", "32px")
+  await page.evaluate(chromeInstallScript(phoneOrigin, capability, { top: 88, bottom: 34, left: 0, right: 0, textScale: 1 }))
+  await expect(frame.getByText("Read here.")).toHaveCSS("font-size", "16px")
+  await page.evaluate(chromeCommandScript(phoneOrigin, scope(), "view:source"))
   await page.evaluate(chromeCommandScript(phoneOrigin, documentScope, "files"))
   await expect(page.getByRole("region", { name: "Files and projects" })).toBeVisible()
   await expect(page.getByRole("button", { name: "New file", exact: true })).toBeVisible()
@@ -50,7 +60,15 @@ test("native file actions use the active scope and report full-screen changes", 
   await expect.poll(() => state?.type === "chrome-state" && state.state === null).toBe(true)
   await page.evaluate(chromeCommandScript(phoneOrigin, documentScope, "view:rendered"))
   await page.getByRole("button", { name: "Back to document", exact: true }).click()
-  await expect(page.getByRole("button", { name: "Edit source", exact: true })).toBeVisible()
+  await expect(page.getByRole("textbox", { name: "Source text" })).toHaveAttribute("contenteditable", "true")
+  const phoneSize = page.viewportSize()!
+  await page.setViewportSize({ width: 834, height: 1210 })
+  const firstLine = page.getByRole("textbox", { name: "Source text" }).locator(".cm-line").first()
+  await expect(firstLine).toBeVisible()
+  // Expanded native windows already inset the workbench below UIKit.
+  // The source content must not add that same bar's height a second time.
+  expect((await firstLine.boundingBox())!.y).toBeLessThan(180)
+  await page.setViewportSize(phoneSize)
   await page.goto(phoneOrigin + "/search")
   const search = page.getByRole("searchbox", { name: "Search projects and documents", exact: true })
   await expect(search).toBeVisible()
@@ -62,4 +80,150 @@ test("native file actions use the active scope and report full-screen changes", 
     await expect(header).toBeVisible()
     expect((await header.boundingBox())!.y).toBeGreaterThanOrEqual(88)
   }
+})
+
+test("Android web chrome clears the status area and restores file access after fullscreen", async ({ page }) => {
+  const fake = await fakeSupabase(page, { origin: phoneBackend })
+  const id = crypto.randomUUID(), capability = crypto.randomUUID()
+  const remote = fake.server.remote(person.id)
+  await remote.createProject(id, "Android chrome")
+  await remote.saveFiles(id, crypto.randomUUID(), [{ op: "put", path: "note.md", content: "# First heading\n\nRead here.\n" }])
+  await signedIn(page)
+  const script = chromeInstallScript(phoneOrigin, capability, { top: 24, bottom: 24, left: 0, right: 0,
+    safe: { top: 24, bottom: 24, left: 0, right: 0 }, regions: [] }, false)
+  await page.addInitScript({ content: `if(window===top) {
+    window.ReactNativeWebView = {postMessage: () => {}};
+    const observer = new MutationObserver(() => {
+      if(document.documentElement) { observer.disconnect(); ${script} }
+    });
+    observer.observe(document, {childList:true});
+  }` })
+  await page.goto(phoneOrigin + `/projects/${id}/note.md`)
+  const header = page.locator('.wb-session [data-slot="phone-header"]')
+  const heading = page.frameLocator('iframe[title="Isolated document preview"]').getByRole("heading", { name: "First heading" })
+  await expect(heading).toBeVisible()
+  const headerBox = (await header.boundingBox())!
+  expect((await heading.boundingBox())!.y).toBeGreaterThanOrEqual(headerBox.y + headerBox.height)
+  await page.evaluate(chromeInstallScript(phoneOrigin, capability, { top: 24, bottom: 24, left: 0, right: 0,
+    safe: { top: 24, bottom: 24, left: 0, right: 0 }, regions: [], textScale: 2 }, false))
+  await expect(page.frameLocator('iframe[title="Isolated document preview"]').getByText("Read here.")).toHaveCSS("font-size", "32px")
+  const enlarged = (await header.boundingBox())!
+  expect((await heading.boundingBox())!.y).toBeGreaterThanOrEqual(enlarged.y + enlarged.height)
+  for (const button of await header.getByRole("button").all()) {
+    const box = (await button.boundingBox())!
+    expect(box.x).toBeGreaterThanOrEqual(0)
+    expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width)
+    expect(box.width).toBeGreaterThanOrEqual(44)
+  }
+  await page.evaluate(chromeInstallScript(phoneOrigin, capability, { top: 24, bottom: 24, left: 0, right: 0,
+    safe: { top: 24, bottom: 24, left: 0, right: 0 }, regions: [], textScale: 1 }, false))
+  await page.getByRole("button", { name: "Full screen", exact: true }).tap()
+  await expect(header).toBeHidden()
+  await expect(page.getByRole("button", { name: "Source", exact: true })).toBeHidden()
+  await page.getByRole("button", { name: "Exit full screen", exact: true }).tap()
+  await page.getByRole("button", { name: "File actions", exact: true }).tap()
+  await page.getByRole("menuitem", { name: "Manage files", exact: true }).tap()
+  await expect(page.getByRole("region", { name: "Files and projects" })).toBeVisible()
+})
+
+test("Duo resize retains the document and clears native controls on either side", async ({ page }) => {
+  const fake = await fakeSupabase(page, { origin: phoneBackend })
+  const id = crypto.randomUUID(), capability = crypto.randomUUID()
+  const remote = fake.server.remote(person.id)
+  await remote.createProject(id, "Duo layout")
+  await remote.saveFiles(id, crypto.randomUUID(), [
+    { op: "put", path: "note.md", content: "# Duo document\n\nKeep this passage.\n" },
+    { op: "put", path: "sketch.excalidraw", content: JSON.stringify({ type: "excalidraw", version: 2, elements: [], appState: {}, files: {} }) },
+  ])
+  await signedIn(page)
+  let state: ReturnType<typeof readChromeReport> = null
+  await page.exposeFunction("receiveChrome", (raw: string) => {
+    const report = readChromeReport(phoneOrigin, capability, phoneOrigin, raw)
+    if (report?.type === "chrome-state") state = report
+  })
+  const wide = { top: 82, bottom: 34, left: 0, right: 84, width: 951, height: 669, regions: [] }
+  const script = chromeInstallScript(phoneOrigin, capability, wide)
+  await page.addInitScript({ content: `if(window===top) {
+    window.ReactNativeWebView = {postMessage: raw => window.receiveChrome(raw)};
+    const observer = new MutationObserver(() => {
+      if(document.documentElement) { observer.disconnect(); ${script} }
+    });
+    observer.observe(document, {childList:true});
+  }` })
+  await page.setViewportSize({ width: 951, height: 669 })
+  await page.goto(phoneOrigin + `/projects/${id}/sketch.excalidraw`)
+  await expect(page.locator(".excalidraw canvas").first()).toBeVisible()
+  await page.getByRole("navigation", { name: "Workspace files" }).getByRole("button", { name: "note.md", exact: true }).click()
+  // The hidden drawing stays mounted; it must not choose the active note's insets.
+  await expect(page.locator('.wb-session-host[hidden] .wb-native-view')).toHaveCount(1)
+  const frame = page.frameLocator('iframe[title="Isolated document preview"]')
+  await expect.poll(() => state?.type === "chrome-state" && state.state?.path).toBe("note.md")
+  const command = async (id: string) => {
+    if (state?.type !== "chrome-state" || !state.state) throw Error("No native header")
+    await page.evaluate(chromeCommandScript(phoneOrigin, state.state.scope, id))
+  }
+  await command("view:source")
+  const source = page.getByRole("textbox", { name: "Source text" })
+  await expect(source).toBeVisible()
+  await source.evaluate(node => node.setAttribute("data-retained-duo-editor", "true"))
+  await source.click()
+  await source.press("ControlOrMeta+End")
+  await page.keyboard.insertText("\n\nDuo retained draft.")
+  await page.getByRole("button", { name: "Hide keyboard", exact: true }).click()
+  // A native partial fold reports a division without resizing the window.
+  // Its usable pane must not squeeze a desktop explorer beside the editor.
+  await page.evaluate(chromeInstallScript(phoneOrigin, capability, { ...wide,
+    regions: [{ kind: "division", x: 455.5, y: 0, width: 40, height: 669 }] }))
+  await expect(page.locator('.wb-app')).toHaveAttribute("data-compact", "true")
+  await expect(source).toHaveAttribute("data-retained-duo-editor", "true")
+  await expect(source).toContainText("Duo retained draft.")
+  await expect(page.getByRole("region", { name: "Files and projects" })).toBeHidden()
+  const folded = (await page.locator('.wb-session').boundingBox())!
+  expect(folded.width).toBeGreaterThan(440)
+  expect(folded.x + folded.width).toBeLessThanOrEqual(456)
+  await command("files")
+  const foldedFiles = page.getByRole("region", { name: "Files and projects" })
+  await expect(foldedFiles).toBeVisible()
+  const foldedFilesBox = (await foldedFiles.boundingBox())!
+  expect(foldedFilesBox.width).toBeGreaterThan(440)
+  expect(foldedFilesBox.x + foldedFilesBox.width).toBeLessThanOrEqual(456)
+  await page.getByRole("button", { name: "Back to document", exact: true }).click()
+  await page.evaluate(chromeInstallScript(phoneOrigin, capability, wide))
+  await expect(page.locator('.wb-app')).toHaveAttribute("data-compact", "false")
+  await expect(source).toHaveAttribute("data-retained-duo-editor", "true")
+  for (const side of ["right", "left"] as const) {
+    await page.setViewportSize({ width: 466, height: 678 })
+    await page.evaluate(chromeInstallScript(phoneOrigin, capability, { ...wide, width: 466, height: 678,
+      left: side === "left" ? 84 : 0, right: side === "right" ? 84 : 0 }))
+    await expect(page.getByRole("region", { name: "Files and projects" })).toBeHidden()
+    await expect(source).toHaveAttribute("data-retained-duo-editor", "true")
+    await expect(source).toContainText("Duo retained draft.")
+    const assertClear = async () => {
+      const box = (await page.locator('.wb-session').boundingBox())!
+      expect(box.width).toBeGreaterThan(300)
+      expect(box.x).toBeGreaterThanOrEqual(side === "left" ? 84 : 0)
+      expect(box.x + box.width).toBeLessThanOrEqual(side === "right" ? 382 : 466)
+    }
+    await assertClear()
+    await command("view:rendered")
+    await expect(frame.getByText("Duo retained draft.")).toBeVisible()
+    await assertClear()
+    await command("view:source")
+    await expect(source).toContainText("Duo retained draft.")
+    await page.setViewportSize({ width: 951, height: 669 })
+    await page.evaluate(chromeInstallScript(phoneOrigin, capability, wide))
+  }
+  await page.setViewportSize({ width: 466, height: 678 })
+  await page.evaluate(chromeInstallScript(phoneOrigin, capability, { ...wide, width: 466, height: 678 }))
+  await expect(source).toBeVisible()
+  await command("files")
+  const files = page.getByRole("region", { name: "Files and projects" })
+  await expect(files).toBeVisible()
+  const box = (await files.boundingBox())!
+  expect(box.x + box.width).toBeLessThanOrEqual(382)
+  await page.setViewportSize({ width: 951, height: 669 })
+  await page.setViewportSize({ width: 466, height: 678 })
+  await expect(files).toBeVisible()
+  await page.getByRole("button", { name: "Back to document", exact: true }).click()
+  await expect(source).toContainText("Duo retained draft.")
 })

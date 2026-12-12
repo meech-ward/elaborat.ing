@@ -1,6 +1,6 @@
 import { emptyTabs, tabTransition, type TabAction, type TabState } from "./tabs";
 
-export type NavigationTabAction = TabAction & { fromLocation?: boolean };
+export type NavigationTabAction = TabAction & { fromLocation?: boolean; push?: boolean };
 export interface NavigationTabState extends TabState {
   locationVersion: number;
   locationCommand: { version: number; path: string | null; replace: boolean } | null;
@@ -19,6 +19,6 @@ export function navigationTabTransition(state: NavigationTabState, action: Navig
   if (next.active === state.active && action.type !== "select" && action.type !== "opened") return { ...state, ...next };
   const version = state.locationVersion + 1;
   return { ...state, ...next, locationVersion: version, locationCommand: {
-    version, path: next.active, replace: action.type !== "opened" && action.type !== "select",
+    version, path: next.active, replace: action.push !== true && (state.active !== null || (action.type !== "opened" && action.type !== "select")),
   } };
 }

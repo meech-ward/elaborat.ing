@@ -1,0 +1,30 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>C5 native comment fixture</title>
+<style>body{font:18px system-ui;padding:140px 24px 40px}button{font:inherit;padding:16px;margin:12px 0}p{overflow-wrap:anywhere}</style>
+<h1>Native comment acceptance fixture</h1><p>Synthetic discussion data for testing the installed native sheet. No server requests or real comments.</p>
+<button id="open">Comment on passage</button><p id="receipt" role="status"></p>
+<script>
+let scope, draft = '', messages = [], failedReply = false;
+const sent = new Map();
+const emit = state => window.dispatchEvent(new CustomEvent('elaborating:comment-state:v1', {detail:state}));
+function open() {
+ scope = crypto.randomUUID();
+ emit({scope, draftKey:'c5-fixture:account:project:note:' + (messages.length ? 'thread' : 'compose'), draft,
+  mode:messages.length?'thread':'compose', fileName:'Field notes.md', quote:'A café by the sea 🌊',
+  attached:true, canReveal:true, canWrite:true, writeBlocked:null, messages});
+}
+document.querySelector('#open').onclick = open;
+window.addEventListener('elaborating:comment-command:v1', event => {
+ const {command, reply} = event.detail;
+ if (command.scope !== scope) return reply({ok:false,error:'Discussion changed.'});
+ if (command.action === 'send') {
+  if (messages.length && !failedReply) { failedReply = true; reply({ok:false,error:'Synthetic interrupted reply. Retry the same post.'}); return; }
+  if (!sent.has(command.id)) { sent.set(command.id,command.body); messages.push({id:command.id,author:'Test reader',body:command.body}); }
+  reply({ok:true}); draft='';
+  setTimeout(open,0);
+ } else {
+  draft=command.draft || '';
+  reply({ok:true}); emit(null);
+  document.querySelector('#receipt').textContent = command.action === 'web' ? `Full discussion has ${messages.length} posts. Draft: ${draft}` : 'Draft retained. Reopen the passage.';
+ }
+});
+</script></html>

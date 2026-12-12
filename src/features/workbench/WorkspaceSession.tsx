@@ -320,6 +320,8 @@ export function WorkspaceSession({
   const shownSourceError = useSettledError(sourceError?.message ?? null, typing, sourceError?.text === viewDocument.text);
   const [patchError, setPatchError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [draftFailure, setDraftFailure] = useState<string | null>(null);
+  const [saveFailure, setSaveFailure] = useState<string | null>(null);
   const [documentExportFormat, setDocumentExportFormat] = useState<DocumentExportFormat | null>(null);
   const previewActive = (active && view !== "source") || embeddedViews.some(embed => embed.active !== false) || documentExportFormat !== null;
   const [componentGeneration, setComponentGeneration] = useState(0);
@@ -550,8 +552,10 @@ export function WorkspaceSession({
   useEffect(() => {
     if (frozen.current || readOnly || notAnEdit(snapshot.dirty)) return;
     let alive = true;
-    void client.persistDrafts([{ path: initial.path, content: snapshot.text, baseRevision: openFile.baseRevision }]).catch((error: unknown) => {
-      if (alive) setNotice(`Local draft could not be saved: ${error instanceof Error ? error.message : String(error)}`);
+    void client.persistDrafts([{ path: initial.path, content: snapshot.text, baseRevision: openFile.baseRevision }]).then(() => {
+      if (alive) setDraftFailure(null);
+    }, (error: unknown) => {
+      if (alive) setDraftFailure(error instanceof Error ? error.message : String(error));
     });
     return () => { alive = false; };
   }, [client, initial.path, notAnEdit, openFile.baseRevision, readOnly, snapshot.dirty, snapshot.text]);
@@ -1239,6 +1243,8 @@ export function WorkspaceSession({
           ? (await client.saveImages(imagePaths, [{ path: target, content: captured.text, expectedRevision }])).find(file => file.path === target)!
           : await client.write(target, { content: captured.text, expectedRevision });
         await refreshList();
+        setSaveFailure(null);
+        setDraftFailure(null);
         const completion = resolveSaveCompletion(captured, store.snapshot());
         if (completion.outcome === "saved-other-file") {
           // Another document is open now: report the save truthfully and
@@ -1272,6 +1278,7 @@ export function WorkspaceSession({
           );
         } else {
           setOpenFile((f) => clearSave(f));
+          setSaveFailure(error instanceof Error ? error.message : String(error));
           setNotice(
             `Save failed: ${error instanceof Error ? error.message : String(error)}`,
           );
@@ -1657,7 +1664,16 @@ export function WorkspaceSession({
         view={isNote ? { value: view, views, names: "note", label: "Editor mode", onChange: switchMode, preload: preloadViews } : undefined}
         save={!readOnly && !review && overallDirty ? { disabled: headerSaveDisabled, onSave: save } : null}
         actions={fileActions}
+        status={readOnly ? "View only" : draftFailure || saveFailure ? "Not saved" : conflicted || conflict || openFile.serverChanged ? "Conflict" :
+          openFile.save.stage === "saving" ? "Saving locally" : pendingShown ? "Finishing edit" : undefined}
       />
+      {(draftFailure || saveFailure) && <Banner role="alert" tone="danger" action={<BannerAction disabled={Boolean(readOnly)} onClick={() => {
+        if (saveFailure) { void save(); return; }
+        void client.persistDrafts([{ path: initial.path, content: store.snapshot().text, baseRevision: openFile.baseRevision }])
+          .then(() => setDraftFailure(null), error => setDraftFailure(error instanceof Error ? error.message : String(error)));
+      }}>Retry local save</BannerAction>}>
+        Your latest edits are still open, but could not be saved on this device. {draftFailure ?? saveFailure}
+      </Banner>}
       {transferred && <section className="local-suggestions" aria-label="Transferred suggestions">
         <h2>Suggestions from your local project</h2>
         <p>Your proposed changes moved with this note. Restore them to a shared review or export a copy from this device.</p>

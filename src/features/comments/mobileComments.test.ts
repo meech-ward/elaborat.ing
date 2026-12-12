@@ -166,7 +166,7 @@ test("offline and read-only sessions block writes, and unsupported or private th
 })
 
 for (const mode of ["compose", "reply"] as const) {
-  test(`discarding an uncertain native ${mode} before opening web gives the next operation a fresh mutation ID`, async () => {
+  test(`keeping an uncertain native ${mode} while opening web reuses its mutation ID`, async () => {
     const env = setup()
     const selected = request()
     const existing = discussion({ threadId: crypto.randomUUID(), fileId: file.fileId, fileVersion: 4, anchor: selected.anchor, body: "Original" })
@@ -185,10 +185,10 @@ for (const mode of ["compose", "reply"] as const) {
     env.writes.add = async input => { const thread = await add(input); await lost; return thread }
     env.writes.reply = async (id, commentId, body) => { const row = await reply(id, commentId, body); await lost; return row }
     const pending = env.send({ id: crypto.randomUUID(), scope, action: "send", body: "First" })
-    // The server committed; the phone timed out and the person confirmed discard.
+    // The server committed; the phone timed out and the person continued in the full panel.
     expect(await env.send({ id: crypto.randomUUID(), scope, action: "web" })).toEqual({ ok: true })
     const next = env.ids.begin(target, "First")
-    expect(next.id).not.toBe(old.id)
+    expect(next.id).toBe(old.id)
     const replacement = env.ids.begin(target, "Different message")
     expect(replacement.id).not.toBe(next.id)
     acknowledge()
@@ -237,4 +237,19 @@ test("a live discussion growing over budget preserves the native composer scope,
   expect(await env.send({ id: crypto.randomUUID(), scope, action: "web" })).toEqual({ ok: true })
   expect(env.state.sheet).toBeNull()
   expect(env.controller.getState()).toMatchObject({ panelOpen: true, activeThreadId: thread.id })
+})
+
+
+test("closing a native draft retains its text, anchor and stable key for reopening", async () => {
+  const env = setup(), selected = request()
+  env.controller.requestComment(selected)
+  env.support()
+  const initial = env.state.sheet!
+  expect(await env.send({ scope: initial.scope, id: crypto.randomUUID(), action: "close", draft: "Unfinished comment" })).toEqual({ ok: true })
+  expect(env.controller.getState().request).toBe(selected)
+  env.controller.setPanelOpen(true)
+  env.refresh()
+  expect(env.state.sheet).toMatchObject({ draftKey: initial.draftKey, draft: "Unfinished comment", quote: initial.quote })
+  expect(env.state.sheet?.scope).not.toBe(initial.scope)
+  env.dispose()
 })

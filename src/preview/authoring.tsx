@@ -590,6 +590,7 @@ export function BlockPicker({ blockPositionAt, insertionPosition }: {
       <button
         ref={trigger}
         type="button"
+        aria-label="+ Insert block"
         onPointerDown={capturePosition}
         onKeyDown={event => { if (event.key === "Enter" || event.key === " ") capturePosition(); }}
         onClick={() => {
@@ -598,7 +599,7 @@ export function BlockPicker({ blockPositionAt, insertionPosition }: {
           dialog.current?.showModal();
         }}
       >
-        + Insert block
+        <span aria-hidden="true" className="insert-block-icon">+</span><span className="insert-block-label"> Insert block</span>
       </button>
       <dialog
         ref={dialog}

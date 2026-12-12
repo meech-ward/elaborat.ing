@@ -3,7 +3,8 @@ import { Platform, type NativeSyntheticEvent, type ViewProps } from "react-nativ
 import type { ChromeAction, ChromeInsets } from "../../shared/mobileChrome"
 export type NavigationAction = { action: "home" | "search" | "tools" | "files" | "save" | "file"; id?: string }
 type Props = ViewProps & {
-  workspaceVisible: boolean; documentTitle: string; focused: boolean; canSwipeBack: boolean;
+  workspaceVisible: boolean; documentTitle: string; documentStatus: string; focused: boolean; canSwipeBack: boolean;
+  immersive: boolean; barHidden: boolean;
   fileActions: ChromeAction[]; showSave: boolean; saveEnabled: boolean;
   filesAvailable: boolean;
   onAction(event: NativeSyntheticEvent<NavigationAction>): void;
