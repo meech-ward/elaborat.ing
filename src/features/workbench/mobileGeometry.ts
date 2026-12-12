@@ -43,3 +43,16 @@ export function foldInsets(width: number, height: number, regions: readonly Rese
   }
   return result
 }
+
+/** The first line clears fixed hardware even when the system bars are hidden.
+ * The inset belongs inside the scrollable document, so later lines can pass
+ * behind the bar. Wide layouts already reserve space outside normal content. */
+export function documentTopInset(geometry: ChromeInsets | undefined, compact: boolean, focus: boolean, header?: number) {
+  if (focus) {
+    const occlusions = geometry?.regions?.filter(region => region.kind === "occlusion" && region.y < 100) ?? []
+    const safe = Math.max(geometry?.safe?.top ?? 0, ...occlusions.map(region => region.y + region.height))
+    return Math.ceil(safe) + 16
+  }
+  if (!compact) return 0
+  return Math.ceil(header ?? Math.max(16, geometry?.safe?.top ?? geometry?.top ?? 0) + 60)
+}

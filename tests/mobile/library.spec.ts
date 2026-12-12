@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "../browser/fixtures.ts"
 import { fakeSupabase, person, signedIn } from "../browser/fake-supabase.ts"
+import { fileStatusScript } from "../../mobile/src/fileList.ts"
+import { createProjectBrowser } from "../../mobile/src/projectBrowserSession.ts"
 import { libraryInstallScript } from "../../mobile/src/libraryBridge.ts"
 import { createLibrarySession } from "../../mobile/src/librarySession.ts"
 import { phoneBackend, phoneOrigin } from "./httpsWorkbench.ts"
@@ -66,4 +68,28 @@ test("signed-out native library opens the same device-local workspace as Start w
   await page.goBack()
   await expect.poll(() => session.snapshot()).toMatchObject({ active: true, page: { kind: "guest" } })
   session.reset()
+})
+
+test("a writable empty project creates its first note through the native project browser", async ({ page }) => {
+  const fake = await fakeSupabase(page, { origin: phoneBackend })
+  const id = crypto.randomUUID(), capability = crypto.randomUUID()
+  await fake.server.remote(person.id).createProject(id, "Empty project")
+  await signedIn(page)
+  const route = "/projects/" + id
+  let dispatched = Promise.resolve<unknown>(undefined)
+  const browser = createProjectBrowser(phoneOrigin, capability, script => { dispatched = page.evaluate(script) }, () => crypto.randomUUID())
+  browser.visit(route)
+  await page.exposeFunction("receiveFiles", (raw: string) => browser.receive(page.url(), raw))
+  await page.addInitScript({ content: `if(window === top) {
+    window.ReactNativeWebView = {postMessage: raw => window.receiveFiles(raw)};
+    ${fileStatusScript(phoneOrigin, capability, true)}
+  }` })
+  await page.goto(phoneOrigin + route)
+  await expect.poll(browser.snapshot).toMatchObject({ busy: false, loading: false, scope: { canCreate: true }, page: { rows: [] } })
+  browser.create(browser.snapshot().scope!.key, "", "mdx", "First")
+  await dispatched
+  await expect(page).toHaveURL(phoneOrigin + route + "/First.mdx")
+  await expect(page.frameLocator('iframe[title="Isolated document preview"]').getByRole("textbox", { name: "Rendered document" })).toBeVisible()
+  await expect.poll(() => fake.server.content(id, "First.mdx")).toBe("")
+  browser.reset()
 })

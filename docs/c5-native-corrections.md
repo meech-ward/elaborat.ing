@@ -1,16 +1,141 @@
-# C5 native interaction corrections: paused handoff
+# C5 native interaction corrections
 
-**Paused at the owner's request on December 11, 2026.** Do not resume
-implementation, tests or distribution until asked. This record covers all
-12 bullets in the owner's Pro Max feedback. None of the UI issues below is
-closed by physical-device acceptance or by the current native test run.
+**Updated December 12, 2026.** The local candidate needs device
+acceptance. TestFlight 0.2.0 (4) remains the authentication build. No UI
+corrections in this record have been distributed.
+
+## Review since the pause
+
+The original navigation model restored desktop tabs on entry and had no
+project list between Projects and a document. The first correction added a
+list, but the list depended on a second WebView message while UIKit was
+moving that WebView offscreen. On the Pro Max simulator a title could appear
+without the filenames. A search would subsequently retrieve the names.
+Retrying on transition completion was not reliable.
+
+The deciding failure involved returning to a filtered project by swipe.
+Tracing showed the workbench reading the correct filter, then the shell
+receiving the route without the subsequent file status. In the installed
+React Native WebView, changing either injected user script reinstalls the
+native message handler. Those strings included changing bar geometry.
+The iOS shell now keeps the startup scripts stable and sends layout and
+accessibility changes through the existing WebView after load. Three
+subsequent swipe runs recovered the filter and its tappable result.
+
+The shared editor is worth retaining. A second editor or a second storage
+layer would duplicate draft recovery, collaboration and undo. UIKit owns
+the navigation stack, native menus, search, fixed controls and transitions.
+The web workbench owns the file inventory, edits and persistence. The shell
+coordinates these through validated route and file identifiers. This division
+also makes it possible to test failure paths at the boundary.
+
+- N01, N10, N11. The installed UIKit menu, inline search, category filter
+  and cancellation of the project creation prompt passed with a synthetic
+  account. The test now locates each accessible project button as a unit.
+  Returning from Manage projects reopens the library at the existing route.
+- N02, N06. The native browser now requests the first page in the same
+  exchange as its project scope. The route invalidates stale names, pending
+  replies and actions. UIKit applies navigation props together and retains
+  only the current folder chain. Writable projects expose native creation
+  actions for notes, drawings, diagrams and folders. The workbench retains
+  name validation, permissions, persistence, tab identity and undo.
+  Connection failure recovery is rendered above the navigation stack.
+- N03, N04, N05, N08, N09. The native bar reports resting height separately
+  from scroll position. Short landscape windows get clearance for the soft
+  edge. Fullscreen retains camera clearance even in wide layouts. Inline
+  editable spans no longer force focus on touch down. The improved installed
+  test compares document pixels and checks for a stationary Insert button
+  when present, fixed mode and fullscreen controls, native bar transitions
+  and no keyboard during repeated drags. It passed in Source and Rendered.
+- N07. Explicit Fit uses the drawing engine's zoom range. Opening still
+  prioritizes readable labels. The earlier shared calculation limited both
+  actions to at least 60% and could crop the right edge on a phone.
+- N12. Compilation and passing browser tests alone cannot close installed
+  iOS or Android work. Check the results and open items below before shipping.
+
+## Verification on the revised candidate
+
+These checks use a Release app on a disposable iPhone 16 Pro Max simulator
+with a local HTTPS workbench, guest files and a synthetic account. Results
+are from focused runs during the review. The older failures below are kept
+as history.
+
+- **Project navigation.** The installed app opened the project list, entered
+  a project and opened a note. Back and completed edge swipes returned to
+  the project. A cancelled swipe kept the document. Switching Source and
+  Rendered added no destinations. A full edge swipe with unsaved text left
+  the draft open. Saving allowed the next swipe to return to the list.
+  The native Projects menu, category filter, inline search, search
+  cancellation and New project cancellation passed. After search closed,
+  the filtered Projects row initially began at 62 points while the bar
+  ended at 116. The controller now reports safe-area changes and updates
+  its layout after dismissal. The account list uses that inset only once.
+  Installed checks confirmed the first row clears the bar both before
+  search and after filtering.
+- **Real editing.** A test created an empty folder, added its first note,
+  typed with the keyboard, saved, went Back, reopened the note, read the
+  saved line in Rendered and returned through the folder to the project.
+  The previous background-only button was missing from the accessibility
+  tree. The action now lives in the table itself. New folder messages no
+  longer leak onto the next document. The list restores its position as a
+  distance from row one after UIKit applies its insets. The native test
+  checks that the empty folder action is visible below the navigation bar
+  and tappable. Merely finding it in the accessibility tree missed this.
+- **Geometry and focus.** Portrait and both landscapes passed the
+  same-position exit checks for documents and drawings. Later scroll checks
+  verified actual movement, bar collapse and return, fixed controls and
+  no keyboard on repeated drags. The iOS update notice has clearance above
+  the fullscreen button. The native header passed luminance checks for Dark,
+  Light and System before and after relaunch. A still screenshot cannot
+  prove motion quality. In landscape Insert now sits above the view switch
+  in the left gutter. Both orientations passed the position and hit tests.
+  Portrait keeps Insert centered near the bottom edge.
+- **Window changes.** On WebKit, switching from a drawing to a document
+  could temporarily remove the editor actions while the URL caught up.
+  The workbench now distinguishes the outbound selection from an incoming
+  link and keeps the wide panels inset while only the canvas fills the
+  window. The simulated fold test passed seven consecutive WebKit runs,
+  followed by all 28 mobile browser checks on WebKit and Chromium.
+- **Checks.** Root tests passed with 1,976 passes and 13 skips, including
+  the previously timed-out third-party notices check. The mobile suite
+  passed 57 tests and 497 assertions. Navigation and touch coverage in
+  Chromium and Firefox had nine passes and three skips. Root and mobile
+  TypeScript and lint passed. No test timeout
+  was increased to get those results.
+
+### Remaining release checks
+
+Confirm physical Pro Max behavior, dark and light material, motion and
+transparency preferences, VoiceOver and larger text. Verify iPad, smaller
+phones, foldable hardware and installed Android. Simulated dimensions and
+Android Chromium do not establish native compatibility. Check global search
+return behavior, paginated list restoration, deleted or offline projects,
+explicit departure during failed saves, in-place updates and both build 4
+authentication flows. The shared editor, drawing tools and block picker
+still run in WebKit. No new distribution has been made.
+
+### Evidence from this review
+
+The local logs in `mobile/build/` include `c5-reviewed-root-tests.log`,
+`c5-final-browser.log`, `c5-final-touch.log`, `c5-duo-fixed.log`,
+`c5-final-mobile-*.log`, `c5-final-types.log` and `c5-final-lint.log`.
+The focused simulator logs use the prefix `c5-recheck-`. The most useful
+comparisons are the stalled folder in 08 and its successful return in 14,
+the stalled filtered list in 10–12 and its successful returns in 13–14,
+the appearance and swipe checks in 15, and the Projects overlap in 16
+resolved in 17. Run 17 also verified both landscape gutters and the
+search return. Only disposable test content was used. The temporary
+HTTPS server and simulator are stopped. The early acceptance build was
+moved into the ignored mobile build directory so lint skips generated JS.
+
+## Historical checkpoint at the first pause
 
 Work is isolated in branch `codex/c5-native-design`. The previous committed
 release is `323a657`, the authentication correction in TestFlight 0.2.0 (4).
 The UI corrections described here are a separate, unfinished local candidate.
 They have not been deployed to the preview Worker or uploaded to TestFlight.
 
-## Every reported issue, cause and current state
+### Original 12 reports and their status at the pause
 
 “Code written” means implementation exists and still needs installed acceptance.
 It does not mean the issue is fixed. Confirmed causes below come from the code;
@@ -31,7 +156,7 @@ suspected causes still need reproduction and measurement.
 | N11 | Permanent search and category pills waste space; search opens a new navigation screen. | **Confirmed:** the root combined a persistent text field and category chips with a separate navigation-based search action. | Replaced the permanent controls with native in-place `UISearchController` and a category `UIMenu`. iOS 26+ uses the integrated magnifier; older iOS has a native search action. Added a synthetic account-library fixture. | Validate expansion/cancellation, typing, filtering, list position, pagination and account changes without pushing a controller. The fixture currently fails before showing its rows. Distinguish project-name filtering from the separate app-wide document search. |
 | N12 | Be intentional and native throughout. | **Confirmed cross-cutting gap:** mockup guidance did not become sufficiently explicit native ownership and installed acceptance requirements. Shared web controls were retained in places where UIKit should own the interaction. | Recorded ownership in `docs/architecture.md`, added regression journeys and made these failures explicit release gates. | Finish the native acceptance work, inspect screenshots/motion and obtain Pro Max feedback before marking the batch complete. Preserve compatible fallbacks for older shells and Android. |
 
-## What is actually complete
+### Delivery status at the pause
 
 - TestFlight **0.2.0 (4)** is available to the existing internal testing group.
   It contains the passkey-domain and magic-link correction, not this UI batch.
@@ -42,7 +167,7 @@ suspected causes still need reproduction and measurement.
 - The architecture/component audit and the issue-by-issue implementation record
   are saved. Native acceptance remains open.
 
-## Verification at pause
+## Historical verification at the first pause
 
 | Check | Observed result | Limit |
 | --- | --- | --- |
@@ -57,12 +182,10 @@ suspected causes still need reproduction and measurement.
 | Browser diagnostic | Ordinary guest workbench loaded in headless Chromium. | A separate native-bridge probe ran before `documentElement` existed and failed in the probe itself; it cannot diagnose the installed blank-content problem. |
 | Whitespace diff check | Passed. | Not an implementation review. |
 
-**The unfinished candidate must not be distributed.** First determine why its
-installed content/bridge is not reaching the native controls. The newer failure
-has not yet been traced to a cause. Do not treat successful compilation or the
-previous C5 release's passing tests as acceptance of these changes.
+The missing file list and synthetic account rows in this checkpoint were
+investigated in the review above. Compilation alone is insufficient for release.
 
-## Resume order, only when asked
+## Original verification order
 
 1. Reproduce the blank/missing installed content using the frozen candidate.
    Verify the loaded web asset, native child attachment/layout, bridge readiness,
@@ -80,7 +203,7 @@ previous C5 release's passing tests as acceptance of these changes.
    and upload the next internal TestFlight build when its gates pass. Preserve
    build 4's auth/domain configuration. Do not change production web traffic.
 
-## Evidence and cleanup
+## Evidence from the first pause
 
 Local logs under `mobile/build/` (ignored, not published):
 

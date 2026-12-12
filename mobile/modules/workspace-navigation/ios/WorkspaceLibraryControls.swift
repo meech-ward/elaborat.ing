@@ -78,6 +78,7 @@ final class WorkspaceLibraryControls: NSObject, UISearchResultsUpdating, UISearc
   }
   func didDismissSearchController(_ searchController: UISearchController) {
     if #unavailable(iOS 26.0) { controller?.navigationItem.searchController = nil }
+    controller?.view.setNeedsLayout()
   }
   func openLink(on presenter: UIViewController? = nil) {
     let alert = UIAlertController(title: "Open workspace link", message: nil, preferredStyle: .alert)

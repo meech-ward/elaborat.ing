@@ -6,6 +6,8 @@ export type ReservedRegion = { x: number; y: number; width: number; height: numb
 export type ChromeInsets = Insets & {
   /** Physical safe areas, separate from the visible navigation bar. */
   safe?: Insets;
+  /** Top of the resting document, independent of scroll-driven bar visibility. */
+  restingTop?: number;
   /** Coordinates are local window points, never display pixels. */
   regions?: ReservedRegion[];
   width?: number;

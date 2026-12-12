@@ -7,23 +7,29 @@ public class WorkspaceNavigationModule: Module {
     Name("WorkspaceNavigation")
     View(WorkspaceNavigationView.self) {
       Events("onAction", "onInsets")
-      Prop("projectVisible") { (view: WorkspaceNavigationView, value: Bool) in view.projectVisible = value; view.updateStack() }
+      Prop("projectVisible") { (view: WorkspaceNavigationView, value: Bool) in view.projectVisible = value }
       Prop("project") { (view: WorkspaceNavigationView, value: [String: Any]) in view.updateProject(value) }
       Prop("library") { (view: WorkspaceNavigationView, value: [String: Any]) in view.libraryControls.install(on: view.homeController, data: value) }
-      Prop("workspaceVisible") { (view: WorkspaceNavigationView, value: Bool) in view.workspaceVisible = value; view.updateStack() }
-      Prop("documentTitle") { (view: WorkspaceNavigationView, value: String) in view.workspaceController.title = value; view.updateTitle() }
-      Prop("documentStatus") { (view: WorkspaceNavigationView, value: String) in view.documentStatus = value; view.updateTitle() }
-      Prop("focused") { (view: WorkspaceNavigationView, value: Bool) in view.focusMode = value; view.updateBar() }
-      Prop("immersive") { (view: WorkspaceNavigationView, value: Bool) in view.immersive = value; view.updateBar() }
-      Prop("barHidden") { (view: WorkspaceNavigationView, value: Bool) in view.barHidden = value; view.updateBar() }
+      Prop("workspaceVisible") { (view: WorkspaceNavigationView, value: Bool) in view.workspaceVisible = value }
+      Prop("documentTitle") { (view: WorkspaceNavigationView, value: String) in view.workspaceController.title = value }
+      Prop("documentStatus") { (view: WorkspaceNavigationView, value: String) in view.documentStatus = value }
+      Prop("focused") { (view: WorkspaceNavigationView, value: Bool) in view.focusMode = value }
+      Prop("immersive") { (view: WorkspaceNavigationView, value: Bool) in view.immersive = value }
+      Prop("barHidden") { (view: WorkspaceNavigationView, value: Bool) in view.barHidden = value }
       Prop("canSwipeBack") { (view: WorkspaceNavigationView, value: Bool) in view.canSwipeBack = value }
-      Prop("fileActions") { (view: WorkspaceNavigationView, value: [[String: Any]]) in view.actions = value; view.updateBar() }
-      Prop("showSave") { (view: WorkspaceNavigationView, value: Bool) in view.showSave = value; view.updateBar() }
-      Prop("saveEnabled") { (view: WorkspaceNavigationView, value: Bool) in view.saveEnabled = value; view.updateBar() }
-      Prop("canShareLink") { (view: WorkspaceNavigationView, value: Bool) in view.canShareLink = value; view.updateBar() }
-      Prop("canInsert") { (view: WorkspaceNavigationView, value: Bool) in view.canInsert = value; view.updateBar() }
-      Prop("canvas") { (view: WorkspaceNavigationView, value: Bool) in view.canvas = value; view.updateBar() }
-      Prop("filesAvailable") { (view: WorkspaceNavigationView, value: Bool) in view.filesAvailable = value; view.updateBar() }
+      Prop("fileActions") { (view: WorkspaceNavigationView, value: [[String: Any]]) in view.actions = value }
+      Prop("showSave") { (view: WorkspaceNavigationView, value: Bool) in view.showSave = value }
+      Prop("saveEnabled") { (view: WorkspaceNavigationView, value: Bool) in view.saveEnabled = value }
+      Prop("canShareLink") { (view: WorkspaceNavigationView, value: Bool) in view.canShareLink = value }
+      Prop("canInsert") { (view: WorkspaceNavigationView, value: Bool) in view.canInsert = value }
+      Prop("canvas") { (view: WorkspaceNavigationView, value: Bool) in view.canvas = value }
+      Prop("filesAvailable") { (view: WorkspaceNavigationView, value: Bool) in view.filesAvailable = value }
+      // One React render can change the project, document and several
+      // controls. Never animate an intermediate combination of those props.
+      OnViewDidUpdateProps { (view: WorkspaceNavigationView) in
+        view.updateTitle()
+        view.updateStack()
+      }
     }
   }
 }
@@ -40,6 +46,11 @@ final class WorkspaceContentController: UIViewController {
   override var prefersHomeIndicatorAutoHidden: Bool { immersive }
   var content: UIView? {
     didSet { oldValue?.removeFromSuperview(); if let content { view.insertSubview(content, at: 0) }; view.setNeedsLayout() }
+  }
+  override func viewSafeAreaInsetsDidChange() {
+    super.viewSafeAreaInsetsDidChange()
+    // A search dismissal restores the bar without resizing this controller.
+    layoutChanged?()
   }
   override func viewDidLayoutSubviews() {
     super.viewDidLayoutSubviews()
@@ -65,7 +76,7 @@ public final class WorkspaceNavigationView: ExpoView, UINavigationControllerDele
   let onInsets = EventDispatcher()
   let homeController = WorkspaceContentController()
   let workspaceController = WorkspaceContentController()
-  let projectController = WorkspaceProjectController()
+  private var projectController = WorkspaceProjectController()
   private var folderControllers: [String: WorkspaceProjectController] = [:]
   private var projectFolder = ""
   private var projectIdentity = ""
@@ -75,6 +86,7 @@ public final class WorkspaceNavigationView: ExpoView, UINavigationControllerDele
   private var reactChildren: [UIView] = []
   private var attached = false
   private var changing = false
+  private var requestedStack: [UIViewController] = []
   private var previousInsets: NSDictionary = [:]
   var projectVisible = false
   var workspaceVisible = false
@@ -100,6 +112,12 @@ public final class WorkspaceNavigationView: ExpoView, UINavigationControllerDele
     homeController.navigationItem.backButtonDisplayMode = .minimal
     homeController.edgesForExtendedLayout = .all
     workspaceController.edgesForExtendedLayout = .all
+    // Explicit back goes through the workbench's departure guard. UIKit's
+    // interactive pop is enabled only for clean, settled document state.
+    workspaceController.navigationItem.backAction = UIAction { [weak self] _ in
+      guard let self else { return }
+      self.onAction(["action": self.projectVisible ? "project" : "projects"])
+    }
     workspaceController.overlay = edgeControls
     edgeControls.action = { [weak self] id in
       guard let self else { return }
@@ -195,7 +213,11 @@ public final class WorkspaceNavigationView: ExpoView, UINavigationControllerDele
         }
       }
     }
-    let values: [String: Any] = ["top": content.top, "bottom": content.bottom, "left": content.left, "right": content.right,
+    // The bar's frame moves during a scroll. Its height does not. Keep
+    // the editor's resting padding stable until a real size change.
+    let bar = navigation.navigationBar.bounds
+    let restingTop = safe.top + (bar.width > bar.height ? bar.height : 0)
+    let values: [String: Any] = ["restingTop": restingTop, "top": content.top, "bottom": content.bottom, "left": content.left, "right": content.right,
       "safe": ["top": safe.top, "bottom": safe.bottom, "left": safe.left, "right": safe.right],
       "width": bounds.width, "height": bounds.height, "regions": regions]
     guard !previousInsets.isEqual(to: values) else { return }
@@ -216,6 +238,8 @@ public final class WorkspaceNavigationView: ExpoView, UINavigationControllerDele
     if identity != projectIdentity {
       projectIdentity = identity
       folderControllers.removeAll()
+      projectController = WorkspaceProjectController()
+      projectController.action = { [weak self] event in self?.onAction(event) }
     }
     projectFolder = data["folder"] as? String ?? ""
     var path = ""
@@ -230,7 +254,10 @@ public final class WorkspaceNavigationView: ExpoView, UINavigationControllerDele
     }
     if projectFolder.isEmpty { projectController.update(data) }
     else { folderControllers[projectFolder]?.update(data) }
-    updateStack()
+    // Only the ancestors of the current folder belong on the Back stack.
+    folderControllers = folderControllers.filter { key, _ in
+      projectFolder == key || projectFolder.hasPrefix(key + "/")
+    }
   }
   private var projectStack: [UIViewController] {
     guard projectVisible else { return [] }
@@ -245,6 +272,10 @@ public final class WorkspaceNavigationView: ExpoView, UINavigationControllerDele
   func updateStack() {
     guard attached, !changing else { return }
     let desired: [UIViewController] = [homeController] + projectStack + (workspaceVisible ? [workspaceController] : [])
+    // An interactive pop changes UIKit first. Inset and title updates
+    // arriving before the route acknowledgement must not push it back.
+    guard desired != requestedStack else { updateBar(); return }
+    requestedStack = desired
     guard navigation.viewControllers != desired else { updateBar(); return }
     changing = true
     // UIKit provides its standard transition, including Reduce Motion behavior.
@@ -315,18 +346,21 @@ public final class WorkspaceNavigationView: ExpoView, UINavigationControllerDele
     edgeControls.saveEnabled = saveEnabled
     edgeControls.actions = actions
     edgeControls.update()
-    let hidden = (focusMode || immersive || barHidden) && workspaceVisible
+    let hidden = (focusMode || immersive || barHidden) && workspaceVisible && navigation.topViewController === workspaceController
     if navigation.isNavigationBarHidden != hidden {
       navigation.setNavigationBarHidden(hidden, animated: window != nil && !changing && !UIAccessibility.isReduceMotionEnabled)
     }
     workspaceController.immersive = (focusMode || immersive) && workspaceVisible
     navigation.parent?.setNeedsUpdateOfHomeIndicatorAutoHidden()
-    // Explicit back goes through the workbench's departure guard. UIKit's
-    // interactive pop is enabled only for clean, settled document state.
-    workspaceController.navigationItem.backAction = UIAction { [weak self] _ in
-      guard let self else { return }
-      self.onAction(["action": self.projectVisible ? "project" : "projects"])
-    }
+    let menuState: [String: Any] = ["actions": actions, "files": filesAvailable, "save": showSave,
+      "saveEnabled": saveEnabled, "share": canShareLink]
+    guard !previousMenu.isEqual(to: menuState) else { return }
+    previousMenu = menuState as NSDictionary
+    updateMenu()
+  }
+
+  private var previousMenu: NSDictionary = [:]
+  private func updateMenu() {
     var menuItems: [UIMenuElement] = []
     for action in actions {
       guard let id = action["id"] as? String, let title = action["label"] as? String else { continue }

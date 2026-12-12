@@ -447,7 +447,10 @@ html[data-native-reduce-transparency="1"] .wb-app[data-compact="true"] .wb-sessi
 .wb-app[data-focus="true"] .wb-native-view .wb-native-source { display: none !important; }
 .wb-app[data-focus="true"] .wb-native-view { grid-template-columns: minmax(0, 1fr); }
 .wb-app[data-focus="true"] [data-canvas-stage] { --canvas-area-top: 0px !important; --canvas-area-left: 0px !important; --canvas-area-right: 0px !important; }
-html[data-native-surface="1"] .wb-app:has(.wb-session-host:not([hidden]) .wb-native-view:not([data-view="source"])) { padding: 0; }
+/* Expanded windows keep the same safe frame for tabs and panels when
+   switching files. The fixed canvas stage already spans the whole window.
+   Resizing the panel group while its drawing hides can trip WebKit's
+   ResizeObserver loop limit. Compact windows have zero padding above. */
 /* A partial fold gives the persistent document one continuous usable pane. */
 .wb-app > .wb-body { margin: var(--fold-top, 0px) var(--fold-right, 0px) var(--fold-bottom, 0px) var(--fold-left, 0px); }
 /* A compact Duo can put UIKit controls on either side. Keep document lines

@@ -58,7 +58,8 @@ function ProjectLibrary({ controller, page }: { controller: Controller; page: Li
           {page.deleted > 0 && <Button label={`Review deleted projects (${page.deleted})`} variant="secondary" onPress={full} />}
         </View>}
         {!page.loaded ? <ActivityIndicator style={s.loading} color={colors.accent} accessibilityLabel="Loading projects" /> :
-          <FlatList keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" data={pages.rows} keyExtractor={row => row.id}
+          <FlatList automaticallyAdjustContentInsets={false} contentInsetAdjustmentBehavior="never"
+            keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" data={pages.rows} keyExtractor={row => row.id}
             contentContainerStyle={{ paddingRight: 12, paddingBottom: 24 }} scrollIndicatorInsets={{ right: -6 }}
             onEndReachedThreshold={0.4} onEndReached={() => {
               const next = page.offset + page.rows.length

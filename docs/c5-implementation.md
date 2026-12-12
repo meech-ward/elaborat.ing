@@ -4,12 +4,11 @@ Implementation authorized on 2026-12-10. This record tracks the production
 changes against the approved mobile storyboard and its P01 through P20
 requirements. Mockup checks are not production acceptance.
 
-Local implementation and the current simulator/browser checks are complete.
-B07 retains the device and runtime release gates listed below. The isolated
-checkout is `codex/c5-native-design`, based on `944e5ce`. Changes are saved
-locally and remain uncommitted. A separate web preview and a signed development
-update are now installed for owner testing on an iPhone 14 Pro. Production
-traffic is unchanged, and no store build has been uploaded.
+**Current status, December 12, 2026.** TestFlight 0.2.0 (4) contains the
+authentication changes. The [native interaction corrections](c5-native-corrections.md)
+are local to `codex/c5-native-design`. That record covers the 12 device
+reports, subsequent review, simulator evidence and remaining release checks.
+The earlier checkpoints below describe their respective builds.
 
 | Stage | Scope | Status |
 | --- | --- | --- |
@@ -385,12 +384,10 @@ bundled JavaScript were verified. Existing passkey and fresh magic-link
 round trips still require the owner’s phone. The new Pro Max issues remain
 open in [native corrections](c5-native-corrections.md).
 
-### Native correction work paused, December 11
+### Native interaction review, December 11–12
 
-The owner requested a pause. The current UI correction candidate is local and
-unfinished; it has not been distributed. Compilation succeeds, but installed
-Pro Max checks fail before reaching document controls/library rows. The full
-[paused handoff](c5-native-corrections.md) records all 12 reported issues,
-confirmed versus suspected causes, changes, failed/pending checks and resume
-order. TestFlight 0.2.0 (4) remains the authentication-only delivery, awaiting
-the owner’s physical passkey and magic-link checks. Resume only when asked.
+Work resumed after the pause. The [review and verification record](c5-native-corrections.md)
+separates the original 12 reports, findings in the first candidate, installed
+simulator results and remaining checks. This work is local. TestFlight
+0.2.0 (4) still contains the authentication changes only. Existing passkeys
+and fresh magic links still need the owner's physical-device check.

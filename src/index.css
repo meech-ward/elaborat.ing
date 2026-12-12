@@ -25,6 +25,12 @@ html:is([data-native-surface="1"], [data-native-chrome="1"]) [data-dotted-page]:
   border-width: var(--native-top, 0px) var(--native-right, 0px) var(--native-bottom, 0px) var(--native-left, 0px);
 }
 html[data-native-chrome="1"] .global-search-web-navigation { display: none; }
+/* The floating update button must clear the native fullscreen control,
+   including when the device is rotated with the camera on the right. */
+html[data-native-edge-controls="1"] .app-update-ready {
+  right: max(16px, var(--safe-right, 0px));
+  bottom: calc(80px + var(--safe-bottom, 0px));
+}
 body:has(.wb-app[data-focus="true"]) .app-update-ready {
   display: none;
 }

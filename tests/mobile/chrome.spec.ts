@@ -40,7 +40,10 @@ test("native file actions use the active scope and report full-screen changes", 
   await page.evaluate(chromeCommandScript(phoneOrigin, scope(), "focus"))
   await expect(page.locator('.wb-app[data-focus="true"]')).toBeVisible()
   await expect.poll(() => focused.at(-1)).toBe(true)
-  await page.getByRole("button", { name: "Exit full screen", exact: true }).click()
+  // UIKit owns this button on installed iOS. The web content must not
+  // duplicate it. Send the same scoped command the UIKit button sends.
+  await expect(page.getByRole("button", { name: "Exit full screen", exact: true })).toHaveCount(0)
+  await page.evaluate(chromeCommandScript(phoneOrigin, scope(), "focus"))
   await expect.poll(() => focused.at(-1)).toBe(false)
   const documentScope = scope()
   // Native accessibility text sizes reach both engines without remounting
@@ -153,9 +156,16 @@ test("Duo resize retains the document and clears native controls on either side"
   await page.setViewportSize({ width: 951, height: 669 })
   await page.goto(phoneOrigin + `/projects/${id}/sketch.excalidraw`)
   await expect(page.locator(".excalidraw canvas").first()).toBeVisible()
+  // Only the drawing extends behind the device controls. Switching files
+  // must leave the panel group in the same safe frame.
+  const panels = page.locator(".wb-horizontal-panels")
+  await expect.poll(() => page.locator("[data-canvas-stage]").boundingBox()).toMatchObject({ x: 0, y: 0, width: 951, height: 669 })
+  const frameBefore = await panels.boundingBox()
+  expect(frameBefore!.y).toBeGreaterThanOrEqual(wide.top)
   await page.getByRole("navigation", { name: "Workspace files" }).getByRole("button", { name: "note.md", exact: true }).click()
   // The hidden drawing stays mounted; it must not choose the active note's insets.
   await expect(page.locator('.wb-session-host[hidden] .wb-native-view')).toHaveCount(1)
+  await expect.poll(() => panels.boundingBox()).toEqual(frameBefore)
   const frame = page.frameLocator('iframe[title="Isolated document preview"]')
   await expect.poll(() => state?.type === "chrome-state" && state.state?.path).toBe("note.md")
   const command = async (id: string) => {

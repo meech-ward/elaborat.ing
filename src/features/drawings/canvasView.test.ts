@@ -10,6 +10,7 @@ import {
   createCanvasUiStore,
   elementAt,
   elementPoint,
+  fitViewport,
   followArea,
   islandTool,
   nativeTool,
@@ -54,6 +55,14 @@ describe("openingViewport", () => {
     expect(onScreen(view, 120, 170).x).toBeCloseTo(OPENING_MARGIN.touch.x);
     // 570 high at 60% fits the height, so it stays in the middle that way.
     expect(onScreen(view, 770, 455).y).toBeCloseTo(422);
+  });
+
+  test("explicit Fit shows both ends of a wide drawing on a phone", () => {
+    const phone = { left: 0, top: 0, width: 390, height: 844 };
+    const view = fitViewport([120, 170, 1420, 740], phone, OPENING_MARGIN.touch)!;
+    expect(view.zoom).toBeLessThan(READABLE_ZOOM);
+    expect(onScreen(view, 120, 170).x).toBeCloseTo(16);
+    expect(onScreen(view, 1420, 740).x).toBeCloseTo(374);
   });
 
   test("has nothing to open into when the canvas is hidden", () => {

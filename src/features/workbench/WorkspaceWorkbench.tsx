@@ -43,6 +43,7 @@ import type { ConflictChoice, ConflictResolution } from "@/features/project-stor
 import { parseDrawingFile } from "@/features/drawings/parse";
 import { readChosenFile } from "@/lib/fileAdapter";
 import { kindForPath } from "./session";
+import { documentTopInset } from "./mobileGeometry";
 import { useMobileFiles } from "./mobileFiles";
 import { LazyWorkspaceImageSession } from "./LazyWorkspaceImageSession";
 import { LazyWorkspaceSession } from "./LazyWorkspaceSession";
@@ -307,7 +308,8 @@ export function WorkspaceWorkbench({
     window.addEventListener("elaborating:header-size:v1", measure);
     return () => window.removeEventListener("elaborating:header-size:v1", measure);
   }, []);
-  if (!topHidden && !focus && geometry && geometry.top !== restingTop) setRestingTop(geometry.top);
+  // Older shells report only the current bar inset.
+  if (!topHidden && !focus && geometry && geometry.restingTop === undefined && geometry.top !== restingTop) setRestingTop(geometry.top);
   if (focusFile !== state.active) { setFocusFile(state.active); setFocus(false); setTopHidden(false); }
   const exitFocus = useCallback(() => { setFocus(false); setTopHidden(false); }, [setFocus, setTopHidden]);
   useEffect(() => {
@@ -332,7 +334,7 @@ export function WorkspaceWorkbench({
       window.removeEventListener("elaborating:exit-focus:v1", exit);
       window.removeEventListener("elaborating:document-interaction:v1", interaction);
     };
-  }, []);
+  }, [state.active]);
   useLayoutEffect(() => {
     window.dispatchEvent(new CustomEvent("elaborating:chrome-focus:v1", { detail: focus }));
 
@@ -347,7 +349,9 @@ export function WorkspaceWorkbench({
   }, []);
   const presentation = useMemo(() => ({ focus, exitFocus,
     textScale: Math.max(0.5, Math.min(4, geometry?.textScale ?? 1)),
-    topInset: !narrow ? 0 : focus ? Math.max(geometry?.safe?.top ?? 0, ...(geometry?.regions?.filter(region => region.kind === "occlusion" && region.y < 100).map(region => region.y + region.height) ?? [])) + 16 : nativeChrome() ? restingTop + 16 : headerSize?.path === state.active ? headerSize.height : Math.max(16, geometry?.safe?.top ?? geometry?.top ?? 0) + 60,
+    topInset: documentTopInset(geometry, narrow, focus, nativeChrome()
+      ? (geometry?.restingTop ?? restingTop) + (geometry?.height && geometry.height <= 500 ? 30 : 16)
+      : headerSize?.path === state.active ? headerSize.height : undefined),
     bottomInset: focus ? 0 : Math.max(geometry?.bottom ?? 0, narrow ? 76 : 0),
   }), [focus, exitFocus, geometry, restingTop, narrow, headerSize, state.active]);
   // Where the active file's controls go in the editor's top line (desktop).
@@ -505,7 +509,10 @@ export function WorkspaceWorkbench({
     if (session?.state().reconciled) {
       savedSessions.current.add(path);
       const location = locationRef.current;
-      if (stateRef.current.active === path && location.target.kind === "workspace" && location.target.projectId === projectId && location.target.path === null) {
+      // The native project route is a destination in its own right. A
+      // reconnecting tab behind it must never take over the user's Back.
+      if (document.documentElement.dataset.nativeProjectBrowser !== "1" && stateRef.current.active === path &&
+          location.target.kind === "workspace" && location.target.projectId === projectId && location.target.path === null) {
         // A local picker/new note becomes linkable only once its live session
         // confirms a saved base. A same-named server list entry is insufficient.
         void location.navigate(projectId, path, true);
@@ -730,7 +737,7 @@ export function WorkspaceWorkbench({
   );
   /** Create what `creating` names, saved at once, and open a file in its tab. A refusal is thrown for the field to show. */
   const createEntry = useCallback(
-    async (target: { kind: NewEntryKind; dir: string }, name: string) => {
+    async (target: { kind: NewEntryKind; dir: string }, name: string, announceFolder = true) => {
       const taken = takenNames();
       if (target.kind === "folder") {
         const problem = newFolderError(target.dir, name, taken);
@@ -743,7 +750,7 @@ export function WorkspaceWorkbench({
           expanded: revealAncestors(prev.expanded, joinFolder(created.path, "untitled")),
         }));
         setCreating(null);
-        setNotice(`Created folder ${created.path}.`);
+        if (announceFolder) setNotice(`Created folder ${created.path}.`);
         return;
       }
       const checked = newFilePath(target.kind, target.dir, name, taken);
@@ -1085,7 +1092,11 @@ export function WorkspaceWorkbench({
   const invalidLink = target.kind === "invalid" ? target.message
     : target.projectId !== projectId ? "That link is for another project." : null;
   const linkProblem = invalidLink ?? (conflictingIdentity ? "The linked document no longer exists at this location." : locationProblem?.href === href ? locationProblem.message : null);
-  const awaitingTarget = Boolean(targetPath && targetPath !== state.active);
+  // An explicit tab selection has already opened the new file. While its
+  // URL catches up, treating the old URL as an incoming link would hide the
+  // editor and its actions for a frame. Incoming navigation clears the
+  // outbound command in navigationTabTransition before the next paint.
+  const awaitingTarget = Boolean(targetPath && targetPath !== state.active && !state.locationCommand);
   const hideSessions = Boolean(linkProblem || awaitingTarget);
   const navigationOutsideSession = hideSessions;
   // A drawing or a diagram on screen is the comments panel's file (a note's
@@ -1117,7 +1128,15 @@ export function WorkspaceWorkbench({
   // A D2 diagram's generated canvas and layout files stay out of the tree.
   const visiblePaths = hideGeneratedFiles(files.map((file) => file.path));
   const tree = buildFolderTree(visiblePaths, directories, draftPaths);
-  useMobileFiles(listed && !listError && !invalidLink, projectId, href, visiblePaths, draftPaths, openFromNavigation, projectName, directories, listError ?? invalidLink);
+  useMobileFiles({
+    enabled: listed && !listError && !invalidLink,
+    projectId, href, title: projectName, directories,
+    visible: visiblePaths, drafts: draftPaths, problem: listError ?? invalidLink,
+    open: openFromNavigation,
+    // The native list displays the new folder immediately. A workbench
+    // notice here would surface later, on the next document.
+    create: readOnly || embedded || targetPath ? undefined : (entry, name) => createEntry(entry, name, false),
+  });
   // A file with no saved copy: renaming it only changes the name it will be saved under.
   const neverSaved = (path: string) => draftPaths.includes(path) || files.some((file) => file.path === path && file.revision === null);
   const treeIsEmpty =

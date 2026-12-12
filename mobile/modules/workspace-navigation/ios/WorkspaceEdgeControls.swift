@@ -55,8 +55,9 @@ final class WorkspaceEdgeControls: UIView {
     let views = actions.filter { ($0["id"] as? String)?.hasPrefix("view:") == true }
     mode.isHidden = fullScreen || views.isEmpty
     let current = views.first { $0["checked"] as? Bool == true }
-    mode.configuration?.image = UIImage(systemName: current?["id"] as? String == "view:source" ? "chevron.left.forwardslash.chevron.right" : "doc.richtext")
-    mode.accessibilityLabel = "Document view"
+    let icon = canvas ? "pencil.tip.crop.circle" : "doc.richtext"
+    mode.configuration?.image = UIImage(systemName: current?["id"] as? String == "view:source" ? "chevron.left.forwardslash.chevron.right" : icon)
+    mode.accessibilityLabel = canvas ? "Drawing view" : "Document view"
     mode.accessibilityValue = current?["label"] as? String
     mode.menu = UIMenu(children: views.compactMap { value in
       guard let id = value["id"] as? String, let title = value["label"] as? String else { return nil }
@@ -70,8 +71,14 @@ final class WorkspaceEdgeControls: UIView {
     let left = max(16, safe.left), right = max(16, safe.right)
     let bottom: CGFloat = max(16, safe.bottom)
     focus.frame = CGRect(x: bounds.width - right - 48, y: bounds.height - bottom - 48, width: 48, height: 48)
-    insert.frame = CGRect(x: (bounds.width - 48) / 2, y: bounds.height - bottom - 48, width: 48, height: 48)
     mode.frame = CGRect(x: left, y: bounds.height - bottom - 48, width: 48, height: 48)
+    // In landscape the reading column is centered. Group the two editing
+    // actions in the side gutter so Insert cannot cover the middle of a line.
+    if bounds.width > bounds.height && mode.frame.minY - 56 >= safe.top + 8 {
+      insert.frame = mode.frame.offsetBy(dx: 0, dy: -56)
+    } else {
+      insert.frame = CGRect(x: bounds.midX - 24, y: mode.frame.minY, width: 48, height: 48)
+    }
     // The canvas hides system bars; keep floating circles clear of rounded
     // corners without reserving a full-height status/navigation bar.
     let top: CGFloat = 20

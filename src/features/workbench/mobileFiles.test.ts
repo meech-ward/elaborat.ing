@@ -29,3 +29,19 @@ test("a retired scope or file cannot open a path and malformed requests disclose
   ]) expect(answerMobileFiles(request, scope, inventory)).toBeNull()
   expect(inventory.open).not.toHaveBeenCalled()
 })
+
+test("native creation uses the existing editor operation only for a current writable folder", async () => {
+  const create = mock(async () => {})
+  const inventory = { visible: [], drafts: [], directories: ["Notes"], open: () => {}, create }
+  const request = { action: "create", key: scope.key, kind: "mdx", folder: "Notes", name: "First" }
+  const writable = { ...scope, canCreate: true }
+  expect(answerMobileFiles(request, scope, inventory)).toBeNull()
+  expect(answerMobileFiles({ ...request, key: crypto.randomUUID() }, writable, inventory)).toBeNull()
+  expect(answerMobileFiles({ ...request, folder: "Removed" }, writable, inventory)).toBeNull()
+  expect(answerMobileFiles({ ...request, kind: "unknown" }, writable, inventory)).toBeNull()
+  expect(create).not.toHaveBeenCalled()
+  expect(await answerMobileFiles(request, writable, inventory)).toEqual({ error: null })
+  expect(create).toHaveBeenCalledWith({ kind: "mdx", dir: "Notes" }, "First")
+  const duplicate = async () => { throw new Error("That name is taken.") }
+  expect(await answerMobileFiles(request, writable, { ...inventory, create: duplicate })).toEqual({ error: "That name is taken." })
+})

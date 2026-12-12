@@ -1,4 +1,5 @@
 import { workspaceLinkAction } from "./src/workspaceLinkAction"
+import { projectDestination } from "./src/projectBrowserSession"
 import { useProjectBrowser } from "./src/projectBrowser"
 import Constants from "expo-constants"
 import { NativeNavigation, type NavigationAction } from "./src/NativeNavigation"
@@ -68,16 +69,24 @@ function Workspace() {
   const source = useMemo(() => initialUrl ? { uri: initialUrl } : undefined, [initialUrl])
   const geometry = useMemo(() => ({ ...(NativeNavigation ? chromeInsets : androidGeometry ?? { ...safe, safe }), textScale: fontScale }), [chromeInsets, safe, androidGeometry, fontScale])
   const installChrome = chromeInstallScript(origin, capability, geometry, Boolean(NativeNavigation)) + reducedTransparencyScript(origin, reducedTransparency)
+  // WKWebView replaces its message handler when either user script prop
+  // changes. Keep the bootstrap stable while UIKit animates its insets.
+  // Send current geometry after load and through the live bridge below.
+  const [initialChrome] = useState(installChrome)
+  const bootstrapChrome = NativeNavigation ? initialChrome : installChrome
   const inject = useCallback((script: string) => browser.current?.injectJavaScript(script), [])
   useEffect(() => {
     if (ready.current) inject(installChrome)
   }, [installChrome, inject])
   const switcher = useFileSwitcher(origin, capability, currentUrl, inject)
   const project = useProjectBrowser(origin, capability, inject)
-  const matchedProject = new URL(currentUrl).pathname.match(/^\/projects\/([a-f0-9-]+)(?:\/(.*))?$/i)
-  const projectRoute = matchedProject && z.uuid().safeParse(matchedProject[1]).success ? matchedProject : null
-  const projectVisible = Boolean(projectRoute)
-  const documentVisible = Boolean(projectRoute?.[2])
+  const projectRoute = projectDestination(new URL(currentUrl).pathname)
+  const projectVisible = !!projectRoute
+  const documentVisible = !!projectRoute?.document
+  function visit(path: string) {
+    project.visit(path)
+    setCurrentUrl(origin + path)
+  }
   const library = useLibrary(origin, capability, currentUrl, inject)
   // Both native editors dispatch only from user or lifecycle events.
   // eslint-disable-next-line react-hooks/refs
@@ -170,7 +179,7 @@ function Workspace() {
   const canGestureBack = !failed && !focused && !canvasOverlay && !editorOpen && !sheet &&
     (chrome ? !chrome.dirty : currentUrl === origin + "/search")
   const goBack = useCallback(() => {
-    if (NativeNavigation && projectRoute) navigate({ action: "open", url: origin + (documentVisible ? "/projects/" + projectRoute[1] : "/") })
+    if (NativeNavigation && projectRoute) navigate({ action: "open", url: origin + (documentVisible ? "/projects/" + projectRoute.projectId : "/") })
     else if (hasPreviousEntry) browser.current?.goBack()
     else navigate({ action: "open", url: origin + "/" })
   }, [hasPreviousEntry, navigate, projectRoute, documentVisible])
@@ -221,6 +230,11 @@ function Workspace() {
   function loadFailed() {
     if (reloadKey !== viewGeneration.current) return
     ready.current = false
+    setChrome(null)
+    setFocused(false)
+    setBarHidden(false)
+    setCanvasOverlay(false)
+    switcher.reset()
     editing.disconnect()
     library.reset()
     project.reset()
@@ -230,8 +244,12 @@ function Workspace() {
 
   const nativeAction = (event: NavigationAction) => {
     if (event.action === "home") goBack()
-    else if (event.action === "project" && projectRoute) navigate({ action: "open", url: origin + "/projects/" + projectRoute[1] })
-    else if (event.action === "projects") navigate({ action: "open", url: origin + "/" })
+    else if (event.action === "project" && projectRoute) navigate({ action: "open", url: origin + "/projects/" + projectRoute.projectId })
+    else if (event.action === "projects") {
+      if (library.available && library.hidden) library.open()
+      else navigate({ action: "open", url: origin + "/" })
+    }
+    else if (event.action === "createEntry") project.create(event.key, event.folder, event.kind, event.name)
     else if (event.action === "folder") project.search(event.id ?? "", "")
     else if (event.action === "openFile" && event.id) project.choose(event.id)
     else if (event.action === "projectSearch") project.search(project.folder, event.id ?? "")
@@ -290,9 +308,9 @@ function Workspace() {
                 if (classifyLink(targetUrl, origin) === "workbench") navigate({ action: "open", url: targetUrl })
                 else void openExternal(targetUrl)
               }}
-              injectedJavaScriptBeforeContentLoaded={installChrome}
+              injectedJavaScriptBeforeContentLoaded={bootstrapChrome}
               injectedJavaScriptForMainFrameOnly
-              injectedJavaScript={installChrome + historyScript(origin, capability) + downloads.script + switcher.script + commentInstallScript(origin, capability) + iosScript}
+              injectedJavaScript={bootstrapChrome + historyScript(origin, capability) + downloads.script + switcher.script + commentInstallScript(origin, capability) + iosScript}
               onLoadStart={({ nativeEvent }) => {
                 if (reloadKey !== viewGeneration.current) return
                 // Android also emits this event for pushState/replaceState.
@@ -317,13 +335,14 @@ function Workspace() {
                 firstPageLoaded.current = true
                 openingUrl.current = null
                 ready.current = true
+                if (NativeNavigation) inject(installChrome)
                 const intent = pending.current
                 pending.current = null
                 if (intent) navigate(intent)
               }}
               onNavigationStateChange={state => {
                 if (reloadKey !== viewGeneration.current || classifyLink(state.url, origin) !== "workbench") return
-                setCurrentUrl(origin + new URL(state.url).pathname)
+                visit(new URL(state.url).pathname)
                 setNativeHistory({ back: state.canGoBack, forward: state.canGoForward })
               }}
               onMessage={({ nativeEvent: { url, data } }) => {
@@ -340,8 +359,8 @@ function Workspace() {
                 if (Platform.OS === "ios" && data.startsWith('{"type":"source-') && editing.receive(url, data)) return
                 if (Platform.OS === "ios" && data.startsWith('{"type":"library-') && library.receive(url, data)) return
                 if (data.startsWith('{"type":"file-') || data.startsWith('{"type":"project-')) {
-                  project.receive(url, data)
-                  if (switcher.receive(url, data) || data.startsWith('{"type":"project-page"')) return
+                  if (NativeNavigation && project.receive(url, data) && data.startsWith('{"type":"project-')) return
+                  if (switcher.receive(url, data)) return
                 }
                 if (data.length < 16384) {
                   try {
@@ -365,7 +384,7 @@ function Workspace() {
                     if (message.success) {
                       const state = message.data
                       if (state.capability === capability && state.path.startsWith("/") && !state.path.startsWith("//")) {
-                        setCurrentUrl(origin + state.path)
+                        visit(state.path)
                         setPageHistory({ back: state.back, forward: state.forward, backPath: state.backPath ?? null })
                       }
                       return
@@ -387,9 +406,10 @@ function Workspace() {
   return (
     <View style={styles.screen}>
       <StatusBar hidden={immersive} barStyle={scheme === "dark" ? "light-content" : "dark-content"} />
-      {NativeNavigation ? <NativeNavigation style={styles.web}
+      {failed ? workbench : NativeNavigation ? <NativeNavigation style={styles.web}
         projectVisible={projectVisible}
-        project={{ projectId: projectRoute?.[1] ?? "", title: project.scope?.title ?? project.title, folder: project.folder, query: project.query,
+        project={{ projectId: projectRoute?.projectId ?? "", title: project.title, folder: project.folder, query: project.query,
+          createKey: project.scope?.canCreate ? project.scope.key : "",
           rows: project.page.rows, total: project.page.total, busy: project.busy || project.loading, error: project.error }}
         library={{ account: library.page?.kind === "account", query: library.page?.query ?? "", category: library.page?.category ?? "", categories: library.page?.categories ?? [] }}
         workspaceVisible={!library.visible && (projectVisible ? documentVisible : currentUrl !== origin + "/" || library.hidden)}

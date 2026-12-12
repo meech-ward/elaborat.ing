@@ -36,6 +36,10 @@ gesture delegates. Document Back returns to project contents, followed by
 Projects. Rendered/Source changes stay inside that document destination.
 Project files use a paged native table fed by the existing workbench inventory;
 the adapter transports names and routes, never a second document store.
+The first page for the current folder and filter travels with each new
+workbench scope. This keeps Back independent of a second message to a
+WebView that UIKit is moving offscreen. The native creation menu uses the
+same validation, writable-project checks and save path as the web explorer.
 Projects and project files use `UISearchController` to search in place, with
 the integrated magnifier on iOS 26 and later. Root actions and category filters
 use `UIMenu`. Device-edge buttons are UIKit siblings of the retained WebView,
@@ -47,7 +51,10 @@ loaded pages across workbench visits. Presentation identity is separate from
 the command capability: departed scopes are inactive, returning Projects receives
 a fresh scope, and account changes discard the retained presentation.
 Native chrome is capability-detected, so older shells retain the web controls.
-The December 11 corrections are subject to the installed acceptance checks in
+The iOS WebView keeps its injected startup scripts stable. Changes to bar
+geometry and accessibility preferences travel over its live bridge so a
+transition does not reinstall the native message handler.
+The December 11–12 corrections are subject to the installed acceptance checks in
 [the native correction record](c5-native-corrections.md).
 Touch source uses a lazy CodeMirror view of the same source buffer, history
 and revision-checked saves. Editable source accepts input directly; focusing

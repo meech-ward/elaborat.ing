@@ -84,7 +84,7 @@ final class GestureTests: XCTestCase {
       XCTAssertTrue(exit.isHittable)
       XCTAssertEqual(exit.frame.midX, original.midX, accuracy: 2)
       XCTAssertEqual(exit.frame.midY, original.midY, accuracy: 2)
-      for hidden in ["Back", "File actions", "More tools", "Fit drawing", "Hide keyboard", "Document view", "Insert block"] {
+      for hidden in ["Back", "File actions", "More tools", "Fit drawing", "Hide keyboard", "Document view", "Drawing view", "Insert block"] {
         XCTAssertFalse(control(hidden, in: app).exists, "\(hidden) must leave the accessibility tree in Focus.")
       }
       capture("\(name)-\(suffix)-focus", in: app)
@@ -125,22 +125,105 @@ final class GestureTests: XCTestCase {
     XCTAssertTrue(files.waitForExistence(timeout: 10))
   }
 
-  func testScrollingKeepsKeyboardClosedAndControlsFixed() {
+  func testFirstNoteInEmptyFolder() {
     continueAfterFailure = false
     let app = XCUIApplication(bundleIdentifier: "ing.elaborat.mobile")
     open(app)
     XCTAssertTrue(app.buttons["File actions"].waitForExistence(timeout: 30))
+    app.buttons["Back"].tap()
+    let files = app.tables["Project files and folders"]
+    let add = app.buttons["Add to project"]
+    XCTAssertTrue(add.waitForExistence(timeout: 10))
+    XCTAssertTrue(add.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+    add.tap()
+    app.buttons["New folder"].tap()
+    let folder = "Drafts " + UUID().uuidString.prefix(6)
+    let name = app.alerts.textFields.firstMatch
+    name.typeText(String(folder))
+    app.alerts.buttons["Create"].tap()
+    let row = files.cells.containing(.staticText, identifier: String(folder)).firstMatch
+    XCTAssertTrue(app.alerts.firstMatch.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(row.waitForExistence(timeout: 10))
+    XCTAssertTrue(row.isHittable)
+    capture("created-folder", in: app)
+    row.tap()
+    XCTAssertTrue(app.navigationBars[String(folder)].waitForExistence(timeout: 5), app.debugDescription)
+    let create = files.cells.containing(.staticText, identifier: "New note").firstMatch
+    XCTAssertTrue(create.waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertTrue(create.isHittable)
+    XCTAssertGreaterThanOrEqual(create.frame.minY, app.navigationBars.firstMatch.frame.maxY - 1)
+    capture("empty-folder", in: app)
+    create.tap()
+    name.typeText("First note")
+    app.alerts.buttons["Create"].tap()
+    XCTAssertTrue(app.buttons["File actions"].waitForExistence(timeout: 15))
+    choose("Source", in: app)
+    XCTAssertTrue(control("Source text", in: app).waitForExistence(timeout: 10))
+    app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.20)).tap()
+    if app.buttons["Continue"].exists { app.buttons["Continue"].tap() }
+    app.typeText("A line saved locally")
+    app.buttons["Hide keyboard"].tap()
+    app.buttons["Save"].tap()
+    XCTAssertTrue(app.buttons["Save"].waitForNonExistence(timeout: 10))
+    app.buttons["Back"].tap()
+    let note = files.cells.containing(.staticText, identifier: "First note.mdx").firstMatch
+    XCTAssertTrue(note.waitForExistence(timeout: 10))
+    note.tap()
+    XCTAssertTrue(app.buttons["File actions"].waitForExistence(timeout: 15))
+    choose("Rendered", in: app)
+    XCTAssertTrue(control("A line saved locally", in: app).waitForExistence(timeout: 10))
+    capture("reopened-note-rendered", in: app)
+    app.buttons["Back"].tap()
+    XCTAssertTrue(app.navigationBars[String(folder)].waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertTrue(files.cells.containing(.staticText, identifier: "First note.mdx").firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+    capture("return-to-folder", in: app)
+    app.navigationBars.buttons.element(boundBy: 0).tap()
+    XCTAssertTrue(files.cells.containing(.staticText, identifier: String(folder)).firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+  }
+
+  // The middle excludes the bars and keyboard. A frozen editor must not
+  // pass merely because its controls stayed in place.
+  private func documentCrop() throws -> Data {
+    let image = try XCTUnwrap(XCUIScreen.main.screenshot().image.cgImage)
+    let rect = CGRect(x: image.width / 6, y: image.height / 3, width: image.width * 2 / 3, height: image.height / 4)
+    return try XCTUnwrap(UIImage(cgImage: XCTUnwrap(image.cropping(to: rect))).pngData())
+  }
+
+  func testScrollingKeepsKeyboardClosedAndControlsFixed() throws {
+    continueAfterFailure = false
+    let app = XCUIApplication(bundleIdentifier: "ing.elaborat.mobile")
+    open(app)
+    XCTAssertTrue(app.buttons["File actions"].waitForExistence(timeout: 30))
+    XCTAssertTrue(app.buttons["Full screen"].waitForExistence(timeout: 15))
     for mode in ["Rendered", "Source"] {
       choose(mode, in: app)
+      if mode == "Rendered" {
+        XCTAssertTrue(app.buttons["Insert block"].waitForExistence(timeout: 10))
+      } else {
+        XCTAssertTrue(control("Source text", in: app).waitForExistence(timeout: 10))
+      }
       if app.buttons["Hide keyboard"].exists && app.keyboards.firstMatch.exists { app.buttons["Hide keyboard"].tap() }
       let focus = app.buttons["Full screen"]
       XCTAssertTrue(focus.waitForExistence(timeout: 10))
       let original = focus.frame
+      let view = app.buttons["Document view"], insert = app.buttons["Insert block"]
+      let originalView = view.frame
+      let rendered = mode == "Rendered"
+      let originalInsert = rendered ? insert.frame : .zero
       let window = app.windows.firstMatch
-      for step in 0..<6 {
+      let before = try documentCrop()
+      for step in 0..<4 {
         let down = step % 2 == 0
         window.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: down ? 0.75 : 0.35))
           .press(forDuration: 0.01, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: down ? 0.35 : 0.75)), withVelocity: .slow, thenHoldForDuration: 0)
+        let bar = app.buttons["File actions"]
+        XCTAssertTrue(down ? bar.waitForNonExistence(timeout: 4) : bar.waitForExistence(timeout: 4))
+        if step == 0 {
+          XCTAssertFalse(try documentCrop() == before, "The visible document did not scroll.")
+          capture("scrolled-\(mode)", in: app)
+        }
+        XCTAssertEqual(view.frame, originalView)
+        if rendered { XCTAssertEqual(insert.frame, originalInsert) }
         XCTAssertFalse(app.keyboards.firstMatch.exists, "A scroll must not focus the \(mode) editor.")
         XCTAssertEqual(focus.frame.midX, original.midX, accuracy: 1)
         XCTAssertEqual(focus.frame.midY, original.midY, accuracy: 1)
@@ -163,6 +246,12 @@ final class GestureTests: XCTestCase {
       XCTAssertTrue(view.isHittable)
       XCTAssertGreaterThan(focus.frame.midX, bounds.maxX - 120)
       XCTAssertLessThan(view.frame.midX, bounds.minX + 120)
+      let insert = app.buttons["Insert block"]
+      XCTAssertTrue(insert.waitForExistence(timeout: 5))
+      XCTAssertTrue(insert.isHittable)
+      XCTAssertEqual(insert.frame.midX, view.frame.midX, accuracy: 2)
+      XCTAssertLessThanOrEqual(insert.frame.maxY + 8, view.frame.minY)
+      capture("landscape-controls-" + (orientation == .landscapeLeft ? "left" : "right"), in: app)
       let original = focus.frame
       focus.tap()
       let exit = app.buttons["Exit full screen"]
@@ -182,24 +271,30 @@ final class GestureTests: XCTestCase {
     app.terminate()
     app.open(URL(string: "elaborating://s/c5-library.html")!)
     XCTAssertTrue(app.navigationBars["Projects"].waitForExistence(timeout: 30))
-    XCTAssertTrue(app.staticTexts["Field notes"].waitForExistence(timeout: 10))
-    XCTAssertTrue(app.staticTexts["Garden plans"].exists)
+    XCTAssertTrue(app.buttons["Field notes, Work · Saved"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["Garden plans, Personal · Saved"].exists)
+    let first = app.buttons["Field notes, Work · Saved"]
+    XCTAssertGreaterThanOrEqual(first.frame.minY, app.navigationBars.firstMatch.frame.maxY - 1)
+    capture("projects-native-list", in: app)
     XCTAssertFalse(app.searchFields["Search projects"].isHittable)
     app.buttons["Search"].tap()
     let query = app.searchFields["Search projects"]
     XCTAssertTrue(query.waitForExistence(timeout: 5))
     query.tap()
     query.typeText("Field")
-    XCTAssertTrue(app.staticTexts["Garden plans"].waitForNonExistence(timeout: 5))
-    XCTAssertTrue(app.staticTexts["Field notes"].exists)
+    XCTAssertTrue(app.buttons["Garden plans, Personal · Saved"].waitForNonExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Field notes, Work · Saved"].exists)
     XCTAssertFalse(app.buttons["Back"].exists, "Searching must not push a destination.")
     capture("projects-native-inline-search", in: app)
-    app.buttons["Cancel"].tap()
-    XCTAssertTrue(app.staticTexts["Garden plans"].waitForExistence(timeout: 5))
+    let dismiss = app.buttons["close"].exists ? app.buttons["close"] : app.buttons["Cancel"]
+    dismiss.tap()
+    XCTAssertTrue(app.buttons["Garden plans, Personal · Saved"].waitForExistence(timeout: 5))
     app.buttons["Filter projects by category"].tap()
     app.buttons["Work"].tap()
-    XCTAssertTrue(app.staticTexts["Garden plans"].waitForNonExistence(timeout: 5))
-    XCTAssertTrue(app.staticTexts["Field notes"].exists)
+    XCTAssertTrue(app.buttons["Garden plans, Personal · Saved"].waitForNonExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Field notes, Work · Saved"].exists)
+    XCTAssertTrue(first.isHittable)
+    XCTAssertGreaterThanOrEqual(first.frame.minY, app.navigationBars.firstMatch.frame.maxY - 1)
     capture("projects-native-category-filter", in: app)
     app.buttons["Project actions"].tap()
     app.buttons["New project"].tap()
@@ -219,10 +314,13 @@ final class GestureTests: XCTestCase {
     continueAfterFailure = false
     let app = XCUIApplication(bundleIdentifier: "ing.elaborat.mobile")
     open(app, file: "sketch.excalidraw")
-    XCTAssertTrue(app.buttons["More tools"].waitForExistence(timeout: 45))
+    let tools = control("More tools", in: app)
+    XCTAssertTrue(app.buttons["Full screen"].waitForExistence(timeout: 30))
+    capture("canvas-loaded", in: app)
+    XCTAssertTrue(tools.waitForExistence(timeout: 12), app.debugDescription)
     if app.buttons["Got it"].exists { app.buttons["Got it"].tap() }
     checkFocus(app, name: "canvas")
-    XCTAssertTrue(app.buttons["More tools"].exists)
+    XCTAssertTrue(tools.isHittable)
   }
   func testCancelledCompletedAndGuardedBack() {
     continueAfterFailure = false
@@ -285,7 +383,10 @@ final class GestureTests: XCTestCase {
     drag(app, end: 0.95)
     XCTAssertTrue(query.waitForExistence(timeout: 10))
     XCTAssertEqual(query.value as? String, "welcome")
-    XCTAssertTrue(result.waitForExistence(timeout: 10))
+    capture("project-search-return", in: app)
+    let restored = files.cells.containing(.staticText, identifier: "welcome.mdx").firstMatch
+    XCTAssertTrue(restored.waitForExistence(timeout: 10), app.debugDescription)
+    XCTAssertTrue(restored.isHittable)
     capture("project-search-restored", in: app)
   }
 

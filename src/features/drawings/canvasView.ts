@@ -58,11 +58,17 @@ export type OpeningMargin = (typeof OPENING_MARGIN)[keyof typeof OPENING_MARGIN]
  * margin, so its shapes stay readable. Null when the area has no room.
  */
 export function openingViewport(bounds: SceneBounds, area: CanvasArea, margin: OpeningMargin = OPENING_MARGIN.default): CanvasViewport | null {
+  return fitViewport(bounds, area, margin, READABLE_ZOOM);
+}
+
+/** An explicit Fit uses the canvas engine's full zoom range. The readability
+ * floor for opening a drawing can leave its right or bottom edge offscreen. */
+export function fitViewport(bounds: SceneBounds, area: CanvasArea, margin: OpeningMargin, minimum = MIN_ZOOM): CanvasViewport | null {
   if (area.width <= 0 || area.height <= 0) return null;
   const [minX, minY, maxX, maxY] = bounds;
   const room = { width: Math.max(1, area.width - 2 * margin.x), height: Math.max(1, area.height - 2 * margin.y) };
   const fit = Math.min(1, room.width / Math.max(1, maxX - minX), room.height / Math.max(1, maxY - minY));
-  const zoom = Math.max(fit, READABLE_ZOOM);
+  const zoom = Math.max(fit, minimum);
   const { x, y } = centre(area);
   // Excalidraw draws scene point p at (p + scroll) * zoom.
   const scroll = (start: number, middle: number, min: number, max: number, size: number) =>

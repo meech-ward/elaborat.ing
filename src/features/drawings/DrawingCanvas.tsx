@@ -85,6 +85,7 @@ import {
   elementBox,
   elementPoint,
   followArea,
+  fitViewport,
   openingViewport,
   zoomViewport,
   type CanvasArea,
@@ -765,7 +766,7 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
     fit: () => {
       const api = apiRef.current, area = visibleArea();
       if (!api || !area || !boundsNative || !api.getSceneElements().length) return;
-      const view = openingViewport(boundsNative(api.getSceneElements()), area, OPENING_MARGIN[compact ? 'touch' : 'default']);
+      const view = fitViewport(boundsNative(api.getSceneElements()), area, OPENING_MARGIN[compact ? 'touch' : 'default']);
       if (view) setViewport(api, view);
     },
     canvas: canvasElement,

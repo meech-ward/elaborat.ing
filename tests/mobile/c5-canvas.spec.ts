@@ -44,8 +44,12 @@ for (const diagram of [false, true]) test(`${diagram ? "generated diagram" : "dr
   }
   await exit.click()
   await expect(tool).toHaveAttribute("aria-pressed", "true")
-  await expect(page.getByRole("button", { name: "Fit drawing", exact: true })).toBeVisible()
+  await page.getByRole("button", { name: "More tools", exact: true }).click()
+  const fit = page.getByRole("menuitem", { name: "Fit drawing", exact: true })
+  await expect(fit).toBeVisible()
   expect(await dots()).toBe(zoom)
+  await fit.click()
+  await expect(fit).toBeHidden()
   await page.screenshot({ path: `/tmp/c5-${diagram ? "diagram" : "drawing"}-${test.info().project.name}.png` })
 })
 
