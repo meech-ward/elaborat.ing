@@ -339,3 +339,39 @@ The corrected build was not installed by the agent on the disconnected phone.
 Physical header acceptance, an in-place TestFlight update with retained drafts,
 and the previously recorded manual accessibility checks remain open. The
 local design handoff now links the TestFlight receipt and current availability.
+
+## Authentication correction and new acceptance failures, December 11
+
+The owner reported that build 3 rejects passkeys for its address and that
+emailed sign-in links do not return to the app. The preview used a workers.dev
+origin with the production Auth project. Existing passkeys belong to
+`elaborat.ing`; the archive also lacked that RP's credential association.
+The email template always targeted the production Site URL, while build 3
+registered only the preview's universal links. These authentication journeys
+had not been accepted on the preview before distribution.
+
+The corrected preview is hosted at `mobile-preview.elaborat.ing` by the
+separate `elaborating-mobile-preview` Worker, version
+`6add4c4f-5627-4b9d-a810-899a30192796`. Its TLS endpoint, association document
+and exact served index were verified; Apple's association CDN returns the
+preview association successfully. The production Worker is unchanged.
+
+The pinned Supabase CLI applied the preview redirect allowlist and the two
+tracked email templates. The documented Management API applied only the RP
+origins field, which this pinned CLI does not manage. Readback verified the
+templates, exact preview origin and unchanged `elaborat.ing` RP ID and Site
+URL. Existing passkeys remain bound to the same RP. Secrets were not copied
+into source or release records.
+
+Configuration and archive verification now reject an unrelated workspace
+origin for the hosted Auth project and require the RP's signed credential
+domain. Go's HTML template renderer reproduced the old preview-link failure;
+all eight corrected production, preview and fallback cases pass. Root checks
+pass, including 1,971 unit tests with 13 existing skips; all 52 mobile unit
+tests and mobile types pass. Physical passkey and email-link acceptance still
+requires the corrected native build. The owner confirmed there is no local
+work to preserve before the preview origin changes.
+
+The owner's additional Pro Max navigation, scrolling, controls and code-quality
+feedback is tracked in [native corrections](c5-native-corrections.md). Those
+items remain open and are separate from the authentication correction.

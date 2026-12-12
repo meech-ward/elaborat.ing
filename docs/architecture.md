@@ -1004,6 +1004,18 @@ longer than 12 lines shows folded, with Show more.
   passkey" needs no email. Both show only while Auth reports passkeys on.
   `[auth.webauthn]` names `elaborat.ing` as the relying party; changing it
   makes every existing passkey stop working.
+  Native acceptance previews use `mobile-preview.elaborat.ing`, served by the
+  separate Worker in `wrangler.mobile-preview.jsonc`. Its exact origin is
+  included in Auth's RP origins and redirect allowlist. The iOS signature
+  includes `webcredentials:elaborat.ing` as well as the preview's universal
+  link domain. Build configuration and archive verification reject unrelated
+  preview hosts paired with the hosted Auth project. A `workers.dev` preview
+  cannot exercise these production passkeys.
+  Magic-link and confirmation emails target the validated `RedirectTo`
+  sign-in URL, falling back to the production sign-in page when absent.
+  Tokens remain in the URL fragment, and the requested continuation stays
+  in the sign-in URL's query. This lets the originating preview app receive
+  the universal link without changing the production Site URL or RP ID.
 - **Phone codes:** only with an SMS provider, rate limits and CAPTCHA, because
   SMS costs money per message and attracts abuse.
 - **CAPTCHA:** planned and off. The plan is Cloudflare Turnstile on sign-up,

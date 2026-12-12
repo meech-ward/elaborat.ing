@@ -1,0 +1,19 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  // Stable first-party origin for native authentication acceptance.
+  // Deploy explicitly with --config wrangler.mobile-preview.jsonc.
+  "name": "elaborating-mobile-preview",
+  "workers_dev": false,
+  "preview_urls": false,
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-09-01",
+  "compatibility_flags": ["nodejs_compat", "enable_request_signal"],
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/_agent-preview", "/mcp", "/mcp/*", "/.well-known/oauth-protected-resource/mcp", "/.well-known/openai-apps-challenge", "/.well-known/apple-app-site-association", "/.well-known/assetlinks.json", "/embed", "/embed/*", "/s/*", "/mcp-probe", "/mcp-probe/*"]
+  },
+  "vars": { "MOBILE_APPLE_APP_ID": "7GT6EK8D4J.ing.elaborat.mobile" },
+  "routes": [{ "pattern": "mobile-preview.elaborat.ing", "custom_domain": true }]
+}

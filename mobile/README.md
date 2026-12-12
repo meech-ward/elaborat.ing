@@ -7,6 +7,7 @@ Excalidraw, D2, account permissions, offline sync and the Google Docs exporter.
 The candidate native features require the matching HTTPS workbench.
 [Architecture and parity checks](../docs/mobile-parity.md)
  · [C5 implementation and current acceptance](../docs/c5-implementation.md)
+ · [Open native interaction corrections](../docs/c5-native-corrections.md)
 
 ### Try the library and source editor
 
