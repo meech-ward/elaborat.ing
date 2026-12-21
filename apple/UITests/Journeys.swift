@@ -167,11 +167,17 @@ final class Journeys: XCTestCase {
     app.buttons["Done"].tap()
   }
 
+  private func back(in bar: XCUIElement) {
+    // UIKit can move Back to the Duo side toolbar, leaving only the title above the content.
+    let side = app.toolbars.buttons.matching(NSPredicate(format: "identifier == 'BackButton' OR label == 'Back'"))
+    let button = side.firstMatch.exists ? side.firstMatch : bar.buttons.element(boundBy: 0)
+    XCTAssertTrue(button.waitForExistence(timeout: 10), app.debugDescription)
+    button.tap()
+  }
+
   private func backFromEditor() {
     // A split view has two navigation bars. The sidebar has its own Back and Search.
-    let bar = app.navigationBars.containing(.button, identifier: "File actions").firstMatch
-    XCTAssertTrue(bar.waitForExistence(timeout: 10), app.debugDescription)
-    bar.buttons.element(boundBy: 0).tap()
+    back(in: app.navigationBars.containing(.button, identifier: "File actions").firstMatch)
   }
 
   private func openPreferences() {
@@ -379,14 +385,14 @@ final class Journeys: XCTestCase {
     XCTAssertTrue(app.webViews.textFields.firstMatch.waitForExistence(timeout: 12), app.debugDescription)
     XCTAssertFalse(app.webViews.staticTexts["Sign in"].exists)
     capture("sign-in")
-    bar.buttons.element(boundBy: 0).tap()
+    back(in: bar)
     XCTAssertTrue(target("Start writing").waitForExistence(timeout: 10))
   }
 
   func testSearchAllFiles() {
     // A new guest's sample project is created on first open.
     enter()
-    app.navigationBars.buttons.element(boundBy: 0).tap()
+    back(in: app.navigationBars.firstMatch)
     XCTAssertTrue(target("Start writing").waitForExistence(timeout: 25))
     app.buttons["Project actions"].tap()
     app.buttons["Search all files"].tap()
@@ -407,7 +413,7 @@ final class Journeys: XCTestCase {
     XCTAssertEqual(field.value as? String, "welcome")
     XCTAssertTrue(result.waitForExistence(timeout: 12))
     capture("search-restored")
-    app.navigationBars["Search"].buttons.element(boundBy: 0).tap()
+    back(in: app.navigationBars["Search"])
     XCTAssertTrue(target("Start writing").waitForExistence(timeout: 10))
     XCTAssertFalse(app.keyboards.firstMatch.exists)
   }
@@ -686,7 +692,7 @@ final class Journeys: XCTestCase {
       backFromEditor()
       XCTAssertTrue(file(name).waitForExistence(timeout: 10), app.debugDescription)
       capture("link-\(launch)-folder")
-      app.navigationBars.buttons.element(boundBy: 0).tap()
+      back(in: app.navigationBars.firstMatch)
       XCTAssertTrue(file("welcome.mdx").waitForExistence(timeout: 10), app.debugDescription)
     }
 
@@ -694,7 +700,7 @@ final class Journeys: XCTestCase {
     followLink("cold")
     open("welcome.mdx")
     followLink("warm")
-    app.navigationBars.buttons.element(boundBy: 0).tap()
+    back(in: app.navigationBars.firstMatch)
     XCTAssertTrue(target("Start writing").waitForExistence(timeout: 10))
   }
 
@@ -714,7 +720,7 @@ final class Journeys: XCTestCase {
     capture("rendered")
     backFromEditor()
     XCTAssertTrue(file("welcome.mdx").waitForExistence(timeout: 10), app.debugDescription)
-    app.navigationBars.buttons.element(boundBy: 0).tap()
+    back(in: app.navigationBars.firstMatch)
     XCTAssertTrue(target("Start writing").waitForExistence(timeout: 10), app.debugDescription)
     app.buttons["Project actions"].tap()
     XCTAssertTrue(app.buttons["Open workspace link"].waitForExistence(timeout: 5))
@@ -726,8 +732,6 @@ final class Journeys: XCTestCase {
     open("welcome.mdx")
     choose("Rendered")
     let insert = app.buttons["Insert block"]
-    // iPad also has a system key with the same label that leaves the accessory row open.
-    let dismiss = app.navigationBars.buttons["Hide keyboard"].firstMatch
     XCTAssertTrue(insert.waitForExistence(timeout: 10))
     let original = insert.frame
     let buttons = [insert, app.buttons["Document view"], app.buttons["Full screen"]]
@@ -736,6 +740,9 @@ final class Journeys: XCTestCase {
     XCTAssertTrue(heading.waitForExistence(timeout: 12), app.debugDescription)
     heading.tap()
     let keyboard = softwareKeyboard()
+    // iPad also has a system key with the same label that leaves the accessory row open.
+    let side = app.toolbars.containing(.button, identifier: "File actions").buttons["Hide keyboard"].firstMatch
+    let dismiss = side.exists ? side : app.navigationBars.buttons["Hide keyboard"].firstMatch
     XCTAssertTrue(dismiss.waitForExistence(timeout: 5), app.debugDescription)
     defer { XCUIDevice.shared.orientation = .portrait }
     for orientation in [UIDeviceOrientation.portrait, .landscapeLeft, .landscapeRight, .portrait] {

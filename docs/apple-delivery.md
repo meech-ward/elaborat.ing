@@ -10,7 +10,7 @@ and upgrade comparisons. Swift Lab is an isolated guest experiment.
 The [mobile preview](https://mobile-preview.elaborat.ing) runs the editor
 from `bc67a33`. It includes the offline suggestion, callout text size and
 sign-in corrections. TestFlight still distributes React Native 0.2.0 (4).
-Swift 0.3.0 (5) has a development-signed archive built from `5504698`.
+Swift 0.3.0 (5) has a development-signed archive built from `3ad5f63`.
 The [remaining checks](#remaining-release-checks) distinguish a simulator
 upgrade from the distributed app.
 
@@ -18,7 +18,7 @@ upgrade from the distributed app.
 - [x] Upgrade in place from build 4 source on the simulator. Check a guest
   note, an account, offline edits, restart, a single sync and a conflict.
 - [ ] Repeat the upgrade from TestFlight with the real signed identity.
-- [ ] Give each window a native navigation history. Check folder anchors across
+- [x] Give each window a native navigation history. Check folder anchors across
   pagination, global search, external links, reordered lists and interactive Back.
 - [x] Verify project selection, categories, inline filtering, live row reordering
   and replacing a synthetic account while search is active.
@@ -38,7 +38,7 @@ storyboard. The later Projects and fullscreen corrections take precedence.
 
 | Journey | Owner and return behavior | Evidence still needed |
 | --- | --- | --- |
-| T1, project navigation | UIKit pushes project, folder and document destinations. A cancelled pop keeps the editor. A completed pop restores the opening list. | Return from an external link with more than one window open |
+| T1, project navigation | UIKit pushes project, folder and document destinations. A cancelled pop keeps the editor. A completed pop restores the opening list. | Repeat the two-project window test against a hosted account |
 | T2 and T2S, typing and Source | A tap in the content starts editing. The same controller changes editor mode. Scrolling keeps the keyboard closed and the bottom controls stationary. | Physical dictation and marked text |
 | T3, comments | A SwiftUI form in a native sheet retains a draft by discussion. Reuse an interrupted post's ID and content on retry. | Real account delivery |
 | T4, formatting | The editor owns text selection, formatting commands and undo. The host owns keyboard clearance. | Hardware keyboard shortcuts on a physical iPad |
@@ -668,6 +668,130 @@ keyboard and its accessory row in both orientations. Source retained
 landscape rotations, save, termination and reopening. No app binary
 change was necessary for the test correction.
 
+### Keeping a draft when a document link opens
+
+A Release installation on the Pro Max simulator created a note, entered
+Clementine in Source and opened a link to welcome.mdx with the keyboard
+still visible. The destination had no Save button. Back returned to the
+file list. The original note showed Clementine and Unsaved. After saving,
+terminating and reopening, it showed the same text and Saved locally.
+
+### Independent iPad windows
+
+New Window opens Projects in its own UIKit scene. Each has a navigation
+stack, WebKit view and keyboard geometry. The shared store has one draft
+per file. Opening an already open project therefore goes to its window.
+Only document paths are passed between windows. A project selection
+without a document preserves the current editor.
+
+On the 11-inch iPad Pro simulator, opening a second window resized the
+first from 834 points to 504 and left 320 for Projects. Asking iPadOS to
+activate a scene that was already beside the new window sent the pair
+to the Home Screen. Visible scenes now receive focus in place.
+
+The interrupted run exposed another issue. Rebuilding the sidebar in
+compact width replaced the stack containing the editor. Sidebar updates
+now wait for the expanded layout. The same note reopened via a cold link
+in the restored pair, with Tangerine and Unsaved still present. A second
+run kept the two windows on screen when selecting the project, saved the
+note, followed a document link, returned to the file list and reopened
+the saved text. The guest project exercises duplicate selection and
+routing. Freeform Stage Manager resizing still needs a separate check.
+
+A separate iPadOS 18.6 test used a local HTTPS copy of the editor with a
+synthetic account and the same Release simulator executable configured
+for loopback. It opened Workshop.md from an owned project and Survey.md
+from a shared project in two windows. With Survey.md active, an incoming
+link to Index.md replaced Workshop.md in the first window. Survey.md
+kept its position and contents. Both files showed Synced. Back in the
+first window returned to its two files while Survey.md remained open.
+Back in the second returned to its own file list. This exercised the
+installed app scheme and a local account service. It did not send email
+or use a hosted account.
+
+In compact width, setting a custom backAction produced a second unlabeled
+button beside Back. Waiting for the window to appear made no difference.
+Clean files now use UIKit’s Back button. A dirty file temporarily replaces
+it with a native bar item that offers Keep editing and Save and close.
+With a 320-point editor beside Projects, the test counted three navigation
+buttons, verified Keep editing, saved the note and followed the link.
+The signed archive check also verifies the persisted scene name, delegate
+class and multiple window setting.
+
+### Duo drawing controls and reserved regions
+
+On the Duo simulator, the Swift host originally sent no camera or hinge
+geometry to the shared editor. The full-width navigation inset also moved
+the lower Full screen button over More tools. On iOS 27.1 the host now
+reads UIKit’s reserved regions during layout and constraint updates.
+Swift and the shared editor use the same frames. A document stays on
+the larger side of a division. Controls move clear of a camera when their
+touch targets intersect it. On the canvas, each lower control uses its
+own corner margin beside the tool strip.
+
+The iOS 27.1 simulator opened the preview in a 466 by 678 point window.
+The Release drawing test checked that More tools and Full screen had
+separate hit targets, opened More tools and tapped Fit drawing. In
+fullscreen only Exit full screen remained, within two points of its
+starting position. Exiting restored the tools.
+
+On one relaunch WebKit timed out before Projects loaded. Its networking
+process reported zero registered service worker origins. The next launch
+reached the editor. The test then looked for Back inside the navigation
+bar, but UIKit exposed the title there and the buttons in a side toolbar.
+The updated test found both native Back buttons, returned from Rendered
+to the file list and then Projects, and opened the menu. On the same
+Release installation, four scrolls in each of Rendered and Source hid
+and restored File actions without moving a bottom control or opening the
+keyboard. The successful rerun does not resolve the earlier startup timeout.
+
+A separate simulator build requested each landscape direction through
+UIKit. The app, root controller and editor all reported both landscape
+directions as supported. The active scene rejected each request as
+portrait-only. The 466 by 678 window never rotated. UIKit reported two
+occlusions and no division in that pose. The test now measures window
+dimensions before accepting a rotation. The orientation requests and
+diagnostic logging were confined to the test copy. The original Release
+executable was restored and compared byte for byte. Follow
+[Apple’s Duo testing guidance](https://developer.apple.com/videos/play/tech-talks/111461/)
+to check the outer and inner displays and folds in DeviceHub or on hardware.
+
+### Release checks for the adaptive layout changes
+
+The simulator and the signed archive were built from `3ad5f63`.
+All 19 WorkspaceKit tests passed in both configurations, including encoded
+document links between scenes, project isolation and preserving a draft
+during a conflicting save. The three archive verification tests passed.
+Swift formatting, the verification scripts’ type checks and lint passed.
+The development-signed archive passed the signature, resources, upgrade
+identity, scene, host and credential association checks on the final copy.
+
+The iOS 18.6 Pro Max simulator passed six journeys against the live guest
+preview. They covered the project hierarchy and menus, reading gestures,
+document and drawing fullscreen, More tools and Fit, and a new document
+link during an edit. Selecting Save and close returned to the list before
+termination. On relaunch, the text was present and the Save button was
+gone. Both fullscreen tests now check the window’s dimensions after a
+rotation request.
+
+Two further Pro Max tests passed on the same installation. A cancelled
+swipe preserved the editor. A completed swipe returned to the file list.
+A dirty note blocked the gesture until saved. Source and Rendered shared
+one Back step. In both landscape directions the controls occupied the
+side gutters and fullscreen exit kept its original position.
+
+After adding side toolbar support to the test helper, the Pro Max
+simulator passed the navigation, cross-project search, sign-in entry
+and rendered keyboard tests. The latter checked the controls against the
+keyboard and its accessory row in portrait and both landscape directions.
+
+On a fresh iPad Pro simulator the same build kept the sidebar visible in
+landscape, hid it during fullscreen, rotated to portrait and restored it
+on exit. The second test resized the editing window from 834 to 504
+points while opening Projects beside it. The unsaved text stayed visible,
+the duplicate project selection left one editor, and Keep editing, Save,
+the external link and the return to the original note all passed.
+
 ### Remaining release checks
 
 The Air QA app has its own identifier and no Associated Domains entitlement.
@@ -686,5 +810,6 @@ identity and a test account.
    cancellation and sign-out. Never include authentication links in evidence.
 4. Finish the hands-on items in the transition table, including dictation,
    marked text, tablet resizing, assistive technologies, external share
-   extensions and a real commenter account. Verify distribution signing
-   separately before treating this candidate as a TestFlight build.
+   extensions and a real commenter account. Check folding, partial folds
+   and unfolding on a Duo. Verify distribution signing separately before
+   treating this candidate as a TestFlight build.
