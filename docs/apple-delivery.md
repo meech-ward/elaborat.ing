@@ -7,16 +7,22 @@ and upgrade comparisons. Swift Lab is an isolated guest experiment.
 
 ## Acceptance record
 
-Record actual results alongside these steps. A build or a passing unit test
-alone cannot establish installed behavior.
+The [mobile preview](https://mobile-preview.elaborat.ing) runs the editor
+from `e13bc31`. TestFlight still distributes React Native 0.2.0 (4).
+Swift 0.3.0 (5) has a development-signed archive. The
+[remaining checks](#remaining-release-checks) distinguish a simulator
+upgrade from the distributed app. The suggestions fix in `68cffa2` and callout change in `a817767` are local.
+The new iPad layout is in the local Swift archive built from `a817767`.
 
 - [x] Restore pending edits from both generations of the old native Source journal.
-- [ ] Upgrade in place with the same bundle, workspace origin, website data store
-  and app-bound configuration. Check a guest note, unsynced work, offline
-  restart, conflict handling, recovery and a single successful sync.
+- [x] Upgrade in place from build 4 source on the simulator. Check a guest
+  note, an account, offline edits, restart, a single sync and a conflict.
+- [ ] Repeat the upgrade from TestFlight with the real signed identity.
 - [ ] Give each window a native navigation history. Check folder anchors across
   pagination, global search, external links, reordered lists and interactive Back.
-- [ ] Verify project selection, creation, categories, filtering and account changes.
+- [x] Verify project selection, categories, inline filtering, live row reordering
+  and replacing a synthetic account while search is active.
+- [ ] Verify creation and account changes with a hosted test account.
 - [ ] Exercise sign-in, passkeys, magic links, OAuth and sign-out.
 - [ ] Verify reading, editing, comments, sharing, files, export and failure recovery.
 - [ ] Verify the drawing and diagram tools, focus, safe areas and keyboard behavior.
@@ -32,17 +38,17 @@ storyboard. The later Projects and fullscreen corrections take precedence.
 
 | Journey | Owner and return behavior | Evidence still needed |
 | --- | --- | --- |
-| T1, project navigation | UIKit pushes project, folder and document destinations. A cancelled pop keeps the editor. A completed pop restores the opening list. | Reordered list during a live update |
+| T1, project navigation | UIKit pushes project, folder and document destinations. A cancelled pop keeps the editor. A completed pop restores the opening list. | Return from an external link with more than one window open |
 | T2 and T2S, typing and Source | A tap in the content starts editing. The same controller changes editor mode. Scrolling keeps the keyboard closed and the bottom controls stationary. | Physical dictation and marked text |
 | T3, comments | A SwiftUI form in a native sheet retains a draft by discussion. Reuse an interrupted post's ID and content on retry. | Real account delivery |
-| T4, formatting | The editor owns text selection, formatting commands and undo. The host owns keyboard clearance. | Installed selection and undo with the keyboard open |
-| T5, handoff | Share a copy invokes the current document exporter, then the system share sheet. Share link uses a sanitized workspace URL for supported files. Cancelling leaves the editor open. | Export filename and contents at a real share destination |
+| T4, formatting | The editor owns text selection, formatting commands and undo. The host owns keyboard clearance. | Hardware keyboard shortcuts on a physical iPad |
+| T5, handoff | Share a copy invokes the current document exporter, then the system share sheet. Share link uses a sanitized workspace URL for supported files. Cancelling leaves the editor open. | External share extensions |
 | T6, T6D and T6E, drawings and diagrams | Standalone files use the document stack. The shared drawing engine owns tools, pan, zoom and Fit. An expanded embedded diagram returns to its parent note. | Multi-touch and Pencil operation on physical iPad |
-| T7 and T7R, fullscreen | UIKit requests hidden system bars and deferred bottom gestures. Only exit remains at the entry location. Ordinary document scrolling only collapses the upper bar. | Repeated rotations with a live keyboard |
-| T8, search | The magnifier filters the current list. Search all files is a separate action. Switching Source never adds a Back step. | Search after account changes and revocation |
-| T9, resizing | The iPad split view keeps its editor in the secondary column. The file sidebar yields space to the editor on narrow windows, canvases and in fullscreen. | Resize and rotate during an edit |
+| T7 and T7R, fullscreen | UIKit requests hidden system bars and deferred bottom gestures. Only exit remains at the entry location. Ordinary document scrolling only collapses the upper bar. | Physical device system gestures during rotation |
+| T8, search | The magnifier filters the current list. Search all files is a separate action. Switching Source never adds a Back step. | Repeat the account fixture with a hosted account |
+| T9, resizing | The iPad split view keeps its editor in the secondary column. The sidebar hides in narrow windows, at accessibility text sizes, on canvases and in fullscreen. | Resize a window during an edit with Stage Manager |
 | T10, read-only | The workbench supplies account permissions and the available commands. | Real viewer, commenter and revoked access |
-| T11, failed saves | Dirty text blocks interactive departure. Save and close waits for a clean document. The web store owns queued saves, conflicts and retry. | Signed-in conflict resolution, interrupted sync and recovery |
+| T11, failed saves | Dirty text blocks interactive departure. Save and close waits for a clean document. The web store owns queued saves, conflicts and retry. | Conflicts across an in-place TestFlight upgrade |
 
 ## December 20, 2026
 
@@ -76,11 +82,12 @@ The device suite targets a separately installed guest application on hardware.
 - The iOS 27 simulator could not reliably start the test runner under heavy
   host load. The working simulator run used iOS 18.6. Repeat on current iOS.
 
-### Still required
+### Limits of the first pass
 
-The guest upgrade checked a saved local edit. Account sync and a real
-interrupted native journal write during upgrade remain open. The local
-recovery test used synthetic receipts in a disposable guest container.
+The guest upgrade checked a saved local edit. The recovery test used
+synthetic receipts in a disposable guest container. The December 21 run
+below also exercised account sync with a local service. A real interrupted
+native journal write during a TestFlight upgrade remains open.
 
 ### Second pass
 
@@ -305,6 +312,277 @@ The final bundle check passed all page budgets, with no heavy library
 in a first paint. The project page used 344.9 kB of JavaScript and
 31.9 kB of CSS after gzip compression.
 
+### Slow startup on iOS 18.6
+
+A delayed initial page could present Workspace unavailable over Projects.
+If the route had arrived first, the same 12-second timer could open Manage
+projects without a tap. A late project list now replaces an inline notice
+and retry row. The compatibility fallback for an older cached editor remains
+separate. On a simulated iPhone 16 Pro Max, `testLateLibraryStaysOnProjects`
+delayed the list by 18 seconds. The hint appeared, Projects stayed visible,
+and the list replaced the hint without a modal or a navigation change.
+
+### Signed-in offline replay on iOS 18.6
+
+A local HTTPS copy of the browser-test build used the repository's fake
+account service on a separate loopback port. The app used its normal WebKit
+store and email code form on a disposable iPhone 16 Pro Max simulator.
+No email was sent. The native Projects list showed one owned project and
+one shared project. Opening Workshop.md returned the seeded first revision.
+
+While the service refused all account and data requests, the app reopened
+the cached file, accepted the edit `Paper boat` in Source and showed Waiting
+to sync. After termination and relaunch it displayed the exact edit again.
+The server still held `Initial draft` with its original newline at revision 1.
+After reconnecting, opening the file and backgrounding and resuming the app,
+the service recorded one successful save, revision 2 and exactly `Paper boat`.
+This checks the Swift host and web sync together with an isolated test
+account. Hosted authentication and an upgrade with an existing signed-in
+TestFlight session remain separate checks.
+
+### Membership changes while the app is backgrounded
+
+The simulator opened Survey.md as a member of a shared project. A local
+second account removed that membership while the app was in the background.
+On return the workbench left the private channel. The previous file header
+still said Synced because it treated a historical server version as evidence
+that the file was current. A failed review request appeared under the bar.
+The original test expected the file to disappear, which would conflict with
+the existing policy of keeping work on the device.
+
+The shared header now distinguishes a retained copy from a synced file.
+Draft and conflict warnings take priority. The compact editor displays the
+access notice below the resting bar, hides unavailable discussion actions,
+and keeps the existing copy readable. The Swift project status follows
+the current project across folder changes. Refreshing the folder clears
+only list errors. The iPad sidebar reads the same status.
+
+Four targeted browser checks passed across iPhone WebKit and Android
+Chromium. They checked the membership change during backgrounding with
+no live signal, the exit from the project channel, the visible cached
+heading, the Swift header status, the removed Comments action and the
+warning's position below a 108-point inset. Both configurations of
+WorkspaceKit passed 13 tests, including project identity across routes.
+
+The installed Swift build passed the same scenario on an iOS 18.6 iPhone
+16 Pro Max simulator. A second test account removed membership after the
+app went to the Home Screen. On return the app left the channel and
+reported On device only. The warning cleared the navigation bar, both
+Source and Rendered showed the original text, and the menu omitted Comments.
+Back returned to the folder with its warning still visible. In WebKit and
+Chromium a follow-up test restored editor access and checked the new status.
+
+The next simulator run tested a different path. A former editor returned
+with viewer access. The app retrieved the latest server text, but the list
+still reported lost access. The previous sync logic only cleared the stop
+when write access returned. A clean project can now resume reading as a
+viewer or commenter. The check for pending saves, title changes and local
+file or folder changes runs in the same transaction as the status update.
+A test with an unsent edit verified that it stayed local as a viewer and
+reached the server only after editor access returned.
+
+The installed simulator repeated revocation, then received viewer access
+and a newer revision. In-place search found Field notes with Viewer and
+Synced. The folder had no Add button. Both views showed Updated shoreline
+and View only. Tapping the source showed neither the keyboard nor formatting
+tools. The earlier focus handler had mistaken read-only selection for typing.
+
+### Conflict resolution on iOS 18.6
+
+In a second offline edit, the service retained the first revision while
+the app reopened the saved text after process termination. Another author
+saved a different revision before the device reconnected. Compare displayed
+the two texts and Keep both preserved them independently.
+
+The first installed run succeeded functionally, but the screenshots exposed
+a hidden warning and a clipped comparison title. The Swift shell's rule
+for edge-to-edge content overrode the banner inset. The dialog rendered
+outside the workbench and centered itself on the entire screen. A WebKit
+test reproduced the warning at 5 points with a bar ending at 114 points.
+
+The compact banner now clears the bar once and separates the choices'
+touch targets. The portal centers dialogs in the available space, including
+the side insets for the comparison in landscape. The copy prompt clears
+only after opening succeeds. A new test measures the warning, title and
+dialog bounds and rotates with the comparison open.
+
+The final installed test measured Compare and the title against the
+actual navigation bar and opened the retained copy from Source. After
+reconnection the service held exactly two files at project revision 3.
+Workshop.md contained `Second author revision\n`, including the newline.
+Workshop (my copy).md contained `Local revision` with no trailing newline.
+No write from the phone reached the service while it was offline. WebKit
+and Chromium passed the rotation check and the read-only Source check.
+
+### Save to Files on iOS 18.6
+
+From Rendered, Share a copy opened the system share sheet. The simulator
+saved Workshop.md in On My iPhone and returned to the editor. Reading
+the local file provider's copy independently confirmed its filename and
+all 14 bytes, including the final newline. No cloud provider was used.
+
+### Selection and rotation with the software keyboard
+
+On the iOS 18.6 iPhone 16 Pro Max simulator, the installed build created
+an empty note, typed Pineapple, selected the word by double tap and invoked
+Bold. The test checked the exact Markdown after formatting, undo and redo,
+then in landscape left, landscape right and portrait. In all three positions
+the toolbar remained reachable above the software keyboard. Rendered showed
+the word. After termination and relaunch, Source still had both pairs of
+asterisks. The assertion reads the highlighted text runs because WebKit
+exposes only the first run as the text view's value.
+
+The same run passed project hierarchy and the 18-second library fixture.
+This evidence covers the software keyboard. It does not exercise dictation
+or a physical keyboard.
+
+The iPad Pro simulator also passed the same test on iOS 18.6. The
+834 × 1210 portrait and 1210 × 834 landscape windows kept the project
+sidebar as well as the editor. Both landscape rotations and the return
+to portrait preserved the selected word and its formatting. The editing
+toolbar stayed above the docked software keyboard. After save, Rendered
+showed the bold word and a new launch reopened the original Markdown.
+The run did not resize an independent Stage Manager window.
+
+### Compatibility after the access and conflict corrections
+
+The candidate passed 47 mobile journeys each in iPhone WebKit and Android
+Chromium. The archived iPhone suites passed 22 checks for build 1 and 41
+each for builds 3 and 4. These use the clients' original controllers with
+a simulated transport. They do not exercise TestFlight signing.
+
+Two WebKit checks sometimes navigated away from the page while the test
+service was responding. They now wait for the Projects list and pending
+file searches before leaving. All four targeted reruns on the current
+clients passed, as did both full 0.2.0 suites. The fixtures keep the
+original error checks. The older canvas tests also open More tools before
+invoking Fit. The manifest and test adaptations live under
+[mobile](../mobile/supported-iphone-builds.json).
+
+### Mobile preview after the compatibility checks
+
+The conflict styles moved from the project page to the editor's existing
+lazy bundle. Project CSS dropped from 32.1 to 31.9 kB gzip against the
+32 kB limit. JavaScript was 345.2 kB against 356 kB. All page budgets
+passed. The final editor build passed all 94 current and 104 archived
+browser checks.
+
+The full web unit run passed 1,983 tests and skipped 13 opt-in D2 cases.
+The bundled notices test hit its one-minute limit. The same unmodified
+test passed on its own in 42 seconds. A separate run with the pinned D2
+compiler passed all 14 tests across its four files, including all 13
+skipped cases. Swift formatting, the parity inventory, type checking and
+lint on the affected files passed.
+
+The preview uses source `e13bc31`, including the application corrections
+in `34ca7e3`. Cloudflare reported version
+`2749f986-9c1e-4c00-97aa-72bbf46112a9` at 100 percent on the mobile
+preview domain. The entry script and service worker matched the local
+build byte for byte. Home, project, sign-in and password reset routes all
+loaded the new entry. The signed Swift archive passed the hosted check
+for universal links and credential associations. The existing Chromium
+guest chose Update ready and the original Unicode edit survived an offline
+reload. No production site, account service or TestFlight binary changed.
+
+### Signed-in in-place upgrade from build 4 source
+
+On an iOS 18.6 iPhone 16 Pro Max simulator, the archived React Native client
+from `323a6575` used a Release simulator build. The Swift 0.3.0 (5) simulator
+app installed over it without uninstalling. Both used `ing.elaborat.mobile`,
+the same HTTPS loopback origins and a synthetic account. The editor was
+available during the outage. Only requests to the account and data service
+failed.
+
+1. Build 4 signed in by email code, opened Workshop.md and received
+   `Initial draft` with a final newline at revision 1.
+2. With the service unavailable, Source saved `Kept from build four` on
+   the device. The test terminated the app before installing Swift.
+3. The application container path changed. Swift still showed the project,
+   the exact local text and Waiting to sync. The service recorded 11 refused
+   requests, zero successful edits and the original revision.
+4. After reconnecting and resuming, the header read Synced. The service
+   received exactly one successful file save and held the local text at
+   revision 2. There was one code request and one verification across both
+   installations. All four UI tests passed.
+
+This covers the handoff of the WebKit session and pending edit between
+simulator builds. A real TestFlight upgrade also depends on distribution
+signing, the hosted origins and the installed account.
+
+### Offline suggestions and an upgrade with a newer remote revision
+
+The first upgrade exposed an unrelated warning in both clients. Every
+signed-in note checks for suggestions. A failed background read showed
+save and export instructions even when there was no review, and Retry
+could announce a save. The local follow-up puts Retry loading suggestions
+in the file menu when the service cannot be reached and no review is open.
+An open review keeps its own status. A failed save retains its draft and
+recovery actions during further read failures. The preview version above
+predates this follow-up.
+
+All 84 suggestions tests and 14 focused WebKit and Chromium journeys
+passed. The phone test verifies that the retry invokes a read, makes no
+review write and announces no save.
+
+A fresh iOS 18.6 simulator repeated the build 4 upgrade with this editor.
+Each offline capture showed Waiting to sync and the first line of Source
+below the navigation bar. The server held revision 1 when build 4 quit.
+While the service was unavailable to the device, a second writer advanced
+the original file to revision 2. Swift reopened the local edit offline.
+On reconnect, Compare showed both changes. Keep both produced revision 3
+with exactly these files, checked against the service and reopened in Swift.
+
+| File | Text |
+| --- | --- |
+| `Workshop.md` | `Second author revision` with a final newline |
+| `Workshop (my copy).md` | `Kept from build four` without a final newline |
+
+All four installed UI checks passed. This run used synthetic data and the
+same loopback setup as the first upgrade.
+
+### Updated project lists during a search
+
+On the iPhone 16 Pro Max simulator, an installed UIKit test searched for
+a letter matching both sample projects. The fixture reordered the rows.
+Tapping the first result sent the ID of Garden plans. The fixture then
+replaced the account while search was active, before the open command
+had returned. Projects showed only Sunny coast. Search and the previous
+account's categories disappeared. The delayed error from the old command
+did not appear. The test and the local fixture are in
+[the Apple test suite](../apple/UITests/Journeys.swift) and
+[the library fixture](../mobile/.maestro/fixtures/c5-library-change.html).
+
+### iPad accessibility text and fullscreen
+
+The first screenshot at Accessibility Extra Large exposed three problems.
+The file column split short filenames across several lines, some symbols
+were wider than their buttons and the built-in callout kept its small type.
+The iPad now gives the document the full window at accessibility sizes.
+Back returns to the complete file list. The 48-point buttons use bounded
+symbols and opt into UIKit's large content viewer. Callouts use the root
+type size, with the existing touch editing minimum for their body.
+
+With dark appearance, Increase Contrast and Accessibility Extra Large,
+the installed simulator passed Projects to file, Source, Rendered, Back
+to the list and Projects, and the project menu. A separate run verified
+the absence of a sidebar in landscape, fullscreen rotation and return to
+the full-width document. The first rotation assertion sampled the old
+frame immediately after rotation. The test now waits up to six seconds
+for the portrait window to contain the entire hittable exit button, then
+taps it. Repeating this journey with standard text restored the sidebar
+in both orientations and hid it in fullscreen.
+
+All ten focused mobile accessibility and navigation checks passed across
+WebKit and Chromium. At double text size the callout title and body both
+measured 30 CSS pixels. At the normal size the title was 15 and the
+editable body 16. The iPad's refreshed editor also showed the larger
+callout in portrait and landscape. The shared editor change is local.
+
+A fresh Release archive of Swift 0.3.0 (5) passed the combined archive
+and hosted association checks after the iPad changes. The simulator's
+appearance, contrast and text size were restored. Physical testing of the
+large content viewer and assistive technologies is still outstanding.
+
 ### Remaining release checks
 
 The Air QA app has its own identifier and no Associated Domains entitlement.
@@ -312,8 +590,8 @@ It can show the form. It cannot verify passkeys, OAuth callbacks or an
 email link returning to the signed app. The next run needs the real app
 identity and a test account.
 
-1. Use a disposable build 4 installation with a saved guest note and a
-   signed-in project. Make a local edit offline, then upgrade in place
+1. Use a disposable TestFlight build 4 installation with a saved guest note
+   and a signed-in project. Make a local edit offline, then upgrade in place
    without deleting the app. Confirm the exact local text before reconnecting.
 2. Reconnect and confirm exactly one successful sync. Repeat with a remote
    change and verify both revisions survive conflict resolution. Revoke
@@ -322,6 +600,6 @@ identity and a test account.
    email link and OAuth. Check cold launch, return to the running app,
    cancellation and sign-out. Never include authentication links in evidence.
 4. Finish the hands-on items in the transition table, including dictation,
-   keyboard selection, tablet resizing, sharing to a file destination and
-   a real commenter account. Verify distribution signing separately before
-   treating this candidate as a TestFlight build.
+   marked text, tablet resizing, assistive technologies, external share
+   extensions and a real commenter account. Verify distribution signing
+   separately before treating this candidate as a TestFlight build.
