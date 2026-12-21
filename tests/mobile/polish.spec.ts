@@ -1,5 +1,5 @@
 import { expect, test } from "../browser/fixtures.ts"
-import { fakeSupabase, person, signedIn } from "../browser/fake-supabase.ts"
+import { fakeSupabase, person, quiet, signedIn } from "../browser/fake-supabase.ts"
 import { APP_URL } from "../browser/urls.ts"
 import { showView } from "../browser/views.ts"
 
@@ -35,6 +35,9 @@ test("global search finds project names, file names and contents across permitte
   await expect(documents.getByRole("link", { name: /seagrass-reading.md/ })).toBeVisible()
   await field.fill("tide")
   await expect(page.getByRole("region", { name: "Matching projects" }).getByText("Tide research")).toBeVisible()
+  // The local project match arrives before the server's file search.
+  // Allow that search to finish before WebKit tears down the page.
+  await quiet(fake)
   await page.reload()
   await expect(field).toHaveValue("tide")
 })

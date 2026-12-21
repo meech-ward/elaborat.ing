@@ -1,0 +1,12 @@
+diff --git a/tests/mobile/c5-canvas.spec.ts b/tests/mobile/c5-canvas.spec.ts
+index f67ce1e..65d3cec 100644
+--- a/tests/mobile/c5-canvas.spec.ts
++++ b/tests/mobile/c5-canvas.spec.ts
+@@ -47 +47,3 @@ for (const diagram of [false, true]) test(`${diagram ? "generated diagram" : "dr
+-  await expect(page.getByRole("button", { name: "Fit drawing", exact: true })).toBeVisible()
++  await page.getByRole("button", { name: "More tools", exact: true }).click()
++  const fit = page.getByRole("menuitem", { name: "Fit drawing", exact: true })
++  await expect(fit).toBeVisible()
+@@ -48,0 +51,2 @@ for (const diagram of [false, true]) test(`${diagram ? "generated diagram" : "dr
++  await fit.click()
++  await expect(fit).toBeHidden()

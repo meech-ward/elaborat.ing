@@ -29,6 +29,11 @@ while IFS= read -r revision; do
     # Touch Source now uses CodeMirror. Adapt only browser DOM interactions;
     # keep the shipped native bridge/controllers and exact-byte assertions.
     git -C "$release_dir" apply --unidiff-zero "$root/mobile/compat/0.1-touch-source-tests.patch"
+  elif [[ "$revision" == 6551049859800490d209b1100f04dbd7863f6d28 || "$revision" == 323a6575c65df9d6aac1cfd1a69cc0e920514022 ]]; then
+    # Fit moved into More tools. Keep both shipped bridges and the tool and zoom assertions.
+    git -C "$release_dir" apply --unidiff-zero "$root/mobile/compat/0.2-canvas-fit-menu.patch"
+    # A full reload can abort mocked responses after first paint. Wait for the list and search.
+    git -C "$release_dir" apply --unidiff-zero "$root/mobile/compat/0.2-projects-ready.patch"
   fi
   cp -R dist "$release_dir/dist"
   if [[ -d dist-sandbox ]]; then cp -R dist-sandbox "$release_dir/dist-sandbox"; fi

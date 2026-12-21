@@ -1,5 +1,5 @@
 import { expect, test } from "../browser/fixtures.ts"
-import { fakeSupabase, person, signedIn } from "../browser/fake-supabase.ts"
+import { fakeSupabase, person, quiet, signedIn } from "../browser/fake-supabase.ts"
 import { phoneBackend, phoneOrigin } from "./httpsWorkbench.ts"
 import { chromeCommandScript, chromeInstallScript, readChromeReport } from "../../mobile/src/chromeBridge.ts"
 
@@ -90,6 +90,12 @@ test("native file actions use the active scope and report full-screen changes", 
     const header = page.locator('[data-slot="app-bar"]')
     await expect(header).toBeVisible()
     expect((await header.boundingBox())!.y).toBeGreaterThanOrEqual(88)
+    if (route === "/") {
+      // The bar renders before the library. Leaving on that first paint
+      // aborts its two intercepted requests while WebKit is changing pages.
+      await expect(page.getByText("Native controls", { exact: true }).first()).toBeVisible()
+      await quiet(fake)
+    }
   }
 })
 
