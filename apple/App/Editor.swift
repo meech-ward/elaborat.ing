@@ -24,6 +24,7 @@ final class Editor: UIViewController {
   private var restingBarHeight: CGFloat = 0
   private var previous: DocumentState?
   private var previousKeyboard = false
+  private var insertInBar = false
   private var state: DocumentState? { opened ? session.state : nil }
   private var immersive: Bool { session.focused || session.overlay || controls.canvas }
   override var prefersStatusBarHidden: Bool { immersive }
@@ -172,6 +173,16 @@ final class Editor: UIViewController {
     let pane = regions.pane(in: view.bounds)
     controls.pane = pane
     controls.setNeedsLayout()
+    // In a short landscape window the middle of the screen can be the only
+    // visible line of text. Keep Insert beside the other native actions.
+    let useBar = keyboard && controls.needsInsertInBar
+    if useBar != insertInBar {
+      insertInBar = useBar
+      if let state {
+        configure(state)
+        controls.update()
+      }
+    }
     spinner.center = CGPoint(x: pane.midX, y: pane.midY)
     session.web.frame = view.bounds
     guard let window = view.window, let bar = navigationController?.navigationBar, session.ready else { return }
@@ -298,7 +309,7 @@ final class Editor: UIViewController {
     navigationItem.titleView = documentTitle
     let choices = state.actions.filter { $0.id.hasPrefix("view:") }
     controls.actions = choices.map { ["id": $0.id, "label": $0.label, "checked": $0.checked ?? false] }
-    controls.canInsert = state.canInsert == true
+    controls.canInsert = state.canInsert == true && !insertInBar
     controls.showSave = state.dirty
     controls.saveEnabled = state.saveEnabled
     var commands: [UIMenuElement] = state.actions.map { item in
@@ -332,6 +343,14 @@ final class Editor: UIViewController {
     let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis.circle"), menu: menu)
     more.accessibilityLabel = "File actions"
     var items = [more]
+    if insertInBar, state.canInsert == true {
+      let insert = UIBarButtonItem(
+        systemItem: .add,
+        primaryAction: UIAction { [weak self] _ in self?.session.send("insert", scope: state.scope) }
+      )
+      insert.accessibilityLabel = "Insert block"
+      items.append(insert)
+    }
     if !keyboard, !state.dirty, state.surface == "document",
       let export = state.actions.first(where: { $0.role == "export-document" })
     {

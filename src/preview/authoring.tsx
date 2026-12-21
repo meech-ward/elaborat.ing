@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { COMPONENT_CATALOG } from "../features/document/componentCatalog";
-import { isDocumentPath } from '../features/document/documentPaths';
+import { blockFiles, ordinary } from "../features/rendered/blockOptions";
 import type { ParentMessage, RenderMessage } from "../features/rendered/protocol";
 import { EditableCodeFence } from '../features/rendered/codeFence';
 import { captureSourceDraft, getSourceDraft, queueRangeEdit, restoreSourceDraft, startSourceDraft } from './sourceDrafts';
@@ -408,12 +408,11 @@ function EditableText(props: {
   );
 }
 
-const ordinary = ["Paragraph", "Heading", "Bullet list", "Quote", "Divider", "Image"];
 export function BlockPicker({ blockPositionAt, insertionPosition }: {
   /** The clicked top-level editor block, or -1 for space before the note. */
   blockPositionAt?: (event: MouseEvent | ClipboardEvent | DragEvent) => number | null;
   /** Selection when editing, otherwise the block in the middle of the viewport. */
-  insertionPosition?: () => number | null;
+  insertionPosition?: (native: boolean) => number | null;
 }): ReactNode {
   const dialog = useRef<HTMLDialogElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -434,11 +433,13 @@ export function BlockPicker({ blockPositionAt, insertionPosition }: {
   const { session, revision, metadata } = useSyncExternalStore(subscribe, getAuthoringContext);
   const readOnly = useReadOnly();
   const stale = open && openedAt !== null && (openedAt.session !== session || openedAt.revision !== revision);
-  const capturePosition = () => {
+  const capturePosition = (native = false) => {
     returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : trigger.current;
-    const position = insertionPosition?.();
+    const position = insertionPosition?.(native);
     const at = position == null ? null : position < 0 ? "start" : metadata?.blockBoundaries?.find(entry => entry.position === position)?.boundary;
-    setBoundary(at ?? metadata?.boundaries.at(-1)?.id ?? "start");
+    const boundary = at ?? metadata?.boundaries.at(-1)?.id ?? "start";
+    setBoundary(boundary);
+    return boundary;
   };
   useEffect(() => {
     const ingest = (event: ClipboardEvent | DragEvent) => {
@@ -505,11 +506,23 @@ export function BlockPicker({ blockPositionAt, insertionPosition }: {
   }, [blockPositionAt, metadata, readOnly, revision, session]);
   useEffect(() => {
     if (readOnly) return;
-    const show = () => {
-      capturePosition();
+    const show = (event: Event) => {
+      const native = event instanceof CustomEvent && typeof event.detail === "string";
+      const boundary = capturePosition(native);
+      if (native) {
+        post({ kind: "insert-position", session, revision, request: event.detail, boundary });
+        return;
+      }
       setOpenedAt({ session, revision });
       setOpen(true);
-      dialog.current?.showModal();
+      // Older shells still invoke this dialog. Focusing the first select
+      // automatically opens a second system menu in mobile WebKit.
+      if (dialog.current) {
+        dialog.current.autofocus = true;
+        dialog.current.showModal();
+        dialog.current.focus({ preventScroll: true });
+        dialog.current.autofocus = false;
+      }
     };
     window.addEventListener("elaborating:insert-block:v1", show);
     return () => window.removeEventListener("elaborating:insert-block:v1", show);
@@ -522,12 +535,9 @@ export function BlockPicker({ blockPositionAt, insertionPosition }: {
   if (readOnly) return null;
   const components = metadata?.components ?? COMPONENT_CATALOG;
   const names = [...ordinary, ...(metadata?.format === "mdx" ? components.map(entry => entry.name) : [])];
-  const resource = element === "Drawing" || element === "Diagram" || element === 'Document';
-  const choices = paths.filter((entry) =>
-    element === "Drawing"
-      ? /\.excalidraw(?:\.md)?$/.test(entry)
-      : element === 'Document' ? isDocumentPath(entry) : /\.d2$/.test(entry),
-  );
+  const files = blockFiles(element, paths);
+  const resource = files !== undefined;
+  const choices = files ?? [];
   const insert = (name: string, at: string, resourcePath?: string) => name === 'Image' ? post({kind:'insert-image',session,revision,boundary:at}) : post({
     kind: "insert-block",
     session,
@@ -586,7 +596,7 @@ export function BlockPicker({ blockPositionAt, insertionPosition }: {
             onPointerMove={event => event.currentTarget.focus({ preventScroll: true })}
             onClick={() => {
               menu.current?.hidePopover();
-              if (name === "Drawing" || name === "Diagram" || name === 'Document') {
+              if (blockFiles(name, paths)) {
                 setElement(name);
                 setPath("");
                 setBoundary(menuBoundary.current);
@@ -604,7 +614,7 @@ export function BlockPicker({ blockPositionAt, insertionPosition }: {
         ref={trigger}
         type="button"
         aria-label="+ Insert block"
-        onPointerDown={capturePosition}
+        onPointerDown={() => capturePosition()}
         onKeyDown={event => { if (event.key === "Enter" || event.key === " ") capturePosition(); }}
         onClick={() => {
           setOpenedAt({ session, revision });

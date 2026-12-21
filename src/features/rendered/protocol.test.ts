@@ -373,6 +373,7 @@ describe('staleChildMessage', () => {
       'view-resource': 'drop',
       'view-image': 'drop',
       shortcut: 'drop',
+      'insert-position': 'drop',
       'comment-selection': 'drop',
       'comment-heading': 'drop',
       'comment-open': 'drop',

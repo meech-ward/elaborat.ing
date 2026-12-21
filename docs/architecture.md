@@ -31,6 +31,13 @@ A completed Back restores that entry. A cancelled gesture leaves the
 editor and history untouched. The appearance sheet applies changes through
 the existing appearance provider so it shares persistence and palettes.
 
+A native Insert tap asks the editor for the current block boundary before
+dismissing the keyboard. The isolated preview can report a position for a
+pending request. Only the trusted top document can offer choices to Swift.
+It builds them from the current projection and project files and validates
+the selected indices against the same document before applying the existing
+edit. Clients without this capability keep the editor's own picker.
+
 Retain the previous scene configuration and delegate name. An upgrade can
 restore a scene without asking the application delegate for a new one.
 The scrollable document lives inside a WebKit element, so UIKit cannot

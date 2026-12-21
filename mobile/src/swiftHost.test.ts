@@ -6,7 +6,7 @@ const origin = "https://mobile-preview.elaborat.ing"
 const source = readFileSync(new URL("../../apple/App/Workspace.js", import.meta.url), "utf8")
   .replace("__WORKSPACE_ORIGIN__", origin)
 
-function page(topLevel = true, host = origin, version: string | null = "1") {
+function page(topLevel = true, host = origin, version: string | null = "1", blockPicker?: { postMessage(value: unknown): Promise<unknown> }) {
   const reports: { event: string; data: unknown; path: string }[] = []
   const events = new EventTarget()
   const window: { workspaceHost?: { run(operation: string, input: unknown): Promise<unknown> } } = {}
@@ -27,7 +27,7 @@ function page(topLevel = true, host = origin, version: string | null = "1") {
     addEventListener: events.addEventListener.bind(events), dispatchEvent: events.dispatchEvent.bind(events),
     CustomEvent, URLSearchParams, setTimeout, clearTimeout, localStorage: { length: 0 },
     MutationObserver: class { observe() {} },
-    webkit: { messageHandlers: { workspace: { postMessage: (message: typeof reports[number]) => reports.push(message) } } },
+    webkit: { messageHandlers: { blockPicker, workspace: { postMessage: (message: typeof reports[number]) => reports.push(message) } } },
   })
   return { bridge: window.workspaceHost, dataset, history, reports, events }
 }
@@ -43,6 +43,29 @@ test("the Swift bridge is absent in preview frames and other origins", () => {
     { event: "catalog", path: "/projects/p/note.mdx", data: null },
   ])
   expect(JSON.stringify(reports)).not.toContain("private-")
+})
+
+test("only a scoped native Insert command offers a block picker to the top document", async () => {
+  const choices: unknown[] = []
+  const blockPicker = { async postMessage(value: unknown) {
+    choices.push(value)
+    return { item: 1, position: 2 }
+  } }
+  for (const handler of [undefined, blockPicker]) {
+    const { bridge, events } = page(true, origin, "1", handler)
+    const commands: { pickBlock?: (options: unknown) => Promise<unknown> }[] = []
+    events.addEventListener("elaborating:chrome-command:v1", event => commands.push((event as CustomEvent).detail))
+    const request = { scope: "note", request: "tap" }
+    await bridge!.run("editor", { scope: "note", id: "insert" })
+    await bridge!.run("editor", { ...request, id: "save" })
+    await bridge!.run("editor", { ...request, id: "insert" })
+    expect(commands[0].pickBlock).toBeUndefined()
+    expect(commands[1].pickBlock).toBeUndefined()
+    if (handler) {
+      expect(await commands[2].pickBlock!({ count: 3 })).toEqual({ item: 1, position: 2 })
+      expect(choices).toEqual([{ ...request, count: 3 }])
+    } else expect(commands[2].pickBlock).toBeUndefined()
+  }
 })
 
 test("returning from a search result restores the exact history entry without exposing the query", async () => {

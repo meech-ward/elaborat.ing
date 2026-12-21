@@ -53,7 +53,7 @@ export function useNativeFileHeader(header: Header) {
       const id: unknown = event.detail.id
       const value = current.current
       if (id === "save") { if (value.save && !value.save.disabled) value.save.onSave() }
-      else if (id === "insert") window.dispatchEvent(new Event("elaborating:insert-block:v1"))
+      else if (id === "insert" && value.canInsert) window.dispatchEvent(new CustomEvent("elaborating:insert-block:v1", { detail: event.detail.pickBlock }))
       else if (id === "comments") value.comments?.()
       else if (id === "files") window.dispatchEvent(new Event("elaborating:show-files:v1"))
       else if (id === "focus") window.dispatchEvent(new Event("elaborating:toggle-focus:v1"))

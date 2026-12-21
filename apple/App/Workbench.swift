@@ -35,6 +35,7 @@ final class Workbench: NSObject, WKScriptMessageHandler {
   // WKWebView.url can be nil after a failed first request. Keep the validated
   // destination in this window only, until WebKit commits the document.
   private var pendingStart: (url: URL, request: WKNavigation?)?
+  private var insertRequest: UUID?
   private var lastGeometry = NSDictionary()
   private let exports = Exports()
   private let authentication = WebAuthentication()
@@ -68,6 +69,7 @@ final class Workbench: NSObject, WKScriptMessageHandler {
     config.limitsNavigationsToAppBoundDomains = true
     let channel = Channel()
     config.userContentController.add(channel, name: "workspace")
+    config.userContentController.addScriptMessageHandler(channel, contentWorld: .page, name: "blockPicker")
     config.userContentController.addUserScript(
       WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true)
     )
@@ -90,11 +92,53 @@ final class Workbench: NSObject, WKScriptMessageHandler {
     web.backgroundColor = .systemBackground
   }
 
-  private final class Channel: NSObject, WKScriptMessageHandler {
+  private final class Channel: NSObject, WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
     weak var destination: Workbench?
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
       destination?.userContentController(controller, didReceive: message)
     }
+
+    func userContentController(
+      _ controller: WKUserContentController,
+      didReceive message: WKScriptMessage,
+      replyHandler: @escaping @MainActor (Any?, String?) -> Void
+    ) {
+      guard let destination, message.webView === destination.web, destination.trusted(message.frameInfo),
+        let data = try? JSONSerialization.data(withJSONObject: message.body, options: [.fragmentsAllowed]),
+        data.count < 1_048_576, let options = try? JSONDecoder().decode(BlockOptions.self, from: data),
+        options.valid, destination.insertRequest == options.request
+      else {
+        replyHandler(nil, "Couldn’t open the block picker. Please try again.")
+        return
+      }
+      destination.insertRequest = nil
+      destination.present(options, reply: replyHandler)
+    }
+  }
+
+  private func present(_ options: BlockOptions, reply: @escaping @MainActor (Any?, String?) -> Void) {
+    guard state?.scope == options.scope, state?.canInsert == true,
+      let navigation, navigation.presentedViewController == nil,
+      let editor = navigation.topViewController as? Editor, editor.viewIfLoaded?.window != nil
+    else {
+      reply(nil, nil)
+      return
+    }
+    var answered = false
+    let largeText = editor.traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+    let sheet = options.sheet(largeText: largeText) { [weak self, weak editor] choice in
+      guard !answered else { return }
+      answered = true
+      guard let self, let editor, self.navigation?.topViewController === editor, self.state?.scope == options.scope,
+        self.state?.canInsert == true
+      else {
+        reply(nil, nil)
+        return
+      }
+      reply(choice, nil)
+    }
+    web.endEditing(true)
+    navigation.present(sheet, animated: true)
   }
 
   @objc private func transparencyChanged() {
@@ -126,7 +170,14 @@ final class Workbench: NSObject, WKScriptMessageHandler {
 
   func send(_ id: String, scope: UUID? = nil) {
     guard let state, scope == nil || state.scope == scope else { return }
-    run("editor", ["scope": state.scope.wire, "id": id])
+    var command = ["scope": state.scope.wire, "id": id]
+    if id == "insert" {
+      guard state.canInsert == true else { return }
+      let request = UUID()
+      insertRequest = request
+      command["request"] = request.wire
+    }
+    run("editor", command)
   }
 
   func layout(_ geometry: [String: Any]) {
@@ -340,6 +391,7 @@ extension Workbench: WKNavigationDelegate {
 
   private func resetDocument() {
     path = ""
+    insertRequest = nil
     web.isUserInteractionEnabled = true
     focused = false
     overlay = false

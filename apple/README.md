@@ -92,9 +92,21 @@ text by touch, checks bold, undo and redo, rotates with the keyboard open
 and verifies the saved Markdown after a fresh launch.
 
 For `testRenderedKeyboard`, use a fresh welcome note and the software
-keyboard. The test taps the heading and checks all three lower controls
-against the keyboard and its Done row across rotations. With
-`testNestedDocumentLinks`, the runner creates a folder and a note, opens
+keyboard. The test checks the edge controls against the keyboard and its
+Done row across rotations. Insert must appear exactly once and clear the
+heading. In a short landscape window it moves into the navigation bar.
+
+Run the following in a disposable guest with the current editor. An
+existing installation may need to accept Update ready first.
+
+- `testInsertWhileTyping` captures the heading's block position before
+  hiding the keyboard. Cancel must return to the same note in one tap.
+- `testInsertAndReopen` inserts a divider in a new note, saves it and
+  checks the Markdown after a cold launch.
+- `testInsertDrawing` searches for Drawing, checks that Insert requires an
+  eligible file and inspects the selected path in Source.
+
+With `testNestedDocumentLinks`, the runner creates a folder and a note, opens
 the note using the installed scheme after termination and again during
 editing, then checks the native parent lists. This tests content routing
 independently of HTTPS account callbacks.

@@ -28,10 +28,21 @@ test("native file actions use the active scope and report full-screen changes", 
   await page.goto(phoneOrigin + `/projects/${id}/note.mdx`)
   // The file header can change its action scope while the document's lazy
   // editor mounts. Start the interaction once its actual content is ready.
-  await expect(page.frameLocator('iframe[title="Isolated document preview"]').getByText("Read here.")).toBeVisible()
+  const frame = page.frameLocator('iframe[title="Isolated document preview"]')
+  await expect(frame.getByText("Read here.")).toBeVisible()
   await expect.poll(() => state?.type === "chrome-state" && state.state?.path).toBe("note.mdx")
   await expect.poll(() => state?.type === "chrome-state" && state.state?.actions.some(action => action.id === "view:source")).toBe(true)
   const scope = () => { if (state?.type !== "chrome-state" || !state.state) throw Error("No native header"); return state.state.scope }
+  // The shipped bridge has no native sheet callback. A single Cancel should
+  // dismiss its form without having to close an automatically focused select.
+  await expect(frame.locator(".ProseMirror")).toHaveAttribute("contenteditable", "true")
+  await expect.poll(() => state?.type === "chrome-state" && state.state?.canInsert).toBe(true)
+  await page.evaluate(chromeCommandScript(phoneOrigin, scope(), "insert"))
+  const picker = frame.getByRole("dialog", { name: "Insert block" })
+  await expect(picker).toBeVisible()
+  await expect(picker.getByRole("combobox", { name: "Block type" })).not.toBeFocused()
+  await picker.getByRole("button", { name: "Cancel" }).tap()
+  await expect(picker).toBeHidden()
   await page.evaluate(chromeCommandScript(phoneOrigin, crypto.randomUUID(), "view:source"))
   await expect(page.getByRole("textbox", { name: "Source text" })).toHaveCount(0)
   await page.evaluate(chromeCommandScript(phoneOrigin, scope(), "view:source"))
@@ -59,7 +70,6 @@ test("native file actions use the active scope and report full-screen changes", 
   await expect(source).toHaveCSS("font-size", "32px")
   await expect.poll(gutterOffset).toBeLessThan(2)
   await page.evaluate(chromeCommandScript(phoneOrigin, scope(), "view:rendered"))
-  const frame = page.frameLocator('iframe[title="Isolated document preview"]')
   await expect(frame.getByText("Read here.")).toHaveCSS("font-size", "32px")
   const callout = frame.locator('[data-component="Callout"]')
   await expect(callout.getByText("Important", { exact: true })).toHaveCSS("font-size", "30px")

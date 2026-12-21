@@ -768,9 +768,9 @@ function blockPositionAt(event: globalThis.MouseEvent | ClipboardEvent | DragEve
   const position = view.state.doc.resolve(view.posAtDOM(block, 0));
   return position.depth ? position.before(1) : position.pos;
 }
-function insertionPosition(): number | null {
+function insertionPosition(native: boolean): number | null {
   // The desktop end-of-document button retains its existing insertion point.
-  if (!matchMedia("(pointer: coarse)").matches) return null;
+  if (!native && !matchMedia("(pointer: coarse)").matches) return null;
   const view = fluidEditor?.view;
   if (!view || fluidEditor?.hasPendingEdits) return null;
   const selection = window.getSelection();
@@ -1339,7 +1339,14 @@ function onParentMessage(event: MessageEvent): void {
     return;
   }
   if (message.kind === "insert-menu") {
-    window.dispatchEvent(new Event("elaborating:insert-block:v1"));
+    // An in-flight edit has no source boundary yet. Never substitute the
+    // last block in the note for the user's current line.
+    if (fluidEditor?.hasPendingEdits) {
+      postToParent({ kind: "edit-rejected", session: message.session, revision: fluidEditor.shownRevision,
+        message: "Still applying your last edit. Try inserting the block again." });
+      return;
+    }
+    window.dispatchEvent(new CustomEvent("elaborating:insert-block:v1", { detail: message.request }));
     return;
   }
   if (message.kind === "reading-preferences") {

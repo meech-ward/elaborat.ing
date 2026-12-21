@@ -1,4 +1,5 @@
 import { useWorkbenchPresentation } from "../workbench/WorkbenchPresentation";
+import { pickBlock, type BlockRequest } from "./nativeBlockPicker";
 import { projectForEditor } from './backgroundProjection';
 import {registerComponentSurface, surfaceFor, type ComponentSurface} from '../component-links/reveal';
 /**
@@ -898,11 +899,21 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     if (port) present(port);
   }, [appearance, reading, bottomInset, topInset, immersive, textScale, readyTick, present]);
 
+  const blockRequest = useRef<BlockRequest | null>(null);
   useEffect(() => {
     if (!active || externalFrame || displayReadOnly) return;
-    const insert = () => { portRef.current?.postMessage({ kind: "insert-menu", session }); };
+    const insert = (event: Event) => {
+      const port = portRef.current;
+      if (!port) return;
+      const pick = event instanceof CustomEvent ? event.detail : null;
+      blockRequest.current = typeof pick === "function" ? { port, pick, request: crypto.randomUUID() } : null;
+      port.postMessage({ kind: "insert-menu", session, request: blockRequest.current?.request });
+    };
     window.addEventListener("elaborating:insert-block:v1", insert);
-    return () => window.removeEventListener("elaborating:insert-block:v1", insert);
+    return () => {
+      blockRequest.current = null;
+      window.removeEventListener("elaborating:insert-block:v1", insert);
+    };
   }, [active, externalFrame, displayReadOnly, session]);
 
   // The note's image pixels as of the latest render, whose sizes a whole
@@ -1322,7 +1333,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     latest.current = handlerProps;
   });
   useEffect(() => {
-    const onMessage = (event: MessageEvent) => {
+    const onMessage = (event: Pick<MessageEvent, "currentTarget" | "data">) => {
       const {
         document, exposed, componentEnvironment, allowedResourcePaths, availableResourcePaths, documentId, documentPath, externalFrame,
         onActivity, onContentHeight, onEditResource, onError, onHistory, onInsertImage, onPatch, onPendingChange,
@@ -1849,14 +1860,32 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
       }
       // A module rebuild or approval change can replace the projection while
       // the chooser is open without changing the note's source or revision.
-      const imageEditCurrent = () => {
+      const chooserCurrent = () => {
         const target = imageTarget.current, snapshot = latestDocument.current;
         return snapshotAlive.current && target.active && !latest.current.readOnly && portRef.current === port && authority.current === exposed &&
           target.documentId === documentId && target.documentPath === documentPath &&
           snapshot.text === document.text && snapshot.revision === document.revision && snapshot.format === document.format;
       };
+      if (message.kind === "insert-position") {
+        const pending = blockRequest.current;
+        if (pending?.request !== message.request || pending.port !== port) return;
+        blockRequest.current = null;
+        if (!chooserCurrent()) return;
+        void pickBlock(pending.pick, message, exposed.instrumentation.boundaries,
+          document.format === "mdx" ? exposed.components.catalog : [], availableResourcePaths ?? [],
+        ).then(choice => {
+          if (!choice) return;
+          if (!chooserCurrent() || latest.current.availableResourcePaths !== availableResourcePaths) {
+            setEditNotice("The note or its files changed. Choose a block position again.");
+            return;
+          }
+          // Run the same validation, patch, focus and undo path as the shared picker.
+          onMessage({ currentTarget: port, data: choice });
+        }).catch(() => setEditNotice("Couldn’t insert the block. Choose its type and position again."));
+        return;
+      }
       if (message.kind === 'insert-image') {
-        if (!imageEditCurrent() || !onInsertImage) { refuse('This note cannot accept images.'); return; }
+        if (!chooserCurrent() || !onInsertImage) { refuse('This note cannot accept images.'); return; }
         if (!exposed.instrumentation.boundaries.some(boundary => boundary.id === message.boundary)) {
           refuse('Choose a current document position for the image.'); return;
         }
@@ -1865,7 +1894,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           let committed = false;
           onInsertImage({files,commit:async images => {
             const target = imageTarget.current, snapshot = latestDocument.current;
-            if (committed || !imageEditCurrent()) {
+            if (committed || !chooserCurrent()) {
               setEditNotice('The note changed while choosing an image. Choose its position again.');
               return false;
             }
@@ -1886,18 +1915,18 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         return;
       }
       if (message.kind === 'image-edit') {
-        if (!imageEditCurrent()) { refuse('This note cannot change images.'); return; }
+        if (!chooserCurrent()) { refuse('This note cannot change images.'); return; }
         void import('../images/references').then(async ({parseImageReferences,imageReferencePatch}) => {
           const refs = await parseImageReferences(document.text,document.format,documentPath);
           const reference = refs.find(ref => ref.from === message.from && ref.key === message.key);
-          if (!reference || !imageEditCurrent()) throw new Error('This image changed. Choose it again.');
+          if (!reference || !chooserCurrent()) throw new Error('This image changed. Choose it again.');
           const apply = async (next: {path:string;alt:string;caption?:string} | null) => {
-            if (!imageEditCurrent()) return false;
+            if (!chooserCurrent()) return false;
             const patch = imageReferencePatch(document.text,reference,documentPath,next,document.format);
             const candidate = applySourcePatches(document,document.revision,[patch]);
             // A static image can occur inside JSX. Refuse a rewrite that its exact context cannot hold.
             await projectForEditor(candidate.text,candidate.format,exposed.components);
-            if (!imageEditCurrent()) return false;
+            if (!chooserCurrent()) return false;
             pendingFocus.current = {revision:document.revision + 1,offset:patch.from + patch.insert.length};
             const applied = imageTarget.current.onPatch(document.revision,[patch]);
             if (applied !== false) setEditNotice(null);

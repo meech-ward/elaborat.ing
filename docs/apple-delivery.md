@@ -970,6 +970,48 @@ the three release checker tests and the hosted editor checks.
 The development-signed archive from `bc1ecd3` passed verification both
 before and after copying to the local archives directory.
 
+### Compact landscape and Insert
+
+The iPhone SE simulator exposed two problems. The old keyboard check
+verified the buttons against the keyboard but missed the plus button
+covering the heading. The controls measured their available height
+after the keyboard had shortened the view. The Swift host now uses
+the full reading pane to determine orientation. If there is too little
+room to stack the controls in the gutter, Insert moves into the native
+navigation bar. The test requires exactly one Insert control and checks
+it against the heading in portrait and both landscape directions.
+
+The old Insert form focused a select as soon as it opened. WebKit
+opened a second menu over it. One tap on Cancel dismissed only that menu.
+The new Swift app presents a native form. A tap on Insert captures the
+selection before hiding the keyboard. A new position, block type or file
+changes only the pending choice. The workbench validates the choice again
+on confirmation and applies it through the same edit path as the browser.
+A change to the note or available files invalidates the choice.
+
+The picker requires both the updated app and editor. A cached prior
+editor still showed the old dropdown with Update ready on the SE.
+After relaunching, the native sheet showed After block 1 for the heading
+and Cancel returned to the note in one tap. Another run created a note,
+inserted a divider, saved it and confirmed the exact Markdown after a
+cold launch. Older apps using the updated editor still get the shared
+form. It focuses the dialog so the user can pick a field or cancel.
+
+The sample MDX note offers 67 block types. Long lists have native search.
+The test found Drawing by typing “draw” and verified that Insert stayed
+disabled until a file was selected. Source showed `sketch.excalidraw`.
+With increased contrast and Accessibility Extra Large, the medium sheet
+hid the required file row beneath the fold. The sheet now opens at the
+large detent for accessibility sizes and stacks labels above values.
+The same drawing test passed in dark appearance at that size. It requires
+the file selector to be hittable before attempting a tap.
+
+The iOS 18.6 SE also passed the project hierarchy, document and drawing
+fullscreen, scrolling, Source history, keyboard rotation and comment
+layout checks. As on iPad, the initial comment accessibility audit
+flagged an empty system keyboard suggestion. Two unmodified repeats
+passed. No audit findings were filtered.
+
 ### Remaining release checks
 
 The Air QA app has its own identifier and no Associated Domains entitlement.

@@ -88,10 +88,26 @@ final class WorkspaceEdgeControls: UIView {
     )
     setNeedsLayout()
   }
+  private var controlArea: CGRect { bounds.intersection(pane ?? bounds) }
+  private var buttonBottom: CGFloat {
+    min(controlArea.maxY - 16, bounds.maxY - safeAreaInsets.bottom)
+  }
+
+  // A docked keyboard shortens the controls without changing the reading column.
+  private var wideColumn: Bool {
+    let column = pane ?? bounds
+    return column.width > column.height
+  }
+
+  var needsInsertInBar: Bool {
+    let top = max(controlArea.minY, safeAreaInsets.top)
+    return wideColumn && buttonBottom - 48 - 56 < top + 8
+  }
+
   override func layoutSubviews() {
     super.layoutSubviews()
     let safe = safeAreaInsets
-    let area = bounds.intersection(pane ?? bounds)
+    let area = controlArea
     guard !area.isEmpty else { return }
     func place(x: CGFloat, y: CGFloat, edge: UIRectEdge) -> CGRect {
       let frame = CGRect(x: x, y: y, width: 48, height: 48)
@@ -99,7 +115,7 @@ final class WorkspaceEdgeControls: UIView {
     }
     let left = max(area.minX + 16, safe.left)
     let right = min(area.maxX - 16, bounds.maxX - safe.right)
-    let bottom = min(area.maxY - 16, bounds.maxY - safe.bottom)
+    let bottom = buttonBottom
     // The canvas reserves each lower corner beside its centered tool strip.
     // Applying the side bar's inset here would put Full screen over More tools.
     let lowerLeft = canvas ? area.minX + 16 : left
@@ -108,7 +124,7 @@ final class WorkspaceEdgeControls: UIView {
     mode.frame = place(x: lowerLeft, y: bottom - 48, edge: .bottom)
     // In landscape the reading column is centered. Group the two editing
     // actions in the side gutter so Insert cannot cover the middle of a line.
-    if area.width > area.height && mode.frame.minY - 56 >= max(area.minY, safe.top) + 8 {
+    if wideColumn && !needsInsertInBar {
       insert.frame = place(x: left, y: mode.frame.minY - 56, edge: .bottom)
     }
     else {

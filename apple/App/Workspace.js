@@ -108,7 +108,15 @@
           if (input.action === "open") dispatch("chrome-probe")
           return result
         }
-        case "editor": dispatch("chrome-command", input); break
+        case "editor": {
+          const picker = webkit.messageHandlers.blockPicker
+          if (compatible && input.id === "insert" && input.request && picker) {
+            const {request, scope} = input
+            dispatch("chrome-command", {scope, id: "insert",
+              pickBlock: options => picker.postMessage({scope, request, ...options})})
+          } else dispatch("chrome-command", input)
+          break
+        }
         case "probe": catalog(); dispatch("chrome-probe"); dispatch("library-probe"); dispatch("project-status-probe"); break
         case "lifecycle": dispatch(input.active ? "foreground" : "background"); break
         case "forget": localStorage.removeItem(forgetPrefix + input.partition); break

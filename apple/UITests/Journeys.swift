@@ -980,12 +980,129 @@ final class Journeys: XCTestCase {
       let ready = XCTNSPredicateExpectation(predicate: visible, object: nil)
       XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 8), .completed, app.debugDescription)
       capture("rendered-keyboard-\(orientation.rawValue)")
+      XCTAssertTrue(heading.exists, app.debugDescription)
+      XCTAssertEqual(self.app.buttons.matching(identifier: "Insert block").count, 1)
+      XCTAssertFalse(insert.frame.intersects(heading.frame), "Insert covers the active heading")
     }
     dismiss.tap()
     XCTAssertTrue(keyboard.waitForNonExistence(timeout: 8))
     XCTAssertTrue(dismiss.waitForNonExistence(timeout: 5))
     XCTAssertEqual(original.midY, insert.frame.midY, accuracy: 2)
     XCTAssertTrue(app.buttons["Share a copy"].isHittable)
+  }
+
+  func testInsertWhileTyping() {
+    enter()
+    open("welcome.mdx")
+    choose("Rendered")
+    let heading = target("Welcome to elaborat.ing")
+    XCTAssertTrue(heading.waitForExistence(timeout: 12))
+    heading.tap()
+    let keyboard = softwareKeyboard()
+    defer { XCUIDevice.shared.orientation = .portrait }
+    rotateWindow(to: .landscapeRight)
+    let insert = app.buttons["Insert block"]
+    XCTAssertTrue(insert.wait(for: \.isHittable, toEqual: true, timeout: 8))
+    XCTAssertFalse(insert.frame.intersects(heading.frame))
+    insert.tap()
+    let cancel = app.buttons["Cancel"].firstMatch
+    XCTAssertTrue(cancel.waitForExistence(timeout: 10), app.debugDescription)
+    XCTAssertTrue(keyboard.waitForNonExistence(timeout: 8))
+    XCTAssertTrue(app.navigationBars["Insert block"].exists, app.debugDescription)
+    XCTAssertEqual(app.buttons["Position"].value as? String, "After block 1")
+    capture("insert-landscape")
+    XCTAssertTrue(cancel.isHittable)
+    cancel.tap()
+    XCTAssertTrue(cancel.waitForNonExistence(timeout: 8))
+    XCTAssertTrue(heading.waitForExistence(timeout: 8))
+    XCTAssertTrue(insert.waitForExistence(timeout: 8))
+    capture("insert-cancelled")
+  }
+
+  func testInsertAndReopen() {
+    enter()
+    let name = "Blocks " + UUID().uuidString.prefix(5)
+    createItem("New note", name: name)
+    XCTAssertTrue(app.buttons["File actions"].waitForExistence(timeout: 15))
+    choose("Rendered")
+    let insert = app.buttons["Insert block"]
+    XCTAssertTrue(insert.wait(for: \.isHittable, toEqual: true, timeout: 12), app.debugDescription)
+    insert.tap()
+    let sheet = app.navigationBars["Insert block"]
+    XCTAssertTrue(sheet.waitForExistence(timeout: 10), app.debugDescription)
+    capture("insert-sheet")
+    let type = app.buttons["Block type"]
+    XCTAssertTrue(type.waitForExistence(timeout: 6), app.debugDescription)
+    type.tap()
+    let divider = app.buttons["Divider"]
+    XCTAssertTrue(divider.waitForExistence(timeout: 6), app.debugDescription)
+    capture("insert-types")
+    divider.tap()
+    let confirm = sheet.buttons["Insert"]
+    XCTAssertTrue(confirm.wait(for: \.isHittable, toEqual: true, timeout: 6), app.debugDescription)
+    XCTAssertEqual(type.value as? String, "Divider")
+    capture("insert-divider")
+    confirm.tap()
+    XCTAssertTrue(sheet.waitForNonExistence(timeout: 8))
+    let save = app.buttons["Save"]
+    XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 12), app.debugDescription)
+    capture("insert-applied")
+    choose("Source")
+    let marker = target("Source text").staticTexts["---"].firstMatch
+    XCTAssertTrue(marker.waitForExistence(timeout: 12), app.debugDescription)
+    save.tap()
+    XCTAssertTrue(save.waitForNonExistence(timeout: 12))
+    backFromEditor()
+    XCTAssertTrue(file(name + ".mdx").waitForExistence(timeout: 10))
+    app.terminate()
+    enter()
+    open(name + ".mdx")
+    choose("Source")
+    XCTAssertTrue(marker.waitForExistence(timeout: 12), app.debugDescription)
+    capture("insert-reopened")
+  }
+
+  func testInsertDrawing() {
+    enter()
+    let name = "Drawing " + UUID().uuidString.prefix(5)
+    createItem("New note", name: name)
+    XCTAssertTrue(app.buttons["File actions"].waitForExistence(timeout: 15))
+    choose("Rendered")
+    let insert = app.buttons["Insert block"]
+    XCTAssertTrue(insert.wait(for: \.isHittable, toEqual: true, timeout: 12))
+    insert.tap()
+    let sheet = app.navigationBars["Insert block"]
+    XCTAssertTrue(sheet.waitForExistence(timeout: 10), app.debugDescription)
+    app.buttons["Block type"].tap()
+    let search = app.searchFields.firstMatch
+    XCTAssertTrue(search.waitForExistence(timeout: 8), app.debugDescription)
+    search.tap()
+    search.typeText("draw")
+    let drawing = app.buttons["Drawing"].firstMatch
+    XCTAssertTrue(drawing.wait(for: \.isHittable, toEqual: true, timeout: 8), app.debugDescription)
+    capture("insert-search")
+    drawing.tap()
+    let confirm = sheet.buttons["Insert"]
+    let file = app.buttons["Resource file"]
+    XCTAssertTrue(file.wait(for: \.isHittable, toEqual: true, timeout: 8), app.debugDescription)
+    XCTAssertFalse(confirm.isEnabled)
+    capture("insert-requires-file")
+    file.tap()
+    let sketch = app.buttons["sketch.excalidraw"].firstMatch
+    XCTAssertTrue(sketch.wait(for: \.isHittable, toEqual: true, timeout: 8), app.debugDescription)
+    sketch.tap()
+    XCTAssertTrue(confirm.wait(for: \.isEnabled, toEqual: true, timeout: 8), app.debugDescription)
+    XCTAssertEqual(file.value as? String, "sketch.excalidraw")
+    capture("insert-file")
+    confirm.tap()
+    XCTAssertTrue(sheet.waitForNonExistence(timeout: 8))
+    XCTAssertTrue(app.buttons["Save"].wait(for: \.isEnabled, toEqual: true, timeout: 12), app.debugDescription)
+    choose("Source")
+    let source = target("Source text")
+    XCTAssertTrue(source.waitForExistence(timeout: 12))
+    let resource = source.staticTexts.matching(NSPredicate(format: "label CONTAINS 'sketch.excalidraw'")).firstMatch
+    XCTAssertTrue(resource.waitForExistence(timeout: 12), app.debugDescription)
+    capture("insert-drawing-source")
   }
 
   func testReadingGestures() {
