@@ -1,0 +1,91 @@
+import Foundation
+
+/// The configured origin also identifies the persistent WebKit and native recovery stores.
+public struct WorkspaceSite: Sendable {
+  public let home: URL
+  public let host: String
+  public let origin: String
+  public let port: Int
+  public static let localProject = "6c0ca1a0-0000-4000-8000-000000000001"
+
+  public init?(host: String, port: Int = 443) {
+    guard !host.isEmpty,
+      host.utf8.allSatisfy({ (97...122).contains($0) || (48...57).contains($0) || $0 == 46 || $0 == 45 }),
+      (1...65535).contains(port)
+    else { return nil }
+    let origin = "https://" + host + (port == 443 ? "" : ":\(port)")
+    guard let home = URL(string: origin + "/"), home.host == host else { return nil }
+    self.home = home
+    self.host = host
+    self.port = port
+    self.origin = origin
+  }
+
+  #if DEBUG
+    /// The fixture is compiled only in a separate development copy of the application.
+    public static var guestFixture: WorkspaceSite {
+      WorkspaceSite(loopback: URL(string: "http://localhost:48475/")!)
+    }
+
+    private init(loopback: URL) {
+      home = loopback
+      host = "localhost"
+      port = 48475
+      origin = String(loopback.absoluteString.dropLast())
+    }
+  #endif
+
+  public func owns(_ url: URL) -> Bool {
+    url.scheme?.lowercased() == home.scheme && url.host?.lowercased() == host && (url.port ?? 443) == port
+      && url.user == nil && url.password == nil
+  }
+
+  /// Only HTTPS callbacks can carry authentication parameters. Pass them directly to the web client.
+  public func incoming(_ url: URL) -> URL? {
+    guard url.user == nil, url.password == nil else { return nil }
+    let appScheme = home.scheme == "http" ? "elaborating-qa" : "elaborating"
+    if url.scheme?.lowercased() == appScheme {
+      guard let host = url.host?.lowercased(), host == "projects" || host == "s",
+        url.port == nil, url.query == nil, url.fragment == nil,
+        let resolved = URL(string: origin + "/" + host + url.path(percentEncoded: true))?.standardized,
+        contentLink(resolved), resolved.path.hasPrefix("/" + host + "/")
+      else { return nil }
+      return resolved
+    }
+    guard owns(url) else { return nil }
+    switch url.path(percentEncoded: true) {
+    case "/sign-in", "/update-password": return url
+    default: return contentLink(url) ? url : nil
+    }
+  }
+
+  public func shareable(_ url: URL) -> URL? {
+    guard owns(url), url.path == "/" || contentLink(url),
+      url.pathComponents.dropFirst().prefix(2) != ["projects", Self.localProject],
+      var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
+    else { return nil }
+    parts.query = nil
+    parts.fragment = nil
+    return parts.url
+  }
+
+  public func isAuthorization(_ url: URL, authHost: String) -> Bool {
+    guard let auth = WorkspaceSite(host: authHost), auth.owns(url),
+      url.path(percentEncoded: true) == "/auth/v1/authorize",
+      let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+      let redirect = items.first(where: { $0.name == "redirect_to" })?.value,
+      let callback = URL(string: redirect), owns(callback), callback.path(percentEncoded: true) == "/sign-in"
+    else { return false }
+    return true
+  }
+
+  private func contentLink(_ url: URL) -> Bool {
+    let parts = url.path(percentEncoded: true).split(separator: "/", omittingEmptySubsequences: false)
+    return parts.count >= 3 && parts[0].isEmpty && (parts[1] == "projects" || parts[1] == "s")
+      && !parts[2].isEmpty
+      && parts.dropFirst().allSatisfy {
+        guard let component = $0.removingPercentEncoding else { return false }
+        return component != "." && component != ".." && !component.contains("\\") && !component.contains("/")
+      }
+  }
+}
