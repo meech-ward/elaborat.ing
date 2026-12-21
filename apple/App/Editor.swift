@@ -18,7 +18,7 @@ final class Editor: UIViewController {
   private var previous: DocumentState?
   private var previousKeyboard = false
   private var state: DocumentState? { opened ? session.state : nil }
-  private var immersive: Bool { session.focused || session.overlay || state?.surface == "canvas" }
+  private var immersive: Bool { session.focused || session.overlay || controls.canvas }
   override var prefersStatusBarHidden: Bool { immersive }
   override var prefersHomeIndicatorAutoHidden: Bool { immersive }
   override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge {
@@ -215,6 +215,9 @@ final class Editor: UIViewController {
       navigationController?.popViewController(animated: true)
       return
     }
+    // A modal menu withdraws commands without changing the visible surface.
+    // Keep the canvas edge to edge until the editor reports a different mode.
+    if let state { controls.canvas = state.surface == "canvas" }
     let hidden = immersive || (session.scrolled && !keyboard)
     if let nav = navigationController, nav.isNavigationBarHidden != hidden {
       nav.setNavigationBarHidden(
@@ -250,7 +253,6 @@ final class Editor: UIViewController {
     let choices = state.actions.filter { $0.id.hasPrefix("view:") }
     controls.actions = choices.map { ["id": $0.id, "label": $0.label, "checked": $0.checked ?? false] }
     controls.canInsert = state.canInsert == true
-    controls.canvas = state.surface == "canvas"
     controls.showSave = state.dirty
     controls.saveEnabled = state.saveEnabled
     var commands: [UIMenuElement] = state.actions.map { item in

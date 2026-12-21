@@ -63,3 +63,28 @@ test("the Swift reading sheet changes the shared appearance and restores it on l
   await expect.poll(() => report(page, "display-state")).toMatchObject(input)
   await expect(page.locator("html")).toHaveAttribute("data-appearance-mode", "dark")
 })
+
+test("the drawing tools menu clears the native bar in both orientations", async ({ page }) => {
+  const fake = await fakeSupabase(page, { origin: phoneBackend })
+  const id = crypto.randomUUID()
+  const remote = fake.server.remote(person.id)
+  await remote.createProject(id, "Drawing tools")
+  const content = JSON.stringify({ type: "excalidraw", version: 2, elements: [], files: {}, appState: {} })
+  await remote.saveFiles(id, crypto.randomUUID(), [{ op: "put", path: "sketch.excalidraw", content }])
+  await signedIn(page)
+  await install(page)
+  await page.goto(phoneOrigin + "/projects/" + id + "/sketch.excalidraw")
+  const tools = page.getByRole("button", { name: "More tools", exact: true })
+  await expect(tools).toBeVisible({ timeout: 35_000 })
+  for (const [width, height, top, side] of [[420, 912, 116, 0], [912, 420, 48, 62]]) {
+    await page.setViewportSize({ width, height })
+    const safe = { top: side ? 0 : 62, bottom: 18, left: side, right: side }
+    await send(page, "geometry", { ...safe, top, width, height, safe, restingTop: top, textScale: 1 })
+    await tools.click()
+    const fit = page.getByRole("menuitem", { name: "Fit drawing", exact: true })
+    await expect(fit).toBeVisible()
+    await expect.poll(async () => (await fit.boundingBox())!.y).toBeGreaterThanOrEqual(top)
+    await fit.tap()
+    await expect(fit).toBeHidden()
+  }
+})

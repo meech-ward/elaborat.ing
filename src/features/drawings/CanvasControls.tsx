@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore, type RefObject } from "react";
 import { Scan, Volume2, VolumeX } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useWorkbenchPresentation } from "../workbench/WorkbenchPresentation";
 import { cn } from "@/lib/utils";
 import {
   CanvasIsland,
@@ -93,6 +94,10 @@ export function CanvasControls({
   sound?: { store: SketchSoundStore; onToggle: () => void } | null;
 }) {
   const ui = useSyncExternalStore(store.subscribe, store.get, store.get);
+  // The menu is portaled above the canvas but still below the native bar.
+  // Keep its first actions in reach, including when the menu needs to scroll.
+  const { topInset } = useWorkbenchPresentation();
+  const collisionPadding = size === "touch" && topInset ? { top: topInset, left: 8, right: 8, bottom: 8 } : undefined;
   // Read when More tools opens: undo and redo are Excalidraw's own state.
   const [history, setHistory] = useState({ undo: false, redo: false });
   const apple = isApplePlatform();
@@ -220,7 +225,7 @@ export function CanvasControls({
               setHistory(commands.history());
               focusAfter(null);
             }}
-            contentProps={{ finalFocus }}
+            contentProps={{ finalFocus, collisionPadding }}
           />
         </CanvasIsland>
       )}

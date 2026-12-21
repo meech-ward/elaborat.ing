@@ -50,8 +50,8 @@
     "name": "Excalidraw, D2 diagrams and drawing playback",
     "delivery": "shared",
     "surfaces": ["src/features/drawings", "src/features/structured", "src/features/sketch"],
-    "checks": ["tests/mobile/editor-exports.spec.ts", "tests/browser/drawing-editing.spec.ts", "tests/browser/drawing-images.spec.ts", "tests/browser/diagram-editing.spec.ts", "tests/browser/canvas-split.spec.ts", "tests/browser/embed.spec.ts"],
-    "deviceCheck": "Draw with touch, pan and zoom, regenerate a D2 diagram and reopen the saved canvas."
+    "checks": ["tests/mobile/apple-workbench.spec.ts", "tests/mobile/c5-canvas.spec.ts", "tests/mobile/editor-exports.spec.ts", "tests/browser/drawing-editing.spec.ts", "tests/browser/drawing-images.spec.ts", "tests/browser/diagram-editing.spec.ts", "tests/browser/canvas-split.spec.ts", "tests/browser/embed.spec.ts"],
+    "deviceCheck": "Draw with touch, pan and zoom, regenerate a D2 diagram and reopen the saved canvas. On iOS run testDrawingFit and testEmbeddedDrawing. Fit must sit below the navigation bar and respond to a tap in portrait and landscape."
   },
   {
     "name": "Project images",

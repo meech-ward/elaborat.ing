@@ -11,6 +11,23 @@ private struct FileTarget {
   var input: [String: Any] { ["path": path, "folder": isFolder, "key": key.wire] }
 }
 
+private enum FileOperation: String {
+  case rename, move, duplicate
+  case importFile = "import"
+  case reviewDeletion = "review-delete"
+  case confirmDeletion = "confirm-delete"
+
+  var failureTitle: String {
+    switch self {
+    case .rename: "Couldn’t rename item"
+    case .move: "Couldn’t move item"
+    case .duplicate: "Couldn’t duplicate file"
+    case .importFile: "Couldn’t import file"
+    case .reviewDeletion, .confirmDeletion: "Couldn’t delete item"
+    }
+  }
+}
+
 private struct FileResult: Decodable {
   let error: String?
   let token: UUID?
@@ -28,13 +45,13 @@ extension Folder: UIDocumentPickerDelegate {
     if !isFolder {
       choices.append(
         UIAction(title: "Duplicate", image: UIImage(systemName: "plus.square.on.square")) { [weak self] _ in
-          self?.perform("duplicate", on: target)
+          self?.perform(.duplicate, on: target)
         }
       )
     }
     choices.append(
       UIAction(title: "Delete", image: UIImage(systemName: "trash"), attributes: .destructive) {
-        [weak self] _ in self?.perform("review-delete", on: target)
+        [weak self] _ in self?.perform(.reviewDeletion, on: target)
       }
     )
     return UIMenu(title: target.name, children: choices)
@@ -52,7 +69,7 @@ extension Folder: UIDocumentPickerDelegate {
     dialog.addAction(UIAlertAction(title: "Cancel", style: .cancel))
     let accept = UIAlertAction(title: "Rename", style: .default) { [weak self, weak dialog] _ in
       guard let name = dialog?.textFields?.first?.text, name != target.name else { return }
-      self?.perform("rename", on: target, extra: ["name": name])
+      self?.perform(.rename, on: target, extra: ["name": name])
     }
     dialog.addAction(accept)
     dialog.preferredAction = accept
@@ -64,7 +81,7 @@ extension Folder: UIDocumentPickerDelegate {
 
   private func move(_ target: FileTarget) {
     let picker = MoveLocation(workspace: workspace, key: target.key, source: target.path) { [weak self] folder in
-      self?.perform("move", on: target, extra: ["into": folder])
+      self?.perform(.move, on: target, extra: ["into": folder])
     }
     let host = UIHostingController(rootView: picker)
     host.modalPresentationStyle = .formSheet
@@ -85,16 +102,16 @@ extension Folder: UIDocumentPickerDelegate {
     dialog.addAction(UIAlertAction(title: "Cancel", style: .cancel))
     dialog.addAction(
       UIAlertAction(title: "Delete", style: .destructive) { [weak self] _ in
-        self?.perform("confirm-delete", on: target, extra: ["token": token.wire])
+        self?.perform(.confirmDeletion, on: target, extra: ["token": token.wire])
       }
     )
     present(dialog, animated: true)
   }
 
-  private func perform(_ action: String, on target: FileTarget, extra: [String: Any] = [:]) {
+  private func perform(_ action: FileOperation, on target: FileTarget, extra: [String: Any] = [:]) {
     guard !organizing, navigationController?.topViewController === self else { return }
     guard catalog?.key == target.key, catalog?.canManage == true else {
-      workspace.navigation?.showProblem("The project changed. Choose the item again.")
+      workspace.navigation?.showProblem("The project changed. Choose the item again.", title: action.failureTitle)
       return
     }
     organizing = true
@@ -102,12 +119,12 @@ extension Folder: UIDocumentPickerDelegate {
       defer { organizing = false }
       do {
         var input = target.input
-        input["action"] = action
+        input["action"] = action.rawValue
         input.merge(extra) { _, value in value }
         let result = try await workspace.request("files", input, as: FileResult.self)
         guard navigationController?.topViewController === self else { return }
         if let error = result.error { throw WorkspaceFailure.message(error) }
-        if action == "review-delete" {
+        if action == .reviewDeletion {
           guard catalog?.key == target.key else { throw WorkspaceFailure.unavailable }
           confirmDeletion(target, result: result)
         }
@@ -117,7 +134,7 @@ extension Folder: UIDocumentPickerDelegate {
       }
       catch {
         if navigationController?.topViewController === self {
-          workspace.navigation?.showProblem(error.localizedDescription)
+          workspace.navigation?.showProblem(error.localizedDescription, title: action.failureTitle)
         }
       }
     }
@@ -141,10 +158,10 @@ extension Folder: UIDocumentPickerDelegate {
       do {
         let text = try await readImport(url)
         let target = FileTarget(key: key, path: path, isFolder: true)
-        perform("import", on: target, extra: ["dir": path, "name": url.lastPathComponent, "text": text])
+        perform(.importFile, on: target, extra: ["dir": path, "name": url.lastPathComponent, "text": text])
       }
       catch {
-        workspace.navigation?.showProblem(error.localizedDescription)
+        workspace.navigation?.showProblem(error.localizedDescription, title: FileOperation.importFile.failureTitle)
       }
     }
   }

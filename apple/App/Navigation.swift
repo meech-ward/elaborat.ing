@@ -272,12 +272,12 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
 
   func loadingFailed(_ message: String) {
     fallback?.cancel()
-    showProblem(message, retry: true)
+    showProblem(message, title: "Workspace unavailable", retry: true)
   }
 
-  func showProblem(_ message: String, retry: Bool = false) {
+  func showProblem(_ message: String, title: String? = nil, retry: Bool = false) {
     guard presentedViewController == nil else { return }
-    let alert = UIAlertController(title: "Workspace unavailable", message: message, preferredStyle: .alert)
+    let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
     if retry {
       alert.addAction(
         UIAlertAction(title: "Try again", style: .default) { [weak self] _ in

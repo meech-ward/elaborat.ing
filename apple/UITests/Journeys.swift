@@ -501,6 +501,64 @@ final class Journeys: XCTestCase {
     XCTAssertTrue(file("flow.d2").waitForExistence(timeout: 12), app.debugDescription)
   }
 
+  func testDrawingFit() {
+    enter()
+    open("sketch.excalidraw")
+    let tools = target("More tools")
+    XCTAssertTrue(tools.waitForExistence(timeout: 20))
+    if app.buttons["Got it"].exists { app.buttons["Got it"].tap() }
+    let actions = app.buttons["File actions"]
+    defer { XCUIDevice.shared.orientation = .portrait }
+    for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] {
+      XCUIDevice.shared.orientation = orientation
+      XCTAssertTrue(actions.waitForExistence(timeout: 12), app.debugDescription)
+      let headerBottom = actions.frame.maxY
+      tools.tap()
+      let fit = target("Fit drawing")
+      XCTAssertTrue(fit.waitForExistence(timeout: 12), app.debugDescription)
+      capture("fit-menu-\(orientation.rawValue)")
+      // WebKit can report an item as hittable even when UIKit covers it.
+      XCTAssertFalse(app.navigationBars.firstMatch.exists)
+      XCTAssertGreaterThanOrEqual(fit.frame.minY, headerBottom)
+      fit.tap()
+      XCTAssertTrue(fit.waitForNonExistence(timeout: 8))
+      XCTAssertTrue(tools.isHittable)
+      capture("drawing-fit-\(orientation.rawValue)")
+    }
+  }
+
+  func testEmbeddedDrawing() {
+    enter()
+    open("welcome.mdx")
+    choose("Rendered")
+    let drawing = target("View drawing sketch.excalidraw")
+    XCTAssertTrue(drawing.waitForExistence(timeout: 20), app.debugDescription)
+    drawing.tap()
+    let zoom = target("Zoom in")
+    XCTAssertTrue(zoom.waitForExistence(timeout: 15), app.debugDescription)
+    zoom.tap()
+    capture("embedded-zoom")
+    let expand = target("Full screen")
+    XCTAssertTrue(expand.isHittable)
+    let location = expand.frame
+    expand.tap()
+    let exit = target("Exit full screen")
+    XCTAssertTrue(exit.waitForExistence(timeout: 10), app.debugDescription)
+    XCTAssertTrue(zoom.waitForNonExistence(timeout: 6))
+    XCTAssertEqual(exit.frame.midX, location.midX, accuracy: 2)
+    XCTAssertEqual(exit.frame.midY, location.midY, accuracy: 2)
+    capture("embedded-focus")
+    exit.tap()
+    XCTAssertTrue(zoom.waitForExistence(timeout: 10))
+    target("Fit").tap()
+    capture("embedded-fit")
+    target("Close").tap()
+    XCTAssertTrue(zoom.waitForNonExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["Insert block"].waitForExistence(timeout: 10))
+    XCTAssertTrue(drawing.isHittable)
+    capture("embedded-return")
+  }
+
   func testCanvasFocus() {
     enter()
     open("sketch.excalidraw")
