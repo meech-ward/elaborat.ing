@@ -1,4 +1,5 @@
 import UIKit
+import WorkspaceKit
 
 /// The library is a real destination. A temporary command scope expires on departure,
 /// while the presentation identity preserves the visible project across a round trip.
@@ -182,6 +183,7 @@ final class Projects: UITableViewController, UISearchResultsUpdating, UISearchCo
         workspace.navigate(to: workspace.site.home.appending(path: "search"))
       }
     )
+    if let newWindow = navigation?.newWindowAction { actions.append(newWindow) }
     if workspace.display != nil {
       actions.append(
         UIAction(title: "Display & Reading", image: UIImage(systemName: "textformat.size")) { [weak self] _ in
@@ -353,7 +355,9 @@ final class Projects: UITableViewController, UISearchResultsUpdating, UISearchCo
       return
     }
     switch item {
-    case .local: perform(["action": "local"])
+    case .local:
+      if let id = UUID(uuidString: WorkspaceSite.localProject), navigation?.showOpenProject(id) == true { return }
+      perform(["action": "local"])
     case .signIn: perform(["action": "sign-in"])
     case .register: perform(["action": "sign-up"])
     case .create: prompt(create: true)
@@ -362,7 +366,7 @@ final class Projects: UITableViewController, UISearchResultsUpdating, UISearchCo
     case .retry: workspace.run("navigate", ["action": "reload"])
     case .message: break
     case .project(let row):
-      guard row.available else { return }
+      guard row.available, navigation?.showOpenProject(row.id) != true else { return }
       perform(["action": "open", "projectId": row.id.wire])
     }
   }

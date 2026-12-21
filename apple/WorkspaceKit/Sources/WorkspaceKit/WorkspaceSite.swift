@@ -62,6 +62,15 @@ public struct WorkspaceSite: Sendable {
     }
   }
 
+  /// A scene can reopen a local document. Keep account responses and
+  /// parameters out of the activity that UIKit may retain for the window.
+  public func documentLink(_ url: URL, in project: UUID) -> URL? {
+    guard let target = incoming(url) else { return nil }
+    let path = target.path(percentEncoded: true)
+    guard case .project(project, .some) = WorkspaceRoute(path: path) else { return nil }
+    return URL(string: origin + path)
+  }
+
   public func shareable(_ url: URL) -> URL? {
     guard owns(url), url.path == "/" || contentLink(url),
       url.pathComponents.dropFirst().prefix(2) != ["projects", Self.localProject],

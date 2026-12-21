@@ -85,6 +85,19 @@ the note using the installed scheme after termination and again during
 editing, then checks the native parent lists. This tests content routing
 independently of HTTPS account callbacks.
 
+Use `testDocumentLinkWithDraft` to interrupt an unsaved Source edit with
+a second note’s link. It verifies the original draft, saves it and checks
+the text after launch. The rotation tests check the actual app window.
+A successful request to rotate the device alone cannot establish landscape
+support. `testDrawingControls` also checks More tools against the native
+Full screen button and taps Fit drawing.
+
+On a disposable iPad simulator with the hosted build, run
+`testTabletProjectWindows` in isolation. It opens a second window from a
+note with unsaved text. Selecting that project should bring the original
+window forward with the edit intact. The local loopback fixture serves
+one window per process and is unsuitable for this test.
+
 ### Release verification
 
 Run `bun QA/verify-release.ts --host-only` before archiving. Run
@@ -92,7 +105,9 @@ Run `bun QA/verify-release.ts --host-only` before archiving. Run
 candidate. Both commands are read-only. They verify the hosted workbench's
 compatibility marker, the callback paths and credential associations.
 The second checks the code signature, team, bundle, upgrade origin,
-registered content link scheme, embedded resources and signed Associated Domains. A missing compatibility
+registered content link scheme, embedded resources, persisted scene name,
+delegate class, iPad window support and signed Associated Domains.
+A missing compatibility
 marker leaves the standard web interface in control on the device.
 Do not use the Expo release script for this target.
 

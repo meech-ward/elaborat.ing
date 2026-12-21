@@ -1,12 +1,31 @@
 import { expect, test } from "bun:test"
 import { readFileSync } from "node:fs"
-import { checkSignature, checkWorkbench } from "./verify-release"
+import { checkScenes, checkSignature, checkWorkbench } from "./verify-release"
 import { releaseTeam } from "../../mobile/scripts/testflight"
 
 test("the shared entry point advertises the controls this shell requires", () => {
   const index = readFileSync(new URL("../../index.html", import.meta.url), "utf8")
   expect(() => checkWorkbench(index)).not.toThrow()
   expect(() => checkWorkbench("<html><head></head></html>")).toThrow("Swift project browser")
+})
+
+test("the installed scene identity survives an upgrade and supports iPad windows", () => {
+  const scene = { UISceneConfigurationName: "Default Configuration", UISceneDelegateClassName: "elaborating.SceneDelegate" }
+  const info = {
+    UIApplicationSceneManifest: {
+      UIApplicationSupportsMultipleScenes: true,
+      UISceneConfigurations: { UIWindowSceneSessionRoleApplication: [scene] },
+    },
+  }
+  expect(() => checkScenes(info)).not.toThrow()
+  expect(() => checkScenes({})).toThrow("restore build 4")
+  info.UIApplicationSceneManifest.UIApplicationSupportsMultipleScenes = false
+  expect(() => checkScenes(info)).toThrow("iPad window")
+  scene.UISceneDelegateClassName = "Elaborating.SceneDelegate"
+  expect(() => checkScenes(info)).toThrow("restore build 4")
+  scene.UISceneDelegateClassName = "elaborating.SceneDelegate"
+  scene.UISceneConfigurationName = "Default"
+  expect(() => checkScenes(info)).toThrow("restore build 4")
 })
 
 test("an unsigned QA origin or missing passkey domain prevents an archive passing", () => {

@@ -18,6 +18,22 @@ export function checkWorkbench(html: string) {
   }
 }
 
+// A device upgrading from build 4 can reconnect to a persisted scene by name.
+export function checkScenes(info: Record<string, unknown>) {
+  const manifest = info.UIApplicationSceneManifest as {
+    UIApplicationSupportsMultipleScenes?: boolean
+    UISceneConfigurations?: {
+      UIWindowSceneSessionRoleApplication?: { UISceneConfigurationName?: string, UISceneDelegateClassName?: string }[]
+    }
+  } | undefined
+  const application = manifest?.UISceneConfigurations?.UIWindowSceneSessionRoleApplication?.[0]
+  if (application?.UISceneConfigurationName !== "Default Configuration" ||
+    application.UISceneDelegateClassName !== "elaborating.SceneDelegate") {
+    throw new Error("The scene configuration cannot restore build 4 windows.")
+  }
+  if (manifest?.UIApplicationSupportsMultipleScenes !== true) throw new Error("Missing iPad window support.")
+}
+
 export function checkSignature(info: Record<string, unknown>, signature: Record<string, unknown>) {
   if (info.CFBundleIdentifier !== bundle || signature["application-identifier"] !== appID ||
     signature["com.apple.developer.team-identifier"] !== team) throw new Error("Check the application ID and team.")
@@ -47,7 +63,9 @@ function checkArchive(archive: string) {
     execFileSync("codesign", ["-d", "--entitlements", der, "--der", app])
     execFileSync("derq", ["query", "-i", der, "--xml", "-o", xml])
     const plist = (file: string) => JSON.parse(execFileSync("plutil", ["-convert", "json", "-o", "-", file], { encoding: "utf8" }))
-    checkSignature(plist(join(app, "Info.plist")), plist(xml))
+    const info = plist(join(app, "Info.plist"))
+    checkSignature(info, plist(xml))
+    checkScenes(info)
   } finally {
     rmSync(scratch, { recursive: true, force: true })
   }

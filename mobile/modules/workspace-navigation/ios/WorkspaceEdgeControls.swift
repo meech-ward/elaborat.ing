@@ -3,6 +3,8 @@ import UIKit
 /// Device controls are siblings of the editor, never children of its scroll view.
 final class WorkspaceEdgeControls: UIView {
   var action: ((String) -> Void)?
+  var pane: CGRect?
+  var clearObstructions: ((CGRect, CGRect, UIRectEdge) -> CGRect)?
   private let focus = UIButton(type: .system)
   private let insert = UIButton(type: .system)
   var canInsert = false
@@ -89,25 +91,35 @@ final class WorkspaceEdgeControls: UIView {
   override func layoutSubviews() {
     super.layoutSubviews()
     let safe = safeAreaInsets
-    let left = max(16, safe.left)
-    let right = max(16, safe.right)
-    let bottom: CGFloat = max(16, safe.bottom)
-    focus.frame = CGRect(x: bounds.width - right - 48, y: bounds.height - bottom - 48, width: 48, height: 48)
-    mode.frame = CGRect(x: left, y: bounds.height - bottom - 48, width: 48, height: 48)
+    let area = bounds.intersection(pane ?? bounds)
+    guard !area.isEmpty else { return }
+    func place(x: CGFloat, y: CGFloat, edge: UIRectEdge) -> CGRect {
+      let frame = CGRect(x: x, y: y, width: 48, height: 48)
+      return clearObstructions?(frame, area, edge) ?? frame
+    }
+    let left = max(area.minX + 16, safe.left)
+    let right = min(area.maxX - 16, bounds.maxX - safe.right)
+    let bottom = min(area.maxY - 16, bounds.maxY - safe.bottom)
+    // The canvas reserves each lower corner beside its centered tool strip.
+    // Applying the side bar's inset here would put Full screen over More tools.
+    let lowerLeft = canvas ? area.minX + 16 : left
+    let lowerRight = canvas ? area.maxX - 16 : right
+    focus.frame = place(x: lowerRight - 48, y: bottom - 48, edge: .bottom)
+    mode.frame = place(x: lowerLeft, y: bottom - 48, edge: .bottom)
     // In landscape the reading column is centered. Group the two editing
     // actions in the side gutter so Insert cannot cover the middle of a line.
-    if bounds.width > bounds.height && mode.frame.minY - 56 >= safe.top + 8 {
-      insert.frame = mode.frame.offsetBy(dx: 0, dy: -56)
+    if area.width > area.height && mode.frame.minY - 56 >= max(area.minY, safe.top) + 8 {
+      insert.frame = place(x: left, y: mode.frame.minY - 56, edge: .bottom)
     }
     else {
-      insert.frame = CGRect(x: bounds.midX - 24, y: mode.frame.minY, width: 48, height: 48)
+      insert.frame = place(x: area.midX - 24, y: bottom - 48, edge: .bottom)
     }
     // The canvas hides system bars; keep floating circles clear of rounded
     // corners without reserving a full-height status/navigation bar.
-    let top: CGFloat = 20
-    back.frame = CGRect(x: max(20, left), y: top, width: 48, height: 48)
-    more.frame = CGRect(x: bounds.width - max(20, right) - 48, y: top, width: 48, height: 48)
-    save.frame = more.frame.offsetBy(dx: -56, dy: 0)
+    let top = area.minY + 20
+    back.frame = place(x: max(area.minX + 20, left), y: top, edge: .top)
+    more.frame = place(x: min(area.maxX - 20, right) - 48, y: top, edge: .top)
+    save.frame = place(x: more.frame.minX - 56, y: top, edge: .top)
   }
   override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
     subviews.contains { !$0.isHidden && $0.frame.contains(point) }

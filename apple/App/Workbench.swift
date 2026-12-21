@@ -185,6 +185,16 @@ final class Workbench: NSObject, WKScriptMessageHandler {
         path = route
         navigation?.showWebOnly()
       case "route":
+        // A cold link, a search result or a simultaneous open can bypass
+        // the project list. Check ownership again before attaching the editor.
+        if let id = WorkspaceRoute(path: route).projectId,
+          navigation?.showOpenProject(id, document: URL(string: site.origin + route)) == true
+        {
+          web.isUserInteractionEnabled = false
+          navigate(to: site.home)
+          return
+        }
+        web.isUserInteractionEnabled = true
         if route != path {
           if WorkspaceRoute(path: route).projectId != projectStatus?.projectId { projectStatus = nil }
           catalog = nil
@@ -300,6 +310,7 @@ extension Workbench: WKNavigationDelegate {
 
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
     path = ""
+    webView.isUserInteractionEnabled = true
     display = nil
     projectStatus = nil
     catalog = nil

@@ -46,6 +46,20 @@ struct WorkspaceSiteTests {
     }
   }
 
+  @Test func aWindowReceivesOnlyTheRequestedProjectsDocument() throws {
+    let site = try #require(site)
+    let project = try #require(UUID(uuidString: WorkspaceSite.localProject))
+    let root = site.origin + "/projects/" + WorkspaceSite.localProject
+    let path = root + "/Trip%20notes/100%25%20%23.mdx"
+    let link = try #require(URL(string: path + "?ignore=me#here"))
+    #expect(site.documentLink(link, in: project)?.absoluteString == path)
+    #expect(site.documentLink(link, in: UUID()) == nil)
+    for target in [root, root + "/", site.origin + "/sign-in?code=one", site.origin + "/s/file"] {
+      let url = try #require(URL(string: target))
+      #expect(site.documentLink(url, in: project) == nil)
+    }
+  }
+
   @Test func sharingDropsParametersAndExcludesDeviceOnlyFiles() throws {
     let site = try #require(site)
     let url = try #require(URL(string: "elaborating://projects/p/a%20b"))

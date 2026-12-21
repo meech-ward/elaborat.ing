@@ -9,7 +9,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   #if DEBUG && GUEST_FIXTURE
     private var assets: GuestAssets?
   #endif
-  private weak var navigation: Navigation?
+  private(set) weak var navigation: Navigation?
 
   func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
     guard let scene = scene as? UIWindowScene else { return }

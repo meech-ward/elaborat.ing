@@ -59,6 +59,11 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
 
   func open(_ url: URL) {
     guard let link = workspace.site.incoming(url) else { return }
+    if let id = WorkspaceRoute(path: link.path(percentEncoded: true)).projectId,
+      showOpenProject(id, document: link)
+    {
+      return
+    }
     workspace.navigate(to: link)
   }
 
@@ -209,7 +214,7 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
   }
 
   func catalogChanged(_ catalog: Catalog?) {
-    split?.refresh(catalog)
+    split?.refresh()
     for folder in folders where catalog == nil || folder.project == catalog?.projectId { folder.refresh() }
   }
 

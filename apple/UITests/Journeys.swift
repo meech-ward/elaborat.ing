@@ -448,6 +448,67 @@ final class Journeys: XCTestCase {
     UIApplication.shared.preferredContentSizeCategory.isAccessibilityCategory
   }
 
+  func testTabletProjectWindows() throws {
+    try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+    enter()
+    let name = "Sketchbook " + UUID().uuidString.prefix(5)
+    createItem("New note", name: name)
+    XCTAssertTrue(app.buttons["File actions"].waitForExistence(timeout: 15))
+    choose("Source")
+    let source = target("Source text")
+    XCTAssertTrue(source.waitForExistence(timeout: 12))
+    source.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.26)).tap()
+    _ = softwareKeyboard()
+    app.typeText("Tangerine")
+    let text = source.staticTexts["Tangerine"].firstMatch
+    XCTAssertTrue(text.waitForExistence(timeout: 12), app.debugDescription)
+    app.webViews.buttons["Hide keyboard"].firstMatch.tap()
+    XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 8))
+    let save = app.buttons["Save"]
+    XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+    capture("window-pending")
+    let originalWidth = source.frame.width
+    choose("New Window")
+    let guest = target("Start writing")
+    XCTAssertTrue(guest.wait(for: \.isHittable, toEqual: true, timeout: 30), app.debugDescription)
+    let beside = text.exists && !source.frame.intersects(guest.frame)
+    capture("window-projects")
+    guest.tap()
+    XCTAssertTrue(save.wait(for: \.isHittable, toEqual: true, timeout: 20), app.debugDescription)
+    XCTAssertTrue(text.waitForExistence(timeout: 10), app.debugDescription)
+    if beside {
+      XCTAssertTrue(guest.isHittable)
+      XCTAssertLessThanOrEqual(source.frame.width, originalWidth)
+      XCTAssertFalse(source.frame.intersects(guest.frame))
+      XCTAssertEqual(app.buttons.matching(identifier: "File actions").count, 1)
+    }
+    let bar = app.navigationBars.containing(.button, identifier: "File actions").firstMatch
+    // Back, Save and File actions. A Back override can cause UIKit to
+    // synthesize a second, unlabeled button in a collapsed split view.
+    XCTAssertEqual(bar.buttons.count, 3, bar.debugDescription)
+    capture("window-return")
+    backFromEditor()
+    let keep = app.alerts.buttons["Keep editing"]
+    XCTAssertTrue(keep.waitForExistence(timeout: 8), app.debugDescription)
+    capture("window-save-alert")
+    keep.tap()
+    XCTAssertTrue(text.waitForExistence(timeout: 10))
+    save.tap()
+    XCTAssertTrue(save.waitForNonExistence(timeout: 10))
+
+    let link = try XCTUnwrap(URL(string: "\(scheme)://projects/6c0ca1a0-0000-4000-8000-000000000001/welcome.mdx"))
+    app.open(link)
+    XCTAssertTrue(app.navigationBars["welcome.mdx"].firstMatch.waitForExistence(timeout: 20), app.debugDescription)
+    XCTAssertTrue(text.waitForNonExistence(timeout: 10), app.debugDescription)
+    capture("window-link")
+    backFromEditor()
+    XCTAssertTrue(file(name + ".mdx").waitForExistence(timeout: 10))
+    open(name + ".mdx")
+    choose("Source")
+    XCTAssertTrue(text.waitForExistence(timeout: 12), app.debugDescription)
+    XCTAssertFalse(save.exists)
+  }
+
   func testTabletSidebar() throws {
     try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
     enter()
@@ -549,6 +610,55 @@ final class Journeys: XCTestCase {
     ).firstMatch
     XCTAssertTrue(resolved.waitForExistence(timeout: 10), app.debugDescription)
     capture("second-page-reopened")
+  }
+
+  func testDocumentLinkWithDraft() throws {
+    enter()
+    let name = "Field " + UUID().uuidString.prefix(5)
+    let marker = "Clementine"
+    let link = try XCTUnwrap(URL(string: "\(scheme)://projects/6c0ca1a0-0000-4000-8000-000000000001/welcome.mdx"))
+    createItem("New note", name: name)
+    XCTAssertTrue(app.buttons["File actions"].waitForExistence(timeout: 15))
+    choose("Source")
+    let source = target("Source text")
+    XCTAssertTrue(source.waitForExistence(timeout: 10))
+    app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.26)).tap()
+    _ = softwareKeyboard()
+    app.typeText(marker)
+    let text = source.staticTexts[marker].firstMatch
+    XCTAssertTrue(text.waitForExistence(timeout: 8), app.debugDescription)
+    let save = app.buttons["Save"]
+    XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+    capture("link-pending")
+
+    app.open(link)
+    let welcome = app.navigationBars.descendants(matching: .any).matching(
+      NSPredicate(format: "label BEGINSWITH %@", "welcome.mdx")
+    ).firstMatch
+    XCTAssertTrue(welcome.waitForExistence(timeout: 25), app.debugDescription)
+    XCTAssertTrue(text.waitForNonExistence(timeout: 8))
+    XCTAssertTrue(save.waitForNonExistence(timeout: 8))
+    capture("link-destination")
+    backFromEditor()
+    open(name + ".mdx")
+    XCTAssertTrue(save.waitForExistence(timeout: 15), app.debugDescription)
+    choose("Source")
+    XCTAssertTrue(text.waitForExistence(timeout: 12), app.debugDescription)
+    capture("link-recovered")
+    backFromEditor()
+    let close = app.alerts.buttons["Save and close"]
+    XCTAssertTrue(close.wait(for: \.isEnabled, toEqual: true, timeout: 8))
+    capture("link-save-close")
+    close.tap()
+    XCTAssertTrue(file(name + ".mdx").waitForExistence(timeout: 12))
+    XCTAssertTrue(app.buttons["File actions"].waitForNonExistence(timeout: 8))
+    app.terminate()
+    enter()
+    open(name + ".mdx")
+    choose("Source")
+    XCTAssertTrue(text.waitForExistence(timeout: 12), app.debugDescription)
+    XCTAssertFalse(save.exists)
+    capture("link-saved")
   }
 
   func testNestedDocumentLinks() throws {
@@ -687,9 +797,27 @@ final class Journeys: XCTestCase {
     XCTAssertTrue(app.buttons["Insert block"].waitForExistence(timeout: 10))
   }
 
+  private func rotateWindow(to orientation: UIDeviceOrientation, line: UInt = #line) {
+    let window = app.windows.firstMatch
+    XCUIDevice.shared.orientation = orientation
+    let matches = NSPredicate { _, _ in
+      MainActor.assumeIsolated {
+        let size = window.frame.size
+        return size.width > 0 && size.height > 0 && (size.width > size.height) == orientation.isLandscape
+      }
+    }
+    let changed = XCTNSPredicateExpectation(predicate: matches, object: nil)
+    XCTAssertEqual(
+      XCTWaiter.wait(for: [changed], timeout: 10),
+      .completed,
+      "Window stayed at \(window.frame)",
+      line: line
+    )
+  }
+
   private func cycleFocus(name: String) {
     for orientation in [UIDeviceOrientation.portrait, .landscapeLeft, .landscapeRight] {
-      XCUIDevice.shared.orientation = orientation
+      rotateWindow(to: orientation)
       let enter = app.buttons["Full screen"]
       XCTAssertTrue(enter.waitForExistence(timeout: 12))
       XCTAssertTrue(enter.isHittable)
@@ -754,7 +882,7 @@ final class Journeys: XCTestCase {
     let actions = app.buttons["File actions"]
     defer { XCUIDevice.shared.orientation = .portrait }
     for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] {
-      XCUIDevice.shared.orientation = orientation
+      rotateWindow(to: orientation)
       XCTAssertTrue(actions.waitForExistence(timeout: 12), app.debugDescription)
       let headerBottom = actions.frame.maxY
       tools.tap()
@@ -801,6 +929,33 @@ final class Journeys: XCTestCase {
     XCTAssertTrue(app.buttons["Insert block"].waitForExistence(timeout: 10))
     XCTAssertTrue(drawing.isHittable)
     capture("embedded-return")
+  }
+
+  func testDrawingControls() {
+    enter()
+    open("sketch.excalidraw")
+    let tools = target("More tools")
+    let focus = app.buttons["Full screen"]
+    XCTAssertTrue(tools.waitForExistence(timeout: 20))
+    if app.buttons["Got it"].exists { app.buttons["Got it"].tap() }
+    capture("drawing-tools")
+    XCTAssertFalse(focus.frame.intersects(tools.frame), "Full screen \(focus.frame) covers More tools \(tools.frame)")
+    XCTAssertTrue(tools.isHittable)
+    tools.tap()
+    let fit = target("Fit drawing")
+    XCTAssertTrue(fit.waitForExistence(timeout: 10))
+    fit.tap()
+    XCTAssertTrue(fit.waitForNonExistence(timeout: 10))
+    let start = focus.frame
+    focus.tap()
+    let exit = app.buttons["Exit full screen"]
+    XCTAssertTrue(exit.waitForExistence(timeout: 10))
+    XCTAssertTrue(tools.waitForNonExistence(timeout: 5))
+    XCTAssertEqual(start.midX, exit.frame.midX, accuracy: 2)
+    XCTAssertEqual(start.midY, exit.frame.midY, accuracy: 2)
+    capture("drawing-tools-focus")
+    exit.tap()
+    XCTAssertTrue(tools.waitForExistence(timeout: 8))
   }
 
   func testCanvasFocus() {

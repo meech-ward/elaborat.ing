@@ -5,6 +5,7 @@ final class Editor: UIViewController {
   private let session: Workbench
   private(set) var requestedPath: String
   private let opening: UUID?
+  private let surface = EditorView()
   private let controls = WorkspaceEdgeControls()
   private var keyboardLimit: NSLayoutConstraint?
   private let documentTitle = DocumentTitle()
@@ -46,6 +47,8 @@ final class Editor: UIViewController {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
+  override func loadView() { view = surface }
+
   override func viewDidLoad() {
     super.viewDidLoad()
     view.backgroundColor = .systemBackground
@@ -69,6 +72,9 @@ final class Editor: UIViewController {
     view.addSubview(material)
     view.addSubview(controls)
     controls.isHidden = true
+    controls.clearObstructions = { [weak surface] target, area, edge in
+      surface?.regions.clearOcclusions(target, within: area, fromTop: edge == .top) ?? target
+    }
     controls.translatesAutoresizingMaskIntoConstraints = false
     let bottom = controls.bottomAnchor.constraint(equalTo: view.bottomAnchor)
     bottom.priority = .defaultHigh
@@ -81,7 +87,6 @@ final class Editor: UIViewController {
     keyboardLimit = controls.bottomAnchor.constraint(lessThanOrEqualTo: view.keyboardLayoutGuide.topAnchor)
     view.addSubview(spinner)
     spinner.startAnimating()
-    navigationItem.backAction = UIAction { [weak self] _ in self?.close() }
     controls.action = { [weak self] id in
       if id == "back" {
         self?.close()
@@ -162,7 +167,12 @@ final class Editor: UIViewController {
       let offset = docked ? min(0, overlap.minY - guide.minY) : 0
       if keyboardLimit.constant != offset { keyboardLimit.constant = offset }
     }
-    spinner.center = view.center
+    surface.refreshRegions()
+    let regions = surface.regions
+    let pane = regions.pane(in: view.bounds)
+    controls.pane = pane
+    controls.setNeedsLayout()
+    spinner.center = CGPoint(x: pane.midX, y: pane.midY)
     session.web.frame = view.bounds
     guard let window = view.window, let bar = navigationController?.navigationBar, session.ready else { return }
     let physical = window.safeAreaInsets
@@ -183,7 +193,7 @@ final class Editor: UIViewController {
     CATransaction.commit()
     let box: [String: Any] = [
       "top": safe.top, "left": safe.left, "right": safe.right, "bottom": safe.bottom,
-      "width": view.bounds.width, "height": view.bounds.height, "restingTop": resting,
+      "width": view.bounds.width, "height": view.bounds.height, "restingTop": resting, "regions": regions.wire,
       "safe": ["top": physical.top, "bottom": physical.bottom, "left": physical.left, "right": physical.right],
       "textScale": UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection).pointSize / 17,
     ]
@@ -195,6 +205,18 @@ final class Editor: UIViewController {
     if #available(iOS 26, *) { return 0 }
     return resting
   }
+
+  // A backAction on the editor can add a second, unlabeled Back button
+  // when UIKit collapses the iPad sidebar. Only replace the standard item
+  // while a draft or an open modal needs to intercept departure.
+  private lazy var guardedBack: UIBarButtonItem = {
+    let item = UIBarButtonItem(
+      image: UIImage(systemName: "chevron.backward"),
+      primaryAction: UIAction { [weak self] _ in self?.close() }
+    )
+    item.accessibilityLabel = "Back"
+    return item
+  }()
 
   private func close() {
     // A modal web editor can temporarily withdraw the document commands.
@@ -258,6 +280,7 @@ final class Editor: UIViewController {
     if state != previous || keyboard != previousKeyboard {
       previous = state
       previousKeyboard = keyboard
+      navigationItem.leftBarButtonItem = state?.dirty == false ? nil : guardedBack
       if let state {
         configure(state)
       }
@@ -303,6 +326,7 @@ final class Editor: UIViewController {
         }
       )
     }
+    if let newWindow = (navigationController as? Navigation)?.newWindowAction { commands.append(newWindow) }
     let menu = UIMenu(children: commands)
     controls.fileMenu = menu
     let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis.circle"), menu: menu)
