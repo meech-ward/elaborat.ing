@@ -8,9 +8,9 @@ and upgrade comparisons. Swift Lab is an isolated guest experiment.
 ## Acceptance record
 
 The [mobile preview](https://mobile-preview.elaborat.ing) runs the editor
-from `bc67a33`. It includes the offline suggestion, callout text size and
-sign-in corrections. TestFlight still distributes React Native 0.2.0 (4).
-Swift 0.3.0 (5) has a development-signed archive built from `bc1ecd3`.
+from `cf04362`. It includes the sign-in corrections and supports the
+native block picker. TestFlight still distributes React Native 0.2.0 (4).
+Swift 0.3.0 (5) has a development-signed archive built from `cf04362`.
 The [remaining checks](#remaining-release-checks) distinguish a simulator
 upgrade from the distributed app.
 
@@ -24,10 +24,18 @@ upgrade from the distributed app.
   and replacing a synthetic account while search is active.
 - [ ] Verify creation and account changes with a hosted test account.
 - [ ] Exercise sign-in, passkeys, magic links, OAuth and sign-out.
-- [ ] Verify reading, editing, comments, sharing, files, export and failure recovery.
-- [ ] Verify the drawing and diagram tools, focus, safe areas and keyboard behavior.
-- [ ] Exercise phone, landscape and tablet sizes, resizing, dark appearance,
-  accessibility preferences and native platform integrations.
+- [x] Exercise reading and editing, [comments with test accounts](#native-comments-and-permission-changes),
+  the share sheet, [Files import](#file-operations-and-archive), [export](#save-to-files-on-ios-186)
+  and [recovery after WebKit stops](#recovery-after-webkit-stops).
+- [x] Check [drawing controls](#canvas-tools-on-the-air), diagrams, fullscreen,
+  safe areas and [the software keyboard](#compact-landscape-and-insert)
+  on phones and tablets. See [Duo results](#duo-on-the-updated-mobile-preview)
+  for the separate rotation failure.
+- [x] Check [window independence](#independent-ipad-windows), phone landscape,
+  [accessibility text](#ipad-accessibility-text-and-fullscreen) and
+  [dark appearance with increased contrast](#returning-to-a-comment-draft).
+- [ ] Finish the account, hardware, fold and multitasking checks in the
+  [transition table](#transition-handoff) and [release checklist](#remaining-release-checks).
 - [x] Run compatibility, formatting, build, regression and release checks.
   Record any remaining hardware or account-dependent verification separately.
 
@@ -1011,6 +1019,84 @@ fullscreen, scrolling, Source history, keyboard rotation and comment
 layout checks. As on iPad, the initial comment accessibility audit
 flagged an empty system keyboard suggestion. Two unmodified repeats
 passed. No audit findings were filtered.
+
+### Insert compatibility and release checks
+
+The workbench from `cf04362` passed 106 current phone browser tests
+across iPhone WebKit and Android Chromium. The archived bridge suites
+passed 41 tests for build 4, 41 for build 3 and 22 for build 1. The
+initial build 3 run was interrupted during simulator load and restarted
+from the beginning. The current bridge test opens and cancels the
+fallback form before changing views. On desktop, 28 Chromium and Firefox
+checks covered native choices, pending and stale edits, existing files,
+custom components, the context menu and the original keyboard focus.
+
+The first web unit run timed out on the export asset limit test. That
+case passed unchanged in isolation and on the complete rerun. With the
+three D2 switches enabled, all 2,001 tests passed with no skips. All
+page budgets passed. The project used 345.4 kB of JavaScript and 31.9 kB
+of CSS compressed with gzip. The release build regenerated the tracked
+renderer manifest, leaving the checkout clean.
+
+The mobile suite passed 63 unit tests. Type checks, lint on affected web
+files, mobile lint, the 23-area inventory, Swift formatting, 20 package
+tests in each configuration and three release verifier tests passed.
+Cloudflare reported version `b651f6d2-fa66-4926-aa70-f132e1c43616` at
+100 percent on the mobile preview. The root, project, sign-in and password
+routes served the new entry. The entry, service worker, editor, preview
+frame and sign-in scripts matched the local files byte for byte. The
+archive passed validation against the deployed host and its Apple domain
+associations. The production site and distributed binary stayed unchanged.
+
+The Release simulator app used that preview on a fresh 11-inch iPad Pro
+running iPadOS 18.6. All eight checks passed. They covered the project
+hierarchy, both fullscreen presentations in three orientations, keyboard
+clearance, Insert while typing, a saved divider after restart, a drawing
+chosen by name and reaching the sign-in form. Screenshots confirmed that
+the label and chosen file were visible together, that cancelling returned
+to the original heading and that the sidebar disappeared in fullscreen.
+The system home indicator and multitasking control can appear after touch.
+
+### Duo on the updated mobile preview
+
+On the closed iOS 27.1 simulator, the Release app passed the drawing
+picker test, including the required file and the path in Source. The
+document and canvas each entered fullscreen, kept the exit control
+within two points of the entry position and restored File actions.
+Those two tests then failed when XCTest reported Landscape Left while
+the window stayed 466 × 678. The rotation assertions remain in place.
+
+The keyboard tests selected the first key, which on this version of
+iOS was a zero-size padding element. The test now waits for a hittable
+space bar. On a short side toolbar UIKit can move the app's actions
+into More. The separate fixed-pose test uses the Done button in the
+keyboard accessory row instead. It passed with the closed Duo. Done
+dismissed the keyboard, tapping the heading again brought it back, the
+picker showed “After block 1” and Cancel restored the same heading.
+
+Two runs waited twice for a minute for UIKit's menu animation signal
+on this simulator. Projects also loaded slowly. A Mac request took
+nearly eight seconds to resolve the preview host and a deployment
+status check timed out once. The next verification confirmed the same
+deployment, matching assets and signed archive. There is no evidence
+that these delays share a cause.
+
+### Pro Max on the updated mobile preview
+
+The Release build used a fresh iPhone 16 Pro Max simulator on iOS 18.6.
+The first runner stalled before a test started. On retry, the drawing
+fullscreen test passed and the app timed out during relaunch for the
+document test. All three keyboard tests passed in the same run. The
+document test then passed unchanged in isolation.
+
+In portrait and both landscape directions, the document and drawing
+tests measured the window, tapped Full screen, verified that Exit stayed
+within two points of the original button and returned to File actions.
+In the screenshots, Insert sits above the view selector in landscape,
+clear of the active line. With the keyboard open, Done dismissed it
+in one tap. Insert retained the heading's position after tapping it
+again and after rotation. The drawing tools occupied one bottom row.
+The system home indicator was visible in some frames after touch.
 
 ### Remaining release checks
 

@@ -101,6 +101,10 @@ existing installation may need to accept Update ready first.
 
 - `testInsertWhileTyping` captures the heading's block position before
   hiding the keyboard. Cancel must return to the same note in one tap.
+- `testInsertInCurrentPose` keeps the device folded or unfolded as set
+  in Device Hub. It checks that the software keyboard's Done button
+  dismisses it directly, then taps the heading again and cancels Insert.
+  The test starts in portrait. It does not count as a rotation check.
 - `testInsertAndReopen` inserts a divider in a new note, saves it and
   checks the Markdown after a cold launch.
 - `testInsertDrawing` searches for Drawing, checks that Insert requires an

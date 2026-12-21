@@ -362,7 +362,8 @@ final class Journeys: XCTestCase {
     // On a fresh simulator the keyboard can exist behind the slide-to-type tutorial.
     let tutorial = app.buttons["Continue"].firstMatch
     if tutorial.waitForExistence(timeout: 2) { tutorial.tap() }
-    XCTAssertTrue(keyboard.keys.firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 8), app.debugDescription)
+    // iOS 27 exposes zero-size padding as keys before the first letter on Duo.
+    XCTAssertTrue(keyboard.keys["space"].wait(for: \.isHittable, toEqual: true, timeout: 8), app.debugDescription)
     return keyboard
   }
 
@@ -991,16 +992,44 @@ final class Journeys: XCTestCase {
     XCTAssertTrue(app.buttons["Share a copy"].isHittable)
   }
 
-  func testInsertWhileTyping() {
+  private func editWelcomeHeading() -> XCUIElement {
     enter()
     open("welcome.mdx")
     choose("Rendered")
     let heading = target("Welcome to elaborat.ing")
     XCTAssertTrue(heading.waitForExistence(timeout: 12))
     heading.tap()
+    return heading
+  }
+
+  func testInsertWhileTyping() {
+    let heading = editWelcomeHeading()
     let keyboard = softwareKeyboard()
     defer { XCUIDevice.shared.orientation = .portrait }
     rotateWindow(to: .landscapeRight)
+    cancelInsert(at: heading, keyboard: keyboard, captureAs: "insert-landscape")
+  }
+
+  func testInsertInCurrentPose() {
+    let heading = editWelcomeHeading()
+    let keyboard = softwareKeyboard()
+    // A short side toolbar can put both navigation actions in More.
+    // WebKit's Done button must remain usable without opening that menu.
+    let done = app.toolbars.buttons["Done"].firstMatch
+    XCTAssertTrue(done.wait(for: \.isHittable, toEqual: true, timeout: 8))
+    let insert = app.buttons["Insert block"]
+    XCTAssertTrue(insert.isHittable)
+    XCTAssertLessThanOrEqual(insert.frame.maxY, done.frame.minY)
+    XCTAssertFalse(insert.frame.intersects(heading.frame))
+    capture("insert-keyboard")
+    done.tap()
+    XCTAssertTrue(keyboard.waitForNonExistence(timeout: 8))
+    XCTAssertTrue(app.buttons["File actions"].waitForExistence(timeout: 8))
+    heading.tap()
+    cancelInsert(at: heading, keyboard: softwareKeyboard(), captureAs: "insert-current")
+  }
+
+  private func cancelInsert(at heading: XCUIElement, keyboard: XCUIElement, captureAs name: String) {
     let insert = app.buttons["Insert block"]
     XCTAssertTrue(insert.wait(for: \.isHittable, toEqual: true, timeout: 8))
     XCTAssertFalse(insert.frame.intersects(heading.frame))
@@ -1010,7 +1039,7 @@ final class Journeys: XCTestCase {
     XCTAssertTrue(keyboard.waitForNonExistence(timeout: 8))
     XCTAssertTrue(app.navigationBars["Insert block"].exists, app.debugDescription)
     XCTAssertEqual(app.buttons["Position"].value as? String, "After block 1")
-    capture("insert-landscape")
+    capture(name)
     XCTAssertTrue(cancel.isHittable)
     cancel.tap()
     XCTAssertTrue(cancel.waitForNonExistence(timeout: 8))
