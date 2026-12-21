@@ -23,6 +23,29 @@ struct WorkspaceSiteTests {
     #expect(try #require(site).incoming(url) == nil)
   }
 
+  @Test func hostedQAUsesItsOwnRegisteredScheme() throws {
+    let app = try #require(site)
+    let qa = try #require(WorkspaceSite(host: app.host, appScheme: "elaborating-qa"))
+    let path = "projects/\(WorkspaceSite.localProject)/Field%20work/100%25%20%23.mdx"
+    let link = try #require(URL(string: "elaborating-qa://" + path))
+    #expect(qa.incoming(link)?.absoluteString == app.origin + "/" + path)
+    #expect(app.incoming(link) == nil)
+    #expect(qa.incoming(try #require(URL(string: "elaborating://" + path))) == nil)
+    #expect(qa.incoming(try #require(URL(string: "elaborating-qa://sign-in"))) == nil)
+    #expect(WorkspaceSite(host: app.host, appScheme: "https") == nil)
+  }
+
+  @Test func systemSignInUsesOnlyTheConfiguredReturnPage() throws {
+    let site = try #require(site)
+    let host = "accounts.example.com"
+    for page in ["/sign-in", "/sign-in?next=%2Fprojects%2Fnotes", "/projects/notes", "/update-password"] {
+      var request = try #require(URLComponents(string: "https://\(host)/auth/v1/authorize"))
+      request.queryItems = [URLQueryItem(name: "redirect_to", value: site.origin + page)]
+      let url = try #require(request.url)
+      #expect(site.isAuthorization(url, authHost: host) == page.hasPrefix("/sign-in"))
+    }
+  }
+
   @Test func sharingDropsParametersAndExcludesDeviceOnlyFiles() throws {
     let site = try #require(site)
     let url = try #require(URL(string: "elaborating://projects/p/a%20b"))

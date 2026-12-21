@@ -40,7 +40,9 @@ final class Workbench: NSObject, WKScriptMessageHandler {
   init(bundle: Bundle) throws {
     guard let host = bundle.object(forInfoDictionaryKey: "WorkspaceHost") as? String,
       let port = bundle.object(forInfoDictionaryKey: "WorkspacePort") as? String,
-      let number = Int(port), let site = WorkspaceSite(host: host, port: number),
+      let types = bundle.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]],
+      let schemes = types.first?["CFBundleURLSchemes"] as? [String], let appScheme = schemes.first,
+      let number = Int(port), let site = WorkspaceSite(host: host, port: number, appScheme: appScheme),
       let auth = bundle.object(forInfoDictionaryKey: "AuthHost") as? String,
       let scriptURL = bundle.url(forResource: "Workspace", withExtension: "js")
     else { throw WorkspaceFailure.configuration }

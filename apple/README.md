@@ -77,6 +77,14 @@ disposable guest project. The test creates a uniquely named note, selects
 text by touch, checks bold, undo and redo, rotates with the keyboard open
 and verifies the saved Markdown after a fresh launch.
 
+For `testRenderedKeyboard`, use a fresh welcome note and the software
+keyboard. The test taps the heading and checks all three lower controls
+against the keyboard and its Done row across rotations. With
+`testNestedDocumentLinks`, the runner creates a folder and a note, opens
+the note using the installed scheme after termination and again during
+editing, then checks the native parent lists. This tests content routing
+independently of HTTPS account callbacks.
+
 ### Release verification
 
 Run `bun QA/verify-release.ts --host-only` before archiving. Run
@@ -84,7 +92,7 @@ Run `bun QA/verify-release.ts --host-only` before archiving. Run
 candidate. Both commands are read-only. They verify the hosted workbench's
 compatibility marker, the callback paths and credential associations.
 The second checks the code signature, team, bundle, upgrade origin,
-embedded resources and signed Associated Domains. A missing compatibility
+registered content link scheme, embedded resources and signed Associated Domains. A missing compatibility
 marker leaves the standard web interface in control on the device.
 Do not use the Expo release script for this target.
 

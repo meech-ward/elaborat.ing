@@ -23,6 +23,8 @@ export function checkSignature(info: Record<string, unknown>, signature: Record<
     signature["com.apple.developer.team-identifier"] !== team) throw new Error("Check the application ID and team.")
   if (info.WorkspaceHost !== domain || info.WorkspacePort !== "443" || info.AuthHost !== new URL(hostedAuthOrigin).hostname ||
     JSON.stringify(info.WKAppBoundDomains) !== JSON.stringify([domain])) throw new Error("The upgrade would change the workspace or account origin.")
+  const schemes = (info.CFBundleURLTypes as {CFBundleURLSchemes?: string[]}[] | undefined)?.flatMap(type => type.CFBundleURLSchemes ?? [])
+  if (schemes?.length !== 1 || schemes[0] !== "elaborating") throw new Error("Incorrect workspace link scheme.")
   if (!info.CFBundleShortVersionString || !info.CFBundleVersion) throw new Error("Missing version or build number.")
   const domains = signature["com.apple.developer.associated-domains"]
   for (const entry of ["applinks:" + domain, "webcredentials:" + domain, "webcredentials:" + relyingParty]) {

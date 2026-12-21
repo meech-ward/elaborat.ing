@@ -6,8 +6,10 @@ import XCTest
 final class Journeys: XCTestCase {
   #if targetEnvironment(simulator)
     private let app = XCUIApplication(bundleIdentifier: "ing.elaborat.mobile")
+    private let scheme = "elaborating"
   #else
     private let app = XCUIApplication(bundleIdentifier: "ing.elaborat.mobile.SwiftQA")
+    private let scheme = "elaborating-qa"
   #endif
 
   private func capture(_ label: String) {
@@ -53,11 +55,6 @@ final class Journeys: XCTestCase {
     continueAfterFailure = false
     XCUIDevice.shared.orientation = .portrait
     app.terminate()
-    #if targetEnvironment(simulator)
-      let scheme = "elaborating"
-    #else
-      let scheme = "elaborating-qa"
-    #endif
     let url = try XCTUnwrap(URL(string: "\(scheme)://s/c5-\(name).html"))
     app.open(url)
   }
@@ -546,6 +543,43 @@ final class Journeys: XCTestCase {
     capture("second-page-reopened")
   }
 
+  func testNestedDocumentLinks() throws {
+    enter()
+    let folder = "Trip " + UUID().uuidString.prefix(5)
+    let note = "Field notes"
+    let name = note + ".mdx"
+    let project = try XCTUnwrap(URL(string: "\(scheme)://projects/6c0ca1a0-0000-4000-8000-000000000001"))
+    let link = project.appending(path: folder).appending(path: name)
+    createItem("New folder", name: folder)
+    XCTAssertTrue(file(folder).waitForExistence(timeout: 10))
+    file(folder).tap()
+    createItem("New note", name: note)
+    backFromEditor()
+    XCTAssertTrue(file(name).waitForExistence(timeout: 10))
+
+    func followLink(_ launch: String) {
+      app.open(link)
+      let title = app.navigationBars.descendants(matching: .any).matching(
+        NSPredicate(format: "label BEGINSWITH %@", name)
+      ).firstMatch
+      XCTAssertTrue(title.waitForExistence(timeout: 25), app.debugDescription)
+      XCTAssertTrue(app.buttons["Insert block"].waitForExistence(timeout: 15), app.debugDescription)
+      capture("link-\(launch)")
+      backFromEditor()
+      XCTAssertTrue(file(name).waitForExistence(timeout: 10), app.debugDescription)
+      capture("link-\(launch)-folder")
+      app.navigationBars.buttons.element(boundBy: 0).tap()
+      XCTAssertTrue(file("welcome.mdx").waitForExistence(timeout: 10), app.debugDescription)
+    }
+
+    app.terminate()
+    followLink("cold")
+    open("welcome.mdx")
+    followLink("warm")
+    app.navigationBars.buttons.element(boundBy: 0).tap()
+    XCTAssertTrue(target("Start writing").waitForExistence(timeout: 10))
+  }
+
   func testHierarchy() {
     enter()
     open("welcome.mdx")
@@ -567,6 +601,48 @@ final class Journeys: XCTestCase {
     app.buttons["Project actions"].tap()
     XCTAssertTrue(app.buttons["Open workspace link"].waitForExistence(timeout: 5))
     capture("project-menu")
+  }
+
+  func testRenderedKeyboard() {
+    enter()
+    open("welcome.mdx")
+    choose("Rendered")
+    let insert = app.buttons["Insert block"]
+    let keyboard = app.keyboards.firstMatch
+    // iPad also has a system key with the same label that leaves the accessory row open.
+    let dismiss = app.navigationBars.buttons["Hide keyboard"].firstMatch
+    XCTAssertTrue(insert.waitForExistence(timeout: 10))
+    let original = insert.frame
+    let buttons = [insert, app.buttons["Document view"], app.buttons["Full screen"]]
+    let accessory = app.toolbars.containing(.button, identifier: "Done").firstMatch
+    let heading = target("Welcome to elaborat.ing")
+    XCTAssertTrue(heading.waitForExistence(timeout: 12), app.debugDescription)
+    heading.tap()
+    if app.buttons["Continue"].exists { app.buttons["Continue"].tap() }
+    XCTAssertTrue(keyboard.waitForExistence(timeout: 8), app.debugDescription)
+    XCTAssertTrue(dismiss.waitForExistence(timeout: 5), app.debugDescription)
+    defer { XCUIDevice.shared.orientation = .portrait }
+    for orientation in [UIDeviceOrientation.portrait, .landscapeLeft, .landscapeRight, .portrait] {
+      XCUIDevice.shared.orientation = orientation
+      let visible = NSPredicate { _, _ in
+        MainActor.assumeIsolated {
+          let window = self.app.windows.firstMatch.frame
+          let keys = keyboard.frame
+          let top = accessory.exists ? min(accessory.frame.minY, keys.minY) : keys.minY
+          return (window.width > window.height) == orientation.isLandscape
+            && keys.maxY <= window.maxY + 1 && top < window.maxY && dismiss.isHittable
+            && buttons.allSatisfy { $0.frame.maxY <= top + 1 && $0.isHittable }
+        }
+      }
+      let ready = XCTNSPredicateExpectation(predicate: visible, object: nil)
+      XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 8), .completed, app.debugDescription)
+      capture("rendered-keyboard-\(orientation.rawValue)")
+    }
+    dismiss.tap()
+    XCTAssertTrue(keyboard.waitForNonExistence(timeout: 8))
+    XCTAssertTrue(dismiss.waitForNonExistence(timeout: 5))
+    XCTAssertEqual(original.midY, insert.frame.midY, accuracy: 2)
+    XCTAssertTrue(app.buttons["Share a copy"].isHittable)
   }
 
   func testReadingGestures() {

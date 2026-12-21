@@ -6,6 +6,7 @@ final class Editor: UIViewController {
   private(set) var requestedPath: String
   private let opening: UUID?
   private let controls = WorkspaceEdgeControls()
+  private var keyboardLimit: NSLayoutConstraint?
   private let documentTitle = DocumentTitle()
   private let material = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
   private let fade = CAGradientLayer()
@@ -13,7 +14,12 @@ final class Editor: UIViewController {
   private var opened = false
   private var savingToLeave: Task<Void, Never>?
   private var openingTimeout: Task<Void, Never>?
-  private var keyboard = false
+  private var keyboardFrame: CGRect = .null
+  private var keyboardOverlap: CGRect {
+    guard let screen = view.window?.windowScene?.screen, !keyboardFrame.isNull else { return .null }
+    return view.convert(keyboardFrame, from: screen.coordinateSpace).intersection(view.bounds)
+  }
+  private var keyboard: Bool { !keyboardOverlap.isEmpty }
   private var restingBarHeight: CGFloat = 0
   private var previous: DocumentState?
   private var previousKeyboard = false
@@ -63,6 +69,16 @@ final class Editor: UIViewController {
     view.addSubview(material)
     view.addSubview(controls)
     controls.isHidden = true
+    controls.translatesAutoresizingMaskIntoConstraints = false
+    let bottom = controls.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+    bottom.priority = .defaultHigh
+    NSLayoutConstraint.activate([
+      controls.topAnchor.constraint(equalTo: view.topAnchor),
+      controls.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+      controls.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+      bottom,
+    ])
+    keyboardLimit = controls.bottomAnchor.constraint(lessThanOrEqualTo: view.keyboardLayoutGuide.topAnchor)
     view.addSubview(spinner)
     spinner.startAnimating()
     navigationItem.backAction = UIAction { [weak self] _ in self?.close() }
@@ -126,21 +142,26 @@ final class Editor: UIViewController {
   }
 
   @objc private func keyboardChanged(_ notification: Notification) {
-    guard let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect,
-      let screen = view.window?.windowScene?.screen
+    guard let screen = notification.object as? UIScreen, screen === view.window?.windowScene?.screen,
+      let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
     else { return }
-    keyboard = frame.intersects(screen.bounds)
+    keyboardFrame = frame
     update()
   }
 
   override func viewDidLayoutSubviews() {
     super.viewDidLayoutSubviews()
     guard session.web.superview === view else { return }
-    var edgeFrame = view.bounds
-    if keyboard && state?.sourceInput != true {
-      edgeFrame.size.height = max(0, min(view.bounds.height, view.keyboardLayoutGuide.layoutFrame.minY))
+    // In Stage Manager the window can move relative to a stationary keyboard.
+    if opened && previousKeyboard != keyboard { update() }
+    if let keyboardLimit, keyboardLimit.isActive {
+      // WebKit's accessory row can extend above the layout guide in landscape.
+      let guide = view.keyboardLayoutGuide.layoutFrame
+      let overlap = keyboardOverlap
+      let docked = overlap.maxY >= view.bounds.maxY && guide.minY < view.safeAreaLayoutGuide.layoutFrame.maxY
+      let offset = docked ? min(0, overlap.minY - guide.minY) : 0
+      if keyboardLimit.constant != offset { keyboardLimit.constant = offset }
     }
-    controls.frame = edgeFrame
     spinner.center = view.center
     session.web.frame = view.bounds
     guard let window = view.window, let bar = navigationController?.navigationBar, session.ready else { return }
@@ -232,6 +253,8 @@ final class Editor: UIViewController {
     if #available(iOS 26, *) { session.web.scrollView.topEdgeEffect.isHidden = immersive }
     controls.fullScreen = session.focused || session.overlay
     controls.available = state != nil && !session.overlay
+    // Source provides its own editing toolbar. Rendered follows UIKit throughout the animation.
+    keyboardLimit?.isActive = keyboard && state?.sourceInput != true
     if state != previous || keyboard != previousKeyboard {
       previous = state
       previousKeyboard = keyboard

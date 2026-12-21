@@ -6,15 +6,18 @@ public struct WorkspaceSite: Sendable {
   public let host: String
   public let origin: String
   public let port: Int
+  private let appScheme: String
   public static let localProject = "6c0ca1a0-0000-4000-8000-000000000001"
 
-  public init?(host: String, port: Int = 443) {
-    guard !host.isEmpty,
+  public init?(host: String, port: Int = 443, appScheme: String = "elaborating") {
+    guard appScheme == "elaborating" || appScheme == "elaborating-qa",
+      !host.isEmpty,
       host.utf8.allSatisfy({ (97...122).contains($0) || (48...57).contains($0) || $0 == 46 || $0 == 45 }),
       (1...65535).contains(port)
     else { return nil }
     let origin = "https://" + host + (port == 443 ? "" : ":\(port)")
     guard let home = URL(string: origin + "/"), home.host == host else { return nil }
+    self.appScheme = appScheme
     self.home = home
     self.host = host
     self.port = port
@@ -28,6 +31,7 @@ public struct WorkspaceSite: Sendable {
     }
 
     private init(loopback: URL) {
+      appScheme = "elaborating-qa"
       home = loopback
       host = "localhost"
       port = 48475
@@ -43,7 +47,6 @@ public struct WorkspaceSite: Sendable {
   /// Only HTTPS callbacks can carry authentication parameters. Pass them directly to the web client.
   public func incoming(_ url: URL) -> URL? {
     guard url.user == nil, url.password == nil else { return nil }
-    let appScheme = home.scheme == "http" ? "elaborating-qa" : "elaborating"
     if url.scheme?.lowercased() == appScheme {
       guard let host = url.host?.lowercased(), host == "projects" || host == "s",
         url.port == nil, url.query == nil, url.fragment == nil,
