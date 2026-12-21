@@ -110,6 +110,36 @@ final class Journeys: XCTestCase {
     XCTAssertTrue(first.isHittable)
   }
 
+  func testAccountChangeDuringSearch() throws {
+    try fixture("library-change")
+    let field = target("Field notes")
+    let garden = target("Garden plans")
+    XCTAssertTrue(field.waitForExistence(timeout: 30), app.debugDescription)
+    XCTAssertLessThan(field.frame.minY, garden.frame.minY)
+    let searchButton = app.buttons["Search projects"].exists ? app.buttons["Search projects"] : app.buttons["Search"]
+    searchButton.tap()
+    let search = app.searchFields["Search projects"]
+    XCTAssertTrue(search.waitForExistence(timeout: 8))
+    search.tap()
+    search.typeText("e")
+    let reordered = XCTNSPredicateExpectation(
+      predicate: NSPredicate { _, _ in
+        MainActor.assumeIsolated { garden.exists && field.exists && garden.frame.minY < field.frame.minY }
+      },
+      object: nil
+    )
+    XCTAssertEqual(XCTWaiter.wait(for: [reordered], timeout: 8), .completed)
+    capture("projects-reordered")
+    garden.tap()
+    XCTAssertTrue(target("Sunny coast").waitForExistence(timeout: 8), app.debugDescription)
+    XCTAssertTrue(search.waitForNonExistence(timeout: 5))
+    XCTAssertFalse(field.exists)
+    XCTAssertFalse(garden.exists)
+    XCTAssertFalse(app.buttons["Filter projects"].exists)
+    XCTAssertFalse(app.alerts.firstMatch.waitForExistence(timeout: 1))
+    capture("projects-new-account")
+  }
+
   func testCommentRetry() throws {
     try fixture("comments")
     let passage = app.buttons["Comment on passage"]

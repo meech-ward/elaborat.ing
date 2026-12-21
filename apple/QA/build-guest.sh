@@ -28,7 +28,7 @@ if ! cmp -s "$guest/index.html" dist/index.html; then
   rm -rf "$pack"
 fi
 mkdir -p "$guest/s"
-cp mobile/.maestro/fixtures/c5-{comments,library,slow-library}.html "$guest/s/"
+cp mobile/.maestro/fixtures/c5-{comments,library,library-change,slow-library}.html "$guest/s/"
 plutil -replace CFBundleDisplayName -string 'elaborat.ing QA' "$stage/apple/Configuration/Info.plist"
 plutil -insert NSAppTransportSecurity -json '{"NSAllowsLocalNetworking":true}' "$stage/apple/Configuration/Info.plist"
 cd "$stage/apple"

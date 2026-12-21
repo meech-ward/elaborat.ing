@@ -40,6 +40,7 @@ xcodebuild -project UITests/Journeys.xcodeproj -scheme Journeys \
   -destination "platform=iOS,id=$DEVICE_ID" DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
   -parallel-testing-enabled NO test \
   -skip-testing:Journeys/Journeys/testLibraryControls \
+  -skip-testing:Journeys/Journeys/testAccountChangeDuringSearch \
   -skip-testing:Journeys/Journeys/testLateLibraryStaysOnProjects \
   -skip-testing:Journeys/Journeys/testCommentRetry
 ```
@@ -64,10 +65,12 @@ xcrun devicectl device install app --device "$DEVICE_ID" \
 The builder stages a separate source copy and the lab's loopback-only
 server outside the release project. Only the QA bundle can select this
 origin. The library, slow library and comment fixtures use synthetic
-accounts. Run `testLibraryControls`, `testLateLibraryStaysOnProjects` and
-`testCommentRetry` on that installation. The hosted QA variant omits those
-fixture pages. The slow library waits 18 seconds to check that the initial
-loading hint clears without an alert or a navigation change.
+accounts. Run `testLibraryControls`, `testAccountChangeDuringSearch`,
+`testLateLibraryStaysOnProjects` and `testCommentRetry` on that installation.
+The hosted QA variant omits those fixture pages. The slow library waits
+18 seconds to check that the initial loading hint clears without an alert
+or a navigation change. The account change fixture reorders the matching
+rows and replaces the account before the selected project's reply arrives.
 
 For `testSourceFormattingAndRotation`, use the software keyboard in a
 disposable guest project. The test creates a uniquely named note, selects
