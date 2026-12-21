@@ -4,7 +4,7 @@ import XCTest
 /// so these tests can never launch the user's normal installation on hardware.
 @MainActor
 final class Journeys: XCTestCase {
-  #if targetEnvironment(simulator)
+  #if targetEnvironment(simulator) && !GUEST_FIXTURE
     private let app = XCUIApplication(bundleIdentifier: "ing.elaborat.mobile")
     private let scheme = "elaborating"
   #else
@@ -687,6 +687,91 @@ final class Journeys: XCTestCase {
     XCTAssertTrue(resolved.waitForExistence(timeout: 10), app.debugDescription)
     capture("second-page-reopened")
   }
+
+  #if targetEnvironment(simulator) && GUEST_FIXTURE && WEBKIT_RECOVERY
+    // QA/test-recovery.sh interrupts this simulator's web process at the marker.
+    private func interruptEditor(_ scenario: String) {
+      capture("interrupt-\(scenario)")
+      XCTAssertTrue(target("Try again").waitForExistence(timeout: 30), app.debugDescription)
+      XCTAssertTrue(app.navigationBars["Recovery"].waitForExistence(timeout: 8))
+      XCTAssertTrue(target("Open Projects").exists)
+      XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 8))
+      XCTAssertFalse(app.buttons["File actions"].exists)
+      XCTAssertFalse(app.alerts.firstMatch.exists)
+      capture("recovery-\(scenario)")
+    }
+
+    func testStoppedEditor() {
+      enter()
+      let name = "Recovery " + UUID().uuidString.prefix(5)
+      createItem("New note", name: name)
+      XCTAssertTrue(app.buttons["File actions"].waitForExistence(timeout: 20))
+      choose("Source")
+      let source = target("Source text")
+      XCTAssertTrue(source.waitForExistence(timeout: 12))
+      app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.26)).tap()
+      _ = softwareKeyboard()
+      app.typeText("Juniper")
+      let text = source.staticTexts["Juniper"].firstMatch
+      XCTAssertTrue(text.waitForExistence(timeout: 10))
+      let save = app.buttons["Save"]
+      XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+      interruptEditor("draft")
+      XCTAssertFalse(save.exists)
+      target("Try again").tap()
+      XCTAssertTrue(app.buttons["File actions"].waitForExistence(timeout: 35), app.debugDescription)
+      XCTAssertTrue(save.waitForExistence(timeout: 15))
+      if !source.exists { choose("Source") }
+      XCTAssertTrue(text.waitForExistence(timeout: 12), app.debugDescription)
+      capture("draft-recovered")
+      backFromEditor()
+      let close = app.alerts.buttons["Save and close"]
+      XCTAssertTrue(close.wait(for: \.isEnabled, toEqual: true, timeout: 8))
+      close.tap()
+      XCTAssertTrue(file(name + ".mdx").waitForExistence(timeout: 12))
+      open(name + ".mdx")
+      if !source.exists { choose("Source") }
+      XCTAssertTrue(text.waitForExistence(timeout: 12))
+      XCTAssertFalse(save.exists)
+      capture("draft-saved")
+    }
+
+    func testStoppedComment() throws {
+      let (_, input) = try openComment()
+      input.tap()
+      let message = "Hold this date until Monday."
+      input.typeText(message)
+      XCTAssertEqual(input.value as? String, message)
+      interruptEditor("comment")
+      XCTAssertFalse(input.exists)
+      XCTAssertFalse(app.buttons["Post comment"].exists)
+      target("Copy unfinished comment").tap()
+      capture("comment-copied")
+      target("Open Projects").tap()
+      XCTAssertTrue(target("Start writing").waitForExistence(timeout: 30), app.debugDescription)
+      XCTAssertTrue(app.navigationBars["Projects"].exists)
+      XCTAssertFalse(target("Copy unfinished comment").exists)
+      capture("projects-reopened")
+    }
+
+    func testStoppedCanvas() {
+      enter()
+      open("sketch.excalidraw")
+      let tools = target("More tools")
+      XCTAssertTrue(tools.waitForExistence(timeout: 30))
+      if app.buttons["Got it"].exists { app.buttons["Got it"].tap() }
+      app.buttons["Full screen"].tap()
+      let exit = app.buttons["Exit full screen"]
+      XCTAssertTrue(exit.waitForExistence(timeout: 10))
+      interruptEditor("canvas")
+      XCTAssertFalse(exit.exists)
+      target("Try again").tap()
+      XCTAssertTrue(tools.waitForExistence(timeout: 35), app.debugDescription)
+      XCTAssertTrue(app.buttons["Full screen"].isHittable)
+      XCTAssertFalse(exit.exists)
+      capture("canvas-recovered")
+    }
+  #endif
 
   func testDocumentLinkWithDraft() throws {
     enter()

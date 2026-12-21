@@ -106,6 +106,11 @@ final class Workbench: NSObject, WKScriptMessageHandler {
     pendingStart = (target, web.load(URLRequest(url: target)))
   }
 
+  var canReturnToProjects: Bool {
+    guard let target = pendingStart?.url else { return false }
+    return site.recoveryDestination(path: target.path(percentEncoded: true)) != site.home
+  }
+
   func retryStart() {
     start(at: pendingStart?.url ?? web.url)
   }
@@ -330,8 +335,15 @@ extension Workbench: WKNavigationDelegate {
 
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
     pendingStart = nil
+    resetDocument()
+  }
+
+  private func resetDocument() {
     path = ""
-    webView.isUserInteractionEnabled = true
+    web.isUserInteractionEnabled = true
+    focused = false
+    overlay = false
+    scrolled = false
     display = nil
     projectStatus = nil
     catalog = nil
@@ -359,7 +371,11 @@ extension Workbench: WKNavigationDelegate {
   }
 
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-    path = ""
-    navigation?.loadingFailed("The editor stopped. Reopen the workspace to recover locally saved changes.")
+    // WebKit can clear its URL on termination. The last route contains the
+    // encoded document path but no account callback parameters.
+    let destination = pendingStart?.url ?? site.recoveryDestination(path: path)
+    pendingStart = (destination, nil)
+    resetDocument()
+    navigation?.editorStopped()
   }
 }

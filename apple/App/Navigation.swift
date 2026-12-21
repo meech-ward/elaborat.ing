@@ -271,12 +271,36 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
     if #available(iOS 26, *) { interactiveContentPopGestureRecognizer?.isEnabled = allowed && editor == nil }
   }
 
-  func retryStart() {
+  func editorStopped() {
+    fallback?.cancel()
+    sidebarRequest?.cancel()
+    sidebarRequest = nil
+    pendingRoute = nil
+    route = .projects
+    let draft = comments.interrupt()
+    recovery.check(nil, presenter: nil)
+    projects.reset()
+    if presentedViewController != nil { dismiss(animated: false) }
+    if topViewController !== projects { setViewControllers([projects], animated: false) }
+    projects.title = "Recovery"
+    let message =
+      workspace.canReturnToProjects
+      ? "The editor stopped. Reopen from the last local save. Recent changes may be missing."
+      : "The workspace stopped. Try again to reopen Projects."
+    projects.showLoadingProblem(message, comment: draft)
+  }
+
+  func retryStart(fromHome: Bool = false) {
     if topViewController === projects {
       projects.reset()
       awaitLibrary()
     }
-    workspace.retryStart()
+    if fromHome {
+      workspace.start(at: nil)
+    }
+    else {
+      workspace.retryStart()
+    }
   }
 
   func loadingFailed(_ message: String) {

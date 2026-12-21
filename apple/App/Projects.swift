@@ -7,6 +7,8 @@ final class Projects: UITableViewController, UISearchResultsUpdating, UISearchCo
   private enum Item {
     case local, signIn, register, create, previous, next, retry
     case message(String)
+    case openProjects
+    case copyComment(String)
     case project(LibraryPage.Row)
   }
 
@@ -45,6 +47,7 @@ final class Projects: UITableViewController, UISearchResultsUpdating, UISearchCo
   }
 
   func reset() {
+    title = "Projects"
     request?.cancel()
     request = nil
     filtering?.cancel()
@@ -61,10 +64,13 @@ final class Projects: UITableViewController, UISearchResultsUpdating, UISearchCo
   }
 
   /// A late page can replace the notice without dismissing a modal.
-  func showLoadingProblem(_ message: String) {
+  func showLoadingProblem(_ message: String, comment: String? = nil) {
     guard page == nil else { return }
     loading.stopAnimating()
-    items = [.message(message), .retry]
+    items = [.message(message)]
+    if let comment { items.append(.copyComment(comment)) }
+    items.append(.retry)
+    if workspace.canReturnToProjects { items.append(.openProjects) }
     tableView.reloadData()
   }
 
@@ -316,6 +322,13 @@ final class Projects: UITableViewController, UISearchResultsUpdating, UISearchCo
     case .retry:
       title = "Try again"
       image = "arrow.clockwise"
+    case .openProjects:
+      title = "Open Projects"
+      image = "folder"
+    case .copyComment:
+      title = "Copy unfinished comment"
+      detail = "Copy it before reopening to keep the text."
+      image = "doc.on.doc"
     case .message(let message):
       title = message
       image = nil
@@ -347,19 +360,23 @@ final class Projects: UITableViewController, UISearchResultsUpdating, UISearchCo
     tableView.deselectRow(at: indexPath, animated: true)
     guard items.indices.contains(indexPath.row) else { return }
     let item = items[indexPath.row]
-    guard let page else {
-      if case .retry = item { navigation?.retryStart() }
-      return
-    }
     switch item {
+    case .retry where page == nil: navigation?.retryStart()
+    case .openProjects: navigation?.retryStart(fromHome: true)
+    case .copyComment(let text):
+      UIPasteboard.general.string = text
+      tableView.cellForRow(at: indexPath)?.accessoryType = .checkmark
+      UIAccessibility.post(notification: .announcement, argument: "Comment copied")
     case .local:
       if let id = UUID(uuidString: WorkspaceSite.localProject), navigation?.showOpenProject(id) == true { return }
       perform(["action": "local"])
     case .signIn: perform(["action": "sign-in"])
     case .register: perform(["action": "sign-up"])
     case .create: prompt(create: true)
-    case .previous: filter(category: page.category, offset: max(0, page.offset - 24))
-    case .next: filter(category: page.category, offset: page.offset + page.rows.count)
+    case .previous:
+      if let page { filter(category: page.category, offset: max(0, page.offset - 24)) }
+    case .next:
+      if let page { filter(category: page.category, offset: page.offset + page.rows.count) }
     case .retry: workspace.run("navigate", ["action": "reload"])
     case .message: break
     case .project(let row):

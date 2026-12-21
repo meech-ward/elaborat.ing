@@ -88,6 +88,17 @@ final class Comments: NSObject, ObservableObject, UISheetPresentationControllerD
     leave("close")
   }
 
+  /// The navigation controller dismisses the disconnected sheet. Leave a
+  /// copy available even for a new selection whose anchor died with WebKit.
+  func interrupt() -> String? {
+    let draft = text
+    discussion = nil
+    controller = nil
+    busy = false
+    text = ""
+    return draft.isEmpty ? nil : draft
+  }
+
   func clear() {
     discussion = nil
     controller?.dismiss(animated: false)

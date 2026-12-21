@@ -107,6 +107,28 @@ note with unsaved text. Selecting that project should bring the original
 window forward with the edit intact. The local loopback fixture serves
 one window per process and is unsuitable for this test.
 
+### Editor process recovery
+
+After `bun run build:browser-test` at the repository root, run these
+commands from `apple` on a Mac with an iOS 18.6 simulator runtime.
+
+```sh
+export GUEST_DERIVED_DATA="$(mktemp -d)/Build"
+bash QA/build-guest.sh --simulator
+bash QA/test-recovery.sh
+```
+
+The script creates a disposable iPhone 16 Pro Max simulator. To select
+another compatible runtime, set `RECOVERY_RUNTIME` to its identifier from
+`xcrun simctl list runtimes`. The simulator build needs no signing team.
+
+The tests stop the disposable simulator’s WebKit content process with a
+draft, comment sheet or fullscreen drawing open. They check the return
+path, available draft actions and controls. The runner requires a single
+WebKit content process under that simulator’s launcher. It removes its
+own simulator on exit and leaves the log and result bundle in the printed
+results directory. The interruption tests are excluded from normal runs.
+
 ### Release verification
 
 Run `bun QA/verify-release.ts --host-only` before archiving. Run

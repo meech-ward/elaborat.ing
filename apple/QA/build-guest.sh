@@ -3,7 +3,19 @@
 # Build from an isolated copy to keep the server and guest assets out of archives.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-: "${APPLE_TEAM_ID:?Set APPLE_TEAM_ID to your local development team.}"
+case "${1:-}" in
+  --simulator)
+    destination="generic/platform=iOS Simulator"
+    platform=iphonesimulator
+    settings=(ARCHS="$(uname -m)" ONLY_ACTIVE_ARCH=YES)
+    ;;
+  "")
+    destination="generic/platform=iOS"
+    platform=iphoneos
+    settings=(DEVELOPMENT_TEAM="${APPLE_TEAM_ID:?Set APPLE_TEAM_ID to your local development team.}")
+    ;;
+  *) echo "Usage: bash QA/build-guest.sh [--simulator]" >&2; exit 2 ;;
+esac
 : "${GUEST_DERIVED_DATA:?Set GUEST_DERIVED_DATA to an absolute QA build path.}"
 [[ "$GUEST_DERIVED_DATA" = /* ]]
 mkdir -p "$GUEST_DERIVED_DATA"
@@ -36,8 +48,8 @@ plutil -replace CFBundleDisplayName -string 'elaborat.ing QA' "$stage/apple/Conf
 plutil -insert NSAppTransportSecurity -json '{"NSAllowsLocalNetworking":true}' "$stage/apple/Configuration/Info.plist"
 cd "$stage/apple"
 xcodebuild -project Elaborating.xcodeproj -scheme Elaborating -configuration Debug \
-  -derivedDataPath "$GUEST_DERIVED_DATA" -destination 'generic/platform=iOS' -jobs 2 \
-  DEVELOPMENT_TEAM="$APPLE_TEAM_ID" PRODUCT_BUNDLE_IDENTIFIER=ing.elaborat.mobile.SwiftQA \
+  -derivedDataPath "$GUEST_DERIVED_DATA" -destination "$destination" -jobs 2 \
+  "${settings[@]}" PRODUCT_BUNDLE_IDENTIFIER=ing.elaborat.mobile.SwiftQA \
   WORKSPACE_SCHEME=elaborating-qa CODE_SIGN_ENTITLEMENTS=Configuration/QA.entitlements \
   WORKSPACE_HOST=localhost WORKSPACE_PORT=48475 'SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG GUEST_FIXTURE' build
-test -s "$GUEST_DERIVED_DATA/Build/Products/Debug-iphoneos/Elaborating.app/Guest.bundle/index.html"
+test -s "$GUEST_DERIVED_DATA/Build/Products/Debug-$platform/Elaborating.app/Guest.bundle/index.html"

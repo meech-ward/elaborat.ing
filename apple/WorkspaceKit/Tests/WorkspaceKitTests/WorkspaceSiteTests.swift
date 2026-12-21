@@ -60,6 +60,20 @@ struct WorkspaceSiteTests {
     }
   }
 
+  @Test func recoveryReopensOnlyCommittedContentPaths() throws {
+    let site = try #require(site)
+    let note = "/projects/\(WorkspaceSite.localProject)/Trip%20notes/100%25%20%23.mdx"
+    for path in [note, "/projects/\(WorkspaceSite.localProject)", "/s/shared"] {
+      #expect(site.recoveryDestination(path: path).absoluteString == site.origin + path)
+    }
+    for path in [
+      "", "/", "/sign-in", "/update-password", "/search", "/sign-in?code=once", note + "?query",
+      note + "#section", "/s/../projects", "//other.example/s/note", "/projects/p/inside%2Ffile",
+    ] {
+      #expect(site.recoveryDestination(path: path) == site.home)
+    }
+  }
+
   @Test func sharingDropsParametersAndExcludesDeviceOnlyFiles() throws {
     let site = try #require(site)
     let url = try #require(URL(string: "elaborating://projects/p/a%20b"))

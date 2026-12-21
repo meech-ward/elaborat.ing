@@ -62,6 +62,15 @@ public struct WorkspaceSite: Sendable {
     }
   }
 
+  /// Only the committed path survives a stopped editor. Never replay an
+  /// account callback or retain its query or fragment as a recovery link.
+  public func recoveryDestination(path: String) -> URL {
+    guard path.hasPrefix("/"), !path.contains("?"), !path.contains("#"),
+      let url = URL(string: origin + path), owns(url), contentLink(url)
+    else { return home }
+    return url
+  }
+
   /// A scene can reopen a local document. Keep account responses and
   /// parameters out of the activity that UIKit may retain for the window.
   public func documentLink(_ url: URL, in project: UUID) -> URL? {
