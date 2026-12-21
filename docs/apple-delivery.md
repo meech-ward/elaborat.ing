@@ -10,7 +10,7 @@ and upgrade comparisons. Swift Lab is an isolated guest experiment.
 The [mobile preview](https://mobile-preview.elaborat.ing) runs the editor
 from `bc67a33`. It includes the offline suggestion, callout text size and
 sign-in corrections. TestFlight still distributes React Native 0.2.0 (4).
-Swift 0.3.0 (5) has a development-signed archive built from `81842f4`.
+Swift 0.3.0 (5) has a development-signed archive built from `848e836`.
 The [remaining checks](#remaining-release-checks) distinguish a simulator
 upgrade from the distributed app.
 
@@ -891,6 +891,39 @@ and three release checker tests passed. The development-signed 0.3.0 (5)
 archive from `81842f4` passed the host and archive checks before and after
 copying to the local archives directory. This pass used no physical devices
 and changed neither the hosted editor nor TestFlight.
+
+### Recovery after WebKit stops
+
+Stopping WebKit during an edit used to leave a blank editor behind an
+alert. A sheet could hide the alert entirely. UIKit now closes disconnected
+controls, clears callbacks and shows Recovery. Try again reopens the last
+committed file path without query parameters or fragments. Account routes
+go to Projects. A request still waiting for its first commit can retry
+the original destination. Open Projects lets the user leave a failed file.
+
+[The simulator interruption tests](../apple/QA/test-recovery.sh) passed
+on a fresh iOS 18.6 iPhone 16 Pro Max simulator. Each stopped the guest
+app's web content process while keeping its native window open.
+
+- An edited note returned with the unsaved word “Juniper”. Save and close
+  followed by reopening the note showed the word and a clean document.
+- A drawing in fullscreen reopened with its artwork and tools.
+- An interrupted comment offered Copy unfinished comment. The user can
+  copy it before leaving Recovery even if the selected passage is gone.
+  Open Projects returned to the guest library.
+
+Recovery depends on the editor's local writes. The last keystrokes, undo
+history and zoom may be lost. An unposted comment stays in memory only.
+These checks do not simulate termination of the entire app.
+
+The same guest build passed five regression tests covering startup retry,
+a delayed project list, inline search and filtering, a link opened with
+unsaved edits and retrying a comment without duplicating it.
+
+All 20 WorkspaceKit tests passed in Debug and Release. Swift formatting
+and the three release checker tests passed. The development-signed archive
+from `848e836` passed the host and archive checks in both the staging
+and local archive directories.
 
 ### Remaining release checks
 
