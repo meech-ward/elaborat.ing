@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process"
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { z } from "zod/mini"
 import { hostedAuthOrigin, passkeyDomain } from "../../mobile/src/passkeyDomain"
 import { releaseTeam } from "../../mobile/scripts/testflight"
 
@@ -48,24 +49,87 @@ export function checkSignature(info: Record<string, unknown>, signature: Record<
   }
 }
 
-function checkArchive(archive: string) {
-  const products = join(archive, "Products", "Applications")
+type Plist = Record<string, unknown>
+
+function plist(file: string): Plist {
+  return JSON.parse(execFileSync("plutil", ["-convert", "json", "-o", "-", file], { encoding: "utf8" }))
+}
+
+// A version and build number can be shared by several local archives.
+export function checkCandidate(info: Plist, bridge: Buffer) {
+  const config = readFileSync(new URL("../Configuration/App.xcconfig", import.meta.url), "utf8")
+  const version = /^MARKETING_VERSION\s*=\s*(\S+)/m.exec(config)?.[1]
+  const build = /^CURRENT_PROJECT_VERSION\s*=\s*(\S+)/m.exec(config)?.[1]
+  if (!version || !build || info.CFBundleShortVersionString !== version || info.CFBundleVersion !== build) {
+    throw new Error("The candidate version or build differs from App.xcconfig.")
+  }
+  if (!bridge.equals(readFileSync(new URL("../App/Workspace.js", import.meta.url)))) {
+    throw new Error("The candidate does not contain this checkout's Workspace.js. Check the archive revision.")
+  }
+}
+
+export function checkDistribution(signature: Plist, grants: Plist, expiry: string) {
+  if (signature["get-task-allow"] === true || grants["get-task-allow"] === true) {
+    throw new Error("This export permits debugging. Select an App Store Connect export.")
+  }
+  if (grants["application-identifier"] !== appID || grants["beta-reports-active"] !== true) {
+    throw new Error("The export lacks an App Store profile for this app.")
+  }
+  if (!(Date.parse(expiry) > Date.now())) throw new Error("The App Store profile has no valid expiration date.")
+}
+
+function checkProfile(app: string, signature: Plist) {
+  const input = execFileSync("security", ["cms", "-D", "-i", join(app, "embedded.mobileprovision")])
+  function extract(key: string, format: "raw" | "json") {
+    return execFileSync("plutil", ["-extract", key, format, "-o", "-", "-"], { input, encoding: "utf8" }).trim()
+  }
+  checkDistribution(signature, JSON.parse(extract("Entitlements", "json")), extract("ExpirationDate", "raw"))
+}
+
+// Signing changes the executable's signature but preserves the build identifiers.
+export function buildIdentifiers(listing: string) {
+  const ids = Array.from(listing.matchAll(/^UUID: ([0-9a-f-]{36}) \(([^)]+)\)/gim),
+    ([, id, arch]) => arch + " " + id.toLowerCase())
+  if (!ids.length) throw new Error("Missing executable build UUID.")
+  return ids.sort().join("\n")
+}
+
+function checkApp(products: string, scratch: string, archivedUUIDs?: string) {
   const applications = readdirSync(products).filter(name => name.endsWith(".app"))
-  if (applications.length !== 1) throw new Error("Expected one application in an Xcode archive.")
+  if (applications.length !== 1) throw new Error("Expected a single application in " + products)
   const app = join(products, applications[0])
   if (["Guest.bundle", "main.jsbundle", "EXConstants.bundle"].some(file => existsSync(join(app, file))) ||
     !existsSync(join(app, "Workspace.js"))) throw new Error("Unexpected test, legacy or missing editor resources.")
+  const der = join(scratch, "entitlements.der")
+  const xml = join(scratch, "entitlements.plist")
+  execFileSync("codesign", ["--verify", "--deep", "--strict", app])
+  execFileSync("codesign", ["-d", "--entitlements", der, "--der", app])
+  execFileSync("derq", ["query", "-i", der, "--xml", "-o", xml])
+  const info = plist(join(app, "Info.plist"))
+  const signature = plist(xml)
+  checkSignature(info, signature)
+  checkScenes(info)
+  checkCandidate(info, readFileSync(join(app, "Workspace.js")))
+  const listing = execFileSync("xcrun", ["dwarfdump", "--uuid", join(app, "Elaborating")], { encoding: "utf8" })
+  const uuids = buildIdentifiers(listing)
+  if (archivedUUIDs) {
+    if (uuids !== archivedUUIDs) throw new Error("This IPA does not match the archived executable.")
+    checkProfile(app, signature)
+  }
+  return uuids
+}
+
+function checkArchive(archive: string, ipa?: string) {
   const scratch = mkdtempSync(join(tmpdir(), "elaborating-signature-"))
   try {
-    const der = join(scratch, "entitlements.der")
-    const xml = join(scratch, "entitlements.plist")
-    execFileSync("codesign", ["--verify", "--deep", "--strict", app])
-    execFileSync("codesign", ["-d", "--entitlements", der, "--der", app])
-    execFileSync("derq", ["query", "-i", der, "--xml", "-o", xml])
-    const plist = (file: string) => JSON.parse(execFileSync("plutil", ["-convert", "json", "-o", "-", file], { encoding: "utf8" }))
-    const info = plist(join(app, "Info.plist"))
-    checkSignature(info, plist(xml))
-    checkScenes(info)
+    const uuids = checkApp(join(archive, "Products", "Applications"), scratch)
+    if (ipa) {
+      const unpacked = join(scratch, "export")
+      execFileSync("ditto", ["-x", "-k", ipa, unpacked])
+      const inspection = join(scratch, "inspection")
+      mkdirSync(inspection)
+      checkApp(join(unpacked, "Payload"), inspection, uuids)
+    }
   } finally {
     rmSync(scratch, { recursive: true, force: true })
   }
@@ -77,18 +141,41 @@ async function read(url: string) {
   return response
 }
 
+const association = z.object({
+  webcredentials: z.object({ apps: z.array(z.string()) }),
+  applinks: z.optional(z.object({
+    details: z.array(z.object({
+      appIDs: z.array(z.string()),
+      components: z.array(z.looseObject({ "/": z.optional(z.string()), exclude: z.optional(z.boolean()) })),
+    })),
+  })),
+})
+
+export function checkAssociation(host: string, record: unknown) {
+  const parsed = association.safeParse(record)
+  if (!parsed.success || !parsed.data.webcredentials.apps.includes(appID)) {
+    throw new Error("No credential association on " + host)
+  }
+  if (host !== domain) return
+  const routes = parsed.data.applinks?.details.find(entry => entry.appIDs.includes(appID))?.components
+  // Each callback must work without a particular query or fragment.
+  for (const path of ["/projects/*", "/s/*", "/sign-in", "/update-password"]) {
+    const entry = routes?.find(rule => rule["/"] === path)
+    if (!entry || entry.exclude || "?" in entry || "#" in entry) throw new Error("Missing app link for " + path)
+  }
+}
+
 async function checkHost() {
   for (const host of new Set([domain, relyingParty])) {
-    const response = await read("https://" + host + "/.well-known/apple-app-site-association")
-    const record = await response.json() as {
-      webcredentials?: { apps: string[] }
-      applinks?: { details: { appIDs: string[], components: { "/": string, exclude?: boolean }[] }[] }
-    }
-    if (!record.webcredentials?.apps.includes(appID)) throw new Error("No credential association on " + host)
-    if (host === domain) {
-      const routes = record.applinks?.details.find(entry => entry.appIDs.includes(appID))?.components
-      for (const path of ["/projects/*", "/s/*", "/sign-in", "/update-password"]) {
-        if (!routes?.some(entry => !entry.exclude && entry["/"] === path)) throw new Error("Missing app link for " + path)
+    for (const url of [
+      "https://" + host + "/.well-known/apple-app-site-association",
+      "https://app-site-association.cdn-apple.com/a/v1/" + host,
+    ]) {
+      const response = await read(url)
+      try {
+        checkAssociation(host, await response.json())
+      } catch (error) {
+        throw new Error("Check " + url, { cause: error })
       }
     }
   }
@@ -96,9 +183,16 @@ async function checkHost() {
 }
 
 if (import.meta.main) {
-  const [archive, extra] = Bun.argv.slice(2)
-  if (!archive || extra) throw new Error("Pass --host-only or a signed .xcarchive path.")
-  if (archive !== "--host-only") checkArchive(archive)
+  const args = Bun.argv.slice(2)
+  const [archive, flag, ipa] = args
+  const hostOnly = archive === "--host-only"
+  const pairedExport = args.length === 3 && !hostOnly && flag === "--ipa" && ipa
+  if (!archive || (args.length !== 1 && !pairedExport)) {
+    throw new Error("Pass --host-only or a signed .xcarchive path optionally followed by --ipa <App Store export>.")
+  }
+  if (!hostOnly) checkArchive(archive, ipa)
   await checkHost()
-  console.log(archive === "--host-only" ? "Hosted workbench and app associations passed." : "Archive and host passed.")
+  if (hostOnly) console.log("Hosted workbench and app associations passed.")
+  else if (ipa) console.log("Archive, App Store export and host checks passed. Nothing was uploaded.")
+  else console.log("Archive and host passed. Distribution signing was not checked.")
 }

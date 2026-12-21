@@ -152,16 +152,34 @@ results directory. The interruption tests are excluded from normal runs.
 
 ### Release verification
 
-Run `bun QA/verify-release.ts --host-only` before archiving. Run
-`bun QA/verify-release.ts /path/to/Elaborating.xcarchive` on the signed
-candidate. Both commands are read-only. They verify the hosted workbench's
-compatibility marker, the callback paths and credential associations.
-The second checks the code signature, team, bundle, upgrade origin,
-registered content link scheme, embedded resources, persisted scene name,
-delegate class, iPad window support and signed Associated Domains.
-A missing compatibility
-marker leaves the standard web interface in control on the device.
-Do not use the Expo release script for this target.
+Run these commands from `apple` in the checkout used for the build.
+Use the archive and, when available, the App Store Connect export from
+that archive. The checks run locally and read the public endpoints.
+They do not upload a build or install an app.
+
+```sh
+bun QA/verify-release.ts --host-only
+bun QA/verify-release.ts "$ARCHIVE"
+bun QA/verify-release.ts "$ARCHIVE" --ipa "$IPA"
+```
+
+All three check the hosted workbench marker and the public association
+files at the origins and Apple's CDN. The preview must handle document
+and account links. Both domains must list the signed app for credentials.
+
+The archive check verifies the code signature, team, bundle, upgrade
+origin, registered link scheme, scene identity, iPad window support and
+signed Associated Domains. It compares the version and build with
+`Configuration/App.xcconfig` and the embedded bridge with `App/Workspace.js`.
+A development archive can pass. Retain the revision with the archive,
+since two Swift revisions can use the same bridge.
+
+The IPA check repeats those checks on the exported application, compares
+its executable build identifiers with the archive and checks for an
+unexpired App Store profile for this app. A debugging export must fail.
+Use a local Xcode export before upload. App Store Connect processing and
+a signed device test remain separate. Keep exports outside Git and avoid
+the Expo release command for this target.
 
 ### Simulator upgrade
 

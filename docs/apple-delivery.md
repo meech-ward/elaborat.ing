@@ -1107,6 +1107,27 @@ in one tap. Insert retained the heading's position after tapping it
 again and after rotation. The drawing tools occupied one bottom row.
 The system home indicator was visible in some frames after touch.
 
+### Archive, export and account associations
+
+Seven locally signed archives carried version 0.3.0 (5). The old check
+accepted `bc1ecd3` despite its older bridge. Only `cf04362` contained the
+current `Workspace.js`. The updated [release verifier](../apple/README.md#release-verification)
+accepted that archive and rejected the older bridge. Both domains and
+Apple's cached copies served the app ID for credentials. The preview
+also included the two content routes and both account callbacks.
+
+A manual debugging export failed because the profile is Xcode managed.
+Xcode then exported a development IPA using its cached signing assets.
+The package and the archive had the same arm64 build identifier.
+The distribution check rejected the IPA because it permits debugging.
+All seven verifier tests and four association tests passed, along with
+strict TypeScript and lint for the verifier.
+
+The Mac had an unexpired App Store profile for this app, and one valid
+local signing identity for development. No local distribution identity
+was available. An App Store export remains unverified. No new credentials
+were requested and no build was uploaded.
+
 ### Remaining release checks
 
 The Air QA app has its own identifier and no Associated Domains entitlement.
