@@ -8,7 +8,7 @@ test("native file actions use the active scope and report full-screen changes", 
   const id = crypto.randomUUID(), capability = crypto.randomUUID()
   const remote = fake.server.remote(person.id)
   await remote.createProject(id, "Native controls")
-  await remote.saveFiles(id, crypto.randomUUID(), [{ op: "put", path: "note.md", content: "# Native controls\n\nRead here.\n" }])
+  await remote.saveFiles(id, crypto.randomUUID(), [{ op: "put", path: "note.mdx", content: '# Native controls\n\nRead here.\n\n<Callout title="Important">A detail.</Callout>\n' }])
   await signedIn(page)
   let state: ReturnType<typeof readChromeReport> = null
   const focused: boolean[] = []
@@ -25,11 +25,11 @@ test("native file actions use the active scope and report full-screen changes", 
     });
     observer.observe(document, {childList:true});
   }` })
-  await page.goto(phoneOrigin + `/projects/${id}/note.md`)
+  await page.goto(phoneOrigin + `/projects/${id}/note.mdx`)
   // The file header can change its action scope while the document's lazy
   // editor mounts. Start the interaction once its actual content is ready.
   await expect(page.frameLocator('iframe[title="Isolated document preview"]').getByText("Read here.")).toBeVisible()
-  await expect.poll(() => state?.type === "chrome-state" && state.state?.path).toBe("note.md")
+  await expect.poll(() => state?.type === "chrome-state" && state.state?.path).toBe("note.mdx")
   await expect.poll(() => state?.type === "chrome-state" && state.state?.actions.some(action => action.id === "view:source")).toBe(true)
   const scope = () => { if (state?.type !== "chrome-state" || !state.state) throw Error("No native header"); return state.state.scope }
   await page.evaluate(chromeCommandScript(phoneOrigin, crypto.randomUUID(), "view:source"))
@@ -61,8 +61,14 @@ test("native file actions use the active scope and report full-screen changes", 
   await page.evaluate(chromeCommandScript(phoneOrigin, scope(), "view:rendered"))
   const frame = page.frameLocator('iframe[title="Isolated document preview"]')
   await expect(frame.getByText("Read here.")).toHaveCSS("font-size", "32px")
+  const callout = frame.locator('[data-component="Callout"]')
+  await expect(callout.getByText("Important", { exact: true })).toHaveCSS("font-size", "30px")
+  await expect(callout.getByText("A detail.", { exact: true })).toHaveCSS("font-size", "30px")
   await page.evaluate(chromeInstallScript(phoneOrigin, capability, { top: 88, bottom: 34, left: 0, right: 0, textScale: 1 }))
   await expect(frame.getByText("Read here.")).toHaveCSS("font-size", "16px")
+  await expect(callout.getByText("Important", { exact: true })).toHaveCSS("font-size", "15px")
+  // Touch editing keeps a 16px minimum so focusing the body does not zoom.
+  await expect(callout.getByText("A detail.", { exact: true })).toHaveCSS("font-size", "16px")
   await page.evaluate(chromeCommandScript(phoneOrigin, scope(), "view:source"))
   await page.evaluate(chromeCommandScript(phoneOrigin, documentScope, "files"))
   await expect(page.getByRole("region", { name: "Files and projects" })).toBeVisible()

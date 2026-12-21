@@ -43,6 +43,7 @@ final class WorkspaceSplit: UISplitViewController, UISplitViewControllerDelegate
     let hasDocument = workbench.state.map { $0.surface != "canvas" } ?? showingFiles
     let shouldShow =
       view.bounds.width >= 820 && traitCollection.horizontalSizeClass == .regular
+      && !traitCollection.preferredContentSizeCategory.isAccessibilityCategory
       && navigation.topViewController is Editor && !workbench.focused && !workbench.overlay
       && hasDocument && project != nil
     if shouldShow {

@@ -19,15 +19,22 @@ final class WorkspaceEdgeControls: UIView {
   var available = false
   override init(frame: CGRect) {
     super.init(frame: frame)
+    // The controls have fixed 48-point hit targets. Let UIKit magnify each
+    // symbol on demand without letting it spill over the document.
+    addInteraction(UILargeContentViewerInteraction())
     for button in [focus, mode, insert, back, more, save] {
       var configuration: UIButton.Configuration
-      if #available(iOS 26.0, *) { configuration = .glass() }
+      if #available(iOS 26.0, *) {
+        configuration = .glass()
+      }
       else {
         configuration = .tinted()
         configuration.background.visualEffect = UIBlurEffect(style: .systemMaterial)
       }
       configuration.cornerStyle = .capsule
+      configuration.preferredSymbolConfigurationForImage = .init(pointSize: 18)
       button.configuration = configuration
+      button.showsLargeContentViewer = true
       addSubview(button)
     }
     focus.addAction(UIAction { [weak self] _ in self?.action?("focus") }, for: .touchUpInside)
@@ -48,7 +55,9 @@ final class WorkspaceEdgeControls: UIView {
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
   func update() {
     isHidden = !available
-    focus.configuration?.image = UIImage(systemName: fullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+    focus.configuration?.image = UIImage(
+      systemName: fullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
+    )
     focus.accessibilityLabel = fullScreen ? "Exit full screen" : "Full screen"
     insert.isHidden = fullScreen || !canInsert
     back.isHidden = fullScreen || !canvas
@@ -59,19 +68,29 @@ final class WorkspaceEdgeControls: UIView {
     mode.isHidden = fullScreen || views.isEmpty
     let current = views.first { $0["checked"] as? Bool == true }
     let icon = canvas ? "pencil.tip.crop.circle" : "doc.richtext"
-    mode.configuration?.image = UIImage(systemName: current?["id"] as? String == "view:source" ? "chevron.left.forwardslash.chevron.right" : icon)
+    mode.configuration?.image = UIImage(
+      systemName: current?["id"] as? String == "view:source" ? "chevron.left.forwardslash.chevron.right" : icon
+    )
     mode.accessibilityLabel = canvas ? "Drawing view" : "Document view"
     mode.accessibilityValue = current?["label"] as? String
-    mode.menu = UIMenu(children: views.compactMap { value in
-      guard let id = value["id"] as? String, let title = value["label"] as? String else { return nil }
-      return UIAction(title: title, state: value["checked"] as? Bool == true ? .on : .off) { [weak self] _ in self?.action?(id) }
-    })
+    for button in [focus, mode, insert, back, more, save] {
+      button.largeContentTitle = button.accessibilityLabel
+    }
+    mode.menu = UIMenu(
+      children: views.compactMap { value in
+        guard let id = value["id"] as? String, let title = value["label"] as? String else { return nil }
+        return UIAction(title: title, state: value["checked"] as? Bool == true ? .on : .off) { [weak self] _ in
+          self?.action?(id)
+        }
+      }
+    )
     setNeedsLayout()
   }
   override func layoutSubviews() {
     super.layoutSubviews()
     let safe = safeAreaInsets
-    let left = max(16, safe.left), right = max(16, safe.right)
+    let left = max(16, safe.left)
+    let right = max(16, safe.right)
     let bottom: CGFloat = max(16, safe.bottom)
     focus.frame = CGRect(x: bounds.width - right - 48, y: bounds.height - bottom - 48, width: 48, height: 48)
     mode.frame = CGRect(x: left, y: bounds.height - bottom - 48, width: 48, height: 48)
@@ -79,7 +98,8 @@ final class WorkspaceEdgeControls: UIView {
     // actions in the side gutter so Insert cannot cover the middle of a line.
     if bounds.width > bounds.height && mode.frame.minY - 56 >= safe.top + 8 {
       insert.frame = mode.frame.offsetBy(dx: 0, dy: -56)
-    } else {
+    }
+    else {
       insert.frame = CGRect(x: bounds.midX - 24, y: mode.frame.minY, width: 48, height: 48)
     }
     // The canvas hides system bars; keep floating circles clear of rounded

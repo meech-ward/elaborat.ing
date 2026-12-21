@@ -439,6 +439,10 @@ final class Journeys: XCTestCase {
     XCTAssertFalse(target("Downloaded welcome.mdx.").exists)
   }
 
+  private var usesAccessibilityText: Bool {
+    UIApplication.shared.preferredContentSizeCategory.isAccessibilityCategory
+  }
+
   func testTabletSidebar() throws {
     try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
     enter()
@@ -447,8 +451,13 @@ final class Journeys: XCTestCase {
     choose("Rendered")
     XCTAssertTrue(app.buttons["Insert block"].waitForExistence(timeout: 12))
     let files = app.tables["Project files and folders"].firstMatch
-    XCTAssertTrue(files.waitForExistence(timeout: 10))
-    XCTAssertTrue(file("sketch.excalidraw").isHittable)
+    if usesAccessibilityText {
+      XCTAssertTrue(files.waitForNonExistence(timeout: 8))
+    }
+    else {
+      XCTAssertTrue(files.waitForExistence(timeout: 10))
+      XCTAssertTrue(file("sketch.excalidraw").isHittable)
+    }
     capture("tablet-files")
     app.buttons["Full screen"].tap()
     let exit = app.buttons["Exit full screen"]
@@ -456,14 +465,25 @@ final class Journeys: XCTestCase {
     XCTAssertTrue(files.waitForNonExistence(timeout: 8))
     capture("tablet-focus")
     XCUIDevice.shared.orientation = .portrait
-    XCTAssertTrue(exit.isHittable)
+    let window = app.windows.firstMatch
+    let portrait = XCTNSPredicateExpectation(
+      predicate: NSPredicate { _, _ in
+        MainActor.assumeIsolated {
+          let bounds = window.frame
+          return bounds.width < bounds.height && bounds.contains(exit.frame) && exit.isHittable
+        }
+      },
+      object: nil
+    )
+    XCTAssertEqual(XCTWaiter.wait(for: [portrait], timeout: 6), .completed)
+    capture("tablet-focus-portrait")
     exit.tap()
     XCTAssertTrue(app.buttons["Insert block"].waitForExistence(timeout: 10))
     capture("tablet-portrait")
   }
 
   func testSidebarSelection() throws {
-    try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+    try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad && !usesAccessibilityText)
     enter()
     try XCTSkipUnless(file("Research").exists, "Requires the large guest fixture.")
     XCUIDevice.shared.orientation = .landscapeLeft
@@ -532,6 +552,10 @@ final class Journeys: XCTestCase {
     capture("initial")
     choose("Source")
     XCTAssertTrue(target("Source text").waitForExistence(timeout: 12), app.debugDescription)
+    if usesAccessibilityText {
+      XCTAssertTrue(app.tables["Project files and folders"].firstMatch.waitForNonExistence(timeout: 8))
+      capture("source-accessibility")
+    }
     capture("source")
     choose("Rendered")
     XCTAssertTrue(app.buttons["Insert block"].waitForExistence(timeout: 12), app.debugDescription)
