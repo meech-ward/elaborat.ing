@@ -215,6 +215,16 @@ final class Journeys: XCTestCase {
     XCTAssertTrue(app.alerts.firstMatch.waitForNonExistence(timeout: 8))
   }
 
+  private func softwareKeyboard() -> XCUIElement {
+    let keyboard = app.keyboards.firstMatch
+    XCTAssertTrue(keyboard.waitForExistence(timeout: 8), app.debugDescription)
+    // On a fresh simulator the keyboard can exist behind the slide-to-type tutorial.
+    let tutorial = app.buttons["Continue"].firstMatch
+    if tutorial.waitForExistence(timeout: 2) { tutorial.tap() }
+    XCTAssertTrue(keyboard.keys.firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 8), app.debugDescription)
+    return keyboard
+  }
+
   func testSourceFormattingAndRotation() {
     enter()
     let name = "Formatting " + UUID().uuidString.prefix(5)
@@ -226,13 +236,11 @@ final class Journeys: XCTestCase {
     capture("format-initial")
     let window = app.windows.firstMatch
     window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.26)).tap()
-    if app.buttons["Continue"].exists { app.buttons["Continue"].tap() }
-    let keyboard = app.keyboards.firstMatch
+    let keyboard = softwareKeyboard()
     let bold = app.buttons["Bold"].firstMatch
     let undo = app.buttons["Undo"].firstMatch
     XCTAssertTrue(bold.waitForExistence(timeout: 10), app.debugDescription)
     capture("format-keyboard")
-    XCTAssertTrue(keyboard.waitForExistence(timeout: 6), app.debugDescription)
     XCTAssertTrue(bold.isHittable)
     XCTAssertLessThanOrEqual(bold.frame.maxY, keyboard.frame.minY + 1)
     // With highlighted Markdown, WebKit reports only the first run as the text view's value.
@@ -608,7 +616,6 @@ final class Journeys: XCTestCase {
     open("welcome.mdx")
     choose("Rendered")
     let insert = app.buttons["Insert block"]
-    let keyboard = app.keyboards.firstMatch
     // iPad also has a system key with the same label that leaves the accessory row open.
     let dismiss = app.navigationBars.buttons["Hide keyboard"].firstMatch
     XCTAssertTrue(insert.waitForExistence(timeout: 10))
@@ -618,8 +625,7 @@ final class Journeys: XCTestCase {
     let heading = target("Welcome to elaborat.ing")
     XCTAssertTrue(heading.waitForExistence(timeout: 12), app.debugDescription)
     heading.tap()
-    if app.buttons["Continue"].exists { app.buttons["Continue"].tap() }
-    XCTAssertTrue(keyboard.waitForExistence(timeout: 8), app.debugDescription)
+    let keyboard = softwareKeyboard()
     XCTAssertTrue(dismiss.waitForExistence(timeout: 5), app.debugDescription)
     defer { XCUIDevice.shared.orientation = .portrait }
     for orientation in [UIDeviceOrientation.portrait, .landscapeLeft, .landscapeRight, .portrait] {

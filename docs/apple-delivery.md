@@ -8,11 +8,11 @@ and upgrade comparisons. Swift Lab is an isolated guest experiment.
 ## Acceptance record
 
 The [mobile preview](https://mobile-preview.elaborat.ing) runs the editor
-from `e13bc31`. TestFlight still distributes React Native 0.2.0 (4).
-Swift 0.3.0 (5) has a development-signed archive. The
-[remaining checks](#remaining-release-checks) distinguish a simulator
-upgrade from the distributed app. The suggestions fix in `68cffa2` and callout change in `a817767` are local.
-The new iPad layout is in the local Swift archive built from `a817767`.
+from `bc67a33`. It includes the offline suggestion, callout text size and
+sign-in corrections. TestFlight still distributes React Native 0.2.0 (4).
+Swift 0.3.0 (5) has a development-signed archive built from `5504698`.
+The [remaining checks](#remaining-release-checks) distinguish a simulator
+upgrade from the distributed app.
 
 - [x] Restore pending edits from both generations of the old native Source journal.
 - [x] Upgrade in place from build 4 source on the simulator. Check a guest
@@ -514,7 +514,7 @@ signing, the hosted origins and the installed account.
 The first upgrade exposed an unrelated warning in both clients. Every
 signed-in note checks for suggestions. A failed background read showed
 save and export instructions even when there was no review, and Retry
-could announce a save. The local follow-up puts Retry loading suggestions
+could announce a save. The follow-up puts Retry loading suggestions
 in the file menu when the service cannot be reached and no review is open.
 An open review keeps its own status. A failed save retains its draft and
 recovery actions during further read failures. The preview version above
@@ -576,12 +576,97 @@ All ten focused mobile accessibility and navigation checks passed across
 WebKit and Chromium. At double text size the callout title and body both
 measured 30 CSS pixels. At the normal size the title was 15 and the
 editable body 16. The iPad's refreshed editor also showed the larger
-callout in portrait and landscape. The shared editor change is local.
+callout in portrait and landscape. The subsequent preview update includes the shared editor change.
 
 A fresh Release archive of Swift 0.3.0 (5) passed the combined archive
 and hosted association checks after the iPad changes. The simulator's
 appearance, contrast and text size were restored. Physical testing of the
 large content viewer and assistive technologies is still outstanding.
+
+### Returning to a document from another app
+
+The Pro Max simulator created a folder and a note, both with spaces in
+their names. Opening the installed app’s content link after termination
+showed the note. Back went to its containing folder, then the project’s
+files. Opening the link while reading welcome.mdx showed the same note.
+Back returned through the two file lists to Projects. A second run using
+the simulator’s URL dispatcher confirmed the same process was running
+before and after both links. These were local scheme links in one window.
+The hosted QA app now uses its registered scheme. The archive check rejects
+a QA scheme in the shipping bundle.
+
+The shared web client previously missed a provider return when only the
+fragment of the open sign-in page changed. Its session initialization
+never ran again. The mobile handler now checks for pending edits and
+replaces that entry before reloading. An unsuccessful provider return
+clears the response and offers a retry without displaying external text.
+The emailed link keeps its existing single-verification path.
+
+The first tests reproduced the missed provider return in WebKit and Chromium.
+Both engines passed the corrected flows from a cold start and an open
+sign-in form for email and provider sign-in. The tests checked the target
+note’s title and rendered heading after the callback. Both also reproduced
+and then passed the declined sign-in case. The account service was simulated.
+The desktop authentication, passkey and password suites passed 58 tests.
+Two virtual passkey tests are Chromium-only and skipped under Firefox.
+
+### Rendered editing with the keyboard open
+
+Reading the keyboard guide once during view layout left the lower controls
+behind the keyboard. The controls now follow an Auto Layout constraint.
+The editor converts the keyboard frame into the current view’s coordinates
+and accounts for the part of WebKit’s input toolbar above the guide.
+On the iOS 18.6 Pro Max simulator the guide began at 221 points in landscape
+while the Done row began at 177. The difference varies with the layout.
+
+The first check looked only at Insert and the keys. Screenshot review caught
+the other two controls behind the Done row. The stricter test failed before
+the correction and passed afterward. It checks all three controls through
+portrait, landscape left, landscape right and portrait. Dismissing the
+keyboard restores the control positions and Share a copy.
+
+The iPad Pro simulator repeated the test with its file sidebar visible.
+The first test tapped iPadOS’s own Hide keyboard key, leaving the accessory
+row open. The repeat tapped the app’s navigation button and confirmed the
+keyboard, accessory row and dismiss button all went away. The sidebar
+disappeared in fullscreen and returned after rotation and exit. The phone
+also passed document and canvas fullscreen, scrolling without accidental
+editing, Source formatting, undo, redo, rotation and recovery after relaunch.
+
+### Mobile preview with the sign-in correction
+
+The web app from `bc67a33` passed 53 mobile cases in each of iPhone WebKit
+and Android Chromium, 41 each with the build 4 and 3 iPhone controllers,
+and 22 with build 1. All 210 passed. There were 117 passing targeted unit
+tests and 15 WorkspaceKit tests in each of Debug and Release. Type checking,
+changed-file lint, Swift formatting and the bundle size checks passed.
+The Release archive from `5504698` passed its local signature, resource,
+origin and associated domain checks.
+
+Cloudflare reported version `659e4652-1c0d-4aa3-ba18-2d443707b16d` at
+100 percent on the mobile preview. The password reset route briefly served
+the previous entry while the change propagated. A repeat confirmed the new
+entry on all four routes. The live entry script, sign-in script and service
+worker matched the verified build byte for byte. The signed archive passed
+the live association checks. After accepting Update ready, the existing
+Chromium guest kept its local project and reopened the exact Unicode edit
+offline. Production, account services and the TestFlight binary stayed
+unchanged.
+
+A fresh iPhone 16 Pro Max simulator running iOS 18.6 installed the Release
+build with the default preview host and bundle identifier. It opened the
+live guest project, switched between Source and Rendered, navigated Back
+through the file list and Projects, and opened the project menu. Nested
+document links also passed on the live preview after termination and with
+another note open. The sign-in form offered a passkey and an email link.
+The test returned to Projects without submitting an account.
+
+The first run showed the system typing tutorial over the keys. The UI
+tests now wait for a hittable key. On the repeat, Rendered cleared the
+keyboard and its accessory row in both orientations. Source retained
+`**Pineapple**` through selection and formatting, undo and redo, both
+landscape rotations, save, termination and reopening. No app binary
+change was necessary for the test correction.
 
 ### Remaining release checks
 
