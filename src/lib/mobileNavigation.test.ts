@@ -19,7 +19,8 @@ test("a native open starts the destination while the initial route is loading be
   const router = createRouter({ routeTree: root.addChildren([home, project]), history, isServer: false, origin: "https://elaborat.ing" })
   const page = new class extends EventTarget {
     get top() { return this }
-    readonly location = { origin: "https://elaborat.ing", assign() { throw Error("unexpected page reload") }, reload() { throw Error("unexpected reload") } }
+    readonly history = { state: null, replaceState() { throw Error("unexpected replacement") } }
+    readonly location = { origin: "https://elaborat.ing", pathname: "/", search: "", assign() { throw Error("unexpected page reload") }, reload() { throw Error("unexpected reload") } }
     alert() { throw Error("unexpected navigation error") }
   }()
   installMobileNavigation(router, page)

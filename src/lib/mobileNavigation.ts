@@ -4,7 +4,8 @@ import { MOBILE_BACKGROUND } from "../../shared/mobileLifecycle"
 
 type NavigationPage = EventTarget & {
   readonly top: object | null
-  readonly location: Pick<Location, "origin" | "assign" | "reload">
+  readonly location: Pick<Location, "origin" | "pathname" | "search" | "assign" | "reload">
+  readonly history: Pick<History, "state" | "replaceState">
   alert(message: string): void
 }
 
@@ -37,8 +38,21 @@ export function installMobileNavigation(router: Pick<AnyRouter, "navigate">, pag
     }
     replacing = true
     void withDepartureGuards(async () => {
-      if (target) page.location.assign(target.href)
-      else page.location.reload()
+      if (!target) {
+        page.location.reload()
+        return
+      }
+      // Returning from the system browser can change only the fragment.
+      // A hash change alone skips Supabase initialization. Replace this entry
+      // before reloading so Back cannot replay the provider response.
+      const fragment = new URLSearchParams(target.hash.slice(1))
+      if (target.pathname === page.location.pathname && target.search === page.location.search &&
+        (fragment.has("access_token") || fragment.has("error"))) {
+        page.history.replaceState(page.history.state, "", target.href)
+        page.location.reload()
+      } else {
+        page.location.assign(target.href)
+      }
     }).catch(() => {
       page.alert("Your edits are still open. Finish or save them before leaving this page.")
     }).finally(() => { replacing = false })

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs"
 import { expect, test, type Page } from "../browser/fixtures.ts"
-import { fakeSupabase, person, quiet, signedIn } from "../browser/fake-supabase.ts"
+import { emailTokenHash, fakeSupabase, person, quiet, session, signedIn } from "../browser/fake-supabase.ts"
 import { phoneBackend, phoneOrigin } from "./httpsWorkbench.ts"
 
 const bridge = readFileSync(new URL("../../apple/App/Workspace.js", import.meta.url), "utf8")
@@ -25,6 +25,59 @@ function send(page: Page, operation: string, input: Record<string, unknown>) {
 
 function report(page: Page, name: string) {
   return page.evaluate(name => (window as Window & { appleReports?: Record<string, unknown> }).appleReports?.[name], name)
+}
+
+test("a declined Swift provider sign-in clears the response and lets you retry", async ({ page, appErrors }) => {
+  await fakeSupabase(page, { origin: phoneBackend, providers: { github: true } })
+  await install(page)
+  const signIn = phoneOrigin + "/sign-in?next=%2Fsearch"
+  const message = "Sign-in didn’t finish. Try again or choose another method."
+  appErrors.expect(message)
+  await page.goto(signIn)
+  const retry = page.getByRole("button", { name: /Continue with GitHub/ })
+  await expect(retry).toBeVisible()
+  await send(page, "navigate", { action: "open", url: signIn + "#error=access_denied&error_description=example_detail" })
+  await expect(page.getByRole("alert")).toHaveText(message, { timeout: 8000 })
+  await expect(page).toHaveURL(signIn)
+  await expect(retry).toBeEnabled()
+  await expect(page.getByText("example_detail")).toHaveCount(0)
+})
+
+for (const method of ["provider", "email"] as const) {
+  for (const start of ["cold", "already on sign-in"] as const) {
+    test(`the Swift ${method} callback reopens the intended file when ${start}`, async ({ page }) => {
+      const fake = await fakeSupabase(page, { origin: phoneBackend, providers: { github: true } })
+      const id = crypto.randomUUID()
+      const project = fake.server.remote(person.id)
+      await project.createProject(id, "Notebook")
+      const path = "Notes/Field work.md"
+      await project.saveFiles(id, crypto.randomUUID(), [{ op: "put", path, content: "# Lakeside" }])
+      await install(page)
+      const file = new URL("/projects/" + id + "/" + path, phoneOrigin)
+      const signIn = new URL("/sign-in", phoneOrigin)
+      signIn.searchParams.set("next", file.pathname)
+      const response = session()
+      const fragment = method === "email" ? new URLSearchParams({ token_hash: emailTokenHash, type: "email" }) : new URLSearchParams({
+        access_token: response.access_token,
+        refresh_token: response.refresh_token,
+        expires_in: String(response.expires_in),
+        token_type: response.token_type,
+      })
+      const url = signIn.href + "#" + fragment
+      if (start === "cold") {
+        await page.goto(url)
+      } else {
+        await page.goto(signIn.href)
+        await expect(page.getByRole("button", { name: /Continue with GitHub/ })).toBeVisible()
+        await send(page, "navigate", { action: "open", url })
+      }
+      await expect(page).toHaveURL(file.href)
+      await expect.poll(() => report(page, "chrome-state")).toMatchObject({ path, title: "Field work.md" })
+      await expect(page.frameLocator('iframe[title="Isolated document preview"]').getByRole("heading", { name: "Lakeside" })).toBeVisible()
+      expect(fake.requests.filter(request => request.url().endsWith("/auth/v1/verify"))).toHaveLength(method === "email" ? 1 : 0)
+      expect(fake.requests.some(request => request.url().includes(response.access_token) || request.url().includes(emailTokenHash))).toBe(false)
+    })
+  }
 }
 
 test("the Swift header and folder disclose revoked access after a background change", async ({ page, appErrors }) => {

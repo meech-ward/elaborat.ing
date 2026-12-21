@@ -23,7 +23,17 @@ function SignIn() {
   const auth = useAuth()
   const [emailLink, setEmailLink] = useState(() => readEmailLink(window.location.href))
   const [verifying, setVerifying] = useState(Boolean(emailLink))
-  const [linkError, setLinkError] = useState<string | null>(null)
+  // A provider can redirect here after a refusal. Its description is external input.
+  const [linkError, setLinkError] = useState<string | null>(() =>
+    new URLSearchParams(window.location.hash.slice(1)).has("error")
+      ? "Sign-in didn’t finish. Try again or choose another method."
+      : null,
+  )
+  useEffect(() => {
+    if (linkError && window.location.hash) {
+      window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search)
+    }
+  }, [linkError])
   useEffect(() => {
     // A warm universal link can differ only by fragment. That is a same-page
     // navigation, so the waiting sign-in screen must consume the new token.
