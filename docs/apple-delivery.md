@@ -10,7 +10,7 @@ and upgrade comparisons. Swift Lab is an isolated guest experiment.
 The [mobile preview](https://mobile-preview.elaborat.ing) runs the editor
 from `bc67a33`. It includes the offline suggestion, callout text size and
 sign-in corrections. TestFlight still distributes React Native 0.2.0 (4).
-Swift 0.3.0 (5) has a development-signed archive built from `3ad5f63`.
+Swift 0.3.0 (5) has a development-signed archive built from `f4c0cac`.
 The [remaining checks](#remaining-release-checks) distinguish a simulator
 upgrade from the distributed app.
 
@@ -791,6 +791,53 @@ on exit. The second test resized the editing window from 834 to 504
 points while opening Projects beside it. The unsaved text stayed visible,
 the duplicate project selection left one editor, and Keep editing, Save,
 the external link and the return to the original note all passed.
+
+### Recovering a failed launch
+
+The initial connection error cancelled the delayed library notice. Closing
+the alert left a spinner and no retry. Trying again from the alert could
+also lose a document link because WebKit had no current URL yet. When the
+server returned an HTML maintenance page with HTTP 503, the app treated
+it as a legacy editor, hid the navigation bar and left no way back.
+
+The fix in `f4c0cac` keeps a retry row in Projects. The validated target
+stays in memory in that window until the first document commits. A new
+link replaces it. A main frame server error leaves the retry row in place.
+The follow-up cancellation from WebKit cannot replace the explanation with
+a technical error. Existing pages and embedded frames keep their own
+response handling.
+
+An iOS 18.6 Pro Max simulator used the Release configuration with a local
+HTTPS editor. With the server stopped and the offline cache unavailable,
+the old retry opened the home page. With the fix the same link reopened
+welcome.mdx when the server returned. Back restored the local file list.
+Two successive 503 responses kept the retry available. The next tap
+loaded Projects and the welcome note opened. In the separate QA app,
+`testWorkspaceStartupRetry` checked the exact message and required the
+two project names served only by the linked fixture. It passed alongside
+the late library and project controls tests.
+
+After the service worker prepared the guest editor, the local HTTPS
+server was stopped and a separate request confirmed it was unreachable.
+With the server still down, a cold document link worked. A new Source
+draft containing Clementine survived another link, reopening, Save and
+close, termination and relaunch. The drawing tools, Fit and fullscreen
+test passed offline too. This checks access after caching. A first launch
+with no available editor still requires connectivity.
+
+A separate DNS lookup for the preview from the Mac timed out. The next
+request succeeded and the hosted checks passed. This does not establish
+why the earlier Duo request timed out. On the iOS 27.1 Duo simulator,
+the Release build passed both the drawing controls test and the document
+hierarchy test on the live preview, including a restart between them.
+These were portrait checks. The rotation and fold checks remain open.
+
+The 19 WorkspaceKit tests passed in Debug and Release, as did the three
+archive checker tests, Swift formatting and the simulator Release build.
+The development-signed archive of 0.3.0 (5) from `f4c0cac` passed the
+archive and host checks both before and after copying to the local
+archives directory. The preview, production site, physical phones and
+TestFlight builds were unchanged during this pass.
 
 ### Remaining release checks
 
