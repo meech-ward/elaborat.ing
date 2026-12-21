@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs"
+import { unzipSync } from "fflate"
 import { expect, test, type Page } from "../browser/fixtures.ts"
 import { emailTokenHash, fakeSupabase, person, quiet, session, signedIn } from "../browser/fake-supabase.ts"
 import { phoneBackend, phoneOrigin } from "./httpsWorkbench.ts"
@@ -80,6 +81,111 @@ for (const method of ["provider", "email"] as const) {
   }
 }
 
+test("returning from an email link keeps the open guest draft local until Save", async ({ page }) => {
+  const fake = await fakeSupabase(page, { origin: phoneBackend })
+  await install(page)
+  const guest = "6c0ca1a0-0000-4000-8000-000000000001"
+  const path = "welcome.mdx"
+  const header = () => report(page, "chrome-state")
+  const command = async (id: string) => send(page, "editor", { scope: (await header() as { scope: string }).scope, id })
+  const source = page.getByRole("textbox", { name: "Source text" })
+  const preview = page.frameLocator('iframe[title="Isolated document preview"]')
+  await page.goto(phoneOrigin + "/projects/" + guest + "/" + path)
+  await expect(preview.getByRole("heading", { name: "Welcome to elaborat.ing" })).toBeVisible()
+  await expect.poll(header).toMatchObject({ path, dirty: false })
+  await command("view:source")
+  await expect(source).toContainText("Welcome to elaborat.ing")
+  const draft = "Winter walk on the shore"
+  await source.tap()
+  await page.keyboard.press("ControlOrMeta+Home")
+  await page.keyboard.insertText(draft + "\n\n")
+  await expect.poll(header).toMatchObject({ dirty: true, saveEnabled: true })
+
+  await send(page, "lifecycle", { active: false })
+  await send(page, "lifecycle", { active: true })
+  const link = new URL("/sign-in", phoneOrigin)
+  link.hash = new URLSearchParams({ token_hash: emailTokenHash, type: "email" }).toString()
+  await send(page, "navigate", { action: "open", url: link.href })
+
+  await expect(page).toHaveURL(url => url.pathname.startsWith("/projects/") && !url.pathname.includes(guest))
+  const id = new URL(page.url()).pathname.split("/")[2]
+  await expect.poll(() => fake.server.projects.get(id)?.title).toBe("Local project")
+  await expect.poll(() => fake.server.content(id, path)).toContain("Welcome to elaborat.ing")
+  await expect.poll(() => report(page, "catalog")).toMatchObject({ projectId: id, canManage: true })
+  const { key } = await report(page, "catalog") as { key: string }
+  expect(await send(page, "files", { action: "open", key, path })).toBe(true)
+  await expect(page).toHaveURL(phoneOrigin + "/projects/" + id + "/" + path)
+  await expect(preview.getByText(draft, { exact: true })).toBeVisible()
+  await expect.poll(header).toMatchObject({ path, dirty: true })
+  await command("view:source")
+  await expect(source).toContainText(draft)
+  await quiet(fake)
+  expect(fake.server.content(id, path)).not.toContain(draft)
+  expect(fake.requests.filter(request => request.url().endsWith("/auth/v1/verify"))).toHaveLength(1)
+
+  await command("save")
+  await expect.poll(() => fake.server.content(id, path)).toContain(draft)
+  await expect.poll(header).toMatchObject({ dirty: false, status: "Synced" })
+  await page.reload()
+  await expect.poll(header).toMatchObject({ path, dirty: false, sourceInput: true })
+  await expect(source).toContainText(draft)
+  expect(fake.server.projects.size).toBe(1)
+})
+
+test("the Swift Projects counts follow recovery of local changes and an accepted invitation", async ({ page }) => {
+  const fake = await fakeSupabase(page, { origin: phoneBackend })
+  const owner = fake.server.remote(crypto.randomUUID())
+  const gone = crypto.randomUUID()
+  const invited = crypto.randomUUID()
+  const path = "Field.md"
+  await owner.createProject(gone, "Shore")
+  await owner.saveFiles(gone, crypto.randomUUID(), [{ op: "put", path, content: "# Survey" }])
+  fake.server.share(gone, person.id, "editor")
+  await owner.createProject(invited, "Glacier")
+  fake.server.invite(invited, person.id, "viewer")
+  await signedIn(page)
+  await install(page)
+  const header = () => report(page, "chrome-state")
+  const library = () => report(page, "library-state")
+  await page.goto(phoneOrigin + "/projects/" + gone + "/" + path)
+  await expect.poll(header).toMatchObject({ path, status: "Synced" })
+  await send(page, "editor", { scope: (await header() as { scope: string }).scope, id: "view:source" })
+  const source = page.getByRole("textbox", { name: "Source text" })
+  await expect(source).toContainText("# Survey")
+  await source.tap()
+  await page.keyboard.press("ControlOrMeta+End")
+  await page.keyboard.insertText(" on the shore")
+  await expect.poll(header).toMatchObject({ dirty: true, saveEnabled: true })
+  await send(page, "navigate", { action: "open", url: phoneOrigin + "/" })
+  await expect.poll(library).toMatchObject({ invitations: 1, deleted: 0, rows: [{ id: gone }] })
+
+  await owner.deleteProject(gone)
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+  await expect.poll(library).toMatchObject({ invitations: 1, deleted: 1, rows: [] })
+  const exportButton = page.getByRole("button", { name: "Download unsaved changes" })
+  const file = page.waitForEvent("download")
+  await exportButton.tap()
+  const archive = await file
+  expect(archive.suggestedFilename()).toBe("Shore unsaved changes.zip")
+  const files = unzipSync(readFileSync(await archive.path()))
+  expect(Object.keys(files)).toEqual([path])
+  expect(new TextDecoder().decode(files[path])).toBe("# Survey on the shore")
+  const remove = page.getByRole("button", { name: "Remove from this device" })
+  await remove.tap()
+  const confirm = page.getByRole("alertdialog", { name: "Remove Shore from this device?" })
+  await confirm.getByRole("button", { name: "Cancel" }).tap()
+  await expect(exportButton).toBeVisible()
+  expect(await library()).toMatchObject({ deleted: 1 })
+  await remove.tap()
+  await confirm.getByRole("button", { name: "Remove", exact: true }).tap()
+  await expect.poll(library).toMatchObject({ invitations: 1, deleted: 0 })
+
+  await page.getByRole("button", { name: "Accept the invitation to Glacier" }).tap()
+  await expect.poll(() => report(page, "catalog")).toMatchObject({ projectId: invited, canManage: false })
+  await send(page, "navigate", { action: "open", url: phoneOrigin + "/" })
+  await expect.poll(library).toMatchObject({ invitations: 0, deleted: 0, rows: [{ id: invited, role: "viewer" }] })
+})
+
 test("the Swift header and folder disclose revoked access after a background change", async ({ page, appErrors }) => {
   const fake = await fakeSupabase(page, { origin: phoneBackend })
   const id = crypto.randomUUID()
@@ -154,8 +260,17 @@ test("an unavailable suggestion check leaves the note clear and retries only the
   await quiet(fake)
   const { scope, actions } = await header()
   disconnected = false
-  await send(page, "editor", { scope, id: actions.find(item => item.label === retry)!.id })
-  await expect.poll(header).toMatchObject({ actions: expect.arrayContaining([expect.objectContaining({ label: "Suggest changes", disabled: false })]) })
+  const captured = { scope, id: actions.find(item => item.label === retry)!.id }
+  await send(page, "editor", captured)
+  const suggest = { label: "Suggest changes", disabled: false }
+  await expect.poll(header).toMatchObject({ actions: expect.arrayContaining([expect.objectContaining(suggest)]) })
+
+  // Both taps were made on the same note before its suggestions finished loading.
+  // Retry now occupies the same menu position as Suggest changes. It must expire.
+  await send(page, "editor", captured)
+  await send(page, "editor", { scope, id: "view:source" })
+  await expect(page.getByRole("textbox", { name: "Source text" })).toContainText("Keep my draft")
+  expect((await header()).actions).toContainEqual(expect.objectContaining(suggest))
   expect(fake.requests.some(request => request.url().endsWith("/rpc/get_note_review"))).toBe(true)
   expect(fake.requests.some(request => request.url().endsWith("/rpc/save_note_review"))).toBe(false)
   await expect(page.getByText(/Suggestions saved to the project/)).toHaveCount(0)

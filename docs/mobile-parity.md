@@ -96,10 +96,14 @@ installed-app and physical-device results.
 ### iPhone library, source and sync
 
 The native project library reads the same account's project list as Home. It
-shows categories, filters titles and loads more rows while scrolling. Manage
-opens the shared interface for invitations, members and settings. Global
-search matches project titles, file names and document contents through the
-existing access-controlled services; offline search uses cached titles and
+shows categories and filters titles. The Swift app pages through results. The
+first unfiltered page groups pending invitations and deleted projects into
+one row. It opens the same management page as the Projects menu, where a
+person can accept invitations, download unsaved changes or dismiss a deletion
+notice. The row disappears when both counts reach zero. Manage projects also
+provides access to members and account settings. Global search matches
+project titles, file names and document contents through the existing
+access-controlled services. Offline search uses cached titles and
 file names. File search and deep links enter the same guarded router.
 Returning from a search result restores its query and scroll position. Query
 changes replace the search entry rather than adding back destinations.

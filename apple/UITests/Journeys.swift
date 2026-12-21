@@ -124,12 +124,38 @@ final class Journeys: XCTestCase {
     XCTAssertTrue(first.isHittable)
   }
 
+  func testProjectNotices() throws {
+    try fixture("library-change")
+    let invitations = target("2 project invitations")
+    XCTAssertTrue(invitations.waitForExistence(timeout: 30), app.debugDescription)
+    XCTAssertEqual(invitations.value as? String, "1 deleted project")
+    capture("projects-invitations")
+    let management = app.navigationBars["Manage projects"]
+    invitations.tap()
+    XCTAssertTrue(management.waitForExistence(timeout: 8))
+    app.webViews.buttons["Review invitations"].tap()
+    back(in: management)
+
+    let deleted = target("1 deleted project")
+    XCTAssertTrue(deleted.waitForExistence(timeout: 8), app.debugDescription)
+    XCTAssertFalse(invitations.exists)
+    capture("projects-deleted")
+    deleted.tap()
+    XCTAssertTrue(management.waitForExistence(timeout: 8))
+    app.webViews.buttons["Dismiss deletion notice"].tap()
+    back(in: management)
+    XCTAssertTrue(target("Field notes").waitForExistence(timeout: 8))
+    XCTAssertFalse(deleted.exists)
+    XCTAssertFalse(invitations.exists)
+  }
+
   func testAccountChangeDuringSearch() throws {
     try fixture("library-change")
     let field = target("Field notes")
     let garden = target("Garden plans")
     XCTAssertTrue(field.waitForExistence(timeout: 30), app.debugDescription)
     XCTAssertLessThan(field.frame.minY, garden.frame.minY)
+    XCTAssertTrue(target("2 project invitations").exists)
     let searchButton = app.buttons["Search projects"].exists ? app.buttons["Search projects"] : app.buttons["Search"]
     searchButton.tap()
     let search = app.searchFields["Search projects"]
@@ -143,12 +169,14 @@ final class Journeys: XCTestCase {
       object: nil
     )
     XCTAssertEqual(XCTWaiter.wait(for: [reordered], timeout: 8), .completed)
+    XCTAssertFalse(target("2 project invitations").exists)
     capture("projects-reordered")
     garden.tap()
     XCTAssertTrue(target("Sunny coast").waitForExistence(timeout: 8), app.debugDescription)
     XCTAssertTrue(search.waitForNonExistence(timeout: 5))
     XCTAssertFalse(field.exists)
     XCTAssertFalse(garden.exists)
+    XCTAssertFalse(target("2 project invitations").exists)
     XCTAssertFalse(app.buttons["Filter projects"].exists)
     XCTAssertFalse(app.alerts.firstMatch.waitForExistence(timeout: 1))
     capture("projects-new-account")

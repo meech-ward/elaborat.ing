@@ -4,6 +4,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="elaborating-apple-workbench" content="1">
 <title>Project updates during search</title>
+<button id="review">Review invitations</button>
+<button id="dismiss">Dismiss deletion notice</button>
 <script>
   history.replaceState({}, "", "/")
   const project = title => ({ id: crypto.randomUUID(), title, role: "owner", archived: false, status: "Saved", available: true })
@@ -11,13 +13,15 @@
   const field = project("Field notes")
   let state = {
     identity: crypto.randomUUID(), scope: crypto.randomUUID(), kind: "account", offline: false,
-    loaded: true, invitations: 0, deleted: 0, error: null, query: "", category: null,
+    loaded: true, invitations: 2, deleted: 1, error: null, query: "", category: null,
     categories: [{ id: crypto.randomUUID(), name: "Work" }], offset: 0, rows: [field, garden],
   }
 
   function publish() {
     dispatchEvent(new CustomEvent("elaborating:library-state:v1", { detail: { ...state, total: state.rows.length } }))
   }
+  document.getElementById("review").onclick = () => { state.invitations = 0; publish() }
+  document.getElementById("dismiss").onclick = () => { state.deleted = 0; publish() }
   addEventListener("elaborating:library-probe:v1", publish)
   addEventListener("elaborating:library-command:v1", event => {
     const { command, reply } = event.detail
@@ -35,7 +39,7 @@
       // Account replacement wins over the outstanding open command.
       state = {
         ...state, identity: crypto.randomUUID(), scope: crypto.randomUUID(),
-        query: "", categories: [], rows: [project("Sunny coast")],
+        query: "", invitations: 0, deleted: 0, categories: [], rows: [project("Sunny coast")],
       }
       publish()
       setTimeout(() => reply({ ok: false, error: "Old account response." }), 200)

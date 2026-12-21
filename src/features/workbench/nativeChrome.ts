@@ -11,15 +11,19 @@ type Header = { path: string; active: boolean; view?: FileHeaderView; save: { di
 export function useNativeFileHeader(header: Header) {
   const native = nativeChrome()
   const bridge = typeof document !== "undefined" && window === window.top && (native || document.documentElement.dataset.nativeSurface === "1")
-  const current = useRef(header)
   const previous = useRef("")
   const input = useRef<ReturnType<typeof observeMobileWorkspaceInput> | null>(null)
-  const shape = JSON.stringify([header.path, header.actions.map(a => [a.id, a.label]), header.view?.views, Boolean(header.comments)])
-  // A changed menu invalidates commands queued for its previous item indices.
+  // Loading suggestions changes menu positions while the same note stays open.
+  // Expire those positions independently so a pending Source or Focus tap still works.
+  const owner = JSON.stringify([header.active, header.path, header.view?.views, Boolean(header.comments)])
+  const menu = JSON.stringify(header.actions.map(a => [a.id, a.label]))
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const scope = useMemo(() => crypto.randomUUID(), [shape])
+  const scope = useMemo(() => crypto.randomUUID(), [owner])
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const revision = useMemo(() => crypto.randomUUID(), [menu])
+  const current = useRef({ header, revision })
   const publish = () => {
-    const value = current.current
+    const { header: value, revision } = current.current
     const state: ChromeState | null = input.current?.allows() ? { scope, path: value.path, title: value.path.split("/").at(-1) ?? value.path,
       dirty: Boolean(value.save), saveEnabled: Boolean(value.save && !value.save.disabled),
       status: value.status,
@@ -31,7 +35,7 @@ export function useNativeFileHeader(header: Header) {
         ...(value.comments ? [{ id: "comments", label: "Comments" }] : []),
         { id: "files", label: "Manage files" },
         { id: "focus", label: "Full screen" },
-        ...value.actions.map((a, i) => ({ id: `action:${i}`, label: a.label, role: a.id === "export-document" ? "export-document" as const : undefined, disabled: a.disabled, destructive: a.destructive, checked: a.checked })),
+        ...value.actions.map((a, i) => ({ id: `action:${revision}:${i}`, label: a.label, role: a.id === "export-document" ? "export-document" as const : undefined, disabled: a.disabled, destructive: a.destructive, checked: a.checked })),
       ],
     } : null
     const serialized = JSON.stringify(state)
@@ -41,7 +45,7 @@ export function useNativeFileHeader(header: Header) {
     }
   }
   useLayoutEffect(() => {
-    current.current = header
+    current.current = { header, revision }
     if (bridge && header.active) publish()
   })
   useLayoutEffect(() => {
@@ -51,7 +55,7 @@ export function useNativeFileHeader(header: Header) {
     const command = (event: Event) => {
       if (!(event instanceof CustomEvent) || event.detail?.scope !== scope || !gate.allows(true)) return
       const id: unknown = event.detail.id
-      const value = current.current
+      const { header: value, revision } = current.current
       if (id === "save") { if (value.save && !value.save.disabled) value.save.onSave() }
       else if (id === "insert" && value.canInsert) window.dispatchEvent(new CustomEvent("elaborating:insert-block:v1", { detail: event.detail.pickBlock }))
       else if (id === "comments") value.comments?.()
@@ -60,8 +64,8 @@ export function useNativeFileHeader(header: Header) {
       else if (typeof id === "string" && id.startsWith("view:")) {
         const mode = value.view?.views.find(v => v === id.slice(5))
         if (mode) value.view?.onChange(mode)
-      } else if (typeof id === "string" && /^action:\d+$/.test(id)) {
-        const action = value.actions[Number(id.slice(7))]
+      } else if (typeof id === "string" && id.startsWith("action:")) {
+        const action = value.actions.find((_, i) => id === `action:${revision}:${i}`)
         if (action && !action.disabled) action.onSelect()
       }
     }
@@ -77,7 +81,7 @@ export function useNativeFileHeader(header: Header) {
       previous.current = ""
       window.dispatchEvent(new CustomEvent("elaborating:chrome-state:v1", { detail: null }))
     }
-    // The current callback is read from the ref; the scope binds action identity.
+    // Menu revisions and callbacks are read from the ref for this active document.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bridge, header.active, scope])
   // New shells also own canvas edge buttons; older shells retain the shared

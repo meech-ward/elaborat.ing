@@ -7,6 +7,7 @@ final class Projects: UITableViewController, UISearchResultsUpdating, UISearchCo
   private enum Item {
     case local, signIn, register, create, previous, next, retry
     case message(String)
+    case review(invitations: Int, deleted: Int)
     case openProjects
     case copyComment(String)
     case project(LibraryPage.Row)
@@ -98,6 +99,9 @@ final class Projects: UITableViewController, UISearchResultsUpdating, UISearchCo
       items += [.local, .signIn, .register]
     }
     else {
+      if next.offset == 0, next.query.isEmpty, next.category == nil, next.invitations > 0 || next.deleted > 0 {
+        items.append(.review(invitations: next.invitations, deleted: next.deleted))
+      }
       if next.offset > 0 { items.append(.previous) }
       items += next.rows.map(Item.project)
       if next.offset + next.rows.count < next.total { items.append(.next) }
@@ -333,6 +337,18 @@ final class Projects: UITableViewController, UISearchResultsUpdating, UISearchCo
       title = message
       image = nil
       enabled = false
+    case .review(let invitations, let deleted):
+      let changes = deleted == 1 ? "1 deleted project" : "\(deleted) deleted projects"
+      if invitations > 0 {
+        title = invitations == 1 ? "1 project invitation" : "\(invitations) project invitations"
+        if deleted > 0 { detail = changes }
+      }
+      else {
+        title = changes
+        detail = "Check for unsaved changes on this device."
+      }
+      image = "tray.full"
+      cell.accessoryType = .disclosureIndicator
     case .project(let project):
       title = project.title
       image = project.archived ? "archivebox" : "folder"
@@ -373,6 +389,7 @@ final class Projects: UITableViewController, UISearchResultsUpdating, UISearchCo
     case .signIn: perform(["action": "sign-in"])
     case .register: perform(["action": "sign-up"])
     case .create: prompt(create: true)
+    case .review: navigation?.manage()
     case .previous:
       if let page { filter(category: page.category, offset: max(0, page.offset - 24)) }
     case .next:

@@ -69,7 +69,7 @@ xcrun devicectl device install app --device "$DEVICE_ID" \
 The builder stages a separate source copy and the lab's loopback-only
 server outside the release project. Only the QA bundle can select this
 origin. The library, slow library and comment fixtures use synthetic
-accounts. Run `testLibraryControls`, `testAccountChangeDuringSearch`,
+accounts. Run `testLibraryControls`, `testProjectNotices`, `testAccountChangeDuringSearch`,
 `testWorkspaceStartupRetry`, `testLateLibraryStaysOnProjects`,
 `testCommentAccessibility`, `testCommentCaret`, `testCommentRotation`
 and `testCommentRetry` on that installation. The accessibility audit covers
@@ -85,6 +85,16 @@ The hosted QA variant omits those fixture pages. The slow library waits
 18 seconds to check that the initial loading hint clears without an alert
 or a navigation change. The account change fixture reorders the matching
 rows and replaces the account before the selected project's reply arrives.
+The notice test opens Manage projects twice. Clearing the invitations leaves
+the deletion notice visible. Dismissing that notice removes the row. The
+fixture only changes the counts. The phone browser test opens the exported
+ZIP and compares its text with an unsaved edit using a simulated account.
+
+For these fixture tests on a simulator, build with
+`bash QA/build-guest.sh --simulator` and install that QA app on a disposable
+simulator. Pass `'SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG GUEST_FIXTURE'`
+to the Journeys test build too. Otherwise the runner targets the standard
+app and cannot open the fixture.
 
 For `testSourceFormattingAndRotation`, use the software keyboard in a
 disposable guest project. The test creates a uniquely named note, selects
