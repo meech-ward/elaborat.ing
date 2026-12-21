@@ -159,10 +159,70 @@ final class Journeys: XCTestCase {
     let passage = app.buttons["Comment on passage"]
     XCTAssertTrue(passage.waitForExistence(timeout: 25), app.debugDescription)
     passage.tap()
-    let input = app.textFields["comment-composer"]
+    let input = app.textViews["comment-composer"]
     XCTAssertTrue(input.waitForExistence(timeout: 12), app.debugDescription)
-    XCTAssertTrue(target("A café by the sea 🌊").exists)
+    XCTAssertEqual(target("Quoted passage").value as? String, "A café by the sea 🌊")
+    XCTAssertGreaterThanOrEqual(input.frame.height, 44)
     return (passage, input)
+  }
+
+  func testCommentAccessibility() throws {
+    let (_, input) = try openComment()
+    _ = softwareKeyboard()
+    input.typeText("Review this passage.")
+    XCTAssertEqual(input.label, "Comment")
+    XCTAssertTrue(app.buttons["Post comment"].isHittable)
+    capture("comment-accessibility")
+    try app.performAccessibilityAudit()
+    app.buttons["Post comment"].tap()
+    XCTAssertTrue(app.staticTexts["Review this passage."].waitForExistence(timeout: 8))
+    XCTAssertEqual(input.label, "Reply")
+    capture("discussion-accessibility")
+    try app.performAccessibilityAudit()
+    app.buttons["Done"].tap()
+  }
+
+  func testCommentCaret() throws {
+    let (passage, input) = try openComment()
+    let keyboard = softwareKeyboard()
+    input.typeText("Check the map.")
+    input.typeKey(.leftArrow, modifierFlags: [])
+    input.typeText("s")
+    XCTAssertEqual(input.value as? String, "Check the maps.")
+    capture("comment-caret-before")
+    if UIDevice.current.userInterfaceIdiom == .pad {
+      keyboard.buttons["Hide keyboard"].tap()
+      XCTAssertTrue(keyboard.waitForNonExistence(timeout: 6))
+      XCTAssertEqual(input.value as? String, "Check the maps.")
+      capture("comment-keyboard-hidden")
+    }
+    app.buttons["Done"].tap()
+    XCTAssertTrue(input.waitForNonExistence(timeout: 6))
+    passage.tap()
+    XCTAssertTrue(input.waitForExistence(timeout: 8))
+    XCTAssertTrue(keyboard.waitForExistence(timeout: 6))
+    capture("comment-caret-reopened")
+    input.typeText(" again")
+    capture("comment-caret-after")
+    XCTAssertEqual(input.value as? String, "Check the maps again.")
+
+    input.typeKey(.leftArrow, modifierFlags: [.shift])
+    capture("comment-selection-before")
+    app.buttons["Done"].tap()
+    XCTAssertTrue(input.waitForNonExistence(timeout: 6))
+    passage.tap()
+    XCTAssertTrue(input.waitForExistence(timeout: 8))
+    XCTAssertTrue(keyboard.waitForExistence(timeout: 6))
+    capture("comment-selection-reopened")
+    input.typeText("n soon")
+    XCTAssertEqual(input.value as? String, "Check the maps again soon.")
+    capture("comment-selection-after")
+    app.buttons["Post comment"].tap()
+    XCTAssertTrue(app.staticTexts["Check the maps again soon."].waitForExistence(timeout: 8))
+    XCTAssertTrue(input.waitForExistence(timeout: 8))
+    XCTAssertTrue((input.value as? String ?? "").isEmpty)
+    XCTAssertFalse(app.buttons["Post comment"].isEnabled)
+    app.buttons["Done"].tap()
   }
 
   func testCommentRotation() throws {
@@ -179,6 +239,9 @@ final class Journeys: XCTestCase {
       XCTAssertEqual(input.value as? String, draft)
       XCTAssertTrue(input.isHittable)
       XCTAssertTrue(app.buttons["Done"].isHittable)
+      let quote = target("Quoted passage")
+      XCTAssertTrue(quote.isHittable)
+      XCTAssertLessThanOrEqual(quote.frame.maxY, input.frame.minY + 1)
       XCTAssertLessThanOrEqual(input.frame.maxY, keyboard.frame.minY + 1)
       XCTAssertLessThanOrEqual(post.frame.maxY, keyboard.frame.minY + 1)
       capture("comment-keyboard-\(orientation.rawValue)")
@@ -210,6 +273,8 @@ final class Journeys: XCTestCase {
     app.buttons["Retry"].tap()
     XCTAssertTrue(app.staticTexts["One reply."].waitForExistence(timeout: 6))
     XCTAssertEqual(app.staticTexts.matching(identifier: "One reply.").count, 1)
+    XCTAssertTrue(input.wait(for: \.isEnabled, toEqual: true, timeout: 6))
+    XCTAssertTrue((input.value as? String ?? "").isEmpty)
     capture("comment-sent")
     input.tap()
     input.typeText("Keep this reply.")

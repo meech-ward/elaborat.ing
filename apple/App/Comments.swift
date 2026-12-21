@@ -19,6 +19,16 @@ struct Discussion: Decodable {
 /// An uncertain send must be retried with its original identity and body,
 /// even if a reply changes the thread while the sheet is open.
 final class Comments: NSObject, ObservableObject, UISheetPresentationControllerDelegate {
+  private struct Draft {
+    let text: String
+    let selection: NSRange
+
+    init(_ text: String = "", selection: NSRange? = nil) {
+      self.text = text
+      self.selection = selection ?? NSRange(location: text.utf16.count, length: 0)
+    }
+  }
+
   private struct Submission {
     let id = UUID()
     let text: String
@@ -26,13 +36,21 @@ final class Comments: NSObject, ObservableObject, UISheetPresentationControllerD
   private let workspace: Workbench
   private weak var controller: UIViewController?
   private var submissions: [String: Submission] = [:]
-  private var drafts: [String: String] = [:]
+  private var drafts: [String: Draft] = [:]
   @Published private(set) var discussion: Discussion?
   @Published private(set) var busy = false
   @Published private(set) var failure: String?
   @Published private(set) var retry = false
-  @Published var text = "" {
-    didSet { if let discussion { drafts[discussion.key] = text } }
+  @Published private(set) var text = ""
+  var selection: NSRange {
+    if let discussion, let draft = drafts[discussion.key] { return draft.selection }
+    return NSRange(location: text.utf16.count, length: 0)
+  }
+
+  func edit(_ value: String, selection: NSRange, in scope: UUID) {
+    guard let discussion, discussion.scope == scope, discussion.canWrite, !busy, !retry else { return }
+    drafts[discussion.key] = Draft(value, selection: selection)
+    if !text.utf8.elementsEqual(value.utf8) { text = value }
   }
 
   init(workspace: Workbench) { self.workspace = workspace }
@@ -51,7 +69,10 @@ final class Comments: NSObject, ObservableObject, UISheetPresentationControllerD
       failure = nil
       let attempt = submissions[next.key]
       retry = attempt != nil
-      text = attempt?.text ?? drafts[next.key] ?? next.draft ?? ""
+      let retained = drafts[next.key] ?? Draft(next.draft ?? "")
+      let draft = attempt.map { Draft($0.text) } ?? retained
+      drafts[next.key] = draft
+      text = draft.text
     }
     guard controller == nil, !busy else { return }
     guard navigation.presentedViewController == nil else {
@@ -118,7 +139,7 @@ final class Comments: NSObject, ObservableObject, UISheetPresentationControllerD
         _ = try await workspace.command("comment", scope: discussion.scope, ["action": action, "draft": draft])
         // More actions hands the draft and any pending send to the full discussion.
         // Respect subsequent edits, cancellation and posting in that composer.
-        if action == "web", drafts[discussion.key] == draft, submissions[discussion.key]?.id == submission {
+        if action == "web", drafts[discussion.key]?.text == draft, submissions[discussion.key]?.id == submission {
           drafts.removeValue(forKey: discussion.key)
           submissions.removeValue(forKey: discussion.key)
         }
@@ -153,7 +174,7 @@ final class Comments: NSObject, ObservableObject, UISheetPresentationControllerD
         )
         guard submissions[discussion.key]?.id == submission.id else { return }
         submissions.removeValue(forKey: discussion.key)
-        if drafts[discussion.key] == submission.text { drafts.removeValue(forKey: discussion.key) }
+        if drafts[discussion.key]?.text == submission.text { drafts.removeValue(forKey: discussion.key) }
         guard self.discussion?.key == discussion.key else { return }
         text = ""
         retry = false
@@ -179,9 +200,13 @@ private struct CommentSheet: View {
   private func passage(_ quote: String) -> some View {
     Text(quote)
       .font(.callout)
-      .textSelection(.enabled)
+      .fixedSize(horizontal: false, vertical: true)
       .frame(maxWidth: .infinity, alignment: .leading)
       .padding(12)
+      .contentShape(Rectangle())
+      .textSelection(.enabled)
+      .accessibilityLabel("Quoted passage")
+      .accessibilityValue(Text(verbatim: quote))
       .background(Color.accentColor.opacity(0.1))
       .overlay(alignment: .leading) { Rectangle().fill(.tint).frame(width: 3) }
   }
@@ -198,22 +223,38 @@ private struct CommentSheet: View {
       }
       VStack(alignment: .leading, spacing: 4) {
         Text(message.author).font(.subheadline.bold())
-        Text(message.body).textSelection(.enabled)
+        Text(message.body)
+          .frame(maxWidth: .infinity, minHeight: 44, alignment: .topLeading)
+          .contentShape(Rectangle())
+          .textSelection(.enabled)
       }
     }
+  }
+
+  // Keep the passage above the keyboard when large text fills a short window.
+  private var composerLines: Int {
+    if heightClass == .compact { return textSize.isAccessibilitySize ? 1 : 2 }
+    return textSize.isAccessibilitySize ? 2 : 5
   }
 
   private func composer(for thread: Discussion) -> some View {
     let input = CommentInput(comments.text)
     let newComment = thread.mode == "compose"
-    let compact = heightClass == .compact || textSize.isAccessibilitySize
     return VStack(alignment: .leading, spacing: 4) {
       HStack(alignment: .bottom, spacing: 4) {
-        TextField(newComment ? "Write a comment…" : "Reply…", text: $comments.text, axis: .vertical)
-          .textFieldStyle(.plain)
-          .lineLimit(1...(compact ? 2 : 5))
+        CommentField(comments: comments, scope: thread.scope, lines: composerLines)
+          .id(thread.scope)
+          .mask(Rectangle().padding(.vertical, CommentField.inset))
+          .overlay(alignment: .leading) {
+            if comments.text.isEmpty {
+              Text(newComment ? "Write a comment…" : "Reply…")
+                .foregroundStyle(Color(uiColor: .placeholderText))
+                .lineLimit(1)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+          }
           .padding(.leading, 16)
-          .padding(.vertical, 12)
           .focused($composing)
           .onChange(of: composing) { comments.setComposing($0) }
           .disabled(comments.busy || comments.retry)
@@ -266,14 +307,19 @@ private struct CommentSheet: View {
           if let message = comments.failure { Text(message).font(.callout).foregroundStyle(.red) }
           if thread.canWrite { composer(for: thread) }
         }
-        .padding()
+        .padding(.horizontal)
+        .padding(.vertical, heightClass == .compact ? 4 : 16)
         .navigationTitle(thread.mode == "compose" ? "New comment" : "Discussion")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-          ToolbarItem(placement: .cancellationAction) {
-            Button("Done") { comments.leave("close") }.disabled(comments.busy)
+          ToolbarItem(placement: .confirmationAction) {
+            Button {
+              comments.leave("close")
+            } label: {
+              Label("Done", systemImage: "checkmark").labelStyle(.iconOnly)
+            }.disabled(comments.busy)
           }
-          ToolbarItem(placement: .primaryAction) {
+          ToolbarItem(placement: .navigationBarLeading) {
             Menu {
               if thread.canReveal { Button("Show passage") { comments.leave("reveal") } }
               Button("More actions") { comments.leave("web") }

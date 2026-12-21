@@ -43,6 +43,8 @@ xcodebuild -project UITests/Journeys.xcodeproj -scheme Journeys \
   -skip-testing:Journeys/Journeys/testAccountChangeDuringSearch \
   -skip-testing:Journeys/Journeys/testWorkspaceStartupRetry \
   -skip-testing:Journeys/Journeys/testLateLibraryStaysOnProjects \
+  -skip-testing:Journeys/Journeys/testCommentAccessibility \
+  -skip-testing:Journeys/Journeys/testCommentCaret \
   -skip-testing:Journeys/Journeys/testCommentRotation \
   -skip-testing:Journeys/Journeys/testCommentRetry
 ```
@@ -69,8 +71,11 @@ server outside the release project. Only the QA bundle can select this
 origin. The library, slow library and comment fixtures use synthetic
 accounts. Run `testLibraryControls`, `testAccountChangeDuringSearch`,
 `testWorkspaceStartupRetry`, `testLateLibraryStaysOnProjects`,
-`testCommentRotation` and `testCommentRetry` on that installation.
-Use the software keyboard for the rotation check. It verifies a multiline
+`testCommentAccessibility`, `testCommentCaret`, `testCommentRotation`
+and `testCommentRetry` on that installation. The accessibility audit covers
+the composer and the posted discussion. The caret test checks insertion
+and replacement after reopening a draft. Use the software keyboard for
+these checks. The rotation test verifies a multiline
 draft in both landscape directions, portrait and a reopened sheet. The
 retry test checks posting, interactive dismissal and discarding a draft
 after handing it to the full discussion. The startup test returns HTTP 503
