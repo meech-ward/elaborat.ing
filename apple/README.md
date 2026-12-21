@@ -43,6 +43,7 @@ xcodebuild -project UITests/Journeys.xcodeproj -scheme Journeys \
   -skip-testing:Journeys/Journeys/testAccountChangeDuringSearch \
   -skip-testing:Journeys/Journeys/testWorkspaceStartupRetry \
   -skip-testing:Journeys/Journeys/testLateLibraryStaysOnProjects \
+  -skip-testing:Journeys/Journeys/testCommentRotation \
   -skip-testing:Journeys/Journeys/testCommentRetry
 ```
 
@@ -67,8 +68,12 @@ The builder stages a separate source copy and the lab's loopback-only
 server outside the release project. Only the QA bundle can select this
 origin. The library, slow library and comment fixtures use synthetic
 accounts. Run `testLibraryControls`, `testAccountChangeDuringSearch`,
-`testWorkspaceStartupRetry`, `testLateLibraryStaysOnProjects` and
-`testCommentRetry` on that installation. The startup test returns HTTP 503
+`testWorkspaceStartupRetry`, `testLateLibraryStaysOnProjects`,
+`testCommentRotation` and `testCommentRetry` on that installation.
+Use the software keyboard for the rotation check. It verifies a multiline
+draft in both landscape directions, portrait and a reopened sheet. The
+retry test checks posting, interactive dismissal and discarding a draft
+after handing it to the full discussion. The startup test returns HTTP 503
 on the first request. Tapping Try again must load the linked fixture
 and display its two projects. The guest home page cannot pass this test.
 The hosted QA variant omits those fixture pages. The slow library waits

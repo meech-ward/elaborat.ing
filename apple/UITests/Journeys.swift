@@ -154,14 +154,44 @@ final class Journeys: XCTestCase {
     capture("projects-new-account")
   }
 
-  func testCommentRetry() throws {
+  private func openComment() throws -> (XCUIElement, XCUIElement) {
     try fixture("comments")
     let passage = app.buttons["Comment on passage"]
     XCTAssertTrue(passage.waitForExistence(timeout: 25), app.debugDescription)
     passage.tap()
-    let input = app.textViews["comment-composer"]
+    let input = app.textFields["comment-composer"]
     XCTAssertTrue(input.waitForExistence(timeout: 12), app.debugDescription)
     XCTAssertTrue(target("A café by the sea 🌊").exists)
+    return (passage, input)
+  }
+
+  func testCommentRotation() throws {
+    let (passage, input) = try openComment()
+    input.tap()
+    let keyboard = softwareKeyboard()
+    let draft = "Review the first point.\nKeep the dates as planned.\nShould we call the office?"
+    input.typeText(draft)
+    let post = app.buttons["Post comment"]
+    for orientation in [UIDeviceOrientation.landscapeRight, .landscapeLeft, .portrait] {
+      rotateWindow(to: orientation)
+      XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+      XCTAssertTrue(post.wait(for: \.isHittable, toEqual: true, timeout: 5))
+      XCTAssertEqual(input.value as? String, draft)
+      XCTAssertTrue(input.isHittable)
+      XCTAssertTrue(app.buttons["Done"].isHittable)
+      XCTAssertLessThanOrEqual(input.frame.maxY, keyboard.frame.minY + 1)
+      XCTAssertLessThanOrEqual(post.frame.maxY, keyboard.frame.minY + 1)
+      capture("comment-keyboard-\(orientation.rawValue)")
+    }
+    app.buttons["Done"].tap()
+    XCTAssertTrue(input.waitForNonExistence(timeout: 6))
+    passage.tap()
+    XCTAssertTrue(input.waitForExistence(timeout: 8))
+    XCTAssertEqual(input.value as? String, draft)
+  }
+
+  func testCommentRetry() throws {
+    let (passage, input) = try openComment()
     input.tap()
     input.typeText("A draft.")
     app.buttons["Done"].tap()
@@ -201,7 +231,8 @@ final class Journeys: XCTestCase {
     app.buttons["Discard full discussion draft"].tap()
     passage.tap()
     XCTAssertTrue(input.waitForExistence(timeout: 8))
-    XCTAssertEqual(input.value as? String, "")
+    let value = input.value as? String ?? ""
+    XCTAssertTrue(value.isEmpty || value == input.placeholderValue)
     XCTAssertFalse(app.buttons["Post comment"].isEnabled)
     app.buttons["Done"].tap()
   }

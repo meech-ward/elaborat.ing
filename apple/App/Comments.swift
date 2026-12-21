@@ -162,6 +162,76 @@ private struct CommentSheet: View {
   @ObservedObject var comments: Comments
   @FocusState private var composing: Bool
 
+  @Environment(\.verticalSizeClass) private var heightClass
+  @Environment(\.dynamicTypeSize) private var textSize
+
+  private func passage(_ quote: String) -> some View {
+    Text(quote)
+      .font(.callout)
+      .textSelection(.enabled)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(12)
+      .background(Color.accentColor.opacity(0.1))
+      .overlay(alignment: .leading) { Rectangle().fill(.tint).frame(width: 3) }
+  }
+
+  private func messageRow(_ message: Discussion.Message) -> some View {
+    HStack(alignment: .top, spacing: 10) {
+      if !textSize.isAccessibilitySize {
+        Text(message.author.prefix(1).uppercased())
+          .font(.caption.bold())
+          .foregroundStyle(.tint)
+          .frame(width: 32, height: 32)
+          .background(Color.accentColor.opacity(0.1), in: Circle())
+          .accessibilityHidden(true)
+      }
+      VStack(alignment: .leading, spacing: 4) {
+        Text(message.author).font(.subheadline.bold())
+        Text(message.body).textSelection(.enabled)
+      }
+    }
+  }
+
+  private func composer(for thread: Discussion) -> some View {
+    let input = CommentInput(comments.text)
+    let newComment = thread.mode == "compose"
+    let compact = heightClass == .compact || textSize.isAccessibilitySize
+    return VStack(alignment: .leading, spacing: 4) {
+      HStack(alignment: .bottom, spacing: 4) {
+        TextField(newComment ? "Write a comment…" : "Reply…", text: $comments.text, axis: .vertical)
+          .textFieldStyle(.plain)
+          .lineLimit(1...(compact ? 2 : 5))
+          .padding(.leading, 16)
+          .padding(.vertical, 12)
+          .focused($composing)
+          .onChange(of: composing) { comments.setComposing($0) }
+          .disabled(comments.busy || comments.retry)
+          .accessibilityIdentifier("comment-composer")
+          .accessibilityLabel(newComment ? "Comment" : "Reply")
+        Button {
+          comments.post()
+        } label: {
+          Label(
+            comments.retry ? "Retry" : "Post comment",
+            systemImage: comments.retry ? "arrow.clockwise.circle.fill" : "arrow.up.circle.fill"
+          )
+          .labelStyle(.iconOnly)
+          .font(.system(size: 34))
+          .frame(width: 44, height: 44)
+          .contentShape(Rectangle())
+        }
+        .disabled(comments.busy || !input.canPost)
+      }
+      .padding(2)
+      .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 24))
+      if input.remaining <= 10_000 {
+        Text("\(input.remaining.formatted()) characters remaining")
+          .font(.footnote).foregroundStyle(input.remaining < 0 ? Color.red : Color.secondary)
+      }
+    }
+    .layoutPriority(1)
+  }
+
   var body: some View {
     NavigationStack {
       if let thread = comments.discussion {
@@ -170,42 +240,20 @@ private struct CommentSheet: View {
             ScrollView {
               LazyVStack(alignment: .leading, spacing: 14) {
                 if !thread.quote.isEmpty {
-                  Text(thread.quote).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                  passage(thread.quote)
                 }
                 if !thread.attached { Text("The passage has changed.").foregroundStyle(.secondary) }
                 if thread.moreMessages == true {
                   Button("Show full discussion") { comments.leave("web") }
                 }
-                ForEach(thread.messages) { message in
-                  VStack(alignment: .leading, spacing: 3) {
-                    Text(message.author).font(.subheadline.bold())
-                    Text(message.body).textSelection(.enabled)
-                  }
-                }
+                ForEach(thread.messages) { messageRow($0) }
                 if let reason = thread.writeBlocked { Text(reason).foregroundStyle(.secondary) }
               }.frame(maxWidth: .infinity, alignment: .leading)
             }
             .scrollDismissesKeyboard(.interactively)
           }
           if let message = comments.failure { Text(message).font(.callout).foregroundStyle(.red) }
-          if thread.canWrite {
-            let input = CommentInput(comments.text)
-            TextEditor(text: $comments.text)
-              .focused($composing)
-              .onChange(of: composing) { comments.setComposing($0) }
-              .font(.body)
-              .padding(4)
-              .scrollContentBackground(.hidden)
-              .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
-              .frame(minHeight: 48, idealHeight: 94, maxHeight: 150)
-              .disabled(comments.busy || comments.retry)
-              .accessibilityIdentifier("comment-composer")
-              .accessibilityLabel(thread.mode == "compose" ? "Comment" : "Reply")
-            if input.remaining <= 10_000 {
-              Text("\(input.remaining.formatted()) characters remaining")
-                .font(.footnote).foregroundStyle(input.remaining < 0 ? Color.red : Color.secondary)
-            }
-          }
+          if thread.canWrite { composer(for: thread) }
         }
         .padding()
         .navigationTitle(thread.mode == "compose" ? "New comment" : "Discussion")
@@ -222,21 +270,8 @@ private struct CommentSheet: View {
               Label("Comment actions", systemImage: "ellipsis")
             }.disabled(comments.busy)
           }
-          if thread.canWrite {
-            ToolbarItem(placement: .confirmationAction) {
-              Button {
-                comments.post()
-              } label: {
-                Label(
-                  comments.retry ? "Retry" : "Post comment",
-                  systemImage: comments.retry ? "arrow.clockwise" : "arrow.up.circle.fill"
-                )
-              }
-              .disabled(comments.busy || !CommentInput(comments.text).canPost)
-            }
-          }
         }
-        .onAppear { composing = thread.mode == "compose" && thread.canWrite }
+        .onAppear { composing = thread.mode == "compose" && thread.canWrite && !UIAccessibility.isVoiceOverRunning }
       }
     }
   }
