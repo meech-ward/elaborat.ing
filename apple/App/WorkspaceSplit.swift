@@ -109,6 +109,14 @@ final class WorkspaceSplit: UISplitViewController, UISplitViewControllerDelegate
     .secondary
   }
 
+  func splitViewControllerDidCollapse(_ svc: UISplitViewController) {
+    (navigation.topViewController as? Editor)?.splitLayoutChanged()
+  }
+
+  func splitViewControllerDidExpand(_ svc: UISplitViewController) {
+    (navigation.topViewController as? Editor)?.splitLayoutChanged()
+  }
+
   func splitViewController(
     _ svc: UISplitViewController,
     displayModeForExpandingToProposedDisplayMode proposedDisplayMode: UISplitViewController.DisplayMode

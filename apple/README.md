@@ -147,6 +147,22 @@ note with unsaved text. Selecting that project should bring the original
 window forward with the edit intact. The local loopback fixture serves
 one window per process and is unsuitable for this test.
 
+For the resize regression, use a disposable 11-inch iPad simulator with
+Stage Manager selected in Settings. Use the mobile preview and the default
+text size. Run this journey alone. It drags the actual resize handle.
+
+```sh
+xcodebuild -project UITests/Journeys.xcodeproj -scheme Journeys \
+  -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
+  -parallel-testing-enabled NO 'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) STAGE_MANAGER' \
+  test -only-testing:Journeys/Journeys/testTabletStageManager
+```
+
+The first resize must keep the unsaved line and move the sidebar out of
+the way. Enter and exit fullscreen in the narrow window. Widen it, save
+the note and reopen it. On a drawing, shrink the window again. Check that
+Back clears the system window buttons, then use it to return to the list.
+
 ### Editor process recovery
 
 After `bun run build:browser-test` at the repository root, run these

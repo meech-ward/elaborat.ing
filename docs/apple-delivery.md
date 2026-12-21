@@ -8,7 +8,8 @@ and upgrade comparisons. Swift Lab is an isolated guest experiment.
 ## Acceptance record
 
 The [mobile preview](https://mobile-preview.elaborat.ing) runs the editor
-from `716dff7`. It includes the sign-in corrections, native block picker
+from `e0c2e49`. It includes [aligned Source line numbers](#source-line-numbers-in-fullscreen),
+the sign-in corrections, native block picker
 support, the [Source tap fix](#source-taps-during-menu-changes) and
 [drawing menus that stay on the active pane](#drawing-tools-on-a-folded-screen).
 The [guest update check](#updating-a-guest-workspace-and-reopening-it-offline)
@@ -37,7 +38,8 @@ upgrade from the distributed app.
   safe areas and [the software keyboard](#compact-landscape-and-insert)
   on phones and tablets. See [Duo results](#duo-on-the-updated-mobile-preview)
   for the separate rotation failure.
-- [x] Check [window independence](#independent-ipad-windows), phone landscape,
+- [x] Check [window independence](#independent-ipad-windows),
+  [Stage Manager resizing](#stage-manager-and-the-navigation-bar), phone landscape,
   [accessibility text](#ipad-accessibility-text-and-fullscreen) and
   [dark appearance with increased contrast](#returning-to-a-comment-draft).
 - [ ] Finish the account, hardware, fold and multitasking checks in the
@@ -60,7 +62,7 @@ storyboard. The later Projects and fullscreen corrections take precedence.
 | T6, T6D and T6E, drawings and diagrams | Standalone files use the document stack. The shared drawing engine owns tools, pan, zoom and Fit. An expanded embedded diagram returns to its parent note. | Multi-touch and Pencil operation on physical iPad |
 | T7 and T7R, fullscreen | UIKit requests hidden system bars and deferred bottom gestures. Only exit remains at the entry location. Ordinary document scrolling only collapses the upper bar. | Physical device system gestures during rotation |
 | T8, search | The magnifier filters the current list. Search all files is a separate action. Switching Source never adds a Back step. | Repeat the account fixture with a hosted account |
-| T9, resizing | The iPad split view keeps its editor in the secondary column. The sidebar hides in narrow windows, at accessibility text sizes, on canvases and in fullscreen. | Resize a window during an edit with Stage Manager |
+| T9, resizing | The iPad split view keeps its editor in the secondary column. The sidebar hides in narrow windows, at accessibility text sizes, on canvases and in fullscreen. | [Stage Manager passed](#stage-manager-and-the-navigation-bar) on two simulators. Repeat with a hardware keyboard on iPad. |
 | T10, read-only | The workbench supplies account permissions and the available commands. | Real viewer, commenter and revoked access |
 | T11, failed saves | Dirty text blocks interactive departure. Save and close waits for a clean document. The web store owns queued saves, conflicts and retry. | Conflicts across an in-place TestFlight upgrade |
 
@@ -1297,6 +1299,54 @@ and Firefox, including the service worker update.
   The Swift sources and archive remain at `3b5740d`. The production
   site and TestFlight binary are unchanged.
 
+### Source line numbers in fullscreen
+
+Changing only the editor’s top inset left the CodeMirror gutter at its
+previous position. On a short note the first line moved from 102 to 48
+points in fullscreen while its number stayed at 102. The same problem
+occurred after reducing the inset without resizing the window. The
+[Source editor](../src/features/source/TouchSourceEditor.tsx) now requests
+a measurement when the inset changes. It keeps the existing editor,
+selection and undo history.
+
+The [regression](../tests/mobile/apple-workbench.spec.ts) uses a 375 × 772
+viewport and verifies that the note stays clean. All 120 phone browser
+checks passed. The earlier bridges passed 41 checks each for builds 4
+and 3 and 22 for build 1. All 2,001 web tests, 63 mobile unit tests, 10
+release and association tests, type checks, lint and bundle checks passed.
+
+The mobile preview serves `e0c2e49` as version
+`b0782a8f-2971-4e8c-acb6-8f66ddda5328` at 100 percent. The host and
+signed archive checks passed. The entry, service worker, workbench and
+Source scripts matched the build. A live guest edit in iPhone WebKit and
+Pixel Chromium put the line and its number at 102, 48, 102 and 69 CSS
+pixels through entry, fullscreen, exit and a separate inset change.
+Neither browser reported a page error.
+
+### Stage Manager and the navigation bar
+
+The editor can move between two native navigation bars when UIKit
+collapses the split view. We kept the document and its controls in
+memory, so an unchanged document skipped the work of attaching the
+buttons to the new bar. Expanding a dirty Source note left the title
+visible without Save or Back. Shrinking a drawing could bring a second
+navigation bar back over the canvas.
+
+The [split view](../apple/App/WorkspaceSplit.swift) now asks the
+[editor](../apple/App/Editor.swift) to restore its bar on both transitions.
+It keeps the open document and draft. In floating iPad windows the canvas
+leaves one button position for the system window controls. This offset
+does not apply to a full-size iPad window or a phone.
+
+On 11-inch iPad Pro simulators with iPadOS 26.1 and 27.0, the
+[Stage Manager journey](../apple/UITests/Journeys.swift) used the real
+resize handle to go from 1210 × 834 to 375 × 486 and back. The sidebar
+hid at compact width. The unsaved line remained visible in fullscreen
+and the exit control occupied the same frame. After expansion the test
+used Save and Back, reopened the note and found the line. It then
+resized a drawing, checked for one File actions button and no navigation
+bar, and used the unobstructed Back button to return to the list.
+
 ### Remaining release checks
 
 The Air QA app has its own identifier and no Associated Domains entitlement.
@@ -1314,7 +1364,7 @@ identity and a test account.
    email link and OAuth. Check cold launch, return to the running app,
    cancellation and sign-out. Never include authentication links in evidence.
 4. Finish the hands-on items in the transition table, including dictation,
-   marked text, tablet resizing, assistive technologies, external share
+   marked text, resizing with a hardware keyboard, assistive technologies, external share
    extensions and a real commenter account. Check folding, partial folds
    and unfolding on a Duo. Verify distribution signing separately before
    treating this candidate as a TestFlight build.

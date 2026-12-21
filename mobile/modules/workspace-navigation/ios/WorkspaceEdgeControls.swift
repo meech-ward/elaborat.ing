@@ -28,8 +28,7 @@ final class WorkspaceEdgeControls: UIView {
       var configuration: UIButton.Configuration
       if #available(iOS 26.0, *) {
         configuration = .glass()
-      }
-      else {
+      } else {
         configuration = .tinted()
         configuration.background.visualEffect = UIBlurEffect(style: .systemMaterial)
       }
@@ -58,7 +57,8 @@ final class WorkspaceEdgeControls: UIView {
   func update() {
     isHidden = !available
     focus.configuration?.image = UIImage(
-      systemName: fullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
+      systemName: fullScreen
+        ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
     )
     focus.accessibilityLabel = fullScreen ? "Exit full screen" : "Full screen"
     insert.isHidden = fullScreen || !canInsert
@@ -71,7 +71,8 @@ final class WorkspaceEdgeControls: UIView {
     let current = views.first { $0["checked"] as? Bool == true }
     let icon = canvas ? "pencil.tip.crop.circle" : "doc.richtext"
     mode.configuration?.image = UIImage(
-      systemName: current?["id"] as? String == "view:source" ? "chevron.left.forwardslash.chevron.right" : icon
+      systemName: current?["id"] as? String == "view:source"
+        ? "chevron.left.forwardslash.chevron.right" : icon
     )
     mode.accessibilityLabel = canvas ? "Drawing view" : "Document view"
     mode.accessibilityValue = current?["label"] as? String
@@ -80,8 +81,11 @@ final class WorkspaceEdgeControls: UIView {
     }
     mode.menu = UIMenu(
       children: views.compactMap { value in
-        guard let id = value["id"] as? String, let title = value["label"] as? String else { return nil }
-        return UIAction(title: title, state: value["checked"] as? Bool == true ? .on : .off) { [weak self] _ in
+        guard let id = value["id"] as? String, let title = value["label"] as? String else {
+          return nil
+        }
+        return UIAction(title: title, state: value["checked"] as? Bool == true ? .on : .off) {
+          [weak self] _ in
           self?.action?(id)
         }
       }
@@ -102,6 +106,16 @@ final class WorkspaceEdgeControls: UIView {
   var needsInsertInBar: Bool {
     let top = max(controlArea.minY, safeAreaInsets.top)
     return wideColumn && buttonBottom - 48 - 56 < top + 8
+  }
+
+  // In a floating iPad window, the system's window controls briefly cover
+  // the top leading corner during a resize. Leave one button slot for them.
+  private var windowControlsWidth: CGFloat {
+    guard #available(iOS 26, *), traitCollection.userInterfaceIdiom == .pad,
+      let window, let screen = window.windowScene?.screen
+    else { return 0 }
+    let frame = window.convert(window.bounds, to: screen.coordinateSpace)
+    return frame.size == screen.bounds.size ? 0 : 56
   }
 
   override func layoutSubviews() {
@@ -126,14 +140,13 @@ final class WorkspaceEdgeControls: UIView {
     // actions in the side gutter so Insert cannot cover the middle of a line.
     if wideColumn && !needsInsertInBar {
       insert.frame = place(x: left, y: mode.frame.minY - 56, edge: .bottom)
-    }
-    else {
+    } else {
       insert.frame = place(x: area.midX - 24, y: bottom - 48, edge: .bottom)
     }
     // The canvas hides system bars; keep floating circles clear of rounded
     // corners without reserving a full-height status/navigation bar.
     let top = area.minY + 20
-    back.frame = place(x: max(area.minX + 20, left), y: top, edge: .top)
+    back.frame = place(x: max(area.minX + 20 + windowControlsWidth, left), y: top, edge: .top)
     more.frame = place(x: min(area.maxX - 20, right) - 48, y: top, edge: .top)
     save.frame = place(x: more.frame.minX - 56, y: top, edge: .top)
   }

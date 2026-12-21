@@ -390,8 +390,12 @@ final class Journeys: XCTestCase {
     // On a fresh simulator the keyboard can exist behind the slide-to-type tutorial.
     let tutorial = app.buttons["Continue"].firstMatch
     if tutorial.waitForExistence(timeout: 2) { tutorial.tap() }
-    // iOS 27 exposes zero-size padding as keys before the first letter on Duo.
-    XCTAssertTrue(keyboard.keys["space"].wait(for: \.isHittable, toEqual: true, timeout: 8), app.debugDescription)
+    // iPadOS 26 labels the space bar with a single space. Duo also exposes
+    // zero-size padding before the first letter, so wait for the space bar.
+    let space = keyboard.keys.matching(
+      NSPredicate(format: "label IN %@ OR identifier == 'space'", [" ", "space"])
+    ).firstMatch
+    XCTAssertTrue(space.wait(for: \.isHittable, toEqual: true, timeout: 8), app.debugDescription)
     return keyboard
   }
 
@@ -678,6 +682,98 @@ final class Journeys: XCTestCase {
     XCTAssertTrue(text.waitForExistence(timeout: 12), app.debugDescription)
     XCTAssertFalse(save.exists)
   }
+
+  #if targetEnvironment(simulator) && STAGE_MANAGER
+    // Run separately on an 11-inch iPad in Stage Manager. A rotation alone
+    // doesn't exercise the transfer between the two navigation bars.
+    func testTabletStageManager() throws {
+      try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+      continueAfterFailure = false
+      XCUIDevice.shared.orientation = .landscapeLeft
+      app.launch()
+      let guest = target("Start writing")
+      XCTAssertTrue(guest.waitForExistence(timeout: 45))
+      let window = app.windows.firstMatch
+      let files = app.tables["Project files and folders"].firstMatch
+      if window.frame.width < 820 { resizeWindow(window, wide: true) }
+      guest.tap()
+      XCTAssertTrue(file("welcome.mdx").waitForExistence(timeout: 20))
+      let name = "Resize " + UUID().uuidString.prefix(5)
+      createItem("New note", name: name)
+      let actions = app.buttons["File actions"]
+      XCTAssertTrue(actions.waitForExistence(timeout: 20))
+      choose("Source")
+      let source = target("Source text")
+      XCTAssertTrue(source.waitForExistence(timeout: 15))
+      source.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
+      _ = softwareKeyboard()
+      app.typeText("Lemon tree")
+      let line = source.staticTexts["Lemon tree"].firstMatch
+      XCTAssertTrue(line.waitForExistence(timeout: 10))
+      app.webViews.buttons["Hide keyboard"].firstMatch.tap()
+      XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10))
+      let save = app.buttons["Save"]
+      XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+      XCTAssertTrue(files.waitForExistence(timeout: 8))
+      capture("stage-pending")
+
+      resizeWindow(window, wide: false)
+      XCTAssertTrue(files.waitForNonExistence(timeout: 8))
+      XCTAssertTrue(line.exists && save.isHittable)
+      capture("stage-small")
+      let focus = app.buttons["Full screen"]
+      let frame = focus.frame
+      focus.tap()
+      let exit = app.buttons["Exit full screen"]
+      XCTAssertTrue(exit.waitForExistence(timeout: 8))
+      XCTAssertTrue(save.waitForNonExistence(timeout: 5))
+      XCTAssertEqual(exit.frame, frame)
+      XCTAssertTrue(line.exists)
+      capture("stage-focus")
+      exit.tap()
+      XCTAssertTrue(save.waitForExistence(timeout: 8))
+
+      resizeWindow(window, wide: true)
+      XCTAssertTrue(files.waitForExistence(timeout: 8))
+      XCTAssertTrue(save.wait(for: \.isHittable, toEqual: true, timeout: 8))
+      XCTAssertTrue(actions.isHittable && line.exists)
+      capture("stage-wide")
+      save.tap()
+      XCTAssertTrue(save.waitForNonExistence(timeout: 10))
+      backFromEditor()
+      open(name + ".mdx")
+      XCTAssertTrue(line.waitForExistence(timeout: 8))
+      capture("stage-confirmed")
+
+      backFromEditor()
+      open("sketch.excalidraw")
+      XCTAssertTrue(target("More tools").waitForExistence(timeout: 25))
+      if app.buttons["Got it"].exists { app.buttons["Got it"].tap() }
+      resizeWindow(window, wide: false)
+      XCTAssertTrue(app.navigationBars.firstMatch.waitForNonExistence(timeout: 8))
+      XCTAssertEqual(app.buttons.matching(identifier: "File actions").count, 1)
+      let back = app.buttons["Back"]
+      XCTAssertTrue(actions.isHittable && back.isHittable)
+      XCTAssertGreaterThanOrEqual(back.frame.minX - window.frame.minX, 68)
+      capture("stage-drawing-small")
+      back.tap()
+      XCTAssertTrue(file(name + ".mdx").waitForExistence(timeout: 10))
+    }
+
+    private func resizeWindow(_ window: XCUIElement, wide: Bool) {
+      let display = XCUIApplication(bundleIdentifier: "com.apple.springboard").frame
+      // SpringBoard reports portrait bounds even with the iPad in landscape.
+      let x = max(display.width, display.height) * (wide ? 0.995 : 0.55)
+      let y = min(display.width, display.height) * (wide ? 0.995 : 0.63)
+      let origin = window.frame.origin
+      let handle = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
+        .withOffset(CGVector(dx: -8, dy: -8))
+      let end = window.coordinate(withNormalizedOffset: .zero)
+        .withOffset(CGVector(dx: x - origin.x, dy: y - origin.y))
+      handle.press(forDuration: 0.3, thenDragTo: end)
+      XCTAssertEqual(window.frame.width >= 820, wide, "Window did not cross the sidebar threshold")
+    }
+  #endif
 
   func testTabletSidebar() throws {
     try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)

@@ -303,6 +303,17 @@ final class Editor: UIViewController {
     view.setNeedsLayout()
   }
 
+  // UIKit moves the editor between two navigation bars as the split view
+  // collapses and expands. The new bar can have the old items without their
+  // controls, or regain visibility while a drawing is open.
+  func splitLayoutChanged() {
+    if state != nil {
+      previous = nil
+      navigationItem.leftBarButtonItem = nil
+    }
+    update()
+  }
+
   private func configure(_ state: DocumentState) {
     title = state.title
     documentTitle.apply(state)
