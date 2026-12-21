@@ -33,6 +33,7 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
   private var hasQuery: Bool { !query.isEmpty }
   private var applyingState = false
   private var visible = false
+  private var measuredHeights = [String: CGFloat]()
   private struct Position {
     let distance: CGFloat
     var path: String?
@@ -49,7 +50,7 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
     super.viewDidLoad()
     tableView.keyboardDismissMode = .onDrag
     tableView.rowHeight = UITableView.automaticDimension
-    tableView.estimatedRowHeight = 60
+    tableView.estimatedRowHeight = 44
     tableView.accessibilityLabel = "Project files and folders"
     search.obscuresBackgroundDuringPresentation = false
     search.searchBar.placeholder = "Search project files"
@@ -132,6 +133,7 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
     let nextBusy = data["busy"] as? Bool ?? false
     let loadingChanged = nextBusy != busy
     if nextQuery != query {
+      measuredHeights.removeAll(keepingCapacity: true)
       if !hasQuery { unfilteredScroll = position }
       query = nextQuery
       pendingScroll = hasQuery ? Position(distance: 0) : unfilteredScroll
@@ -160,8 +162,14 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
       search.searchBar.text = query
       applyingState = false
     }
-    if rows.isEmpty || rowsChanged || loadingChanged && hasMore || tableView.numberOfRows(inSection: 0) != rowCount {
+    if rows.isEmpty || rowsChanged || tableView.numberOfRows(inSection: 0) != rowCount {
       tableView.reloadData()
+    } else if loadingChanged && hasMore {
+      // Rebuilding the whole list discards measured row heights on every route change.
+      let last = IndexPath(row: rows.count, section: 0)
+      if tableView.cellForRow(at: last) != nil {
+        tableView.reconfigureRows(at: [last])
+      }
     }
     restoreScroll()
   }
@@ -184,7 +192,14 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
     tableView.layoutIfNeeded()
     var distance = anchor.distance
     if let path = anchor.path, let index = rows.firstIndex(where: { $0["path"] as? String == path }) {
-      let rect = tableView.rectForRow(at: IndexPath(row: index, section: 0))
+      // Offscreen automatic-height rows can still be estimates. Let UIKit
+      // resolve this row before applying the partial offset inside it.
+      let row = IndexPath(row: index, section: 0)
+      if tableView.cellForRow(at: row) == nil {
+        tableView.scrollToRow(at: row, at: .top, animated: false)
+        tableView.layoutIfNeeded()
+      }
+      let rect = tableView.rectForRow(at: row)
       distance = rect.minY + min(anchor.offset, max(0, rect.height - 1))
     }
     let top = -tableView.adjustedContentInset.top
@@ -235,6 +250,22 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
     cell.contentConfiguration = content
     if busy || (!canStartNote && error == nil) { cell.selectionStyle = .none }
     return cell
+  }
+
+  // Automatic dimensions still track Dynamic Type and wrapped names. Reuse the
+  // last measured height as the estimate when the split view changes width.
+  // Otherwise unseen rows above the viewport compound into a large scroll jump.
+  override func tableView(_ tableView: UITableView, estimatedHeightForRowAt indexPath: IndexPath) -> CGFloat {
+    let name = rows.indices.contains(indexPath.row) ? rows[indexPath.row]["path"] as? String : nil
+    if let name, let measured = measuredHeights[name] { return measured }
+    let line = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection).lineHeight
+    return max(44, ceil(line) + 22) + 1 / max(1, traitCollection.displayScale)
+  }
+
+  override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+    guard rows.indices.contains(indexPath.row), let name = rows[indexPath.row]["path"] as? String,
+          cell.bounds.height > 0 else { return }
+    measuredHeights[name] = cell.bounds.height
   }
 
   override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { rowCount }

@@ -251,14 +251,18 @@ final class Journeys: XCTestCase {
     XCTAssertTrue(field.waitForExistence(timeout: 15), app.debugDescription)
     field.tap()
     field.typeText("welcome")
-    XCTAssertTrue(target("welcome.mdx").waitForExistence(timeout: 15), app.debugDescription)
+    // WebKit on iPad groups the project and filename under one link.
+    let result = app.descendants(matching: .any).matching(
+      NSPredicate(format: "label BEGINSWITH %@", "welcome.mdx")
+    ).firstMatch
+    XCTAssertTrue(result.waitForExistence(timeout: 15), app.debugDescription)
     capture("search-all")
-    target("welcome.mdx").tap()
+    result.tap()
     XCTAssertTrue(app.buttons["File actions"].waitForExistence(timeout: 15))
     backFromEditor()
     XCTAssertTrue(field.waitForExistence(timeout: 12), app.debugDescription)
     XCTAssertEqual(field.value as? String, "welcome")
-    XCTAssertTrue(target("welcome.mdx").waitForExistence(timeout: 12))
+    XCTAssertTrue(result.waitForExistence(timeout: 12))
     capture("search-restored")
     app.navigationBars["Search"].buttons.element(boundBy: 0).tap()
     XCTAssertTrue(target("Start writing").waitForExistence(timeout: 10))
@@ -328,10 +332,10 @@ final class Journeys: XCTestCase {
     open("welcome.mdx")
     XCTAssertTrue(file("welcome.mdx").waitForExistence(timeout: 12))
     XCTAssertTrue(file("welcome.mdx").isSelected)
-    file("Research").tap()
+    app.tables["Project files and folders"].staticTexts["Research"].tap()
     let nested = file("note-006.mdx")
     XCTAssertTrue(nested.waitForExistence(timeout: 16), app.debugDescription)
-    nested.tap()
+    app.tables["Project files and folders"].staticTexts["note-006.mdx"].tap()
     XCTAssertTrue(nested.wait(for: \.isSelected, toEqual: true, timeout: 12), app.debugDescription)
     capture("sidebar-selection")
     backFromEditor()
@@ -364,15 +368,24 @@ final class Journeys: XCTestCase {
       }
     }
     XCTAssertTrue(target.isHittable)
-    let y = target.frame.midY
+    let title = table.staticTexts["note-100.mdx"]
+    let y = title.frame.midY
     capture("second-page")
-    target.tap()
+    title.tap()
     XCTAssertTrue(app.buttons["File actions"].waitForExistence(timeout: 15))
     backFromEditor()
-    XCTAssertTrue(target.waitForExistence(timeout: 12))
-    XCTAssertTrue(target.isHittable)
-    XCTAssertEqual(y, target.frame.midY, accuracy: 6)
+    let returned = table.staticTexts["note-100.mdx"]
+    XCTAssertTrue(returned.waitForExistence(timeout: 12))
     capture("second-page-after-back")
+    XCTAssertEqual(y, returned.frame.midY, accuracy: 6)
+    XCTAssertTrue(returned.isHittable)
+    returned.tap()
+    XCTAssertTrue(app.buttons["File actions"].waitForExistence(timeout: 12))
+    let resolved = app.navigationBars.descendants(matching: .any).matching(
+      NSPredicate(format: "label BEGINSWITH %@", "note-100.mdx")
+    ).firstMatch
+    XCTAssertTrue(resolved.waitForExistence(timeout: 10), app.debugDescription)
+    capture("second-page-reopened")
   }
 
   func testHierarchy() {

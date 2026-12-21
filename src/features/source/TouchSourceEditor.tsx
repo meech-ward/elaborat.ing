@@ -54,7 +54,8 @@ const theme = EditorView.theme({
   ".cm-scroller": { overflow: "auto", fontFamily: "var(--font-mono, Menlo, monospace)", lineHeight: "1.6", overscrollBehavior: "contain" },
   ".cm-content": { padding: "max(12px, var(--source-top-inset, 0px)) 0 140px", caretColor: "var(--text)" },
   ".cm-line": { padding: "0 12px" },
-  ".cm-gutters": { paddingTop: "max(0px, calc(var(--source-top-inset, 0px) - 12px))", backgroundColor: "var(--panel)", color: "var(--muted)", border: "none", fontSize: "12px" },
+  // CodeMirror positions the first gutter element using the measured document padding.
+  ".cm-gutters": { backgroundColor: "var(--panel)", color: "var(--muted)", border: "none", fontSize: "12px" },
   ".cm-activeLine, .cm-activeLineGutter": { backgroundColor: "color-mix(in srgb, var(--accent) 7%, transparent)" },
   "&.cm-focused": { outline: "none" },
   "&.cm-focused .cm-selectionBackground, .cm-selectionBackground": { backgroundColor: "color-mix(in srgb, var(--accent) 24%, transparent)" },

@@ -35,7 +35,14 @@ test("native file actions use the active scope and report full-screen changes", 
   await page.evaluate(chromeCommandScript(phoneOrigin, crypto.randomUUID(), "view:source"))
   await expect(page.getByRole("textbox", { name: "Source text" })).toHaveCount(0)
   await page.evaluate(chromeCommandScript(phoneOrigin, scope(), "view:source"))
-  await expect(page.getByRole("textbox", { name: "Source text" })).toHaveAttribute("contenteditable", "true")
+  const source = page.getByRole("textbox", { name: "Source text" })
+  await expect(source).toHaveAttribute("contenteditable", "true")
+  const firstNumber = page.locator(".cm-lineNumbers .cm-gutterElement").filter({ hasText: /^1$/ }).first()
+  const gutterOffset = async () => {
+    const [number, line] = await Promise.all([firstNumber.boundingBox(), source.locator(".cm-line").first().boundingBox()])
+    return number && line ? Math.abs(number.y - line.y) : Infinity
+  }
+  await expect.poll(gutterOffset).toBeLessThan(2)
   await expect.poll(() => state?.type === "chrome-state" && state.state?.actions.find(action => action.id === "view:source")?.checked).toBe(true)
   await page.evaluate(chromeCommandScript(phoneOrigin, scope(), "focus"))
   await expect(page.locator('.wb-app[data-focus="true"]')).toBeVisible()
@@ -49,7 +56,8 @@ test("native file actions use the active scope and report full-screen changes", 
   // Native accessibility text sizes reach both engines without remounting
   // the file or scaling the canvas/window geometry.
   await page.evaluate(chromeInstallScript(phoneOrigin, capability, { top: 88, bottom: 34, left: 0, right: 0, textScale: 2 }))
-  await expect(page.getByRole("textbox", { name: "Source text" })).toHaveCSS("font-size", "32px")
+  await expect(source).toHaveCSS("font-size", "32px")
+  await expect.poll(gutterOffset).toBeLessThan(2)
   await page.evaluate(chromeCommandScript(phoneOrigin, scope(), "view:rendered"))
   const frame = page.frameLocator('iframe[title="Isolated document preview"]')
   await expect(frame.getByText("Read here.")).toHaveCSS("font-size", "32px")

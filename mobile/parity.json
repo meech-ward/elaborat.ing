@@ -140,7 +140,7 @@
     "name": "Native file switcher",
     "delivery": "native",
     "surfaces": ["apple/App/Folder.swift", "apple/App/FolderActions.swift", "apple/App/MoveLocation.swift", "src/features/workbench/mobileFileActions.ts", "mobile/src/FileSwitcher.tsx", "mobile/src/fileList.ts", "src/features/workbench/mobileFiles.ts", "src/features/workbench/mobileWorkspaceInput.ts"],
-    "checks": ["src/features/workbench/mobileFileActions.test.ts", "tests/mobile/source.spec.ts", "mobile/src/fileList.test.ts", "src/features/workbench/mobileFiles.test.ts", "tests/browser/focus.spec.ts"],
+    "checks": ["tests/mobile/apple-workbench.spec.ts", "src/features/workbench/mobileFileActions.test.ts", "tests/mobile/source.spec.ts", "mobile/src/fileList.test.ts", "src/features/workbench/mobileFiles.test.ts", "tests/browser/focus.spec.ts"],
     "deviceCheck": "On the Swift host run testFileManagement in apple/UITests/Journeys.swift. Verify import from Files, collision refusal and cancelled deletion. From a project, open Files, filter by a nested path, and select a match. Confirm the shared editor opens the selected file while preserving the previous tab's draft."
   },
   {
