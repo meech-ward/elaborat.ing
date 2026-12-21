@@ -14,6 +14,7 @@ export type LocalReviewSnapshot = {
   keeping: boolean;
   kept: boolean;
   error: string | null;
+  readUnavailable: boolean;
   durability: "browser" | "server";
   ready: boolean;
   loading: boolean;
@@ -34,7 +35,7 @@ export class LocalReviewSession {
   private baseRevision: string | null = null;
   private token: string | null = null;
   private busy = false;
-  private error: string | null = null;
+  private error: { message: string; readUnavailable: boolean } | null = null;
   private generation = 0;
   private keptGeneration = 0;
   /** Includes an intentional removal, so retry never recreates a stopped draft. */
@@ -111,7 +112,8 @@ export class LocalReviewSession {
     // an asynchronous rendered projection is not invalidated by sidecar I/O.
     return { review: this.review, document: this.document,
       baseRevision: this.baseRevision, busy: this.busy, keeping: this.keeping !== null || this.keepTimer !== null,
-      kept: this.ready && this.generation === this.keptGeneration, error: this.error,
+      kept: this.ready && this.generation === this.keptGeneration, error: this.error?.message ?? null,
+      readUnavailable: this.error?.readUnavailable ?? false,
       durability: this.remote ? "server" : "browser", ready: this.ready, loading: this.loading,
       completedReview: this.completedReview, sharedReview: this.sharedRecord };
   }
@@ -127,9 +129,13 @@ export class LocalReviewSession {
     if (this.remote) return this.refresh();
     try {
       const saved = this.browser.load(this.scope, this.fileKey);
-      if (!saved) return;
+      if (!saved) {
+        if (this.error) { this.error = null; this.publish(); }
+        return;
+      }
       const { baseRevision, token, ...review } = saved;
       const source = proposedSource(review);
+      this.error = null;
       this.token = token;
       this.baseRevision = baseRevision;
       this.review = review;
@@ -163,7 +169,9 @@ export class LocalReviewSession {
       this.ready = true;
       this.error = null;
     } catch (error) {
-      if (!this.disposed && !signal?.aborted) this.fail(error);
+      // An optional refresh must not replace recovery advice for a failed write.
+      if (!this.disposed && !signal?.aborted && !this.failedRequest)
+        this.fail(error, error instanceof Error && "kind" in error && error.kind === "network");
     } finally {
       this.loading = false;
       this.publish();
@@ -397,8 +405,8 @@ export class LocalReviewSession {
     }
   }
 
-  private fail(error: unknown): void {
-    this.error = error instanceof Error ? error.message : String(error);
+  private fail(error: unknown, readUnavailable = false): void {
+    this.error = { message: error instanceof Error ? error.message : String(error), readUnavailable };
     this.publish();
   }
 
@@ -474,6 +482,6 @@ export class LocalReviewSession {
     // A finishing drain can hand off to another one. Follow it instead of
     // reporting failure while the newest queued source is still being kept.
     while (this.keeping) await this.keeping;
-    if (this.generation !== this.keptGeneration) throw new Error(this.error ?? (this.remote ? "These suggestions have not been saved to the project." : "These suggestions have not been kept in this browser."));
+    if (this.generation !== this.keptGeneration) throw new Error(this.error?.message ?? (this.remote ? "These suggestions have not been saved to the project." : "These suggestions have not been kept in this browser."));
   }
 }

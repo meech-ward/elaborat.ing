@@ -81,6 +81,34 @@ test("the Swift header and folder disclose revoked access after a background cha
   await expect(preview.getByRole("heading", { name: "North shore" })).toBeVisible()
 })
 
+test("an unavailable suggestion check leaves the note clear and retries only the read from the file menu", async ({ page }) => {
+  const fake = await fakeSupabase(page, { origin: phoneBackend })
+  const id = crypto.randomUUID()
+  const project = fake.server.remote(person.id)
+  await project.createProject(id, "Writing room")
+  await project.saveFiles(id, crypto.randomUUID(), [{ op: "put", path: "Workshop.md", content: "Keep my draft" }])
+  await signedIn(page)
+  await install(page)
+  let disconnected = true
+  await page.route("**/rest/v1/rpc/get_note_review", route => disconnected && route.request().method() === "POST"
+    ? route.abort("internetdisconnected") : route.fallback())
+  await page.goto(phoneOrigin + "/projects/" + id + "/Workshop.md")
+  const header = async () => await report(page, "chrome-state") as { scope: string; actions: {id: string; label: string; disabled?: boolean}[] }
+  const retry = "Retry loading suggestions"
+  await expect.poll(header).toMatchObject({ actions: expect.arrayContaining([expect.objectContaining({ label: retry, disabled: false })]) })
+  await expect(page.frameLocator('iframe[title="Isolated document preview"]').getByText("Keep my draft")).toBeVisible()
+  await expect(page.locator(".wb-session > [data-slot=alert]")).toHaveCount(0)
+  await quiet(fake)
+  const { scope, actions } = await header()
+  disconnected = false
+  await send(page, "editor", { scope, id: actions.find(item => item.label === retry)!.id })
+  await expect.poll(header).toMatchObject({ actions: expect.arrayContaining([expect.objectContaining({ label: "Suggest changes", disabled: false })]) })
+  expect(fake.requests.some(request => request.url().endsWith("/rpc/get_note_review"))).toBe(true)
+  expect(fake.requests.some(request => request.url().endsWith("/rpc/save_note_review"))).toBe(false)
+  await expect(page.getByText(/Suggestions saved to the project/)).toHaveCount(0)
+  expect(fake.server.content(id, "Workshop.md")).toBe("Keep my draft")
+})
+
 test("the Swift conflict banner, comparison and retained copy clear the navigation bar", async ({ page, appErrors }) => {
   appErrors.expect("was changed on another device too, so its sync stopped.")
   appErrors.expect("Changed in two places: choose which version to keep")

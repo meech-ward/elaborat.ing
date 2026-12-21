@@ -67,7 +67,7 @@ const reviewSessions = moduleLoader(() => import("../suggestions/session"));
 const reviewRemotes = moduleLoader(() => import("../suggestions/remote"));
 
 type Mode = EditorView;
-const NO_REVIEW: LocalReviewSnapshot = { review: null, document: null, baseRevision: null, busy: false, keeping: false, kept: true, error: null, durability: "browser", ready: true, loading: false, completedReview: null, sharedReview: null };
+const NO_REVIEW: LocalReviewSnapshot = { review: null, document: null, baseRevision: null, busy: false, keeping: false, kept: true, error: null, readUnavailable: false, durability: "browser", ready: true, loading: false, completedReview: null, sharedReview: null };
 const noReview = () => NO_REVIEW;
 const noReviewSubscription = () => () => {};
 
@@ -1625,9 +1625,13 @@ export function WorkspaceSession({
   // The file's actions: its tab's menu on a desktop, "..." on a phone.
   // A menu opened in an edit's first moments shows them on: each action that
   // needs the edit waits for it when chosen (editLanded, doWrite).
+  // Background reads also run for ordinary notes with no review. Keep
+  // transient failures out of the document and retry the read from its menu.
+  const retrySuggestions = !review && !accessNotice && reviewSnapshot.readUnavailable;
   const fileActions: MenuEntry[] = [
     ...(editorReadOnly ? [] : [{ label: review ? (client.sharedReviews ? "Save suggestions" : "Keep review locally") : "Save", disabled: saveDisabled || reviewSnapshot.busy, onSelect: save }]),
-    ...(localReview && isNote && canPropose && !review ? [{ label: !reviewSnapshot.ready && reviewSnapshot.loading ? "Loading suggestions…" : client.sharedReviews ? "Suggest changes" : "Suggest changes locally", disabled: !reviewSnapshot.ready || reviewSnapshot.loading || pendingShown || !hasFile, onSelect: startReview }] : []),
+    ...(retrySuggestions ? [{ label: "Retry loading suggestions", disabled: reviewSnapshot.loading, onSelect: () => void localReview?.refresh() }] : []),
+    ...(localReview && isNote && canPropose && !review && !retrySuggestions ? [{ label: !reviewSnapshot.ready && reviewSnapshot.loading ? "Loading suggestions…" : client.sharedReviews ? "Suggest changes" : "Suggest changes locally", disabled: !reviewSnapshot.ready || reviewSnapshot.loading || pendingShown || !hasFile, onSelect: startReview }] : []),
     ...(localReview && isNote && !readOnly && !review ? [{ label: "Import suggestions", disabled: !reviewSnapshot.ready || reviewSnapshot.loading || pendingShown || !hasFile || snapshot.dirty || conflicted || blocked, onSelect: () => reviewImportInput.current?.click() }] : []),
     ...(!review && reviewSnapshot.completedReview ? [{ label: "Previous review", onSelect: () => setShowCompletedReview(true) }, { label: "Export previous review", onSelect: () => void exportPreviousReview() }] : []),
     ...(review ? [{ label: "Export proposed source", disabled: pendingShown, onSelect: () => void exportProposedSource() }] : []),
@@ -1690,10 +1694,10 @@ export function WorkspaceSession({
       {review && <LocalSuggestionsPanel snapshot={reviewSnapshot} stale={reviewStale}
         disabled={pendingShown || blocked || openFile.save.stage === "saving"} readOnly={Boolean(readOnly)} canPropose={canPropose}
         onAccept={id => void acceptSuggestion(id)} onReject={id => void rejectSuggestion(id)} onStop={() => void stopReview()}
-        onKeep={() => void keepReview()} onReload={() => void reloadReview()} onReveal={revealSuggestion} />}
+        onKeep={() => void keepReview()} onRefresh={() => void localReview?.refresh()} onReload={() => void reloadReview()} onReveal={revealSuggestion} />}
       {!review && !reviewSnapshot.ready && reviewSnapshot.loading && <p role="status" className="sr-only">Loading suggestions…</p>}
-      {!review && !accessNotice && reviewSnapshot.error && <Banner role={client.sharedReviews ? "status" : "alert"}
-        action={<BannerAction onClick={() => void keepReview()}>Try loading suggestions again</BannerAction>}>{reviewSnapshot.error}</Banner>}
+      {!review && !accessNotice && !retrySuggestions && reviewSnapshot.error && <Banner role={client.sharedReviews ? "status" : "alert"}
+        action={<BannerAction disabled={reviewSnapshot.loading} onClick={() => void localReview?.restore()}>Try loading suggestions again</BannerAction>}>{reviewSnapshot.error}</Banner>}
       {!review && showCompletedReview && reviewSnapshot.completedReview && <section aria-label="Previous review" className="local-suggestions">
         <div className="local-suggestion-heading"><h2>Previous review</h2><BannerAction onClick={() => setShowCompletedReview(false)}>Close previous review</BannerAction></div>
         <p>This completed review and its original details are retained with the project.</p>

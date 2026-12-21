@@ -389,6 +389,10 @@ describe("local review session", () => {
     expect(current.snapshot().baseRevision).toBeNull();
     expect(current.snapshot().error).toMatch(/mismatch/);
     expect(storage.saved?.suggestions[0].expected).toBe("other");
+    storage.saved = null;
+    current.restore();
+    expect(current.snapshot()).toMatchObject({ error: null, review: null });
+    expect(storage.calls).toHaveLength(0);
   });
 
   test("partial rejection preserves other proposals and rejection resets typing history", async () => {
