@@ -181,6 +181,28 @@ final class Journeys: XCTestCase {
     XCTAssertTrue(app.staticTexts["One reply."].waitForExistence(timeout: 6))
     XCTAssertEqual(app.staticTexts.matching(identifier: "One reply.").count, 1)
     capture("comment-sent")
+    input.tap()
+    input.typeText("Keep this reply.")
+    let grabber = app.buttons["Sheet Grabber"]
+    let handle = grabber.exists ? grabber : app.navigationBars["Discussion"]
+    let start = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95))
+    start.press(forDuration: 0.15, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0.1)
+    XCTAssertTrue(input.waitForNonExistence(timeout: 6), app.debugDescription)
+    XCTAssertTrue(target("Draft retained. Reopen the passage.").waitForExistence(timeout: 6))
+    passage.tap()
+    XCTAssertTrue(input.waitForExistence(timeout: 8))
+    XCTAssertEqual(input.value as? String, "Keep this reply.")
+    capture("comment-after-swipe")
+    app.buttons["Comment actions"].tap()
+    app.buttons["More actions"].tap()
+    XCTAssertTrue(input.waitForNonExistence(timeout: 6))
+    XCTAssertTrue(target("Full discussion has 2 posts. Draft: Keep this reply.").waitForExistence(timeout: 6))
+    app.buttons["Discard full discussion draft"].tap()
+    passage.tap()
+    XCTAssertTrue(input.waitForExistence(timeout: 8))
+    XCTAssertEqual(input.value as? String, "")
+    XCTAssertFalse(app.buttons["Post comment"].isEnabled)
     app.buttons["Done"].tap()
   }
 

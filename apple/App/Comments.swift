@@ -18,7 +18,7 @@ struct Discussion: Decodable {
 
 /// An uncertain send must be retried with its original identity and body,
 /// even if a reply changes the thread while the sheet is open.
-final class Comments: ObservableObject {
+final class Comments: NSObject, ObservableObject, UISheetPresentationControllerDelegate {
   private struct Submission {
     let id = UUID()
     let text: String
@@ -53,20 +53,39 @@ final class Comments: ObservableObject {
       retry = attempt != nil
       text = attempt?.text ?? drafts[next.key] ?? next.draft ?? ""
     }
-    guard controller == nil else { return }
+    guard controller == nil, !busy else { return }
     guard navigation.presentedViewController == nil else {
       leave("web")
       return
     }
     let screen = UIHostingController(rootView: CommentSheet(comments: self))
-    screen.isModalInPresentation = true
     if let sheet = screen.sheetPresentationController {
+      sheet.delegate = self
       sheet.detents = [.medium(), .large()]
       sheet.prefersGrabberVisible = true
       sheet.prefersScrollingExpandsWhenScrolledToEdge = true
     }
     controller = screen
     navigation.present(screen, animated: true)
+  }
+
+  // A medium sheet expands over the keyboard but can snap back on dismissal.
+  // Use a single large detent while typing so the grabber always works.
+  func setComposing(_ active: Bool) {
+    guard let sheet = controller?.sheetPresentationController else { return }
+    sheet.animateChanges {
+      sheet.detents = active ? [.large()] : [.medium(), .large()]
+    }
+  }
+
+  func presentationControllerShouldDismiss(_ presentationController: UIPresentationController) -> Bool {
+    !busy
+  }
+
+  func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+    guard controller === presentationController.presentedViewController else { return }
+    controller = nil
+    leave("close")
   }
 
   func clear() {
@@ -82,14 +101,26 @@ final class Comments: ObservableObject {
     guard let discussion, !busy else { return }
     busy = true
     let draft = text
+    let submission = submissions[discussion.key]?.id
     Task {
       do {
         _ = try await workspace.command("comment", scope: discussion.scope, ["action": action, "draft": draft])
+        // More actions hands the draft and any pending send to the full discussion.
+        // Respect subsequent edits, cancellation and posting in that composer.
+        if action == "web", drafts[discussion.key] == draft, submissions[discussion.key]?.id == submission {
+          drafts.removeValue(forKey: discussion.key)
+          submissions.removeValue(forKey: discussion.key)
+        }
       }
       catch {
-        guard self.discussion?.scope == discussion.scope else { return }
+        guard let current = self.discussion, current.scope == discussion.scope else { return }
         busy = false
         failure = error.localizedDescription
+        // A swipe already removed the sheet. Restore the draft and the error
+        // if the editor could not accept it, just as Done would keep them open.
+        if controller == nil, let navigation = workspace.navigation, navigation.presentedViewController == nil {
+          apply(current, in: navigation)
+        }
       }
     }
   }
@@ -161,6 +192,7 @@ private struct CommentSheet: View {
             let input = CommentInput(comments.text)
             TextEditor(text: $comments.text)
               .focused($composing)
+              .onChange(of: composing) { comments.setComposing($0) }
               .font(.body)
               .padding(4)
               .scrollContentBackground(.hidden)

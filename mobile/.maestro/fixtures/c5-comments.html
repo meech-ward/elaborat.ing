@@ -2,6 +2,7 @@
 <style>body{font:18px system-ui;padding:140px 24px 40px}button{font:inherit;padding:16px;margin:12px 0}p{overflow-wrap:anywhere}</style>
 <h1>Native comment acceptance fixture</h1><p>Synthetic discussion data for testing the installed native sheet. No server requests or real comments.</p>
 <button id="open">Comment on passage</button><p id="receipt" role="status"></p>
+<button id="discard" hidden>Discard full discussion draft</button>
 <script>
 let scope, draft = '', messages = [], failedReply = false;
 const sent = new Map();
@@ -13,6 +14,12 @@ function open() {
   attached:true, canReveal:true, canWrite:true, writeBlocked:null, messages});
 }
 document.querySelector('#open').onclick = open;
+const discard = document.querySelector('#discard');
+discard.onclick = () => {
+ draft = '';
+ discard.hidden = true;
+ document.querySelector('#receipt').textContent = 'Draft discarded.';
+};
 window.addEventListener('elaborating:comment-command:v1', event => {
  const {command, reply} = event.detail;
  if (command.scope !== scope) return reply({ok:false,error:'Discussion changed.'});
@@ -23,6 +30,7 @@ window.addEventListener('elaborating:comment-command:v1', event => {
   setTimeout(open,0);
  } else {
   draft=command.draft || '';
+  discard.hidden = command.action !== 'web' || !draft;
   reply({ok:true}); emit(null);
   document.querySelector('#receipt').textContent = command.action === 'web' ? `Full discussion has ${messages.length} posts. Draft: ${draft}` : 'Draft retained. Reopen the passage.';
  }
