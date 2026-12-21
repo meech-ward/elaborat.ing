@@ -132,6 +132,15 @@ A successful request to rotate the device alone cannot establish landscape
 support. `testDrawingControls` also checks More tools against the native
 Full screen button and taps Fit drawing.
 
+The phone browser tests in `tests/mobile/apple-workbench.spec.ts` send
+four simulated divisions through the Swift bridge. They check the drawing
+menu and preserve an unsaved Source edit while moving between panes.
+For a Duo release check, open More tools, change between the outer and
+inner displays, then partially fold in both orientations. Confirm the
+menu stays with the drawing, scroll to its last item and tap Fit drawing.
+Repeat with a Source draft. Verify the text after unfolding and saving.
+Use the actual app window size and hinge position to identify each pose.
+
 On a disposable iPad simulator with the hosted build, run
 `testTabletProjectWindows` in isolation. It opens a second window from a
 note with unsaved text. Selecting that project should bring the original

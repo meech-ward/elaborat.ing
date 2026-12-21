@@ -94,10 +94,12 @@ export function CanvasControls({
   sound?: { store: SketchSoundStore; onToggle: () => void } | null;
 }) {
   const ui = useSyncExternalStore(store.subscribe, store.get, store.get);
-  // The menu is portaled above the canvas but still below the native bar.
-  // Keep its first actions in reach, including when the menu needs to scroll.
-  const { topInset } = useWorkbenchPresentation();
-  const collisionPadding = size === "touch" && topInset ? { top: topInset, left: 8, right: 8, bottom: 8 } : undefined;
+  // The menu portal uses window coordinates, outside the canvas's fold margins.
+  // Keep the whole menu on the same pane as its trigger and clear of the native bar.
+  const { topInset, folds } = useWorkbenchPresentation();
+  const collisionPadding = size === "touch" && topInset ? {
+    top: folds.top + topInset, left: folds.left + 8, right: folds.right + 8, bottom: folds.bottom + 8,
+  } : undefined;
   // Read when More tools opens: undo and redo are Excalidraw's own state.
   const [history, setHistory] = useState({ undo: false, redo: false });
   const apple = isApplePlatform();

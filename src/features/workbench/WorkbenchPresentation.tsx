@@ -1,8 +1,9 @@
-import { createContext, useContext, useEffect, useState, type CSSProperties } from "react"
+import { createContext, useContext, useEffect, useMemo, useState, type CSSProperties } from "react"
 import type { ChromeInsets } from "../../../shared/mobileChrome"
 import { cornerControls, foldInsets } from "./mobileGeometry"
 
-export const WorkbenchPresentation = createContext({ focus: false, topInset: 0, bottomInset: 0, textScale: 1, exitFocus: () => {} })
+const unfolded = { top: 0, right: 0, bottom: 0, left: 0 }
+export const WorkbenchPresentation = createContext({ focus: false, folds: unfolded, topInset: 0, bottomInset: 0, textScale: 1, exitFocus: () => {} })
 export const useWorkbenchPresentation = () => useContext(WorkbenchPresentation)
 
 declare global { interface Window { __elaboratingGeometry?: ChromeInsets } }
@@ -32,10 +33,12 @@ export function useWorkbenchGeometry() {
     return () => { viewport.removeEventListener("resize", resize); viewport.removeEventListener("scroll", resize); document.documentElement.style.removeProperty("--visual-viewport-bottom") }
   }, [])
   const corners = geometry ? cornerControls(geometry) : null
-  const folds = geometry ? foldInsets(geometry.width ?? 0, geometry.height ?? 0, geometry.regions ?? []) : null
+  const folds = useMemo(() => geometry
+    ? foldInsets(geometry.width ?? 0, geometry.height ?? 0, geometry.regions ?? [])
+    : unfolded, [geometry])
   const style = Object.fromEntries([
     ...Object.entries(corners ?? {}).map(([name, value]) => [`--control-${name.replace(/[A-Z]/g, c => "-" + c.toLowerCase())}`, `${value}px`]),
-    ...Object.entries(folds ?? {}).map(([name, value]) => [`--fold-${name}`, `${value}px`]),
+    ...Object.entries(geometry ? folds : {}).map(([name, value]) => [`--fold-${name}`, `${value}px`]),
   ]) as CSSProperties
-  return { geometry, style }
+  return { geometry, folds, style }
 }

@@ -242,7 +242,7 @@ export function WorkspaceWorkbench({
   const [notice, setNotice] = useState<string | null>(null);
   const [retainedPaths, setRetainedPaths] = useState<string[]>([]);
   const narrow = useCompactWorkbench();
-  const { geometry, style: geometryStyle } = useWorkbenchGeometry();
+  const { geometry, folds, style: geometryStyle } = useWorkbenchGeometry();
   // A wide explorer and a compact Files destination are independent choices.
   // Folding a window must not turn the visible sidebar into a screen that
   // covers the document. Explicitly opened Files still survives a resize.
@@ -352,13 +352,13 @@ export function WorkspaceWorkbench({
   const showAccessNotice = narrow && !focus && Boolean(sync?.accessNotice);
   const hasBanner = narrow && !focus && Boolean(showAccessNotice || notice || retainedPaths.length
     || (onResolveConflict && files.some(file => file.path === state.active && file.conflict)));
-  const presentation = useMemo(() => ({ focus, exitFocus,
+  const presentation = useMemo(() => ({ focus, exitFocus, folds,
     textScale: Math.max(0.5, Math.min(4, geometry?.textScale ?? 1)),
     topInset: hasBanner ? 12 : documentTopInset(geometry, narrow, focus, nativeChrome()
       ? (geometry?.restingTop ?? restingTop) + (geometry?.height && geometry.height <= 500 ? 30 : 16)
       : headerSize?.path === state.active ? headerSize.height : undefined),
     bottomInset: focus ? 0 : Math.max(geometry?.bottom ?? 0, narrow ? 76 : 0),
-  }), [focus, exitFocus, geometry, restingTop, narrow, headerSize, state.active, hasBanner]);
+  }), [focus, exitFocus, folds, geometry, restingTop, narrow, headerSize, state.active, hasBanner]);
   // Where the active file's controls go in the editor's top line (desktop).
   const [tablineSlot, setTablineSlot] = useState<HTMLElement | null>(null);
   const [bottomHeight, setBottomHeight] = useState(190);

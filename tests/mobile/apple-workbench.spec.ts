@@ -402,6 +402,75 @@ test("the Swift reading sheet changes the shared appearance and restores it on l
   await expect(page.locator("html")).toHaveAttribute("data-appearance-mode", "dark")
 })
 
+const poses = [
+  { width: 951, height: 669, pane: { x: 0, y: 0, width: 475, height: 669 }, division: { x: 475, y: 0, width: 16, height: 669 } },
+  { width: 951, height: 669, pane: { x: 476, y: 0, width: 475, height: 669 }, division: { x: 460, y: 0, width: 16, height: 669 } },
+  { width: 669, height: 951, pane: { x: 0, y: 0, width: 669, height: 475 }, division: { x: 0, y: 475, width: 669, height: 16 } },
+  { width: 669, height: 951, pane: { x: 0, y: 476, width: 669, height: 475 }, division: { x: 0, y: 460, width: 669, height: 16 } },
+  { width: 951, height: 669, pane: { x: 0, y: 0, width: 951, height: 669 } },
+]
+
+async function setPose(page: Page, { width, height, division }: typeof poses[number]) {
+  const safe = { top: 0, bottom: 0, left: 0, right: 0 }
+  await page.setViewportSize({ width, height })
+  await send(page, "geometry", { ...safe, width, height, safe, restingTop: 44, textScale: 1,
+    regions: division ? [{ kind: "division", ...division }] : [] })
+}
+
+test("Swift layout keeps drawing tools on the same side of a fold as their trigger", async ({ page }) => {
+  await fakeSupabase(page, { origin: phoneBackend })
+  await install(page)
+  await page.goto(phoneOrigin + "/projects/6c0ca1a0-0000-4000-8000-000000000001/sketch.excalidraw")
+  const tools = page.getByRole("button", { name: "More tools", exact: true })
+  const menu = page.getByRole("menu")
+  const fit = page.getByRole("menuitem", { name: "Fit drawing", exact: true })
+  const stage = page.locator("[data-canvas-stage]")
+  await expect(tools).toBeVisible({ timeout: 35_000 })
+  for (const pose of poses) {
+    await setPose(page, pose)
+    const { pane } = pose
+    await expect.poll(() => stage.boundingBox()).toEqual(pane)
+    await tools.tap()
+    await expect(fit).toBeVisible()
+    await expect.poll(async () => {
+      const box = await menu.boundingBox()
+      return box && box.x >= pane.x && box.x + box.width <= pane.x + pane.width &&
+        box.y >= pane.y + 44 && box.y + box.height <= pane.y + pane.height
+    }).toBe(true)
+    await fit.tap()
+    await expect(fit).toBeHidden()
+  }
+})
+
+test("Swift layout retains a dirty Source editor while folding and unfolding", async ({ page }) => {
+  await fakeSupabase(page, { origin: phoneBackend })
+  await install(page)
+  await page.goto(phoneOrigin + "/projects/6c0ca1a0-0000-4000-8000-000000000001/welcome.mdx")
+  const header = () => report(page, "chrome-state")
+  await expect.poll(header).toMatchObject({ path: "welcome.mdx", sourceInput: false })
+  const { scope } = await header() as { scope: string }
+  const command = (id: string) => send(page, "editor", { scope, id })
+  await command("view:source")
+  const source = page.getByRole("textbox", { name: "Source text" })
+  await expect(source).toContainText("Welcome to elaborat.ing")
+  await source.tap()
+  await page.keyboard.press("ControlOrMeta+Home")
+  await page.keyboard.insertText("Trip notes\n\n")
+  await expect.poll(header).toMatchObject({ dirty: true, saveEnabled: true })
+  await source.evaluate(node => node.setAttribute("data-before-fold", "true"))
+  for (const pose of poses) {
+    await setPose(page, pose)
+    await expect.poll(() => page.locator(".wb-session").boundingBox()).toEqual(pose.pane)
+    await expect(source).toHaveAttribute("data-before-fold", "true")
+    await expect(source).toContainText("Trip notes")
+    await expect.poll(header).toMatchObject({ scope, dirty: true, saveEnabled: true })
+  }
+  await command("save")
+  await expect.poll(header).toMatchObject({ dirty: false })
+  await page.reload()
+  await expect(source).toContainText("Trip notes")
+})
+
 test("the drawing tools menu clears the native bar in both orientations", async ({ page }) => {
   const fake = await fakeSupabase(page, { origin: phoneBackend })
   const id = crypto.randomUUID()
