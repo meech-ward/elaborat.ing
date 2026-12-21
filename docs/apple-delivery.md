@@ -8,8 +8,11 @@ and upgrade comparisons. Swift Lab is an isolated guest experiment.
 ## Acceptance record
 
 The [mobile preview](https://mobile-preview.elaborat.ing) runs the editor
-from `3b5740d`. It includes the sign-in corrections, native block picker
-support and the [Source tap fix](#source-taps-during-menu-changes).
+from `716dff7`. It includes the sign-in corrections, native block picker
+support, the [Source tap fix](#source-taps-during-menu-changes) and
+[drawing menus that stay on the active pane](#drawing-tools-on-a-folded-screen).
+The [guest update check](#updating-a-guest-workspace-and-reopening-it-offline)
+covers the web cache.
 TestFlight still distributes React Native 0.2.0 (4).
 Swift 0.3.0 (5) has a development-signed archive built from `3b5740d`.
 The [remaining checks](#remaining-release-checks) distinguish a simulator
@@ -1210,6 +1213,89 @@ Excalidraw after the request was cancelled. The next page rendered the note
 and fetched its fonts from the preview with HTTP 200. Rapid view switching
 alone did not reproduce those errors. This cancellation remains visible
 in diagnostics.
+
+### Drawing tools on a folded screen
+
+The shared editor positioned the drawing inside the usable pane but measured
+its More tools menu against the entire window. The menu renders separately
+from the canvas, so it missed the fold margins. With a drawing in the
+lower pane starting at y = 476, Fit drawing appeared between y = 136 and
+176. In the upper pane ending at y = 475, Fit drawing straddled the hinge.
+
+The menu now uses the same four margins as the editor. In the 669 × 951
+test window, its vertical bounds moved to 60–402 for the upper pane and
+536–878 for the lower pane. Fit drawing worked on both sides of a vertical
+division and after unfolding. The open menu followed the drawing when
+the active pane changed. Both browsers scrolled to the last item, returned
+to the first and tapped Fit drawing on the hosted preview. A separate
+check kept the original Source editor mounted and dirty through all four
+positions and unfolding. The added text survived Save and reload.
+
+These checks use WebKit and Chromium with the Swift bridge, a guest workspace
+and synthetic UIKit geometry. They cover the shared editor and its menu.
+They cannot settle the [Duo simulator rotation failure](#duo-on-the-updated-mobile-preview)
+or prove the position of native buttons in a physically folded window.
+
+### Updating a guest workspace and reopening it offline
+
+In isolated guest profiles on the hosted preview, WebKit and Chromium
+kept `index-DfiF0K4K.js` until the user chose Update ready. Each then
+loaded `index-DnY-xtjZ.js`. The added line with emoji, Chinese and accented
+Latin text was visible before and after the update. Chromium also
+reopened the note offline on each version. The hosted check compared
+visible lines. CodeMirror renders only part of a long file, so that
+comparison cannot establish that every line survived.
+
+WebKit's simulated offline reload returned an internal error. A minimal
+page with only a service worker reproduced the error. Blocking requests
+in Web Inspector also blocked the navigation itself. These attempts
+did not establish whether the hosted page could reopen offline in WebKit.
+
+With a local copy of the release files, stopping the app server let both
+browsers reopen the note, edit and save it with the server unreachable.
+Both engines passed the visual check at first. A second run in fresh
+pages reported a missing line at the bottom of the viewport. CodeMirror
+had mounted a different number of lines after the first edit.
+
+The [mobile regression](../tests/mobile/apple-workbench.spec.ts) now asks
+the Swift draft recovery interface for the complete document. It
+compares the text of each save against the previous document plus the
+exact insertion, including newlines. A fresh page must restore the same
+text with no pending edits. The test stops its own [server](../tests/browser/offlineBuild.ts)
+before the first reopen and keeps it down for the second edit and reopen.
+It covers web storage and the editor commands. Testing the installed
+app's identity and its native draft journal requires a separate run.
+
+A local replay used the same entry and workbench filenames as both
+deployments. The Swift bridge returned the entire document, including
+the paragraph below the tabs. In both engines the initial 992 UTF-16
+units became 1,020 after the first save. The whole string matched before
+and after Update ready. The server then stopped and an independent
+request failed. Both browsers restored the text, saved a second edit
+and returned all 1,037 units exactly on reload. No page errors occurred.
+The test used equality on the complete strings, including line breaks.
+
+All 34 Swift bridge browser cases passed on the final run, including the
+two new offline checks. All 18 desktop offline cases passed in Chromium
+and Firefox, including the service worker update.
+
+### Preview verification for `716dff7`
+
+- The 116 phone browser checks passed before deployment. The archived
+  bridges passed 41 checks each for builds 4 and 3 and 22 for build 1.
+  Two additional checks changed the active pane with the drawing menu open.
+- All 2,001 web tests passed with the optional D2 cases enabled. The
+  notices check timed out at 60 seconds during concurrent builds and
+  took 22 seconds on the unchanged full rerun. The 63 mobile unit tests,
+  11 release and association tests, 23-area inventory, type checks,
+  affected lint and bundle checks passed.
+- Cloudflare served `03ef8ada-6a07-485c-88ce-c48e2019d68f` at
+  100 percent on the mobile preview. The root, project, sign-in and
+  password routes passed. The entry, workbench, preview frame, sign-in
+  script and service worker matched the local files byte for byte.
+  The archive passed its signature, bridge and public domain checks.
+  The Swift sources and archive remain at `3b5740d`. The production
+  site and TestFlight binary are unchanged.
 
 ### Remaining release checks
 

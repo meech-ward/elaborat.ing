@@ -1,18 +1,20 @@
 import { readFileSync } from "node:fs"
+import { fileURLToPath } from "node:url"
 import { unzipSync } from "fflate"
+import type { SourceResult } from "../../shared/sourceContract.ts"
 import { expect, test, type Page } from "../browser/fixtures.ts"
 import { emailTokenHash, fakeSupabase, person, quiet, session, signedIn } from "../browser/fake-supabase.ts"
+import { offlineReady, serveBuild } from "../browser/offlineBuild.ts"
 import { phoneBackend, phoneOrigin } from "./httpsWorkbench.ts"
 
 const bridge = readFileSync(new URL("../../apple/App/Workspace.js", import.meta.url), "utf8")
-  .replace("__WORKSPACE_ORIGIN__", phoneOrigin)
 
-async function install(page: Page) {
+async function install(page: Page, origin = phoneOrigin) {
   await page.addInitScript({ content: `
     if (window === top) {
       window.appleReports = {}
       const receiver = { postMessage({event, data}) { window.appleReports[event] = data } }
-      ;(function(webkit) { ${bridge} })({ messageHandlers: {workspace: receiver} })
+      ;(function(webkit) { ${bridge.replace("__WORKSPACE_ORIGIN__", origin)} })({ messageHandlers: {workspace: receiver} })
     }
   ` })
 }
@@ -400,6 +402,76 @@ test("the Swift reading sheet changes the shared appearance and restores it on l
   await page.reload()
   await expect.poll(() => report(page, "display-state")).toMatchObject(input)
   await expect(page.locator("html")).toHaveAttribute("data-appearance-mode", "dark")
+})
+
+test.describe("Swift guest storage", () => {
+  test.use({ serviceWorkers: "allow" })
+
+  test("a fresh page can open, edit and save Source after the app server stops", async ({ page, context }) => {
+    const host = await serveBuild(fileURLToPath(new URL("../../dist", import.meta.url)))
+    const address = host.url + "projects/6c0ca1a0-0000-4000-8000-000000000001/welcome.mdx"
+    const open = async (tab: Page) => {
+      await install(tab, new URL(host.url).origin)
+      await tab.goto(address)
+      const header = () => report(tab, "chrome-state")
+      await expect.poll(header).toMatchObject({ path: "welcome.mdx" })
+      const { scope } = await header() as { scope: string }
+      const run = (id: string) => send(tab, "editor", { scope, id })
+      const source = tab.getByRole("textbox", { name: "Source text" })
+      // CodeMirror only mounts lines near the viewport. Read the full
+      // document through the same command Swift uses for draft recovery.
+      const read = async () => {
+        const { scope } = await report(tab, "source") as { scope: string }
+        const command = (action: string) => send(tab, "source", { scope, action, id: crypto.randomUUID() })
+        const result = await command("open") as SourceResult | null
+        if (!result?.ok || result.text === undefined) throw new Error("Could not read the complete guest note")
+        expect(result.dirty).toBe(false)
+        expect(await command("close")).toMatchObject({ ok: true })
+        return result.text
+      }
+      const prependAndSave = async (line: string) => {
+        const before = await read()
+        await source.tap()
+        await tab.keyboard.press("ControlOrMeta+Home")
+        await tab.keyboard.insertText(line + "\n\n")
+        await expect.poll(header).toMatchObject({ dirty: true, saveEnabled: true })
+        await run("save")
+        await expect.poll(header).toMatchObject({ dirty: false })
+        await expect(source).toContainText(line)
+        const saved = await read()
+        expect(saved).toBe(line + "\n\n" + before)
+        return saved
+      }
+      return { source, run, header, read, prependAndSave }
+    }
+
+    // WebKit's emulated offline setting can reject navigation before the
+    // service worker sees it. Stop this test's server and open a new page.
+    let original: string
+    try {
+      const { source, run, prependAndSave } = await open(page)
+      await run("view:source")
+      await expect(source).toContainText("Welcome to elaborat.ing")
+      await offlineReady(page)
+      original = await prependAndSave("Field notes 🗺️ · 三 · café")
+      await page.close()
+    } finally {
+      await host.close()
+    }
+
+    const offline = await context.newPage()
+    const { source, read, prependAndSave } = await open(offline)
+    await expect(source).toContainText("Field notes 🗺️ · 三 · café")
+    expect(await read()).toBe(original)
+    const saved = await prependAndSave("Offline 🗒️ · π")
+    expect(saved).toContain("Field notes 🗺️ · 三 · café")
+    await offline.close()
+
+    const reopened = await open(await context.newPage())
+    await expect(reopened.source).toContainText("Offline 🗒️ · π")
+    expect(await reopened.read()).toBe(saved)
+    await expect.poll(reopened.header).toMatchObject({ dirty: false })
+  })
 })
 
 const poses = [
