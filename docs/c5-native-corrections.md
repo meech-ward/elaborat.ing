@@ -1,8 +1,15 @@
 # C5 native interaction corrections
 
-**Updated December 12, 2026.** The local candidate needs device
-acceptance. TestFlight 0.2.0 (4) remains the authentication build. No UI
-corrections in this record have been distributed.
+**Updated December 21, 2026.** TestFlight 0.2.0 (4) remains the
+authentication build. The shared editor has been updated on the mobile
+preview. Swift 0.3.0 (5) has only been built locally.
+
+## Swift replacement, December 21
+
+The [Apple acceptance record](apple-delivery.md) supersedes the installed
+iOS results below for the Swift candidate. It identifies the local guest,
+simulator and real account checks separately. The cause analysis below
+describes the earlier React Native builds that prompted this replacement.
 
 ## Review since the pause
 

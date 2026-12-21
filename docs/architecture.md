@@ -40,6 +40,12 @@ also use it under the transparent navigation bar. Full screen and canvas
 remove the material entirely. The workbench sends scroll direction changes
 and UIKit animates the navigation bar.
 
+The canvas fills the window even while a drawing menu is open. Menus
+reserve the workbench’s measured top inset for their scrollable list.
+A modal temporarily clears available commands. UIKit keeps the current
+surface until the editor reports a new one, so withdrawing commands
+cannot bring the document header back over the canvas.
+
 **Installed clients.** The [React Native iPhone app](../mobile/README.md) hosts the same deployed
 workbench as the web app. The native library, file finder, source input and
 comment sheet use versioned operations exposed by the trusted top document.

@@ -22,7 +22,7 @@ alone cannot establish installed behavior.
 - [ ] Verify the drawing and diagram tools, focus, safe areas and keyboard behavior.
 - [ ] Exercise phone, landscape and tablet sizes, resizing, dark appearance,
   accessibility preferences and native platform integrations.
-- [ ] Run compatibility, formatting, build, regression and release checks.
+- [x] Run compatibility, formatting, build, regression and release checks.
   Record any remaining hardware or account-dependent verification separately.
 
 ## Transition handoff
@@ -32,12 +32,12 @@ storyboard. The later Projects and fullscreen corrections take precedence.
 
 | Journey | Owner and return behavior | Evidence still needed |
 | --- | --- | --- |
-| T1, project navigation | UIKit pushes project, folder and document destinations. A cancelled pop keeps the editor. A completed pop restores the opening list. | Reordered list, sidebar selection and return from page two |
+| T1, project navigation | UIKit pushes project, folder and document destinations. A cancelled pop keeps the editor. A completed pop restores the opening list. | Reordered list during a live update |
 | T2 and T2S, typing and Source | A tap in the content starts editing. The same controller changes editor mode. Scrolling keeps the keyboard closed and the bottom controls stationary. | Physical dictation and marked text |
 | T3, comments | A SwiftUI form in a native sheet retains a draft by discussion. Reuse an interrupted post's ID and content on retry. | Real account delivery |
 | T4, formatting | The editor owns text selection, formatting commands and undo. The host owns keyboard clearance. | Installed selection and undo with the keyboard open |
-| T5, handoff | Share a copy invokes the current document exporter, then the system share sheet. Share link uses a sanitized workspace URL for supported files. Cancelling leaves the editor open. | Filename, contents, import and physical sharing |
-| T6, T6D and T6E, drawings and diagrams | Standalone files use the document stack. The shared drawing engine owns tools, pan, zoom and Fit. An expanded embedded diagram returns to its parent note. | Fit and embedded expansion |
+| T5, handoff | Share a copy invokes the current document exporter, then the system share sheet. Share link uses a sanitized workspace URL for supported files. Cancelling leaves the editor open. | Export filename and contents at a real share destination |
+| T6, T6D and T6E, drawings and diagrams | Standalone files use the document stack. The shared drawing engine owns tools, pan, zoom and Fit. An expanded embedded diagram returns to its parent note. | Multi-touch and Pencil operation on physical iPad |
 | T7 and T7R, fullscreen | UIKit requests hidden system bars and deferred bottom gestures. Only exit remains at the entry location. Ordinary document scrolling only collapses the upper bar. | Repeated rotations with a live keyboard |
 | T8, search | The magnifier filters the current list. Search all files is a separate action. Switching Source never adds a Back step. | Search after account changes and revocation |
 | T9, resizing | The iPad split view keeps its editor in the secondary column. The file sidebar yields space to the editor on narrow windows, canvases and in fullscreen. | Resize and rotate during an edit |
@@ -161,11 +161,24 @@ app. Data was local, including synthetic account and comment fixtures.
 The iPad Pro simulator on iOS 18.6 passed project search and filtering,
 comment interruption and retry, share cancellation, sidebar visibility,
 fullscreen and rotation. The share test used the system activity list
-and dismissed its popover without choosing a recipient. A cold search test
-ran before the sample project existed. The large-folder test tapped Search
-in the primary column in place of Back in the detail column. The revised
-test scopes Back to the detail navigation bar. Verify both again, along
-with a sidebar file switch. A timed-out launch provides no UX evidence.
+and dismissed its popover without choosing a recipient. The search test
+passed after opening the sample project first. Selecting
+a different file in the sidebar and using Back in the detail column
+returned to its containing folder.
+
+On a 150-file list, Back from note 100 shifted the visible range by more
+than twenty rows. UIKit estimated 60 points for rows that measured about
+44.5. Those errors accumulated above the selected file on a width change.
+The list now estimates from the preferred font and remembers measured
+heights. The revised run kept the row within six points of its original
+position and opened the same note again. Screenshots showed the same
+first and last rows on return.
+
+On the Air, Markdown and D2 line numbers started several lines below the
+text. CodeMirror already accounts for the document's top inset. Removing
+the duplicated gutter padding aligned both editors. The Air passed the
+navigation, scrolling and D2 tests again. WebKit and Chromium checked
+the first line within two CSS pixels at both tested text sizes.
 
 The web suite passed 1,977 tests with 13 skipped. Third-party notices
 timed out under load, then passed in isolation using the same assertions
@@ -184,7 +197,15 @@ with a larger local time allowance. Repeat the normal suite after changes.
 - The built-in Files picker accepts UTF-8 notes, text, D2 and Excalidraw
   files up to 2 MiB. Unit checks cover name collisions, byte limits,
   permissions, stale inventory, moves, drafts and one-time confirmations.
-  The real system file provider still needs an import test.
+  A later iOS 18.6 iPad simulator run imported a sample Markdown document
+  through the system Files picker from On My iPad. It opened in Source,
+  appeared in the project list on Back and preserved the Unicode text
+  after the editor updated and relaunched. Selecting the same file from the
+  provider again preserved the original. The first alert incorrectly called
+  this a workspace outage. File errors now identify the failed operation.
+  The iPad rerun verified both “Couldn’t import file” and the instruction to
+  rename the conflicting file. The workspace outage title applies only to
+  a load failure.
 - The revised sign-in screen exposed one title and an email field on
   the Air. The web typecheck and ESLint passed, as did mobile typechecking,
   lint, 62 unit tests and all 23 parity inventory entries. A later web run
@@ -196,10 +217,111 @@ with a larger local time allowance. Repeat the normal suite after changes.
   on the missing Swift workbench marker. This was a development signing
   check. It did not verify a distributed IPA or submit a build.
 
+### Compatibility
+
+Twenty mobile browser tests passed with the previous shell adapters in
+iPhone WebKit and Android Chromium. They exercised scoped commands,
+fullscreen, simulated device size changes, native library handoff, guarded
+file actions, sync conflicts and deferred file arrival. The release bundle
+budget passed on every measured page without changing the limits. These
+tests do not constitute native Android or dual-screen hardware acceptance.
+
+### Mobile preview, December 21
+
+Only the mobile preview changed. TestFlight 0.2.0 (4) still has its
+React Native host. It receives the shared web editor at the same origin.
+The production site, sandbox, backend, Apple build and distribution
+settings were unchanged.
+
+- All 88 mobile browser checks passed across iPhone WebKit and Android
+  Chromium. Two Android checks initially failed with `ERR_NETWORK_CHANGED`
+  loading local assets. Native library and search return both passed on
+  rerun with unchanged assertions. These tests include the Swift import
+  and preferences bridge, the previous clients, text scaling, keyboard
+  clearance, offline drafts, conflicts and access revocation.
+- The final web suite passed 1,982 tests with 13 skips and zero failures.
+  Typecheck, lint, Swift formatting, seven Swift host and release checks,
+  the mobile parity inventory and the preview dry run passed.
+- The preview deployment used commit `8d0b65f`, the existing public
+  account configuration and the isolated `wrangler.mobile-preview.jsonc`.
+  Worker `elaborating-mobile-preview` moved from the build 4 version
+  `6add4c4f-5627-4b9d-a810-899a30192796` to
+  `dd0f846b-b776-44df-84a0-e7f047ce24e0` before the drawing menu check.
+- The hosted home, project file, sign-in and update-password pages
+  returned the new marker and entry script. The hosted script and service
+  worker matched the build byte for byte. The signed local 0.3.0 (5)
+  Release archive passed the combined archive and host verifier, including
+  both credential associations and the universal link paths. The archive
+  uses a development signature. No IPA was distributed.
+- A fresh Chromium guest profile loaded the former preview and saved a
+  Unicode edit. After a restart, selecting Update ready loaded the new
+  workbench. An offline reload showed the same text. This exercises the
+  web cache upgrade separately from the native application upgrade.
+- The iPhone Air QA installation started on the former hosted home. Tapping
+  Update ready changed the web home to native Projects. The app identifier
+  and storage were separate from TestFlight throughout. All six additional
+  hosted guest journeys passed on the Air. They covered drawing focus, D2
+  Code and regeneration, document focus, project hierarchy, scrolling
+  with fixed controls and no keyboard, and opening and closing the
+  sign-in page without submitting a request.
+
+### Canvas tools on the Air
+
+The full-screen canvas passed its main focus cycle, but opening More tools
+placed Fit at y = 12 points. The menu measured the full viewport and the
+native app treated a temporary absence of commands as a document view.
+Opening the menu therefore revealed the document title and status bar
+over the first actions. WebKit still reported the covered button as
+hittable. A WebKit test reproduced the same y coordinate.
+
+The touch menu now uses the workbench's top inset when placing and sizing
+its scrollable list. Swift keeps the last reported surface when a modal
+menu temporarily withdraws commands. The iPhone Air tapped Fit in portrait
+and landscape, checked its position below the corner controls, and verified
+the document navigation bar stayed hidden. In an embedded drawing it
+zoomed, entered and exited fullscreen at the same position, tapped Fit,
+closed the viewer and returned to the parent document.
+
+After commit `545d8b3`, all 24 targeted WebKit and Chromium checks
+passed. One Chromium embedded drawing test needed a repeat after the
+local network changed during loading. Typecheck and targeted lint passed.
+The follow-up preview deployment serves version
+`fd621b58-ac14-4741-a91a-c6f7fca75f22` at 100 percent. The index,
+project and authentication routes, service worker, entry script and both
+Apple associations passed verification again.
+
+The final signed local archive passed the combined verification against
+this preview. The Air QA app then accepted Update ready from an open
+sample document and returned to its file list. Four separate installed
+tests passed against that deployment. They exercised canvas focus in
+three orientations, Fit in both sizes, the embedded viewer, and creation,
+rename, move, cancelled deletion and duplication in a guest folder. Both
+copies appeared in the destination. The move sheet kept a single Back
+control in the subfolder. No real account data was involved.
+
+The same Chromium guest profile updated a second time. Offline reload
+verified the final entry script and the original Unicode edit together.
+The final bundle check passed all page budgets, with no heavy library
+in a first paint. The project page used 344.9 kB of JavaScript and
+31.9 kB of CSS after gzip compression.
+
 ### Remaining release checks
 
-Check a correctly signed candidate against the matching web deployment
-before a distribution decision. The QA app cannot establish account
-authentication, passkey or universal link acceptance. Signed-in sync,
-revoked access, conflicts, callbacks and a real in-place TestFlight
-upgrade still require a separate acceptance run.
+The Air QA app has its own identifier and no Associated Domains entitlement.
+It can show the form. It cannot verify passkeys, OAuth callbacks or an
+email link returning to the signed app. The next run needs the real app
+identity and a test account.
+
+1. Use a disposable build 4 installation with a saved guest note and a
+   signed-in project. Make a local edit offline, then upgrade in place
+   without deleting the app. Confirm the exact local text before reconnecting.
+2. Reconnect and confirm exactly one successful sync. Repeat with a remote
+   change and verify both revisions survive conflict resolution. Revoke
+   access while the app is backgrounded and check on return.
+3. With the account owner, test an existing passkey, a freshly requested
+   email link and OAuth. Check cold launch, return to the running app,
+   cancellation and sign-out. Never include authentication links in evidence.
+4. Finish the hands-on items in the transition table, including dictation,
+   keyboard selection, tablet resizing, sharing to a file destination and
+   a real commenter account. Verify distribution signing separately before
+   treating this candidate as a TestFlight build.
