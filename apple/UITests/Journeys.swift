@@ -59,6 +59,23 @@ final class Journeys: XCTestCase {
     app.open(url)
   }
 
+  func testWorkspaceStartupRetry() throws {
+    try fixture("startup")
+    let retry = target("Try again")
+    XCTAssertTrue(retry.waitForExistence(timeout: 25), app.debugDescription)
+    XCTAssertTrue(app.navigationBars["Projects"].exists)
+    XCTAssertTrue(target("The workspace is temporarily unavailable.").exists, app.debugDescription)
+    XCTAssertFalse(app.alerts.firstMatch.exists)
+    capture("projects-unavailable")
+    retry.tap()
+    // Only the original link serves these rows. Falling back to / opens the guest list.
+    XCTAssertTrue(target("Field notes").waitForExistence(timeout: 20), app.debugDescription)
+    XCTAssertTrue(target("Garden plans").exists)
+    XCTAssertFalse(retry.exists)
+    XCTAssertFalse(app.alerts.firstMatch.exists)
+    capture("projects-retried")
+  }
+
   func testLateLibraryStaysOnProjects() throws {
     try fixture("slow-library")
     let retry = target("Try again")

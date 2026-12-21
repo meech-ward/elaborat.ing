@@ -60,11 +60,11 @@ final class Projects: UITableViewController, UISearchResultsUpdating, UISearchCo
     loading.startAnimating()
   }
 
-  /// Let a late first page replace this hint without interrupting a tap or pushing a web page.
-  func showLoadingDelay() {
+  /// A late page can replace the notice without dismissing a modal.
+  func showLoadingProblem(_ message: String) {
     guard page == nil else { return }
     loading.stopAnimating()
-    items = [.message("Projects are taking longer than usual to load."), .retry]
+    items = [.message(message), .retry]
     tableView.reloadData()
   }
 
@@ -348,10 +348,7 @@ final class Projects: UITableViewController, UISearchResultsUpdating, UISearchCo
     guard items.indices.contains(indexPath.row) else { return }
     let item = items[indexPath.row]
     guard let page else {
-      if case .retry = item {
-        reset()
-        navigation?.start(workspace.web.url)
-      }
+      if case .retry = item { navigation?.retryStart() }
       return
     }
     switch item {

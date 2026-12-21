@@ -185,7 +185,7 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
       do { try await Task.sleep(for: .seconds(12)) }
       catch { return }
       guard let self, route == .projects, topViewController === projects else { return }
-      projects.showLoadingDelay()
+      projects.showLoadingProblem("Projects are taking longer than usual to load.")
     }
   }
 
@@ -271,8 +271,21 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
     if #available(iOS 26, *) { interactiveContentPopGestureRecognizer?.isEnabled = allowed && editor == nil }
   }
 
+  func retryStart() {
+    if topViewController === projects {
+      projects.reset()
+      awaitLibrary()
+    }
+    workspace.retryStart()
+  }
+
   func loadingFailed(_ message: String) {
     fallback?.cancel()
+    if topViewController === projects, !workspace.ready {
+      projects.reset()
+      projects.showLoadingProblem(message)
+      return
+    }
     showProblem(message, title: "Workspace unavailable", retry: true)
   }
 
@@ -287,7 +300,7 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
             workspace.run("navigate", ["action": "reload"])
           }
           else {
-            start(workspace.web.url)
+            retryStart()
           }
         }
       )

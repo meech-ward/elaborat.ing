@@ -1,11 +1,17 @@
 import Foundation
 import Network
 import UniformTypeIdentifiers
+#if GUEST_FIXTURE
+import os
+#endif
 
 /// The optional on-device fixture serves read-only build assets to WKWebView
 /// on loopback. No project requests, accounts or saved data go to this service.
 /// Keep the port stable so WebKit can reopen its IndexedDB after a relaunch.
 final class GuestAssets {
+    #if GUEST_FIXTURE
+    nonisolated private static let firstStartupRequest = OSAllocatedUnfairLock(initialState: true)
+    #endif
     static let origin = URL(string: "http://localhost:48475")!
     private let server: NWListener
     private let queue = DispatchQueue(label: "ing.elaborat.assets")
@@ -55,6 +61,20 @@ final class GuestAssets {
                 client.cancel()
                 return
             }
+            #if GUEST_FIXTURE
+            // Only the isolated Apple fixture serves a transient maintenance response.
+            if path == "/s/c5-startup.html" {
+                let unavailable = firstStartupRequest.withLock { first in
+                    defer { first = false }
+                    return first
+                }
+                if unavailable {
+                    let header = "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+                    client.send(content: Data(header.utf8), completion: .contentProcessed { _ in client.cancel() })
+                    return
+                }
+            }
+            #endif
             let url = root.appendingPathComponent((path == "/" || path.hasPrefix("/projects/") || path == "/search" || path == "/sign-in" || path == "/sign-up") ? "index.html" : String(path.dropFirst()))
             let body = try? Data(contentsOf: url, options: .mappedIfSafe)
             let ext = url.pathExtension

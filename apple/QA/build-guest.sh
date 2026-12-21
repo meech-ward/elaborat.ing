@@ -29,6 +29,7 @@ if ! cmp -s "$guest/index.html" dist/index.html; then
 fi
 mkdir -p "$guest/s"
 cp mobile/.maestro/fixtures/c5-{comments,library,library-change,slow-library}.html "$guest/s/"
+cp "$guest/s/c5-library.html" "$guest/s/c5-startup.html"
 # The isolated loopback fixture binds a single port per process.
 plutil -replace UIApplicationSceneManifest.UIApplicationSupportsMultipleScenes -bool NO "$stage/apple/Configuration/Info.plist"
 plutil -replace CFBundleDisplayName -string 'elaborat.ing QA' "$stage/apple/Configuration/Info.plist"

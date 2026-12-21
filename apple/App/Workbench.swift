@@ -32,6 +32,9 @@ final class Workbench: NSObject, WKScriptMessageHandler {
   private(set) var scrolled = false
   private(set) var overlay = false
   private(set) var path = ""
+  // WKWebView.url can be nil after a failed first request. Keep the validated
+  // destination in this window only, until WebKit commits the document.
+  private var pendingStart: (url: URL, request: WKNavigation?)?
   private var lastGeometry = NSDictionary()
   private let exports = Exports()
   private let authentication = WebAuthentication()
@@ -100,7 +103,11 @@ final class Workbench: NSObject, WKScriptMessageHandler {
 
   func start(at url: URL?) {
     let target = url.flatMap(site.incoming) ?? site.home
-    web.load(URLRequest(url: target))
+    pendingStart = (target, web.load(URLRequest(url: target)))
+  }
+
+  func retryStart() {
+    start(at: pendingStart?.url ?? web.url)
   }
 
   func navigate(to url: URL) {
@@ -300,6 +307,19 @@ extension Workbench: WKNavigationDelegate {
     return .cancel
   }
 
+  func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy
+  {
+    // A server error can look like an old editor with no native bridge.
+    // Keep the native retry screen instead of committing a maintenance page.
+    guard response.isForMainFrame, pendingStart != nil,
+      let http = response.response as? HTTPURLResponse, (500...599).contains(http.statusCode)
+    else { return .allow }
+    // WebKit also reports a cancelled response as a failed navigation.
+    pendingStart?.request = nil
+    navigation?.loadingFailed("The workspace is temporarily unavailable.")
+    return .cancel
+  }
+
   func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
     guard let navigation else {
       download.cancel { _ in }
@@ -309,6 +329,7 @@ extension Workbench: WKNavigationDelegate {
   }
 
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+    pendingStart = nil
     path = ""
     webView.isUserInteractionEnabled = true
     display = nil
@@ -328,6 +349,7 @@ extension Workbench: WKNavigationDelegate {
 
   func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error)
   {
+    if let pendingStart, pendingStart.request !== navigation { return }
     guard (error as NSError).code != NSURLErrorCancelled else { return }
     self.navigation?.loadingFailed(error.localizedDescription)
   }
