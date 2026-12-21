@@ -1081,6 +1081,15 @@ status check timed out once. The next verification confirmed the same
 deployment, matching assets and signed archive. There is no evidence
 that these delays share a cause.
 
+A second boot for a manual check in Device Hub reported “Data Migration
+Failed” before the simulator appeared as booted. Rotate Right turned
+the outer frame. The inner display remained black after Open, including
+while Device Hub exposed the Home Screen and the app icon. A direct
+app launch did not return in eight minutes. Partially Open did not yield
+a visible editor either. This does not establish why the earlier
+rotation failed. Repeat on a working Duo before signing off on rotation
+or changing the layout to work around this simulator.
+
 ### Pro Max on the updated mobile preview
 
 The Release build used a fresh iPhone 16 Pro Max simulator on iOS 18.6.
