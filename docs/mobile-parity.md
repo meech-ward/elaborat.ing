@@ -7,8 +7,10 @@ Local projects and unsynced drafts belong to the device that holds them.
 
 ## Why the iPhone app shares the workbench
 
-**Decision.** Use Expo and React Native for the parts of an installed app
-where iOS improves the interaction. Keep one implementation of what an edit
+**Decision.** Build the iPhone and iPad shell in Swift. Continue supporting
+the existing Expo clients and Android through the same versioned workbench
+operations. Track the replacement in the [Apple acceptance record](apple-delivery.md).
+Keep one implementation of what an edit
 means, who may make it and how it becomes a saved revision. A native text
 field can give someone the iPhone keyboard immediately. Rebuilding rich MDX
 editing would also mean reproducing how an edit beside a custom component
@@ -22,8 +24,9 @@ export, the shared exporter creates the editable DOCX. iOS hands those
 bytes to Files or the share sheet. Both are places where a native control
 can improve the experience without changing the document.
 
-The workbench owns the offline save queue. SQLite on iPhone protects typing
-that the workbench has yet to acknowledge. A change to the rich editor can
+The workbench owns the offline save queue. The previous iPhone host used SQLite
+to protect unacknowledged native typing. The Swift host checks for these
+records when a matching file opens. New typing uses the workbench draft store. A change to the rich editor can
 reach both clients through the web update flow. A new iOS capability ships
 in a binary, with the shared workflow available to older supported builds.
 The [release procedure](#how-a-change-ships) and [validation record](../mobile/README.md#validation-record)
@@ -101,16 +104,21 @@ file names. File search and deep links enter the same guarded router.
 Returning from a search result restores its query and scroll position. Query
 changes replace the search entry rather than adding back destinations.
 
-UIKit owns the Home/workspace navigation stack, bar, menus and interactive
-back gesture. The persistent workbench remains mounted behind Home so its
+UIKit owns the Projects navigation stack, bar, menus and interactive
+back gesture. The Swift project folder uses the native Add menu and Files picker.
+A long press on a writable entry offers rename, move, duplicate for files,
+and a deletion review. A folder change keeps the list visible while a new
+or duplicated file opens in its editor. The shared store performs the write.
+The persistent workbench remains mounted behind Projects so its
 bridge and pending edits survive a native transition. Actual navigation-bar
 bounds and safe-area insets reach the workbench through a scoped bridge.
 Full screen hides the bar while keeping its exit available. Native menus
 reject stale document scopes and disabled actions. Older shells retain the
 web controls. Android continues to use the shared compact workbench.
-For history within the workbench, WebKit owns the iOS back gesture while the
-UIKit pop is disabled. Both gesture paths remain disabled for dirty documents;
-explicit Back continues through the shared departure guard.
+The Swift host disables WebKit history gestures. UIKit commits a return
+after the pop completes and restores the search entry when applicable.
+Dirty documents disable interactive Back and offer Save and close.
+The Expo client still switches gesture ownership between WebKit and UIKit.
 
 Source opens in place using a lazy CodeMirror view on touch devices. Syntax
 highlighting, wrapping, selection, undo, redo and saves share the existing

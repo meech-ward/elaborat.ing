@@ -63,7 +63,7 @@
   {
     "name": "File sharing and comments",
     "delivery": "shared",
-    "surfaces": ["src/features/file-sharing", "src/routes/s.$token.tsx", "src/features/comments"],
+    "surfaces": ["apple/App/Comments.swift", "src/features/file-sharing", "src/routes/s.$token.tsx", "src/features/comments"],
     "checks": ["tests/browser/file-sharing-owner.spec.ts", "tests/browser/file-sharing-public.spec.ts", "tests/browser/comments.spec.ts", "tests/browser/comments-notes.spec.ts", "tests/browser/comments-drawings.spec.ts", "tests/mobile/comments.spec.ts", "src/features/comments/mobileComments.test.ts", "mobile/src/commentSession.test.ts"],
     "deviceCheck": "Open an unlisted link and confirm disabling it stops access. In a signed-in project select text on an iPhone, post in the native sheet, reply on desktop and reveal the same passage on the phone. Check dictation, VoiceOver, More actions and a lost acknowledgement."
   },
@@ -91,8 +91,8 @@
   {
     "name": "Appearance, settings and account management",
     "delivery": "shared",
-    "surfaces": ["src/features/appearance", "src/features/design-system", "src/features/settings", "src/routes/style-guide.tsx"],
-    "checks": ["tests/browser/settings.spec.ts", "tests/browser/account-deletion.spec.ts", "tests/browser/style-guide.spec.ts", "tests/browser/dialogs.spec.ts"],
+    "surfaces": ["apple/App/DisplaySettings.swift", "src/features/appearance", "src/features/design-system", "src/features/settings", "src/routes/style-guide.tsx"],
+    "checks": ["src/features/appearance/mobilePreferences.test.ts", "tests/browser/settings.spec.ts", "tests/browser/account-deletion.spec.ts", "tests/browser/style-guide.spec.ts", "tests/browser/dialogs.spec.ts"],
     "deviceCheck": "Open Settings in portrait and landscape with large text and a screen reader. Check that focused fields, actions and dismissal remain reachable."
   },
   {
@@ -125,35 +125,35 @@
   {
     "name": "Native navigation, clipboard, deep links and browser handoff",
     "delivery": "native",
-    "surfaces": ["mobile/modules/workspace-navigation", "mobile/src/NativeNavigation.tsx", "mobile/src/chromeBridge.ts", "shared/mobileChrome.ts", "src/features/workbench/nativeChrome.ts", "mobile/App.tsx", "mobile/src/WorkspaceControls.tsx", "mobile/src/links.ts", "mobile/src/incomingLinks.ts", "mobile/src/navigation.ts", "src/lib/mobileNavigation.ts"],
-    "checks": ["tests/mobile/chrome.spec.ts", "mobile/src/chromeBridge.test.ts", "mobile/src/incomingLinks.test.ts", "tests/mobile/sync-conflicts.spec.ts", "mobile/src/links.test.ts", "mobile/src/associations.test.ts", "mobile/src/navigation.test.ts", "worker/appLinks.test.ts", "tests/browser/navigation.spec.ts", "tests/mobile/workbench.spec.ts"],
+    "surfaces": ["apple/App/Navigation.swift", "apple/App/Workbench.swift", "apple/WorkspaceKit/Sources/WorkspaceKit/WorkspaceSite.swift", "mobile/modules/workspace-navigation", "mobile/src/NativeNavigation.tsx", "mobile/src/chromeBridge.ts", "shared/mobileChrome.ts", "src/features/workbench/nativeChrome.ts", "mobile/App.tsx", "mobile/src/WorkspaceControls.tsx", "mobile/src/links.ts", "mobile/src/incomingLinks.ts", "mobile/src/navigation.ts", "src/lib/mobileNavigation.ts"],
+    "checks": ["mobile/src/swiftHost.test.ts", "tests/mobile/chrome.spec.ts", "mobile/src/chromeBridge.test.ts", "mobile/src/incomingLinks.test.ts", "tests/mobile/sync-conflicts.spec.ts", "mobile/src/links.test.ts", "mobile/src/associations.test.ts", "mobile/src/navigation.test.ts", "worker/appLinks.test.ts", "tests/browser/navigation.spec.ts", "tests/mobile/workbench.spec.ts"],
     "deviceCheck": "Open a project link with the app closed, immediately after a normal launch, and while the app is already running. Edit a note, then go back, open a pasted link and reload. Complete and cancel UIKit back gestures, exercise the draft guard, and check full screen in portrait and landscape. Copy, share and open the canonical project link in the system browser."
   },
   {
     "name": "Native file handoff",
     "delivery": "native",
-    "surfaces": ["mobile/src/downloads.ts", "src/features/workbench/nativeDownload.ts"],
+    "surfaces": ["apple/App/Exports.swift", "mobile/src/downloads.ts", "src/features/workbench/nativeDownload.ts"],
     "checks": ["tests/mobile/project-transfer.spec.ts", "tests/mobile/editor-exports.spec.ts", "mobile/src/downloads.test.ts", "src/features/workbench/nativeDownload.test.ts", "tests/browser/export.spec.ts", "tests/browser/notion-export.spec.ts"],
     "deviceCheck": "Save a note, drawing, ZIP and DOCX to another app on iOS and Android. Verify their names and bytes, and cancel a share without losing the workspace."
   },
   {
     "name": "Native file switcher",
     "delivery": "native",
-    "surfaces": ["mobile/src/FileSwitcher.tsx", "mobile/src/fileList.ts", "src/features/workbench/mobileFiles.ts", "src/features/workbench/mobileWorkspaceInput.ts"],
-    "checks": ["tests/mobile/source.spec.ts", "mobile/src/fileList.test.ts", "src/features/workbench/mobileFiles.test.ts", "tests/browser/focus.spec.ts"],
-    "deviceCheck": "From a project, open Files, filter by a nested path, and select a match. Confirm the shared editor opens the selected file while preserving the previous tab's draft."
+    "surfaces": ["apple/App/Folder.swift", "apple/App/FolderActions.swift", "apple/App/MoveLocation.swift", "src/features/workbench/mobileFileActions.ts", "mobile/src/FileSwitcher.tsx", "mobile/src/fileList.ts", "src/features/workbench/mobileFiles.ts", "src/features/workbench/mobileWorkspaceInput.ts"],
+    "checks": ["src/features/workbench/mobileFileActions.test.ts", "tests/mobile/source.spec.ts", "mobile/src/fileList.test.ts", "src/features/workbench/mobileFiles.test.ts", "tests/browser/focus.spec.ts"],
+    "deviceCheck": "On the Swift host run testFileManagement in apple/UITests/Journeys.swift. Verify import from Files, collision refusal and cancelled deletion. From a project, open Files, filter by a nested path, and select a match. Confirm the shared editor opens the selected file while preserving the previous tab's draft."
   },
   {
     "name": "iPhone project library",
     "delivery": "native",
-    "surfaces": ["shared/libraryContract.ts", "mobile/src/LibraryScreen.tsx", "src/features/projects/mobileLibrary.ts"],
+    "surfaces": ["apple/App/Projects.swift", "shared/libraryContract.ts", "mobile/src/LibraryScreen.tsx", "src/features/projects/mobileLibrary.ts"],
     "checks": ["mobile/src/libraryPages.test.ts", "tests/browser/project-categories.spec.ts", "tests/mobile/library.spec.ts", "src/features/projects/mobileLibrary.test.ts", "mobile/src/librarySession.test.ts"],
     "deviceCheck": "Open the local project signed out. Sign in, create and open a project, scroll to load more projects, filter a category, then use Manage to edit its members and categories. Verify the library after returning from another app."
   },
   {
     "name": "iPhone source editor and typing recovery",
     "delivery": "native",
-    "surfaces": ["shared/sourceContract.ts", "mobile/src/SourceEditorSheet.tsx", "mobile/src/sourceRecovery.ts", "mobile/src/sourceJournal.ts", "src/features/workbench/mobileSource.ts", "src/features/source/TouchSourceEditor.tsx", "shared/sourceText.ts"],
+    "surfaces": ["apple/App/Editor.swift", "apple/App/DraftRecovery.swift", "apple/WorkspaceKit/Sources/WorkspaceKit/RecoveryJournal.swift", "shared/sourceContract.ts", "mobile/src/SourceEditorSheet.tsx", "mobile/src/sourceRecovery.ts", "mobile/src/sourceJournal.ts", "src/features/workbench/mobileSource.ts", "src/features/source/TouchSourceEditor.tsx", "shared/sourceText.ts"],
     "checks": ["tests/mobile/source.spec.ts", "mobile/src/sourceSession.test.ts", "mobile/src/sourceJournal.test.ts", "src/features/source/touchText.test.ts", "src/features/workbench/mobileSource.test.ts"],
     "deviceCheck": "Edit Markdown and D2 with the iPhone keyboard. Dictate, enter marked text, accept a completion, undo and save. Interrupt typing, restart and recover the draft; confirm a desktop change is preserved."
   }

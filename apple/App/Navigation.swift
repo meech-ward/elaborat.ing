@@ -1,0 +1,349 @@
+import UIKit
+import WorkspaceKit
+
+final class Navigation: UINavigationController, UINavigationControllerDelegate {
+  let workspace: Workbench
+  private let projects: Projects
+  private let parking = UIView()
+  private var route: WorkspaceRoute = .projects
+  private var sidebarRequest: Task<Void, Never>?
+  private var split: WorkspaceSplit? { splitViewController as? WorkspaceSplit }
+  private var previous: UIViewController?
+  private var pendingRoute: WorkspaceRoute?
+  private var fallback: Task<Void, Never>?
+  lazy var comments = Comments(workspace: workspace)
+  private lazy var recovery = DraftRecovery(workspace: workspace)
+  private var animated: Bool { view.window != nil && !UIAccessibility.isReduceMotionEnabled }
+  private var folders: [Folder] { viewControllers.compactMap { $0 as? Folder } }
+
+  init(workspace: Workbench) {
+    self.workspace = workspace
+    projects = Projects(workspace)
+    super.init(nibName: nil, bundle: nil)
+    workspace.navigation = self
+    delegate = self
+    viewControllers = [projects]
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var childForStatusBarHidden: UIViewController? { topViewController }
+  override var childForHomeIndicatorAutoHidden: UIViewController? { topViewController }
+  override var childForScreenEdgesDeferringSystemGestures: UIViewController? { topViewController }
+
+  override func viewDidLoad() {
+    super.viewDidLoad()
+    view.backgroundColor = .systemBackground
+    parking.frame = view.bounds
+    parking.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    parking.accessibilityElementsHidden = true
+    parking.isUserInteractionEnabled = false
+    view.insertSubview(parking, at: 0)
+    park()
+  }
+
+  private func park() {
+    let web = workspace.web
+    guard web.superview !== parking else { return }
+    web.endEditing(true)
+    web.frame = parking.bounds
+    web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    parking.addSubview(web)
+  }
+
+  func start(_ link: URL?) {
+    workspace.start(at: link)
+    awaitLibrary()
+  }
+
+  func open(_ url: URL) {
+    guard let link = workspace.site.incoming(url) else { return }
+    workspace.navigate(to: link)
+  }
+
+  func showWebOnly() {
+    fallback?.cancel()
+    pendingRoute = nil
+    route = .page("/")
+    setViewControllers([WebPage(workspace, path: "/", standalone: true)], animated: false)
+  }
+
+  func manage() {
+    guard topViewController === projects else { return }
+    pushViewController(WebPage(workspace, path: "/"), animated: animated)
+  }
+
+  func openFile(_ file: String, project: UUID) {
+    guard let catalog = workspace.catalog, project == catalog.projectId, transitionCoordinator == nil else { return }
+    if let current = topViewController as? Editor {
+      guard current.requestedPath != file, sidebarRequest == nil else { return }
+      guard current.canLeave else {
+        showProblem("Finish the open edit before changing files.")
+        return
+      }
+      sidebarRequest = Task { [weak self, weak current, workspace] in
+        defer { self?.sidebarRequest = nil }
+        do {
+          guard
+            try await workspace.request(
+              "files",
+              ["action": "open", "path": file, "key": catalog.key.wire],
+              as: Bool.self
+            )
+          else { throw WorkspaceFailure.unavailable }
+        }
+        catch {
+          guard let self, let current, topViewController === current else { return }
+          showProblem(error.localizedDescription)
+        }
+      }
+      return
+    }
+    let editor = Editor(workspace, path: file, opening: catalog.key)
+    pushViewController(editor, animated: animated)
+  }
+
+  func routeChanged(_ path: String, category: Bool) {
+    let next = WorkspaceRoute(path: path, category: category)
+    if transitionCoordinator != nil {
+      pendingRoute = next
+      return
+    }
+    display(next)
+  }
+
+  private func display(_ next: WorkspaceRoute) {
+    let last = route
+    route = next
+    fallback?.cancel()
+    switch next {
+    case .projects:
+      if viewControllers.first !== projects {
+        setViewControllers([projects], animated: false)
+      }
+      else if topViewController !== projects {
+        popToRootViewController(animated: animated)
+      }
+      awaitLibrary()
+    case .page(let path):
+      if let page = topViewController as? WebPage, !page.standalone {
+        page.update(path)
+        return
+      }
+      setViewControllers([projects, WebPage(workspace, path: path)], animated: animated)
+    case .project(let id, let file):
+      if last == .page("/search"), let search = topViewController as? WebPage {
+        let destination: UIViewController
+        if let file {
+          destination = Editor(workspace, path: file)
+        }
+        else {
+          destination = Folder(workspace, project: id, title: "Project", path: "")
+        }
+        setViewControllers([projects, search, destination], animated: animated)
+        return
+      }
+      let existing = folders.filter { $0.project == id }
+      let editor: Editor?
+      if case .project(id, _) = last {
+        editor = topViewController as? Editor
+      }
+      else {
+        editor = nil
+      }
+      if file == nil, let folder = existing.last {
+        if editor != nil, case .project(_, .some) = last { popToViewController(folder, animated: animated) }
+        return
+      }
+      // A file opened by this list returns to that exact list, including a
+      // folder search. A link or sidebar change needs the new file's ancestors.
+      if let file, let editor, editor.requestedPath == file {
+        editor.follow(file)
+        return
+      }
+      let stack = ([""] + next.ancestors).map { path in
+        existing.first { $0.path == path } ?? Folder(workspace, project: id, title: "Project", path: path)
+      }
+      var controllers: [UIViewController] = [projects] + stack
+      if let file {
+        editor?.follow(file)
+        controllers.append(editor ?? Editor(workspace, path: file))
+      }
+      setViewControllers(controllers, animated: editor == nil && animated)
+    }
+  }
+
+  private func awaitLibrary() {
+    fallback?.cancel()
+    fallback = Task { [weak self] in
+      do { try await Task.sleep(for: .seconds(12)) }
+      catch { return }
+      guard let self, route == .projects, topViewController === projects else { return }
+      if workspace.ready {
+        manage()
+      }
+      else {
+        loadingFailed("The workspace hasn’t loaded. Check your connection and try again.")
+      }
+    }
+  }
+
+  func webLoaded() {
+    view.setNeedsLayout()
+    topViewController?.view.setNeedsLayout()
+  }
+
+  func libraryChanged(_ page: LibraryPage?) {
+    guard route == .projects || pendingRoute == .projects else { return }
+    guard let page else {
+      if route == .projects, topViewController === projects { projects.reset() }
+      return
+    }
+    fallback?.cancel()
+    projects.apply(page)
+  }
+
+  func preferencesAvailable() {
+    projects.refreshActions()
+  }
+
+  func statusChanged(_ status: ProjectStatus) {
+    for folder in folders where folder.project == status.projectId { folder.update(status) }
+  }
+
+  func catalogChanged(_ catalog: Catalog?) {
+    split?.refresh(catalog)
+    for folder in folders where catalog == nil || folder.project == catalog?.projectId { folder.refresh() }
+  }
+
+  func sourceChanged(_ source: Source?) {
+    recovery.check(source, presenter: topViewController as? Editor)
+  }
+
+  func navigationController(
+    _ navigationController: UINavigationController,
+    willShow controller: UIViewController,
+    animated: Bool
+  ) {
+    if !(controller is Editor) {
+      setNavigationBarHidden((controller as? WebPage)?.standalone == true, animated: animated)
+    }
+  }
+
+  func navigationController(
+    _ navigationController: UINavigationController,
+    didShow controller: UIViewController,
+    animated: Bool
+  ) {
+    let departed = previous
+    previous = controller
+    if controller === projects || controller is WebPage { split?.reset() }
+    applyGesturePolicy()
+    if !(controller is Editor || controller is WebPage) { park() }
+    if let pendingRoute {
+      self.pendingRoute = nil
+      display(pendingRoute)
+      return
+    }
+    // Only committed pops change the underlying route. A cancelled edge swipe
+    // returns the very same controller and keeps its editor and selection alive.
+    guard controller !== departed else { return }
+    if let page = controller as? WebPage, case .project = route, page.isSearch {
+      page.attach()
+      workspace.run("return-to-search", [:])
+    }
+    else if controller === projects, route != .projects {
+      workspace.navigate(to: workspace.site.home)
+    }
+    else if let folder = controller as? Folder, departed is Editor, case .project(_, .some) = route {
+      workspace.navigate(to: workspace.site.home.appending(path: "projects/" + folder.project.wire))
+    }
+    if controller is Editor { sourceChanged(workspace.source) }
+  }
+
+  func applyGesturePolicy() {
+    split?.reflow()
+    let editor = topViewController as? Editor
+    let allowed = viewControllers.count > 1 && (editor?.canLeave ?? true)
+    interactivePopGestureRecognizer?.isEnabled = allowed
+    if #available(iOS 26, *) { interactiveContentPopGestureRecognizer?.isEnabled = allowed && editor == nil }
+  }
+
+  func loadingFailed(_ message: String) {
+    fallback?.cancel()
+    showProblem(message, retry: true)
+  }
+
+  func showProblem(_ message: String, retry: Bool = false) {
+    guard presentedViewController == nil else { return }
+    let alert = UIAlertController(title: "Workspace unavailable", message: message, preferredStyle: .alert)
+    if retry {
+      alert.addAction(
+        UIAlertAction(title: "Try again", style: .default) { [weak self] _ in
+          guard let self else { return }
+          if workspace.ready {
+            workspace.run("navigate", ["action": "reload"])
+          }
+          else {
+            start(workspace.web.url)
+          }
+        }
+      )
+    }
+    alert.addAction(UIAlertAction(title: "Close", style: .cancel))
+    present(alert, animated: true)
+  }
+}
+
+final class WebPage: UIViewController {
+  private let workspace: Workbench
+
+  let standalone: Bool
+  private(set) var isSearch = false
+
+  init(_ workspace: Workbench, path: String, standalone: Bool = false) {
+    self.standalone = standalone
+    self.workspace = workspace
+    super.init(nibName: nil, bundle: nil)
+    update(path)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  func update(_ path: String) {
+    isSearch = path == "/search"
+    title =
+      [
+        "/": "Manage projects", "/sign-in": "Sign in", "/sign-up": "Create account",
+        "/forgot-password": "Reset password", "/search": "Search", "/update-password": "Update password",
+        "/agents": "Connected agents",
+      ][path] ?? "elaborat.ing"
+  }
+
+  override func viewDidLoad() {
+    super.viewDidLoad()
+    view.backgroundColor = .systemBackground
+    attach()
+  }
+
+  func attach() {
+    view.addSubview(workspace.web)
+    workspace.web.alpha = 1
+    setContentScrollView(workspace.web.scrollView, for: .top)
+    view.setNeedsLayout()
+  }
+
+  override func viewDidLayoutSubviews() {
+    super.viewDidLayoutSubviews()
+    guard workspace.web.superview === view else { return }
+    workspace.web.frame = view.safeAreaLayoutGuide.layoutFrame
+    workspace.layout([
+      "top": 0, "bottom": 0, "left": 0, "right": 0,
+      "safe": ["top": 0, "bottom": 0, "left": 0, "right": 0],
+      "width": workspace.web.bounds.width, "height": workspace.web.bounds.height,
+      "textScale": UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection).pointSize / 17,
+    ])
+  }
+}

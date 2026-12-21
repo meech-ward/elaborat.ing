@@ -41,7 +41,7 @@ export function useFileDeletes({ client, tabs, sessions, notify, onDeleted }: {
   sessions: RefObject<Map<string, OperationSession>>;
   notify: (message: string) => void;
   /** Called with the deleted files once the delete is saved, to close their tabs. */
-  onDeleted: (paths: string[]) => void;
+  onDeleted: (paths: string[], preserveLocation: boolean) => void;
 }) {
   const [request, setRequest] = useState<DeleteRequest | null>(null);
   const [plan, setPlan] = useState<DeletePlan | null>(null);
@@ -83,13 +83,9 @@ export function useFileDeletes({ client, tabs, sessions, notify, onDeleted }: {
     }
   };
 
-  const commit = async () => {
-    if (!request || !plan || busy.current || plan.blockers.length) return;
+  const apply = async (request: DeleteRequest, plan: DeletePlan, preserveLocation = false) => {
+    if (busy.current) throw new Error("Another delete is in progress.");
     busy.current = true;
-    setPending(true);
-    setDeleting(true);
-    setError(null);
-    setStale(false);
     try {
       const current = await planFor(request);
       if (planKey(current) !== planKey(plan)) throw new StalePlanError(current);
@@ -106,7 +102,36 @@ export function useFileDeletes({ client, tabs, sessions, notify, onDeleted }: {
       } finally {
         for (const path of current.files) sessions.current.get(path)?.release();
       }
-      onDeleted(current.files);
+      onDeleted(current.files, preserveLocation);
+      return current;
+    } finally {
+      busy.current = false;
+    }
+  };
+
+  // Only the reviewed plan can be committed. This closure stays in the
+  // workbench and expires when the originating file inventory changes.
+  const review = async (next: DeleteRequest) => {
+    const planned = await planFor(next);
+    const blocker = planned.blockers[0];
+    if (blocker) throw new Error(`${blocker.path}: ${blocker.reason}`);
+    const problem = sessionProblem(planned);
+    if (problem) throw new Error(problem);
+    return {
+      files: planned.files.length, folders: planned.folders.length,
+      references: planned.references.length,
+      confirm: async () => { await apply(next, planned, true); },
+    };
+  };
+
+  const commit = async () => {
+    if (!request || !plan || busy.current || plan.blockers.length) return;
+    setPending(true);
+    setDeleting(true);
+    setError(null);
+    setStale(false);
+    try {
+      const current = await apply(request, plan);
       ++sequence.current;
       setRequest(null);
       setPlan(null);
@@ -120,14 +145,13 @@ export function useFileDeletes({ client, tabs, sessions, notify, onDeleted }: {
         setError(message(cause));
       }
     } finally {
-      busy.current = false;
       setPending(false);
       setDeleting(false);
     }
   };
 
   return {
-    request, plan, pending, deleting, error, stale,
+    request, plan, pending, deleting, error, stale, review,
     commit: () => void commit(),
     deleteFile: (path: string) => void openFor({ path }),
     deleteFolder: (folder: string) => void openFor({ folder }),

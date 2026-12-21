@@ -1,0 +1,498 @@
+import XCTest
+
+/// Run against a preinstalled disposable guest. The Air uses a dedicated bundle
+/// so these tests can never launch the user's normal installation on hardware.
+@MainActor
+final class Journeys: XCTestCase {
+  #if targetEnvironment(simulator)
+    private let app = XCUIApplication(bundleIdentifier: "ing.elaborat.mobile")
+  #else
+    private let app = XCUIApplication(bundleIdentifier: "ing.elaborat.mobile.SwiftQA")
+  #endif
+
+  private func capture(_ label: String) {
+    let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    attachment.name = label
+    attachment.lifetime = .keepAlways
+    add(attachment)
+  }
+
+  private func target(_ label: String) -> XCUIElement {
+    app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
+  }
+
+  private func file(_ name: String) -> XCUIElement {
+    app.tables["Project files and folders"].cells.containing(.staticText, identifier: name).firstMatch
+  }
+
+  private func enter() {
+    continueAfterFailure = false
+    XCUIDevice.shared.orientation = .portrait
+    app.launch()
+    let guest = target("Start writing")
+    XCTAssertTrue(guest.waitForExistence(timeout: 35), app.debugDescription)
+    capture("projects")
+    guest.tap()
+    XCTAssertTrue(file("welcome.mdx").waitForExistence(timeout: 25), app.debugDescription)
+    capture("files")
+  }
+
+  private func open(_ name: String) {
+    let row = file(name)
+    XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription)
+    row.tap()
+    XCTAssertTrue(app.buttons["Full screen"].waitForExistence(timeout: 25), app.debugDescription)
+  }
+
+  private func choose(_ title: String) {
+    app.buttons["File actions"].tap()
+    app.buttons[title].tap()
+  }
+
+  private func fixture(_ name: String) throws {
+    continueAfterFailure = false
+    XCUIDevice.shared.orientation = .portrait
+    app.terminate()
+    #if targetEnvironment(simulator)
+      let scheme = "elaborating"
+    #else
+      let scheme = "elaborating-qa"
+    #endif
+    let url = try XCTUnwrap(URL(string: "\(scheme)://s/c5-\(name).html"))
+    app.open(url)
+  }
+
+  func testLibraryControls() throws {
+    try fixture("library")
+    let first = target("Field notes")
+    let other = target("Garden plans")
+    XCTAssertTrue(first.waitForExistence(timeout: 30), app.debugDescription)
+    XCTAssertTrue(other.exists)
+    XCTAssertGreaterThanOrEqual(first.frame.minY, app.navigationBars.firstMatch.frame.maxY - 1)
+    capture("account-projects")
+    let searchButton = app.buttons["Search projects"].exists ? app.buttons["Search projects"] : app.buttons["Search"]
+    searchButton.tap()
+    let field = app.searchFields["Search projects"]
+    XCTAssertTrue(field.waitForExistence(timeout: 8))
+    field.tap()
+    field.typeText("Field")
+    XCTAssertTrue(other.waitForNonExistence(timeout: 6))
+    XCTAssertTrue(first.isHittable)
+    XCTAssertFalse(app.buttons["Back"].exists)
+    capture("account-inline-search")
+    let cancel = app.buttons["close"].exists ? app.buttons["close"] : app.buttons["Cancel"]
+    cancel.tap()
+    XCTAssertTrue(other.waitForExistence(timeout: 6))
+    app.buttons["Filter projects"].tap()
+    app.buttons["Work"].tap()
+    XCTAssertTrue(other.waitForNonExistence(timeout: 6))
+    XCTAssertGreaterThanOrEqual(first.frame.minY, app.navigationBars.firstMatch.frame.maxY - 1)
+    capture("account-category")
+    app.buttons["Project actions"].tap()
+    app.buttons["New project"].tap()
+    XCTAssertTrue(app.alerts["New project"].waitForExistence(timeout: 5))
+    app.alerts.buttons["Cancel"].tap()
+    XCTAssertTrue(first.isHittable)
+  }
+
+  func testCommentRetry() throws {
+    try fixture("comments")
+    let passage = app.buttons["Comment on passage"]
+    XCTAssertTrue(passage.waitForExistence(timeout: 25), app.debugDescription)
+    passage.tap()
+    let input = app.textViews["comment-composer"]
+    XCTAssertTrue(input.waitForExistence(timeout: 12), app.debugDescription)
+    XCTAssertTrue(target("A café by the sea 🌊").exists)
+    input.tap()
+    input.typeText("A draft.")
+    app.buttons["Done"].tap()
+    XCTAssertTrue(input.waitForNonExistence(timeout: 6))
+    passage.tap()
+    XCTAssertTrue(input.waitForExistence(timeout: 8))
+    XCTAssertEqual(input.value as? String, "A draft.")
+    app.buttons["Post comment"].tap()
+    XCTAssertTrue(app.staticTexts["A draft."].waitForExistence(timeout: 6))
+    input.tap()
+    input.typeText("One reply.")
+    app.buttons["Post comment"].tap()
+    XCTAssertTrue(app.buttons["Retry"].waitForExistence(timeout: 6))
+    XCTAssertEqual(input.value as? String, "One reply.")
+    capture("comment-retry")
+    app.buttons["Retry"].tap()
+    XCTAssertTrue(app.staticTexts["One reply."].waitForExistence(timeout: 6))
+    XCTAssertEqual(app.staticTexts.matching(identifier: "One reply.").count, 1)
+    capture("comment-sent")
+    app.buttons["Done"].tap()
+  }
+
+  private func backFromEditor() {
+    // A split view has two navigation bars. The sidebar has its own Back and Search.
+    let bar = app.navigationBars.containing(.button, identifier: "File actions").firstMatch
+    XCTAssertTrue(bar.waitForExistence(timeout: 10), app.debugDescription)
+    bar.buttons.element(boundBy: 0).tap()
+  }
+
+  private func openPreferences() {
+    app.launch()
+    XCTAssertTrue(target("Start writing").waitForExistence(timeout: 30))
+    app.buttons["Project actions"].tap()
+    let preferences = app.buttons["Display & Reading"]
+    XCTAssertTrue(preferences.waitForExistence(timeout: 6), app.debugDescription)
+    preferences.tap()
+    XCTAssertTrue(app.segmentedControls.buttons["System"].waitForExistence(timeout: 8))
+  }
+
+  func testDisplayAndReading() {
+    continueAfterFailure = false
+    XCUIDevice.shared.orientation = .portrait
+    openPreferences()
+    let mode = app.segmentedControls.buttons
+    let original = ["System", "Dark", "Light"].first { mode[$0].isSelected } ?? "System"
+    let next = original == "Dark" ? "Light" : "Dark"
+    mode[next].tap()
+    XCTAssertTrue(mode[next].isSelected)
+    capture("display-settings")
+    app.buttons["Done"].tap()
+    XCTAssertTrue(app.buttons["Done"].waitForNonExistence(timeout: 6))
+    openPreferences()
+    XCTAssertTrue(mode[next].isSelected)
+    mode[original].tap()
+    app.buttons["Done"].tap()
+    XCTAssertTrue(app.buttons["Done"].waitForNonExistence(timeout: 6))
+  }
+
+  func testFileManagement() {
+    enter()
+    let folder = "Group " + UUID().uuidString.prefix(5)
+    let original = "Original " + UUID().uuidString.prefix(5)
+    let renamed = "Final " + UUID().uuidString.prefix(5) + ".mdx"
+    let add = app.buttons["Add to project"]
+    let input = app.alerts.textFields.firstMatch
+
+    func create(_ kind: String, name: String) {
+      XCTAssertTrue(add.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+      add.tap()
+      XCTAssertTrue(app.buttons["Import from Files"].waitForExistence(timeout: 6))
+      app.buttons[kind].tap()
+      input.typeText(name)
+      app.alerts.buttons["Create"].tap()
+      XCTAssertTrue(app.alerts.firstMatch.waitForNonExistence(timeout: 8))
+    }
+
+    func menu(_ name: String, action: String) {
+      let row = file(name)
+      XCTAssertTrue(row.waitForExistence(timeout: 10))
+      row.press(forDuration: 1)
+      let button = app.buttons[action].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 8), app.debugDescription)
+      if action == "Rename" { capture("file-menu") }
+      button.tap()
+    }
+
+    create("New folder", name: folder)
+    XCTAssertTrue(file(folder).waitForExistence(timeout: 10))
+    create("New note", name: original)
+    backFromEditor()
+    menu(original + ".mdx", action: "Rename")
+    XCTAssertTrue(input.waitForExistence(timeout: 8))
+    let length = (input.value as? String)?.count ?? 0
+    input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: length) + renamed)
+    XCTAssertEqual(input.value as? String, renamed)
+    input.typeText("\n")
+    XCTAssertTrue(app.alerts["Rename file"].waitForNonExistence(timeout: 8), app.debugDescription)
+    XCTAssertTrue(file(renamed).waitForExistence(timeout: 15), app.debugDescription)
+    menu(renamed, action: "Move")
+    let destination = app.buttons[String(folder)].firstMatch
+    XCTAssertTrue(destination.waitForExistence(timeout: 10), app.debugDescription)
+    destination.tap()
+    let move = app.buttons["Move here"]
+    XCTAssertTrue(move.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+    capture("file-move")
+    move.tap()
+    XCTAssertTrue(file(renamed).waitForNonExistence(timeout: 12))
+    file(folder).tap()
+    menu(renamed, action: "Delete")
+    XCTAssertTrue(app.alerts.buttons["Delete"].waitForExistence(timeout: 15), app.debugDescription)
+    capture("file-delete-cancel")
+    app.alerts.buttons["Cancel"].tap()
+    XCTAssertTrue(file(renamed).isHittable)
+    menu(renamed, action: "Duplicate")
+    backFromEditor()
+    let copy = renamed.replacingOccurrences(of: ".mdx", with: " copy.mdx")
+    XCTAssertTrue(file(copy).waitForExistence(timeout: 12), app.debugDescription)
+    XCTAssertTrue(file(renamed).exists)
+    capture("file-copies")
+  }
+
+  func testSignInEntry() {
+    continueAfterFailure = false
+    XCUIDevice.shared.orientation = .portrait
+    app.launch()
+    let signIn = target("Sign in")
+    XCTAssertTrue(signIn.waitForExistence(timeout: 25))
+    signIn.tap()
+    let bar = app.navigationBars["Sign in"]
+    XCTAssertTrue(bar.waitForExistence(timeout: 12))
+    XCTAssertTrue(app.webViews.textFields.firstMatch.waitForExistence(timeout: 12), app.debugDescription)
+    XCTAssertFalse(app.webViews.staticTexts["Sign in"].exists)
+    capture("sign-in")
+    bar.buttons.element(boundBy: 0).tap()
+    XCTAssertTrue(target("Start writing").waitForExistence(timeout: 10))
+  }
+
+  func testSearchAllFiles() {
+    // A new guest's sample project is created on first open.
+    enter()
+    app.navigationBars.buttons.element(boundBy: 0).tap()
+    XCTAssertTrue(target("Start writing").waitForExistence(timeout: 25))
+    app.buttons["Project actions"].tap()
+    app.buttons["Search all files"].tap()
+    let field = target("Search projects and documents")
+    XCTAssertTrue(field.waitForExistence(timeout: 15), app.debugDescription)
+    field.tap()
+    field.typeText("welcome")
+    XCTAssertTrue(target("welcome.mdx").waitForExistence(timeout: 15), app.debugDescription)
+    capture("search-all")
+    target("welcome.mdx").tap()
+    XCTAssertTrue(app.buttons["File actions"].waitForExistence(timeout: 15))
+    backFromEditor()
+    XCTAssertTrue(field.waitForExistence(timeout: 12), app.debugDescription)
+    XCTAssertEqual(field.value as? String, "welcome")
+    XCTAssertTrue(target("welcome.mdx").waitForExistence(timeout: 12))
+    capture("search-restored")
+    app.navigationBars["Search"].buttons.element(boundBy: 0).tap()
+    XCTAssertTrue(target("Start writing").waitForExistence(timeout: 10))
+    XCTAssertFalse(app.keyboards.firstMatch.exists)
+  }
+
+  func testShareCancellation() {
+    enter()
+    open("welcome.mdx")
+    choose("Rendered")
+    let share = app.buttons["Share a copy"]
+    XCTAssertTrue(share.waitForExistence(timeout: 12), app.debugDescription)
+    share.tap()
+    let sheet = app.otherElements["ActivityListView"].firstMatch
+    let files = target("Save to Files")
+    XCTAssertTrue(sheet.waitForExistence(timeout: 6) || files.waitForExistence(timeout: 8))
+    // Do not capture the device's share contacts or activate a destination.
+    let close = app.buttons["Close"].firstMatch
+    if UIDevice.current.userInterfaceIdiom == .pad {
+      // Swiping the activity list scrolls the popover instead of dismissing it.
+      app.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.55)).tap()
+    }
+    else if close.exists && close.isHittable {
+      close.tap()
+    }
+    else if sheet.isHittable {
+      sheet.swipeDown()
+    }
+    else {
+      app.coordinate(withNormalizedOffset: CGVector(dx: 0.07, dy: 0.10)).tap()
+    }
+    XCTAssertTrue(sheet.waitForNonExistence(timeout: 8))
+    XCTAssertTrue(files.waitForNonExistence(timeout: 8))
+    XCTAssertTrue(share.isHittable)
+    XCTAssertTrue(app.buttons["Insert block"].exists)
+    XCTAssertFalse(target("Downloaded welcome.mdx.").exists)
+  }
+
+  func testTabletSidebar() throws {
+    try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+    enter()
+    XCUIDevice.shared.orientation = .landscapeLeft
+    open("welcome.mdx")
+    choose("Rendered")
+    XCTAssertTrue(app.buttons["Insert block"].waitForExistence(timeout: 12))
+    let files = app.tables["Project files and folders"].firstMatch
+    XCTAssertTrue(files.waitForExistence(timeout: 10))
+    XCTAssertTrue(file("sketch.excalidraw").isHittable)
+    capture("tablet-files")
+    app.buttons["Full screen"].tap()
+    let exit = app.buttons["Exit full screen"]
+    XCTAssertTrue(exit.waitForExistence(timeout: 10))
+    XCTAssertTrue(files.waitForNonExistence(timeout: 8))
+    capture("tablet-focus")
+    XCUIDevice.shared.orientation = .portrait
+    XCTAssertTrue(exit.isHittable)
+    exit.tap()
+    XCTAssertTrue(app.buttons["Insert block"].waitForExistence(timeout: 10))
+    capture("tablet-portrait")
+  }
+
+  func testSidebarSelection() throws {
+    try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+    enter()
+    try XCTSkipUnless(file("Research").exists, "Requires the large guest fixture.")
+    XCUIDevice.shared.orientation = .landscapeLeft
+    open("welcome.mdx")
+    XCTAssertTrue(file("welcome.mdx").waitForExistence(timeout: 12))
+    XCTAssertTrue(file("welcome.mdx").isSelected)
+    file("Research").tap()
+    let nested = file("note-006.mdx")
+    XCTAssertTrue(nested.waitForExistence(timeout: 16), app.debugDescription)
+    nested.tap()
+    XCTAssertTrue(nested.wait(for: \.isSelected, toEqual: true, timeout: 12), app.debugDescription)
+    capture("sidebar-selection")
+    backFromEditor()
+    XCTAssertTrue(app.buttons["File actions"].waitForNonExistence(timeout: 8))
+    XCTAssertTrue(nested.waitForExistence(timeout: 10))
+    XCTAssertTrue(nested.isHittable)
+    XCTAssertFalse(nested.isSelected)
+    capture("sidebar-return")
+  }
+
+  func testSecondPageInFolder() throws {
+    enter()
+    let research = file("Research")
+    try XCTSkipUnless(research.exists, "The large guest fixture adds 150 notes in Research.")
+    research.tap()
+    let table = app.tables["Project files and folders"].firstMatch
+    let more = file("Load more files")
+    XCTAssertTrue(file("note-000.mdx").waitForExistence(timeout: 8))
+    for _ in 0..<12 where !more.isHittable { table.swipeUp(velocity: .slow) }
+    XCTAssertTrue(more.isHittable)
+    more.tap()
+    let target = file("note-100.mdx")
+    XCTAssertTrue(target.waitForExistence(timeout: 12))
+    for _ in 0..<18 where !target.isHittable {
+      if target.frame.minY < table.frame.minY {
+        table.swipeDown(velocity: .slow)
+      }
+      else {
+        table.swipeUp(velocity: .slow)
+      }
+    }
+    XCTAssertTrue(target.isHittable)
+    let y = target.frame.midY
+    capture("second-page")
+    target.tap()
+    XCTAssertTrue(app.buttons["File actions"].waitForExistence(timeout: 15))
+    backFromEditor()
+    XCTAssertTrue(target.waitForExistence(timeout: 12))
+    XCTAssertTrue(target.isHittable)
+    XCTAssertEqual(y, target.frame.midY, accuracy: 6)
+    capture("second-page-after-back")
+  }
+
+  func testHierarchy() {
+    enter()
+    open("welcome.mdx")
+    capture("initial")
+    choose("Source")
+    XCTAssertTrue(target("Source text").waitForExistence(timeout: 12), app.debugDescription)
+    capture("source")
+    choose("Rendered")
+    XCTAssertTrue(app.buttons["Insert block"].waitForExistence(timeout: 12), app.debugDescription)
+    capture("rendered")
+    backFromEditor()
+    XCTAssertTrue(file("welcome.mdx").waitForExistence(timeout: 10), app.debugDescription)
+    app.navigationBars.buttons.element(boundBy: 0).tap()
+    XCTAssertTrue(target("Start writing").waitForExistence(timeout: 10), app.debugDescription)
+    app.buttons["Project actions"].tap()
+    XCTAssertTrue(app.buttons["Open workspace link"].waitForExistence(timeout: 5))
+    capture("project-menu")
+  }
+
+  func testReadingGestures() {
+    enter()
+    open("welcome.mdx")
+    let window = app.windows.firstMatch
+    for mode in ["Rendered", "Source"] {
+      choose(mode)
+      let rendered = mode == "Rendered"
+      let surface = rendered ? app.buttons["Insert block"] : target("Source text")
+      XCTAssertTrue(surface.waitForExistence(timeout: 15))
+      if app.keyboards.firstMatch.exists { app.buttons["Hide keyboard"].firstMatch.tap() }
+      let buttons = ["Document view", "Full screen"] + (rendered ? ["Insert block"] : [])
+      let frames = buttons.map { app.buttons[$0].frame }
+      let actions = app.buttons["File actions"]
+      for forward in [true, false, true, false] {
+        let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: forward ? 0.75 : 0.35))
+        let end = window.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: forward ? 0.35 : 0.75))
+        start.press(
+          forDuration: 0.01,
+          thenDragTo: end,
+          withVelocity: XCUIGestureVelocity(rawValue: 480),
+          thenHoldForDuration: 0.1
+        )
+        XCTAssertTrue(forward ? actions.waitForNonExistence(timeout: 6) : actions.waitForExistence(timeout: 6))
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
+        for (button, frame) in zip(buttons, frames) {
+          XCTAssertTrue(app.buttons[button].isHittable)
+          XCTAssertEqual(app.buttons[button].frame.midX, frame.midX, accuracy: 2)
+          XCTAssertEqual(app.buttons[button].frame.midY, frame.midY, accuracy: 2)
+        }
+        if forward { capture("reading-" + mode) }
+      }
+    }
+    choose("Rendered")
+    XCTAssertTrue(app.buttons["Insert block"].waitForExistence(timeout: 10))
+  }
+
+  private func cycleFocus(name: String) {
+    for orientation in [UIDeviceOrientation.portrait, .landscapeLeft, .landscapeRight] {
+      XCUIDevice.shared.orientation = orientation
+      let enter = app.buttons["Full screen"]
+      XCTAssertTrue(enter.waitForExistence(timeout: 12))
+      XCTAssertTrue(enter.isHittable)
+      let original = enter.frame
+      capture("\(name)-\(orientation.rawValue)")
+      enter.tap()
+      if app.buttons["Got it"].exists { app.buttons["Got it"].tap() }
+      let exit = app.buttons["Exit full screen"]
+      XCTAssertTrue(exit.waitForExistence(timeout: 10), app.debugDescription)
+      XCTAssertTrue(exit.isHittable)
+      XCTAssertEqual(exit.frame.midX, original.midX, accuracy: 2)
+      XCTAssertEqual(exit.frame.midY, original.midY, accuracy: 2)
+      for hidden in [
+        "Back", "File actions", "More tools", "Fit drawing", "Document view", "Drawing view", "Insert block",
+      ] {
+        XCTAssertFalse(target(hidden).exists, "\(hidden) should be hidden in full screen")
+      }
+      capture("\(name)-focus-\(orientation.rawValue)")
+      exit.tap()
+      XCTAssertTrue(app.buttons["File actions"].waitForExistence(timeout: 8))
+    }
+    XCUIDevice.shared.orientation = .portrait
+  }
+
+  func testDocumentFocus() {
+    enter()
+    open("welcome.mdx")
+    choose("Rendered")
+    XCTAssertTrue(app.buttons["Insert block"].waitForExistence(timeout: 12))
+    cycleFocus(name: "document")
+  }
+
+  func testDiagramModes() {
+    enter()
+    open("flow.d2")
+    choose("Code")
+    XCTAssertTrue(target("Source text").waitForExistence(timeout: 15), app.debugDescription)
+    capture("diagram-code")
+    choose("Canvas")
+    XCTAssertTrue(target("More tools").waitForExistence(timeout: 25), app.debugDescription)
+    if app.buttons["Got it"].exists { app.buttons["Got it"].tap() }
+    capture("diagram-canvas")
+    choose("Regenerate")
+    let notice = app.descendants(matching: .any).matching(
+      NSPredicate(format: "label CONTAINS %@", "Regenerated. Freehand additions and moved shapes were kept.")
+    ).firstMatch
+    XCTAssertTrue(notice.waitForExistence(timeout: 25), app.debugDescription)
+    capture("diagram-regenerated")
+    if app.buttons["Save"].exists && app.buttons["Save"].isHittable { app.buttons["Save"].tap() }
+    let back = app.buttons["Back"].firstMatch
+    XCTAssertTrue(back.waitForExistence(timeout: 12))
+    back.tap()
+    XCTAssertTrue(file("flow.d2").waitForExistence(timeout: 12), app.debugDescription)
+  }
+
+  func testCanvasFocus() {
+    enter()
+    open("sketch.excalidraw")
+    XCTAssertTrue(target("More tools").waitForExistence(timeout: 20), app.debugDescription)
+    if app.buttons["Got it"].exists { app.buttons["Got it"].tap() }
+    cycleFocus(name: "drawing")
+  }
+}

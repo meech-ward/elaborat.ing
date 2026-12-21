@@ -4,7 +4,8 @@ import type { FolderMoveRequest, MovePlan, MoveRequest, MoveSourceFile } from ".
 import { holdsReferences } from "./moveRules";
 import { affectedMovePaths, moveSessionProblem } from "./moveSessions";
 import type { OperationSession } from "./operationSession";
-import type { OpenTab, TabAction } from "./tabs";
+import type { OpenTab } from "./tabs";
+import type { NavigationTabAction } from "./navigationTabs";
 import type { WorkspaceStore } from "./workspaceStore";
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -55,7 +56,7 @@ export function useFileMoves({ client, tabs, sessions, dispatch, notify, onFolde
   client: WorkspaceStore;
   tabs: RefObject<OpenTab[]>;
   sessions: RefObject<Map<string, OperationSession>>;
-  dispatch: Dispatch<TabAction>;
+  dispatch: Dispatch<NavigationTabAction>;
   notify: (message: string) => void;
   /** Called just before a folder move is saved, so the explorer's folder state can go with it. */
   onFolderMove?: (from: string, to: string) => void;
@@ -78,7 +79,7 @@ export function useFileMoves({ client, tabs, sessions, dispatch, notify, onFolde
   }, [client]);
 
   /** Plan again from the files as they are now, and save it if it matches what the person saw. */
-  const apply = useCallback(async (move: MoveRequest | FolderMoveRequest, previewed: MovePlan | null): Promise<MovePlan> => {
+  const apply = useCallback(async (move: MoveRequest | FolderMoveRequest, previewed: MovePlan | null, preserveLocation = false): Promise<MovePlan> => {
     const current = await planFor(move);
     if (previewed && planKey(previewed) !== planKey(current)) throw new StalePlanError(current);
     const blocker = current.blockers[0];
@@ -103,12 +104,24 @@ export function useFileMoves({ client, tabs, sessions, dispatch, notify, onFolde
         const read = await client.read(path);
         return { from: tab.path, path, content: read.content, revision: read.revision };
       }));
-      dispatch({ type: "move-reconciled", files });
+      dispatch({ type: "move-reconciled", files, preserveLocation });
     } finally {
       for (const path of paths) sessions.current.get(path)?.release();
     }
     return current;
   }, [client, dispatch, onFolderMove, planFor, sessions, tabs]);
+
+  // Native folder actions use the same current plan, session freeze and atomic save
+  // as a direct explorer drop. Report failures to the presenting controller.
+  const organize = async (move: MoveRequest | FolderMoveRequest) => {
+    if (busy.current) throw new Error("Another file operation is in progress.");
+    busy.current = true;
+    try {
+      await apply(move, null, true);
+    } finally {
+      busy.current = false;
+    }
+  };
 
   const renameWith = useCallback(async (move: MoveRequest | FolderMoveRequest) => {
     if (busy.current) return;
@@ -201,7 +214,7 @@ export function useFileMoves({ client, tabs, sessions, dispatch, notify, onFolde
   };
 
   return {
-    target, kind, folder, plan, pending, error, stale, rename, renameFolder, moveFile, preview, commit,
+    target, kind, folder, plan, pending, error, stale, rename, renameFolder, moveFile, preview, commit, organize,
     open: (path: string) => openFor(path, "file"),
     openFolder: (path: string) => openFor(path, "folder"),
     changeFolder: (path: string) => {

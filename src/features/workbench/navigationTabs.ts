@@ -1,6 +1,6 @@
 import { emptyTabs, tabTransition, type TabAction, type TabState } from "./tabs";
 
-export type NavigationTabAction = TabAction & { fromLocation?: boolean; push?: boolean };
+export type NavigationTabAction = TabAction & { fromLocation?: boolean; preserveLocation?: boolean; push?: boolean };
 export interface NavigationTabState extends TabState {
   locationVersion: number;
   locationCommand: { version: number; path: string | null; replace: boolean } | null;
@@ -14,7 +14,8 @@ export const emptyNavigationTabs: NavigationTabState = { ...emptyTabs, locationV
  */
 export function navigationTabTransition(state: NavigationTabState, action: NavigationTabAction): NavigationTabState {
   const next = tabTransition(state, action);
-  if (action.fromLocation) return next === state && state.locationCommand === null ? state : { ...state, ...next, locationCommand: null };
+  // A folder command can rename or close a parked tab without opening its editor.
+  if (action.fromLocation || action.preserveLocation) return next === state && state.locationCommand === null ? state : { ...state, ...next, locationCommand: null };
   if (next === state) return state;
   if (next.active === state.active && action.type !== "select" && action.type !== "opened") return { ...state, ...next };
   const version = state.locationVersion + 1;

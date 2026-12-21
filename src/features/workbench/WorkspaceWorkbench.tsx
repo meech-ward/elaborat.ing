@@ -492,7 +492,7 @@ export function WorkspaceWorkbench({
   }, []);
   const moves = useFileMoves({ client, tabs: tabsRef, sessions: leaveSessions, dispatch, notify: setNotice, onFolderMove: followFolder });
   // Tabs of deleted files close, as a close does; their edits were settled before the delete.
-  const closeDeleted = useCallback((paths: string[]) => {
+  const closeDeleted = useCallback((paths: string[], preserveLocation: boolean) => {
     const gone = new Set(paths);
     for (const path of paths) documentEmbeds.forget(path);
     for (const path of paths) closedDuringRestore.current.add(path);
@@ -500,7 +500,7 @@ export function WorkspaceWorkbench({
     if (open.length === 0) return;
     interacted.current = true;
     if (stateRef.current.active !== null && gone.has(stateRef.current.active)) dispatch({ type: "request", sequence: ++sequence.current });
-    for (const tab of open) dispatch({ type: "close", path: tab.path, discard: true });
+    for (const tab of open) dispatch({ type: "close", path: tab.path, discard: true, preserveLocation });
     if (restoreDone.current) setPersistReady(true);
   }, [documentEmbeds]);
   const deletes = useFileDeletes({ client, tabs: tabsRef, sessions: leaveSessions, notify: setNotice, onDeleted: closeDeleted });
@@ -811,7 +811,7 @@ export function WorkspaceWorkbench({
    * under that name when it is saved.
    */
   const renameNewFile = useCallback(
-    async (path: string, name: string) => {
+    async (path: string, name: string, interactive = true) => {
       const slash = path.lastIndexOf("/");
       const to = slash === -1 ? name : `${path.slice(0, slash)}/${name}`;
       const session = leaveSessions.current.get(path);
@@ -821,10 +821,11 @@ export function WorkspaceWorkbench({
         await client.flushLocalDrafts();
         await client.renameDraft(path, to);
         const renamed = await client.read(to);
-        dispatch({ type: "draft-renamed", from: path, to, content: renamed.content });
+        dispatch({ type: "draft-renamed", from: path, to, content: renamed.content, preserveLocation: !interactive });
         await refreshList();
-        setNotice(`Renamed ${path} to ${to}. It is not saved yet.`);
+        if (interactive) setNotice(`Renamed ${path} to ${to}. It is not saved yet.`);
       } catch (error) {
+        if (!interactive) throw error;
         setNotice(`Rename refused: ${error instanceof Error ? error.message : String(error)}`);
       } finally {
         session?.release();
@@ -841,7 +842,7 @@ export function WorkspaceWorkbench({
    * rendered edit that is still finishing, so the copy has it.
    */
   const duplicateFile = useCallback(
-    async (path: string) => {
+    async (path: string, interactive = true) => {
       try {
         await leaveSessions.current.get(path)?.whenEditFinished?.();
         await leaveSessions.current.get(path)?.persistDraft?.();
@@ -857,8 +858,9 @@ export function WorkspaceWorkbench({
         ]);
         await refreshList();
         addDraft({ path: to, content, revision: saved.find((file) => file.path === to)?.revision ?? saved[0].revision });
-        setNotice(`Duplicated ${path} as ${to}.`);
+        if (interactive) setNotice(`Duplicated ${path} as ${to}.`);
       } catch (error) {
+        if (!interactive) throw error;
         setNotice(`Duplicate failed: ${error instanceof Error ? error.message : String(error)}`);
       }
     },
@@ -1128,6 +1130,9 @@ export function WorkspaceWorkbench({
   // A D2 diagram's generated canvas and layout files stay out of the tree.
   const visiblePaths = hideGeneratedFiles(files.map((file) => file.path));
   const tree = buildFolderTree(visiblePaths, directories, draftPaths);
+  // A file with no saved copy: renaming it only changes the name it will be saved under.
+  const neverSaved = (path: string) => draftPaths.includes(path) || files.some((file) => file.path === path && file.revision === null);
+  const writableFolder = !readOnly && !embedded && !targetPath;
   useMobileFiles({
     enabled: listed && !listError && !invalidLink,
     projectId, href, title: projectName, directories,
@@ -1135,10 +1140,22 @@ export function WorkspaceWorkbench({
     open: openFromNavigation,
     // The native list displays the new folder immediately. A workbench
     // notice here would surface later, on the next document.
-    create: readOnly || embedded || targetPath ? undefined : (entry, name) => createEntry(entry, name, false),
+    create: writableFolder ? (entry, name) => createEntry(entry, name, false) : undefined,
+    manage: writableFolder ? {
+      duplicate: path => duplicateFile(path, false),
+      isDraft: neverSaved,
+      renameDraft: (path, name) => renameNewFile(path, name, false),
+      organize: async request => { await moves.organize(request); await refreshList(); },
+      review: deletes.review,
+      importText: async (path, content) => {
+        if (!isValidProjectPath(path)) throw new Error("That file name cannot be used in a project.");
+        if (kindForPath(path) === "drawing") parseDrawingFile(content, path);
+        const saved = await client.write(path, { content, expectedRevision: null });
+        await refreshList();
+        addDraft({ path, content, revision: saved.revision });
+      },
+    } : undefined,
   });
-  // A file with no saved copy: renaming it only changes the name it will be saved under.
-  const neverSaved = (path: string) => draftPaths.includes(path) || files.some((file) => file.path === path && file.revision === null);
   const treeIsEmpty =
     tree.folders.length === 0 && tree.rootFiles.length === 0;
   const requestShareFile = async (path: string) => {

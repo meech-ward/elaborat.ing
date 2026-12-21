@@ -57,6 +57,17 @@ describe("openingViewport", () => {
     expect(onScreen(view, 770, 455).y).toBeCloseTo(422);
   });
 
+  test("the three boxes of the starter sketch fit at opening on phones", () => {
+    for (const width of [360, 390, 393, 420, 440]) {
+      const phone = { left: 0, top: 0, width, height: 852 };
+      const view = openingViewport([0, 0, 800, 90], phone, OPENING_MARGIN.touch)!;
+      expect(view.zoom).toBeGreaterThanOrEqual(0.4);
+      expect(onScreen(view, 0, 0).x).toBeCloseTo(16);
+      expect(onScreen(view, 800, 90).x).toBeCloseTo(width - 16);
+      expect(onScreen(view, 400, 45).y).toBeCloseTo(426);
+    }
+  });
+
   test("explicit Fit shows both ends of a wide drawing on a phone", () => {
     const phone = { left: 0, top: 0, width: 390, height: 844 };
     const view = fitViewport([120, 170, 1420, 740], phone, OPENING_MARGIN.touch)!;

@@ -2,6 +2,17 @@ import { expect, test } from "bun:test";
 import { emptyNavigationTabs, navigationTabTransition as transition } from "./navigationTabs";
 
 const file = (path: string) => ({ path, content: `# ${path}`, revision: "saved" });
+test("renaming, moving or closing a parked document keeps the folder onscreen", () => {
+  const state = transition(emptyNavigationTabs, { type: "restored", files: [file("a.md"), file("b.md")], activePath: "a.md", fromLocation: true });
+  const renamed = transition(state, { type: "move-reconciled", files: [{ ...file("notes/main.md"), from: "a.md" }], preserveLocation: true });
+  expect(renamed.active).toBe("notes/main.md");
+  expect(renamed.locationCommand).toBeNull();
+  const closed = transition(renamed, { type: "close", path: "notes/main.md", discard: true, preserveLocation: true });
+  expect(closed.active).toBe("b.md");
+  expect(closed.locationCommand).toBeNull();
+  expect(transition(closed, { type: "select", path: "b.md" }).locationCommand?.path).toBe("b.md");
+});
+
 test("reordering emits no location command or active-file change", () => {
   const state = transition(emptyNavigationTabs, { type: "restored", files: [file("a.md"), file("b.md")], activePath: "a.md", fromLocation: true });
   const next = transition(state, { type: "reorder", path: "b.md", target: "a.md", side: "before" });

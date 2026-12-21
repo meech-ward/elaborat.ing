@@ -1,0 +1,40 @@
+#!/bin/bash
+# Use the same synthetic guest workbench on a development device as on a simulator.
+# Build from an isolated copy to keep the server and guest assets out of archives.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+: "${APPLE_TEAM_ID:?Set APPLE_TEAM_ID to your local development team.}"
+: "${GUEST_DERIVED_DATA:?Set GUEST_DERIVED_DATA to an absolute QA build path.}"
+[[ "$GUEST_DERIVED_DATA" = /* ]]
+mkdir -p "$GUEST_DERIVED_DATA"
+grep -Fq '<meta name="elaborating-apple-workbench" content="1"' dist/index.html || {
+  echo 'Run bun run build:browser-test with the current editor first.' >&2
+  exit 1
+}
+stage="$GUEST_DERIVED_DATA/fixture"
+mkdir -p "$stage/apple" "$stage/mobile/modules/workspace-navigation"
+rsync -a --exclude=.build --exclude=xcuserdata --exclude=.swiftpm \
+  apple/{App,Configuration,Elaborating.xcodeproj,WorkspaceKit} "$stage/apple/"
+rsync -a mobile/modules/workspace-navigation/ios "$stage/mobile/modules/workspace-navigation/"
+cp experiments/SwiftShell/App/GuestAssets.swift "$stage/apple/App/"
+# The lab packager verifies browser-test settings and disconnects the local backend.
+guest="$stage/apple/App/Guest.bundle"
+if ! cmp -s "$guest/index.html" dist/index.html; then
+  pack=$(mktemp -d "$stage/assets.XXXXXXXX")
+  TARGET_BUILD_DIR="$pack" UNLOCALIZED_RESOURCES_FOLDER_PATH=. PLATFORM_NAME=iphoneos \
+    SRCROOT="$PWD/experiments/SwiftShell" bash experiments/SwiftShell/bundle-fixture.sh
+  if [[ -d "$guest" ]]; then mv "$guest" "$pack/old"; fi
+  mv "$pack/Guest" "$guest"
+  rm -rf "$pack"
+fi
+mkdir -p "$guest/s"
+cp mobile/.maestro/fixtures/c5-{comments,library}.html "$guest/s/"
+plutil -replace CFBundleDisplayName -string 'elaborat.ing QA' "$stage/apple/Configuration/Info.plist"
+plutil -insert NSAppTransportSecurity -json '{"NSAllowsLocalNetworking":true}' "$stage/apple/Configuration/Info.plist"
+cd "$stage/apple"
+xcodebuild -project Elaborating.xcodeproj -scheme Elaborating -configuration Debug \
+  -derivedDataPath "$GUEST_DERIVED_DATA" -destination 'generic/platform=iOS' -jobs 2 \
+  DEVELOPMENT_TEAM="$APPLE_TEAM_ID" PRODUCT_BUNDLE_IDENTIFIER=ing.elaborat.mobile.SwiftQA \
+  WORKSPACE_SCHEME=elaborating-qa CODE_SIGN_ENTITLEMENTS=Configuration/QA.entitlements \
+  WORKSPACE_HOST=localhost WORKSPACE_PORT=48475 'SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG GUEST_FIXTURE' build
+test -s "$GUEST_DERIVED_DATA/Build/Products/Debug-iphoneos/Elaborating.app/Guest.bundle/index.html"

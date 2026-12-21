@@ -1,0 +1,353 @@
+import UIKit
+
+/// The library is a real destination. A temporary command scope expires on departure,
+/// while the presentation identity preserves the visible project across a round trip.
+final class Projects: UITableViewController, UISearchResultsUpdating, UISearchControllerDelegate {
+  private enum Item {
+    case local, signIn, register, create, previous, next, retry
+    case message(String)
+    case project(LibraryPage.Row)
+  }
+
+  private let workspace: Workbench
+  private let search = UISearchController(searchResultsController: nil)
+  private var page: LibraryPage?
+  private var items: [Item] = []
+  private var request: Task<Void, Never>?
+  private var filtering: Task<Void, Never>?
+  private var loading = UIActivityIndicatorView(style: .medium)
+  private var navigation: Navigation? { navigationController as? Navigation }
+
+  init(_ workspace: Workbench) {
+    self.workspace = workspace
+    super.init(style: .insetGrouped)
+    title = "Projects"
+    navigationItem.backButtonDisplayMode = .minimal
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func viewDidLoad() {
+    super.viewDidLoad()
+    tableView.accessibilityLabel = "Projects"
+    tableView.keyboardDismissMode = .onDrag
+    tableView.backgroundView = loading
+    loading.startAnimating()
+    search.searchResultsUpdater = self
+    search.delegate = self
+    search.obscuresBackgroundDuringPresentation = false
+    search.searchBar.placeholder = "Search projects"
+    navigationItem.hidesSearchBarWhenScrolling = true
+    definesPresentationContext = true
+    if #available(iOS 26, *) { navigationItem.preferredSearchBarPlacement = .integratedButton }
+  }
+
+  func reset() {
+    request?.cancel()
+    request = nil
+    filtering?.cancel()
+    filtering = nil
+    page = nil
+    items = []
+    search.isActive = false
+    search.searchBar.text = ""
+    navigationItem.searchController = nil
+    navigationItem.rightBarButtonItems = []
+    navigationItem.prompt = nil
+    tableView.reloadData()
+    loading.startAnimating()
+  }
+
+  func apply(_ next: LibraryPage) {
+    loadViewIfNeeded()
+    let old = page
+    if old?.identity != next.identity || old?.kind != next.kind {
+      reset()
+    }
+    else if old?.scope != next.scope {
+      request?.cancel()
+      request = nil
+      filtering?.cancel()
+      filtering = nil
+    }
+    page = next
+    if !search.isActive && search.searchBar.text != next.query { search.searchBar.text = next.query }
+    updateButtons(next)
+    items = []
+    navigationItem.prompt = next.offline ? "Offline" : nil
+    if let error = next.error {
+      items += [.message(error), .retry]
+    }
+    if next.kind == .guest {
+      items += [.local, .signIn, .register]
+    }
+    else {
+      if next.offset > 0 { items.append(.previous) }
+      items += next.rows.map(Item.project)
+      if next.offset + next.rows.count < next.total { items.append(.next) }
+      if next.rows.isEmpty && next.loaded && next.error == nil {
+        items.append(next.query.isEmpty && next.category == nil ? .create : .message("No matching projects"))
+      }
+    }
+    if next.loaded || !items.isEmpty {
+      loading.stopAnimating()
+    }
+    else {
+      loading.startAnimating()
+    }
+    tableView.reloadData()
+    if old?.offset != next.offset || old?.query != next.query || old?.category != next.category,
+      !items.isEmpty, view.window != nil
+    {
+      tableView.scrollToRow(at: IndexPath(row: 0, section: 0), at: .top, animated: false)
+    }
+  }
+
+  func refreshActions() {
+    if let page { updateButtons(page) }
+  }
+
+  private func updateButtons(_ page: LibraryPage) {
+    let account = page.kind == .account
+    var actions: [UIMenuElement] = []
+    var buttons: [UIBarButtonItem] = []
+    if account {
+      actions.append(
+        UIAction(title: "New project", image: UIImage(systemName: "plus")) { [weak self] _ in
+          self?.prompt(create: true)
+        }
+      )
+      actions.append(
+        UIAction(title: "Connected agents", image: UIImage(systemName: "link.badge.plus")) { [weak self] _ in
+          guard let self else { return }
+          workspace.navigate(to: workspace.site.home.appending(path: "agents"))
+        }
+      )
+      actions.append(
+        UIAction(title: "Manage projects", image: UIImage(systemName: "folder.badge.gearshape")) { [weak self] _ in
+          self?.navigation?.manage()
+        }
+      )
+      if #available(iOS 26, *) {
+        navigationItem.searchController = search
+      }
+      else {
+        let item = UIBarButtonItem(
+          image: UIImage(systemName: "magnifyingglass"),
+          primaryAction: UIAction { [weak self] _ in
+            guard let self else { return }
+            navigationItem.hidesSearchBarWhenScrolling = false
+            navigationItem.searchController = search
+            navigationController?.navigationBar.layoutIfNeeded()
+            search.searchBar.becomeFirstResponder()
+          }
+        )
+        item.accessibilityLabel = "Search projects"
+        buttons.append(item)
+      }
+      if let categories = page.categories, !categories.isEmpty {
+        var choices = [
+          UIAction(title: "All projects", state: page.category == nil ? .on : .off) { [weak self] _ in
+            self?.filter(category: nil)
+          }
+        ]
+        choices += categories.map { category in
+          UIAction(title: category.name, state: category.id == page.category ? .on : .off) { [weak self] _ in
+            self?.filter(category: category.id)
+          }
+        }
+        let item = UIBarButtonItem(
+          image: UIImage(
+            systemName: page.category == nil ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill"
+          ),
+          menu: UIMenu(title: "Categories", children: choices)
+        )
+        item.accessibilityLabel = "Filter projects"
+        item.accessibilityValue = categories.first(where: { $0.id == page.category })?.name
+        buttons.append(item)
+      }
+    }
+    actions.append(
+      UIAction(title: "Search all files", image: UIImage(systemName: "doc.text.magnifyingglass")) { [weak self] _ in
+        guard let self else { return }
+        workspace.navigate(to: workspace.site.home.appending(path: "search"))
+      }
+    )
+    if workspace.display != nil {
+      actions.append(
+        UIAction(title: "Display & Reading", image: UIImage(systemName: "textformat.size")) { [weak self] _ in
+          guard let self, let display = workspace.display else { return }
+          present(display.sheet(workspace: workspace), animated: true)
+        }
+      )
+    }
+    actions.append(
+      UIAction(title: "Open workspace link", image: UIImage(systemName: "link")) { [weak self] _ in
+        self?.prompt(create: false)
+      }
+    )
+    actions.append(
+      UIAction(title: "Reload", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in
+        self?.workspace.run("navigate", ["action": "reload"])
+      }
+    )
+    let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: actions))
+    more.accessibilityLabel = "Project actions"
+    buttons.append(more)
+    navigationItem.rightBarButtonItems = buttons
+  }
+
+  func updateSearchResults(for searchController: UISearchController) {
+    guard searchController.isActive, let page, page.query != (searchController.searchBar.text ?? "") else { return }
+    filter(category: page.category)
+  }
+
+  func didDismissSearchController(_ searchController: UISearchController) {
+    if #unavailable(iOS 26) { navigationItem.searchController = nil }
+    if let page, navigation?.topViewController === self, !page.query.isEmpty {
+      filter(category: page.category, query: "")
+    }
+  }
+
+  private func filter(category: UUID?, query: String? = nil, offset: Int = 0) {
+    guard let page else { return }
+    let text = query ?? search.searchBar.text ?? ""
+    guard text.utf16.count <= 200 else { return }
+    var input: [String: Any] = ["action": "search", "query": text, "offset": offset]
+    input["category"] = category?.wire ?? NSNull() as Any
+    filtering?.cancel()
+    filtering = Task { [weak self, workspace] in
+      do { _ = try await workspace.command("library", scope: page.scope, input) }
+      catch {
+        guard let self, !Task.isCancelled, self.page?.scope == page.scope else { return }
+        navigation?.showProblem(error.localizedDescription)
+      }
+    }
+  }
+
+  private func prompt(create: Bool) {
+    let scope = page?.scope
+    let alert = UIAlertController(
+      title: create ? "New project" : "Open workspace link",
+      message: nil,
+      preferredStyle: .alert
+    )
+    alert.addTextField {
+      $0.placeholder = create ? "Project title" : "Workspace link"
+      $0.keyboardType = create ? .default : .URL
+      $0.autocapitalizationType = create ? .sentences : .none
+      $0.autocorrectionType = .no
+    }
+    alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+    alert.addAction(
+      UIAlertAction(title: create ? "Create" : "Open", style: .default) { [weak self, weak alert] _ in
+        guard let self, let input = alert?.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines),
+          page?.scope == scope
+        else { return }
+        if create {
+          perform(["action": "create", "title": input])
+        }
+        else if let url = URL(string: input), workspace.site.incoming(url) != nil {
+          navigation?.open(url)
+        }
+        else {
+          navigation?.showProblem("Enter a link to a project or a shared file on \(workspace.site.host).")
+        }
+      }
+    )
+    (presentedViewController ?? self).present(alert, animated: true)
+  }
+
+  private func perform(_ input: [String: Any]) {
+    guard let page, request == nil else { return }
+    request = Task { [weak self] in
+      guard let self else { return }
+      defer { if !Task.isCancelled { request = nil } }
+      do { _ = try await workspace.command("library", scope: page.scope, input) }
+      catch {
+        if !Task.isCancelled, self.page?.scope == page.scope { navigation?.showProblem(error.localizedDescription) }
+      }
+    }
+  }
+
+  override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { items.count }
+
+  override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+    let cell =
+      tableView.dequeueReusableCell(withIdentifier: "project")
+      ?? UITableViewCell(style: .subtitle, reuseIdentifier: "project")
+    let title: String
+    let image: String?
+    var detail: String?
+    var enabled = true
+    cell.accessoryType = .none
+    switch items[indexPath.row] {
+    case .local:
+      title = "Start writing"
+      detail = UIDevice.current.userInterfaceIdiom == .pad ? "On this iPad" : "On this iPhone"
+      image = "square.and.pencil"
+      cell.accessoryType = .disclosureIndicator
+    case .signIn:
+      title = "Sign in"
+      image = "person.crop.circle"
+    case .register:
+      title = "Create account"
+      image = "person.badge.plus"
+    case .previous:
+      title = "Previous projects"
+      image = "chevron.up"
+    case .next:
+      title = "More projects"
+      image = "chevron.down"
+    case .create:
+      title = "New project"
+      image = "plus"
+    case .retry:
+      title = "Try again"
+      image = "arrow.clockwise"
+    case .message(let message):
+      title = message
+      image = nil
+      enabled = false
+    case .project(let project):
+      title = project.title
+      image = project.archived ? "archivebox" : "folder"
+      detail = [project.role?.capitalized, project.status].compactMap(\.self).filter { !$0.isEmpty }.joined(
+        separator: " · "
+      )
+      enabled = project.available
+      cell.accessoryType = .disclosureIndicator
+    }
+    var config = cell.defaultContentConfiguration()
+    config.text = title
+    config.textProperties.numberOfLines = 0
+    config.secondaryText = detail
+    config.secondaryTextProperties.numberOfLines = 0
+    config.image = image.flatMap(UIImage.init(systemName:))
+    cell.contentConfiguration = config
+    cell.accessibilityTraits = enabled ? .button : .staticText
+    cell.accessibilityLabel = title
+    cell.accessibilityValue = detail
+    cell.selectionStyle = enabled ? .default : .none
+    return cell
+  }
+
+  override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+    tableView.deselectRow(at: indexPath, animated: true)
+    guard let page, items.indices.contains(indexPath.row) else { return }
+    switch items[indexPath.row] {
+    case .local: perform(["action": "local"])
+    case .signIn: perform(["action": "sign-in"])
+    case .register: perform(["action": "sign-up"])
+    case .create: prompt(create: true)
+    case .previous: filter(category: page.category, offset: max(0, page.offset - 24))
+    case .next: filter(category: page.category, offset: page.offset + page.rows.count)
+    case .retry: workspace.run("navigate", ["action": "reload"])
+    case .message: break
+    case .project(let row):
+      guard row.available else { return }
+      perform(["action": "open", "projectId": row.id.wire])
+    }
+  }
+}

@@ -22,7 +22,10 @@ final class WorkspaceEdgeControls: UIView {
     for button in [focus, mode, insert, back, more, save] {
       var configuration: UIButton.Configuration
       if #available(iOS 26.0, *) { configuration = .glass() }
-      else { configuration = .tinted() }
+      else {
+        configuration = .tinted()
+        configuration.background.visualEffect = UIBlurEffect(style: .systemMaterial)
+      }
       configuration.cornerStyle = .capsule
       button.configuration = configuration
       addSubview(button)

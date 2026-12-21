@@ -36,7 +36,7 @@ final class GuestAssets {
         server.start(queue: queue)
     }
 
-    private static func receive(_ client: NWConnection, data: Data, root: URL) {
+    nonisolated private static func receive(_ client: NWConnection, data: Data, root: URL) {
         client.receive(minimumIncompleteLength: 1, maximumLength: 16384) { next, _, done, error in
             guard let next, !next.isEmpty, error == nil, data.count + next.count <= 16384 else {
                 client.cancel()
@@ -55,7 +55,7 @@ final class GuestAssets {
                 client.cancel()
                 return
             }
-            let url = root.appendingPathComponent(path.hasPrefix("/projects/") ? "index.html" : String(path.dropFirst()))
+            let url = root.appendingPathComponent((path == "/" || path.hasPrefix("/projects/") || path == "/search" || path == "/sign-in" || path == "/sign-up") ? "index.html" : String(path.dropFirst()))
             let body = try? Data(contentsOf: url, options: .mappedIfSafe)
             let ext = url.pathExtension
             let mime = ["js":"text/javascript", "css":"text/css", "wasm":"application/wasm", "woff2":"font/woff2",

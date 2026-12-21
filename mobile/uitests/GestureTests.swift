@@ -114,14 +114,15 @@ final class GestureTests: XCTestCase {
     XCTAssertTrue(files.waitForExistence(timeout: 10))
     app.navigationBars.buttons.element(boundBy: 0).tap()
     XCTAssertTrue(app.navigationBars["Projects"].waitForExistence(timeout: 10))
-    XCTAssertTrue(app.buttons["Start writing"].waitForExistence(timeout: 10))
+    // UIKit exposes the native action as a table cell. Expo exposes a button.
+    XCTAssertTrue(control("Start writing", in: app).waitForExistence(timeout: 10))
     app.buttons["Project actions"].tap()
     XCTAssertTrue(app.buttons["Open workspace link"].waitForExistence(timeout: 5))
     capture("projects-native-menu", in: app)
     app.buttons["Open workspace link"].tap()
     XCTAssertTrue(app.alerts["Open workspace link"].waitForExistence(timeout: 5))
     app.alerts.buttons["Cancel"].tap()
-    app.buttons["Start writing"].tap()
+    control("Start writing", in: app).tap()
     XCTAssertTrue(files.waitForExistence(timeout: 10))
   }
 
@@ -165,7 +166,11 @@ final class GestureTests: XCTestCase {
     app.buttons["Hide keyboard"].tap()
     app.buttons["Save"].tap()
     XCTAssertTrue(app.buttons["Save"].waitForNonExistence(timeout: 10))
-    app.buttons["Back"].tap()
+    // The system back chevron can take the previous folder title as its
+    // accessibility label. It remains icon-only on screen.
+    let returnToFolder = app.navigationBars.buttons.matching(
+      NSPredicate(format: "label IN %@", ["Back", String(folder)])).firstMatch
+    returnToFolder.tap()
     let note = files.cells.containing(.staticText, identifier: "First note.mdx").firstMatch
     XCTAssertTrue(note.waitForExistence(timeout: 10))
     note.tap()
@@ -173,7 +178,7 @@ final class GestureTests: XCTestCase {
     choose("Rendered", in: app)
     XCTAssertTrue(control("A line saved locally", in: app).waitForExistence(timeout: 10))
     capture("reopened-note-rendered", in: app)
-    app.buttons["Back"].tap()
+    returnToFolder.tap()
     XCTAssertTrue(app.navigationBars[String(folder)].waitForExistence(timeout: 5), app.debugDescription)
     XCTAssertTrue(files.cells.containing(.staticText, identifier: "First note.mdx").firstMatch.waitForExistence(timeout: 10), app.debugDescription)
     capture("return-to-folder", in: app)
@@ -330,7 +335,7 @@ final class GestureTests: XCTestCase {
     XCTAssertFalse(app.buttons["Save"].exists, "Start with a clean disposable guest note.")
     drag(app, end: 0.2, hold: 0.3)
     XCTAssertTrue(app.buttons["File actions"].exists)
-    XCTAssertFalse(app.buttons["Start writing"].exists)
+    XCTAssertFalse(control("Start writing", in: app).exists)
     drag(app, end: 0.95)
     let files = app.tables["Project files and folders"]
     XCTAssertTrue(files.waitForExistence(timeout: 10))
@@ -350,7 +355,7 @@ final class GestureTests: XCTestCase {
     drag(app, end: 0.95)
     XCTAssertTrue(app.buttons["Save"].exists)
     XCTAssertTrue(app.buttons["File actions"].exists)
-    XCTAssertFalse(app.buttons["Start writing"].exists)
+    XCTAssertFalse(control("Start writing", in: app).exists)
     app.buttons["Save"].tap()
     XCTAssertTrue(app.buttons["Save"].waitForNonExistence(timeout: 10))
     choose("Rendered", in: app)

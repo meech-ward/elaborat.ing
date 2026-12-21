@@ -1506,6 +1506,9 @@ export function WorkspaceSession({
     setNotice(null);
     try {
       const outcome = await saveSourceText(displayName, text);
+      // WebKit hands the download to a system share sheet. The user may
+      // cancel it after the anchor click, so the web layer can't report success.
+      if (outcome.status === "saved" && outcome.method === "download" && document.documentElement.dataset.nativeExport === "1") return;
       if (outcome.status !== "cancelled") {
         setNotice(
           outcome.method === "file-picker"
@@ -1631,7 +1634,7 @@ export function WorkspaceSession({
     ...(onDuplicate ? [{ label: "Duplicate", shortcut: duplicateKey.label, keyShortcuts: duplicateKey.aria, disabled: pendingShown || Boolean(review), onSelect: onDuplicate }] : []),
     // Read-only, the file follows its saved copy by itself.
     ...(readOnly ? [] : [{ label: "Reload", disabled: pendingShown || Boolean(review) || !openFile.path, onSelect: () => void doReload(openFile) }]),
-    { label: "Export", disabled: pendingShown, onSelect: () => void handleExport() },
+    { id: "export-document", label: "Export", disabled: pendingShown, onSelect: () => void handleExport() },
     ...(isNote ? [
       { label: "Export to Notion", disabled: pendingShown, onSelect: () => void openDocumentExport('notion') },
       { label: "Export to Google Docs", disabled: pendingShown, onSelect: () => void openDocumentExport('google-docs') },

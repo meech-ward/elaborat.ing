@@ -33,7 +33,7 @@ const clampZoom = (zoom: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom))
 
 const centre = (area: CanvasArea) => ({ x: area.left + area.width / 2, y: area.top + area.height / 2 });
 
-/** The smallest zoom a scene opens at, so its shapes and words stay readable. */
+/** The starting scale for large scenes that need panning. */
 export const READABLE_ZOOM = 0.6;
 
 /**
@@ -51,13 +51,16 @@ export const OPENING_MARGIN = {
 export type OpeningMargin = (typeof OPENING_MARGIN)[keyof typeof OPENING_MARGIN];
 
 /**
- * The zoom and scroll a scene opens at: fitted inside the area, less the
- * margin, never above 100%, with its middle in the middle of the area. A
- * scene that would fit only below READABLE_ZOOM opens at that zoom instead,
- * with its top left corner (in each direction it does not fit) at the
- * margin, so its shapes stay readable. Null when the area has no room.
+ * Center scenes that fit. Allow up to two extra zoom steps on a touch
+ * canvas so a short flow doesn't lose its final box off the right edge.
+ * When fitting would make the labels too small, start at a readable zoom
+ * in the top left. Explicit Fit still shows the entire scene.
  */
 export function openingViewport(bounds: SceneBounds, area: CanvasArea, margin: OpeningMargin = OPENING_MARGIN.default): CanvasViewport | null {
+  if (margin.x === OPENING_MARGIN.touch.x && margin.y === OPENING_MARGIN.touch.y) {
+    const fitted = fitViewport(bounds, area, margin);
+    if (fitted && fitted.zoom >= READABLE_ZOOM - 2 * ZOOM_STEP) return fitted;
+  }
   return fitViewport(bounds, area, margin, READABLE_ZOOM);
 }
 

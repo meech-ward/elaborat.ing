@@ -10,6 +10,8 @@ const listeners = new Set<() => void>();
 const media = () => query ??= window.matchMedia(compactWorkbenchQuery);
 const changed = () => { for (const listener of listeners) listener(); };
 function compact() {
+  // A native project browser owns the file hierarchy even in a wide iPad window.
+  if (document.documentElement.dataset.nativeEditorLayout === "1") return true;
   if (media().matches) return true;
   const geometry = window.__elaboratingGeometry;
   if (!geometry?.regions?.some(region => region.kind === "division")) return false;

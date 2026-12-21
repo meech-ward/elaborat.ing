@@ -7,7 +7,40 @@ are in [platform notes](platform-notes.md).
 
 ## Shape
 
-The [React Native iPhone app](../mobile/README.md) hosts the same deployed
+**Apple host decision.** The [Swift application](apple-delivery.md) under
+`apple/` is the iPhone and iPad replacement in development. UIKit owns
+navigation, search, sheets and device-edge controls. One persistent
+`WKWebView` keeps the trusted workbench alive between native destinations.
+The web editor retains ownership of text, drawing, revision and sync state.
+The Swift app reads legacy SQLite drafts only during recovery and requests
+a durable write through the existing revision-checked source adapter.
+A native folder retains the pages it displayed while the file inventory
+version is unchanged. Every command still requires the latest scope.
+The `nativeEditorLayout` capability lets the tablet use native navigation
+without also presenting a desktop file explorer. The project browser offers
+file operations only when the shared inventory advertises `canManage`.
+Rename and move use the same planner as the explorer. A delete preview
+keeps its revision and affected paths in the workbench. The phone receives
+counts and a single-use confirmation ID. A new inventory or a changed
+plan requires another review. A local import copies UTF-8 text from the
+system Files picker and requests a new file with no previous revision.
+
+The Swift host keeps a search result's return destination in UIKit.
+The corresponding router history index and query stay inside WebKit.
+A completed Back restores that entry. A cancelled gesture leaves the
+editor and history untouched. The appearance sheet applies changes through
+the existing appearance provider so it shares persistence and palettes.
+
+Retain the previous scene configuration and delegate name. An upgrade can
+restore a scene without asking the application delegate for a new one.
+The scrollable document lives inside a WebKit element, so UIKit cannot
+infer its offset from the outer scroll view. A UIKit material protects
+status symbols when scrolling hides the navigation bar. Earlier systems
+also use it under the transparent navigation bar. Full screen and canvas
+remove the material entirely. The workbench sends scroll direction changes
+and UIKit animates the navigation bar.
+
+**Installed clients.** The [React Native iPhone app](../mobile/README.md) hosts the same deployed
 workbench as the web app. The native library, file finder, source input and
 comment sheet use versioned operations exposed by the trusted top document.
 The workbench owns authentication, access checks, document history, sync
@@ -21,7 +54,7 @@ explains how native input and shared document operations work together.
 The [Mac proposal](macos-plan.md) applies that principle to SwiftUI windows
 and a shared editor pane. It is an option for future work.
 
-**Native navigation and source (December 2026 decision).**
+**Native navigation and source in the Expo client.**
 The iPhone shell uses UIKit's `UINavigationController` for Projects, project
 files, folders and the open document, through a local Expo view module. UIKit owns the bar,
 push/pop animation and interactive back gesture. The adapter retains the

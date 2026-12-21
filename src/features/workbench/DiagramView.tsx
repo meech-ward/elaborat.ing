@@ -712,9 +712,9 @@ export function DiagramView({
       {/* The saved state, the diagram's counts and the last notice, for
           screen readers: Save and the tab's unsaved dot show it on screen. */}
       <div aria-live="polite" className="sr-only">
-        <span>{dirty ? "Unsaved changes" : "Saved"}</span>
+        <span>{dirty ? "Unsaved changes. " : "Saved. "}</span>
         <span>
-          {scene.elements.length} elements · {conflicts.length} conflicts
+          {scene.elements.length} elements · {conflicts.length} conflicts.{" "}
         </span>
         {saving && <span>Saving…</span>}
         {notice && <span>{notice}</span>}

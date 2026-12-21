@@ -1,9 +1,29 @@
 import UIKit
 
 /// A real project destination, independent of the persistent editor view.
-final class WorkspaceProjectController: UITableViewController, UISearchResultsUpdating {
+final class WorkspaceProjectController: UITableViewController, UISearchResultsUpdating, UISearchControllerDelegate {
   var action: (([String: Any]) -> Void)?
+  var itemMenu: ((String, Bool) -> UIMenu?)?
+  var importDocument: (() -> Void)?
+  private var canManage = false
   private var rows: [[String: Any]] = []
+  var openPath: String? {
+    didSet {
+      guard openPath != oldValue, isViewLoaded else { return }
+      for index in tableView.indexPathsForVisibleRows ?? [] where rows.indices.contains(index.row) {
+        if let cell = tableView.cellForRow(at: index), let path = rows[index.row]["path"] as? String {
+          mark(cell, path: path)
+        }
+      }
+    }
+  }
+
+  private func mark(_ cell: UITableViewCell, path: String) {
+    let current = openPath == path
+    cell.accessoryType = current ? .checkmark : .disclosureIndicator
+    if current { cell.accessibilityTraits.insert(.selected) }
+    else { cell.accessibilityTraits.remove(.selected) }
+  }
   private var folder = ""
   private var createKey = ""
   private var hasMore = false
@@ -13,8 +33,14 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
   private var hasQuery: Bool { !query.isEmpty }
   private var applyingState = false
   private var visible = false
-  private var unfilteredScroll: CGFloat = 0
-  private var pendingScroll: CGFloat? = 0
+  private struct Position {
+    let distance: CGFloat
+    var path: String?
+    var offset: CGFloat = 0
+  }
+
+  private var unfilteredScroll = Position(distance: 0)
+  private var pendingScroll: Position? = Position(distance: 0)
   private let search = UISearchController(searchResultsController: nil)
 
   init() { super.init(style: .plain) }
@@ -28,15 +54,38 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
     search.obscuresBackgroundDuringPresentation = false
     search.searchBar.placeholder = "Search project files"
     search.searchResultsUpdater = self
-    navigationItem.searchController = search
+    search.delegate = self
     navigationItem.hidesSearchBarWhenScrolling = true
     if #available(iOS 26.0, *) {
+      navigationItem.searchController = search
       navigationItem.preferredSearchBarPlacement = .integratedButton
       tableView.topEdgeEffect.style = .soft
     }
     navigationItem.backButtonDisplayMode = .minimal
     definesPresentationContext = true
   }
+  private lazy var searchButton: UIBarButtonItem = {
+    let button = UIBarButtonItem(image: UIImage(systemName: "magnifyingglass"), primaryAction: UIAction { [weak self] _ in
+      guard let self else { return }
+      self.navigationItem.hidesSearchBarWhenScrolling = false
+      self.navigationItem.searchController = self.search
+      self.navigationController?.navigationBar.layoutIfNeeded()
+      self.search.searchBar.becomeFirstResponder()
+    })
+    button.accessibilityLabel = "Search"
+    return button
+  }()
+
+  func didPresentSearchController(_ searchController: UISearchController) {
+    searchController.searchBar.becomeFirstResponder()
+  }
+
+  func didDismissSearchController(_ searchController: UISearchController) {
+    guard visible else { return }
+    if #unavailable(iOS 26.0) { navigationItem.searchController = nil }
+    if hasQuery { action?(["action": "projectSearch", "id": ""]) }
+  }
+
   private func prompt(_ kind: String, title: String) {
     guard !busy, !createKey.isEmpty else { return }
     let key = createKey, directory = folder
@@ -56,33 +105,52 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
     present(alert, animated: true)
   }
 
-  private lazy var addButton: UIBarButtonItem = {
+  private lazy var addButton = makeAddButton()
+
+  private func makeAddButton() -> UIBarButtonItem {
     let entries = [("mdx", "New note", "doc.text"), ("drawing", "New drawing", "pencil.tip.crop.circle"),
                    ("diagram", "New diagram", "point.3.connected.trianglepath.dotted"), ("folder", "New folder", "folder.badge.plus")]
-    let actions = entries.map { kind, title, image in
+    var actions = entries.map { kind, title, image in
       UIAction(title: title, image: UIImage(systemName: image)) { [weak self] _ in self?.prompt(kind, title: title) }
+    }
+    if canManage, let importDocument {
+      actions.append(UIAction(title: "Import from Files", image: UIImage(systemName: "square.and.arrow.down")) { _ in
+        importDocument()
+      })
     }
     let button = UIBarButtonItem(image: UIImage(systemName: "plus"), menu: UIMenu(children: actions))
     button.accessibilityLabel = "Add to project"
     return button
-  }()
+  }
 
   func update(_ data: [String: Any]) {
     loadViewIfNeeded()
     let nextFolder = data["folder"] as? String ?? ""
     let nextQuery = data["query"] as? String ?? ""
+    let nextRows = data["rows"] as? [[String: Any]] ?? []
+    let rowsChanged = !(rows as NSArray).isEqual(to: nextRows)
+    let nextBusy = data["busy"] as? Bool ?? false
+    let loadingChanged = nextBusy != busy
     if nextQuery != query {
-      if !hasQuery { unfilteredScroll = scrollDistance }
+      if !hasQuery { unfilteredScroll = position }
       query = nextQuery
-      pendingScroll = hasQuery ? 0 : unfilteredScroll
+      pendingScroll = hasQuery ? Position(distance: 0) : unfilteredScroll
+    } else if rowsChanged && visible && pendingScroll == nil && !tableView.isDragging {
+      pendingScroll = position
     }
-    let previousRows = rows as NSArray
-    rows = data["rows"] as? [[String: Any]] ?? []
+    rows = nextRows
     folder = nextFolder
     title = folder.isEmpty ? (data["title"] as? String ?? "Project") : folder.components(separatedBy: "/").last
-    busy = data["busy"] as? Bool ?? false
+    busy = nextBusy
     createKey = data["createKey"] as? String ?? ""
-    navigationItem.rightBarButtonItem = createKey.isEmpty ? nil : addButton
+    let nextManage = data["canManage"] as? Bool == true
+    if nextManage != canManage {
+      canManage = nextManage
+      addButton = makeAddButton()
+    }
+    var items = createKey.isEmpty ? [] : [addButton]
+    if #unavailable(iOS 26.0) { items.append(searchButton) }
+    navigationItem.rightBarButtonItems = items
     addButton.isEnabled = !busy
     error = data["error"] as? String
     navigationItem.prompt = rows.isEmpty ? nil : error
@@ -92,22 +160,33 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
       search.searchBar.text = query
       applyingState = false
     }
-    if rows.isEmpty || !previousRows.isEqual(to: rows) || tableView.numberOfRows(inSection: 0) != rowCount {
+    if rows.isEmpty || rowsChanged || loadingChanged && hasMore || tableView.numberOfRows(inSection: 0) != rowCount {
       tableView.reloadData()
     }
     restoreScroll()
   }
 
-  // Each folder has its own controller. Store distance from the first
-  // row, not a raw offset measured before UIKit installs the search bar
-  // and safe area. Otherwise row one can land behind the status bar.
-  private var scrollDistance: CGFloat {
-    max(0, tableView.contentOffset.y + tableView.adjustedContentInset.top)
+  // Keep a visible row fixed across insertions, pagination and safe area changes.
+  // When that file goes away, fall back to the distance from the list's start.
+  private var position: Position {
+    let distance = max(0, tableView.contentOffset.y + tableView.adjustedContentInset.top)
+    guard distance > 0,
+          let index = tableView.indexPathsForVisibleRows?.first(where: {
+            rows.indices.contains($0.row) && tableView.rectForRow(at: $0).maxY > distance
+          }) else { return Position(distance: distance) }
+    return Position(distance: distance, path: rows[index.row]["path"] as? String,
+                    offset: distance - tableView.rectForRow(at: index).minY)
   }
+
   private func restoreScroll() {
-    guard visible, !busy, let distance = pendingScroll else { return }
+    guard visible, !busy, let anchor = pendingScroll else { return }
     pendingScroll = nil
     tableView.layoutIfNeeded()
+    var distance = anchor.distance
+    if let path = anchor.path, let index = rows.firstIndex(where: { $0["path"] as? String == path }) {
+      let rect = tableView.rectForRow(at: IndexPath(row: index, section: 0))
+      distance = rect.minY + min(anchor.offset, max(0, rect.height - 1))
+    }
     let top = -tableView.adjustedContentInset.top
     let bottom = tableView.contentSize.height + tableView.adjustedContentInset.bottom - tableView.bounds.height
     tableView.setContentOffset(CGPoint(x: 0, y: max(top, min(top + distance, bottom))), animated: false)
@@ -118,7 +197,7 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
     restoreScroll()
   }
   override func viewWillDisappear(_ animated: Bool) {
-    if visible && !busy { pendingScroll = scrollDistance }
+    if visible && !rows.isEmpty { pendingScroll = position }
     visible = false
     super.viewWillDisappear(animated)
   }
@@ -169,6 +248,7 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
       content.text = busy ? "Loading files…" : "Load more files"
       content.image = UIImage(systemName: "ellipsis")
       cell.accessoryType = .none
+      cell.accessibilityTraits.remove(.selected)
     } else {
       let row = rows[indexPath.row]
       let path = row["path"] as? String ?? ""
@@ -179,11 +259,19 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
       let parent = path.split(separator: "/").dropLast().joined(separator: "/")
       content.secondaryText = search.isActive && !parent.isEmpty ? parent : nil
       content.image = UIImage(systemName: ["folder": "folder", "note": "doc.text", "diagram": "point.3.connected.trianglepath.dotted", "drawing": "pencil.tip.crop.circle", "image": "photo"][kind] ?? "doc")
-      cell.accessoryType = .disclosureIndicator
+      mark(cell, path: path)
     }
     cell.contentConfiguration = content
     return cell
   }
+  override func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath,
+                          point: CGPoint) -> UIContextMenuConfiguration? {
+    guard canManage, !busy, rows.indices.contains(indexPath.row),
+          let path = rows[indexPath.row]["path"] as? String,
+          let menu = itemMenu?(path, rows[indexPath.row]["kind"] as? String == "folder") else { return nil }
+    return UIContextMenuConfiguration(identifier: path as NSString, previewProvider: nil) { _ in menu }
+  }
+
   override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
     tableView.deselectRow(at: indexPath, animated: true)
     if rows.isEmpty {
@@ -191,6 +279,7 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
       else if !busy && error != nil { action?(["action": "reload"]) }
       return
     }
+    guard indexPath.row <= rows.count else { return }
     if indexPath.row == rows.count { action?(["action": "moreFiles"]); return }
     guard let path = rows[indexPath.row]["path"] as? String else { return }
     let isFolder = rows[indexPath.row]["kind"] as? String == "folder"

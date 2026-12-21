@@ -2,10 +2,12 @@ import { useLayoutEffect, useMemo, useRef } from "react"
 import * as z from "zod/mini"
 import { observeMobileWorkspaceInput } from "./mobileWorkspaceInput"
 import type { ProjectEntryKind, ProjectScope } from "../../../shared/projectBrowser"
+import { actionRequests, fileActionHandler, type FileActions } from "./mobileFileActions"
 import { projectPage } from "./projectBrowser"
 import { kindForPath } from "./session"
 
 const request = z.discriminatedUnion("action", [
+  ...actionRequests,
   z.object({ action: z.literal("probe") }),
   z.object({ action: z.literal("create"), key: z.uuid(), folder: z.string().check(z.maxLength(1024)),
     kind: z.enum(["mdx", "drawing", "diagram", "folder"]), name: z.string().check(z.maxLength(1024)) }),
@@ -29,9 +31,9 @@ function mobileFilePage(paths: Iterable<string>, query: string, offset: number) 
 }
 
 type Create = (target: { kind: ProjectEntryKind; dir: string }, name: string) => Promise<void>
-type Inventory = { create?: Create; directories?: string[]; visible: string[]; drafts: string[]; open: (path: string) => void }
+type Inventory = { manage?: FileActions; create?: Create; directories?: string[]; visible: string[]; drafts: string[]; open: (path: string) => void }
 
-export function answerMobileFiles(raw: unknown, scope: ProjectScope, inventory: Inventory) {
+export function answerMobileFiles(raw: unknown, scope: ProjectScope, inventory: Inventory, perform = fileActionHandler()) {
   const parsed = request.safeParse(raw)
   if (!parsed.success) return null
   const data = parsed.data
@@ -51,6 +53,10 @@ export function answerMobileFiles(raw: unknown, scope: ProjectScope, inventory: 
     return true
   }
   if (data.action === "browse") return projectPage([...visible, ...drafts], inventory.directories ?? [], data.folder, data.query, data.offset)
+  if (data.action !== "search") {
+    if (!scope.canManage || !inventory.manage) return null
+    return perform(data, inventory, inventory.manage)
+  }
   // A pending tab with no saved file is already visible in the explorer.
   function *paths() { yield* visible; yield* drafts }
   return mobileFilePage(paths(), data.query, data.offset)
@@ -64,30 +70,32 @@ type MobileFiles = Inventory & {
   problem: string | null
 }
 
-export function useMobileFiles({ enabled, projectId, href, visible, drafts, open, title, directories = [], problem, create }: MobileFiles) {
+export function useMobileFiles({ enabled, projectId, href, visible, drafts, open, title, directories = [], problem, create, manage }: MobileFiles) {
   const inventoryKey = JSON.stringify([visible, drafts, directories])
   // A list update refreshes the native destination without replacing its route.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const version = useMemo(() => crypto.randomUUID(), [inventoryKey])
   const canCreate = !!create
-  const names = useRef({ visible, drafts, open, directories, create })
-  useLayoutEffect(() => { names.current = { visible, drafts, open, directories, create } }, [visible, drafts, open, directories, create])
+  const canManage = !!manage
+  const names = useRef({ visible, drafts, open, directories, create, manage })
+  useLayoutEffect(() => { names.current = { visible, drafts, open, directories, create, manage } }, [visible, drafts, open, directories, create, manage])
   useLayoutEffect(() => {
     if (problem) window.dispatchEvent(new CustomEvent("elaborating:project-status:v1", { detail: { projectId, title: title ?? "Project", loading: false, error: problem.slice(0, 2000) } }))
     if (!enabled || window !== window.top || !navigator.userAgent.includes("ElaboratingMobile/")) return
     const route = location.pathname
+    const perform = fileActionHandler()
     let scope: ProjectScope | null = null
     const input = observeMobileWorkspaceInput("files", () => update())
     function update(checkNow = false) {
       const available = input.allows(checkNow)
       if (available === Boolean(scope)) return
-      scope = available ? { key: crypto.randomUUID(), route, projectId, title, version, canCreate } : null
+      scope = available ? { key: crypto.randomUUID(), route, projectId, title, version, canCreate, canManage } : null
       window.dispatchEvent(new Event("elaborating:file-availability:v1"))
     }
     const handle = (event: Event) => {
       if (location.pathname !== route || !(event instanceof CustomEvent) || typeof event.detail?.reply !== "function") return
       update(event.detail.action !== "search" && event.detail.action !== "browse")
-      event.detail.reply(scope ? answerMobileFiles(event.detail, scope, names.current) : null)
+      event.detail.reply(scope ? answerMobileFiles(event.detail, scope, names.current, perform) : null)
     }
     window.addEventListener("elaborating:file-request:v1", handle)
     update()
@@ -96,5 +104,5 @@ export function useMobileFiles({ enabled, projectId, href, visible, drafts, open
       window.removeEventListener("elaborating:file-request:v1", handle)
       window.dispatchEvent(new Event("elaborating:file-availability:v1"))
     }
-  }, [enabled, projectId, href, title, version, problem, canCreate])
+  }, [enabled, projectId, href, title, version, problem, canCreate, canManage])
 }

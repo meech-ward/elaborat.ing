@@ -1,0 +1,90 @@
+# elaborat.ing for iPhone and iPad
+
+Open `Elaborating.xcodeproj` in Xcode. The Swift 6 application supports iOS
+16.4 and later. WorkspaceKit is a local package. The application uses the
+UIKit file list and edge controls in `mobile/modules/workspace-navigation/ios`
+as Swift sources. Building this target requires neither the Expo runtime nor
+CocoaPods.
+
+## Local verification
+
+From this directory with Xcode selected, run
+
+```sh
+swift format lint -s -r App UITests/Journeys.swift WorkspaceKit/Sources WorkspaceKit/Tests
+swift test --package-path WorkspaceKit -Xswiftc -warnings-as-errors
+swift test --package-path WorkspaceKit -c release -Xswiftc -warnings-as-errors
+xcodebuild -project Elaborating.xcodeproj -scheme Elaborating \
+  -destination 'generic/platform=iOS Simulator' build
+```
+
+The default workspace is the build 4 mobile preview. Keep its HTTPS origin
+and bundle identifier intact for an upgrade. Switching to a different
+origin creates a different web storage partition. Keep any existing build
+with unsynced work installed until a tested migration is available.
+
+### Separate hardware test application
+
+Build with the following overrides for a disposable guest test. Supply a
+local Apple development team and connected device in Xcode. The alternate
+bundle and scheme keep TestFlight storage and callback routing separate.
+
+```sh
+xcodebuild -project Elaborating.xcodeproj -scheme Elaborating \
+  -destination "platform=iOS,id=$DEVICE_ID" -derivedDataPath build/qa \
+  DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+  PRODUCT_BUNDLE_IDENTIFIER=ing.elaborat.mobile.SwiftQA \
+  WORKSPACE_SCHEME=elaborating-qa CODE_SIGN_ENTITLEMENTS=Configuration/QA.entitlements build
+xcrun devicectl device install app --device "$DEVICE_ID" build/qa/Build/Products/Debug-iphoneos/Elaborating.app
+xcodebuild -project UITests/Journeys.xcodeproj -scheme Journeys \
+  -destination "platform=iOS,id=$DEVICE_ID" DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+  -parallel-testing-enabled NO test
+```
+
+The test runner targets the alternate bundle on a phone. This configuration
+has no Associated Domains entitlement. Use a correctly provisioned release
+candidate for passkeys, OAuth callbacks and universal links.
+
+### Isolated on-device editor
+
+For a complete local guest test without publishing the web editor, run
+`bun run build:browser-test` at the repository root. From this directory
+run the following with your development team selected.
+
+```sh
+export GUEST_DERIVED_DATA="$(mktemp -d)/Build"
+APPLE_TEAM_ID="$APPLE_TEAM_ID" bash QA/build-guest.sh
+xcrun devicectl device install app --device "$DEVICE_ID" \
+  "$GUEST_DERIVED_DATA/Build/Products/Debug-iphoneos/Elaborating.app"
+```
+
+The builder stages a separate source copy and the lab's loopback-only
+server outside the release project. Only the QA bundle can select this
+origin. The library and comment fixtures use synthetic accounts. They
+exercise presentation and request handling without contacting a service.
+Use the Journeys command above on that installation. The hosted QA variant
+does not include those fixture pages.
+
+### Release verification
+
+Run `bun QA/verify-release.ts --host-only` before archiving. Run
+`bun QA/verify-release.ts /path/to/Elaborating.xcarchive` on the signed
+candidate. Both commands are read-only. They verify the hosted workbench's
+compatibility marker, the callback paths and credential associations.
+The second checks the code signature, team, bundle, upgrade origin,
+embedded resources and signed Associated Domains. A missing compatibility
+marker leaves the standard web interface in control on the device.
+Do not use the Expo release script for this target.
+
+### Simulator upgrade
+
+Use a dedicated simulator with disposable guest data. Install a legacy
+simulator build, create a folder and note, capture their names and contents,
+then install the Swift build over it without uninstalling. Match the workspace
+origin including the port. The simulator suite targets `ing.elaborat.mobile`.
+The localhost comparison fixture requires `WORKSPACE_HOST=localhost` and
+`WORKSPACE_PORT=8475` and a localhost certificate trusted by that simulator.
+Keep all local credentials, signing assets and result bundles outside Git.
+
+The [acceptance record](../docs/apple-delivery.md) distinguishes implemented
+code, verified journeys and remaining checks.

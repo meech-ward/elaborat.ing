@@ -13,6 +13,7 @@ import {
   parseAppearanceSetting,
 } from "./tokens";
 import type { Appearance, AppearanceSetting, ColorMode, ColorScheme, ThemeName } from "./tokens";
+import { installPreferences } from "./mobilePreferences";
 import "./themes.css";
 import "./palettes.css";
 import {
@@ -97,6 +98,13 @@ export function AppearanceProvider({
       return resetReading();
     }
   });
+  useEffect(() => {
+    if (!persist || window.top !== window || document.documentElement.dataset.nativePreferences !== "1") return;
+    return installPreferences(window, setting, reading, (next, preferences) => {
+      setSetting(next);
+      setReading(preferences);
+    });
+  }, [persist, setting, reading]);
   const resetReadingPreferences = useCallback(
     () => setReading(resetReading()),
     [],

@@ -31,7 +31,7 @@ export function useNativeFileHeader(header: Header) {
         { id: "comments", label: "Comments" },
         { id: "files", label: "Manage files" },
         { id: "focus", label: "Full screen" },
-        ...value.actions.map((a, i) => ({ id: `action:${i}`, label: a.label, disabled: a.disabled, destructive: a.destructive, checked: a.checked })),
+        ...value.actions.map((a, i) => ({ id: `action:${i}`, label: a.label, role: a.id === "export-document" ? "export-document" as const : undefined, disabled: a.disabled, destructive: a.destructive, checked: a.checked })),
       ],
     } : null
     const serialized = JSON.stringify(state)

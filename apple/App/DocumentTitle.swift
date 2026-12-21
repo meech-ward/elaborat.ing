@@ -1,0 +1,51 @@
+import UIKit
+
+/// VoiceOver reads the save status with the filename, even when only one
+/// line fits in a compact navigation bar.
+final class DocumentTitle: UIStackView {
+  private let name = UILabel()
+  private let status = UILabel()
+
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    axis = .vertical
+    alignment = .center
+    isAccessibilityElement = true
+    accessibilityTraits = .header
+    for label in [name, status] {
+      label.adjustsFontForContentSizeCategory = true
+      label.lineBreakMode = .byTruncatingMiddle
+      label.isAccessibilityElement = false
+      label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+      addArrangedSubview(label)
+    }
+    name.font = .preferredFont(forTextStyle: .subheadline)
+    status.font = .preferredFont(forTextStyle: .caption2)
+    status.textColor = .secondaryLabel
+  }
+
+  @available(*, unavailable)
+  required init(coder: NSCoder) { fatalError() }
+
+  func apply(_ document: DocumentState) {
+    name.text = document.title
+    status.text = document.status
+    accessibilityLabel = [document.title, document.status].compactMap(\.self).filter { !$0.isEmpty }.joined(
+      separator: ", "
+    )
+    updateStatusVisibility()
+  }
+
+  override func layoutSubviews() {
+    updateStatusVisibility()
+    super.layoutSubviews()
+  }
+
+  private func updateStatusVisibility() {
+    let hide =
+      traitCollection.verticalSizeClass == .compact
+      || traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+      || status.text?.isEmpty != false || name.font.lineHeight + status.font.lineHeight > 44
+    if status.isHidden != hide { status.isHidden = hide }
+  }
+}
