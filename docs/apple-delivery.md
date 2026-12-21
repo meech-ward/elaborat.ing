@@ -10,7 +10,7 @@ and upgrade comparisons. Swift Lab is an isolated guest experiment.
 The [mobile preview](https://mobile-preview.elaborat.ing) runs the editor
 from `bc67a33`. It includes the offline suggestion, callout text size and
 sign-in corrections. TestFlight still distributes React Native 0.2.0 (4).
-Swift 0.3.0 (5) has a development-signed archive built from `848e836`.
+Swift 0.3.0 (5) has a development-signed archive built from `bc1ecd3`.
 The [remaining checks](#remaining-release-checks) distinguish a simulator
 upgrade from the distributed app.
 
@@ -924,6 +924,51 @@ All 20 WorkspaceKit tests passed in Debug and Release. Swift formatting
 and the three release checker tests passed. The development-signed archive
 from `848e836` passed the host and archive checks in both the staging
 and local archive directories.
+
+### Returning to a comment draft
+
+The sheet restored the draft string but lost the selection when dismissed.
+A test typed “Check the map.”, moved left one character and typed “s”.
+Typing “ again” after reopening used to give “Check the maps. again”.
+The field now preserves the native text view's UTF-16 range with each draft.
+The same sequence produced “Check the maps again.”. Selecting the last “n”,
+closing the sheet and replacing the selection with “n soon” produced
+“Check the maps again soon.”. Posting cleared the draft and selection.
+
+The field limits its visible lines according to the available height and
+Dynamic Type. It scrolls internally, with a minimum height of 44 points.
+A short window at an accessibility size shows one editable line so that
+the passage remains visible above the keyboard. Done uses the checkmark
+at the upper right. Only the arrow in the composer posts a message.
+
+The accessibility audit originally flagged the quote's small touch area
+and the Done label's scaling. The quoted passage now has a separate
+accessibility label and value. Tests verify the original accented text
+and emoji, and check the quote, field and Send button against one another
+and the keyboard after rotation. A test also checks that the user can
+type another reply after retrying an interrupted send.
+
+The iOS 18.6 Pro Max passed the selection, retry, rotation and full
+accessibility checks. The last two also passed in Dark with Increase
+Contrast and Accessibility Extra Large. An earlier screenshot showed
+the quote hidden behind the field despite a successful keyboard check.
+The revised check includes the quote. Review of the new screenshots
+found both the quote and the active line visible in both landscapes.
+
+The 11-inch iPad Pro simulator on 18.6 passed the typing, selection,
+retry, swipe and rotation cases. Hiding the iPad keyboard before Done
+also preserved the insertion point. The first accessibility audit
+reported an unlabeled blank suggestion in the system keyboard's Typing
+Predictions row. One diagnostic rerun and two consecutive unmodified
+audits passed. No audit findings were filtered. The iPadOS 27.0 run
+was stopped under heavy system load before a test case began. The earlier
+tablet results on that version predate this change.
+
+The three interruption tests passed on a new simulator with this field.
+All 20 package tests passed in Debug and Release, as did Swift formatting,
+the three release checker tests and the hosted editor checks.
+The development-signed archive from `bc1ecd3` passed verification both
+before and after copying to the local archives directory.
 
 ### Remaining release checks
 
