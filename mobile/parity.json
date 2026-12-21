@@ -154,7 +154,7 @@
     "name": "iPhone source editor and typing recovery",
     "delivery": "native",
     "surfaces": ["apple/App/Editor.swift", "apple/App/DraftRecovery.swift", "apple/WorkspaceKit/Sources/WorkspaceKit/RecoveryJournal.swift", "shared/sourceContract.ts", "mobile/src/SourceEditorSheet.tsx", "mobile/src/sourceRecovery.ts", "mobile/src/sourceJournal.ts", "src/features/workbench/mobileSource.ts", "src/features/source/TouchSourceEditor.tsx", "shared/sourceText.ts"],
-    "checks": ["tests/mobile/source.spec.ts", "mobile/src/sourceSession.test.ts", "mobile/src/sourceJournal.test.ts", "src/features/source/touchText.test.ts", "src/features/workbench/mobileSource.test.ts"],
-    "deviceCheck": "Run testSourceFormattingAndRotation with the software keyboard to verify the selected Markdown through undo, redo, both landscape orientations and relaunch. Edit Markdown and D2 with the iPhone keyboard. Dictate, enter marked text, accept a completion, undo and save. Interrupt typing, restart and recover the draft; confirm a desktop change is preserved."
+    "checks": ["tests/mobile/source.spec.ts", "tests/mobile/apple-workbench.spec.ts", "tests/mobile/chrome.spec.ts", "mobile/src/sourceSession.test.ts", "mobile/src/sourceJournal.test.ts", "src/features/source/touchText.test.ts", "src/features/workbench/mobileSource.test.ts"],
+    "deviceCheck": "Open a short Source note. Keep the first line number beside the text when entering and exiting fullscreen or resizing an iPad window. Run testSourceFormattingAndRotation with the software keyboard to verify the selected Markdown through undo, redo, both landscape orientations and relaunch. Edit Markdown and D2 with the iPhone keyboard. Dictate, enter marked text, accept a completion, undo and save. Interrupt typing, restart and recover the draft; confirm a desktop change is preserved."
   }
 ]

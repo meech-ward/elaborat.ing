@@ -474,6 +474,46 @@ test.describe("Swift guest storage", () => {
   })
 })
 
+test("a short Source note keeps its line numbers aligned when only the native inset changes", async ({ page }) => {
+  const fake = await fakeSupabase(page, { origin: phoneBackend })
+  const id = crypto.randomUUID()
+  const owner = fake.server.remote(person.id)
+  await owner.createProject(id, "Field notes")
+  await owner.saveFiles(id, crypto.randomUUID(), [{ op: "put", path: "Trees.md", content: "Lemon tree" }])
+  await signedIn(page)
+  await install(page)
+  await page.setViewportSize({ width: 375, height: 772 })
+  await page.goto(phoneOrigin + "/projects/" + id + "/Trees.md")
+  const safe = { top: 32, bottom: 20, left: 0, right: 0 }
+  const inset = (top: number) => send(page, "geometry", {
+    ...safe, safe, top, restingTop: top, width: 375, height: 772, textScale: 1, regions: [],
+  })
+  const header = () => report(page, "chrome-state")
+  await expect.poll(header).toMatchObject({ path: "Trees.md" })
+  const { scope } = await header() as { scope: string }
+  await inset(86)
+  await send(page, "editor", { scope, id: "view:source" })
+  const source = page.getByRole("textbox", { name: "Source text" })
+  await expect(source).toHaveText("Lemon tree")
+  const number = page.locator(".cm-lineNumbers .cm-gutterElement").filter({ hasText: /^1$/ }).first()
+  const line = source.locator(".cm-line").first()
+  const aligned = async (top: number) => {
+    await expect(source).toHaveCSS("padding-top", top + "px")
+    await expect.poll(async () => {
+      const [a, b] = await Promise.all([number.boundingBox(), line.boundingBox()])
+      return a && b ? Math.abs(a.y - b.y) : Infinity
+    }).toBeLessThan(2)
+  }
+  await aligned(102)
+  await send(page, "editor", { scope, id: "focus" })
+  await aligned(48)
+  await send(page, "editor", { scope, id: "focus" })
+  await aligned(102)
+  await inset(53)
+  await aligned(69)
+  await expect.poll(header).toMatchObject({ scope, dirty: false })
+})
+
 const poses = [
   { width: 951, height: 669, pane: { x: 0, y: 0, width: 475, height: 669 }, division: { x: 475, y: 0, width: 16, height: 669 } },
   { width: 951, height: 669, pane: { x: 476, y: 0, width: 475, height: 669 }, division: { x: 460, y: 0, width: 16, height: 669 } },

@@ -58,11 +58,13 @@ test("native file actions use the active scope and report full-screen changes", 
   await page.evaluate(chromeCommandScript(phoneOrigin, scope(), "focus"))
   await expect(page.locator('.wb-app[data-focus="true"]')).toBeVisible()
   await expect.poll(() => focused.at(-1)).toBe(true)
+  await expect.poll(gutterOffset).toBeLessThan(2)
   // UIKit owns this button on installed iOS. The web content must not
   // duplicate it. Send the same scoped command the UIKit button sends.
   await expect(page.getByRole("button", { name: "Exit full screen", exact: true })).toHaveCount(0)
   await page.evaluate(chromeCommandScript(phoneOrigin, scope(), "focus"))
   await expect.poll(() => focused.at(-1)).toBe(false)
+  await expect.poll(gutterOffset).toBeLessThan(2)
   const documentScope = scope()
   // Native accessibility text sizes reach both engines without remounting
   // the file or scaling the canvas/window geometry.

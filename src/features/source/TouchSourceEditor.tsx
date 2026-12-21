@@ -280,8 +280,13 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
       EditorState.readOnly.of(Boolean(readOnly)), EditorView.editable.of(!readOnly),
     ]) })
   }, [readOnly])
+  // Fullscreen and window controls can change the first line's padding
+  // without resizing the editor. CodeMirror needs to realign its gutter.
+  useLayoutEffect(() => {
+    if (visible) view.current?.requestMeasure()
+  }, [visible, presentation.topInset])
   useEffect(() => {
-    if (visible) { view.current?.requestMeasure(); onShown?.() }
+    if (visible) onShown?.()
     else { used.current = false; usedText.current = false }
   }, [visible, onShown])
   useEffect(() => {
