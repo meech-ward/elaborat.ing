@@ -10,7 +10,7 @@ and upgrade comparisons. Swift Lab is an isolated guest experiment.
 The [mobile preview](https://mobile-preview.elaborat.ing) runs the editor
 from `bc67a33`. It includes the offline suggestion, callout text size and
 sign-in corrections. TestFlight still distributes React Native 0.2.0 (4).
-Swift 0.3.0 (5) has a development-signed archive built from `f4c0cac`.
+Swift 0.3.0 (5) has a development-signed archive built from `81842f4`.
 The [remaining checks](#remaining-release-checks) distinguish a simulator
 upgrade from the distributed app.
 
@@ -838,6 +838,59 @@ The development-signed archive of 0.3.0 (5) from `f4c0cac` passed the
 archive and host checks both before and after copying to the local
 archives directory. The preview, production site, physical phones and
 TestFlight builds were unchanged during this pass.
+
+### Native comments and permission changes
+
+The Swift sheet displayed a grabber while blocking interactive dismissal.
+Allowing a drag exposed a second problem on iOS 18.6. The medium sheet
+could expand for typing and then snap back after a drag. UIKit now has
+one large detent during entry and both heights for reading. Only a pending
+command blocks dismissal. A swipe uses the same draft handoff as Done.
+If the editor rejects a close after the drag, the sheet can restore the
+current discussion and report the error.
+
+Swift also kept its own draft after More actions transferred the text to
+the full discussion. Cancelling there could bring the discarded text back
+in the native composer. An accepted handoff now releases the matching copy.
+The C5 reply row uses a native multiline field with an adjacent Send button.
+The passage uses the accent color. The author initials yield space to the
+text at accessibility sizes.
+
+On an iOS 18.6 Pro Max simulator the Release app used the shared editor
+with synthetic accounts and a local HTTPS service. The commenter selected
+“shore” in “North shore survey”, closed and reopened the draft, and posted
+it. The stored anchor started at offset 6 and ended just before offset 11.
+The service stored a reply but returned HTTP 503. Retry returned success.
+The thread in the service and the visible discussion each had one copy.
+
+A system Open prompt delivered a link to a file in the other project
+during a reply. One Back tap led to its file list. The next led to Projects.
+The original discussion still had the unsent reply. This checks a running
+app in one window. The draft is held in memory. It does not establish
+recovery after termination.
+
+From More actions, cancelling in the full discussion left an empty native
+field on return. Posting there left a single copy of the message and an
+empty field. Changing the commenter to a viewer while the app was in the
+background left a readable discussion without a composer, post action or
+suggestion action. The service received no new reply from that transition.
+
+The isolated comment fixture checks swipe dismissal, retry, handoff and
+discard. A separate keyboard test rotates a three-line comment through
+both landscape directions and portrait. It checks the actual window,
+input and Send position and reopens the same draft. Both tests passed
+on the iPhone 16 Pro Max and 11-inch iPad Pro simulators on 18.6.
+The phone also passed a dark appearance rotation run. The first iPadOS
+27.0 run stopped during compilation under heavy Mac load. Reusing the
+built simulator runner with Xcode’s test-without-building action passed
+both tests on the 11-inch M5 iPad Pro simulator. Screenshots showed the
+multiline field and Send above the keyboard in each orientation.
+
+The 19 WorkspaceKit tests passed in both configurations. Swift formatting
+and three release checker tests passed. The development-signed 0.3.0 (5)
+archive from `81842f4` passed the host and archive checks before and after
+copying to the local archives directory. This pass used no physical devices
+and changed neither the hosted editor nor TestFlight.
 
 ### Remaining release checks
 
