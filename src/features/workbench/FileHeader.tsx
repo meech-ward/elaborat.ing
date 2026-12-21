@@ -65,7 +65,7 @@ export function FileHeader({
   status?: string;
   canInsert?: boolean;
 }) {
-  const storedStatus = useFileStatus(path);
+  const { storedStatus, accessNotice } = useFileStatus(path);
   const status = suppliedStatus ?? (save ? "Unsaved" : storedStatus);
   const showHistory = useFileHistory();
   const fileActions = showHistory ? [...actions, { label: "Version history", onSelect: () => showHistory(path) }] : actions;
@@ -73,7 +73,7 @@ export function FileHeader({
   const comments = useRef<HTMLDivElement>(null);
   const viewChanged = useRef(false);
   const native = useNativeFileHeader({ path, active, view, save, status, canInsert, actions: fileActions,
-    comments: () => comments.current?.querySelector<HTMLButtonElement>("[data-comments-toggle]")?.click() });
+    comments: accessNotice ? undefined : () => comments.current?.querySelector<HTMLButtonElement>("[data-comments-toggle]")?.click() });
   const desktop = useDesktopFrame();
   const headerElement = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {

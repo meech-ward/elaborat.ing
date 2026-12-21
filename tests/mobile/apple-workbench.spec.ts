@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs"
 import { expect, test, type Page } from "../browser/fixtures.ts"
-import { fakeSupabase, person, signedIn } from "../browser/fake-supabase.ts"
+import { fakeSupabase, person, quiet, signedIn } from "../browser/fake-supabase.ts"
 import { phoneBackend, phoneOrigin } from "./httpsWorkbench.ts"
 
 const bridge = readFileSync(new URL("../../apple/App/Workspace.js", import.meta.url), "utf8")
@@ -26,6 +26,124 @@ function send(page: Page, operation: string, input: Record<string, unknown>) {
 function report(page: Page, name: string) {
   return page.evaluate(name => (window as Window & { appleReports?: Record<string, unknown> }).appleReports?.[name], name)
 }
+
+test("the Swift header and folder disclose revoked access after a background change", async ({ page, appErrors }) => {
+  const fake = await fakeSupabase(page, { origin: phoneBackend })
+  const id = crypto.randomUUID()
+  const owner = fake.server.remote(crypto.randomUUID())
+  await owner.createProject(id, "Field notes")
+  await owner.saveFiles(id, crypto.randomUUID(), [{ op: "put", path: "Survey.md", content: "# North shore" }])
+  fake.server.share(id, person.id, "editor")
+  await signedIn(page)
+  await install(page)
+  await page.goto(phoneOrigin + "/projects/" + id + "/Survey.md")
+  const header = () => report(page, "chrome-state")
+  await expect.poll(header).toMatchObject({ status: "Synced", title: "Survey.md" })
+  const safe = { top: 62, bottom: 34, left: 0, right: 0 }
+  await send(page, "geometry", { ...safe, top: 108, restingTop: 108, safe, textScale: 1 })
+  await quiet(fake)
+  await send(page, "lifecycle", { active: false })
+  await owner.shareProject(id, person.id, null)
+  appErrors.expect("You can no longer change this project. Your work stays on this device.")
+  appErrors.expect("Not synced")
+  await send(page, "lifecycle", { active: true })
+  await expect.poll(() => fake.left).toContain("realtime:project:" + id)
+  await expect.poll(header).toMatchObject({ status: "On device only" })
+  await expect.poll(() => report(page, "project-status")).toMatchObject({ projectId: id, error: expect.stringContaining("Your work stays on this device") })
+  expect((await header() as { actions: { id: string }[] }).actions.some(item => item.id === "comments")).toBe(false)
+  const warning = page.locator(".wb-notice").filter({ hasText: "Your work stays on this device" })
+  await expect(warning).toBeVisible()
+  await expect.poll(async () => (await warning.boundingBox())!.y).toBeGreaterThanOrEqual(108)
+  const preview = page.frameLocator('iframe[title="Isolated document preview"]')
+  await expect(preview.getByRole("heading", { name: "North shore" })).toBeVisible()
+
+  // A re-invited viewer should get current content without formatting controls.
+  await send(page, "lifecycle", { active: false })
+  fake.server.share(id, person.id, "viewer")
+  await send(page, "lifecycle", { active: true })
+  await expect.poll(header).toMatchObject({ status: "View only", canInsert: false })
+  await expect(warning).toHaveCount(0)
+  const { scope } = await header() as { scope: string }
+  await send(page, "editor", { scope, id: "view:source" })
+  const text = page.locator(".cm-content:visible").first()
+  await expect(text).toHaveAttribute("contenteditable", "false")
+  await text.tap()
+  await expect(page.getByRole("toolbar", { name: "Source tools" })).toBeHidden()
+  await send(page, "editor", { scope: (await header() as { scope: string }).scope, id: "view:rendered" })
+
+  // Restoring an editor's access should re-enable editing in the same session.
+  await send(page, "lifecycle", { active: false })
+  fake.server.share(id, person.id, "editor")
+  await send(page, "lifecycle", { active: true })
+  await expect.poll(header).toMatchObject({ status: "Synced", actions: expect.arrayContaining([expect.objectContaining({ id: "comments" })]) })
+  await expect.poll(() => report(page, "project-status")).toMatchObject({ projectId: id, error: null })
+  await expect(warning).toHaveCount(0)
+  await expect(preview.getByRole("heading", { name: "North shore" })).toBeVisible()
+})
+
+test("the Swift conflict banner, comparison and retained copy clear the navigation bar", async ({ page, appErrors }) => {
+  appErrors.expect("was changed on another device too, so its sync stopped.")
+  appErrors.expect("Changed in two places: choose which version to keep")
+  const fake = await fakeSupabase(page, { origin: phoneBackend })
+  const id = crypto.randomUUID()
+  const owner = fake.server.remote(person.id)
+  const path = "Workshop.md"
+  await owner.createProject(id, "Writing room")
+  await owner.saveFiles(id, crypto.randomUUID(), [{ op: "put", path, content: "Initial draft" }])
+  await signedIn(page)
+  await install(page)
+  await page.goto(phoneOrigin + "/projects/" + id + "/" + path)
+  const header = () => report(page, "chrome-state")
+  const command = async (id: string) => send(page, "editor", { scope: (await header() as { scope: string }).scope, id })
+  await expect.poll(header).toMatchObject({ status: "Synced" })
+  const safe = { top: 62, bottom: 34, left: 0, right: 0 }
+  const top = 114
+  await send(page, "geometry", { ...safe, top, restingTop: top, safe, textScale: 1 })
+  await quiet(fake)
+  await command("view:source")
+  const source = page.getByRole("textbox", { name: "Source text" })
+  await expect(source).toContainText("Initial draft")
+  fake.offline = true
+  await page.context().setOffline(true)
+  await source.click()
+  await page.keyboard.press("End")
+  await page.keyboard.insertText(" from phone")
+  await expect.poll(header).toMatchObject({ saveEnabled: true })
+  await command("save")
+  await expect.poll(header).toMatchObject({ dirty: false })
+  const version = fake.server.projects.get(id)!.files.get(path)!.version
+  const saved = await owner.saveFiles(id, crypto.randomUUID(), [{ op: "put", path, base_version: version, content: "Remote edit" }])
+  expect(saved.status).toBe("saved")
+  fake.offline = false
+  await page.context().setOffline(false)
+  const conflict = page.getByRole("alert").filter({ hasText: "was changed on another device too" })
+  await expect(conflict).toBeVisible()
+  await expect.poll(async () => (await conflict.boundingBox())!.y).toBeGreaterThanOrEqual(top)
+  const compare = conflict.getByRole("button", { name: "Compare" })
+  expect((await compare.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+  await compare.tap()
+  const dialog = page.getByRole("dialog", { name: "Compare Workshop.md" })
+  await expect(dialog.locator(".editor.modified")).toContainText("Remote edit")
+  await expect.poll(async () => (await dialog.boundingBox())!.y).toBeGreaterThanOrEqual(top)
+  const bounds = await dialog.boundingBox()
+  expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(page.viewportSize()!.height - safe.bottom + 1)
+  await page.setViewportSize({ width: 912, height: 420 })
+  const landscape = { top: 0, bottom: 20, left: 62, right: 62 }
+  await send(page, "geometry", { ...landscape, top: 48, restingTop: 48, safe: landscape, textScale: 1 })
+  await expect.poll(async () => (await dialog.boundingBox())!.x).toBeGreaterThanOrEqual(landscape.left)
+  await expect.poll(async () => (await dialog.boundingBox())!.y).toBeGreaterThanOrEqual(48)
+  const both = dialog.getByRole("button", { name: "Keep both" })
+  await both.scrollIntoViewIfNeeded()
+  await expect(both).toBeInViewport({ ratio: 0.95 })
+  await both.tap()
+  const open = page.getByRole("button", { name: "Open retained copy" })
+  await expect(open).toBeVisible()
+  await open.tap()
+  await expect.poll(header).toMatchObject({ title: "Workshop (my copy).md" })
+  await expect(open).toBeHidden()
+  await expect.poll(() => fake.server.content(id, "Workshop (my copy).md")).toBe("Initial draft from phone")
+  expect(fake.server.content(id, path)).toBe("Remote edit")
+})
 
 test("the Swift Files import writes a new file through the shared store and rejects collisions", async ({ page }) => {
   const fake = await fakeSupabase(page, { origin: phoneBackend })

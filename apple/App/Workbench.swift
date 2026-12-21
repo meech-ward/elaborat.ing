@@ -25,6 +25,7 @@ final class Workbench: NSObject, WKScriptMessageHandler {
   var presentationChanged: (() -> Void)?
   private(set) var state: DocumentState?
   private(set) var catalog: Catalog?
+  private(set) var projectStatus: ProjectStatus?
   private(set) var display: DisplayState?
   private(set) var source: Source?
   private(set) var focused = false
@@ -183,6 +184,7 @@ final class Workbench: NSObject, WKScriptMessageHandler {
         navigation?.showWebOnly()
       case "route":
         if route != path {
+          if WorkspaceRoute(path: route).projectId != projectStatus?.projectId { projectStatus = nil }
           catalog = nil
           source = nil
           state = nil
@@ -209,7 +211,10 @@ final class Workbench: NSObject, WKScriptMessageHandler {
       case "library-state" where route == "/" && route == path:
         navigation?.libraryChanged(try read(LibraryPage?.self))
       case "project-status" where route == path:
-        navigation?.statusChanged(try read(ProjectStatus.self))
+        let status = try read(ProjectStatus.self)
+        guard WorkspaceRoute(path: route).projectId == status.projectId else { return }
+        projectStatus = status
+        navigation?.statusChanged(status)
       case "catalog" where route == path:
         let next = try read(Catalog?.self)
         guard next?.route == route || next == nil else { return }
@@ -294,6 +299,7 @@ extension Workbench: WKNavigationDelegate {
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
     path = ""
     display = nil
+    projectStatus = nil
     catalog = nil
     source = nil
     state = nil

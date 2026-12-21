@@ -70,9 +70,9 @@
   {
     "name": "Durable drafts, sync, conflict recovery and offline restart",
     "delivery": "shared",
-    "surfaces": ["src/features/project-storage", "src/features/updates", "src/routes/__root.tsx"],
-    "checks": ["tests/mobile/sync-conflicts.spec.ts", "tests/mobile/lifecycle.spec.ts", "tests/mobile/source.spec.ts", "tests/browser/save.spec.ts", "tests/browser/conflicts.spec.ts", "tests/browser/image-conflicts.spec.ts", "tests/browser/offline.spec.ts"],
-    "deviceCheck": "After initial preparation, disable networking, force-close the app and reopen a project and unsaved edit. Reconnect, reconcile a conflict and accept an available workbench update."
+    "surfaces": ["src/features/project-storage", "src/features/updates", "src/routes/__root.tsx", "src/features/projects/ProjectPage.tsx", "src/features/workbench/fileStatus.tsx", "src/features/workbench/nativeChrome.ts"],
+    "checks": ["src/features/workbench/fileStatus.test.ts", "tests/mobile/apple-workbench.spec.ts", "tests/mobile/sync-conflicts.spec.ts", "tests/mobile/lifecycle.spec.ts", "tests/mobile/source.spec.ts", "tests/browser/save.spec.ts", "tests/browser/conflicts.spec.ts", "tests/browser/image-conflicts.spec.ts", "tests/browser/offline.spec.ts"],
+    "deviceCheck": "After initial preparation, disable networking, force-close the app and reopen a project and unsaved edit. Reconnect, reconcile a conflict and accept an available workbench update. Remove a member while their phone sleeps. On return, verify the local copy remains, the warning clears the header, and the file no longer claims to be synced."
   },
   {
     "name": "Open the original component from an exported document",
@@ -148,13 +148,13 @@
     "delivery": "native",
     "surfaces": ["apple/App/Projects.swift", "shared/libraryContract.ts", "mobile/src/LibraryScreen.tsx", "src/features/projects/mobileLibrary.ts"],
     "checks": ["mobile/src/libraryPages.test.ts", "tests/browser/project-categories.spec.ts", "tests/mobile/library.spec.ts", "src/features/projects/mobileLibrary.test.ts", "mobile/src/librarySession.test.ts"],
-    "deviceCheck": "Open the local project signed out. Sign in, create and open a project, scroll to load more projects, filter a category, then use Manage to edit its members and categories. Verify the library after returning from another app."
+    "deviceCheck": "Run testLateLibraryStaysOnProjects with the Swift guest fixtures and verify a delayed list replaces the inline retry without leaving Projects. Open the local project signed out. Sign in, create and open a project, scroll to load more projects, filter a category, then use Manage to edit its members and categories. Verify the library after returning from another app."
   },
   {
     "name": "iPhone source editor and typing recovery",
     "delivery": "native",
     "surfaces": ["apple/App/Editor.swift", "apple/App/DraftRecovery.swift", "apple/WorkspaceKit/Sources/WorkspaceKit/RecoveryJournal.swift", "shared/sourceContract.ts", "mobile/src/SourceEditorSheet.tsx", "mobile/src/sourceRecovery.ts", "mobile/src/sourceJournal.ts", "src/features/workbench/mobileSource.ts", "src/features/source/TouchSourceEditor.tsx", "shared/sourceText.ts"],
     "checks": ["tests/mobile/source.spec.ts", "mobile/src/sourceSession.test.ts", "mobile/src/sourceJournal.test.ts", "src/features/source/touchText.test.ts", "src/features/workbench/mobileSource.test.ts"],
-    "deviceCheck": "Edit Markdown and D2 with the iPhone keyboard. Dictate, enter marked text, accept a completion, undo and save. Interrupt typing, restart and recover the draft; confirm a desktop change is preserved."
+    "deviceCheck": "Run testSourceFormattingAndRotation with the software keyboard to verify the selected Markdown through undo, redo, both landscape orientations and relaunch. Edit Markdown and D2 with the iPhone keyboard. Dictate, enter marked text, accept a completion, undo and save. Interrupt typing, restart and recover the draft; confirm a desktop change is preserved."
   }
 ]

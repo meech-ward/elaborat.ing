@@ -177,9 +177,12 @@ export class ProjectSync {
    * removes it while a refresh is on its way.
    */
   private async updateDetails(projectId: string, entry: RemoteProject | null, deleted = false): Promise<void> {
-    const updated = await this.updateProject(projectId, (current) => {
+    const updated = await this.updateProject(projectId, async (current, tx) => {
       if (!entry) return { ...current, syncError: deleted || current.syncError === "deleted" ? "deleted" : "access-lost", syncErrorDetail: null }
-      const resumed = (current.syncError === "archived" && !entry.archived_at) || (current.syncError === "access-lost" && canEdit(entry.role))
+      // A re-invited viewer or commenter can follow new revisions again.
+      // Keep a stopped upload and its mutation ID until editing is allowed.
+      const resumed = (current.syncError === "archived" && !entry.archived_at)
+        || (current.syncError === "access-lost" && (canEdit(entry.role) || await hasNoLocalChanges(tx, current)))
       return {
         ...current,
         title: entry.title,
@@ -386,14 +389,14 @@ export class ProjectSync {
   }
 
   /** Change a project on this device; true when it did. Missing, it throws, or with `ifPresent` changes nothing. */
-  private async updateProject(projectId: string, change: (project: LocalProject) => LocalProject, { ifPresent = false } = {}): Promise<boolean> {
+  private async updateProject(projectId: string, change: (project: LocalProject, tx: StorageTransaction) => LocalProject | Promise<LocalProject>, { ifPresent = false } = {}): Promise<boolean> {
     return this.db.transaction(this.partition, "readwrite", async (tx) => {
       const project = await tx.getProject(projectId)
       if (!project) {
         if (ifPresent) return false
         throw new Error("This project is not on this device.")
       }
-      await tx.putProject(change(project))
+      await tx.putProject(await change(project, tx))
       return true
     })
   }
@@ -685,6 +688,12 @@ export class ProjectSync {
     this.emit({ type: "changed", projectId })
     return { retainedPaths }
   }
+}
+
+async function hasNoLocalChanges(tx: StorageTransaction, project: LocalProject): Promise<boolean> {
+  if (project.pending || project.pendingTitle !== null) return false
+  if ((await tx.listFiles(project.id)).some(file => isDirty(file) || file.conflict !== null)) return false
+  return (await tx.listFolders(project.id)).every(folder => folder.local === folder.base)
 }
 
 /** The next group of changes to send, or null when everything is synced. */

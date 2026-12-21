@@ -161,6 +161,7 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
             scrollingUntil = 0
             used.current = true
             usedText.current = true
+            if (current.current.readOnly) return
             setEditing(true)
             // Do not place the returning header over the second tap of a
             // word-selection gesture. Actual edits reveal Save below.
@@ -328,7 +329,7 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
   }
   return <div hidden={!visible} className="touch-source relative flex h-full min-h-0 flex-col" data-editing={editing}
     style={{ "--source-top-inset": `${presentation.topInset}px` } as React.CSSProperties}>
-    <div className="touch-source-tools" role="toolbar" aria-label="Source tools" hidden={!editing || presentation.focus}
+    <div className="touch-source-tools" role="toolbar" aria-label="Source tools" hidden={Boolean(readOnly) || !editing || presentation.focus}
       onMouseDown={event => event.preventDefault()}>
       <button type="button" aria-label="Undo" disabled={Boolean(readOnly)} onClick={() => history("undo")}><Undo2 /></button>
       <button type="button" aria-label="Redo" disabled={Boolean(readOnly)} onClick={() => history("redo")}><Redo2 /></button>

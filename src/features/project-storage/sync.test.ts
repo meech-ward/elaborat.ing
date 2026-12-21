@@ -461,6 +461,32 @@ test("folders saved with files wait while those files are in conflict", async ()
   expect([...server.projects.get(id)!.folders]).toEqual(["docs"])
 })
 
+for (const role of ["viewer", "commenter"] as const) {
+  test(`restoring access as ${role} resumes a clean copy without granting edits`, async () => {
+    const server = new FakeProjectServer()
+    const owner = device(server, OWNER)
+    const member = device(server, OTHER)
+    const { id } = await owner.sync.createProject("Shared")
+    await put(owner.files(id), "survey.md", "First visit")
+    await owner.sync.sync(id)
+    server.share(id, OTHER, "editor")
+    await member.sync.download((await member.sync.refresh())[0])
+    server.projects.get(id)!.members.delete(OTHER)
+    await member.sync.refresh()
+    expect(await member.project(id)).toMatchObject({ syncError: "access-lost" })
+
+    server.share(id, OTHER, role)
+    await member.sync.refresh()
+    expect(await member.project(id)).toMatchObject({ role, syncError: null })
+    await put(owner.files(id), "survey.md", "Second visit")
+    await owner.sync.sync(id)
+    expect((await member.sync.sync(id)).status).toBe("synced")
+    expect((await member.files(id).read("survey.md")).content).toBe("Second visit")
+    await expect(put(member.files(id), "hidden.md", "No edit")).rejects.toThrow()
+    expect(server.paths(id)).toEqual(["survey.md"])
+  })
+}
+
 test("losing access keeps the local work readable", async () => {
   const server = new FakeProjectServer()
   const owner = device(server, OWNER)
@@ -474,6 +500,18 @@ test("losing access keeps the local work readable", async () => {
   await editor.sync.refresh()
   expect(await editor.project(project.id)).toMatchObject({ syncError: "access-lost" })
   expect((await editor.files(project.id).read("mine.md")).content).toBe("local work")
+
+  server.share(project.id, OTHER, "viewer")
+  await editor.sync.refresh()
+  expect(await editor.project(project.id)).toMatchObject({ role: "viewer", syncError: "access-lost" })
+  expect((await editor.sync.sync(project.id)).status).toBe("stopped")
+  expect(server.paths(project.id)).toEqual([])
+  expect((await editor.files(project.id).read("mine.md")).content).toBe("local work")
+
+  server.share(project.id, OTHER, "editor")
+  await editor.sync.refresh()
+  expect((await editor.sync.sync(project.id)).status).toBe("synced")
+  expect(server.content(project.id, "mine.md")).toBe("local work")
 })
 
 test("a sync that no longer finds the project listed stops it, as a refresh does", async () => {

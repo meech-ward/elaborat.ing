@@ -11,6 +11,7 @@ import type { ConflictChoice } from "@/features/project-storage/sync";
 import { drawingSvgForContent } from "./resources";
 import type { WorkspaceStore } from "./workspaceStore";
 import { dialogError } from "./dialogMessages";
+import "./conflict.css";
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -86,7 +87,7 @@ export function ConflictBanner({ name, path, client, compareAs, noun, hasUnsaved
       role="alert"
       className="mt-2"
       action={
-        <span className="inline-flex flex-wrap gap-x-3">
+        <span className="wb-conflict-actions inline-flex flex-wrap gap-x-3">
           <BannerAction disabled={resolving} onClick={() => void compare()}>Compare</BannerAction>
           <BannerAction disabled={resolving} onClick={() => void resolve("mine")}>Keep mine</BannerAction>
           <BannerAction disabled={resolving} onClick={() => void resolve("theirs")}>Keep theirs</BannerAction>

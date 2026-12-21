@@ -347,13 +347,18 @@ export function WorkspaceWorkbench({
     window.dispatchEvent(new CustomEvent("elaborating:chrome-focus:v1", { detail: false }));
     window.dispatchEvent(new CustomEvent("elaborating:chrome-scroll:v1", { detail: false }));
   }, []);
+  // A visible banner already clears the bar. Do not reserve that space
+  // a second time between the banner and the first line of the file.
+  const showAccessNotice = narrow && !focus && Boolean(sync?.accessNotice);
+  const hasBanner = narrow && !focus && Boolean(showAccessNotice || notice || retainedPaths.length
+    || (onResolveConflict && files.some(file => file.path === state.active && file.conflict)));
   const presentation = useMemo(() => ({ focus, exitFocus,
     textScale: Math.max(0.5, Math.min(4, geometry?.textScale ?? 1)),
-    topInset: documentTopInset(geometry, narrow, focus, nativeChrome()
+    topInset: hasBanner ? 12 : documentTopInset(geometry, narrow, focus, nativeChrome()
       ? (geometry?.restingTop ?? restingTop) + (geometry?.height && geometry.height <= 500 ? 30 : 16)
       : headerSize?.path === state.active ? headerSize.height : undefined),
     bottomInset: focus ? 0 : Math.max(geometry?.bottom ?? 0, narrow ? 76 : 0),
-  }), [focus, exitFocus, geometry, restingTop, narrow, headerSize, state.active]);
+  }), [focus, exitFocus, geometry, restingTop, narrow, headerSize, state.active, hasBanner]);
   // Where the active file's controls go in the editor's top line (desktop).
   const [tablineSlot, setTablineSlot] = useState<HTMLElement | null>(null);
   const [bottomHeight, setBottomHeight] = useState(190);
@@ -1505,11 +1510,14 @@ export function WorkspaceWorkbench({
               {!narrow && state.active && !hideSessions && onShareFile && supportsFileSharing(state.active) && <IconButton label="Share file" onClick={() => { if (state.active) void requestShareFile(state.active); }}><Share2 /></IconButton>}
               {import.meta.env.VITE_CHATGPT_PLAN && assistantHost && !narrow && !hideSessions && <AssistantToggle />}
               </EditorHeader>
+              {showAccessNotice && <Banner className="wb-notice">{sync?.accessNotice}</Banner>}
               {notice && <Banner tone="info" className="wb-notice">{notice}</Banner>}
-              {retainedPaths.length > 0 && <Banner tone="info" className="wb-notice" role="status" action={<>
-                <BannerAction onClick={() => void openPath(retainedPaths[0])}>Open retained copy</BannerAction>
+              {retainedPaths.length > 0 && <Banner tone="info" className="wb-notice" role="status" action={<span className="wb-retained-actions">
+                <BannerAction onClick={async () => {
+                  if (await openPath(retainedPaths[0])) setRetainedPaths(current => current === retainedPaths ? current.slice(1) : current);
+                }}>Open retained copy</BannerAction>
                 <BannerAction onClick={() => setRetainedPaths([])}>Dismiss</BannerAction>
-              </>}>The alternative is kept in {retainedPaths[0]}. Unsaved edits remain available in that copy.</Banner>}
+              </span>}>The alternative is kept in {retainedPaths[0]}. Unsaved edits remain available in that copy.</Banner>}
               {(linkProblem || awaitingTarget) && (
                 <Banner
                   tone={linkProblem ? "warn" : "info"}

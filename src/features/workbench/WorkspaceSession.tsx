@@ -1,9 +1,10 @@
 import {LazyComponentTargetNotice} from '../component-links/LazyComponentTargetNotice';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type ComponentProps } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type ComponentProps } from "react";
 import type { OperationSession } from "./operationSession";
 import type { DocumentEmbedSessions, EmbeddedDocumentView } from "./documentEmbeds";
 import { Banner, BannerAction, EDITOR_VIEWS, SplitPanes, commandShortcut, confirmAction, isApplePlatform, type EditorView, type MenuEntry } from "@/features/design-system";
 import { FileHeader } from "./FileHeader";
+import { FileStatusContext } from "./fileStatus";
 import { isStaleCleanDraft } from "./draftPersistence";
 import { useMobileSource } from "./useMobileSource";
 import { useCompactWorkbench } from "./compactWorkbench";
@@ -210,7 +211,8 @@ export function WorkspaceSession({
     localReview?.fileKey !== reviewFileIdentity || review.base !== store.snapshot().text || conflicted || openFile.serverChanged || blocked ||
     (reviewSnapshot.sharedReview && (reviewSnapshot.sharedReview.path !== initial.path || reviewSnapshot.sharedReview.file_id !== server?.id || reviewSnapshot.sharedReview.base_version !== server?.version))));
   const commenter = Boolean(client.sharedReviews?.commenter);
-  const canPropose = !readOnly || commenter;
+  const accessNotice = useContext(FileStatusContext).sync?.accessNotice;
+  const canPropose = !accessNotice && (!readOnly || commenter);
   const editorReadOnly = (review && commenter ? null : readOnly) ?? (reviewSnapshot.busy ? "Finishing the suggestion decision." : null);
   const reviewing = Boolean(review);
   const savedReviewTarget = Boolean(savedRevision && savedRevision !== ARRIVING_REVISION);
@@ -1690,7 +1692,7 @@ export function WorkspaceSession({
         onAccept={id => void acceptSuggestion(id)} onReject={id => void rejectSuggestion(id)} onStop={() => void stopReview()}
         onKeep={() => void keepReview()} onReload={() => void reloadReview()} onReveal={revealSuggestion} />}
       {!review && !reviewSnapshot.ready && reviewSnapshot.loading && <p role="status" className="sr-only">Loading suggestions…</p>}
-      {!review && reviewSnapshot.error && <Banner role={client.sharedReviews ? "status" : "alert"}
+      {!review && !accessNotice && reviewSnapshot.error && <Banner role={client.sharedReviews ? "status" : "alert"}
         action={<BannerAction onClick={() => void keepReview()}>Try loading suggestions again</BannerAction>}>{reviewSnapshot.error}</Banner>}
       {!review && showCompletedReview && reviewSnapshot.completedReview && <section aria-label="Previous review" className="local-suggestions">
         <div className="local-suggestion-heading"><h2>Previous review</h2><BannerAction onClick={() => setShowCompletedReview(false)}>Close previous review</BannerAction></div>

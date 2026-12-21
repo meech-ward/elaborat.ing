@@ -79,16 +79,17 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
   const download = useProjectDownload(library, onError, setNotice)
   const entry = state.entries.find((candidate) => candidate.id === projectId)
   const syncing = state.syncing.includes(projectId)
+  const accessNotice = entry?.stopped === "access-lost" ? stoppedSyncMessage(entry.stopped) : null
   useEffect(() => {
     const report = () => window.dispatchEvent(new CustomEvent("elaborating:project-status:v1", { detail: {
       projectId, title: account.local ? "Local project" : entry?.title ?? "Project",
       loading: opened === "opening" && !error,
-      error: deleted ? "This project has been deleted." : opened === "missing" ? "This project is unavailable." : error,
+      error: deleted ? "This project has been deleted." : opened === "missing" ? "This project is unavailable." : error ?? accessNotice,
     } }));
     window.addEventListener("elaborating:project-status-probe:v1", report);
     report();
     return () => window.removeEventListener("elaborating:project-status-probe:v1", report);
-  }, [projectId, account.local, entry?.title, opened, error, deleted]);
+  }, [projectId, account.local, entry?.title, opened, error, deleted, accessNotice]);
 
   const [syncRequests] = useState(() => new SyncRequests())
 
@@ -270,7 +271,7 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
   const commentsOffline = !account.online || state.offline
   const commentsViewer = role === "viewer"
   const commentsValue: ProjectCommentsValue | null =
-    comments && role
+    comments && role && !accessNotice
       ? {
           ...comments,
           userId: account.userId,
@@ -373,11 +374,11 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
 
   // The sync state sits with the person in the account panel.
   const offline = !account.online || state.offline
-  const sync = entry && !account.local ? syncDot(entry, offline, syncing) : null
+  const sync = entry && !account.local ? { ...syncDot(entry, offline, syncing), accessNotice } : null
 
   return (
     <ProjectCommentsProvider value={commentsValue}>
-      <AgentChangesProvider value={agentChanges}>
+      <AgentChangesProvider value={accessNotice ? null : agentChanges}>
       <CustomCodeProvider value={customCode}>
       <Suspense
         fallback={
@@ -401,7 +402,7 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
           sync={sync}
           onSyncNow={account.online && !account.local ? () => void syncNow(true) : undefined}
           syncNowDisabled={syncing}
-          searchFiles={account.online && !account.local ? searchFiles : null}
+          searchFiles={account.online && !account.local && !accessNotice ? searchFiles : null}
           onLeaveGuard={registerLeaveGuard}
           onResolveConflict={resolveConflict}
           readOnly={readOnly}

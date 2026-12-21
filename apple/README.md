@@ -38,7 +38,10 @@ xcodebuild -project Elaborating.xcodeproj -scheme Elaborating \
 xcrun devicectl device install app --device "$DEVICE_ID" build/qa/Build/Products/Debug-iphoneos/Elaborating.app
 xcodebuild -project UITests/Journeys.xcodeproj -scheme Journeys \
   -destination "platform=iOS,id=$DEVICE_ID" DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
-  -parallel-testing-enabled NO test
+  -parallel-testing-enabled NO test \
+  -skip-testing:Journeys/Journeys/testLibraryControls \
+  -skip-testing:Journeys/Journeys/testLateLibraryStaysOnProjects \
+  -skip-testing:Journeys/Journeys/testCommentRetry
 ```
 
 The test runner targets the alternate bundle on a phone. This configuration
@@ -60,10 +63,16 @@ xcrun devicectl device install app --device "$DEVICE_ID" \
 
 The builder stages a separate source copy and the lab's loopback-only
 server outside the release project. Only the QA bundle can select this
-origin. The library and comment fixtures use synthetic accounts. They
-exercise presentation and request handling without contacting a service.
-Use the Journeys command above on that installation. The hosted QA variant
-does not include those fixture pages.
+origin. The library, slow library and comment fixtures use synthetic
+accounts. Run `testLibraryControls`, `testLateLibraryStaysOnProjects` and
+`testCommentRetry` on that installation. The hosted QA variant omits those
+fixture pages. The slow library waits 18 seconds to check that the initial
+loading hint clears without an alert or a navigation change.
+
+For `testSourceFormattingAndRotation`, use the software keyboard in a
+disposable guest project. The test creates a uniquely named note, selects
+text by touch, checks bold, undo and redo, rotates with the keyboard open
+and verifies the saved Markdown after a fresh launch.
 
 ### Release verification
 

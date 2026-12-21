@@ -59,6 +59,14 @@ final class Projects: UITableViewController, UISearchResultsUpdating, UISearchCo
     loading.startAnimating()
   }
 
+  /// Let a late first page replace this hint without interrupting a tap or pushing a web page.
+  func showLoadingDelay() {
+    guard page == nil else { return }
+    loading.stopAnimating()
+    items = [.message("Projects are taking longer than usual to load."), .retry]
+    tableView.reloadData()
+  }
+
   func apply(_ next: LibraryPage) {
     loadViewIfNeeded()
     let old = page
@@ -335,8 +343,16 @@ final class Projects: UITableViewController, UISearchResultsUpdating, UISearchCo
 
   override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
     tableView.deselectRow(at: indexPath, animated: true)
-    guard let page, items.indices.contains(indexPath.row) else { return }
-    switch items[indexPath.row] {
+    guard items.indices.contains(indexPath.row) else { return }
+    let item = items[indexPath.row]
+    guard let page else {
+      if case .retry = item {
+        reset()
+        navigation?.start(workspace.web.url)
+      }
+      return
+    }
+    switch item {
     case .local: perform(["action": "local"])
     case .signIn: perform(["action": "sign-in"])
     case .register: perform(["action": "sign-up"])

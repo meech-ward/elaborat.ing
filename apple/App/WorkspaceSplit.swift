@@ -70,6 +70,11 @@ final class WorkspaceSplit: UISplitViewController, UISplitViewControllerDelegate
     reflow()
   }
 
+  func statusChanged(_ status: ProjectStatus) {
+    guard project == status.projectId else { return }
+    for folder in folders { folder.statusChanged() }
+  }
+
   func reset() {
     guard project != nil else { return }
     project = nil

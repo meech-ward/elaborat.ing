@@ -21,6 +21,11 @@ public enum WorkspaceRoute: Equatable, Sendable {
     self = .project(project, file: file.isEmpty ? nil : file.removingPercentEncoding)
   }
 
+  public var projectId: UUID? {
+    guard case .project(let id, _) = self else { return nil }
+    return id
+  }
+
   public var ancestors: [String] {
     guard case .project(_, let file?) = self else { return [] }
     var path = ""

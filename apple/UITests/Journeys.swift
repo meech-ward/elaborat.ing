@@ -62,6 +62,21 @@ final class Journeys: XCTestCase {
     app.open(url)
   }
 
+  func testLateLibraryStaysOnProjects() throws {
+    try fixture("slow-library")
+    let retry = target("Try again")
+    XCTAssertTrue(retry.waitForExistence(timeout: 35), app.debugDescription)
+    XCTAssertTrue(app.navigationBars["Projects"].exists)
+    XCTAssertFalse(app.alerts.firstMatch.exists)
+    capture("projects-waiting")
+    XCTAssertTrue(target("Start writing").waitForExistence(timeout: 20), app.debugDescription)
+    XCTAssertTrue(app.navigationBars["Projects"].exists)
+    XCTAssertFalse(retry.exists)
+    XCTAssertFalse(app.navigationBars["Manage projects"].exists)
+    XCTAssertFalse(app.alerts.firstMatch.exists)
+    capture("projects-arrived")
+  }
+
   func testLibraryControls() throws {
     try fixture("library")
     let first = target("Field notes")
@@ -161,23 +176,116 @@ final class Journeys: XCTestCase {
     XCTAssertTrue(app.buttons["Done"].waitForNonExistence(timeout: 6))
   }
 
+  private func createItem(_ kind: String, name: String) {
+    let add = app.buttons["Add to project"]
+    let input = app.alerts.textFields.firstMatch
+    XCTAssertTrue(add.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+    add.tap()
+    XCTAssertTrue(app.buttons["Import from Files"].waitForExistence(timeout: 6))
+    app.buttons[kind].tap()
+    input.typeText(name)
+    app.alerts.buttons["Create"].tap()
+    XCTAssertTrue(app.alerts.firstMatch.waitForNonExistence(timeout: 8))
+  }
+
+  func testSourceFormattingAndRotation() {
+    enter()
+    let name = "Formatting " + UUID().uuidString.prefix(5)
+    createItem("New note", name: name)
+    XCTAssertTrue(app.buttons["File actions"].waitForExistence(timeout: 15))
+    choose("Source")
+    let source = target("Source text")
+    XCTAssertTrue(source.waitForExistence(timeout: 15), app.debugDescription)
+    capture("format-initial")
+    let window = app.windows.firstMatch
+    window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.26)).tap()
+    if app.buttons["Continue"].exists { app.buttons["Continue"].tap() }
+    let keyboard = app.keyboards.firstMatch
+    let bold = app.buttons["Bold"].firstMatch
+    let undo = app.buttons["Undo"].firstMatch
+    XCTAssertTrue(bold.waitForExistence(timeout: 10), app.debugDescription)
+    capture("format-keyboard")
+    XCTAssertTrue(keyboard.waitForExistence(timeout: 6), app.debugDescription)
+    XCTAssertTrue(bold.isHittable)
+    XCTAssertLessThanOrEqual(bold.frame.maxY, keyboard.frame.minY + 1)
+    // With highlighted Markdown, WebKit reports only the first run as the text view's value.
+    // The line's static text children carry the complete source in reading order.
+    func expectText(_ expected: String, line: UInt = #line) {
+      let predicate = NSPredicate { _, _ in
+        MainActor.assumeIsolated {
+          guard let snapshot = try? source.snapshot() else { return false }
+          let row = snapshot.children.first { $0.elementType == .other }
+          let runs = (row?.children ?? snapshot.children).filter { $0.elementType == .staticText }
+          let text = runs.isEmpty ? snapshot.value as? String : runs.map(\.label).joined()
+          return text == expected
+        }
+      }
+      let match = XCTNSPredicateExpectation(predicate: predicate, object: nil)
+      XCTAssertEqual(XCTWaiter.wait(for: [match], timeout: 8), .completed, "Expected \(expected) in Source", line: line)
+    }
+    app.typeText("Pineapple")
+    expectText("Pineapple")
+    let word = source.staticTexts["Pineapple"].firstMatch
+    XCTAssertTrue(word.waitForExistence(timeout: 8))
+    word.doubleTap()
+    capture("format-selected")
+    bold.tap()
+    capture("format-bold")
+    expectText("**Pineapple**")
+    XCTAssertTrue(undo.isHittable)
+    undo.tap()
+    capture("format-undo")
+    expectText("Pineapple")
+    app.buttons["Redo"].firstMatch.tap()
+    expectText("**Pineapple**")
+    capture("format-redo")
+    defer { XCUIDevice.shared.orientation = .portrait }
+    for orientation in [UIDeviceOrientation.landscapeLeft, .landscapeRight, .portrait] {
+      XCUIDevice.shared.orientation = orientation
+      let frames = NSPredicate { _, _ in
+        MainActor.assumeIsolated {
+          let frame = window.frame
+          return (frame.width > frame.height) == orientation.isLandscape
+            && keyboard.frame.minY < frame.height && keyboard.frame.maxY <= frame.height + 1
+            && keyboard.frame.midX <= frame.width
+        }
+      }
+      let ready = XCTNSPredicateExpectation(predicate: frames, object: nil)
+      XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 6), .completed)
+      XCTAssertTrue(keyboard.exists)
+      XCTAssertTrue(undo.isHittable)
+      XCTAssertLessThanOrEqual(undo.frame.maxY, keyboard.frame.minY + 1)
+      expectText("**Pineapple**")
+      capture("format-rotation-\(orientation.rawValue)")
+    }
+    app.buttons["Hide keyboard"].firstMatch.tap()
+    XCTAssertTrue(keyboard.waitForNonExistence(timeout: 6))
+    let save = app.buttons["Save"]
+    if save.exists {
+      save.tap()
+      XCTAssertTrue(save.waitForNonExistence(timeout: 10))
+    }
+    choose("Rendered")
+    XCTAssertTrue(app.buttons["Insert block"].waitForExistence(timeout: 8))
+    XCTAssertTrue(target("Pineapple").waitForExistence(timeout: 12), app.debugDescription)
+    capture("format-rendered")
+    backFromEditor()
+    XCTAssertTrue(file(name + ".mdx").waitForExistence(timeout: 10))
+    app.terminate()
+    enter()
+    open(name + ".mdx")
+    choose("Source")
+    XCTAssertTrue(source.waitForExistence(timeout: 10))
+    capture("format-reopened")
+    expectText("**Pineapple**")
+  }
+
   func testFileManagement() {
     enter()
     let folder = "Group " + UUID().uuidString.prefix(5)
     let original = "Original " + UUID().uuidString.prefix(5)
     let renamed = "Final " + UUID().uuidString.prefix(5) + ".mdx"
-    let add = app.buttons["Add to project"]
     let input = app.alerts.textFields.firstMatch
-
-    func create(_ kind: String, name: String) {
-      XCTAssertTrue(add.wait(for: \.isEnabled, toEqual: true, timeout: 10))
-      add.tap()
-      XCTAssertTrue(app.buttons["Import from Files"].waitForExistence(timeout: 6))
-      app.buttons[kind].tap()
-      input.typeText(name)
-      app.alerts.buttons["Create"].tap()
-      XCTAssertTrue(app.alerts.firstMatch.waitForNonExistence(timeout: 8))
-    }
 
     func menu(_ name: String, action: String) {
       let row = file(name)
@@ -189,9 +297,9 @@ final class Journeys: XCTestCase {
       button.tap()
     }
 
-    create("New folder", name: folder)
+    createItem("New folder", name: folder)
     XCTAssertTrue(file(folder).waitForExistence(timeout: 10))
-    create("New note", name: original)
+    createItem("New note", name: original)
     backFromEditor()
     menu(original + ".mdx", action: "Rename")
     XCTAssertTrue(input.waitForExistence(timeout: 8))

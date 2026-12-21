@@ -180,12 +180,7 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
       do { try await Task.sleep(for: .seconds(12)) }
       catch { return }
       guard let self, route == .projects, topViewController === projects else { return }
-      if workspace.ready {
-        manage()
-      }
-      else {
-        loadingFailed("The workspace hasn’t loaded. Check your connection and try again.")
-      }
+      projects.showLoadingDelay()
     }
   }
 
@@ -209,7 +204,8 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
   }
 
   func statusChanged(_ status: ProjectStatus) {
-    for folder in folders where folder.project == status.projectId { folder.update(status) }
+    split?.statusChanged(status)
+    for folder in folders where folder.project == status.projectId { folder.statusChanged() }
   }
 
   func catalogChanged(_ catalog: Catalog?) {

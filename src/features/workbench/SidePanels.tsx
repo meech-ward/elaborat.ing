@@ -147,6 +147,7 @@ export function NewButtons({
 
 /** The sync state: the dot, the words it shows, and the whole sentence for screen readers. */
 export interface PanelSync {
+  accessNotice?: string | null;
   status: SaveStatus;
   text: string;
   label: string;

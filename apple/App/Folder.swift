@@ -10,7 +10,9 @@ final class Folder: UIViewController {
   let path: String
   let workspace: Workbench
   private let files = WorkspaceProjectController()
-  private var projectTitle: String
+  private let initialTitle: String
+  private var status: ProjectStatus? { workspace.projectStatus.flatMap { $0.projectId == project ? $0 : nil } }
+  private var projectTitle: String { catalog?.title ?? status?.title ?? initialTitle }
   private var query = ""
   private var listing = FileListing()
   private var activeKey: UUID?
@@ -26,7 +28,7 @@ final class Folder: UIViewController {
     self.workspace = workspace
     self.project = project
     self.path = path
-    projectTitle = title
+    initialTitle = title
     super.init(nibName: nil, bundle: nil)
     // A deep link can put this level behind a document before UIKit loads its view.
     files.navigationItem.backButtonDisplayMode = .minimal
@@ -66,21 +68,21 @@ final class Folder: UIViewController {
     files.openPath = path
   }
 
-  func update(_ status: ProjectStatus) {
-    projectTitle = status.title
-    problem = status.error
+  func statusChanged() {
     if isViewLoaded { render() }
   }
 
   private func render() {
+    // Refreshing this list only clears errors from the list itself.
+    let message = problem ?? status?.error
     let key = catalog.flatMap { $0.canCreate == true ? $0.key.wire : nil } ?? ""
     var data: [String: Any] = [
-      "canManage": catalog?.canManage == true, "folder": path, "query": query, "title": catalog?.title ?? projectTitle,
+      "canManage": catalog?.canManage == true, "folder": path, "query": query, "title": projectTitle,
       "total": listing.total,
       "rows": listing.rows.map { ["path": $0.path, "kind": $0.kind] }, "createKey": key,
-      "busy": creating || organizing || loading != nil || (catalog == nil && problem == nil),
+      "busy": creating || organizing || loading != nil || (catalog == nil && message == nil),
     ]
-    data["error"] = problem
+    data["error"] = message
     files.update(data)
   }
 
