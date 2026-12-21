@@ -8,9 +8,10 @@ and upgrade comparisons. Swift Lab is an isolated guest experiment.
 ## Acceptance record
 
 The [mobile preview](https://mobile-preview.elaborat.ing) runs the editor
-from `cf04362`. It includes the sign-in corrections and supports the
-native block picker. TestFlight still distributes React Native 0.2.0 (4).
-Swift 0.3.0 (5) has a development-signed archive built from `cf04362`.
+from `3b5740d`. It includes the sign-in corrections, native block picker
+support and the [Source tap fix](#source-taps-during-menu-changes).
+TestFlight still distributes React Native 0.2.0 (4).
+Swift 0.3.0 (5) has a development-signed archive built from `3b5740d`.
 The [remaining checks](#remaining-release-checks) distinguish a simulator
 upgrade from the distributed app.
 
@@ -22,6 +23,8 @@ upgrade from the distributed app.
   pagination, global search, external links, reordered lists and interactive Back.
 - [x] Verify project selection, categories, inline filtering, live row reordering
   and replacing a synthetic account while search is active.
+- [x] Surface [project invitations and deletion notices](#invitations-and-deleted-projects)
+  and verify recovery ZIP contents using a synthetic service.
 - [ ] Verify creation and account changes with a hosted test account.
 - [ ] Exercise sign-in, passkeys, magic links, OAuth and sign-out.
 - [x] Exercise reading and editing, [comments with test accounts](#native-comments-and-permission-changes),
@@ -1127,6 +1130,86 @@ The Mac had an unexpired App Store profile for this app, and one valid
 local signing identity for development. No local distribution identity
 was available. An App Store export remains unverified. No new credentials
 were requested and no build was uploaded.
+
+### Source taps during menu changes
+
+When the shared editor finished checking suggestions, it rebuilt the menu
+and invalidated the entire document's commands. A Source tap that was
+already on its way from UIKit could disappear. This happened while reopening
+a guest draft and reproduced reliably by holding a Source command across
+a suggestions retry. The new editor keeps the document controls valid
+and versions the positions in the file menu separately. A stale Retry
+cannot start a review after Suggest changes takes its place.
+
+The failing WebKit case passed after the change. Both phone browsers
+also edited a guest note, backgrounded it and returned through a synthetic
+email link. The account received the saved original. The draft appeared
+in Rendered and Source, stayed local until Save and survived a synced
+reload. The fixture saw one verification request and one new project.
+This tests the app's callback handling after delivery. It cannot exercise
+Mail or a system passkey prompt.
+
+### Invitations and deleted projects
+
+The project list already received both totals. Swift decoded them but
+omitted them from the list, so the management page was the only way to
+discover a pending invitation or a deletion with potential local edits.
+The first unfiltered page now shows one native disclosure row when either
+count is positive. Both actions use the shared management page and its
+existing confirmation before removing changes.
+
+On a disposable iPhone 16 Pro simulator with iOS 18.6, the first test
+build targeted the standard app and stopped before testing any behavior.
+With `GUEST_FIXTURE` on the runner, all three tests passed. The fixture
+published two invitations and one deletion. The row opened Manage projects
+and showed just the deletion on return. It disappeared after dismissal.
+The other tests exercised search, category filters and a change of account
+before a previous request completed. The simulator was removed afterward.
+
+The browser checks used a synthetic service and the real project store.
+An owner deleted a shared project with a local draft. Both mobile browsers
+downloaded the recovery ZIP, checked its only file and exact text, cancelled
+removal, then confirmed it and accepted an invitation as a viewer. The
+counts and visible projects followed each step.
+
+Two more phone tests signed in through a simulated email link and signed out
+from the account menu in Manage projects. Both browsers cleared the library,
+rejected an old project selection, sent one logout request and reopened as a
+guest. No real account or installed app was changed by these checks.
+
+### Release candidate from `3b5740d`
+
+- 112 current mobile browser checks passed, including the four recovery ZIP
+  and sign-out checks run separately. The archived bridge suites passed 41 tests for
+  build 4, 41 for build 3 and 22 for build 1.
+- All 2,001 web tests and 63 mobile unit tests passed. The parity inventory
+  covered 23 areas. Type checks, affected web lint, mobile lint and bundle
+  checks passed. Initial project scripts used 345.2 kB and styles used
+  31.9 kB after gzip compression.
+- Swift formatting and all 20 package tests in each of Debug and Release
+  passed. All 11 release verifier and association tests passed.
+  The signed archive contains the new Projects copy and the checked bridge.
+  Its arm64 executable UUID is `03E853CB-335B-3710-B65B-5F2A9287C4A0`.
+- Cloudflare reported `19a2b4d0-d091-4f71-9e9b-a0e4e5bda3a9` at
+  100 percent on the mobile preview. The root, project, sign-in and password
+  routes served the new build. The entry, workbench, preview frame, sign-in
+  script and service worker matched the local files byte for byte. The
+  archive passed the hosted association and signing checks. The production
+  site and TestFlight were unchanged.
+
+Fresh, isolated guest sessions opened the hosted welcome note with the
+archived Swift bridge in mobile WebKit and Chromium. In both engines the
+menu had two revisions within one document scope. Source, entering and leaving
+fullscreen, returning to Rendered and reloading passed. Playwright's
+service worker blocker raised sandbox errors in its own startup script.
+With normal browser settings the settled runs reported no uncaught errors.
+
+A separate WebKit stress check deliberately reloaded the whole page during
+an Excalifont fetch. The departing page logged three failed fetches from
+Excalidraw after the request was cancelled. The next page rendered the note
+and fetched its fonts from the preview with HTTP 200. Rapid view switching
+alone did not reproduce those errors. This cancellation remains visible
+in diagnostics.
 
 ### Remaining release checks
 

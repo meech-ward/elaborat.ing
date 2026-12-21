@@ -186,6 +186,30 @@ test("the Swift Projects counts follow recovery of local changes and an accepted
   await expect.poll(library).toMatchObject({ invitations: 0, deleted: 0, rows: [{ id: invited, role: "viewer" }] })
 })
 
+test("signing out clears the Swift Projects list and rejects an old project selection", async ({ page }) => {
+  const fake = await fakeSupabase(page, { origin: phoneBackend })
+  const id = crypto.randomUUID()
+  await fake.server.remote(person.id).createProject(id, "Field notes")
+  await install(page)
+  const link = new URL("/sign-in", phoneOrigin)
+  link.hash = new URLSearchParams({ token_hash: emailTokenHash, type: "email" }).toString()
+  await page.goto(link.href)
+  const library = () => report(page, "library-state")
+  await expect.poll(library).toMatchObject({ kind: "account", rows: [{ id }] })
+  const { scope } = await library() as { scope: string }
+  await page.getByRole("banner").getByRole("button", { name: "Signed in as " + person.email }).tap()
+  await page.getByRole("menuitem", { name: "Sign out" }).tap()
+  const guest = { kind: "guest", rows: [], invitations: 0, deleted: 0 }
+  await expect.poll(library).toMatchObject(guest)
+  const stale = { scope, id: crypto.randomUUID(), action: "open", projectId: id }
+  expect(await send(page, "library", stale)).toMatchObject({ ok: false })
+  await expect(page).toHaveURL(phoneOrigin + "/")
+  await page.reload()
+  await expect.poll(library).toMatchObject(guest)
+  await expect(page.getByText("Field notes", { exact: true })).toHaveCount(0)
+  expect(fake.requests.filter(request => new URL(request.url()).pathname === "/auth/v1/logout")).toHaveLength(1)
+})
+
 test("the Swift header and folder disclose revoked access after a background change", async ({ page, appErrors }) => {
   const fake = await fakeSupabase(page, { origin: phoneBackend })
   const id = crypto.randomUUID()
