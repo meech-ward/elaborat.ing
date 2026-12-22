@@ -8,7 +8,8 @@ and upgrade comparisons. Swift Lab is an isolated guest experiment.
 ## Acceptance record
 
 The [mobile preview](https://mobile-preview.elaborat.ing) runs the editor
-from `8e09c2b`. It includes [returning to a linked draft](#back-from-a-link-inside-a-note),
+from `ae1bdc4`. It includes [keyboard formatting in Source](#keyboard-formatting-in-source),
+[returning to a linked draft](#back-from-a-link-inside-a-note),
 [stable controls at the end of a note](#scrolling-to-the-end-of-a-note),
 [stable version rows](#version-history-and-removed-passages),
 the [landscape caret fix](#rendered-text-with-the-keyboard-in-landscape),
@@ -67,7 +68,7 @@ storyboard. The later Projects and fullscreen corrections take precedence.
 | T1, project navigation | UIKit pushes project, folder and document destinations. A cancelled pop keeps the editor. A completed pop restores the opening list. | Repeat the two-project window test against a hosted account |
 | T2 and T2S, typing and Source | A tap in the content starts editing. The same controller changes editor mode. Scrolling keeps the keyboard closed and the bottom controls stationary. | Physical dictation and marked text |
 | T3, comments | A SwiftUI form in a native sheet retains a draft by discussion. Reuse an interrupted post's ID and content on retry. | Real account delivery |
-| T4, formatting | The editor owns text selection, formatting commands and undo. The host owns keyboard clearance. | Hardware keyboard shortcuts on a physical iPad |
+| T4, formatting | The editor owns text selection, [formatting commands and undo](#keyboard-formatting-in-source). The host owns keyboard clearance. | Hardware keyboard shortcuts on a physical iPad |
 | T5, handoff | Share a copy invokes the current document exporter, then the system share sheet. Share link uses a sanitized workspace URL for supported files. Cancelling leaves the editor open. | External share extensions |
 | T6, T6D and T6E, drawings and diagrams | Standalone files use the document stack. The shared drawing engine owns tools, pan, zoom and Fit. An expanded embedded diagram returns to its parent note. | Multi-touch and Pencil operation on physical iPad |
 | T7 and T7R, fullscreen | UIKit requests hidden system bars and deferred bottom gestures. Only exit remains at the entry location. Ordinary document scrolling only collapses the upper bar. | Physical device system gestures during rotation |
@@ -1802,6 +1803,74 @@ The archived tests used the controllers and tests from each shipped
 revision with the candidate's installed Playwright dependencies. They
 check the web contract. Only an in-place signed upgrade can verify the
 distributed app's storage and identity.
+
+### Keyboard formatting in Source
+
+In the iPad app, Command-B opened the web project browser over an
+existing native sidebar. The workbench caught the key before CodeMirror.
+On both mobile browsers a second tap on Bold added a second pair of
+asterisks. The command checked for punctuation inside the selection
+but left only the words selected.
+
+Touch Source now handles formatting before the workbench can open its
+panels. Keyboard and selection-menu actions use the same Markdown patches
+as the toolbar. The editor checks the parsed span before removing a pair
+of markers. This keeps other emphasis, independent spans, escapes and
+fences intact. An empty pair can still be removed before typing. The
+commands are limited to Markdown and MDX. Command-S in the editor stops
+before the document's second save handler.
+
+- Eight focused cases passed across WebKit and Chromium. The Android
+  shortcut test explicitly sets the emulated platform to Linux because
+  Chromium on the build Mac reports MacIntel even for its Pixel profile.
+  It sends Control instead of Command. The cases include exact saved
+  source, selection-menu input, shared undo in Rendered and unchanged
+  drawing JSON and D2.
+- The complete mobile run passed 200 cases. All 104 archived controller
+  checks and eight desktop checks passed. The unit run passed 1,995 with
+  13 skipped. Swift formatting, TypeScript, ESLint and first-paint budgets
+  passed.
+- Two upgrade runs per browser switched from the exact previous mobile
+  preview to the candidate. Each stopped the app server, opened a fresh
+  page, read the multilingual note and saved another edit offline.
+- On disposable guests, Command-A, B twice, I, Z, Shift-Z and S passed
+  through iPadOS 18.6 on the 11-inch Pro and 27.0 on the 13-inch Pro.
+  Source reported the expected Markdown at every step. The title changed
+  from Unsaved to Saved locally. The same italic word was present in the
+  source after relaunching the app.
+- On the 11-inch iPadOS 27 simulator the software keyboard stayed open
+  through repeated toolbar toggles, undo, redo, both landscape rotations
+  and the return to portrait. After a cold launch the note still contained
+  the expected bold word.
+- Hardware-key simulation was intermittent. Some runs missed Select All
+  or a formatting or history command. A separate instrumented guest
+  showed ordinary keystrokes reaching WebKit without the Command keys.
+  One 11-inch iPadOS 27 run timed out waiting for two animation notifications
+  after text selection. This remains open for physical iPad acceptance.
+  The passing runs above used regular QA builds without instrumentation.
+
+The [mobile preview](https://mobile-preview.elaborat.ing) now serves
+`ae1bdc4`, Cloudflare version `117368f1-f3e4-481f-b284-d4293fec3121`.
+All 25 changed files matched the candidate byte for byte, including the
+entry page and service worker. The hosted editor, app associations and
+development archive `Elaborating-d9f4562.xcarchive` passed verification.
+On the 11-inch iPadOS 27 simulator the installed Release app kept the
+original unsaved word and its Unsaved status through Update ready and
+a cold restart. The same app had opened the duplicate web file browser
+on the earlier preview. The update affected only the mobile preview.
+The Swift binary, production site and TestFlight distribution stayed
+unchanged.
+
+On the 13-inch iPadOS 27 simulator, the Release app passed the toolbar,
+undo, redo, rotation, Rendered and reopen checks against the live editor.
+The full shortcut test remained unreliable against the live build. One
+attempt applied bold but missed the second Command-B. XCTest waited for
+four one-minute animation timeouts. A fresh installation missed a shortcut
+too. As a control, a separate test typed `Pineapple` in the native New
+note field, pressed Command-A and typed `Apple`. UIKit showed
+`PineappleApple`. This reproduces lost key input outside the editor.
+It cannot establish whether every key reaches Source on a physical iPad.
+Keep the live hardware-key test open until that check passes.
 
 ### Remaining release checks
 

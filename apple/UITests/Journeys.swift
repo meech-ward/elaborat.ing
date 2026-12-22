@@ -384,12 +384,16 @@ final class Journeys: XCTestCase {
     XCTAssertTrue(app.alerts.firstMatch.waitForNonExistence(timeout: 8))
   }
 
+  private func dismissKeyboardTutorial() {
+    let tutorial = app.buttons["Continue"].firstMatch
+    if tutorial.waitForExistence(timeout: 2) { tutorial.tap() }
+  }
+
   private func softwareKeyboard() -> XCUIElement {
     let keyboard = app.keyboards.firstMatch
     XCTAssertTrue(keyboard.waitForExistence(timeout: 8), app.debugDescription)
     // On a fresh simulator the keyboard can exist behind the slide-to-type tutorial.
-    let tutorial = app.buttons["Continue"].firstMatch
-    if tutorial.waitForExistence(timeout: 2) { tutorial.tap() }
+    dismissKeyboardTutorial()
     // iPadOS 26 labels the space bar with a single space. Duo also exposes
     // zero-size padding before the first letter, so wait for the space bar.
     let space = keyboard.keys.matching(
@@ -427,6 +431,62 @@ final class Journeys: XCTestCase {
     XCTAssertTrue(app.buttons["Insert block"].waitForExistence(timeout: 10))
   }
 
+  // With highlighted Markdown, WebKit reports only the first run as the text view's value.
+  // The line's static text children carry the complete source in reading order.
+  private func expectSourceLine(_ expected: String, line: UInt = #line) {
+    let source = target("Source text")
+    let predicate = NSPredicate { _, _ in
+      MainActor.assumeIsolated {
+        guard let snapshot = try? source.snapshot() else { return false }
+        let row = snapshot.children.first { $0.elementType == .other }
+        let runs = (row?.children ?? snapshot.children).filter { $0.elementType == .staticText }
+        let text = runs.isEmpty ? snapshot.value as? String : runs.map(\.label).joined()
+        return text == expected
+      }
+    }
+    if predicate.evaluate(with: nil) { return }
+    let match = XCTNSPredicateExpectation(predicate: predicate, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [match], timeout: 8), .completed, "Expected \(expected) in Source", line: line)
+  }
+
+  func testSourceKeyboardShortcuts() {
+    enter()
+    let name = "Shortcuts " + UUID().uuidString.prefix(5)
+    createItem("New note", name: name)
+    XCTAssertTrue(app.buttons["File actions"].waitForExistence(timeout: 15))
+    choose("Source")
+    let source = target("Source text")
+    XCTAssertTrue(source.waitForExistence(timeout: 15), app.debugDescription)
+    app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.26)).tap()
+    // The hardware keyboard can leave only the iPad shortcut bar visible.
+    dismissKeyboardTutorial()
+    app.typeText("Pineapple")
+    expectSourceLine("Pineapple")
+    source.typeKey("a", modifierFlags: [.command])
+    source.typeKey("b", modifierFlags: [.command])
+    capture("keys-bold")
+    expectSourceLine("**Pineapple**")
+    source.typeKey("b", modifierFlags: [.command])
+    expectSourceLine("Pineapple")
+    source.typeKey("i", modifierFlags: [.command])
+    expectSourceLine("*Pineapple*")
+    source.typeKey("z", modifierFlags: [.command])
+    expectSourceLine("Pineapple")
+    source.typeKey("z", modifierFlags: [.command, .shift])
+    expectSourceLine("*Pineapple*")
+    XCTAssertTrue(documentStatus("Unsaved").waitForExistence(timeout: 6))
+    source.typeKey("s", modifierFlags: [.command])
+    XCTAssertTrue(documentStatus("Saved locally").waitForExistence(timeout: 10))
+    capture("keys-saved")
+    app.terminate()
+    enter()
+    open(name + ".mdx")
+    choose("Source")
+    XCTAssertTrue(source.waitForExistence(timeout: 10))
+    expectSourceLine("*Pineapple*")
+    capture("keys-reopened")
+  }
+
   func testSourceFormattingAndRotation() {
     enter()
     let name = "Formatting " + UUID().uuidString.prefix(5)
@@ -445,36 +505,26 @@ final class Journeys: XCTestCase {
     capture("format-keyboard")
     XCTAssertTrue(bold.isHittable)
     XCTAssertLessThanOrEqual(bold.frame.maxY, keyboard.frame.minY + 1)
-    // With highlighted Markdown, WebKit reports only the first run as the text view's value.
-    // The line's static text children carry the complete source in reading order.
-    func expectText(_ expected: String, line: UInt = #line) {
-      let predicate = NSPredicate { _, _ in
-        MainActor.assumeIsolated {
-          guard let snapshot = try? source.snapshot() else { return false }
-          let row = snapshot.children.first { $0.elementType == .other }
-          let runs = (row?.children ?? snapshot.children).filter { $0.elementType == .staticText }
-          let text = runs.isEmpty ? snapshot.value as? String : runs.map(\.label).joined()
-          return text == expected
-        }
-      }
-      let match = XCTNSPredicateExpectation(predicate: predicate, object: nil)
-      XCTAssertEqual(XCTWaiter.wait(for: [match], timeout: 8), .completed, "Expected \(expected) in Source", line: line)
-    }
     app.typeText("Pineapple")
-    expectText("Pineapple")
+    expectSourceLine("Pineapple")
     let word = source.staticTexts["Pineapple"].firstMatch
     XCTAssertTrue(word.waitForExistence(timeout: 8))
     word.doubleTap()
     capture("format-selected")
     bold.tap()
     capture("format-bold")
-    expectText("**Pineapple**")
+    expectSourceLine("**Pineapple**")
+    bold.tap()
+    expectSourceLine("Pineapple")
+    capture("format-toggled")
+    bold.tap()
+    expectSourceLine("**Pineapple**")
     XCTAssertTrue(undo.isHittable)
     undo.tap()
     capture("format-undo")
-    expectText("Pineapple")
+    expectSourceLine("Pineapple")
     app.buttons["Redo"].firstMatch.tap()
-    expectText("**Pineapple**")
+    expectSourceLine("**Pineapple**")
     capture("format-redo")
     defer { XCUIDevice.shared.orientation = .portrait }
     for orientation in [UIDeviceOrientation.landscapeLeft, .landscapeRight, .portrait] {
@@ -492,7 +542,7 @@ final class Journeys: XCTestCase {
       XCTAssertTrue(keyboard.exists)
       XCTAssertTrue(undo.isHittable)
       XCTAssertLessThanOrEqual(undo.frame.maxY, keyboard.frame.minY + 1)
-      expectText("**Pineapple**")
+      expectSourceLine("**Pineapple**")
       capture("format-rotation-\(orientation.rawValue)")
     }
     app.webViews.buttons["Hide keyboard"].firstMatch.tap()
@@ -514,7 +564,7 @@ final class Journeys: XCTestCase {
     choose("Source")
     XCTAssertTrue(source.waitForExistence(timeout: 10))
     capture("format-reopened")
-    expectText("**Pineapple**")
+    expectSourceLine("**Pineapple**")
   }
 
   func testFileManagement() {

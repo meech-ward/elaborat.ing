@@ -123,6 +123,20 @@ disposable guest project. The test creates a uniquely named note, selects
 text by touch, checks bold, undo and redo, rotates with the keyboard open
 and verifies the saved Markdown after a fresh launch.
 
+Run `testSourceKeyboardShortcuts` separately with a hardware keyboard on
+an iPad simulator. In a fresh disposable guest, the test creates a note,
+types one word and selects it with Command-A. It checks Command-B twice,
+Command-I, undo, redo and Command-S against the Source text, then reads
+the same note after a cold launch. Use the software keyboard for the
+separate touch and rotation tests. If ordinary typing works but Select All
+does nothing, check the keyboard connection in Simulator and look for a
+keyboard setup prompt. A visible software keyboard alone does not establish
+that iPadOS received a hardware key combination. As a control, open New
+note, type a word in the native name field, press Command-A and type a
+replacement. Cancel without creating the note. If the second word was
+appended, the keyboard problem also affects UIKit. Keep the failed test
+in the evidence and verify on a physical keyboard.
+
 For `testRenderedKeyboard` and `testLaterRenderedHeading`, use a fresh
 welcome note and the software keyboard. The tests start on the first
 heading and a later heading. They check the edge controls against the

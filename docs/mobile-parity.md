@@ -128,11 +128,20 @@ The Expo client still switches gesture ownership between WebKit and UIKit.
 
 Source opens in place using a lazy CodeMirror view on touch devices. Syntax
 highlighting, wrapping, selection, undo, redo and saves share the existing
-source buffer. The editor accepts input directly when its file is writable;
-tapping the text opens the keyboard and Hide keyboard blurs it. More source
-tools transfers text and selection to
-Monaco. D2 Save preserves the layout; Regenerate explicitly rebuilds it.
+source buffer. Tap writable text to start editing. Hide keyboard blurs the
+editor, and More source tools transfers text and selection to Monaco.
+D2 Save preserves the layout. Regenerate explicitly rebuilds it.
 Remote saves preserve the visible source line independently of an old caret.
+
+While touch Source has focus, Markdown and MDX use Command on Apple
+devices and Control on Android with B for bold, I for italic and the
+backtick key for inline code. The toolbar and keyboard apply the same
+patch. Repeating the command on the selected words removes just that
+format. The explorer and panel shortcuts must leave this selection alone.
+Code views for drawing JSON, D2 and plain text omit Markdown formatting.
+Tests in `tests/mobile/c5-documents.spec.ts` check the saved source and
+shared undo. `tests/mobile/c5-canvas.spec.ts` checks that diagram and
+drawing source remain unchanged.
 
 Earlier iOS source sheets used a native multiline input and SQLite recovery
 for unacknowledged edits. Those recovery records remain supported: a pending
