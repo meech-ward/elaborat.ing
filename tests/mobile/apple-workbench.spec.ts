@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { unzipSync } from "fflate"
 import type { SourceResult } from "../../shared/sourceContract.ts"
+import { textAnchor } from "../../src/features/comments/placement.ts"
 import { expect, test, type Page } from "../browser/fixtures.ts"
 import { emailTokenHash, fakeSupabase, person, quiet, session, signedIn } from "../browser/fake-supabase.ts"
 import { offlineReady, serveBuild } from "../browser/offlineBuild.ts"
@@ -810,4 +811,57 @@ test("the drawing tools menu clears the native bar in both orientations", async 
     await fit.tap()
     await expect(fit).toBeHidden()
   }
+})
+
+test("an orphaned discussion keeps its quote and replies when a phone reattaches it", async ({ page }) => {
+  const fake = await fakeSupabase(page, { origin: phoneBackend })
+  const id = crypto.randomUUID()
+  const remote = fake.server.remote(person.id)
+  const path = "Survey.md"
+  const removed = "Check the old suspension bridge."
+  const replacement = "Walk the northern ridge."
+  const original = "# Survey\n\n## Last season\n\n" + removed + "\n\n## This season\n\n" + replacement + "\n"
+  const start = original.indexOf(removed)
+  await remote.createProject(id, "Trail notes")
+  await remote.saveFiles(id, crypto.randomUUID(), [{ op: "put", path, content: original }])
+  const file = fake.server.projects.get(id)!.files.get(path)!
+  const thread = crypto.randomUUID()
+  const body = "Which side should we map?"
+  const reply = "Use the new route."
+  fake.comments.call(person.id, "add_comment", {
+    project_id: id, thread_id: thread, file_id: file.id, file_version: file.version,
+    anchor: textAnchor(original, start, start + removed.length), body,
+  })
+  fake.comments.call(person.id, "reply_comment", { thread_id: thread, comment_id: crypto.randomUUID(), body: reply })
+  await remote.saveFiles(id, crypto.randomUUID(), [{ op: "put", path, base_version: file.version, content: "# Survey\n\n## This season\n\n" + replacement + "\n" }])
+  await signedIn(page)
+  await install(page)
+  await page.goto(phoneOrigin + "/projects/" + id + "/" + path)
+  const frame = page.frameLocator('iframe[title="Isolated document preview"]')
+  await expect(frame.getByText(replacement)).toBeVisible()
+  const header = () => report(page, "chrome-state")
+  await expect.poll(header).toMatchObject({ actions: expect.arrayContaining([expect.objectContaining({ id: "comments" })]) })
+  const { scope } = await header() as { scope: string }
+  await send(page, "editor", { scope, id: "comments" })
+  const card = page.getByRole("article").filter({ hasText: body })
+  await expect(card).toContainText("Detached")
+  await expect(card).toContainText(removed)
+  await expect(card).toContainText(reply)
+  await card.getByRole("button", { name: "Attach to text" }).tap()
+  const prompt = page.getByRole("group", { name: "Select the text this comment is about" })
+  await expect(prompt).toBeVisible()
+  await frame.getByText(replacement).click({ clickCount: 3 })
+  await page.getByRole("button", { name: "Attach here", exact: true }).tap()
+  await expect(prompt).toHaveCount(0)
+  // Selecting the thread when Attach finishes returns it to the native sheet.
+  const discussion = () => report(page, "comment")
+  await expect.poll(discussion).toMatchObject({
+    mode: "thread", attached: true, canReveal: true, quote: replacement,
+    messages: [{ body }, { body: reply }],
+  })
+  const attached = await discussion() as { scope: string }
+  expect(await send(page, "comment", { scope: attached.scope, action: "reveal", id: crypto.randomUUID() })).toMatchObject({ ok: true })
+  await expect.poll(discussion).toBeNull()
+  await expect(frame.locator(".comment-highlight")).toHaveText(replacement)
+  expect(fake.comments.threads.map(row => row.anchor)).toMatchObject([{ kind: "text", quote: { exact: replacement } }])
 })
