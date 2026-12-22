@@ -40,6 +40,7 @@ xcodebuild -project UITests/Journeys.xcodeproj -scheme Journeys \
   -destination "platform=iOS,id=$DEVICE_ID" DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
   -parallel-testing-enabled NO test \
   -skip-testing:Journeys/Journeys/testLibraryControls \
+  -skip-testing:Journeys/Journeys/testProjectNotices \
   -skip-testing:Journeys/Journeys/testAccountChangeDuringSearch \
   -skip-testing:Journeys/Journeys/testWorkspaceStartupRetry \
   -skip-testing:Journeys/Journeys/testLateLibraryStaysOnProjects \
@@ -96,15 +97,30 @@ simulator. Pass `'SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG GUEST_FIXTURE'`
 to the Journeys test build too. Otherwise the runner targets the standard
 app and cannot open the fixture.
 
+Run `testWorkspaceAccessibility` in a disposable guest with the three
+starter files. It audits Projects, the file list, Rendered and Source
+and checks the spoken name and type of each file. `testFileManagement`
+moves a note into a new folder and checks the folder name in the
+accessibility value of an inline search result.
+
+On a fresh iPad simulator, run `testSourceMenuWithCollapsedKeyboard`
+after the keyboard tests. It collapses the software keyboard with the
+iPadOS key, then opens File actions and switches to Rendered. iPadOS may
+remember the collapsed state across launches. The separate formatting
+test uses the Source toolbar to dismiss editing completely.
+
 For `testSourceFormattingAndRotation`, use the software keyboard in a
 disposable guest project. The test creates a uniquely named note, selects
 text by touch, checks bold, undo and redo, rotates with the keyboard open
 and verifies the saved Markdown after a fresh launch.
 
-For `testRenderedKeyboard`, use a fresh welcome note and the software
-keyboard. The test checks the edge controls against the keyboard and its
-Done row across rotations. Insert must appear exactly once and clear the
-heading. In a short landscape window it moves into the navigation bar.
+For `testRenderedKeyboard` and `testLaterRenderedHeading`, use a fresh
+welcome note and the software keyboard. The tests start on the first
+heading and a later heading. They check the edge controls against the
+keyboard and its Done row across rotations. The active heading must stay between the
+navigation bar and the keyboard. Insert must appear exactly once and
+clear the heading. In a short landscape window it moves into the
+navigation bar.
 
 Run the following in a disposable guest with the current editor. An
 existing installation may need to accept Update ready first.

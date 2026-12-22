@@ -175,7 +175,7 @@ final class Editor: UIViewController {
     controls.setNeedsLayout()
     // In a short landscape window the middle of the screen can be the only
     // visible line of text. Keep Insert beside the other native actions.
-    let useBar = keyboard && controls.needsInsertInBar
+    let useBar = keyboard && state?.canInsert == true && controls.needsInsertInBar
     if useBar != insertInBar {
       insertInBar = useBar
       if let state {
@@ -184,7 +184,7 @@ final class Editor: UIViewController {
       }
     }
     spinner.center = CGPoint(x: pane.midX, y: pane.midY)
-    session.web.frame = view.bounds
+    session.web.frame = editorFrame
     guard let window = view.window, let bar = navigationController?.navigationBar, session.ready else { return }
     let physical = window.safeAreaInsets
     let safe = view.safeAreaInsets
@@ -204,11 +204,27 @@ final class Editor: UIViewController {
     CATransaction.commit()
     let box: [String: Any] = [
       "top": safe.top, "left": safe.left, "right": safe.right, "bottom": safe.bottom,
+      "renderedKeyboard": keyboard && state?.surface == "document" && state?.sourceInput == false,
       "width": view.bounds.width, "height": view.bounds.height, "restingTop": resting, "regions": regions.wire,
       "safe": ["top": physical.top, "bottom": physical.bottom, "left": physical.left, "right": physical.right],
       "textScale": UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection).pointSize / 17,
     ]
     session.layout(box)
+  }
+
+  // The rendered document scrolls inside a frame. If the outer web view
+  // extends behind a docked keyboard, WebKit can pan the entire page on
+  // rotation and leave the caret under the navigation bar.
+  private var editorFrame: CGRect {
+    var frame = view.bounds
+    let overlap = keyboardOverlap
+    if state?.surface == "document", state?.sourceInput == false,
+      !overlap.isEmpty, overlap.width == frame.width, overlap.maxY == frame.maxY,
+      overlap.minY > frame.minY
+    {
+      frame.size.height = overlap.minY - frame.minY
+    }
+    return frame
   }
 
   private func protectedHeight(physical: CGFloat, resting: CGFloat) -> CGFloat {
@@ -286,11 +302,13 @@ final class Editor: UIViewController {
     if #available(iOS 26, *) { session.web.scrollView.topEdgeEffect.isHidden = immersive }
     controls.fullScreen = session.focused || session.overlay
     controls.available = state != nil && !session.overlay
-    // Source provides its own editing toolbar. Rendered follows UIKit throughout the animation.
+    // Opening File actions can dismiss the iPad shortcut bar. Source has
+    // its own keyboard controls, so keep the menu's presenting item in place.
     keyboardLimit?.isActive = keyboard && state?.sourceInput != true
-    if state != previous || keyboard != previousKeyboard {
+    let keyboardChanged = keyboard != previousKeyboard
+    previousKeyboard = keyboard
+    if state != previous || (keyboardChanged && state?.sourceInput != true) {
       previous = state
-      previousKeyboard = keyboard
       navigationItem.leftBarButtonItem = state?.dirty == false ? nil : guardedBack
       if let state {
         configure(state)
@@ -362,7 +380,8 @@ final class Editor: UIViewController {
       insert.accessibilityLabel = "Insert block"
       items.append(insert)
     }
-    if !keyboard, !state.dirty, state.surface == "document",
+    let showKeyboardButton = keyboard && state.sourceInput != true
+    if !showKeyboardButton, !state.dirty, state.surface == "document",
       let export = state.actions.first(where: { $0.role == "export-document" })
     {
       let share = UIBarButtonItem(
@@ -382,8 +401,7 @@ final class Editor: UIViewController {
       save.isEnabled = state.saveEnabled
       items.insert(save, at: 0)
     }
-    // CodeMirror already provides a dismiss key beside its editing tools.
-    if keyboard && state.sourceInput != true {
+    if showKeyboardButton {
       let dismiss = UIBarButtonItem(
         image: UIImage(systemName: "keyboard.chevron.compact.down"),
         primaryAction: UIAction { [weak self] _ in

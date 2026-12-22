@@ -275,8 +275,10 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
     var content = cell.defaultContentConfiguration()
     content.textProperties.font = .preferredFont(forTextStyle: .body)
     content.textProperties.numberOfLines = 0
+    let label: String
     if indexPath.row == rows.count {
-      content.text = busy ? "Loading files…" : "Load more files"
+      label = busy ? "Loading files…" : "Load more files"
+      content.text = label
       content.image = UIImage(systemName: "ellipsis")
       cell.accessoryType = .none
       cell.accessibilityTraits.remove(.selected)
@@ -284,15 +286,29 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
       let row = rows[indexPath.row]
       let path = row["path"] as? String ?? ""
       let kind = row["kind"] as? String ?? "text"
-      content.text = path.components(separatedBy: "/").last
+      let name = path.components(separatedBy: "/").last ?? path
+      content.text = name
       // In search results show the containing folder only. Repeating a
       // top-level filename on both lines obscures which row is which.
       let parent = path.split(separator: "/").dropLast().joined(separator: "/")
       content.secondaryText = search.isActive && !parent.isEmpty ? parent : nil
-      content.image = UIImage(systemName: ["folder": "folder", "note": "doc.text", "diagram": "point.3.connected.trianglepath.dotted", "drawing": "pencil.tip.crop.circle", "image": "photo"][kind] ?? "doc")
+      let (symbol, type) =
+        switch kind {
+        case "folder": ("folder", "folder")
+        case "note": ("doc.text", "note")
+        case "diagram": ("point.3.connected.trianglepath.dotted", "diagram")
+        case "drawing": ("pencil.tip.crop.circle", "drawing")
+        case "image": ("photo", "image")
+        case "text": ("doc", "text file")
+        default: ("doc", "file")
+        }
+      content.image = UIImage(systemName: symbol)
+      label = "\(name), \(type)"
       mark(cell, path: path)
     }
     cell.contentConfiguration = content
+    cell.accessibilityLabel = label
+    cell.accessibilityValue = content.secondaryText
     return cell
   }
   override func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath,

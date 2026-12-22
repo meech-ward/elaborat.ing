@@ -8,7 +8,8 @@ and upgrade comparisons. Swift Lab is an isolated guest experiment.
 ## Acceptance record
 
 The [mobile preview](https://mobile-preview.elaborat.ing) runs the editor
-from `7f72036`. It includes the [keyboard rotation fix](#keeping-source-controls-above-the-keyboard),
+from `085a3e1`. It includes [accessible line numbers and stable reading positions](#source-line-numbers-and-remote-saves),
+the [keyboard rotation fix](#keeping-source-controls-above-the-keyboard),
 [aligned Source line numbers](#source-line-numbers-in-fullscreen),
 the sign-in corrections, native block picker
 support, the [Source tap fix](#source-taps-during-menu-changes) and
@@ -41,6 +42,7 @@ upgrade from the distributed app.
   for the separate rotation failure.
 - [x] Check [window independence](#independent-ipad-windows),
   [Stage Manager resizing](#stage-manager-and-the-navigation-bar), phone landscape,
+  [file accessibility](#file-list-accessibility),
   [accessibility text](#ipad-accessibility-text-and-fullscreen) and
   [dark appearance with increased contrast](#returning-to-a-comment-draft).
 - [ ] Finish the account, hardware, fold and multitasking checks in the
@@ -1381,6 +1383,114 @@ the first simulator failed to initialize. This does not establish
 rotation or physical fold behavior. The iOS device target compiled
 without signing. The development archive from `3b5740d` predates the
 native iPad changes.
+
+The Release app also passed against the live preview on a fresh iPhone
+18 Pro Max simulator running iOS 27.0. The test selected a word, applied
+Bold, undid and redid it, turned both ways with the keyboard open and
+returned to portrait. Undo remained reachable in all three orientations.
+After termination and relaunch the note still contained `**Pineapple**`.
+
+### File list accessibility
+
+The first accessibility audit on the iPhone 18 Pro Max simulator flagged
+the three starter filenames as unreadable. Projects and both views of
+the welcome note passed. Each row now announces the full filename and
+the type represented by its icon. Search results expose the containing
+folder as a separate value. The visible names and paths are unchanged.
+
+The [workspace and file management tests](../apple/UITests/Journeys.swift)
+check the labels, move a note, cancel deletion, duplicate the note and
+find the original with inline search. The iPhone SE with iOS 18.6 and the
+iPhone 18 Pro Max with iOS 27.0 passed both tests. On the 11-inch iPad
+Pro with iPadOS 26.1 the file workflow passed. The last audit, in Source,
+found a separate issue.
+
+### Source line numbers and remote saves
+
+The iPad audit reported potentially inaccessible text without identifying
+an element. WebKit exposed the Markdown runs. Hiding just the line numbers
+in a disposable diagnostic build cleared the warning. The editor now
+exposes the gutter as a single graphic with the current line and total.
+The [browser test](../tests/mobile/apple-workbench.spec.ts) failed in
+both engines before the change. It checks the label on open, after moving
+the caret, adding a newline and undoing it. The iPad audit passed with
+the numbers visible. No accessibility findings were filtered.
+
+Four [reading position tests](../tests/browser/source-update-continuity.spec.ts)
+also showed a jump when someone saved a change above the visible line.
+With a 76-point inset, the first visible paragraph moved from 16.375 to
+92.75 points. The scroll calculation counted the covered area twice.
+The [touch editor](../src/features/source/TouchSourceEditor.tsx) now
+measures from the same edge as CodeMirror. The four positions and both
+selection tests passed on WebKit and Chromium.
+
+The preview serves `085a3e1` at 100 percent as
+`f3ebe867-8733-46d6-9e91-fc2c7b17fcb1`. The entry page, service worker,
+application script and Source editor matched the build. All 184 browser
+checks passed, including the shared mobile cases. The archived bridges
+passed 104 checks. Build 3 timed out once returning to Projects. Repeating
+its full suite separately passed all 41 cases with unchanged timeouts.
+The web suite ran 2,001 tests with 13 skips and zero failures. Type checks,
+lint, bundle budgets and hosted association checks passed.
+
+### File actions with a collapsed iPad keyboard
+
+The iPadOS keyboard key can collapse the keyboard to its shortcut bar.
+Opening File actions then changes the keyboard frame. Swift replaced the
+presenting button as it restored Share, dismissing the menu before the
+user could select Rendered. The [editor](../apple/App/Editor.swift)
+now leaves Source navigation items in place when only the keyboard changes.
+Rendered still follows the keyboard and moves Insert in short windows.
+The new regression failed on a fresh iPad simulator before the change
+and passed afterward. The formatting test uses the editor’s own dismiss
+control so both dismissal paths have independent coverage.
+
+The Release app then passed the formatting, collapsed keyboard,
+sidebar and four accessibility audits against the live preview on an
+11-inch iPad Pro simulator running iPadOS 26.1. The same Source formatting
+and accessibility checks passed on an iPhone 18 Pro Max with iOS 27.0.
+
+### Rendered text with the keyboard in landscape
+
+Two runs on the Pro Max showed the first heading behind the file title.
+The Insert button was already in the correct position. In a separate
+diagnostic build, rotating with the caret in that heading moved the
+outer WebKit scroll view up 58 points. The document already has its own
+scroller. Adding another top inset moved the heading farther out of view.
+
+The Swift editor now ends the rendered web view at the top of a
+full-width docked keyboard. It keeps the full window for a floating
+keyboard, Source and drawings. The scrolling document still extends
+under the top bar. The rotation test checks the heading against the
+bar, Insert and the keyboard accessory row.
+
+The second heading exposed a different error. After rotation the keyboard
+covered the caret, which was still 295 points down a 148-point visible area.
+The [isolated frame](../src/preview/preview-entry.tsx) now checks the
+active insertion point after a resize or inset change. It moves only its
+own scroller and only if the caret falls outside the visible text area.
+Selection, deliberate reading scrolls and inactive documents keep their
+positions. The [browser test](../tests/mobile/apple-workbench.spec.ts)
+failed in both engines before this change.
+
+The iPhone SE also showed that WebKit can report a large scroll before
+UIKit finishes resizing. One run reported 221 points with no drag.
+After pressing Hide keyboard, Share and File actions were gone. Swift
+now reports when the rendered keyboard is present. The workbench clears
+a pending bar collapse when the frame arrives, even if the scroll came
+first. A subsequent drag still hides and restores the bar. The SE passed
+the same test with fresh storage. A separate sign-out test now waits for
+the signed-in menu before reading state from the new page after redirect.
+
+The mobile preview serves `1b6c289` at 100 percent as
+`19c3ec62-5544-49be-8abf-f4ba88363316`. The page, service worker and
+five editor assets matched the uploaded files. The four entry routes
+and app associations passed. The production site and TestFlight binary
+were unchanged. The 188 browser checks and 104 archived bridge checks
+passed. The web suite ran 2,001 tests with 13 skips and zero failures.
+Type checks, lint and bundle budgets passed. The Swift Release build
+passed on the simulator and for an unsigned iOS device target with
+warnings treated as errors. All 20 Swift package tests passed.
 
 ### Remaining release checks
 

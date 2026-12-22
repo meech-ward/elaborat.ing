@@ -399,6 +399,31 @@ final class Journeys: XCTestCase {
     return keyboard
   }
 
+  func testSourceMenuWithCollapsedKeyboard() throws {
+    try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+    enter()
+    open("welcome.mdx")
+    choose("Source")
+    let heading = target("Welcome to elaborat.ing")
+    XCTAssertTrue(heading.waitForExistence(timeout: 12))
+    heading.tap()
+    XCTAssertTrue(app.webViews.buttons["Hide keyboard"].firstMatch.waitForExistence(timeout: 8))
+    // iPadOS remembers the collapsed keyboard between launches. Opening the
+    // menu changes the keyboard frame again while Source still has focus.
+    let collapse = app.keyboards.buttons["Hide keyboard"].firstMatch
+    if collapse.wait(for: \.isHittable, toEqual: true, timeout: 3) {
+      collapse.tap()
+      XCTAssertTrue(collapse.wait(for: \.isHittable, toEqual: false, timeout: 8))
+    }
+    capture("source-collapsed")
+    app.buttons["File actions"].tap()
+    let rendered = app.buttons["Rendered"]
+    XCTAssertTrue(rendered.wait(for: \.isHittable, toEqual: true, timeout: 6), app.debugDescription)
+    capture("source-collapsed-menu")
+    rendered.tap()
+    XCTAssertTrue(app.buttons["Insert block"].waitForExistence(timeout: 10))
+  }
+
   func testSourceFormattingAndRotation() {
     enter()
     let name = "Formatting " + UUID().uuidString.prefix(5)
@@ -467,7 +492,7 @@ final class Journeys: XCTestCase {
       expectText("**Pineapple**")
       capture("format-rotation-\(orientation.rawValue)")
     }
-    app.buttons["Hide keyboard"].firstMatch.tap()
+    app.webViews.buttons["Hide keyboard"].firstMatch.tap()
     XCTAssertTrue(keyboard.waitForNonExistence(timeout: 6))
     let save = app.buttons["Save"]
     if save.exists {
@@ -539,6 +564,19 @@ final class Journeys: XCTestCase {
     XCTAssertTrue(file(copy).waitForExistence(timeout: 12), app.debugDescription)
     XCTAssertTrue(file(renamed).exists)
     capture("file-copies")
+
+    back(in: app.navigationBars.firstMatch)
+    XCTAssertTrue(file(folder).waitForExistence(timeout: 10))
+    XCTAssertEqual(file(folder).label, "\(folder), folder")
+    app.buttons["Search"].firstMatch.tap()
+    let search = app.searchFields["Search project files"]
+    XCTAssertTrue(search.waitForExistence(timeout: 8))
+    search.typeText(renamed)
+    let result = file(renamed)
+    XCTAssertTrue(result.waitForExistence(timeout: 10))
+    XCTAssertEqual(result.label, "\(renamed), note")
+    XCTAssertEqual(result.value as? String, String(folder))
+    capture("file-search-folder")
   }
 
   func testSignInEntry() {
@@ -1049,6 +1087,35 @@ final class Journeys: XCTestCase {
     XCTAssertTrue(target("Start writing").waitForExistence(timeout: 10))
   }
 
+  func testWorkspaceAccessibility() throws {
+    continueAfterFailure = false
+    XCUIDevice.shared.orientation = .portrait
+    app.launch()
+    let guest = target("Start writing")
+    XCTAssertTrue(guest.waitForExistence(timeout: 35))
+    capture("projects-audit")
+    try app.performAccessibilityAudit()
+
+    guest.tap()
+    XCTAssertTrue(file("welcome.mdx").waitForExistence(timeout: 25))
+    for (name, kind) in [("welcome.mdx", "note"), ("flow.d2", "diagram"), ("sketch.excalidraw", "drawing")] {
+      XCTAssertEqual(file(name).label, "\(name), \(kind)")
+    }
+    capture("files-audit")
+    try app.performAccessibilityAudit()
+
+    open("welcome.mdx")
+    choose("Rendered")
+    XCTAssertTrue(app.buttons["Insert block"].waitForExistence(timeout: 12))
+    capture("rendered-audit")
+    try app.performAccessibilityAudit()
+
+    choose("Source")
+    XCTAssertTrue(target("Source text").waitForExistence(timeout: 12))
+    capture("source-audit")
+    try app.performAccessibilityAudit()
+  }
+
   func testHierarchy() {
     enter()
     open("welcome.mdx")
@@ -1073,6 +1140,14 @@ final class Journeys: XCTestCase {
   }
 
   func testRenderedKeyboard() {
+    checkRenderedKeyboard(at: "Welcome to elaborat.ing", captureAs: "rendered-keyboard")
+  }
+
+  func testLaterRenderedHeading() {
+    checkRenderedKeyboard(at: "Drawings and diagrams", captureAs: "later-keyboard")
+  }
+
+  private func checkRenderedKeyboard(at title: String, captureAs name: String) {
     enter()
     open("welcome.mdx")
     choose("Rendered")
@@ -1081,7 +1156,7 @@ final class Journeys: XCTestCase {
     let original = insert.frame
     let buttons = [insert, app.buttons["Document view"], app.buttons["Full screen"]]
     let accessory = app.toolbars.containing(.button, identifier: "Done").firstMatch
-    let heading = target("Welcome to elaborat.ing")
+    let heading = target(title)
     XCTAssertTrue(heading.waitForExistence(timeout: 12), app.debugDescription)
     heading.tap()
     let keyboard = softwareKeyboard()
@@ -1104,10 +1179,18 @@ final class Journeys: XCTestCase {
       }
       let ready = XCTNSPredicateExpectation(predicate: visible, object: nil)
       XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 8), .completed, app.debugDescription)
-      capture("rendered-keyboard-\(orientation.rawValue)")
+      capture("\(name)-\(orientation.rawValue)")
       XCTAssertTrue(heading.exists, app.debugDescription)
       XCTAssertEqual(self.app.buttons.matching(identifier: "Insert block").count, 1)
-      XCTAssertFalse(insert.frame.intersects(heading.frame), "Insert covers the active heading")
+      let text = heading.frame
+      let control = insert.frame
+      let bar = app.navigationBars.containing(.button, identifier: "File actions").firstMatch
+      if bar.exists {
+        XCTAssertGreaterThanOrEqual(text.minY, bar.frame.maxY - 1, "Heading \(text) is under the navigation bar")
+      }
+      let bottom = accessory.exists ? min(accessory.frame.minY, keyboard.frame.minY) : keyboard.frame.minY
+      XCTAssertLessThanOrEqual(text.maxY, bottom + 1, "Heading \(text) is behind the keyboard")
+      XCTAssertFalse(control.intersects(text), "Insert \(control) covers the active heading \(text)")
     }
     dismiss.tap()
     XCTAssertTrue(keyboard.waitForNonExistence(timeout: 8))
