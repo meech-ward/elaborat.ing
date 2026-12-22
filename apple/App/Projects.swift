@@ -152,17 +152,13 @@ final class Projects: UITableViewController, UISearchResultsUpdating, UISearchCo
         navigationItem.searchController = search
       }
       else {
-        let item = UIBarButtonItem(
-          image: UIImage(systemName: "magnifyingglass"),
-          primaryAction: UIAction { [weak self] _ in
-            guard let self else { return }
-            navigationItem.hidesSearchBarWhenScrolling = false
-            navigationItem.searchController = search
-            navigationController?.navigationBar.layoutIfNeeded()
-            search.searchBar.becomeFirstResponder()
-          }
-        )
-        item.accessibilityLabel = "Search projects"
+        let item = UIBarButtonItem(label: "Search projects", symbol: "magnifyingglass") { [weak self] _ in
+          guard let self else { return }
+          navigationItem.hidesSearchBarWhenScrolling = false
+          navigationItem.searchController = search
+          navigationController?.navigationBar.layoutIfNeeded()
+          search.searchBar.becomeFirstResponder()
+        }
         buttons.append(item)
       }
       if let categories = page.categories, !categories.isEmpty {
@@ -177,12 +173,10 @@ final class Projects: UITableViewController, UISearchResultsUpdating, UISearchCo
           }
         }
         let item = UIBarButtonItem(
-          image: UIImage(
-            systemName: page.category == nil ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill"
-          ),
+          label: "Filter projects",
+          symbol: page.category == nil ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill",
           menu: UIMenu(title: "Categories", children: choices)
         )
-        item.accessibilityLabel = "Filter projects"
         item.accessibilityValue = categories.first(where: { $0.id == page.category })?.name
         buttons.append(item)
       }
@@ -212,9 +206,7 @@ final class Projects: UITableViewController, UISearchResultsUpdating, UISearchCo
         self?.workspace.run("navigate", ["action": "reload"])
       }
     )
-    let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: actions))
-    more.accessibilityLabel = "Project actions"
-    buttons.append(more)
+    buttons.append(UIBarButtonItem(label: "Project actions", symbol: "ellipsis", menu: UIMenu(children: actions)))
     navigationItem.rightBarButtonItems = buttons
   }
 

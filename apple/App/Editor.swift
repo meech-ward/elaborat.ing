@@ -313,12 +313,9 @@ final class Editor: UIViewController {
   // when UIKit collapses the iPad sidebar. Only replace the standard item
   // while a draft or an open modal needs to intercept departure.
   private lazy var guardedBack: UIBarButtonItem = {
-    let item = UIBarButtonItem(
-      image: UIImage(systemName: "chevron.backward"),
-      primaryAction: UIAction { [weak self] _ in self?.close() }
-    )
-    item.accessibilityLabel = "Back"
-    return item
+    UIBarButtonItem(label: "Back", symbol: "chevron.backward") { [weak self] _ in
+      self?.close()
+    }
   }()
 
   func cancelClose() {
@@ -462,15 +459,11 @@ final class Editor: UIViewController {
     if let newWindow = (navigationController as? Navigation)?.newWindowAction { commands.append(newWindow) }
     let menu = UIMenu(children: commands)
     controls.fileMenu = menu
-    let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis.circle"), menu: menu)
-    more.accessibilityLabel = "File actions"
-    var items = [more]
+    var items = [UIBarButtonItem(label: "File actions", symbol: "ellipsis.circle", menu: menu)]
     if insertInBar, state.canInsert == true {
-      let insert = UIBarButtonItem(
-        systemItem: .add,
-        primaryAction: UIAction { [weak self] _ in self?.session.send("insert", scope: state.scope) }
-      )
-      insert.accessibilityLabel = "Insert block"
+      let insert = UIBarButtonItem(label: "Insert block", symbol: "plus") { [weak self] _ in
+        self?.session.send("insert", scope: state.scope)
+      }
       items.append(insert)
     }
     let showKeyboardButton = keyboard && state.sourceInput != true
@@ -478,30 +471,25 @@ final class Editor: UIViewController {
       let export = state.actions.first(where: { $0.role == "export-document" })
     {
       let share = UIBarButtonItem(
-        image: UIImage(systemName: "square.and.arrow.up"),
-        primaryAction: UIAction { [weak self] _ in self?.session.send(export.id, scope: state.scope) }
-      )
-      share.accessibilityLabel = "Share a copy"
-      share.isEnabled = export.disabled != true
+        label: "Share a copy",
+        symbol: "square.and.arrow.up",
+        enabled: export.disabled != true
+      ) {
+        [weak self] _ in
+        self?.session.send(export.id, scope: state.scope)
+      }
       items.insert(share, at: 0)
     }
     if state.dirty {
-      let save = UIBarButtonItem(
-        image: UIImage(systemName: "checkmark"),
-        primaryAction: UIAction { [weak self] _ in self?.session.send("save", scope: state.scope) }
-      )
-      save.accessibilityLabel = "Save"
-      save.isEnabled = state.saveEnabled
+      let save = UIBarButtonItem(label: "Save", symbol: "checkmark", enabled: state.saveEnabled) { [weak self] _ in
+        self?.session.send("save", scope: state.scope)
+      }
       items.insert(save, at: 0)
     }
     if showKeyboardButton {
-      let dismiss = UIBarButtonItem(
-        image: UIImage(systemName: "keyboard.chevron.compact.down"),
-        primaryAction: UIAction { [weak self] _ in
-          self?.view.endEditing(true)
-        }
-      )
-      dismiss.accessibilityLabel = "Hide keyboard"
+      let dismiss = UIBarButtonItem(label: "Hide keyboard", symbol: "keyboard.chevron.compact.down") { [weak self] _ in
+        self?.view.endEditing(true)
+      }
       items.insert(dismiss, at: 0)
     }
     navigationItem.rightBarButtonItems = items
