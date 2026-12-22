@@ -8,7 +8,7 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
   private var route: WorkspaceRoute = .projects
   private var sidebarRequest: Task<Void, Never>?
   private var split: WorkspaceSplit? { splitViewController as? WorkspaceSplit }
-  private var previous: UIViewController?
+  private var lastShown: UIViewController?
   private var pendingRoute: WorkspaceRoute?
   private var fallback: Task<Void, Never>?
   lazy var comments = Comments(workspace: workspace)
@@ -219,7 +219,10 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
   }
 
   func sourceChanged(_ source: Source?) {
-    recovery.check(source, presenter: topViewController as? Editor)
+    // UIKit can still expose a transition coordinator inside didShow.
+    // Only the controller that completed its push can present recovery UI.
+    let editor = topViewController === lastShown ? lastShown as? Editor : nil
+    recovery.check(source, presenter: editor)
   }
 
   func navigationController(
@@ -237,11 +240,16 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
     didShow controller: UIViewController,
     animated: Bool
   ) {
-    let departed = previous
-    previous = controller
+    let departed = lastShown
+    lastShown = controller
     if controller === projects || controller is WebPage { split?.reset() }
     applyGesturePolicy()
     if !(controller is Editor || controller is WebPage) { park() }
+    // WebKit can publish the file and its draft key during the push. Recheck
+    // the visible editor after applying a queued route, even on an early return.
+    defer {
+      if controller is Editor, controller === topViewController { sourceChanged(workspace.source) }
+    }
     if let pendingRoute {
       self.pendingRoute = nil
       display(pendingRoute)
@@ -260,7 +268,6 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
     else if let folder = controller as? Folder, departed is Editor, case .project(_, .some) = route {
       workspace.navigate(to: workspace.site.home.appending(path: "projects/" + folder.project.wire))
     }
-    if controller is Editor { sourceChanged(workspace.source) }
   }
 
   func applyGesturePolicy() {

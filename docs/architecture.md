@@ -100,6 +100,13 @@ Native chrome is capability-detected, so older shells retain the web controls.
 The iOS WebView keeps its injected startup scripts stable. Changes to bar
 geometry and accessibility preferences travel over its live bridge so a
 transition does not reinstall the native message handler.
+On Swift, the file key and the navigation transition can finish in either
+order. Draft recovery checks the visible editor on both source changes and
+`UINavigationControllerDelegate.didShow`. A queued route must settle first.
+Only the [disposable upgrade test](../apple/README.md#interrupted-source-edits-on-upgrade)
+reads the WebKit guest database directly, after terminating the fixture.
+It needs the random identifier to seed a matching legacy journal without
+adding an identifier export or a test-only identity to the shipping app.
 The December 11–12 corrections are subject to the installed acceptance checks in
 [the native correction record](c5-native-corrections.md).
 Touch source uses a lazy CodeMirror view of the same source buffer, history

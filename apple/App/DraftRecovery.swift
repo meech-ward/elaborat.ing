@@ -12,8 +12,7 @@ final class DraftRecovery {
   init(workspace: Workbench) { self.workspace = workspace }
 
   func check(_ source: Source?, presenter: Editor?) {
-    guard let source, let presenter, presenter.requestedPath == source.path, presenter.viewIfLoaded?.window != nil,
-      presenter.transitionCoordinator == nil
+    guard let source, let presenter, presenter.requestedPath == source.path, presenter.viewIfLoaded?.window != nil
     else {
       if source?.scope != active {
         checkTask?.cancel()
@@ -38,7 +37,10 @@ final class DraftRecovery {
           close(source)
           return
         }
-        guard let presenter, presenter.presentedViewController == nil else {
+        guard let presenter, presenter.navigationController?.topViewController === presenter,
+          presenter.viewIfLoaded?.window != nil, presenter.presentedViewController == nil
+        else {
+          close(source)
           active = nil
           return
         }

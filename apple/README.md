@@ -201,6 +201,22 @@ WebKit content process under that simulator’s launcher. It removes its
 own simulator on exit and leaves the log and result bundle in the printed
 results directory. The interruption tests are excluded from normal runs.
 
+### Interrupted Source edits on upgrade
+
+After building the simulator guest above, run `bun QA/test-legacy-draft.ts`
+from `apple`. Set `RECOVERY_DEVICE` and `RECOVERY_RUNTIME` to a compatible
+device type and runtime if needed. The defaults are iPhone 16 Pro Max
+and iOS 18.6.
+
+The runner creates its own simulator, opens the guest welcome note, then
+terminates the app. It reads the generated file identifier from that
+guest’s WebKit database in read-only mode. If WebKit changes the record
+format, the fixture fails before writing a journal. The legacy writer
+records one submitted edit and a newer local edit. The test defers once,
+restores the newer text, quits before saving, then reopens and saves.
+It checks that the legacy receipt is gone. This covers the native prompt
+and persistence. A signed in-place upgrade is a separate release check.
+
 ### Release verification
 
 Run these commands from `apple` in the checkout used for the build.

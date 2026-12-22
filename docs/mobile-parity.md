@@ -26,7 +26,9 @@ can improve the experience without changing the document.
 
 The workbench owns the offline save queue. The previous iPhone host used SQLite
 to protect unacknowledged native typing. The Swift host checks for these
-records when a matching file opens. New typing uses the workbench draft store. A change to the rich editor can
+records when a matching file opens. The [simulator recovery test](../apple/README.md#interrupted-source-edits-on-upgrade)
+covers an unconfirmed edit, a newer local edit, deferral and relaunch.
+New typing uses the workbench draft store. A change to the rich editor can
 reach both clients through the web update flow. A new iOS capability ships
 in a binary, with the shared workflow available to older supported builds.
 The [release procedure](#how-a-change-ships) and [validation record](../mobile/README.md#validation-record)

@@ -916,6 +916,54 @@ final class Journeys: XCTestCase {
     capture("second-page-reopened")
   }
 
+  #if targetEnvironment(simulator) && GUEST_FIXTURE && LEGACY_RECOVERY
+    // QA/test-legacy-draft.ts writes the previous client's journal between these launches.
+    func testPrepareLegacyGuest() {
+      enter()
+      open("welcome.mdx")
+      choose("Source")
+      XCTAssertTrue(target("Source text").waitForExistence(timeout: 12))
+      app.terminate()
+    }
+
+    func testInterruptedLegacyDraft() {
+      let alert = app.alerts["Unfinished edit"]
+      let title = target("Last local edit")
+      let save = app.buttons["Save"]
+      enter()
+      file("welcome.mdx").tap()
+      XCTAssertTrue(alert.waitForExistence(timeout: 16), app.debugDescription)
+      XCTAssertTrue(alert.buttons["Restore draft"].exists)
+      capture("recovery-offered")
+      alert.buttons["Decide later"].tap()
+      XCTAssertTrue(alert.waitForNonExistence(timeout: 6))
+      choose("Rendered")
+      XCTAssertTrue(target("Welcome to elaborat.ing").waitForExistence(timeout: 12))
+      XCTAssertFalse(title.exists)
+      app.terminate()
+
+      enter()
+      file("welcome.mdx").tap()
+      XCTAssertTrue(alert.waitForExistence(timeout: 16), app.debugDescription)
+      alert.buttons["Restore draft"].tap()
+      XCTAssertTrue(title.waitForExistence(timeout: 12), app.debugDescription)
+      XCTAssertFalse(target("Earlier submission").exists)
+      XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 8))
+      capture("recovery-restored")
+      app.terminate()
+
+      enter()
+      open("welcome.mdx")
+      XCTAssertTrue(title.waitForExistence(timeout: 12))
+      XCTAssertFalse(alert.exists)
+      XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 8))
+      save.tap()
+      XCTAssertTrue(save.waitForNonExistence(timeout: 12))
+      capture("recovery-saved")
+      app.terminate()
+    }
+  #endif
+
   #if targetEnvironment(simulator) && GUEST_FIXTURE && WEBKIT_RECOVERY
     // QA/test-recovery.sh interrupts this simulator's web process at the marker.
     private func interruptEditor(_ scenario: String) {
