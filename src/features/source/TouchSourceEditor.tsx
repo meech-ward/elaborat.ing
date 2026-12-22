@@ -61,6 +61,28 @@ const theme = EditorView.theme({
   "&.cm-focused .cm-selectionBackground, .cm-selectionBackground": { backgroundColor: "color-mix(in srgb, var(--accent) 24%, transparent)" },
 })
 
+// CodeMirror measures a start-aligned scroll from the uncovered viewport.
+// Use the same origin for the anchor so a remote edit doesn't add the header twice.
+function sourceViewportTop(view: EditorView) {
+  const scroller = view.scrollDOM
+  const inset = Number.parseFloat(getComputedStyle(scroller).getPropertyValue("--source-top-inset")) || 0
+  return Math.max(scroller.getBoundingClientRect().top, inset)
+}
+
+// CodeMirror hides its gutter from assistive technology. Describe the active
+// line once, without reading every number before the editable text.
+function describeLineNumbers(view: EditorView) {
+  const gutter = view.scrollDOM.querySelector(".cm-gutters")
+  if (!gutter) return
+  const { doc, selection } = view.state
+  const line = doc.lineAt(selection.main.head).number
+  const label = `Line numbers, line ${line} of ${doc.lines}`
+  if (gutter.getAttribute("aria-label") === label) return
+  gutter.setAttribute("role", "img")
+  gutter.setAttribute("aria-label", label)
+  gutter.removeAttribute("aria-hidden")
+}
+
 /** Touch-capable code view. The shared buffer still owns patches, history and saves. */
 export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHandoff; onFull(): void }) {
   const { handoff, documentId, documentText, visible, readOnly, onShown } = props
@@ -127,8 +149,7 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
           if (!owner) return null
           const toolbar = owner.querySelector<HTMLElement>(".touch-source-tools")
           const tools = toolbar?.getBoundingClientRect()
-          const inset = Number.parseFloat(getComputedStyle(owner).getPropertyValue("--source-top-inset")) || 0
-          return { elt: toolbar ?? owner, top: Math.max(owner.getBoundingClientRect().top, inset),
+          return { elt: toolbar ?? owner, top: sourceViewportTop(editor),
             ...(tools?.height ? { bottom: tools.top } : {}) }
         }),
         EditorView.contentAttributes.of({ "aria-label": "Source text", autocapitalize: "off", autocorrect: "off", spellcheck: "false", tabindex: "0" }),
@@ -188,6 +209,7 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
             current.current.onCursor(line.number, head - line.from + 1)
           }
           if (update.selectionSet || update.docChanged) {
+            describeLineNumbers(update.view)
             setHasSelection(!update.state.selection.main.empty)
           }
           if (!update.docChanged) { if (update.selectionSet) typing.current = null; return }
@@ -206,6 +228,7 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
       ] }),
     })
     view.current = editor
+    describeLineNumbers(editor)
     const reveal = (selection: SourceSelection, focus = false, edit = false) => {
       sync(selection)
       if (focus) {
@@ -251,7 +274,7 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
       // Blank separators are ambiguous when a save changes both ends. Anchor
       // the first actual source line, like the desktop editor does.
       while ((!before.slice(first.from, first.to).trim() || first.top + editor.documentPadding.top < editor.scrollDOM.scrollTop) && first.to < before.length) first = editor.lineBlockAt(first.to + 1)
-      const inset = (editor.coordsAtPos(first.from)?.top ?? editor.documentTop + first.top) - editor.scrollDOM.getBoundingClientRect().top
+      const inset = (editor.coordsAtPos(first.from)?.top ?? editor.documentTop + first.top) - sourceViewportTop(editor)
       const top = mapReadingOffset(before, text, first.from)
       editor.dispatch({
         changes: sourceReplacement(before, text),
