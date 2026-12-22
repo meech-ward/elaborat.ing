@@ -9,7 +9,7 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
   private var sidebarRequest: Task<Void, Never>?
   private var split: WorkspaceSplit? { splitViewController as? WorkspaceSplit }
   private var lastShown: UIViewController?
-  private var pendingRoute: WorkspaceRoute?
+  private var pendingRoute: (destination: WorkspaceRoute, followsLink: Bool)?
   private var fallback: Task<Void, Never>?
   lazy var comments = Comments(workspace: workspace)
   private lazy var recovery = DraftRecovery(workspace: workspace)
@@ -109,16 +109,16 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
     pushViewController(editor, animated: animated)
   }
 
-  func routeChanged(_ path: String, category: Bool) {
+  func routeChanged(_ path: String, category: Bool, followsLink: Bool) {
     let next = WorkspaceRoute(path: path, category: category)
     if transitionCoordinator != nil {
-      pendingRoute = next
+      pendingRoute = (next, followsLink)
       return
     }
-    display(next)
+    display(next, followsLink: followsLink)
   }
 
-  private func display(_ next: WorkspaceRoute) {
+  private func display(_ next: WorkspaceRoute, followsLink: Bool) {
     let last = route
     if last != next { (topViewController as? Editor)?.cancelClose() }
     route = next
@@ -168,6 +168,13 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
         editor.follow(file)
         return
       }
+      // A link inside a note is a visit. Back must return to that note,
+      // including its draft and the original folder or search underneath it.
+      if followsLink, let file, let editor, case .project(id, editor.requestedPath) = last {
+        editor.showLinkPreview()
+        pushViewController(Editor(workspace, path: file), animated: animated)
+        return
+      }
       let stack = ([""] + next.ancestors).map { path in
         existing.first { $0.path == path } ?? Folder(workspace, project: id, title: "Project", path: path)
       }
@@ -196,7 +203,7 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
   }
 
   func libraryChanged(_ page: LibraryPage?) {
-    guard route == .projects || pendingRoute == .projects else { return }
+    guard route == .projects || pendingRoute?.destination == .projects else { return }
     guard let page else {
       if route == .projects, topViewController === projects { projects.reset() }
       return
@@ -253,13 +260,18 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
     }
     if let pendingRoute {
       self.pendingRoute = nil
-      display(pendingRoute)
+      display(pendingRoute.destination, followsLink: pendingRoute.followsLink)
       return
     }
     // Only committed pops change the underlying route. A cancelled edge swipe
     // returns the very same controller and keeps its editor and selection alive.
     guard controller !== departed else { return }
-    if let page = controller as? WebPage, case .project = route, page.isSearch {
+    if let editor = controller as? Editor, let departed = departed as? Editor,
+      !viewControllers.contains(departed), case .project(let id, _) = route
+    {
+      editor.returnFromLink(in: id)
+    }
+    else if let page = controller as? WebPage, case .project = route, page.isSearch {
       page.attach()
       workspace.run("return-to-search", [:])
     }
@@ -277,6 +289,10 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
     let allowed = viewControllers.count > 1 && (editor?.canLeave ?? true)
     interactivePopGestureRecognizer?.isEnabled = allowed
     if #available(iOS 26, *) { interactiveContentPopGestureRecognizer?.isEnabled = allowed && editor == nil }
+  }
+
+  func clearPreviews() {
+    for case let editor as Editor in viewControllers { editor.clearPreview() }
   }
 
   func editorStopped() {

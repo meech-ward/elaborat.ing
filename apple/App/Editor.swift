@@ -1,4 +1,5 @@
 import UIKit
+import WebKit
 import WorkspaceKit
 
 final class Editor: UIViewController {
@@ -13,6 +14,7 @@ final class Editor: UIViewController {
   private let fade = CAGradientLayer()
   private let spinner = UIActivityIndicatorView(style: .medium)
   private var opened = false
+  private var preview: UIView?
   private weak var closePrompt: UIAlertController?
   private var savingToLeave: Task<Void, Never>?
   private var openingTimeout: Task<Void, Never>?
@@ -26,7 +28,10 @@ final class Editor: UIViewController {
   private var previous: DocumentState?
   private var previousKeyboard = false
   private var insertInBar = false
-  private var state: DocumentState? { opened ? session.state : nil }
+  private var state: DocumentState? {
+    guard opened, session.web.superview === surface, session.state?.path == requestedPath else { return nil }
+    return session.state
+  }
   private var immersive: Bool { session.focused || session.overlay || controls.canvas }
   override var prefersStatusBarHidden: Bool { immersive }
   override var prefersHomeIndicatorAutoHidden: Bool { immersive }
@@ -44,7 +49,12 @@ final class Editor: UIViewController {
   }
   func follow(_ path: String) {
     requestedPath = path
-    update()
+    if isViewLoaded && session.web.superview !== surface {
+      attach(opening: nil)
+    }
+    else {
+      update()
+    }
   }
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
@@ -62,12 +72,7 @@ final class Editor: UIViewController {
       navigationItem.compactAppearance = style
       navigationItem.compactScrollEdgeAppearance = style
     }
-    let web = session.web
-    web.removeFromSuperview()
-    view.addSubview(web)
-    web.alpha = 0
-    setContentScrollView(web.scrollView, for: .top)
-    if #available(iOS 26, *) { web.scrollView.topEdgeEffect.style = .soft }
+    navigationItem.backButtonDisplayMode = .minimal
     material.isUserInteractionEnabled = false
     fade.colors = [UIColor.black.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor]
     material.layer.mask = fade
@@ -88,7 +93,6 @@ final class Editor: UIViewController {
     ])
     keyboardLimit = controls.bottomAnchor.constraint(lessThanOrEqualTo: view.keyboardLayoutGuide.topAnchor)
     view.addSubview(spinner)
-    spinner.startAnimating()
     controls.action = { [weak self] id in
       if id == "back" {
         self?.close()
@@ -97,13 +101,83 @@ final class Editor: UIViewController {
         self?.session.send(id)
       }
     }
-    session.presentationChanged = { [weak self] in self?.update() }
     NotificationCenter.default.addObserver(
       self,
       selector: #selector(keyboardChanged),
       name: UIResponder.keyboardWillChangeFrameNotification,
       object: nil
     )
+    attach(opening: opening)
+  }
+
+  override func didReceiveMemoryWarning() {
+    super.didReceiveMemoryWarning()
+    clearPreview()
+  }
+
+  func clearPreview() {
+    preview?.removeFromSuperview()
+    preview = nil
+  }
+
+  func prepareForLink(completion: @escaping @MainActor () -> Void) {
+    let web = session.web
+    guard web.superview === surface, state != nil else {
+      completion()
+      return
+    }
+    clearPreview()
+    let preview = UIImageView()
+    preview.contentMode = .topLeft
+    self.preview = preview
+    // Wait for the link menu to disappear before the workbench changes tabs.
+    let configuration = WKSnapshotConfiguration()
+    configuration.afterScreenUpdates = true
+    web.takeSnapshot(with: configuration) { [weak preview] image, _ in
+      preview?.image = image
+      completion()
+    }
+  }
+
+  func showLinkPreview() {
+    let web = session.web
+    // A cached editor from before the upgrade has no pre-navigation callback.
+    // Keep the outgoing frame beneath the swipe in that case too.
+    guard web.superview === surface, let page = preview ?? web.snapshotView(afterScreenUpdates: false) else { return }
+    page.isUserInteractionEnabled = false
+    page.accessibilityElementsHidden = true
+    page.frame = web.frame
+    page.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    page.clipsToBounds = true
+    surface.insertSubview(page, belowSubview: web)
+    preview = page
+  }
+
+  // The foreground editor owns the window's one live WebKit view. Move it
+  // back only after UIKit commits the pop, never during an interactive swipe.
+  func returnFromLink(in project: UUID) {
+    guard session.web.superview !== surface else { return }
+    guard let catalog = session.catalog, catalog.projectId == project else {
+      showError("The original project is no longer available.")
+      return
+    }
+    attach(opening: catalog.key)
+  }
+
+  private func attach(opening: UUID?) {
+    opened = false
+    previous = nil
+    navigationItem.leftBarButtonItem = nil
+    navigationItem.rightBarButtonItems = nil
+    controls.isHidden = true
+    spinner.startAnimating()
+    let web = session.web
+    web.removeFromSuperview()
+    view.insertSubview(web, at: 0)
+    web.alpha = 0
+    setContentScrollView(web.scrollView, for: .top)
+    if #available(iOS 26, *) { web.scrollView.topEdgeEffect.style = .soft }
+    session.presentationChanged = { [weak self] in self?.update() }
     openingTimeout = Task { [weak self] in
       try? await Task.sleep(for: .seconds(20))
       guard !Task.isCancelled, let self, !opened else { return }
@@ -134,6 +208,7 @@ final class Editor: UIViewController {
     guard navigationController?.topViewController === self else { return }
     openingTimeout?.cancel()
     spinner.stopAnimating()
+    clearPreview()
     let alert = UIAlertController(title: "Can’t open this file", message: text, preferredStyle: .alert)
     alert.addAction(
       UIAlertAction(title: "Return to files", style: .default) { [weak self] _ in
@@ -283,12 +358,16 @@ final class Editor: UIViewController {
   }
 
   private func update() {
-    guard navigationController?.topViewController === self else { return }
+    guard navigationController?.topViewController === self, session.web.superview === surface else { return }
+    // The destination can announce its chrome before its route commits.
+    // Never apply another note's title or actions to the return destination.
+    if let announced = session.state, announced.path != requestedPath { return }
     if !opened, session.state?.path == requestedPath {
       openingTimeout?.cancel()
       opened = true
       spinner.stopAnimating()
       session.web.alpha = 1
+      clearPreview()
     }
     guard opened else { return }
     // A linked file can reuse this controller. Only the original document

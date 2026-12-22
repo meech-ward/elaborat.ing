@@ -44,7 +44,7 @@ import { parseDrawingFile } from "@/features/drawings/parse";
 import { readChosenFile } from "@/lib/fileAdapter";
 import { kindForPath } from "./session";
 import { documentTopInset } from "./mobileGeometry";
-import { useMobileFiles } from "./mobileFiles";
+import { prepareFileVisit, useMobileFiles } from "./mobileFiles";
 import { LazyWorkspaceImageSession } from "./LazyWorkspaceImageSession";
 import { LazyWorkspaceSession } from "./LazyWorkspaceSession";
 import { DocumentEmbedSessions } from "./documentEmbeds";
@@ -555,6 +555,11 @@ export function WorkspaceWorkbench({
       foregroundRead.current = controller;
       const request = ++sequence.current;
       dispatch({ type: "request", sequence: request, fromLocation });
+      const preview = push && prepareFileVisit();
+      if (preview) {
+        await preview;
+        if (sequence.current !== request) return false;
+      }
       if (stateRef.current.tabs.some((tab) => tab.path === path)) {
         if (fromLocation && !savedSessions.current.has(path) && !stateRef.current.tabs.find(tab => tab.path === path)?.revision) {
           setLocationProblem({ href: locationRef.current.href, message: `${path} is an unsaved local file. Save it before using a file link.` });

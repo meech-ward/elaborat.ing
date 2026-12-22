@@ -13,8 +13,11 @@ async function install(page: Page, origin = phoneOrigin) {
   await page.addInitScript({ content: `
     if (window === top) {
       window.appleReports = {}
-      const receiver = { postMessage({event, data}) { window.appleReports[event] = data } }
-      ;(function(webkit) { ${bridge.replace("__WORKSPACE_ORIGIN__", origin)} })({ messageHandlers: {workspace: receiver} })
+      const receiver = { postMessage({event, data, path, from}) {
+        window.appleReports[event] = data
+        if (event === "route") window.appleReports.visit = {path, from}
+      } }
+      ;(function(webkit) { ${bridge.replace("__WORKSPACE_ORIGIN__", origin)} })({ messageHandlers: { workspace: receiver, linkPreview: window.linkPreview } })
     }
   ` })
 }
@@ -82,6 +85,68 @@ for (const method of ["provider", "email"] as const) {
     })
   }
 }
+
+test("only an in-note link asks Swift to retain the previous editor", async ({ page }) => {
+  const fake = await fakeSupabase(page, { origin: phoneBackend })
+  const id = crypto.randomUUID()
+  const remote = fake.server.remote(person.id)
+  await remote.createProject(id, "Reference notes")
+  await remote.saveFiles(id, crypto.randomUUID(), [
+    { op: "put", path: "Notes/Start here.md", content: "[Trail](trail.md)" },
+    { op: "put", path: "Notes/trail.md", content: "# Trail" },
+    { op: "put", path: "Map.md", content: "# Map" },
+  ])
+  await signedIn(page)
+  await page.addInitScript({ content: `
+    window.linkPreview = { postMessage(path) {
+      const visits = window.appleReports.captured ??= []
+      visits.push(path)
+      return new Promise(resolve => window.addEventListener("release-preview", resolve, { once: true }))
+    } }
+  ` })
+  await install(page)
+  const project = phoneOrigin + "/projects/" + id + "/"
+  const start = new URL("Notes/Start%20here.md", project)
+  const destination = new URL("Notes/trail.md", project)
+  const map = new URL("Map.md", project)
+  const editor = (name: string) => page.getByRole("tabpanel", { name, exact: true }).frameLocator('iframe[title="Isolated document preview"]')
+  const frame = editor("Notes/Start here.md")
+  const visit = () => report(page, "visit")
+  const captured = () => report(page, "captured")
+  const release = () => page.evaluate(() => window.dispatchEvent(new Event("release-preview")))
+  const follow = async (count: number) => {
+    await frame.getByRole("link", { name: "Trail" }).tap()
+    await frame.getByRole("button", { name: "Open link", exact: true }).tap()
+    await expect.poll(captured).toEqual(Array.from({ length: count }, () => start.pathname))
+    await expect(page).toHaveURL(start.href)
+    await expect(frame.getByRole("group", { name: "Link actions" })).toHaveCount(0)
+  }
+  const chooseMap = async (current: URL) => {
+    await expect.poll(() => report(page, "catalog")).toMatchObject({ route: current.pathname })
+    const { key } = await report(page, "catalog") as { key: string }
+    expect(await send(page, "files", { action: "open", path: "Map.md", key })).toBe(true)
+    await expect(page).toHaveURL(map.href)
+    await expect.poll(visit).toEqual({ path: map.pathname, from: null })
+  }
+
+  await page.goto(start.href)
+  await follow(1)
+  await release()
+  await expect(page).toHaveURL(destination.href)
+  await expect.poll(visit).toEqual({ path: destination.pathname, from: start.pathname })
+  await chooseMap(destination)
+  await send(page, "navigate", { action: "open", url: start.href })
+  await expect(page).toHaveURL(start.href)
+  await expect.poll(visit).toEqual({ path: start.pathname, from: null })
+
+  // Choosing a sidebar file while the snapshot is pending supersedes the link.
+  await follow(2)
+  await chooseMap(start)
+  await release()
+  await expect(editor("Map.md").getByRole("heading", { name: "Map" })).toBeVisible()
+  await expect(page).toHaveURL(map.href)
+  expect(await captured()).toEqual([start.pathname, start.pathname])
+})
 
 test("returning from an email link keeps the open guest draft local until Save", async ({ page }) => {
   const fake = await fakeSupabase(page, { origin: phoneBackend })

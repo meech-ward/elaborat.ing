@@ -70,6 +70,7 @@ final class Workbench: NSObject, WKScriptMessageHandler {
     let channel = Channel()
     config.userContentController.add(channel, name: "workspace")
     config.userContentController.addScriptMessageHandler(channel, contentWorld: .page, name: "blockPicker")
+    config.userContentController.addScriptMessageHandler(channel, contentWorld: .page, name: "linkPreview")
     config.userContentController.addUserScript(
       WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true)
     )
@@ -103,8 +104,21 @@ final class Workbench: NSObject, WKScriptMessageHandler {
       didReceive message: WKScriptMessage,
       replyHandler: @escaping @MainActor (Any?, String?) -> Void
     ) {
-      guard let destination, message.webView === destination.web, destination.trusted(message.frameInfo),
-        let data = try? JSONSerialization.data(withJSONObject: message.body, options: [.fragmentsAllowed]),
+      guard let destination, message.webView === destination.web, destination.trusted(message.frameInfo) else {
+        replyHandler(nil, nil)
+        return
+      }
+      if message.name == "linkPreview" {
+        guard message.body as? String == destination.path,
+          let editor = destination.navigation?.topViewController as? Editor
+        else {
+          replyHandler(nil, nil)
+          return
+        }
+        editor.prepareForLink { replyHandler(nil, nil) }
+        return
+      }
+      guard let data = try? JSONSerialization.data(withJSONObject: message.body, options: [.fragmentsAllowed]),
         data.count < 1_048_576, let options = try? JSONDecoder().decode(BlockOptions.self, from: data),
         options.valid, destination.insertRequest == options.request
       else {
@@ -258,6 +272,7 @@ final class Workbench: NSObject, WKScriptMessageHandler {
           return
         }
         web.isUserInteractionEnabled = true
+        let followsLink = body["from"] as? String == path && route != path
         if route != path {
           if WorkspaceRoute(path: route).projectId != projectStatus?.projectId { projectStatus = nil }
           catalog = nil
@@ -268,7 +283,7 @@ final class Workbench: NSObject, WKScriptMessageHandler {
           overlay = false
           path = route
         }
-        navigation?.routeChanged(route, category: value as? Bool == true)
+        navigation?.routeChanged(route, category: value as? Bool == true, followsLink: followsLink)
       case "appearance":
         let mode = value as? String
         web.window?.overrideUserInterfaceStyle = mode == "dark" ? .dark : mode == "light" ? .light : .unspecified
@@ -278,6 +293,7 @@ final class Workbench: NSObject, WKScriptMessageHandler {
         if !available { navigation?.preferencesAvailable() }
       case "export-invalidated":
         exports.invalidate()
+        navigation?.clearPreviews()
         navigation?.comments.clear()
       case "comment" where route == path:
         if let navigation { navigation.comments.apply(try read(Discussion?.self), in: navigation) }

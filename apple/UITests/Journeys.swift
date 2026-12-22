@@ -1069,6 +1069,70 @@ final class Journeys: XCTestCase {
     }
   #endif
 
+  func testBackFromRenderedLink() {
+    followRenderedLink(swipe: false)
+  }
+
+  func testSwipeBackFromRenderedLink() throws {
+    try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
+    followRenderedLink(swipe: true)
+  }
+
+  private func followRenderedLink(swipe: Bool) {
+    enter()
+    let name = "Travel " + UUID().uuidString.prefix(5)
+    createItem("New note", name: name)
+    XCTAssertTrue(app.buttons["File actions"].waitForExistence(timeout: 15))
+    choose("Source")
+    let source = target("Source text")
+    XCTAssertTrue(source.waitForExistence(timeout: 10))
+    app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.26)).tap()
+    _ = softwareKeyboard()
+    let markdown = "[Itinerary](welcome.mdx)"
+    app.typeText(markdown)
+    let save = app.buttons["Save"]
+    XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+    capture("link-source")
+    choose("Rendered")
+    let link = target("Itinerary")
+    XCTAssertTrue(link.waitForExistence(timeout: 10), app.debugDescription)
+    link.tap()
+    let follow = target("Open link")
+    XCTAssertTrue(follow.waitForExistence(timeout: 10), app.debugDescription)
+    capture("rendered-link-actions")
+    follow.tap()
+    let welcome = app.navigationBars.descendants(matching: .any).matching(
+      NSPredicate(format: "label BEGINSWITH %@", "welcome.mdx")
+    ).firstMatch
+    XCTAssertTrue(welcome.waitForExistence(timeout: 20), app.debugDescription)
+    XCTAssertTrue(save.waitForNonExistence(timeout: 8))
+    capture("rendered-link-destination")
+    if swipe {
+      let window = app.windows.firstMatch
+      func drag(to fraction: CGFloat) {
+        let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.43))
+        let end = window.coordinate(withNormalizedOffset: CGVector(dx: fraction, dy: 0.43))
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.4)
+      }
+      drag(to: 0.16)
+      XCTAssertTrue(welcome.exists)
+      XCTAssertFalse(save.exists)
+      capture("rendered-link-cancel")
+      drag(to: 0.85)
+    }
+    else {
+      backFromEditor()
+    }
+    XCTAssertTrue(link.waitForExistence(timeout: 12), app.debugDescription)
+    XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 8))
+    capture("rendered-link-return")
+    backFromEditor()
+    let close = app.alerts.buttons["Save and close"]
+    XCTAssertTrue(close.wait(for: \.isEnabled, toEqual: true, timeout: 8))
+    close.tap()
+    XCTAssertTrue(file(name + ".mdx").waitForExistence(timeout: 12))
+  }
+
   func testDocumentLinkWithDraft() throws {
     try openLinkDuringEdit(confirmingClose: false)
   }

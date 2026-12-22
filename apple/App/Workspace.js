@@ -4,6 +4,7 @@
   const receive = webkit.messageHandlers.workspace
   let compatible = false
   let searchEntry
+  let nativeDestination
   const send = (event, data) => receive.postMessage({ event, data: data ?? null, path: location.pathname })
   const listen = (event, callback) => addEventListener("elaborating:" + event + ":v1", e => callback(e.detail))
   const dispatch = (event, detail) => dispatchEvent(new CustomEvent("elaborating:" + event + ":v1", {detail, cancelable: true}))
@@ -33,7 +34,7 @@
   } else install()
 
   // Route reports exclude queries and fragments, which can contain account callbacks.
-  function route() {
+  function route(previousPath) {
     if (!compatible) return
     document.documentElement.dataset.nativeAuthTitle =
       ["/sign-in", "/sign-up", "/update-password", "/forgot-password"].includes(location.pathname) ? "1" : "0"
@@ -41,7 +42,12 @@
       const query = new URLSearchParams(location.search).get("q")
       searchEntry = {index: history.state?.__TSR_index, query}
     } else if (!location.pathname.startsWith("/projects/")) searchEntry = undefined
-    send("route", new URLSearchParams(location.search).has("category"))
+    // The workbench pushes an entry when following a note link. Sidebar changes
+    // replace it. Incoming URLs also push, but have their own native hierarchy.
+    const path = location.pathname
+    const from = path !== nativeDestination && previousPath?.startsWith("/projects/") ? previousPath : null
+    nativeDestination = undefined
+    receive.postMessage({event: "route", data: new URLSearchParams(location.search).has("category"), path, from})
     // React can publish the active document before the router commits its URL.
     // Re-read it after the commit even if the user reopened the very same tab.
     if (location.pathname.startsWith("/projects/")) {
@@ -52,12 +58,13 @@
   for (const method of ["pushState", "replaceState"]) {
     const original = history[method]
     history[method] = function(...args) {
+      const previous = method === "pushState" ? location.pathname : undefined
       const result = original.apply(this, args)
-      route()
+      route(previous)
       return result
     }
   }
-  addEventListener("popstate", route)
+  addEventListener("popstate", () => route())
 
   function files(input) {
     let answer = null
@@ -66,6 +73,10 @@
   }
   function catalog() { if (compatible) send("catalog", files({action:"probe"})) }
   listen("file-availability", catalog)
+  listen("file-visit", request => {
+    const preview = webkit.messageHandlers.linkPreview
+    if (compatible && preview) request.waitFor(preview.postMessage(location.pathname).catch(() => {}))
+  })
   listen("forget-account", () => { searchEntry = undefined })
   listen("comment-supported", detail => { if (compatible) detail.accept() })
   listen("comment-state", state => { if (compatible) send("comment", state) })
@@ -133,7 +144,9 @@
           break
         }
         case "navigate":
+          nativeDestination = input.action === "open" ? new URL(input.url).pathname : undefined
           if (!dispatch("navigate", input)) break
+          nativeDestination = undefined
           if (compatible && location.pathname.startsWith("/projects/")) return false
           if (input.action === "reload") location.reload()
           else location.assign(input.url)

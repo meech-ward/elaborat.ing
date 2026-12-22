@@ -62,6 +62,15 @@ export function answerMobileFiles(raw: unknown, scope: ProjectScope, inventory: 
   return mobileFilePage(paths(), data.query, data.offset)
 }
 
+/** Let a native navigation stack capture the note after its link menu closes. */
+export function prepareFileVisit() {
+  let ready: Promise<void> | undefined
+  window.dispatchEvent(new CustomEvent("elaborating:file-visit:v1", {
+    detail: { waitFor(preview: Promise<void>) { ready = preview } },
+  }))
+  return ready
+}
+
 type MobileFiles = Inventory & {
   enabled: boolean
   projectId: string
