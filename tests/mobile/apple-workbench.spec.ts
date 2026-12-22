@@ -474,6 +474,45 @@ test.describe("Swift guest storage", () => {
   })
 })
 
+test("Source keeps Undo above the keyboard when the workbench resizes after the visual viewport", async ({ page }) => {
+  const fake = await fakeSupabase(page, { origin: phoneBackend })
+  const id = crypto.randomUUID()
+  const owner = fake.server.remote(person.id)
+  await owner.createProject(id, "Keyboard rotation")
+  await owner.saveFiles(id, crypto.randomUUID(), [{ op: "put", path: "Trees.md", content: "**Pineapple**" }])
+  await signedIn(page)
+  await install(page)
+  await page.setViewportSize({ width: 956, height: 440 })
+  await page.goto(phoneOrigin + "/projects/" + id + "/Trees.md")
+  const header = () => report(page, "chrome-state")
+  await expect.poll(header).toMatchObject({ path: "Trees.md" })
+  const { scope } = await header() as { scope: string }
+  await send(page, "editor", { scope, id: "view:source" })
+  const source = page.getByRole("textbox", { name: "Source text" })
+  await expect(source).toHaveText("**Pineapple**")
+  await source.focus()
+  const undo = page.getByRole("toolbar", { name: "Source tools" }).getByRole("button", { name: "Undo" })
+  await expect(undo).toBeVisible()
+
+  // iOS can report the new keyboard height while the page still has its
+  // portrait layout. The final resize has no second visualViewport event.
+  await page.locator(".wb-app").evaluate(async host => {
+    const viewport = window.visualViewport!
+    host.style.height = "956px"
+    await new Promise(resolve => requestAnimationFrame(resolve))
+    Object.defineProperty(viewport, "height", { configurable: true, value: 192 })
+    viewport.dispatchEvent(new Event("resize"))
+    await new Promise(resolve => requestAnimationFrame(resolve))
+    host.style.removeProperty("height")
+  })
+  await expect.poll(async () => {
+    const box = await undo.boundingBox()
+    return !!box && box.y > 0 && box.y + box.height <= 192
+  }).toBe(true)
+  await expect(source).toHaveText("**Pineapple**")
+  await expect.poll(header).toMatchObject({ scope, dirty: false })
+})
+
 test("a short Source note keeps its line numbers aligned when only the native inset changes", async ({ page }) => {
   const fake = await fakeSupabase(page, { origin: phoneBackend })
   const id = crypto.randomUUID()

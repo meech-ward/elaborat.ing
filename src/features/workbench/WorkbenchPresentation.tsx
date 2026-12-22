@@ -27,10 +27,20 @@ export function useWorkbenchGeometry() {
       // Subtracting offsetTop again leaves the toolbar behind the keyboard.
       document.documentElement.style.setProperty("--visual-viewport-bottom", `${Math.max(0, bottom - viewport.height)}px`)
     }
+    // On rotation WebKit can report the new keyboard height while the
+    // workbench still has its portrait height. Measure again after layout.
+    const workbench = document.querySelector(".wb-app")
+    const observer = new ResizeObserver(resize)
+    if (workbench) observer.observe(workbench)
     viewport.addEventListener("resize", resize)
     viewport.addEventListener("scroll", resize)
     resize()
-    return () => { viewport.removeEventListener("resize", resize); viewport.removeEventListener("scroll", resize); document.documentElement.style.removeProperty("--visual-viewport-bottom") }
+    return () => {
+      observer.disconnect()
+      viewport.removeEventListener("resize", resize)
+      viewport.removeEventListener("scroll", resize)
+      document.documentElement.style.removeProperty("--visual-viewport-bottom")
+    }
   }, [])
   const corners = geometry ? cornerControls(geometry) : null
   const folds = useMemo(() => geometry
