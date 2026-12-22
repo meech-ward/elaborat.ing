@@ -404,10 +404,13 @@ final class Journeys: XCTestCase {
     enter()
     open("welcome.mdx")
     choose("Source")
-    let heading = target("Welcome to elaborat.ing")
-    XCTAssertTrue(heading.waitForExistence(timeout: 12))
-    heading.tap()
-    XCTAssertTrue(app.webViews.buttons["Hide keyboard"].firstMatch.waitForExistence(timeout: 8))
+    // Syntax highlighting can split the heading into several accessibility elements.
+    let source = target("Source text")
+    XCTAssertTrue(source.waitForExistence(timeout: 12), app.debugDescription)
+    // The Source accessibility frame can extend past the current viewport.
+    let window = app.windows.firstMatch
+    window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.26)).tap()
+    XCTAssertTrue(app.webViews.buttons["Hide keyboard"].firstMatch.waitForExistence(timeout: 8), app.debugDescription)
     // iPadOS remembers the collapsed keyboard between launches. Opening the
     // menu changes the keyboard frame again while Source still has focus.
     let collapse = app.keyboards.buttons["Hide keyboard"].firstMatch
@@ -1078,7 +1081,7 @@ final class Journeys: XCTestCase {
     followRenderedLink(swipe: true)
   }
 
-  private func followRenderedLink(swipe: Bool) {
+  private func typeLinkedDraft() -> String {
     enter()
     let name = "Travel " + UUID().uuidString.prefix(5)
     createItem("New note", name: name)
@@ -1088,9 +1091,49 @@ final class Journeys: XCTestCase {
     XCTAssertTrue(source.waitForExistence(timeout: 10))
     app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.26)).tap()
     _ = softwareKeyboard()
-    let markdown = "[Itinerary](welcome.mdx)"
-    app.typeText(markdown)
+    app.typeText("[Itinerary](welcome.mdx)")
+    XCTAssertTrue(documentStatus("Unsaved").waitForExistence(timeout: 10), app.debugDescription)
+    return name + ".mdx"
+  }
+
+  private func documentStatus(_ status: String) -> XCUIElement {
+    app.navigationBars.descendants(matching: .any).matching(
+      NSPredicate(format: "label ENDSWITH %@", ", " + status)
+    ).firstMatch
+  }
+
+  func testSaveWithSourceKeyboard() {
+    let name = typeLinkedDraft()
     let save = app.buttons["Save"]
+    if !save.exists {
+      let more = app.buttons["More"].firstMatch
+      XCTAssertTrue(more.waitForExistence(timeout: 5), app.debugDescription)
+      more.tap()
+      XCTAssertTrue(app.buttons["File actions"].waitForExistence(timeout: 8), app.debugDescription)
+    }
+    XCTAssertTrue(save.wait(for: \.isHittable, toEqual: true, timeout: 8), app.debugDescription)
+    XCTAssertTrue(save.isEnabled)
+    capture("link-source-save")
+    save.tap()
+    XCTAssertTrue(documentStatus("Saved locally").waitForExistence(timeout: 10), app.debugDescription)
+    app.terminate()
+    enter()
+    open(name)
+    choose("Rendered")
+    XCTAssertTrue(target("Itinerary").waitForExistence(timeout: 10), app.debugDescription)
+    XCTAssertFalse(save.exists)
+  }
+
+  private func followRenderedLink(swipe: Bool) {
+    let name = typeLinkedDraft()
+    let save = app.buttons["Save"]
+    // When the keyboard shortens the Duo side toolbar, UIKit can group
+    // Save and File actions under More. Dismiss the keyboard to expose both.
+    if !save.waitForExistence(timeout: 2) {
+      capture("link-source-keyboard")
+      app.webViews.buttons["Hide keyboard"].firstMatch.tap()
+      XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 8))
+    }
     XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 10))
     capture("link-source")
     choose("Rendered")
@@ -1130,7 +1173,7 @@ final class Journeys: XCTestCase {
     let close = app.alerts.buttons["Save and close"]
     XCTAssertTrue(close.wait(for: \.isEnabled, toEqual: true, timeout: 8))
     close.tap()
-    XCTAssertTrue(file(name + ".mdx").waitForExistence(timeout: 12))
+    XCTAssertTrue(file(name).waitForExistence(timeout: 12))
   }
 
   func testDocumentLinkWithDraft() throws {

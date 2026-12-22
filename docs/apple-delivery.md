@@ -8,7 +8,10 @@ and upgrade comparisons. Swift Lab is an isolated guest experiment.
 ## Acceptance record
 
 The [mobile preview](https://mobile-preview.elaborat.ing) runs the editor
-from `1b6c289`. It includes the [landscape caret fix](#rendered-text-with-the-keyboard-in-landscape),
+from `8e09c2b`. It includes [returning to a linked draft](#back-from-a-link-inside-a-note),
+[stable controls at the end of a note](#scrolling-to-the-end-of-a-note),
+[stable version rows](#version-history-and-removed-passages),
+the [landscape caret fix](#rendered-text-with-the-keyboard-in-landscape),
 [accessible line numbers and stable reading positions](#source-line-numbers-and-remote-saves),
 the [keyboard rotation fix](#keeping-source-controls-above-the-keyboard),
 [aligned Source line numbers](#source-line-numbers-in-fullscreen),
@@ -18,7 +21,8 @@ support, the [Source tap fix](#source-taps-during-menu-changes) and
 The [guest update check](#updating-a-guest-workspace-and-reopening-it-offline)
 covers the web cache.
 TestFlight still distributes React Native 0.2.0 (4).
-Swift 0.3.0 (5) has a development-signed archive built from `df357d3`.
+Swift 0.3.0 (5) has a development-signed archive built from `d9f4562`,
+including [named actions on short toolbars](#named-actions-on-short-toolbars).
 The [remaining checks](#remaining-release-checks) distinguish a simulator
 upgrade from the distributed app.
 
@@ -71,6 +75,9 @@ storyboard. The later Projects and fullscreen corrections take precedence.
 | T9, resizing | The iPad split view keeps its editor in the secondary column. The sidebar hides in narrow windows, at accessibility text sizes, on canvases and in fullscreen. | [Stage Manager passed](#stage-manager-and-the-navigation-bar) on two simulators. Repeat with a hardware keyboard on iPad. |
 | T10, read-only | The workbench supplies account permissions and the available commands. | Real viewer, commenter and revoked access |
 | T11, failed saves | Dirty text blocks interactive departure. Save and close waits for a clean document. The web store owns queued saves, conflicts and retry. | Conflicts across an in-place TestFlight upgrade |
+| T12, compare changes | [Compare](#conflict-resolution-on-ios-186) shows the local and remote revisions together. Keep both retains the other revision as a separate file. | Repeat with a second hosted editor and a signed upgrade |
+| T13, editable links | Tapping a link exposes Open and Edit. Opening a note in the same project creates a native visit. Only a completed Back gesture returns to the original editor. | Repeat the gesture on hardware |
+| T14, removed passage | Comments keeps the detached discussion, quotation and replies. The reader selects replacement text and confirms the move. The native discussion can reveal the new range. | Repeat with a second account editing the passage |
 
 ## December 20, 2026
 
@@ -1628,6 +1635,173 @@ development archive from `df357d3`. The archive passed signature, host,
 entitlement and bridge checks. Neither the synthetic rejection nor the
 control proves a real OAuth callback. Existing passkeys, fresh email
 links and hosted provider sign-in still need account-owner verification.
+
+## December 22, 2026
+
+### Back from a link inside a note
+
+Opening a link inside a note could replace the file, so Back returned to
+the file list and skipped the original note. Swift now keeps the original
+navigation entry with its list or search underneath. Choosing from the
+sidebar replaces the detail. Switching editor modes stays on the same
+controller.
+
+Each window has one live WebKit view. Swift captures the original note
+after the link menu closes for the interactive transition. Cancelling the
+swipe leaves the linked file open. When UIKit commits the pop, the
+original controller takes the web view back and asks the workspace to open
+the retained draft. The preview image is excluded from accessibility and
+cleared on memory pressure and account removal. The new workbench also
+prevents a stale tap highlight from appearing where the menu used to be.
+
+### Scrolling to the end of a note
+
+On an 11-inch iPad the last line was close enough for one swipe to reach
+the end. A recording showed the bar disappear, then immediately reappear
+as WebKit settled. The editor had counted the spring back from beyond the
+last line as a reverse swipe. Rendered and Source now report positions
+inside the scrollable range. The content still bounces.
+
+The same iPad test failed with the old editor and passed on both the
+updated loopback guest and the hosted Release app. Two forward and reverse
+pairs in each mode hid and restored File actions, kept the keyboard closed
+and left each bottom control within two points of its starting position.
+The hosted build also returned to an unsaved linked note and hid the
+sidebar for fullscreen, rotated to portrait and restored the file list.
+
+### Version history and removed passages
+
+The daily comparison previously loaded above the individual saves and
+moved the selected row away from a finger. On a phone the saves now appear
+first. A browser test delays the comparison and checks that the same save
+stays under the tap. Wide screens still show the comparison first.
+
+A separate browser case deletes an entire section with a discussion.
+Comments still shows the original quote and reply. The test selects
+replacement text, confirms the reattachment, checks the thread sent to
+Swift, then uses Reveal to check the highlight and the stored range.
+It uses a simulated service in WebKit and Chromium. This covers the
+bridge and storage contract. It does not exercise two hosted accounts.
+
+### Mobile preview update and guest data
+
+The mobile preview runs `8e09c2b` at version
+`520966bf-239c-45ea-b9c9-4b573154658e`. The previous version was
+`19c3ec62-5544-49be-8abf-f4ba88363316`. The M2 Max built the editor
+and the Mac with release credentials published only the mobile preview.
+The worker code, production site, account services and TestFlight binary
+did not change.
+
+The edge initially returned the old entry and HTML for some new scripts.
+After propagation all 33 changed files matched the candidate byte for
+byte on their ordinary URLs. The entry, Projects, sign-in and guest note
+routes all selected `index-D7wPnuIa.js`. The service worker and hosted
+app associations passed verification.
+
+An iPhone 16 Pro Max simulator running iOS 18.6 already had a saved note
+with an internal link from the old preview. The Release app accepted
+Update ready from that note, displayed the original link, then reopened
+the same note after termination. The link actions still worked. A short
+edge swipe in a second, unsaved note kept the linked destination open.
+A completed swipe showed the draft again and Save and close succeeded.
+The recording showed the original page during the swipe without the
+dismissed menu or the tap highlight.
+
+The [guest storage test](../apple/README.md) now accepts the previous
+preview build as input. With the exact previous and candidate assets on
+one local origin, both WebKit and Chromium retained a Unicode edit through
+the update. WebKit could report an activating worker even after rendering
+the new module. The test shuts down the server, opens a fresh page,
+checks the active worker and the new module, compares the full Source,
+edits offline and reopens the saved text. It passed twice in each browser.
+
+### Pro Max in dark mode after the update
+
+The same upgraded simulator passed the document and Excalidraw fullscreen
+journeys in portrait and both landscape directions. Each exit control
+stayed within two points of its entry position. Back, File actions, the
+view controls and Insert or drawing tools were absent in fullscreen.
+The iOS home indicator can remain visible during a system gesture. UIKit
+controls when it fades.
+
+Rendered and Source passed eight alternating reading drags without
+showing the keyboard or moving the bottom controls. Editing the title
+then brought up the software keyboard. The controls stayed above it
+through both landscape directions and back to portrait. Dismissal
+restored the original Insert position. In the dark appearance captures,
+the upper material was dark and the landscape buttons were outside the
+text column.
+
+### Duo after the macOS update
+
+On a fresh iPhone Duo simulator running iOS 27.1, the outer window
+measured 466 by 678 points. The hosted build kept Fit and Full screen
+separate and returned from fullscreen in the same spot. The Insert test
+dismissed and reopened the software keyboard, opened Insert at the first
+heading and cancelled. Rendered and Source passed the reading gestures.
+
+On a separate fresh boot, both fullscreen journeys passed their portrait
+checks. The device reported Landscape Left but the app window remained
+portrait. Both rotation assertions failed. The Mac UI test runner timed
+out trying to enable automation before it could operate Device Hub.
+This does not establish whether the cause is the device model, simulator
+or application. Keep [rotation and folding](#duo-on-the-updated-mobile-preview)
+open until the actual window changes size and the controls can be tested
+on both displays and in a partial fold.
+
+### Named actions on short toolbars
+
+The Duo link test tried to find Save after typing with the keyboard up.
+In that pose UIKit had moved Save and File actions into More. Opening it
+revealed a separate problem. The rows were blank except for their icons.
+The checkmark was exposed to accessibility as “selected”.
+
+Icon buttons in Projects and the editor now give UIKit a titled
+`menuRepresentation`. It uses the same action, scope and availability
+as the button, or the same submenu commands. The toolbar stays icon-only.
+The same note could be saved from the labeled menu with the keyboard up.
+The title changed from Unsaved to Saved locally.
+
+The same Release build saved with the Source keyboard up on the Pro Max,
+iPad and closed Duo. After a cold launch each rendered the saved link.
+The direct toolbar stayed icon-only on iPhone and iPad. The Duo repeated
+both link gestures after dismissing the keyboard. The iPad test for the
+collapsed keyboard initially searched for a heading as one accessibility
+element in highlighted Markdown. Tapping the whole text view also missed the visible text. The test now
+uses a point in the visible editor before checking that File actions
+stays open long enough to select Rendered.
+Cancelling the iPad share sheet returned to the editor.
+
+An isolated guest with a synthetic account exercised the Projects toolbar
+on iOS 18.6. Search opened in place and Cancel restored both rows. Filtering
+by category and opening New project worked. Replacing the account during
+search removed results from the previous account.
+
+### Candidate checks on the M2 Max
+
+After the restart, macOS 27.3.1 and Xcode 27.1 built Release targets
+for iOS and the simulator. The native link changes are in `0fd7927` and
+the menu correction is in `d9f4562`. The preview editor did not need to
+change for the native menu correction.
+The Mac with the signing identity archived Swift 0.3.0 (5) and verified
+its signature, entitlements, bridge and live associations after deployment.
+The archive uses development signing. Distribution signing remains open.
+
+| Check | Result |
+| --- | --- |
+| WorkspaceKit | 20 passed in Debug and 20 in Release |
+| Release verification tests | 7 passed |
+| Final toolbar and navigation checks | 16 simulator cases passed across three devices, including the corrected iPad test |
+| Web tests | 1,990 passed, 13 skipped |
+| Mobile browser journeys | 194 passed in WebKit and Chromium |
+| Archived iPhone controllers | 22 passed on build 1, 41 on build 3, 41 on build 4 |
+| Desktop History, links, focus and touch | 35 passed, 3 skipped |
+| Swift formatting, TypeScript, lint and initial bundle budgets | Passed |
+
+The archived tests used the controllers and tests from each shipped
+revision with the candidate's installed Playwright dependencies. They
+check the web contract. Only an in-place signed upgrade can verify the
+distributed app's storage and identity.
 
 ### Remaining release checks
 

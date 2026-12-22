@@ -167,6 +167,13 @@ a short drag first. The existing file must stay open until a pop finishes.
 File actions hidden until the reader scrolls back. The bottom controls
 stay put and the keyboard stays closed.
 
+Run `testSaveWithSourceKeyboard` with the software keyboard enabled.
+On the Duo's short toolbar, the test opens More, requires named File actions
+and Save buttons and saves while the keyboard is present. With enough
+space the test uses the visible Save button. It then terminates the app,
+reopens the note and checks the rendered link. The Back tests can dismiss
+the keyboard to expose both toolbar buttons before changing editor modes.
+
 For a web update, run the guest storage test from the candidate checkout
 with its built `dist`. Point `ELABORATING_PREVIOUS_MOBILE_DIST` at an
 absolute path to the previous mobile preview's complete extracted `dist`
