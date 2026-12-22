@@ -41,6 +41,7 @@ if ! cmp -s "$guest/index.html" dist/index.html; then
 fi
 mkdir -p "$guest/s"
 cp mobile/.maestro/fixtures/c5-{comments,library,library-change,slow-library}.html "$guest/s/"
+cp apple/QA/c5-provider.html "$guest/s/"
 cp "$guest/s/c5-library.html" "$guest/s/c5-startup.html"
 # The isolated loopback fixture binds a single port per process.
 plutil -replace UIApplicationSceneManifest.UIApplicationSupportsMultipleScenes -bool NO "$stage/apple/Configuration/Info.plist"
@@ -51,5 +52,5 @@ xcodebuild -project Elaborating.xcodeproj -scheme Elaborating -configuration Deb
   -derivedDataPath "$GUEST_DERIVED_DATA" -destination "$destination" -jobs 2 \
   "${settings[@]}" PRODUCT_BUNDLE_IDENTIFIER=ing.elaborat.mobile.SwiftQA \
   WORKSPACE_SCHEME=elaborating-qa CODE_SIGN_ENTITLEMENTS=Configuration/QA.entitlements \
-  WORKSPACE_HOST=localhost WORKSPACE_PORT=48475 'SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG GUEST_FIXTURE' build
+  WORKSPACE_HOST=localhost WORKSPACE_PORT=48475 AUTH_HOST=accounts.example.invalid 'SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG GUEST_FIXTURE' build
 test -s "$GUEST_DERIVED_DATA/Build/Products/Debug-$platform/Elaborating.app/Guest.bundle/index.html"

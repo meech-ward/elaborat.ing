@@ -21,9 +21,15 @@ final class WebAuthentication: NSObject, ASWebAuthenticationPresentationContextP
       [weak self] url, error in
       Task { @MainActor in
         self?.session = nil
-        if (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin { return }
-        guard let url, site.owns(url), url.path == "/sign-in" else {
-          completion(.failure(.message("Sign-in didn’t finish. Please try again.")))
+        // iOS can report a rejected HTTPS callback as canceledLogin with
+        // a failure reason. An ordinary Cancel has no reason and stays quiet.
+        if let failure = error as? ASWebAuthenticationSessionError, failure.code == .canceledLogin,
+          (failure as NSError).localizedFailureReason == nil
+        {
+          return
+        }
+        guard error == nil, let url, site.owns(url), url.path == "/sign-in" else {
+          completion(.failure(.message("Sign-in didn’t finish. Try again or use an email link.")))
           return
         }
         completion(.success(url))

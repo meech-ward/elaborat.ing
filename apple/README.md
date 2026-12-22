@@ -97,6 +97,15 @@ simulator. Pass `'SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG GUEST_FIXTURE'`
 to the Journeys test build too. Otherwise the runner targets the standard
 app and cannot open the fixture.
 
+On a disposable simulator running the loopback guest build,
+`testProviderUnavailableAndRetry` checks two failed provider launches
+and returns to the same test button each time. The guest uses
+`accounts.example.invalid` and lacks an associated domain for localhost.
+iOS rejects the HTTPS callback before contacting a provider. This checks
+a configuration failure, separate from a user cancelling the consent
+dialog or completing sign-in with an account. The test page is bundled
+only by `QA/build-guest.sh`.
+
 Run `testWorkspaceAccessibility` in a disposable guest with the three
 starter files. It audits Projects, the file list, Rendered and Source
 and checks the spoken name and type of each file. `testFileManagement`

@@ -579,6 +579,26 @@ final class Journeys: XCTestCase {
     capture("file-search-folder")
   }
 
+  #if targetEnvironment(simulator) && GUEST_FIXTURE
+    // This guest has no associated domain for localhost. The system rejects
+    // an HTTPS callback before contacting the reserved test provider.
+    func testProviderUnavailableAndRetry() throws {
+      try fixture("provider")
+      let start = app.webViews.buttons["Start test sign-in"].firstMatch
+      let alert = app.alerts.firstMatch
+      for attempt in 1...2 {
+        XCTAssertTrue(start.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        start.tap()
+        XCTAssertTrue(alert.waitForExistence(timeout: 10))
+        XCTAssertTrue(alert.staticTexts["Sign-in didn’t finish. Try again or use an email link."].exists)
+        capture("provider-unavailable-\(attempt)")
+        alert.buttons["Close"].tap()
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(start.wait(for: \.isHittable, toEqual: true, timeout: 8))
+      }
+    }
+  #endif
+
   func testSignInEntry() {
     continueAfterFailure = false
     XCUIDevice.shared.orientation = .portrait
