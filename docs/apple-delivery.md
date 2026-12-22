@@ -18,7 +18,7 @@ support, the [Source tap fix](#source-taps-during-menu-changes) and
 The [guest update check](#updating-a-guest-workspace-and-reopening-it-offline)
 covers the web cache.
 TestFlight still distributes React Native 0.2.0 (4).
-Swift 0.3.0 (5) has a development-signed archive built from `31be48b`.
+Swift 0.3.0 (5) has a development-signed archive built from `df357d3`.
 The [remaining checks](#remaining-release-checks) distinguish a simulator
 upgrade from the distributed app.
 
@@ -34,7 +34,8 @@ upgrade from the distributed app.
 - [x] Surface [project invitations and deletion notices](#invitations-and-deleted-projects)
   and verify recovery ZIP contents using a synthetic service.
 - [ ] Verify creation and account changes with a hosted test account.
-- [ ] Exercise sign-in, passkeys, magic links, OAuth and sign-out.
+- [x] Distinguish [a missing provider association from Cancel](#handling-provider-errors-and-cancellation).
+- [ ] Exercise sign-in, passkeys, magic links, OAuth and sign-out with a real account.
 - [x] Exercise reading and editing, [comments with test accounts](#native-comments-and-permission-changes),
   the share sheet, [Files import](#file-operations-and-archive), [export](#save-to-files-on-ios-186)
   and [recovery after WebKit stops](#recovery-after-webkit-stops).
@@ -1597,6 +1598,36 @@ Swift formatting passed. The development archive at `31be48b` passed
 signature, entitlement, bridge and host checks before and after copying
 to Xcode Archives. The tests exercised guest files. No signed-in data,
 new preview deployment or TestFlight delivery was involved.
+
+### Handling provider errors and cancellation
+
+The iOS 18.6 simulator rejected the isolated guest’s localhost HTTPS
+callback because the guest has no associated domain. Authentication
+Services reported `canceledLogin` with a failure reason. A real tap on
+Cancel produced the same code without a reason. Treating both as a
+silent cancellation left the person looking at an idle sign-in form
+after the system rejected the request. This reproduced in the local
+test. It does not show that the signed app has a domain problem.
+
+The host now keeps a plain cancellation quiet. If the system supplies a
+failure reason, the app suggests retrying or using an email link.
+It does not show or compare the system’s error text. Only a successful
+response on the configured HTTPS origin and sign-in path is accepted.
+
+On iPhone 16 Pro Max with iOS 18.6 and iPhone 18 Pro Max with iOS 27.0,
+the [isolated guest](../apple/README.md#isolated-on-device-editor)
+showed the new message on two consecutive attempts and allowed dismissal
+each time. The control used a temporary copy of the guest with a local
+test callback scheme so the system would present its real consent
+dialog. On both simulators, cancelling twice returned to the same screen
+without a message. No provider received credentials. The temporary
+scheme was excluded from both the app and the committed test fixture.
+
+The update passed Swift formatting, the simulator Release build and a
+development archive from `df357d3`. The archive passed signature, host,
+entitlement and bridge checks. Neither the synthetic rejection nor the
+control proves a real OAuth callback. Existing passkeys, fresh email
+links and hosted provider sign-in still need account-owner verification.
 
 ### Remaining release checks
 
