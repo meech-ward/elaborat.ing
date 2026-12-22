@@ -84,6 +84,10 @@ function describeLineNumbers(view: EditorView) {
   gutter.removeAttribute("aria-hidden")
 }
 
+function supportsMarkdown(language: SourceEditorProps["editorLanguage"]) {
+  return language === undefined || language === "markdown" || language === "mdx"
+}
+
 /** Touch-capable code view. The shared buffer still owns patches, history and saves. */
 export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHandoff; onFull(): void }) {
   const { handoff, documentId, documentText, visible, readOnly, onShown } = props
@@ -157,8 +161,11 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
         keymap.of([
           { key: "Mod-z", run: () => history("undo"), shift: () => history("redo") },
           { key: "Mod-y", run: () => history("redo") },
-          { key: "Mod-s", run: () => { if (!current.current.readOnly) current.current.onSave(); return true } },
+          { key: "Mod-s", stopPropagation: true, run: () => { if (!current.current.readOnly) current.current.onSave(); return true } },
           { key: "Mod-Alt-m", run: commentOnSelection },
+          { key: "Mod-b", run: () => format("bold") },
+          { key: "Mod-i", run: () => format("italic") },
+          { key: "Mod-`", run: () => format("code") },
           indentWithTab, ...defaultKeymap,
         ]),
         EditorView.domEventHandlers({
@@ -175,6 +182,9 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
             return false
           },
           beforeinput(event) {
+            // WebKit can send editing commands directly from the selection menu.
+            if (event.inputType === "formatBold") return format("bold")
+            if (event.inputType === "formatItalic") return format("italic")
             if (event.inputType !== "historyUndo" && event.inputType !== "historyRedo") return false
             event.preventDefault()
             return history(event.inputType === "historyUndo" ? "undo" : "redo")
@@ -341,20 +351,19 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
   }
   function format(kind: SelectionFormat) {
     const editor = view.current
-    if (!editor || readOnly) return
+    // The keymap outlives individual renders. Consume rich-text shortcuts
+    // even when unavailable so WebKit cannot style the contenteditable DOM.
+    if (!editor || current.current.readOnly || !supportsMarkdown(current.current.editorLanguage)) return true
+    const result = formatSelection(handoff.buffer.getValue(), editor.state, kind)
+    if (!result) return true
     documentEditing()
-    const selection = editor.state.selection.main
-    const source = handoff.buffer.getValue()
-    const result = formatSelection(source, {
-      anchor: sourceOffset(source, selection.anchor), head: sourceOffset(source, selection.head),
-    }, kind)
-    if (!result) return
     typing.current = null
     handoff.api.applyExternalPatches([result.patch], { before: result.before, after: result.after, group: crypto.randomUUID() })
     const text = handoff.buffer.getValue()
     editor.dispatch({ changes: sourceReplacement(editor.state.doc.toString(), displayText(text)),
       selection: { anchor: displayOffset(text, result.after.anchor), head: displayOffset(text, result.after.head) }, annotations: external.of(true) })
     editor.focus()
+    return true
   }
   return <div hidden={!visible} className="touch-source relative flex h-full min-h-0 flex-col" data-editing={editing}
     style={{ "--source-top-inset": `${presentation.topInset}px` } as React.CSSProperties}>
@@ -363,7 +372,7 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
       <button type="button" aria-label="Undo" disabled={Boolean(readOnly)} onClick={() => history("undo")}><Undo2 /></button>
       <button type="button" aria-label="Redo" disabled={Boolean(readOnly)} onClick={() => history("redo")}><Redo2 /></button>
       <div className="touch-source-formats" role="group" aria-label="Formatting">
-      {([["bold", Bold, "Bold"], ["italic", Italic, "Italic"], ["code", Code, "Inline code"],
+      {supportsMarkdown(props.editorLanguage) && ([["bold", Bold, "Bold"], ["italic", Italic, "Italic"], ["code", Code, "Inline code"],
         ["heading", Heading2, "Heading"], ["list", List, "Bullet list"], ["quote", Quote, "Quote"]] as const).map(([kind, Icon, label]) =>
         <button key={kind} type="button" aria-label={label} disabled={Boolean(readOnly)} onClick={() => format(kind)}><Icon /></button>)}
       </div>

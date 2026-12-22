@@ -66,6 +66,10 @@ test("source formatting edits the selected passage and shares undo with Rendered
   })
   await page.getByRole("button", { name: "Bold", exact: true }).tap()
   await expect(editor).toContainText("**Format this passage.**")
+  await page.getByRole("button", { name: "Bold", exact: true }).tap()
+  await expect(editor).not.toContainText("**")
+  await page.getByRole("button", { name: "Bold", exact: true }).tap()
+  await expect(editor).toContainText("**Format this passage.**")
   await page.getByRole("button", { name: "Save, unsaved changes", exact: true }).tap()
   await expect(editor).toBeFocused()
   await expect.poll(() => fake.server.content(id, "note.md")).toBe(source.replace("Format this passage.", "**Format this passage.**"))
@@ -81,6 +85,48 @@ test("source formatting edits the selected passage and shares undo with Rendered
   await expect(rendered).toContainText("Keep the first paragraph.")
 })
 
+
+test("Source shortcuts format in place, share history and save the Markdown bytes", async ({ page }) => {
+  const fake = await fakeSupabase(page)
+  const id = crypto.randomUUID(), remote = fake.server.remote(person.id)
+  // Chromium's Pixel profile retains the host Mac's navigator.platform.
+  // CodeMirror uses that value to decide whether Mod means Ctrl or Command.
+  if (test.info().project.name.startsWith("android-")) {
+    await page.addInitScript(() => Object.defineProperty(navigator, "platform", { value: "Linux armv8l" }))
+  }
+  await remote.createProject(id, "Keyboard editing")
+  await remote.saveFiles(id, crypto.randomUUID(), [{ op: "put", path: "note.mdx", content: "Apricot" }])
+  await signedIn(page)
+  await page.goto(new URL(`projects/${id}/note.mdx`, APP_URL).href)
+  await showView(page, "Source")
+  const editor = page.getByRole("textbox", { name: "Source text" })
+  await editor.click()
+  const mod = test.info().project.name.startsWith("iphone-") ? "Meta" : "Control"
+  const press = async (key: string, expected: string) => {
+    await page.keyboard.press(mod + "+" + key)
+    await expect(editor).toBeFocused()
+    await expect(editor).toHaveText(expected)
+  }
+  await page.keyboard.press(mod + "+a")
+  await press("b", "**Apricot**")
+  await press("b", "Apricot")
+  await press("i", "*Apricot*")
+  await press("z", "Apricot")
+  await press("Shift+KeyZ", "*Apricot*")
+  await press("i", "Apricot")
+  // A selection-menu action can arrive without any keydown event.
+  for (const [inputType, expected] of [["formatBold", "**Apricot**"], ["formatBold", "Apricot"],
+    ["formatItalic", "*Apricot*"], ["formatItalic", "Apricot"]]) {
+    const handled = await editor.evaluate((node, inputType) => !node.dispatchEvent(
+      new InputEvent("beforeinput", { inputType, bubbles: true, cancelable: true }),
+    ), inputType)
+    expect(handled).toBe(true)
+    await expect(editor).toHaveText(expected)
+  }
+  await press("`", "`Apricot`")
+  await press("s", "`Apricot`")
+  await expect.poll(() => fake.server.content(id, "note.mdx")).toBe("`Apricot`")
+})
 
 test("failed local persistence keeps source edits visible and retry saves those exact edits", async ({ page, appErrors }) => {
   appErrors.expect("could not be saved on this device")

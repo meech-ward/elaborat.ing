@@ -1,12 +1,33 @@
 import { expect, test } from "../browser/fixtures.ts"
 import { fakeSupabase, person, signedIn } from "../browser/fake-supabase.ts"
 import { APP_URL } from "../browser/urls.ts"
+import { showView } from "../browser/views.ts"
 
 const drawing = JSON.stringify({ type: "excalidraw", version: 2, source: "https://excalidraw.com", files: {}, appState: {}, elements: [{
   id: "box", type: "rectangle", x: 0, y: 0, width: 160, height: 80, angle: 0, strokeColor: "#1e1e1e", backgroundColor: "#a5d8ff", fillStyle: "solid",
   strokeWidth: 2, strokeStyle: "solid", roughness: 1, opacity: 100, groupIds: [], frameId: null, index: "a0", roundness: null, seed: 1,
   version: 1, versionNonce: 1, isDeleted: false, boundElements: [], updated: 1, link: null, locked: false,
 }] })
+
+for (const path of ["flow.d2", "sketch.excalidraw"]) test(`Source shortcuts never insert Markdown into ${path}`, async ({ page }) => {
+  const fake = await fakeSupabase(page), id = crypto.randomUUID(), remote = fake.server.remote(person.id)
+  const content = path === "flow.d2" ? "a -> b: hello" : drawing
+  await remote.createProject(id, "Canvas code")
+  await remote.saveFiles(id, crypto.randomUUID(), [{ op: "put", path, content }])
+  await signedIn(page)
+  await page.goto(new URL(`projects/${id}/${path}`, APP_URL).href)
+  await showView(page, "Code")
+  const editor = page.getByRole("textbox", { name: "Source text" })
+  await editor.click()
+  await expect(page.getByRole("toolbar", { name: "Source tools" })).toBeVisible()
+  await expect(page.getByRole("button", { name: "Bold", exact: true })).toHaveCount(0)
+  const before = await editor.textContent()
+  for (const key of ["b", "i", "`"]) {
+    await editor.press("ControlOrMeta+" + key)
+    await expect(editor).toBeFocused()
+    await expect(editor).toHaveText(before!)
+  }
+})
 
 for (const diagram of [false, true]) test(`${diagram ? "generated diagram" : "drawing"} Focus keeps zoom and tool and hides every control except its stable exit`, async ({ page }) => {
   const fake = await fakeSupabase(page), id = crypto.randomUUID(), remote = fake.server.remote(person.id)

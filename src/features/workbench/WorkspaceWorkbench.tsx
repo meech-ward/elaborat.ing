@@ -1063,6 +1063,9 @@ export function WorkspaceWorkbench({
         setFocus((v) => !v);
         return;
       }
+      // Capture runs before CodeMirror. Let touch Source handle formatting
+      // without opening the explorer or diagnostics over the selection.
+      if ((key === "b" || key === "`") && event.target instanceof Element && event.target.closest(".touch-source")) return;
       if (key === "b" || key === "j" || key === "`" || key === "k" || key === "p") {
         event.preventDefault();
         event.stopPropagation();
