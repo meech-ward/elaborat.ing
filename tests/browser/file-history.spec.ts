@@ -284,6 +284,34 @@ test("closing a comparison before its worker is ready cancels it and history reo
 test.describe("on a phone", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
 
+  test("a late daily comparison keeps individual saves under the same fingertip", { tag: "@mobile-parity" }, async ({ page }) => {
+    await openProject(page)
+    let release!: () => void
+    const ready = new Promise<void>(resolve => { release = resolve })
+    await page.route("**/rest/v1/file_versions?**", async route => {
+      if (new URL(route.request().url()).searchParams.get("version") === "eq.4") await ready
+      await route.fallback()
+    })
+    try {
+      const dialog = await openHistory(page)
+      const summary = version(dialog, 3).locator(":scope > summary")
+      await expect(summary).toBeInViewport()
+      await expect(dialog.locator('[data-slot="text-diff"]')).toHaveCount(0)
+      const position = await summary.boundingBox()
+      if (!position) throw new Error("Missing third save")
+      release()
+      await expect(dialog.locator('[data-slot="text-diff"]')).toBeVisible()
+      await expect(summary).toBeInViewport()
+      const current = await summary.boundingBox()
+      if (!current) throw new Error("Third save disappeared")
+      expect(Math.abs(current.y - position.y)).toBeLessThan(2)
+      await page.touchscreen.tap(position.x + position.width / 2, position.y + position.height / 2)
+      await expect(version(dialog, 3).getByRole("button", { name: "Restore version 3", exact: true })).toBeVisible()
+    } finally {
+      release()
+    }
+  })
+
   test("File actions opens readable history within the viewport", { tag: "@mobile-parity" }, async ({ page }) => {
     await openProject(page)
     const dialog = await openHistory(page)
