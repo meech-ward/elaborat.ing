@@ -8,7 +8,8 @@ and upgrade comparisons. Swift Lab is an isolated guest experiment.
 ## Acceptance record
 
 The [mobile preview](https://mobile-preview.elaborat.ing) runs the editor
-from `e0c2e49`. It includes [aligned Source line numbers](#source-line-numbers-in-fullscreen),
+from `7f72036`. It includes the [keyboard rotation fix](#keeping-source-controls-above-the-keyboard),
+[aligned Source line numbers](#source-line-numbers-in-fullscreen),
 the sign-in corrections, native block picker
 support, the [Source tap fix](#source-taps-during-menu-changes) and
 [drawing menus that stay on the active pane](#drawing-tools-on-a-folded-screen).
@@ -1315,7 +1316,7 @@ checks passed. The earlier bridges passed 41 checks each for builds 4
 and 3 and 22 for build 1. All 2,001 web tests, 63 mobile unit tests, 10
 release and association tests, type checks, lint and bundle checks passed.
 
-The mobile preview serves `e0c2e49` as version
+The mobile preview served `e0c2e49` as version
 `b0782a8f-2971-4e8c-acb6-8f66ddda5328` at 100 percent. The host and
 signed archive checks passed. The entry, service worker, workbench and
 Source scripts matched the build. A live guest edit in iPhone WebKit and
@@ -1346,6 +1347,40 @@ and the exit control occupied the same frame. After expansion the test
 used Save and Back, reopened the note and found the line. It then
 resized a drawing, checked for one File actions button and no navigation
 bar, and used the unobstructed Back button to return to the list.
+
+### Keeping Source controls above the keyboard
+
+On the iPhone 18 Pro Max simulator with iOS 27.0, 11 of 12 journeys
+passed on the first run. The Source formatting run selected a word,
+applied Bold, undid it and redid it. On the first landscape turn the
+Undo button moved to y = −385 and stayed there for six seconds. The
+keyboard had already changed size while WebKit was still laying out a
+956-point portrait page. The final page height was 440 points.
+
+[Workbench geometry](../src/features/workbench/WorkbenchPresentation.tsx)
+now observes the workbench itself as well as the visual viewport. The
+[regression](../tests/mobile/apple-workbench.spec.ts) independently changes
+the two heights in that order. It failed on the previous editor and passed
+after the change in WebKit and Chromium. The corrected editor in the Swift
+simulator guest passed both landscape orientations and the return to portrait.
+The reopened note contained the exact formatted source.
+
+The mobile preview serves `7f72036` at 100 percent as
+`3f72b97f-cd21-4ffd-a2e5-79785ac7d119`. The deployed entry, service worker
+and editor assets matched the release build. The live guest check in
+both browsers placed Undo from y = 131 to 179 with the keyboard starting
+at 192. All 122 mobile browser checks, 104 checks with archived bridges,
+2,001 web tests, 10 release and association tests, type checks, lint and
+bundle budgets passed.
+
+On iOS 18.6 the Swift app passed Source formatting and rotation, the
+rendered keyboard and both fullscreen journeys. Stopping the guest
+WebKit process during a note, a comment and a drawing passed the three
+recovery tests. A fresh Duo simulator passed drawing insertion after
+the first simulator failed to initialize. This does not establish
+rotation or physical fold behavior. The iOS device target compiled
+without signing. The development archive from `3b5740d` predates the
+native iPad changes.
 
 ### Remaining release checks
 
