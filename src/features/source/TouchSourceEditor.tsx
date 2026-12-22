@@ -15,6 +15,7 @@ import type { SourceHandoff } from "./sourceBuffer"
 import { displayOffset, displayText, sourceOffset, touchEdit } from "./touchText"
 import type { SourceSelection } from "./renderedHistory"
 import { sourceReplacement } from "../../../shared/sourceText"
+import { readingScroll } from "@/lib/readingScroll"
 import { mapReadingOffset } from "./readingOffset"
 import { DRAFT_MARK, isHeadingLine, type NoteCommentRequest } from "@/features/comments"
 import { CommentActionButton } from "@/features/design-system/ui/CommentMarker"
@@ -194,7 +195,7 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
             // Only the person's scroll (including its momentum) hides chrome.
             if (!editor.hasFocus && performance.now() < scrollingUntil) {
               scrollingUntil = performance.now() + 1_000
-              window.dispatchEvent(new CustomEvent("elaborating:document-interaction:v1", { detail: { scroll: Math.max(0, editor.scrollDOM.scrollTop) } }))
+              window.dispatchEvent(new CustomEvent("elaborating:document-interaction:v1", { detail: { scroll: readingScroll(editor.scrollDOM) } }))
             }
           },
           wheel: manualScroll,

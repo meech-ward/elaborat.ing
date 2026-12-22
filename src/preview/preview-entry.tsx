@@ -40,6 +40,7 @@ import { showLinkActions } from "./linkActions";
 import { FluidEditor } from "./fluidEditor";
 import { typeIn, typeInPlugin, type TypeIn } from "./typeIn";
 import { TextSelection } from "prosemirror-state";
+import { readingScroll } from "../lib/readingScroll";
 import { mapThroughDoc } from "../features/document/writeIn";
 import { Note, Warning, Important, Instruction, SideBySide, SideBySideBlock, ExampleCard, Tabs, Tab, type SideBySideProps } from '../features/rendered/documentBlocks';
 import { InlineLiteral } from './InlineLiteral';
@@ -329,7 +330,7 @@ window.addEventListener("scroll", () => {
       return;
     }
     if (activeSession && document.documentElement.dataset.immersive !== "true")
-      postToParent({ kind: "activity", session: activeSession, scroll: Math.max(0, window.scrollY) });
+      postToParent({ kind: "activity", session: activeSession, scroll: readingScroll(document.scrollingElement ?? document.documentElement) });
   });
 }, { passive: true });
 window.addEventListener("focusin", event => {
