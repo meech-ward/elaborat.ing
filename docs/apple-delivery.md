@@ -18,7 +18,7 @@ support, the [Source tap fix](#source-taps-during-menu-changes) and
 The [guest update check](#updating-a-guest-workspace-and-reopening-it-offline)
 covers the web cache.
 TestFlight still distributes React Native 0.2.0 (4).
-Swift 0.3.0 (5) has a development-signed archive built from `ec60f30`.
+Swift 0.3.0 (5) has a development-signed archive built from `31be48b`.
 The [remaining checks](#remaining-release-checks) distinguish a simulator
 upgrade from the distributed app.
 
@@ -1570,6 +1570,33 @@ Projects and the file list, nested links on cold and warm launches,
 and scroll gestures in both Rendered and Source. Back returned to the
 containing folder after either link. Scrolling kept bottom controls in
 place and left the keyboard closed.
+
+### Opening a link while deciding whether to save
+
+On iOS 18.6 the alert from an unsaved note remained visible over a
+different, saved document for the entire 12-second check. The old
+button sent Save to whichever file happened to be active. The pending
+Back action also treated any clean document as proof the save had
+finished. The test observed the stale alert. It did not demonstrate a
+write to the wrong file.
+
+A route change now cancels the close request. A change of editor scope
+does the same, including when UIKit reuses the current controller. The
+alert can send Save only to the original, visible document while Save
+is still enabled. The incoming link keeps the original draft available.
+
+The new `testDocumentLinkWhileConfirmingClose` failed before this
+change on iPhone 16 Pro Max with iOS 18.6. The Release simulator build
+then passed on that phone and on an 11-inch iPad Pro with iPadOS 26.1
+against the hosted editor. The linked note opened without an alert.
+Returning showed the original typed word as unsaved. Save and close
+returned to the list. After termination, the same note reopened with
+the word intact and no pending Save action.
+
+Swift formatting passed. The development archive at `31be48b` passed
+signature, entitlement, bridge and host checks before and after copying
+to Xcode Archives. The tests exercised guest files. No signed-in data,
+new preview deployment or TestFlight delivery was involved.
 
 ### Remaining release checks
 
