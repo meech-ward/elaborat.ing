@@ -477,7 +477,9 @@ test.describe("Swift guest storage", () => {
   test.use({ serviceWorkers: "allow" })
 
   test("a fresh page can open, edit and save Source after the app server stops", async ({ page, context }) => {
-    const host = await serveBuild(fileURLToPath(new URL("../../dist", import.meta.url)))
+    const current = fileURLToPath(new URL("../../dist", import.meta.url))
+    const previous = process.env.ELABORATING_PREVIOUS_MOBILE_DIST
+    const host = await serveBuild(previous ?? current)
     const address = host.url + "projects/6c0ca1a0-0000-4000-8000-000000000001/welcome.mdx"
     const open = async (tab: Page) => {
       await install(tab, new URL(host.url).origin)
@@ -517,12 +519,30 @@ test.describe("Swift guest storage", () => {
     // WebKit's emulated offline setting can reject navigation before the
     // service worker sees it. Stop this test's server and open a new page.
     let original: string
+    let installedModule: string
+    const entry = (tab: Page) => tab.locator('script[type="module"][src]')
     try {
       const { source, run, prependAndSave } = await open(page)
       await run("view:source")
       await expect(source).toContainText("Welcome to elaborat.ing")
       await offlineReady(page)
       original = await prependAndSave("Field notes 🗺️ · 三 · café")
+      if (previous) {
+        // The installed version stays usable until the reader accepts the update.
+        const installed = await entry(page).getAttribute("src")
+        if (!installed) throw new Error("Missing installed module")
+        host.site.root = current
+        await page.reload()
+        const update = page.getByRole("button", { name: "Update ready" })
+        await expect(update).toBeVisible({ timeout: 30_000 })
+        await expect(entry(page)).toHaveAttribute("src", installed)
+        await expect(source).toContainText("Field notes 🗺️ · 三 · café")
+        await Promise.all([page.waitForEvent("load"), update.click()])
+        await expect(update).toBeHidden()
+        await expect(source).toContainText("Field notes 🗺️ · 三 · café")
+        await expect(entry(page)).not.toHaveAttribute("src", installed)
+      }
+      installedModule = await entry(page).evaluate(script => (script as HTMLScriptElement).src)
       await page.close()
     } finally {
       await host.close()
@@ -531,6 +551,10 @@ test.describe("Swift guest storage", () => {
     const offline = await context.newPage()
     const { source, read, prependAndSave } = await open(offline)
     await expect(source).toContainText("Field notes 🗺️ · 三 · café")
+    // A reloaded WebKit tab can still report “activating”. Check the worker
+    // controlling an independent page with the server completely stopped.
+    await expect(entry(offline)).toHaveJSProperty("src", installedModule)
+    await expect.poll(() => offline.evaluate(() => navigator.serviceWorker.controller?.state)).toBe("activated")
     expect(await read()).toBe(original)
     const saved = await prependAndSave("Offline 🗒️ · π")
     expect(saved).toContain("Field notes 🗺️ · 三 · café")

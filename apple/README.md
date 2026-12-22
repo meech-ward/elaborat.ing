@@ -157,6 +157,32 @@ A successful request to rotate the device alone cannot establish landscape
 support. `testDrawingControls` also checks More tools against the native
 Full screen button and taps Fit drawing.
 
+Run `testBackFromRenderedLink` on both form factors and
+`testSwipeBackFromRenderedLink` on a phone. Each creates a note with
+a link, switches to Rendered without saving, opens the linked file,
+returns to the draft and chooses Save and close. The swipe test cancels
+a short drag first. The existing file must stay open until a pop finishes.
+`testReadingGestures` scrolls the welcome note in both modes. On an
+11-inch iPad in portrait it reaches the last line. The bounce must leave
+File actions hidden until the reader scrolls back. The bottom controls
+stay put and the keyboard stays closed.
+
+For a web update, run the guest storage test from the candidate checkout
+with its built `dist`. Point `ELABORATING_PREVIOUS_MOBILE_DIST` at an
+absolute path to the previous mobile preview's complete extracted `dist`
+directory, without a trailing slash. Both builds need the Swift Source
+bridge. The test serves them on one temporary local origin. It checks the
+entry script before and after choosing Update ready, stops the server,
+then reopens, edits, saves and reopens offline. Without the variable it
+tests a fresh installation of the current build.
+
+```sh
+# From the repository root
+ELABORATING_PREVIOUS_MOBILE_DIST="$previous/dist" \
+  bunx --no-install playwright test --config=tests/mobile/playwright.config.ts \
+  tests/mobile/apple-workbench.spec.ts --grep "Swift guest storage" --workers=1
+```
+
 The phone browser tests in `tests/mobile/apple-workbench.spec.ts` send
 four simulated divisions through the Swift bridge. They check the drawing
 menu and preserve an unsaved Source edit while moving between panes.
