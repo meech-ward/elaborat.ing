@@ -1492,6 +1492,31 @@ Type checks, lint and bundle budgets passed. The Swift Release build
 passed on the simulator and for an unsigned iOS device target with
 warnings treated as errors. All 20 Swift package tests passed.
 
+### Release simulator checks on the updated preview
+
+The development-signed archive at `1d1477f` passed the local signature,
+entitlement, editor bridge and live association checks before and after
+copying it into Xcode Archives. The M2 Max built the app and ran the
+simulators. Only the original Mac held a development signing identity.
+No distribution export or TestFlight upload was made.
+
+The 12 checks below passed against the mobile preview. The two existing
+phones each needed one repeat. Their first launch showed **Update ready**
+and the cached editor still lost the later heading. After reopening the
+same installations with the new editor, both kept the caret visible and
+restored Share. The reruns preserved the local notes. An open editor is
+never forcibly reloaded to activate a new version.
+
+| Simulator | Checks passed |
+| --- | --- |
+| iPhone SE, iOS 18.6 | First heading, later heading, reading gestures |
+| iPhone 18 Pro Max, iOS 27.0 | Both headings, reading gestures, Source formatting and persistence, accessibility audits |
+| 11-inch iPad Pro, iPadOS 26.1 | Both headings, File actions after collapsing the keyboard |
+| Closed iPhone Duo, iOS 27.1 | Dismiss and reopen the keyboard, open Insert at block 1 and cancel in the same position |
+
+The Duo check kept the device closed throughout. The folded, partially
+open and open transitions remain unverified.
+
 ### Remaining release checks
 
 The Air QA app has its own identifier and no Associated Domains entitlement.
