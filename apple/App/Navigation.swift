@@ -120,6 +120,7 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
 
   private func display(_ next: WorkspaceRoute) {
     let last = route
+    if last != next { (topViewController as? Editor)?.cancelClose() }
     route = next
     fallback?.cancel()
     switch next {

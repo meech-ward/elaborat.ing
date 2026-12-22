@@ -13,6 +13,7 @@ final class Editor: UIViewController {
   private let fade = CAGradientLayer()
   private let spinner = UIActivityIndicatorView(style: .medium)
   private var opened = false
+  private weak var closePrompt: UIAlertController?
   private var savingToLeave: Task<Void, Never>?
   private var openingTimeout: Task<Void, Never>?
   private var keyboardFrame: CGRect = .null
@@ -245,6 +246,13 @@ final class Editor: UIViewController {
     return item
   }()
 
+  func cancelClose() {
+    closePrompt?.dismiss(animated: false)
+    closePrompt = nil
+    savingToLeave?.cancel()
+    savingToLeave = nil
+  }
+
   private func close() {
     // A modal web editor can temporarily withdraw the document commands.
     guard !opened || state != nil else { return }
@@ -255,7 +263,10 @@ final class Editor: UIViewController {
     let dialog = UIAlertController(title: "Save changes before leaving?", message: nil, preferredStyle: .alert)
     dialog.addAction(UIAlertAction(title: "Keep editing", style: .cancel))
     let save = UIAlertAction(title: "Save and close", style: .default) { [weak self] _ in
-      guard let self else { return }
+      guard let self, navigationController?.topViewController === self,
+        self.state?.scope == state.scope, self.state?.saveEnabled == true
+      else { return }
+      closePrompt = nil
       savingToLeave?.cancel()
       savingToLeave = Task { [weak self] in
         try? await Task.sleep(for: .seconds(8))
@@ -263,10 +274,11 @@ final class Editor: UIViewController {
         guard !Task.isCancelled else { return }
         self?.savingToLeave = nil
       }
-      session.send("save")
+      session.send("save", scope: state.scope)
     }
     save.isEnabled = state.saveEnabled
     dialog.addAction(save)
+    closePrompt = dialog
     present(dialog, animated: true)
   }
 
@@ -279,9 +291,11 @@ final class Editor: UIViewController {
       session.web.alpha = 1
     }
     guard opened else { return }
+    // A linked file can reuse this controller. Only the original document
+    // can confirm its save and complete the pending Back action.
+    if previous?.scope != state?.scope { cancelClose() }
     if savingToLeave != nil, let state, !state.dirty {
-      savingToLeave?.cancel()
-      savingToLeave = nil
+      cancelClose()
       navigationController?.popViewController(animated: true)
       return
     }

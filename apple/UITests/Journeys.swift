@@ -1050,6 +1050,14 @@ final class Journeys: XCTestCase {
   #endif
 
   func testDocumentLinkWithDraft() throws {
+    try openLinkDuringEdit(confirmingClose: false)
+  }
+
+  func testDocumentLinkWhileConfirmingClose() throws {
+    try openLinkDuringEdit(confirmingClose: true)
+  }
+
+  private func openLinkDuringEdit(confirmingClose: Bool) throws {
     enter()
     let name = "Field " + UUID().uuidString.prefix(5)
     let marker = "Clementine"
@@ -1068,7 +1076,17 @@ final class Journeys: XCTestCase {
     XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 10))
     capture("link-pending")
 
+    let prompt = app.alerts["Save changes before leaving?"]
+    if confirmingClose {
+      backFromEditor()
+      XCTAssertTrue(prompt.waitForExistence(timeout: 8))
+      capture("link-before-close")
+    }
     app.open(link)
+    if confirmingClose {
+      XCTAssertTrue(prompt.waitForNonExistence(timeout: 12), app.debugDescription)
+      XCTAssertFalse(app.alerts.buttons["Save and close"].exists)
+    }
     let welcome = app.navigationBars.descendants(matching: .any).matching(
       NSPredicate(format: "label BEGINSWITH %@", "welcome.mdx")
     ).firstMatch
