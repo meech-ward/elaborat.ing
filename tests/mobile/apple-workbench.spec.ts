@@ -196,10 +196,13 @@ test("signing out clears the Swift Projects list and rejects an old project sele
   const link = new URL("/sign-in", phoneOrigin)
   link.hash = new URLSearchParams({ token_hash: emailTokenHash, type: "email" }).toString()
   await page.goto(link.href)
+  // The callback replaces the document. Read bridge state only after the account menu has mounted.
+  const account = page.getByRole("banner").getByRole("button", { name: "Signed in as " + person.email })
+  await expect(account).toBeVisible()
   const library = () => report(page, "library-state")
   await expect.poll(library).toMatchObject({ kind: "account", rows: [{ id }] })
   const { scope } = await library() as { scope: string }
-  await page.getByRole("banner").getByRole("button", { name: "Signed in as " + person.email }).tap()
+  await account.tap()
   await page.getByRole("menuitem", { name: "Sign out" }).tap()
   const guest = { kind: "guest", rows: [], invitations: 0, deleted: 0 }
   await expect.poll(library).toMatchObject(guest)
@@ -472,6 +475,74 @@ test.describe("Swift guest storage", () => {
     expect(await reopened.read()).toBe(saved)
     await expect.poll(reopened.header).toMatchObject({ dirty: false })
   })
+})
+
+test("a keyboard scroll cannot queue a hidden navigation bar for dismissal", async ({ page }) => {
+  await fakeSupabase(page, { origin: phoneBackend })
+  await install(page)
+  await page.goto(phoneOrigin + "/projects/6c0ca1a0-0000-4000-8000-000000000001/welcome.mdx")
+  const header = () => report(page, "chrome-scroll")
+  await expect.poll(() => report(page, "chrome-state")).toMatchObject({ path: "welcome.mdx" })
+  const safe = { top: 20, bottom: 0, left: 0, right: 0 }
+  const keyboard = (renderedKeyboard: boolean) => send(page, "geometry", {
+    ...safe, safe, top: 64, restingTop: 64, width: 375, height: 667, textScale: 1, regions: [], renderedKeyboard,
+  })
+  const scroll = (scroll: number) => page.evaluate(scroll => {
+    window.dispatchEvent(new CustomEvent("elaborating:document-interaction:v1", { detail: { scroll } }))
+  }, scroll)
+  await keyboard(false)
+  await scroll(40)
+  await expect.poll(header).toBe(true)
+  await keyboard(true)
+  await expect.poll(header).toBe(false)
+  await scroll(221)
+  await expect.poll(header).toBe(false)
+  await keyboard(false)
+  await scroll(224)
+  await expect.poll(header).toBe(false)
+  await scroll(251)
+  await expect.poll(header).toBe(true)
+  await scroll(221)
+  await expect.poll(header).toBe(false)
+})
+
+test("Rendered keeps the active line above a docked keyboard after rotation", async ({ page }) => {
+  await fakeSupabase(page, { origin: phoneBackend })
+  await install(page)
+  await page.setViewportSize({ width: 440, height: 956 })
+  await page.goto(phoneOrigin + "/projects/6c0ca1a0-0000-4000-8000-000000000001/welcome.mdx")
+  const frame = page.frameLocator('iframe[title="Isolated document preview"]')
+  const heading = frame.getByRole("heading", { name: "Drawings and diagrams" })
+  await expect(heading).toBeVisible()
+  const safe = { top: 0, bottom: 0, left: 0, right: 0 }
+  const layout = (width: number, height: number, top: number) => send(page, "geometry", {
+    ...safe, safe, top, restingTop: top, width, height, textScale: 1, regions: [],
+  })
+  await layout(440, 956, 116)
+  await heading.tap()
+  const hasCaret = () => heading.evaluate(h => h.contains(getSelection()?.focusNode ?? null))
+  await expect.poll(hasCaret).toBe(true)
+  // Swift reports the whole window. Only the frame above the keyboard resizes.
+  await page.setViewportSize({ width: 440, height: 541 })
+  await layout(956, 440, 54)
+  await page.setViewportSize({ width: 956, height: 148 })
+  await expect.poll(async () => {
+    const box = await heading.boundingBox()
+    return !!box && box.y >= 78 && box.y + box.height <= 148
+  }).toBe(true)
+  await expect.poll(hasCaret).toBe(true)
+  await expect.poll(() => report(page, "chrome-state")).toMatchObject({ dirty: false })
+
+  // A deliberate scroll away from the selection must still work.
+  const first = frame.getByRole("heading", { name: "Welcome to elaborat.ing" })
+  await heading.evaluate(() => new Promise<void>(resolve => {
+    window.addEventListener("scroll", () => resolve(), { once: true })
+    window.scrollTo(0, 0)
+  }))
+  await expect(first).toBeInViewport()
+  await heading.evaluate(() => (document.activeElement as HTMLElement)?.blur())
+  await page.setViewportSize({ width: 956, height: 175 })
+  await expect(first).toBeInViewport()
 })
 
 test("Source keeps Undo above the keyboard when the workbench resizes after the visual viewport", async ({ page }) => {

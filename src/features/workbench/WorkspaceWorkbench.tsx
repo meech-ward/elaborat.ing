@@ -310,6 +310,9 @@ export function WorkspaceWorkbench({
   }, []);
   // Older shells report only the current bar inset.
   if (!topHidden && !focus && geometry && geometry.restingTop === undefined && geometry.top !== restingTop) setRestingTop(geometry.top);
+  // Rotation can move the caret before UIKit reports the final keyboard
+  // frame. Don't leave that temporary scroll queued for keyboard dismissal.
+  if (topHidden && geometry?.renderedKeyboard) setTopHidden(false);
   if (focusFile !== state.active) { setFocusFile(state.active); setFocus(false); setTopHidden(false); }
   const exitFocus = useCallback(() => { setFocus(false); setTopHidden(false); }, [setFocus, setTopHidden]);
   useEffect(() => {

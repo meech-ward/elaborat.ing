@@ -1358,8 +1358,9 @@ function onParentMessage(event: MessageEvent): void {
     document.documentElement.dataset.immersive = String(Boolean(message.immersive));
     document.documentElement.style.setProperty('--native-text-scale', String(message.textScale ?? 1));
     document.documentElement.style.fontSize = `${16 * (message.textScale ?? 1)}px`;
+    const nextTop = Number.parseFloat(getComputedStyle(document.body).paddingTop);
+    if (nextTop !== previousTop) scheduleCaretCheck();
     if (previousScroll > previousTop) {
-      const nextTop = Number.parseFloat(getComputedStyle(document.body).paddingTop);
       window.scrollTo({ top: previousScroll + nextTop - previousTop, behavior: "instant" });
       suppressedChromeScroll = window.scrollY;
     }
@@ -1710,6 +1711,38 @@ function answerPlace(): void {
   postToParent({ kind: "place", session: activeSession, revision: editor.shownRevision, selection: placed ? { anchor, head } : null, top });
 }
 
+function revealCaret(view: FluidEditor["view"], scroller: Element): void {
+  const height = scroller.clientHeight;
+  if (!height) return;
+  const caret = view.coordsAtPos(view.state.selection.head);
+  const style = getComputedStyle(document.documentElement);
+  const inset = (edge: string) => Math.max(FOLLOW_MARGIN, Number.parseFloat(style.getPropertyValue(`--reading-${edge}-inset`)) || 0);
+  // A docked keyboard can leave just one line below the navigation bar.
+  // Give the bar priority over the lower tools, which move to the sides.
+  const native = document.documentElement.dataset.nativeControls === "true";
+  const room = Math.max(0, height - (caret.bottom - caret.top));
+  const top = Math.min(inset("top"), native ? room : height / 3);
+  const bottom = height - Math.min(inset("bottom"), native ? (room - top) / 2 : height / 3);
+  if (caret.top < top || caret.bottom > bottom) {
+    scroller.scrollTop += (caret.top + caret.bottom - top - bottom) / 2;
+    if (native) suppressedChromeScroll = scroller.scrollTop;
+  }
+}
+
+// Only the isolated document knows the selection. Recheck it after both
+// window resize and inset changes, which can arrive in either order.
+let caretFrame = 0;
+function scheduleCaretCheck(): void {
+  if (caretFrame || document.documentElement.dataset.nativeControls !== "true") return;
+  caretFrame = requestAnimationFrame(() => {
+    caretFrame = 0;
+    const view = fluidEditor?.view;
+    const scroller = document.scrollingElement;
+    if (scroller && view?.hasFocus() && view.state.selection.empty) revealCaret(view, scroller);
+  });
+}
+window.addEventListener("resize", scheduleCaretCheck);
+
 function showPlace(): void {
   const place = placeToShow;
   const editor = fluidEditor;
@@ -1725,15 +1758,7 @@ function showPlace(): void {
     view.dispatch(view.state.tr.setSelection(selection));
     view.focus();
     placed = true;
-    // Its middle in the middle, when it is out of view.
-    const caret = view.coordsAtPos(selection.head);
-    const height = scroller.clientHeight;
-    const style = getComputedStyle(document.documentElement);
-    const top = Math.min(height / 3, Math.max(FOLLOW_MARGIN, Number.parseFloat(style.getPropertyValue('--reading-top-inset')) || 0));
-    const bottom = height - Math.min(height / 3, Math.max(FOLLOW_MARGIN, Number.parseFloat(style.getPropertyValue('--reading-bottom-inset')) || 0));
-    // A visible caret can still sit behind the floating header or tools.
-    // Bring handoffs into the usable reading area, with context around them.
-    if (caret.top < top || caret.bottom > bottom) scroller.scrollTop += (caret.top + caret.bottom - top - bottom) / 2;
+    revealCaret(view, scroller);
   } else if (place.top !== undefined) {
     placed = false;
     scroller.scrollTop += view.coordsAtPos(Math.min(place.top, size)).top - FOLLOW_MARGIN;

@@ -8,6 +8,8 @@ export type ChromeInsets = Insets & {
   safe?: Insets;
   /** Top of the resting document, independent of scroll-driven bar visibility. */
   restingTop?: number;
+  /** UIKit keeps navigation visible while the rendered editor is typing. */
+  renderedKeyboard?: boolean;
   /** Coordinates are local window points, never display pixels. */
   regions?: ReservedRegion[];
   width?: number;
