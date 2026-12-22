@@ -8,7 +8,8 @@ and upgrade comparisons. Swift Lab is an isolated guest experiment.
 ## Acceptance record
 
 The [mobile preview](https://mobile-preview.elaborat.ing) runs the editor
-from `085a3e1`. It includes [accessible line numbers and stable reading positions](#source-line-numbers-and-remote-saves),
+from `1b6c289`. It includes the [landscape caret fix](#rendered-text-with-the-keyboard-in-landscape),
+[accessible line numbers and stable reading positions](#source-line-numbers-and-remote-saves),
 the [keyboard rotation fix](#keeping-source-controls-above-the-keyboard),
 [aligned Source line numbers](#source-line-numbers-in-fullscreen),
 the sign-in corrections, native block picker
@@ -17,11 +18,12 @@ support, the [Source tap fix](#source-taps-during-menu-changes) and
 The [guest update check](#updating-a-guest-workspace-and-reopening-it-offline)
 covers the web cache.
 TestFlight still distributes React Native 0.2.0 (4).
-Swift 0.3.0 (5) has a development-signed archive built from `3b5740d`.
+Swift 0.3.0 (5) has a development-signed archive built from `ec60f30`.
 The [remaining checks](#remaining-release-checks) distinguish a simulator
 upgrade from the distributed app.
 
 - [x] Restore pending edits from both generations of the old native Source journal.
+  [Verify recovery during an animated push](#interrupted-source-edit-during-an-upgrade).
 - [x] Upgrade in place from build 4 source on the simulator. Check a guest
   note, an account, offline edits, restart, a single sync and a conflict.
 - [ ] Repeat the upgrade from TestFlight with the real signed identity.
@@ -1516,6 +1518,58 @@ never forcibly reloaded to activate a new version.
 
 The Duo check kept the device closed throughout. The folded, partially
 open and open transitions remain unverified.
+
+### Interrupted Source edit during an upgrade
+
+On an iPhone 18 Pro Max simulator running iOS 27.0, Swift missed a
+recoverable edit on two opens. WebKit sent the file identity while UIKit
+was pushing the editor. A queued route returned from `didShow` before
+the recovery check. Moving the check alone also failed because UIKit
+still supplied a transition coordinator inside that callback.
+
+Navigation now remembers the controller that finished appearing. It
+rechecks that editor after applying a queued route. Before presenting,
+Swift confirms the editor is still visible and still owns the open file.
+Switching files during a read must never offer the previous file’s draft.
+
+The React Native simulator build from `323a6575` created a guest workspace
+on a loopback HTTPS site. A separate process ran that revision’s Source
+session and SQLite journal writer with the same guest key. It stopped
+with one edit submitted and a newer one pending, before checkpointing.
+Installing Swift over the app changed the data container and preserved
+the write-ahead log byte for byte. This exercise simulates the earlier
+native writer. The inline web editor ordinarily keeps its drafts in WebKit.
+
+| Action | Observed |
+| --- | --- |
+| Decide later | The original document and the pending receipt both remained. |
+| Restore on the next launch | The newer local text appeared. Swift removed the old receipt after the editor confirmed persistence. |
+| Quit before Save and reopen | The newer text was still unsaved. No duplicate alert appeared. Save succeeded. |
+| Seed another receipt against the old base | The alert offered a separate copy and omitted Restore. Deferring preserved the saved document and the other draft. |
+
+The [repeatable simulator test](../apple/README.md#interrupted-source-edits-on-upgrade)
+passed on an iPhone 16 Pro Max with iOS 18.6 and an iPhone Duo with
+iOS 27.1. Each run created a new guest, wrote a matching receipt with
+the legacy writer and verified deferral, restoration, unsaved relaunch
+and Save. It did not change the Duo’s fold state. The interrupted writer
+and the in-place simulator install above were separate checks.
+
+The M2 Max built the simulator and unsigned device Release targets with
+warnings treated as errors. All 20 WorkspaceKit tests passed in Debug and
+Release. The seven archive verifier tests, Swift formatting, lint and
+type checks for the runner passed. The original
+Mac signed the development archive from `ec60f30`. Its signature, entitlements,
+bundled bridge and live domain checks passed both before and after copying
+it into Xcode Archives. This change requires a new binary. The mobile
+preview, production site and distributed TestFlight build are unchanged.
+
+Against the hosted mobile preview, an iPhone 18 Pro Max simulator on
+iOS 27.0 passed five additional journeys with the new binary. These
+covered fullscreen, opening another document over an unsaved edit,
+Projects and the file list, nested links on cold and warm launches,
+and scroll gestures in both Rendered and Source. Back returned to the
+containing folder after either link. Scrolling kept bottom controls in
+place and left the keyboard closed.
 
 ### Remaining release checks
 
