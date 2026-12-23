@@ -133,7 +133,8 @@ export function NewProjectCard({
             readOnly={busy}
             className="pointer-coarse:h-10"
           />
-          <Button type="submit" disabled={disabled || busy}>
+          {/* While busy it keeps the focus it was pressed with, which a disabled button would drop. */}
+          <Button type="submit" disabled={disabled || busy} focusableWhenDisabled={busy && !disabled} className="data-disabled:pointer-events-none data-disabled:opacity-45">
             {busy ? "Creating…" : submitLabel}
           </Button>
         </div>

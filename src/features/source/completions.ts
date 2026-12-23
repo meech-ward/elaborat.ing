@@ -52,6 +52,18 @@ const resourcePaths = (kind: ComponentPropDefinition["resourceKind"], paths: rea
     )
     .sort();
 
+/**
+ * The paths with the typed text in them, so typing a file's name finds it in a
+ * folder too. The ones that start with it come first, then those with a folder
+ * or a name that does: an editor may show only the first few.
+ */
+function matchingPaths(paths: readonly string[], typed: string): string[] {
+  const text = typed.toLowerCase();
+  const rank = (path: string) => (path.startsWith(text) ? 0 : path.includes(`/${text}`) ? 1 : path.includes(text) ? 2 : 3);
+  const ranked = paths.map((path) => ({ path, rank: rank(path.toLowerCase()) }));
+  return [0, 1, 2].flatMap((at) => ranked.filter((one) => one.rank === at).map((one) => one.path));
+}
+
 // A bounded lexical context check, not an MDX parser. Closed code/comments
 // are skipped; an unfinished one suppresses suggestions until it is closed.
 function maskMdxCode(text: string, offset: number): string | null {
@@ -156,10 +168,8 @@ function completeMdx(
     const lineEnd = text.indexOf("\n", offset);
     const to =
       endQuote >= 0 && (lineEnd < 0 || endQuote < lineEnd) ? endQuote : offset;
-    // A file is found by any part of its path, so typing its name works in a folder too.
-    const typed = value[3].toLowerCase();
     const choices = prop.resourceKind
-      ? resourcePaths(prop.resourceKind, workspacePaths).filter((path) => path.toLowerCase().includes(typed))
+      ? matchingPaths(resourcePaths(prop.resourceKind, workspacePaths), value[3])
       : (prop.choices ?? []).filter((choice) => choice.startsWith(value[3]));
     return choices
       .map((choice) => ({

@@ -188,9 +188,10 @@ supabase/
   to Vault only when it applies a migration, so rotating one means updating
   its GitHub secret and committing an empty migration.
 - **`config.toml` holds the hosted project's values.** The file describes the
-  real project: site URL, redirect URLs, email confirmation and so on. The
-  throwaway test stack starts from the same file. Self-hosters change these for
-  their own copy.
+  real project: site URL, redirect URLs, email confirmation and so on. A deploy
+  pushes the file, so a value set only in the hosted project is lost with the
+  next one. The throwaway test stack starts from the same file. Self-hosters
+  change these for their own copy.
 - **Generating migrations needs a throwaway Postgres.** The sync command builds
   shadow databases locally, which needs Docker (an experimental Docker-free
   runtime exists but is undocumented and unverified). That happens on a
