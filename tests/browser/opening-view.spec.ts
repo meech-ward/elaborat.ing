@@ -189,11 +189,9 @@ test.describe("on a phone", () => {
   test("a wide drawing opens with all of it showing, and Fit is in More tools", { tag: "@mobile-parity" }, async ({ page }) => {
     await openFile(page, { "wide.excalidraw": drawing(2400, 900) }, "wide.excalidraw")
     await expect.poll(() => wholeDrawingShows(page), { timeout: 30_000 }).toBe(true)
-    // Two fingers spread on the canvas zoom it; the wheel with Control held is the same gesture.
-    await page.mouse.move(195, 420)
-    await page.keyboard.down("Control")
-    for (let step = 0; step < 5; step++) await page.mouse.wheel(0, -120)
-    await page.keyboard.up("Control")
+    // Zoom in with the wheel event a pinch on a trackpad sends. It is sent straight to the canvas: mobile WebKit has no wheel to turn.
+    const canvas = page.locator(".excalidraw canvas.interactive")
+    for (let step = 0; step < 5; step++) await canvas.dispatchEvent("wheel", { deltaY: -120, ctrlKey: true, clientX: 195, clientY: 420 })
     await expect.poll(() => wholeDrawingShows(page)).toBe(false)
     await page.getByRole("button", { name: "More tools", exact: true }).click()
     await page.getByRole("menuitem", { name: "Fit drawing", exact: true }).click()
