@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { ChevronDown, Diamond, Maximize2, Plus, Settings, UserPlus } from "lucide-react"
+import { ChevronDown, Diamond, FileText, Maximize2, Plus, Settings, Shapes, UserPlus, Workflow } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Kbd, KbdGroup } from "@/components/ui/kbd"
 import { CustomCodeNotice, CustomCodeProvider, type CodeFile, type CustomCodePolicy } from "@/features/custom-code"
@@ -12,6 +12,7 @@ import { Hint } from "../ui/Hint"
 import { LoadingLine } from "../ui/LoadingLine"
 import { PageLoading } from "../ui/PageLoading"
 import { commandShortcut, isApplePlatform } from "../ui/shortcuts"
+import { StartCard, StartCards } from "../ui/StartCard"
 import { DirtyDot, StatusDot } from "../ui/StatusDot"
 import "../ui/taskList.css"
 import { fileActions } from "./fileActions"
@@ -191,14 +192,21 @@ function MenuDemo() {
         <EmptyState
           icon={<Diamond />}
           title="A place for connected ideas."
-          description="Open a file or create a note to begin."
-          actions={
-            <>
-              <Button variant="secondary">Open explorer</Button>
-              <Button>New note</Button>
-            </>
-          }
-        />
+          description="Open a file, or create one to begin."
+          actions={<Button variant="secondary">Open explorer</Button>}
+        >
+          <StartCards label="Create a file">
+            <StartCard kind="note" icon={FileText} name="New note" onClick={noop}>
+              Write with headings, lists, tables and embeds
+            </StartCard>
+            <StartCard kind="drawing" icon={Shapes} name="New drawing" onClick={noop}>
+              Sketch freely on a canvas
+            </StartCard>
+            <StartCard kind="diagram" icon={Workflow} name="New diagram" onClick={noop}>
+              Describe it in text and it is drawn for you
+            </StartCard>
+          </StartCards>
+        </EmptyState>
       </div>
 
       <GuideLabel>Custom code notice</GuideLabel>
