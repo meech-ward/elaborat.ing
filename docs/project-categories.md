@@ -16,8 +16,12 @@ Design and implementation of flat, personal organization of projects.
 - Categories are personal. Owners, editors, commenters and viewers can
   organize the projects they can read, including archived projects. These
   choices do not change another person's home page or project access.
-- Creating and importing projects remain global actions outside a specific
-  category. New projects start Uncategorized and can then be added to categories.
+- A project created on a category's page joins that category. A category holds
+  only projects the server has, so the project is sent there and added before
+  it opens, which needs a connection. If it cannot be added, the project is kept
+  under Uncategorized and the page says why. Projects created anywhere else
+  start Uncategorized and can then be added to categories. Importing remains a
+  global action outside a specific category.
 - Categories can be created, renamed, archived and restored. Archiving keeps
   the assignments and every project. An assignment to an archived category
   does not exclude a project from Uncategorized. Restoring brings those

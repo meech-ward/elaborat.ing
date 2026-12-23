@@ -195,5 +195,5 @@ test("a local project with only the untouched welcome uploads nothing, and the w
   await page.getByRole("banner").getByRole("button", { name: `Signed in as ${person.email}` }).click()
   await page.getByRole("menuitem", { name: "Sign out" }).click()
   await startWriting(page)
-  await expect(page.getByText("No files yet. Create a note to start.")).toBeVisible()
+  await expect(page.getByText("No files yet. Create one to start.")).toBeVisible()
 })
