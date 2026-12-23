@@ -129,14 +129,16 @@ export class ProjectCategoryStore {
     return this.remote
   }
 
-  create(input: string): Promise<ProjectCategory> {
+  create(input: string, parentId: string | null = null): Promise<ProjectCategory> {
     return this.enqueue(async generation => {
       const remote = this.writable(), name = categoryName(input)
-      const id = this.creating.get(name) ?? crypto.randomUUID()
-      this.creating.set(name, id)
-      const category = await remote.create(id, name)
+      // The same name can be in several places, so a retry reuses the id of its own place only.
+      const place = `${parentId ?? ""}\n${name}`
+      const id = this.creating.get(place) ?? crypto.randomUUID()
+      this.creating.set(place, id)
+      const category = await remote.create(id, name, parentId)
       this.current(generation)
-      this.creating.delete(name)
+      this.creating.delete(place)
       this.update(category)
       return category
     })
@@ -150,11 +152,27 @@ export class ProjectCategoryStore {
       return category
     })
   }
-  setArchived(id: string, archived: boolean): Promise<ProjectCategory> {
+  move(id: string, parentId: string | null): Promise<ProjectCategory> {
     return this.enqueue(async generation => {
-      const category = await this.writable().setArchived(id, archived)
+      const category = await this.writable().move(id, parentId)
       this.current(generation)
       this.update(category)
+      return category
+    })
+  }
+  setArchived(id: string, archived: boolean): Promise<ProjectCategory> {
+    return this.enqueue(async generation => {
+      const remote = this.writable()
+      const category = await remote.setArchived(id, archived)
+      this.current(generation)
+      this.update(category)
+      // What is inside it changed with it, and the reply holds only this one.
+      // The change is made either way: if this read fails, the next refresh shows the rest.
+      if (this.state.categories.some(row => row.parent_id === id)) {
+        const categories = await remote.list().catch(() => null)
+        this.current(generation)
+        if (categories) this.replace(categories)
+      }
       return category
     })
   }

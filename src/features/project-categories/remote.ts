@@ -5,8 +5,11 @@ import { categoryName, ProjectCategories, ProjectCategory } from "./model"
 
 export interface ProjectCategoryRemote {
   list(): Promise<ProjectCategory[]>
-  create(id: string, name: string): Promise<ProjectCategory>
+  /** `parentId` is the category to create it in. Without one it goes at the top. */
+  create(id: string, name: string, parentId?: string | null): Promise<ProjectCategory>
   rename(id: string, name: string): Promise<ProjectCategory>
+  /** Put a category, with everything inside it, in another one, or at the top with null. */
+  move(id: string, parentId: string | null): Promise<ProjectCategory>
   setArchived(id: string, archived: boolean): Promise<ProjectCategory>
   setMembership(categoryId: string, projectId: string, included: boolean): Promise<ProjectCategory>
   setProjectCategories(projectId: string, categoryIds: string[]): Promise<ProjectCategory[]>
@@ -49,13 +52,18 @@ export class SupabaseProjectCategoryRemote implements ProjectCategoryRemote {
   }
 
   async list(): Promise<ProjectCategory[]> { return this.rows(await this.rpc("list_project_categories")) }
-  async create(id: string, name: string): Promise<ProjectCategory> {
+  async create(id: string, name: string, parentId: string | null = null): Promise<ProjectCategory> {
     z.uuid().parse(id)
-    return this.row(await this.rpc("create_project_category", { category_id: id, name: categoryName(name) }), id)
+    const parent = parentId === null ? {} : { parent_id: z.uuid().parse(parentId) }
+    return this.row(await this.rpc("create_project_category", { category_id: id, name: categoryName(name), ...parent }), id)
   }
   async rename(id: string, name: string): Promise<ProjectCategory> {
     z.uuid().parse(id)
     return this.row(await this.rpc("rename_project_category", { category_id: id, name: categoryName(name) }), id)
+  }
+  async move(id: string, parentId: string | null): Promise<ProjectCategory> {
+    z.uuid().parse(id)
+    return this.row(await this.rpc("move_project_category", { category_id: id, parent_id: z.nullable(z.uuid()).parse(parentId) }), id)
   }
   async setArchived(id: string, archived: boolean): Promise<ProjectCategory> {
     z.uuid().parse(id)

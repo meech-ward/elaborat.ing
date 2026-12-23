@@ -1,8 +1,11 @@
 -- Categories organize one person's projects. They never change project access,
--- file revisions or another person's organization of the same project.
+-- file revisions or another person's organization of the same project. A
+-- category can be inside another one of the same person's.
 create table public.project_categories (
   id uuid primary key default gen_random_uuid(),
   owner_id uuid not null references auth.users (id) on delete cascade,
+  -- The category this one is inside. Null at the top.
+  parent_id uuid,
   name text not null,
   archived_at timestamptz,
   revision bigint not null default 0,
@@ -13,12 +16,21 @@ create table public.project_categories (
     and name = btrim(name) and name ~ '\S' and name !~ '[[:cntrl:]]'
     and name is nfc normalized
   ),
-  constraint project_categories_revision_nonnegative check (revision >= 0)
+  constraint project_categories_revision_nonnegative check (revision >= 0),
+  constraint project_categories_parent_not_itself check (parent_id <> id),
+  -- The owner is part of the reference, so a category is only ever inside one
+  -- of the same person's.
+  constraint project_categories_id_owner_id_key unique (id, owner_id),
+  constraint project_categories_parent_id_fkey foreign key (parent_id, owner_id)
+    references public.project_categories (id, owner_id)
 );
 
 create index project_categories_owner_id_idx on public.project_categories (owner_id);
-create unique index project_categories_active_name_idx
-  on public.project_categories (owner_id, lower(name)) where archived_at is null;
+create index project_categories_parent_id_idx on public.project_categories (parent_id, owner_id);
+-- Two active categories in the same place cannot share a name. The top is one
+-- such place, so its null parent counts as equal.
+create unique index project_categories_active_sibling_name_idx
+  on public.project_categories (owner_id, parent_id, lower(name)) nulls not distinct where archived_at is null;
 
 alter table public.project_categories enable row level security;
 revoke all on table public.project_categories from anon, authenticated;
@@ -62,6 +74,7 @@ set search_path = ''
 as $$
   select jsonb_build_object(
     'id', c.id,
+    'parent_id', c.parent_id,
     'name', c.name,
     'archived_at', c.archived_at,
     'updated_at', c.updated_at,
@@ -96,7 +109,9 @@ grant execute on function public.list_project_categories() to authenticated;
 
 -- Internal helpers are not executable by clients. Mutations acquire the
 -- category_changes_per_minute counter first, serializing this owner's writes
--- before locking category rows. That also makes total/active limits race-safe.
+-- before locking category rows. That also makes total/active limits race-safe,
+-- and two moves by one person never cross: the second one checks the tree the
+-- first one left, so together they cannot put two categories inside each other.
 create function private.project_category_name(name text)
 returns text
 language plpgsql
@@ -144,7 +159,114 @@ $$;
 
 revoke all on function private.check_project_category_counts() from public, anon, authenticated;
 
-create function private.create_project_category(category_id uuid, name text)
+-- The ids from the top category down to this one, itself last. The step bound
+-- is never reached: it only stops a query over rows that broke the rules above.
+create function private.project_category_path(category_id uuid)
+returns uuid[]
+language sql
+stable
+set search_path = ''
+as $$
+  with recursive up as (
+    select c.id, c.parent_id, 1 as step from public.project_categories c
+    where c.id = project_category_path.category_id
+    union all
+    select c.id, c.parent_id, up.step + 1 from up
+    join public.project_categories c on c.id = up.parent_id
+    where up.step < 100
+  )
+  select coalesce(array_agg(up.id order by up.step desc), '{}'::uuid[]) from up
+$$;
+
+revoke all on function private.project_category_path(uuid) from public, anon, authenticated;
+
+-- A category (level 1) and everything inside it, archived or not.
+create function private.project_category_contents(category_id uuid)
+returns table (id uuid, level integer)
+language sql
+stable
+set search_path = ''
+as $$
+  with recursive inside as (
+    select c.id, 1 as level from public.project_categories c
+    where c.id = project_category_contents.category_id
+    union all
+    select c.id, i.level + 1 from inside i
+    join public.project_categories c on c.parent_id = i.id
+    where i.level < 100
+  )
+  select i.id, i.level from inside i
+$$;
+
+revoke all on function private.project_category_contents(uuid) from public, anon, authenticated;
+
+-- Refuse a place a category cannot go: inside `parent_id`, for the category
+-- `moving` with everything it holds, or for a new one when that is null.
+-- Archived categories inside it count, so restoring one never makes it too deep.
+create function private.check_project_category_place(parent_id uuid, moving uuid)
+returns void
+language plpgsql
+set search_path = ''
+as $$
+declare
+  uid uuid := private.require_user();
+  parent public.project_categories;
+  path uuid[];
+  levels integer := 1;
+  maximum integer;
+begin
+  if check_project_category_place.parent_id is null then return; end if;
+  select * into parent from public.project_categories c
+  where c.id = check_project_category_place.parent_id and c.owner_id = uid;
+  if not found then
+    raise exception 'The category to put this in is unavailable.' using errcode = '42501';
+  end if;
+  path := private.project_category_path(parent.id);
+  if check_project_category_place.moving = any(path) then
+    raise exception 'A category cannot go inside itself or a category inside it.' using errcode = '22023';
+  end if;
+  if parent.archived_at is not null then
+    raise exception 'The category to put this in is archived. Restore it first.' using errcode = '55000';
+  end if;
+  if check_project_category_place.moving is not null then
+    select max(i.level) into levels from private.project_category_contents(check_project_category_place.moving) i;
+  end if;
+  select l.max_count into maximum from private.limits() l where l.name = 'project_category_levels';
+  if cardinality(path) + levels > maximum then
+    raise exception 'Categories can be at most % levels deep. Choose a place closer to the top.', maximum
+      using errcode = 'PT429', detail = 'project_category_levels';
+  end if;
+end;
+$$;
+
+revoke all on function private.check_project_category_place(uuid, uuid) from public, anon, authenticated;
+
+-- What is inside an archived category stays as it was until that one is
+-- restored. Name the outermost one: it is the only one that can be restored.
+create function private.check_project_category_reachable(c public.project_categories)
+returns void
+language plpgsql
+set search_path = ''
+as $$
+declare
+  path uuid[] := private.project_category_path(c.parent_id);
+  holder text;
+begin
+  select p.name into holder from public.project_categories p
+  where p.id = any(path) and p.archived_at is not null
+  order by array_position(path, p.id) limit 1;
+  if found then
+    raise exception 'This category is inside %, which is archived. Restore that category first.', holder using errcode = '55000';
+  end if;
+end;
+$$;
+
+revoke all on function private.check_project_category_reachable(public.project_categories) from public, anon, authenticated;
+
+-- Without a parent_id the category goes at the top, as every call did before
+-- categories could be inside each other. A repeated call returns the category
+-- as it is now and never moves or renames it.
+create function private.create_project_category(category_id uuid, name text, parent_id uuid default null)
 returns jsonb
 language plpgsql
 security definer
@@ -166,9 +288,10 @@ begin
     end if;
     return private.project_category_summary(c);
   end if;
+  perform private.check_project_category_place(create_project_category.parent_id, null);
   begin
-    insert into public.project_categories (id, owner_id, name)
-    values (create_project_category.category_id, uid, cleaned)
+    insert into public.project_categories (id, owner_id, parent_id, name)
+    values (create_project_category.category_id, uid, create_project_category.parent_id, cleaned)
     on conflict (id) do nothing;
   exception when unique_violation then
     raise exception 'A category with that name already exists. Choose a different name.' using errcode = '23505';
@@ -182,14 +305,14 @@ begin
 end;
 $$;
 
-revoke all on function private.create_project_category(uuid, text) from public, anon;
-grant execute on function private.create_project_category(uuid, text) to authenticated;
+revoke all on function private.create_project_category(uuid, text, uuid) from public, anon;
+grant execute on function private.create_project_category(uuid, text, uuid) to authenticated;
 
-create function public.create_project_category(category_id uuid, name text)
+create function public.create_project_category(category_id uuid, name text, parent_id uuid default null)
 returns jsonb language sql security invoker set search_path = ''
-as $$ select private.create_project_category(category_id, name) $$;
-revoke all on function public.create_project_category(uuid, text) from public, anon;
-grant execute on function public.create_project_category(uuid, text) to authenticated;
+as $$ select private.create_project_category(category_id, name, parent_id) $$;
+revoke all on function public.create_project_category(uuid, text, uuid) from public, anon;
+grant execute on function public.create_project_category(uuid, text, uuid) to authenticated;
 
 create function private.rename_project_category(category_id uuid, name text)
 returns jsonb
@@ -207,6 +330,7 @@ begin
   where id = rename_project_category.category_id and owner_id = uid for update;
   if not found then raise exception 'Category unavailable' using errcode = '42501'; end if;
   if c.name is distinct from cleaned then
+    perform private.check_project_category_reachable(c);
     begin
       update public.project_categories set name = cleaned, revision = revision + 1, updated_at = now()
       where id = c.id returning * into c;
@@ -227,7 +351,9 @@ as $$ select private.rename_project_category(category_id, name) $$;
 revoke all on function public.rename_project_category(uuid, text) from public, anon;
 grant execute on function public.rename_project_category(uuid, text) to authenticated;
 
-create function private.set_project_category_archived(category_id uuid, archived boolean)
+-- Put a category, with everything inside it, in another one, or at the top with
+-- a null parent_id. Only its own row changes: what it holds follows it.
+create function private.move_project_category(category_id uuid, parent_id uuid)
 returns jsonb
 language plpgsql
 security definer
@@ -237,6 +363,49 @@ declare
   uid uuid := private.require_user();
   c public.project_categories;
 begin
+  perform private.check_limit('category_changes_per_minute');
+  select * into c from public.project_categories
+  where id = move_project_category.category_id and owner_id = uid for update;
+  if not found then raise exception 'Category unavailable' using errcode = '42501'; end if;
+  if c.parent_id is distinct from move_project_category.parent_id then
+    if c.archived_at is not null then raise exception 'Category is archived' using errcode = '55000'; end if;
+    perform private.check_project_category_place(move_project_category.parent_id, c.id);
+    begin
+      update public.project_categories set parent_id = move_project_category.parent_id, revision = revision + 1, updated_at = now()
+      where id = c.id returning * into c;
+    exception when unique_violation then
+      raise exception 'A category with that name is already there. Rename one of them first.' using errcode = '23505';
+    end;
+  end if;
+  return private.project_category_summary(c);
+end;
+$$;
+
+revoke all on function private.move_project_category(uuid, uuid) from public, anon;
+grant execute on function private.move_project_category(uuid, uuid) to authenticated;
+
+create function public.move_project_category(category_id uuid, parent_id uuid)
+returns jsonb language sql security invoker set search_path = ''
+as $$ select private.move_project_category(category_id, parent_id) $$;
+revoke all on function public.move_project_category(uuid, uuid) from public, anon;
+grant execute on function public.move_project_category(uuid, uuid) to authenticated;
+
+-- Archiving a category archives everything active inside it too, so an active
+-- category is never inside an archived one and `archived_at is null` alone
+-- still means active. They all get one time, read after the counter lock so no
+-- two archives share it. Restoring brings back exactly the ones with that time:
+-- a category archived by itself earlier stays archived.
+create function private.set_project_category_archived(category_id uuid, archived boolean)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  uid uuid := private.require_user();
+  c public.project_categories;
+  stamp timestamptz;
+begin
   if set_project_category_archived.archived is null then
     raise exception 'Archived must be true or false' using errcode = '22023';
   end if;
@@ -245,14 +414,20 @@ begin
   where id = set_project_category_archived.category_id and owner_id = uid for update;
   if not found then raise exception 'Category unavailable' using errcode = '42501'; end if;
   if (c.archived_at is not null) is distinct from set_project_category_archived.archived then
+    if set_project_category_archived.archived then
+      stamp := clock_timestamp();
+    else
+      perform private.check_project_category_reachable(c);
+    end if;
     begin
-      update public.project_categories
-      set archived_at = case when set_project_category_archived.archived then now() end,
-          revision = revision + 1, updated_at = now()
-      where id = c.id returning * into c;
+      update public.project_categories p
+      set archived_at = stamp, revision = p.revision + 1, updated_at = now()
+      where p.id in (select i.id from private.project_category_contents(c.id) i)
+        and p.archived_at is not distinct from c.archived_at;
     exception when unique_violation then
       raise exception 'A category with that name already exists. Rename this category before restoring it.' using errcode = '23505';
     end;
+    select * into c from public.project_categories where id = c.id;
     perform private.check_project_category_counts();
   end if;
   return private.project_category_summary(c);
