@@ -236,6 +236,29 @@ describe("category state", () => {
     expect(store.getState()).toMatchObject({ error: null, busy: false })
   })
 
+  test("a restore whose list cannot be read again holds changes until it can", async () => {
+    const child = category({ id: B, name: "Shorts", parent_id: ID }), server = remote([category({ name: "Videos", project_ids: [] }), child])
+    const archive = server.setArchived, list = server.list
+    server.setArchived = async (id, archived) => { for (const row of server.rows) if (row.parent_id === id) await archive(row.id, archived); return archive(id, archived) }
+    const store = new ProjectCategoryStore(partition(), server, new ProjectCategoryCache(storage()))
+    await store.refresh()
+    await store.setArchived(ID, true)
+    for (const failure of [new RemoteError("network", "offline"), new RemoteError("invalid", "canceling statement due to statement timeout")]) {
+      server.list = async () => { throw failure }
+      await store.setArchived(ID, false)
+      // Shorts is back on the server and still archived here, so a save would leave it out.
+      expect(store.getState()).toMatchObject({ offline: true, error: null, busy: false })
+      expect(store.getState().categories.find(row => row.id === B)!.archived_at).not.toBeNull()
+      await expect(store.setProjectCategories(PROJECT, [ID])).rejects.toThrow("Connect to organize")
+      expect(server.rows.find(row => row.id === B)!.project_ids).toEqual([PROJECT])
+      server.list = list
+      await store.refresh()
+      expect(store.getState().offline).toBe(false)
+      expect(store.getState().categories.every(row => row.archived_at === null)).toBe(true)
+      await store.setArchived(ID, true)
+    }
+  })
+
   test("project category changes are a single atomic call and retain archived memberships", async () => {
     const archived = category({ id: crypto.randomUUID(), name: "Old", archived_at: "2026-11-01T00:00:00Z" }), server = remote([category(), archived])
     let calls = 0

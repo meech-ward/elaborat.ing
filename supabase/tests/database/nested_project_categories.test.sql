@@ -11,6 +11,8 @@ select function_privs_are('private', 'check_project_category_place', array['uuid
 select function_privs_are('private', 'check_project_category_reachable', array['public.project_categories'], 'authenticated', array[]::text[], 'Clients cannot call the internal archive check');
 select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
   where n.nspname in ('public', 'private') and p.proname = 'create_project_category'), 2, 'One create function in each schema, so a call without parent_id has one match');
+select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname in ('public', 'private') and p.proname = 'set_project_category_archived'), 2, 'And one archive function, so a call without with_contents has one match');
 
 insert into auth.users (id, email) values
   ('11111111-1111-4111-8111-111111111111', 'nested-alice@example.com'),
@@ -107,14 +109,25 @@ select ok(pg_temp.category(3) -> 'project_ids' ? 'aaaaaaaa-0000-4000-8000-000000
 
 -- Restoring brings back the same ones.
 select is(pg_temp.make(9, 'videos') ->> 'name', 'videos', 'An archived name can be reused');
-select throws_ok($$ select public.set_project_category_archived(pg_temp.id(1), false) $$, '23505', 'A category with that name already exists. Rename this category before restoring it.', 'Then restoring says so');
+select throws_ok($$ select public.set_project_category_archived(pg_temp.id(1), false, true) $$, '23505', 'A category with that name already exists. Rename this category before restoring it.', 'Then restoring says so');
 select is(pg_temp.names(true), 'Auth, Passkeys, Shorts, Supabase, Talks, Videos', 'And restores none of them');
 select lives_ok($$ select public.rename_project_category(pg_temp.id(1), 'Old videos') $$, 'The outermost archived category can be renamed');
-select is(public.set_project_category_archived(pg_temp.id(1), false) -> 'archived_at', 'null'::jsonb, 'And restored');
+select is(public.set_project_category_archived(pg_temp.id(1), false, true) -> 'archived_at', 'null'::jsonb, 'And restored');
 select is(pg_temp.names(true), 'Passkeys', 'Everything archived with it is back, and the one archived before is not');
 select is(pg_temp.category(3) ->> 'parent_id', pg_temp.id(2)::text, 'Each one where it was');
 select ok(pg_temp.category(3) -> 'project_ids' ? 'aaaaaaaa-0000-4000-8000-000000000001', 'With its projects');
 select is(public.set_project_category_archived(pg_temp.id(8), false) -> 'archived_at', 'null'::jsonb, 'The other one can now be restored by itself');
+
+-- An app from before nesting names one category and hears only about that one.
+select lives_ok($$ select public.set_project_category_archived(pg_temp.id(1), true) $$, 'The group is archived again');
+select is(public.set_project_category_archived(pg_temp.id(1), false) -> 'archived_at', 'null'::jsonb, 'An older app restores the outermost');
+select is(pg_temp.names(true), 'Auth, Passkeys, Shorts, Supabase, Talks', 'And nothing that it would not show as restored');
+select lives_ok($$ select public.set_project_categories('aaaaaaaa-0000-4000-8000-000000000001', array[pg_temp.id(1)]) $$, 'So the choices it then saves for a project');
+select ok(pg_temp.category(3) -> 'project_ids' ? 'aaaaaaaa-0000-4000-8000-000000000001', 'Keep the project in the ones still archived');
+select is(public.set_project_category_archived(pg_temp.id(2), false, true) -> 'archived_at', 'null'::jsonb, 'The next one in can then be restored with what it holds');
+select is(pg_temp.names(true), 'Talks', 'Which leaves the one beside it');
+select is(public.set_project_category_archived(pg_temp.id(6), false, true) -> 'archived_at', 'null'::jsonb, 'To be restored by itself');
+select is(pg_temp.names(true), '', 'And then nothing is archived');
 
 -- Connected agents organize the same way, and cannot delete.
 set local request.jwt.claims to '{"sub":"11111111-1111-4111-8111-111111111111","role":"authenticated","client_id":"44444444-4444-4444-8444-444444444444"}';
@@ -148,7 +161,7 @@ insert into public.project_categories (id, owner_id, name)
 select ('cccccccc-0000-4000-8000-' || lpad(i::text, 12, '0'))::uuid, '33333333-3333-4333-8333-333333333333', 'Category ' || i from generate_series(10, 135) as s(i);
 set local role authenticated;
 set local request.jwt.claims to '{"sub":"33333333-3333-4333-8333-333333333333","role":"authenticated"}';
-select throws_ok($$ select public.set_project_category_archived('cccccccc-0000-4000-8000-000000000001', false) $$, 'PT429', 'You have reached the limit of 128 active categories. Archive one to make room.', 'With 126 active, three do not fit');
+select throws_ok($$ select public.set_project_category_archived('cccccccc-0000-4000-8000-000000000001', false, true) $$, 'PT429', 'You have reached the limit of 128 active categories. Archive one to make room.', 'With 126 active, three do not fit');
 select is((select count(*)::int from jsonb_array_elements(public.list_project_categories()) where value -> 'archived_at' <> 'null'::jsonb), 3, 'And all three stay archived');
 
 -- Deleting an account removes its categories in one go, whatever is inside what.

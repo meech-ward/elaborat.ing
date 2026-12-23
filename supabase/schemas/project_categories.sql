@@ -393,9 +393,12 @@ grant execute on function public.move_project_category(uuid, uuid) to authentica
 -- Archiving a category archives everything active inside it too, so an active
 -- category is never inside an archived one and `archived_at is null` alone
 -- still means active. They all get one time, read after the counter lock so no
--- two archives share it. Restoring brings back exactly the ones with that time:
--- a category archived by itself earlier stays archived.
-create function private.set_project_category_archived(category_id uuid, archived boolean)
+-- two archives share it. Restoring brings back this one alone or, asked for
+-- `with_contents`, everything with that time: a category archived by itself
+-- earlier stays archived. An app from before nesting does not ask. It hears
+-- only about this one, and saving a project's categories without the others
+-- that came back would take the project out of them.
+create function private.set_project_category_archived(category_id uuid, archived boolean, with_contents boolean default false)
 returns jsonb
 language plpgsql
 security definer
@@ -423,7 +426,8 @@ begin
       update public.project_categories p
       set archived_at = stamp, revision = p.revision + 1, updated_at = now()
       where p.id in (select i.id from private.project_category_contents(c.id) i)
-        and p.archived_at is not distinct from c.archived_at;
+        and p.archived_at is not distinct from c.archived_at
+        and (p.id = c.id or set_project_category_archived.archived or set_project_category_archived.with_contents);
     exception when unique_violation then
       raise exception 'A category with that name already exists. Rename this category before restoring it.' using errcode = '23505';
     end;
@@ -434,14 +438,14 @@ begin
 end;
 $$;
 
-revoke all on function private.set_project_category_archived(uuid, boolean) from public, anon;
-grant execute on function private.set_project_category_archived(uuid, boolean) to authenticated;
+revoke all on function private.set_project_category_archived(uuid, boolean, boolean) from public, anon;
+grant execute on function private.set_project_category_archived(uuid, boolean, boolean) to authenticated;
 
-create function public.set_project_category_archived(category_id uuid, archived boolean)
+create function public.set_project_category_archived(category_id uuid, archived boolean, with_contents boolean default false)
 returns jsonb language sql security invoker set search_path = ''
-as $$ select private.set_project_category_archived(category_id, archived) $$;
-revoke all on function public.set_project_category_archived(uuid, boolean) from public, anon;
-grant execute on function public.set_project_category_archived(uuid, boolean) to authenticated;
+as $$ select private.set_project_category_archived(category_id, archived, with_contents) $$;
+revoke all on function public.set_project_category_archived(uuid, boolean, boolean) from public, anon;
+grant execute on function public.set_project_category_archived(uuid, boolean, boolean) to authenticated;
 
 create function private.set_project_category_membership(category_id uuid, project_id uuid, included boolean)
 returns jsonb

@@ -4,7 +4,11 @@ DROP INDEX "public"."project_categories_active_name_idx";
 
 DROP FUNCTION "private"."create_project_category"(uuid, text);
 
+DROP FUNCTION "private"."set_project_category_archived"(uuid, boolean);
+
 DROP FUNCTION "public"."create_project_category"(uuid, text);
+
+DROP FUNCTION "public"."set_project_category_archived"(uuid, boolean);
 
 ALTER TABLE "public"."project_categories"
   ADD COLUMN "parent_id" uuid;
@@ -268,8 +272,9 @@ end;
 $function$;
 
 CREATE OR REPLACE FUNCTION private.set_project_category_archived (
-  category_id uuid,
-  archived    boolean
+  category_id   uuid,
+  archived      boolean,
+  with_contents boolean DEFAULT false
 )
   RETURNS jsonb
   LANGUAGE plpgsql
@@ -298,7 +303,8 @@ begin
       update public.project_categories p
       set archived_at = stamp, revision = p.revision + 1, updated_at = now()
       where p.id in (select i.id from private.project_category_contents(c.id) i)
-        and p.archived_at is not distinct from c.archived_at;
+        and p.archived_at is not distinct from c.archived_at
+        and (p.id = c.id or set_project_category_archived.archived or set_project_category_archived.with_contents);
     exception when unique_violation then
       raise exception 'A category with that name already exists. Rename this category before restoring it.' using errcode = '23505';
     end;
@@ -331,6 +337,18 @@ CREATE OR REPLACE FUNCTION public.move_project_category (
   AS $function$ select private.move_project_category(category_id, parent_id) $function$;
 
 REVOKE ALL ON FUNCTION "public"."move_project_category"(uuid, uuid) FROM PUBLIC, "anon", "service_role";
+
+CREATE OR REPLACE FUNCTION public.set_project_category_archived (
+  category_id   uuid,
+  archived      boolean,
+  with_contents boolean DEFAULT false
+)
+  RETURNS jsonb
+  LANGUAGE sql
+  SET search_path TO ''
+  AS $function$ select private.set_project_category_archived(category_id, archived, with_contents) $function$;
+
+REVOKE ALL ON FUNCTION "public"."set_project_category_archived"(uuid, boolean, boolean) FROM PUBLIC, "anon", "service_role";
 
 ALTER TABLE "public"."project_categories"
   ADD CONSTRAINT "project_categories_id_owner_id_key" UNIQUE (id, owner_id);
@@ -370,6 +388,12 @@ REVOKE ALL ON FUNCTION "private"."project_category_path"(uuid) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."project_category_path"(uuid) TO "postgres";
 
+REVOKE ALL ON FUNCTION "private"."set_project_category_archived"(uuid, boolean, boolean) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION "private"."set_project_category_archived"(uuid, boolean, boolean) TO "authenticated", "postgres";
+
 GRANT EXECUTE ON FUNCTION "public"."create_project_category"(uuid, text, uuid) TO "authenticated", "postgres";
 
 GRANT EXECUTE ON FUNCTION "public"."move_project_category"(uuid, uuid) TO "authenticated", "postgres";
+
+GRANT EXECUTE ON FUNCTION "public"."set_project_category_archived"(uuid, boolean, boolean) TO "authenticated", "postgres";

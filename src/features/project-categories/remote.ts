@@ -10,6 +10,7 @@ export interface ProjectCategoryRemote {
   rename(id: string, name: string): Promise<ProjectCategory>
   /** Put a category, with everything inside it, in another one, or at the top with null. */
   move(id: string, parentId: string | null): Promise<ProjectCategory>
+  /** Archive a category with everything inside it, or restore it with what was archived then. */
   setArchived(id: string, archived: boolean): Promise<ProjectCategory>
   setMembership(categoryId: string, projectId: string, included: boolean): Promise<ProjectCategory>
   setProjectCategories(projectId: string, categoryIds: string[]): Promise<ProjectCategory[]>
@@ -67,7 +68,7 @@ export class SupabaseProjectCategoryRemote implements ProjectCategoryRemote {
   }
   async setArchived(id: string, archived: boolean): Promise<ProjectCategory> {
     z.uuid().parse(id)
-    return this.row(await this.rpc("set_project_category_archived", { category_id: id, archived }), id)
+    return this.row(await this.rpc("set_project_category_archived", { category_id: id, archived, with_contents: true }), id)
   }
   async setMembership(categoryId: string, projectId: string, included: boolean): Promise<ProjectCategory> {
     z.uuid().parse(categoryId); z.uuid().parse(projectId)

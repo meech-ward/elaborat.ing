@@ -357,7 +357,7 @@ export function ProjectList({ account, categorySelection }: { account: ProjectAc
         </ProjectGrid>
       </section> : <section aria-labelledby="category-projects-heading" className="flex flex-col gap-3">
         {(tree.places.length > 0 || categoryIdSelected) && <Breadcrumb><BreadcrumbList>
-          <BreadcrumbItem><BreadcrumbLink render={<Link to="/" search={{}} />}>{trail.length === 0 && <ChevronLeft className="size-4" aria-hidden="true" />}Categories</BreadcrumbLink></BreadcrumbItem>
+          <BreadcrumbItem><BreadcrumbLink render={<Link to="/" search={{}} activeOptions={{ exact: true }} />}>{trail.length === 0 && <ChevronLeft className="size-4" aria-hidden="true" />}Categories</BreadcrumbLink></BreadcrumbItem>
           {trail.map(category => <BreadcrumbItem key={category.id}><BreadcrumbSeparator /><BreadcrumbLink render={<Link to="/" search={{ category: category.id }} />}><span className="max-w-48 truncate" title={category.name}>{category.name}</span></BreadcrumbLink></BreadcrumbItem>)}
         </BreadcrumbList></Breadcrumb>}
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -381,7 +381,7 @@ export function ProjectList({ account, categorySelection }: { account: ProjectAc
               {selectedCategory && selectedCategory.archived_at === null && <NewProjectCard id="new-project-title" value={title} onValueChange={setTitle} busy={creating} disabled={categoryEditsUnavailable} onSubmit={event => void createIn(event, selectedCategory)} />}
               {active.map(card)}
             </ProjectGrid>
-            {selectedCategory && visibleEntries.length === 0 && subcategories.length === 0 && <p className="text-sm text-muted-foreground">No projects in this category yet.{selectedCategory.archived_at !== null ? "" : embedded ? " Create one here." : " Create one here, or choose Add projects to bring in ones you already have."}</p>}
+            {selectedCategory && visibleEntries.length === 0 && tree.comesBackWith(selectedCategory) === 0 && <p className="text-sm text-muted-foreground">No projects in this category yet.{selectedCategory.archived_at !== null ? "" : embedded ? " Create one here." : " Create one here, or choose Add projects to bring in ones you already have."}</p>}
             {categorySelection === "uncategorized" && visibleEntries.length === 0 && <p className="text-sm text-muted-foreground">All your projects are in categories.</p>}
           </>}
         </>}

@@ -167,11 +167,14 @@ export class ProjectCategoryStore {
       this.current(generation)
       this.update(category)
       // What is inside it changed with it, and the reply holds only this one.
-      // The change is made either way: if this read fails, the next refresh shows the rest.
+      // The change is made either way. If this read fails, the list misses what came
+      // back, and saving a project's categories from it would take the project out of
+      // those: changes wait for the next refresh that works.
       if (this.state.categories.some(row => row.parent_id === id)) {
         const categories = await remote.list().catch(() => null)
         this.current(generation)
         if (categories) this.replace(categories)
+        else this.set({ offline: true })
       }
       return category
     })

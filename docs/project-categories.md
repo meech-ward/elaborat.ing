@@ -91,10 +91,14 @@ so a queued request cannot use a later account's session. Tokens stay in memory.
 include both the backend and account, and account deletion removes the cache.
 
 An app from before nesting shows one flat list and can change neither the
-place of a category nor what it does not show. The saved browser copy has a
-version in its key. The version from before nesting is read when there is
-nothing newer and is never written, because two versions sharing one key
-answer each other's changes without end.
+place of a category nor what it does not show. A restore from one brings back
+only the category it names, because it never learns what else came back, and
+saving a project's categories without those would take the project out of
+them. This app and the agent tool ask for the rest with `with_contents`.
+
+The saved browser copy has a version in its key. The version from before
+nesting is read when there is nothing newer and is never written, because two
+versions sharing one key answer each other's changes without end.
 
 Agents receive matching category tools. Existing project read/save responses
 and portable project exports retain their current contracts; personal

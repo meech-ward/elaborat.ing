@@ -61,10 +61,10 @@ export function registerProjectCategoryTools(server: McpServer, { supabase }: To
 
   server.registerTool('set_project_category_archived', {
     title: 'Archive or restore project category',
-    description: 'Archive a personal category with the categories inside it, or restore it with archived=false, which brings back the ones archived with it. One inside an archived category comes back with that one, not by itself. Projects and category assignments are preserved. This never archives or deletes projects, and there is no permanent category deletion tool.',
+    description: 'Archive a personal category with the categories inside it, or restore it with archived=false, which brings back the ones archived with it. One inside an archived category cannot be restored before that one, and one archived earlier then needs its own restore. Projects and category assignments are preserved. This never archives or deletes projects, and there is no permanent category deletion tool.',
     inputSchema: z.object({ category_id: categoryId, archived: z.boolean() }),
     annotations: { title: 'Archive or restore project category', readOnlyHint: false, destructiveHint: true, openWorldHint: false },
-  }, args => rpc('set_project_category_archived', args))
+  }, args => rpc('set_project_category_archived', { ...args, with_contents: true }))
 
   server.registerTool('set_project_category_membership', {
     title: 'Add or remove project from category',

@@ -234,6 +234,11 @@ test("archiving a category hides what is inside it, and restoring brings back th
   await expect(page.getByRole("link", { name: "Videos", exact: true })).toHaveCount(0)
   await expect(card(page, "Uncategorized")).toContainText("1 project")
 
+  // Its own page does not say that it is empty.
+  await home(page, videos)
+  await expect(page.getByText("This category is archived. Restore it from Archived categories", { exact: false })).toBeVisible()
+  await expect(page.getByText("No projects in this category yet.", { exact: false })).toHaveCount(0)
+
   // The page of one inside it says which to restore.
   await home(page, shorts)
   await expect(page.getByText("This category is inside Videos, which is archived. Restore Videos from Archived categories first.", { exact: true })).toBeVisible()
@@ -246,6 +251,8 @@ test("archiving a category hides what is inside it, and restoring brings back th
   await expect(archived.getByRole("listitem")).toHaveText(["Old (in Videos)RenameRestore"])
   await archived.getByRole("button", { name: "Close", exact: true }).click()
   await expect(trail(page).getByRole("link")).toHaveText(["Categories", "Videos"])
+  // The links lead away from this page, so none of them is marked as the current one.
+  await expect(trail(page).locator("[aria-current]")).toHaveCount(0)
   await expect(page.getByRole("link", { name: "Alpha", exact: true })).toBeVisible()
   await expect(card(page, "Supabase")).toContainText("0 projects")
 })

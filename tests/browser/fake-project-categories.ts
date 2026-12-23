@@ -150,7 +150,8 @@ export class FakeProjectCategories {
       if ((was !== null) !== (args.archived === true)) {
         if (args.archived !== true) { this.reachable(category); this.unique(user, id, category.name, category.parent, "A category with that name already exists. Rename this category before restoring it.") }
         const time = args.archived === true ? this.tick() : null
-        for (const each of this.contents(category)) if (each.archived_at === was) { each.archived_at = time; this.changed(each) }
+        const together = args.archived === true || args.with_contents === true
+        for (const each of together ? this.contents(category) : [category]) if (each.archived_at === was) { each.archived_at = time; this.changed(each) }
       }
     } else if (rpc === "set_project_category_membership") {
       const projectId = String(args.project_id)

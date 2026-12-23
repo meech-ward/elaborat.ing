@@ -95,7 +95,7 @@ const CASES: [string, Record<string, unknown>, Call[], Record<string, Answer>?][
   ['create_project_category', { category_id: MUTATION, name: '  Video scripts  ' }, [{ rpc: 'create_project_category', args: { category_id: MUTATION, name: 'Video scripts' } }]],
   ['rename_project_category', { category_id: MUTATION, name: 'Work' }, [{ rpc: 'rename_project_category', args: { category_id: MUTATION, name: 'Work' } }]],
   ['move_project_category', { category_id: MUTATION, parent_id: PROJECT }, [{ rpc: 'move_project_category', args: { category_id: MUTATION, parent_id: PROJECT } }]],
-  ['set_project_category_archived', { category_id: MUTATION, archived: true }, [{ rpc: 'set_project_category_archived', args: { category_id: MUTATION, archived: true } }]],
+  ['set_project_category_archived', { category_id: MUTATION, archived: true }, [{ rpc: 'set_project_category_archived', args: { category_id: MUTATION, archived: true, with_contents: true } }]],
   ['set_project_category_membership', { category_id: MUTATION, project_id: PROJECT, included: true }, [{ rpc: 'set_project_category_membership', args: { category_id: MUTATION, project_id: PROJECT, included: true } }]],
   ['set_project_categories', { project_id: PROJECT, category_ids: [MUTATION] }, [{ rpc: 'set_project_categories', args: { project_id: PROJECT, category_ids: [MUTATION] } }]],
   ['list_invitations', {}, [{ rpc: 'list_invitations' }]],
