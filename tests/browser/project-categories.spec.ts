@@ -140,7 +140,7 @@ test("someone who goes on to another page while a project is created stays there
   await page.keyboard.press("Enter")
   await expect(page.getByRole("button", { name: "Creating…", exact: true })).toBeVisible()
   await expect(page.getByLabel("New project", { exact: true })).toHaveValue("Launch teaser")
-  await page.getByRole("link", { name: "Back to categories", exact: true }).click()
+  await page.getByRole("link", { name: "Categories", exact: true }).click()
   // The field here is a new one: the title it had is on its way.
   await expect(page.getByLabel("New project", { exact: true })).toHaveValue("")
   await page.getByLabel("New project", { exact: true }).fill("Another")

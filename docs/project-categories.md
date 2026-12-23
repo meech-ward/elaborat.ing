@@ -139,10 +139,10 @@ All 188 MCP tests passed. Production builds, typecheck, lint, card freshness
 and first-paint bundle budgets passed. Hosted verification follows the
 automatic deployment gate.
 
-Categories inside categories passed 1,505 database tests on a clean throwaway
+Categories inside categories passed 1,515 database tests on a clean throwaway
 stack, with no schema regeneration drift or new advisor findings. Two
 connections moving two categories into each other at the same time ran 200
 rounds: one move won every time and the other was refused. Without the lock on
-the change counter the same script fails. The 27 category journeys passed in
+the change counter the same script fails. The 29 category journeys passed in
 Chromium and Firefox, two of them also as an iPhone and an Android phone, with
-211 MCP tests.
+219 MCP tests.
