@@ -58,7 +58,7 @@ test("create, rename and add projects from a category without changing project f
   await expect(rename).toBeHidden()
   await page.getByRole("link", { name: "Videos", exact: true }).click()
   await expect(page.getByText("No projects in this category yet.", { exact: false })).toBeVisible()
-  await expect(page.getByLabel("New project", { exact: true })).toHaveCount(0)
+  await expect(page.getByLabel("New project", { exact: true })).toBeVisible()
   await expect(page.getByRole("button", { name: /Import/ })).toHaveCount(0)
   await page.getByRole("button", { name: "Add projects", exact: true }).click()
   const add = page.getByRole("dialog", { name: "Add projects to Videos", exact: true })
@@ -69,6 +69,64 @@ test("create, rename and add projects from a category without changing project f
   expect(fake.server.content(alpha, "readme.md")).toBe("# Alpha\n")
   await page.getByRole("link", { name: "Back to categories", exact: true }).click()
   await expect(categoryCard(page, "Videos")).toContainText("1 project")
+})
+
+test("a project created on a category's page opens and is in that category", async ({ page }) => {
+  const fake = await fakeSupabase(page)
+  const alpha = await project(fake, "Alpha")
+  const videos = category(fake, "Videos", [alpha])
+  const research = category(fake, "Research")
+  await signedIn(page)
+  await home(page, videos)
+  await page.getByLabel("New project", { exact: true }).fill("Launch teaser")
+  await page.keyboard.press("Enter")
+  await expect(page).toHaveURL(/\/projects\//)
+  const created = [...fake.server.projects.values()].find(candidate => candidate.title === "Launch teaser")!
+  expect(page.url()).toContain(created.id)
+  expect(fake.categories.categories.get(videos)?.projects).toEqual(new Set([alpha, created.id]))
+  expect(fake.categories.categories.get(research)?.projects.size).toBe(0)
+  await page.goBack()
+  await expect(page.getByRole("heading", { name: "Videos", exact: true })).toBeVisible()
+  await expect(page.getByRole("link", { name: "Launch teaser", exact: true })).toBeVisible()
+  await expect(page.getByLabel("New project", { exact: true })).toHaveValue("")
+})
+
+test("a project that cannot be added to its category is kept, and the page says why", async ({ page, appErrors }) => {
+  const fake = await fakeSupabase(page)
+  const videos = category(fake, "Videos")
+  await signedIn(page)
+  await home(page, videos)
+  const refusal = "A category can contain at most 10000 projects. Remove a project before adding another."
+  await page.route("**/rest/v1/rpc/set_project_category_membership", route => route.fulfill({
+    status: 429, contentType: "application/json", headers: { "access-control-allow-origin": "*" },
+    body: JSON.stringify({ code: "PT429", message: refusal, details: "projects_per_category", hint: null }),
+  }))
+  await page.getByLabel("New project", { exact: true }).fill("Launch teaser")
+  appErrors.expect(/The project was created and is under Uncategorized, but it was not added to Videos/)
+  await page.getByRole("button", { name: "Create", exact: true }).click()
+  await expect(page.getByText(`The project was created and is under Uncategorized, but it was not added to Videos: ${refusal}`, { exact: true })).toBeVisible()
+  await expect(page.getByRole("button", { name: "Create", exact: true })).toBeEnabled()
+  expect([...fake.server.projects.values()].map(candidate => candidate.title)).toEqual(["Launch teaser"])
+  await page.getByRole("link", { name: "Back to categories", exact: true }).click()
+  await page.getByRole("link", { name: "Uncategorized", exact: true }).click()
+  await expect(page.getByRole("link", { name: "Launch teaser", exact: true })).toBeVisible()
+})
+
+test("a category that cannot take projects now does not offer to create one in it", async ({ page }) => {
+  const fake = await fakeSupabase(page)
+  const videos = category(fake, "Videos")
+  await signedIn(page)
+  await home(page, videos)
+  await expect(page.getByLabel("New project", { exact: true })).toBeEnabled()
+  await page.route("**/rest/v1/rpc/list_project_categories", route => route.abort("internetdisconnected"))
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+  await expect(page.getByLabel("New project", { exact: true })).toBeDisabled()
+  await expect(page.getByRole("button", { name: "Create", exact: true })).toBeDisabled()
+  await page.unroute("**/rest/v1/rpc/list_project_categories")
+  fake.categories.call(person.id, "set_project_category_archived", { category_id: videos, archived: true })
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+  await expect(page.getByText("This category is archived.", { exact: false })).toBeVisible()
+  await expect(page.getByLabel("New project", { exact: true })).toHaveCount(0)
 })
 
 test("a viewer organizes a shared project into multiple personal categories and can remove one", async ({ page }) => {

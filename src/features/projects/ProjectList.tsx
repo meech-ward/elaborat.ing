@@ -70,6 +70,7 @@ export function ProjectList({ account, categorySelection }: { account: ProjectAc
   const categories = useProjectCategories(account)
   const navigate = useNavigate()
   const [title, setTitle] = useState("")
+  const [creating, setCreating] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   // The project to delete permanently, with how many of its files have changes not yet synced.
@@ -193,6 +194,35 @@ export function ProjectList({ account, categorySelection }: { account: ProjectAc
     }
   }
 
+  /**
+   * Create a project in a category. A category holds only projects the server
+   * has, so the project is sent there first and opens once it is in the
+   * category. If that fails the project is kept and the reason is shown here.
+   */
+  const createIn = async (event: React.FormEvent, category: ProjectCategory) => {
+    event.preventDefault()
+    if (creating) return
+    setError(null)
+    setNotice(null)
+    setCreating(true)
+    let created = false
+    try {
+      const id = await library.create(title)
+      created = true
+      const outcome = await library.syncProject(id)
+      if (outcome.status !== "synced") throw new Error(outcome.message)
+      await categories.store.setMembership(category.id, outcome.projectId, true)
+      setTitle("")
+      await navigate({ href: projectHref(outcome.projectId) })
+    } catch (cause) {
+      categories.store.clearError()
+      setError(created ? `The project was created and is under Uncategorized, but it was not added to ${category.name}: ${message(cause)}` : message(cause))
+      if (created) setTitle("")
+    } finally {
+      setCreating(false)
+    }
+  }
+
   const offline = !account.online || state.offline
   const activeCategories = categories.state.categories.filter(category => category.archived_at === null)
   const selectedCategory = categories.state.categories.find(category => category.id === categorySelection)
@@ -271,7 +301,7 @@ export function ProjectList({ account, categorySelection }: { account: ProjectAc
             <DeletedProjectBanner key={project.id} library={library} project={project} onError={onError} />
           ))}
           {error ? <Banner tone="danger">{error}</Banner> : null}
-          {categories.state.error && !categoryDialog ? <Banner tone={categories.state.offline ? "info" : "danger"}>{categories.state.error}</Banner> : null}
+          {categories.state.error && !categoryDialog && !creating ? <Banner tone={categories.state.offline ? "info" : "danger"}>{categories.state.error}</Banner> : null}
           {categories.state.cacheUnavailable ? <Banner tone="info">Categories cannot be kept on this device. They may not be available offline.</Banner> : null}
           {notice ? (
             <Banner tone="info" action={<BannerAction onClick={() => setNotice(null)}>Dismiss</BannerAction>}>
@@ -320,9 +350,10 @@ export function ProjectList({ account, categorySelection }: { account: ProjectAc
           {categoryIdSelected && !categories.state.loaded ? <p role="status">Loading category…</p> : <>
             <ProjectGrid aria-labelledby="category-projects-heading">
               {globalCreation && <NewProjectCard id="new-project-title" value={title} onValueChange={setTitle} onSubmit={event => void create(event)} />}
+              {selectedCategory && selectedCategory.archived_at === null && <NewProjectCard id="new-project-title" value={title} onValueChange={setTitle} busy={creating} disabled={categoryEditsUnavailable} onSubmit={event => void createIn(event, selectedCategory)} />}
               {active.map(card)}
             </ProjectGrid>
-            {selectedCategory && visibleEntries.length === 0 && <p className="text-sm text-muted-foreground">No projects in this category yet.{!embedded && selectedCategory.archived_at === null ? " Choose Add projects to organize existing projects here." : ""}</p>}
+            {selectedCategory && visibleEntries.length === 0 && <p className="text-sm text-muted-foreground">No projects in this category yet.{selectedCategory.archived_at !== null ? "" : embedded ? " Create one here." : " Create one here, or choose Add projects to bring in ones you already have."}</p>}
             {categorySelection === "uncategorized" && visibleEntries.length === 0 && <p className="text-sm text-muted-foreground">All your projects are in categories.</p>}
           </>}
         </>}
