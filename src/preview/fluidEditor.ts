@@ -491,7 +491,9 @@ export class FluidEditor {
           return true;
         }
         this.keysSinceFocus = true;
-        adoptDOMCaret(view);
+        // On a phone ProseMirror sends its own Enter once the browser has
+        // split the text: the caret is then in a block the document lacks.
+        if (event.isTrusted) adoptDOMCaret(view);
         if (event.key === "Escape") this.tabLeaves = performance.now() + 2000;
         else if (event.key !== "Tab" && !MODIFIER_KEYS.has(event.key)) this.tabLeaves = 0;
         const held = this.heldBreak();
