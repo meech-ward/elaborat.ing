@@ -6,8 +6,11 @@ export interface SourceCompletion {
   to: number;
   snippet: boolean;
   kind: "component" | "property" | "value" | "file" | "node" | "template";
+  /** Accepting it leaves the caret where a project file's path goes, for the editor to offer the files next. */
+  choosesFile?: boolean;
 }
 import { isDocumentPath } from '../document/documentPaths';
+import { hideGeneratedFiles } from '../workbench/folderTree';
 
 export interface CompletionRequest {
   text: string;
@@ -15,6 +18,12 @@ export interface CompletionRequest {
   language: string;
   workspacePaths?: readonly string[];
   componentCatalog?: readonly ComponentDefinition[];
+  /**
+   * The editor offers suggestions again where an accepted one leaves the
+   * caret. A component that embeds a file then takes its path from the
+   * project's own files; otherwise an example path stands in for it.
+   */
+  offersNext?: boolean;
 }
 
 /** Context assistance only; the document compiler remains authoritative. */
@@ -32,6 +41,16 @@ const attributeLiteral = (value: string, quote: string) =>
   value
     .replace(/&/g, "&amp;")
     .replace(quote === '"' ? /"/g : /'/g, quote === '"' ? "&quot;" : "&#39;");
+
+/** The project's files a property can name, as the file tree shows them: a diagram's generated canvas is left out. */
+const resourcePaths = (kind: ComponentPropDefinition["resourceKind"], paths: readonly string[]) =>
+  hideGeneratedFiles([...new Set(paths)])
+    .filter((path) =>
+      kind === "drawing"
+        ? /\.excalidraw(?:\.md)?$/i.test(path)
+        : kind === "document" ? isDocumentPath(path) : /\.d2$/i.test(path),
+    )
+    .sort();
 
 // A bounded lexical context check, not an MDX parser. Closed code/comments
 // are skipped; an unfinished one suppresses suggestions until it is closed.
@@ -70,9 +89,26 @@ function maskMdxCode(text: string, offset: number): string | null {
 }
 
 function completeMdx(
-  { text, offset, workspacePaths = [], componentCatalog = COMPONENT_CATALOG }: CompletionRequest,
+  { text, offset, workspacePaths = [], componentCatalog = COMPONENT_CATALOG, offersNext = false }: CompletionRequest,
   context: string,
 ): SourceCompletion[] {
+  const choosesFile = (prop: ComponentPropDefinition) =>
+    offersNext && prop.resourceKind !== undefined && resourcePaths(prop.resourceKind, workspacePaths).length > 0;
+  /** A component to insert: with its example values, or with the caret where its file is chosen. */
+  const insertion = (component: ComponentDefinition, from: number, to: number): SourceCompletion => {
+    const example = component.props.filter(choosesFile).map((prop) => "${1:" + String(prop.defaultValue) + "}")
+      .find((placeholder) => component.snippet.includes(placeholder));
+    return {
+      label: component.name,
+      detail: component.description,
+      insertText: example === undefined ? component.snippet : component.snippet.replace(example, () => "$1"),
+      snippet: true,
+      from,
+      to,
+      kind: "component",
+      ...(example === undefined ? {} : { choosesFile: true }),
+    };
+  };
   // Find an unclosed opening tag without treating > inside quoted attributes
   // or JS expressions as the end of the tag.
   let tag = -1,
@@ -94,15 +130,7 @@ function completeMdx(
   if (tag < 0) {
     // Ctrl+Space at a blank block also makes insertion discoverable.
     if (!/(?:^|\n)[ \t]*$/.test(before)) return [];
-    return componentCatalog.map((component) => ({
-      label: component.name,
-      detail: component.description,
-      insertText: component.snippet,
-      snippet: true,
-      from: offset,
-      to: offset,
-      kind: "component",
-    }));
+    return componentCatalog.map((component) => insertion(component, offset, offset));
   }
   const fragment = text.slice(tag + 1, offset);
   const name = /^([A-Za-z][\w.]*)?([\s\S]*)$/.exec(fragment);
@@ -114,15 +142,7 @@ function completeMdx(
     const to = nameEnd + (text[nameEnd] === '>' ? 1 : 0);
     return componentCatalog.filter((component) =>
       component.name.startsWith(name[1] ?? ""),
-    ).map((component) => ({
-      label: component.name,
-      detail: component.description,
-      insertText: component.snippet,
-      snippet: true,
-      from: tag,
-      to,
-      kind: "component",
-    }));
+    ).map((component) => insertion(component, tag, to));
   }
   const component = getComponentDefinition(name[1], componentCatalog);
   if (!component) return [];
@@ -136,17 +156,12 @@ function completeMdx(
     const lineEnd = text.indexOf("\n", offset);
     const to =
       endQuote >= 0 && (lineEnd < 0 || endQuote < lineEnd) ? endQuote : offset;
+    // A file is found by any part of its path, so typing its name works in a folder too.
+    const typed = value[3].toLowerCase();
     const choices = prop.resourceKind
-      ? [...new Set(workspacePaths)]
-          .filter((path) =>
-            prop.resourceKind === "drawing"
-              ? /\.excalidraw(?:\.md)?$/i.test(path)
-              : prop.resourceKind === 'document' ? isDocumentPath(path) : /\.d2$/i.test(path),
-          )
-          .sort()
-      : (prop.choices ?? []);
+      ? resourcePaths(prop.resourceKind, workspacePaths).filter((path) => path.toLowerCase().includes(typed))
+      : (prop.choices ?? []).filter((choice) => choice.startsWith(value[3]));
     return choices
-      .filter((choice) => choice.startsWith(value[3]))
       .map((choice) => ({
         label: choice,
         detail: prop.description,
@@ -171,7 +186,9 @@ function completeMdx(
       const defaultValue = snippetLiteral(
         attributeLiteral(String(prop.defaultValue), '"'),
       );
-      const placeholder = prop.choices
+      const placeholder = choosesFile(prop)
+        ? "$1"
+        : prop.choices
         ? "${1|" + prop.choices.map(choice => attributeLiteral(choice, '"').replace(/[\\,|]/g, '\\$&')).join(",") + "|}"
         : "${1:" + defaultValue + "}";
       const insertText = /^\s*=/.test(text.slice(to))
@@ -188,6 +205,7 @@ function completeMdx(
         to,
         snippet: true,
         kind: "property",
+        ...(choosesFile(prop) && insertText !== prop.name ? { choosesFile: true } : {}),
       };
     });
 }
@@ -195,5 +213,6 @@ import {
   COMPONENT_CATALOG,
   getComponentDefinition,
   type ComponentDefinition,
+  type ComponentPropDefinition,
 } from "../document/componentCatalog";
 import { completeD2 } from "./d2Completions";

@@ -87,6 +87,31 @@ describe("source completion context", () => {
     expect(special.snippet).toBe(false);
     expect(labels('<Counter src="¦" />', "mdx", paths)).toEqual([]);
   });
+  it("lets the editor choose a component's file from the project instead of filling in an example", () => {
+    const next = (marked: string, workspacePaths: readonly string[]) => {
+      const offset = marked.indexOf("¦");
+      return completeSource({ text: marked.replace("¦", ""), offset, language: "mdx", workspacePaths, offersNext: true });
+    };
+    const paths = ["drawings/plan.excalidraw", "flow.d2", "flow.excalidraw", "notes/a.mdx"];
+    const [drawing] = next("<Drawing¦", paths);
+    expect(drawing).toMatchObject({ insertText: '<Drawing src="$1" />$0', snippet: true, choosesFile: true });
+    expect(next("<Diagram¦", paths)[0]).toMatchObject({ insertText: '<Diagram src="$1" />$0', choosesFile: true });
+    // Its other values keep their examples, to tab through after the file.
+    expect(next("<Document¦", paths)[0]).toMatchObject({ insertText: '<Document src="$1" title="${2:Details}" defaultCollapsed />$0', choosesFile: true });
+    expect(next("<Drawing ¦/>", paths)[0]).toMatchObject({ insertText: 'src="$1"', choosesFile: true });
+    // With no such file in the project, or in an editor that offers nothing next, the example shows the form a path takes.
+    expect(next("<Drawing¦", ["notes/a.mdx"])[0]).toMatchObject({ insertText: '<Drawing src="${1:drawings/example.excalidraw}" />$0' });
+    expect(next("<Drawing¦", ["notes/a.mdx"])[0].choosesFile).toBeUndefined();
+    expect(suggest("<Drawing¦", "mdx", paths)[0]).toMatchObject({ insertText: '<Drawing src="${1:drawings/example.excalidraw}" />$0' });
+    expect(next("<Callout¦", paths)[0].choosesFile).toBeUndefined();
+  });
+  it("finds a file by any part of its path and leaves out a diagram's generated canvas", () => {
+    const paths = ["Art/Solar System.excalidraw", "flow.d2", "flow.excalidraw", "flow.d2.json"];
+    expect(labels('<Drawing src="¦" />', "mdx", paths)).toEqual(["Art/Solar System.excalidraw"]);
+    expect(labels('<Drawing src="solar¦" />', "mdx", paths)).toEqual(["Art/Solar System.excalidraw"]);
+    expect(labels('<Drawing src="flow¦" />', "mdx", paths)).toEqual([]);
+    expect(labels('<Callout tone="fo¦" />')).toEqual([]);
+  });
   it("offers D2 keys and values in property contexts, not comments or labels", () => {
     expect(labels("node: {\n  sha¦\n}", "d2")).toEqual(["shape"]);
     expect(labels("node.shape: ¦", "d2")).toContain("sql_table");
