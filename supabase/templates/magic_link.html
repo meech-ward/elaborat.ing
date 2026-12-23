@@ -8,7 +8,7 @@
 <tr><td style="padding:32px 28px;background:#fff;border:1px solid #dce3dd;border-radius:16px;">
 <h1 style="margin:0 0 12px;font-size:26px;line-height:1.25;letter-spacing:-.6px;">Your workspace is ready</h1>
 <p style="margin:0 0 26px;color:#536059;font-size:16px;line-height:1.6;">Sign in to your projects, notes and diagrams.</p>
-<a href="{{ .SiteURL }}/sign-in#token_hash={{ .TokenHash }}&amp;type=email&amp;redirect_to={{ .RedirectTo | urlquery }}" style="display:inline-block;padding:15px 22px;border-radius:8px;background:#086740;color:#fff;text-decoration:none;font-size:16px;font-weight:600;">Sign in to elaborat.ing</a>
+<a href="{{ if and .RedirectTo (ne .RedirectTo .SiteURL) }}{{ .RedirectTo }}{{ else }}{{ .SiteURL }}/sign-in{{ end }}#token_hash={{ .TokenHash }}&amp;type=email" style="display:inline-block;padding:15px 22px;border-radius:8px;background:#086740;color:#fff;text-decoration:none;font-size:16px;font-weight:600;">Sign in to elaborat.ing</a>
 <p style="margin:26px 0 8px;color:#536059;font-size:14px;line-height:1.6;">Or enter this code on the sign-in screen:</p>
 <p style="margin:0;padding:16px;background:#f6f8f4;border-radius:8px;font-family:Menlo,Consolas,monospace;font-size:28px;font-weight:600;letter-spacing:5px;">{{ .Token }}</p>
 <p style="margin:22px 0 0;color:#536059;font-size:13px;line-height:1.6;">The link and code work once and expire in one hour. If you didn't request this email, you can safely ignore it.</p>
