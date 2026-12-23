@@ -11,10 +11,11 @@ const PATH = "plan.md"
 const NOTE = "# Plan\n\nA file to share.\n"
 const projectUrl = (id: string, path = PATH) => new URL(`projects/${id}/${path}`, APP_URL).href
 const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "POST, OPTIONS" }
-type LinkRow = { id: string; file_id: string; path: string; token: string; created_at: string; revoked_at: string | null }
+type LinkRow = { id: string; file_id: string; path: string; token: string; created_at: string; revoked_at: string | null; view: unknown }
+const STANDARD = { width: "standard", textSize: "default", wideMedia: false, wideTables: false, wideCode: false, fullHeightDrawings: false }
 
 /** Intercept only the new owner RPCs; normal project sync uses the shared fake. */
-async function ownerFixture(page: Page, options: { role?: "owner" | "editor" | "commenter" | "viewer"; archived?: boolean } = {}) {
+async function ownerFixture(page: Page, options: { role?: "owner" | "editor" | "commenter" | "viewer"; archived?: boolean; reading?: Record<string, unknown> } = {}) {
   const role = options.role ?? "owner"
   const server = new FakeProjectServer()
   const owner = role === "owner" ? person.id : OTHER
@@ -26,8 +27,8 @@ async function ownerFixture(page: Page, options: { role?: "owner" | "editor" | "
   if (role !== "owner") server.share(id, person.id, role)
   if (options.archived) await remote.archiveProject(id)
   await fakeSupabase(page, { server })
-  const sharing = { row: null as LinkRow | null, rotations: 0, readFailure: false, writeFailure: false, calls: [] as Array<{ name: string; args: Record<string, unknown> }> }
-  await page.route(/\/rest\/v1\/rpc\/(?:get|set)_file_share$/, async route => {
+  const sharing = { row: null as LinkRow | null, rotations: 0, readFailure: false, writeFailure: false, viewFailure: false, calls: [] as Array<{ name: string; args: Record<string, unknown> }> }
+  await page.route(/\/rest\/v1\/rpc\/(?:get_file_share|set_file_share|set_file_share_view)$/, async route => {
     const request = route.request()
     if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers })
     const name = new URL(request.url()).pathname.split("/").at(-1)!
@@ -40,9 +41,13 @@ async function ownerFixture(page: Page, options: { role?: "owner" | "editor" | "
       if (args.enabled) {
         if (!sharing.row || sharing.row.revoked_at || args.replace_link) {
           const token = String.fromCharCode(97 + sharing.rotations++).repeat(64)
-          sharing.row = { id: sharing.row?.id ?? crypto.randomUUID(), file_id: fileId, path: PATH, token, created_at: "2026-11-03T10:00:00Z", revoked_at: null }
+          sharing.row = { id: sharing.row?.id ?? crypto.randomUUID(), file_id: fileId, path: PATH, token, created_at: "2026-11-03T10:00:00Z", revoked_at: null, view: args.view ?? sharing.row?.view ?? null }
         }
       } else if (sharing.row) sharing.row.revoked_at = "2026-11-03T11:00:00Z"
+    }
+    if (name === "set_file_share_view") {
+      if (sharing.viewFailure || !sharing.row || sharing.row.revoked_at) return route.fulfill({ status: 400, headers, json: { code: "22023", message: "The view was refused." } })
+      sharing.row.view = args.view
     }
     const file = [...server.projects.get(id)!.files.values()].find(candidate => candidate.id === fileId)
     if (sharing.row && file) sharing.row.path = file.path
@@ -54,6 +59,7 @@ async function ownerFixture(page: Page, options: { role?: "owner" | "editor" | "
     Object.defineProperty(window, "__sharedFileCopies", { value: writes })
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (value: string) => { writes.push(value) } } })
   })
+  if (options.reading) await page.addInitScript(value => { if (window === window.top) localStorage.setItem("elaborating.reading.v1", value) }, JSON.stringify(options.reading))
   await signedIn(page)
   await page.goto(projectUrl(id))
   if ((page.viewportSize()?.width ?? 1280) < 600) await expect(page.getByRole("button", { name: "Back to files and projects" })).toBeVisible({ timeout: 15_000 })
@@ -109,7 +115,7 @@ for (const width of [1280, 390]) {
       await expect(input).toHaveCount(0)
       expect(fixture.sharing.row?.revoked_at).not.toBeNull()
       expect(fixture.sharing.calls.filter(call => call.name === "set_file_share").map(call => call.args)).toEqual([
-        { project_id: fixture.id, file_id: fixture.fileId, enabled: true, replace_link: false },
+        { project_id: fixture.id, file_id: fixture.fileId, enabled: true, replace_link: false, view: STANDARD },
         { project_id: fixture.id, file_id: fixture.fileId, enabled: true, replace_link: true },
         { project_id: fixture.id, file_id: fixture.fileId, enabled: false, replace_link: false },
       ])
@@ -118,6 +124,63 @@ for (const width of [1280, 390]) {
     })
   })
 }
+
+test("a new link opens with the owner's settings, and the owner can change that without touching either", async ({ page, appErrors }) => {
+  const reading = { width: "wide", textSize: "large", wideMedia: true, wideTables: false }
+  const { sharing, id, fileId } = await ownerFixture(page, { reading })
+  const own = { ...STANDARD, ...reading }
+  const dialog = await openSharing(page)
+  await expect(dialog).toContainText("A new link opens with your Reading settings.")
+  await dialog.getByRole("button", { name: "Enable link", exact: true }).click()
+  await expect(dialog.getByRole("region", { name: "How it opens" })).toContainText("With your Reading settings, as they are now.")
+  await expect(dialog.getByRole("button", { name: "Use my settings" })).toHaveCount(0)
+  expect(sharing.row?.view).toEqual(own)
+  const token = sharing.row!.token
+
+  await dialog.getByRole("button", { name: "Change", exact: true }).click()
+  for (const name of ["Full-height drawings and diagrams", "Wide tables"]) {
+    await dialog.getByRole("switch", { name }).click()
+    await expect(dialog.getByRole("switch", { name })).toBeChecked()
+  }
+  await dialog.getByRole("combobox", { name: "Document width" }).click()
+  await page.getByRole("option", { name: "Full width" }).click()
+  await expect(dialog.getByText("Saved. This link now opens this way.")).toBeVisible()
+  await expect.poll(() => sharing.row?.view).toEqual({ ...own, width: "full", wideTables: true, fullHeightDrawings: true })
+  await expect(dialog).toContainText("With settings of its own.")
+  expect(sharing.row!.token).toBe(token)
+  // Their own settings are as they were.
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("elaborating.reading.v1")!) as unknown)).toEqual(own)
+  const axe = await new AxeBuilder({ page }).include('[role="dialog"]').analyze()
+  expect(axe.violations.map(violation => ({ id: violation.id, nodes: violation.nodes.map(node => node.target) }))).toEqual([])
+
+  // A refusal shows what is really saved.
+  sharing.viewFailure = true
+  appErrors.expect("The view was refused.")
+  const code = dialog.getByRole("switch", { name: "Wide code blocks" })
+  await code.click()
+  await expect(dialog.getByRole("alert")).toHaveText("The view was refused.")
+  await expect(code).not.toBeChecked()
+  sharing.viewFailure = false
+
+  // A replacement keeps the look; the settings button brings it back to the owner's.
+  page.once("dialog", prompt => prompt.accept())
+  await dialog.getByRole("button", { name: "Replace link", exact: true }).click()
+  await expect(dialog.getByText("Link replaced. The old link no longer works.")).toBeVisible()
+  expect(sharing.calls.filter(call => call.name === "set_file_share").at(-1)?.args).toEqual({ project_id: id, file_id: fileId, enabled: true, replace_link: true })
+  await dialog.getByRole("button", { name: "Use my settings" }).click()
+  await expect.poll(() => sharing.row?.view).toEqual(own)
+  await expect(dialog).toContainText("With your Reading settings, as they are now.")
+})
+
+test("a link from before this existed opens in the standard view until its owner says otherwise", async ({ page }) => {
+  const { sharing, fileId } = await ownerFixture(page, { reading: { width: "wide", textSize: "default", wideMedia: false, wideTables: false } })
+  sharing.row = { id: crypto.randomUUID(), file_id: fileId, path: PATH, token: "e".repeat(64), created_at: "2026-11-03T10:00:00Z", revoked_at: null, view: null }
+  const dialog = await openSharing(page)
+  await expect(dialog.getByRole("region", { name: "How it opens" })).toContainText("In the standard view.")
+  expect(sharing.calls.filter(call => call.name !== "get_file_share")).toEqual([])
+  await dialog.getByRole("button", { name: "Use my settings" }).click()
+  await expect.poll(() => sharing.row?.view).toEqual({ ...STANDARD, width: "wide" })
+})
 
 for (const role of ["editor", "commenter", "viewer"] as const) {
   test(`${role} has no file-link controls`, async ({ page }) => {

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useAppearance } from '@/features/appearance'
 import { Banner, LoadingLine } from '@/features/design-system'
 import { useComponentEnvironment } from '@/features/document/useComponentEnvironment'
 import { LazyRenderedEditor } from '@/features/workbench/LazyRenderedEditor'
@@ -90,6 +91,7 @@ export function SharedFileRenderer(props: Props) {
   const {onRequestImages, file: rootFile} = props
   useEffect(() => {onRequestImages([rootFile.path])}, [rootFile.path, onRequestImages])
   const [budget] = useState(documentBudget)
+  const {fullHeightDrawings} = useAppearance().reading
   const image = props.bundle.images.find(i => i.path === props.file.path)
   const pendingImage = props.bundle.pendingImages?.find(i => i.path === props.file.path)
   if (pendingImage && !image) return props.bundle.imageErrors?.includes(props.file.path)
@@ -98,7 +100,13 @@ export function SharedFileRenderer(props: Props) {
   if (/\.(?:excalidraw(?:\.md)?|d2)$/i.test(props.file.path)) {
     if (!pixels) return <LoadingLine label="Rendering drawing" />
     const svg = pixels.pixels[props.file.path]
-    return svg ? <img alt={`Shared drawing ${props.file.path}`} className="h-full w-full object-contain p-4" style={{paddingBottom: 16 + (props.bottomInset ?? 0)}} src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`} />
+    const picture = {alt: `Shared drawing ${props.file.path}`, src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg ?? '')}`}
+    const style = {paddingBottom: 16 + (props.bottomInset ?? 0)}
+    // Full height: its own size, at most the page's width, from the top, and the page scrolls. Otherwise all of it fits the window.
+    if (svg && fullHeightDrawings) return <div role="group" aria-label="Shared drawing" tabIndex={0} className="grid h-full justify-items-center overflow-y-auto p-4 [align-content:safe_center] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring" style={style}>
+      <img {...picture} className="block h-auto max-w-full" />
+    </div>
+    return svg ? <img {...picture} className="h-full w-full object-contain p-4" style={style} />
       : pixels.failedPaths.includes(props.file.path) ? <Banner tone="danger">The drawing could not render.</Banner>
       : <LoadingLine label="Rendering drawing" />
   }

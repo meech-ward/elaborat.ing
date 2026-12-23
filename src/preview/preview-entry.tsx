@@ -1318,17 +1318,18 @@ function onParentMessage(event: MessageEvent): void {
     return;
   }
   if (message.kind === "reading-preferences") {
+    // What is being read stays where it is while the note's size changes
+    // around it. Browsers do this only for some changes, and Safari for fewer.
+    const reading = fluidEditor ? captureReadingPosition(fluidEditor.view) : null;
     document.documentElement.style.setProperty('--reading-bottom-inset', `${message.bottomInset ?? 0}px`);
     for (const [property, value] of Object.entries(
       readingStyle(message.preferences),
     ))
       document.documentElement.style.setProperty(property, value);
-    document.documentElement.dataset.wideMedia = String(
-      message.preferences.wideMedia,
-    );
-    document.documentElement.dataset.wideTables = String(
-      message.preferences.wideTables,
-    );
+    const { wideMedia, wideTables, wideCode = false, fullHeightDrawings = false } = message.preferences;
+    for (const [name, on] of Object.entries({ wideMedia, wideTables, wideCode, fullHeightDrawings }))
+      document.documentElement.dataset[name] = String(on);
+    if (fluidEditor) restoreReadingPosition(fluidEditor.view, reading);
     return;
   }
   if (message.kind === "authoring-paths") {

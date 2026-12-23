@@ -32,6 +32,7 @@ interface AppearanceContextValue {
   setScheme: (scheme: ColorScheme) => void;
   toggleScheme: () => void;
   reading: ReadingPreferences;
+  /** Settings the value leaves out keep what they have (an app shell may not know them all). */
   setReading: (reading: ReadingPreferences) => void;
   resetReading: () => void;
 }
@@ -90,15 +91,19 @@ export function AppearanceProvider({
     () => ({ theme: setting.theme, scheme: setting.mode === "system" ? device : setting.mode }),
     [setting, device],
   );
-  const [reading, setReading] = useState<ReadingPreferences>(() => {
+  const [reading, setStoredReading] = useState<ReadingPreferences>(() => {
     try {
       return readReading(window.localStorage);
     } catch {
       return resetReading();
     }
   });
+  const setReading = useCallback(
+    (next: ReadingPreferences) => setStoredReading((current) => ({ ...current, ...next })),
+    [],
+  );
   const resetReadingPreferences = useCallback(
-    () => setReading(resetReading()),
+    () => setStoredReading(resetReading()),
     [],
   );
 
@@ -184,6 +189,7 @@ export function AppearanceProvider({
       setScheme,
       toggleScheme,
       reading,
+      setReading,
       resetReadingPreferences,
     ],
   );
@@ -193,6 +199,18 @@ export function AppearanceProvider({
       {children}
     </AppearanceContext.Provider>
   );
+}
+
+/**
+ * Other reading settings for the notes inside it, such as a file link's own.
+ * They are shown, never saved: `setReading` still changes this device's.
+ * Keep `reading` the same object between renders; a new one is sent to every
+ * note's frame.
+ */
+export function ReadingScope({ reading, children }: { reading: ReadingPreferences; children: ReactNode }) {
+  const outer = useAppearance();
+  const value = useMemo<AppearanceContextValue>(() => ({ ...outer, reading }), [outer, reading]);
+  return <AppearanceContext.Provider value={value}>{children}</AppearanceContext.Provider>;
 }
 
 export function useAppearance(): AppearanceContextValue {

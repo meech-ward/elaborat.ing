@@ -3,6 +3,10 @@ import { Button, buttonVariants } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { useAppearance } from "@/features/appearance"
+import { DEFAULT_READING, sameReading, type ReadingPreferences } from "@/features/appearance/reading"
+import { LoadingLine } from "@/features/design-system"
+import { moduleLoader, useModule } from "@/lib/moduleLoader"
 import { copyTextToClipboard } from "@/features/workbench/explorerActions"
 import type { WorkspaceStore } from "@/features/workbench/workspaceStore"
 import { loadedClient } from "@/lib/supabase/client"
@@ -10,6 +14,8 @@ import { fileSharingProblem } from "./ownerEligibility"
 import { OwnerFileSharingRemote, sharedFileHref, type OwnerFileShare } from "./ownerRemote"
 
 const message = (cause: unknown) => cause instanceof Error ? cause.message : String(cause)
+
+const readingControls = moduleLoader(() => import("@/features/appearance/ReadingControls"))
 
 export function ShareFileDialog({ projectId, fileId, path, userId, workspace, onClose }: {
   projectId: string
@@ -31,6 +37,11 @@ export function ShareFileDialog({ projectId, fileId, path, userId, workspace, on
   const linkInput = useRef<HTMLInputElement>(null)
   const linkId = useId()
   const live = useRef(true)
+  // How the link opens starts as this device's own Reading settings.
+  const { reading } = useAppearance()
+  const [choosing, setChoosing] = useState(false)
+  const { module: controls, error: controlsError, retry: retryControls } = useModule(readingControls, choosing)
+  const latestView = useRef<Promise<unknown>>(Promise.resolve())
   useEffect(() => {
     live.current = true
     return () => { live.current = false }
@@ -78,7 +89,9 @@ export function ShareFileDialog({ projectId, fileId, path, userId, workspace, on
         const problem = fileSharingProblem(entries.files.find(file => file.server?.id === fileId))
         if (problem) { if (live.current) setBlocked(problem); throw new Error(problem) }
       }
-      const value = await remote.set(projectId, fileId, enable, replace)
+      await latestView.current.catch(() => {})
+      // A replacement keeps how the old link opens.
+      const value = await remote.set(projectId, fileId, enable, replace, enable && !replace ? reading : undefined)
       if (enable && (!value || value.revoked_at !== null)) throw new Error("The link was not enabled. Try again.")
       if (!live.current) return
       setShare(value)
@@ -87,6 +100,26 @@ export function ShareFileDialog({ projectId, fileId, path, userId, workspace, on
       if (live.current) setError(message(cause))
     } finally {
       if (live.current) setPending(false)
+    }
+  }
+
+  /** Shown at once and saved in order. Each save carries every setting, so
+   * only the last one's result matters. */
+  const changeView = async (view: ReadingPreferences) => {
+    if (pending) return
+    setShare(current => current && { ...current, view })
+    setError(null)
+    setNotice(null)
+    const save = latestView.current.catch(() => {}).then(() => remote.setView(projectId, fileId, view))
+    latestView.current = save
+    try {
+      await save
+      if (live.current && latestView.current === save) setNotice("Saved. This link now opens this way.")
+    } catch (cause) {
+      const saved = await remote.get(projectId, fileId).catch(() => undefined)
+      if (!live.current || latestView.current !== save) return
+      if (saved !== undefined) setShare(saved)
+      setError(message(cause))
     }
   }
 
@@ -129,6 +162,23 @@ export function ShareFileDialog({ projectId, fileId, path, userId, workspace, on
               </div>
             </div>
           ) : null}
+          {enabled ? (
+            <section aria-labelledby={`${linkId}-view`} className="flex flex-col gap-2">
+              <h3 id={`${linkId}-view`} className="font-medium">How it opens</h3>
+              <p>
+                {share.view === null ? "In the standard view." : sameReading(share.view, reading) ? "With your Reading settings, as they are now." : "With settings of its own."}
+                {" "}People who open it can change this for themselves.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {share.view === null || !sameReading(share.view, reading) ? <Button variant="outline" size="sm" disabled={pending} onClick={() => void changeView(reading)}>Use my settings</Button> : null}
+                <Button variant="outline" size="sm" disabled={pending} aria-expanded={choosing} onClick={() => setChoosing(open => !open)}>{choosing ? "Done" : "Change"}</Button>
+              </div>
+              {!choosing ? null
+                : controls ? <controls.ReadingControls value={{ ...DEFAULT_READING, ...share.view }} onChange={change => void changeView({ ...DEFAULT_READING, ...share.view, ...change })} />
+                : controlsError ? <p role="alert" className="text-destructive">These settings could not load. <Button variant="inline" size="inline" onClick={retryControls}>Try again</Button></p>
+                : <LoadingLine label="Loading settings" />}
+            </section>
+          ) : loaded ? <p>A new link opens with your Reading settings. People who open it can change them for themselves.</p> : null}
           {blocked ? <p role="status" className="text-muted-foreground">{blocked}</p> : null}
           {error ? <p role="alert" className="text-destructive">{error}</p> : null}
           {notice ? <p role="status">{notice}</p> : null}
