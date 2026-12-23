@@ -308,9 +308,8 @@ test("a note shows pictures of the drawing and diagram it embeds, made from thei
   await frame.getByRole("button", { name: "View drawing art/sketch.excalidraw", exact: true }).click()
   const viewer = page.getByRole("dialog", { name: "Drawing: art/sketch.excalidraw", exact: true })
   await expect(viewer).toBeVisible()
-  // It opens fitted to the width; Fit shows the whole drawing, which is 100%.
+  // It opens with all of it showing, which is 100%.
   const percent = viewer.getByLabel(/Zoom \d+ percent/)
-  await viewer.getByRole("button", { name: "Fit", exact: true }).click()
   await expect(percent).toHaveText("100%")
   await viewer.getByRole("button", { name: "Zoom in", exact: true }).click()
   await expect(percent).not.toHaveText(/100%/)

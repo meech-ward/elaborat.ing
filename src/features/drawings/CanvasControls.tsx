@@ -33,6 +33,8 @@ export interface CanvasCommands {
   toggleLibrary: () => void;
   openMermaid: () => void;
   zoomTo: (zoom: number) => void;
+  /** Shows the whole scene, as it opened. */
+  fit: () => void;
   /** Excalidraw's own element, which takes the keyboard for its shortcuts. */
   canvas: () => HTMLElement | null;
 }
@@ -61,8 +63,8 @@ const extraTools: readonly { id: string; label: string; shortcut?: string; group
  * The canvas's own controls, from the design system: the tool island (at
  * the top centre of the canvas area on a desktop, at the bottom centre on
  * a phone), with More tools for the rest of Excalidraw's tools, tool lock,
- * the library and undo and redo, the zoom island at the bottom left on a
- * desktop, and while elements are sketched in, the pencil sound's mute
+ * the library, undo and redo and a phone's Fit, the zoom island at the bottom
+ * left on a desktop, and while elements are sketched in, the pencil sound's mute
  * button. They float over the part of the canvas a person can see (the
  * area's place comes from the page, see workbench.css) and drive
  * Excalidraw through its API; its own toolbar and footer stay hidden.
@@ -159,6 +161,8 @@ export function CanvasControls({
         commands.toggleLock();
       },
     },
+    // A desktop has it in the zoom island.
+    ...(size === "touch" ? [{ label: "Fit drawing", group: "fit", onSelect: commands.fit }] : []),
     {
       label: "Library",
       group: "library",
@@ -213,6 +217,7 @@ export function CanvasControls({
           onZoomOut={ui.zoom > MIN_ZOOM ? () => commands.zoomTo(ui.zoom - ZOOM_STEP) : undefined}
           onZoomIn={ui.zoom < MAX_ZOOM ? () => commands.zoomTo(ui.zoom + ZOOM_STEP) : undefined}
           onReset={() => commands.zoomTo(1)}
+          onFit={commands.fit}
           className="pointer-events-auto absolute bottom-4 left-4"
         />
       )}

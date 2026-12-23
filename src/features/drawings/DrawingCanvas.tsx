@@ -73,10 +73,11 @@ import {
   type PinElement,
 } from './CanvasComments.tsx';
 import {
-  OPENING_MARGIN,
+  FIT_MARGIN,
   READABLE_ZOOM,
   areaOffsets,
   boundsInView,
+  boundsShow,
   canvasToScene,
   canvasUiFrom,
   centreOn,
@@ -84,13 +85,13 @@ import {
   elementAt,
   elementBox,
   elementPoint,
+  fitViewport,
   followArea,
-  openingViewport,
   zoomViewport,
   type CanvasArea,
   type CanvasViewport,
+  type FitMargin,
   type HitElement,
-  type OpeningMargin,
   type ScenePoint,
 } from './canvasView.ts';
 import './drawingCanvas.css';
@@ -243,7 +244,7 @@ const FOLLOW_MS = 500;
  * scrollToContent, unanimated, which also cancels the rest of the move);
  * else null.
  */
-function followArrivals(api: NativeAPI, ids: ReadonlyMap<string, number>, area: CanvasArea, margin: OpeningMargin, animate: boolean): (() => void) | null {
+function followArrivals(api: NativeAPI, ids: ReadonlyMap<string, number>, area: CanvasArea, margin: FitMargin, animate: boolean): (() => void) | null {
   const state = api.getAppState();
   if (!boundsNative || state.newElement || state.multiElement || state.editingTextElement || state.editingLinearElement) return null;
   const arrived = api.getSceneElements().filter((element) => ids.has(element.id));
@@ -557,7 +558,7 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
         }
         const area = visibleAreaOf(wrapperRef.current, areaRef.current);
         const leftAlone = heldRef.current.size === 0 && performance.now() - usedAtRef.current >= LEFT_ALONE_MS;
-        const moved = arriving !== null && arriving.size > 0 && area !== null && leftAlone ? followArrivals(api, arriving, area, OPENING_MARGIN[compact ? 'touch' : 'default'], motion) : null;
+        const moved = arriving !== null && arriving.size > 0 && area !== null && leftAlone ? followArrivals(api, arriving, area, FIT_MARGIN[compact ? 'touch' : 'default'], motion) : null;
         if (sketching) {
           penRef.current ??= pencil(sketchSound.get().on);
           const sketch: Sketch = sketchIn({
@@ -619,37 +620,44 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
     }
   }, [scene, present, drawIn, compact, shownNow, sketchSound]);
 
-  // The scene opens fitted into the visible area, clear of the islands, when
-  // it first loads and whenever the canvas is shown again (another tab or the
-  // source was in front), once it can be measured. While it shows, it fits
-  // the area again when the area moves or changes size (focus mode, Split,
-  // the side panel, the window) until someone pans or zooms it; after that
-  // the scene point in the middle of the area stays there.
-  const openWantedRef = useRef(true);
-  // The area the view was last placed for; null while it cannot be measured.
+  // The scene opens fitted into the visible area, clear of the islands, once
+  // it can be measured. It fits the area again when the area moves or changes
+  // size (focus mode, Split, the side panel, the window), and when the canvas
+  // is shown again (another tab or the source was in front), until someone
+  // pans or zooms it; after that the scene point in the middle of the area
+  // stays there, until Fit.
+  const fitWantedRef = useRef(true);
+  // The area the view was last placed for; null until it can be measured.
   const placedRef = useRef<CanvasArea | null>(null);
-  // The fitted views set since the scene last opened, while nobody has
+  // The fitted views set since the scene was last fitted, while nobody has
   // panned or zoomed it (Excalidraw reports each one back as a scroll change,
   // perhaps after the next was set); empty once someone has.
   const fittedRef = useRef<CanvasViewport[]>([]);
-  const placeScene = () => {
+  const placeScene = (returning = false) => {
     const api = apiRef.current;
     if (!api || !loadedRef.current || !boundsNative) return;
     const area = visibleArea();
-    const placed = placedRef.current;
-    placedRef.current = area;
     if (!area) return;
-    if (openWantedRef.current || fittedRef.current.length > 0) {
-      openWantedRef.current = false;
-      const elements = api.getSceneElements();
-      const view = elements.length > 0 ? openingViewport(boundsNative(elements), area, OPENING_MARGIN[compact ? 'touch' : 'default']) : null;
+    const placed = placedRef.current ?? area;
+    placedRef.current = area;
+    const elements = api.getSceneElements();
+    const state = api.getAppState();
+    const followed = followArea({ zoom: state.zoom.value, scrollX: state.scrollX, scrollY: state.scrollY }, placed, area);
+    // The scene may have changed while something else was in front, with nothing left where the view was.
+    const lost = returning && elements.length > 0 && !boundsShow(boundsNative(elements), followed, area);
+    if (fitWantedRef.current || fittedRef.current.length > 0 || lost) {
+      fitWantedRef.current = false;
+      const view = elements.length > 0 ? fitViewport(boundsNative(elements), area, FIT_MARGIN[compact ? 'touch' : 'default']) : null;
       fittedRef.current = view ? [...fittedRef.current.slice(-3), view] : [];
       if (view) setViewport(api, view);
       return;
     }
-    if (!placed || (placed.left === area.left && placed.top === area.top && placed.width === area.width && placed.height === area.height)) return;
-    const state = api.getAppState();
-    setViewport(api, followArea({ zoom: state.zoom.value, scrollX: state.scrollX, scrollY: state.scrollY }, placed, area));
+    if (placed.left === area.left && placed.top === area.top && placed.width === area.width && placed.height === area.height) return;
+    setViewport(api, followed);
+  };
+  const fitScene = () => {
+    fitWantedRef.current = true;
+    placeScene();
   };
   const scrolled = (scrollX: number, scrollY: number, zoom: number) => {
     const fitted = fittedRef.current;
@@ -663,10 +671,9 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
     // Hidden while a sketch goes: the rest shows at once, in silence.
     if (!shown) drawingInRef.current?.sketch.finish(false);
     if (!shown || wasShown) return;
-    openWantedRef.current = true;
     // After the page has placed the canvas area (its effects run after this
     // one). Once unmounted there is no area, so this does nothing.
-    requestAnimationFrame(placeScene);
+    requestAnimationFrame(() => placeScene(true));
   });
   // The area (the controls' layer) loads with the canvas, so it is watched
   // from the first load on.
@@ -674,7 +681,7 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
   const watchArea = () => {
     const area = areaRef.current;
     if (!area || areaObserverRef.current) return;
-    areaObserverRef.current = new ResizeObserver(placeScene);
+    areaObserverRef.current = new ResizeObserver(() => placeScene());
     areaObserverRef.current.observe(area);
   };
   useEffect(() => () => {
@@ -763,6 +770,7 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
       const state = api.getAppState();
       setViewport(api, zoomViewport({ zoom: state.zoom.value, scrollX: state.scrollX, scrollY: state.scrollY }, area, zoom));
     },
+    fit: fitScene,
     canvas: canvasElement,
   };
 
@@ -826,11 +834,15 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
       onKeyDown={comments ? onCommentKey : undefined}
       onKeyDownCapture={(event) => {
         onUse(event);
-        if (!props.onImageFiles || viewOnly || props.active === false || event.key !== '9' || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
-        if (event.target instanceof Element && event.target.closest('textarea, input, [contenteditable="true"]')) return;
+        if (props.active === false || event.ctrlKey || event.metaKey || event.altKey) return;
+        // Excalidraw's own keys for these: its Fit does not know what part of the canvas shows.
+        const command = event.code === 'Digit1' && event.shiftKey ? fitScene
+          : event.key === '9' && !event.shiftKey && props.onImageFiles && !viewOnly ? () => imageInputRef.current?.click()
+          : null;
+        if (!command || (event.target instanceof Element && event.target.closest('textarea, input, [contenteditable="true"]'))) return;
         event.preventDefault();
         event.stopPropagation();
-        imageInputRef.current?.click();
+        command();
       }}
       onWheelCapture={onUse}
       onPointerDownCapture={onUseDown}

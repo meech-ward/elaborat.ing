@@ -1449,7 +1449,7 @@ The production server's tools are unchanged.
   is out of sight (outside the visible part of the canvas, clear of its
   islands), the view first follows them with Excalidraw's `scrollToContent`:
   they go to the middle at the same zoom, zooming out only as far as it takes
-  to fit them (not below the readable zoom a drawing opens at), over 500 ms
+  to fit them (not below 60%, so they stay readable), over 500 ms
   or at once with reduced motion. When the first element is due, the same
   `scrollToContent` without animation puts the view where the move ends and
   cancels the rest of it (React commits each step of the move in a later
