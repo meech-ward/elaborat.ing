@@ -139,7 +139,18 @@ verifies the frozen revision, including validated originals, before success.
 
 ## Supabase as code
 
-**Decision:** the standard Supabase CLI layout, pinned to one CLI version.
+**Decision:** the standard Supabase CLI layout, pinned to CLI 3.6.0
+(`bunx supabase@3.6.0`). Use the CLI first for Supabase administration,
+including queries, logs and advisors; use Supabase MCP only for an operation
+the CLI cannot perform or an environment where it cannot run. Read official
+docs directly, with MCP search as a fallback. The app's own MCP interface is
+independent of this tooling choice.
+
+CLI v3 targets the local stack by default. Hosted operations explicitly pass
+`--remote=<project-ref>`; authorized unattended writes also pass `--yes`.
+Read-only SQL uses `db query --read-only`, and structured output uses
+`--output-format json`. Discover flags with the pinned CLI's `--help`.
+See the [v3 migration guide](https://supabase.com/docs/guides/local-development/cli/migrating-to-v3).
 
 ```
 supabase/
@@ -225,7 +236,7 @@ Bucket provisioning uses the official Storage API through
 declaration in `config.toml`. It creates or updates that one bucket with the
 existing database secret API key. It never lists or deletes other buckets.
 The pinned CLI's `seed buckets` has no bucket selection flag: its
-[2.118.0 seeding implementation](https://github.com/supabase/cli/blob/v2.118.0/apps/cli/src/command-internal/seed-buckets.ts)
+[3.6.0 seeding implementation](https://github.com/supabase/cli/blob/v3.6.0/apps/cli/src/command-internal/seed-buckets.ts)
 also processes analytics buckets when enabled and `--yes` confirms pruning
 undeclared buckets. Its linked credential resolver also reads all API keys
 unless a service key override is supplied. The direct
@@ -259,7 +270,7 @@ After the backend, app, config and MCP jobs succeed, the workflow records the
 exact deployed SHA and a link to the run. A retry of that SHA reuses the receipt.
 
 - **No `supabase link`.** Linking reads the project's API keys, which needs a
-  token that can see every secret key. Each command takes `--project-ref`
+  token that can see every secret key. Each command takes `--remote=<project-ref>`
   instead, which also makes `db push` connect through the IPv4 pooler.
 - **Two scoped access tokens.** The deploy token, which the `supabase` and
   `mcp-server` jobs use, has Edge Functions Read-write and Connection Pooling
@@ -313,6 +324,18 @@ slots), a second project in the paid organization (about $10 a month, under the
 spend cap), or a persistent branch (about $10 a month, outside the spend cap).
 
 ## Data
+
+**Decision: live notes share their Markdown/MDX source through Yjs.**
+A hosted note opens in Live by default, with manual-save presets that receive
+updates either live or only on explicit pull. Each tab owns a private journal;
+only authorized outgoing records are sent. The live session has a durable update
+stream in Supabase, independent of
+saved file checkpoints. The Edge Function validates updates, database functions
+check current access and serialize acceptance, and private Broadcast signals
+cause authorized catch-up reads. This custom Yjs transport preserves the existing
+Supabase-only self-hosting model without adding a required application server.
+The protocol and pending release checks are in [Live notes](live-notes.md).
+Ordinary private drafts keep their current behavior outside live sessions.
 
 **Decision:** a user's space is their projects. A project holds files and
 folders, has an owner and members, and every save is version-checked.
@@ -675,8 +698,9 @@ it never becomes document HTML. Its server thumbnails embed the existing OFL
 Space Grotesk Latin font as a deterministic text fallback, without system
 fonts or network reads; the original SVG retains its own typography.
 The font is a statically imported, generated TypeScript module. The pinned
-CLI's API deploy collector skips dynamic imports with import attributes,
-which can make a JSON font work locally but disappear from a deployed bundle
+CLI's API deploy collector is checked for every version bump. In CLI 2.118,
+it skipped dynamic imports with import attributes, which could make a JSON
+font work locally but disappear from a deployed bundle
 ([CLI 2.118 source](https://github.com/supabase/cli/blob/v2.118.0/apps/cli/src/shared/functions/deploy.ts#L65-L66)).
 CI captures the real CLI's multipart source upload against a refusing
 loopback API and checks that images and MCP include the exact font module.

@@ -36,6 +36,7 @@ export function openFilesProblem(
   for (const tab of tabs) {
     if (!affected.has(tab.path)) continue;
     const state = sessions.get(tab.path)?.state();
+    if (state?.fileChangeBlocked) return state.fileChangeBlocked;
     if (tab.dirty || state?.dirty) return `${tab.path} has unsaved changes. Save or discard them first.`;
     if (!state || !state.reconciled) return `${tab.path} is not up to date with its saved copy. Wait a moment, then try again.`;
     if (state.saving) return `${tab.path} is saving. Wait for the save to finish.`;

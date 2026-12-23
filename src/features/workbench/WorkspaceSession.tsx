@@ -61,9 +61,102 @@ import type { StoredReviewDraft } from "../suggestions/storage";
 import { LocalSuggestionsPanel, OriginalReviewDetails } from "../suggestions/LocalSuggestionsPanel";
 import { downloadText } from "./download";
 import { loadedClient } from "@/lib/supabase/client";
+import type { LiveState } from '../../../shared/live-note';
 
 const reviewSessions = moduleLoader(() => import("../suggestions/session"));
 const reviewRemotes = moduleLoader(() => import("../suggestions/remote"));
+const liveRemotes = moduleLoader(() => import('../collaboration/remote'));
+const liveWorkspace = moduleLoader(() => import('../collaboration/LiveWorkspace'));
+
+/** New hosted notes open in Live; pre-existing private drafts require an explicit save. */
+export function WorkspaceSession(props: ComponentProps<typeof OrdinaryWorkspaceSession>) {
+  const eligible = Boolean(props.client.sharedReviews && props.client.projectId && props.server && kindForPath(props.initial.path) === 'note');
+  const serverId = props.server?.id;
+  const parentState = props.onState;
+  const remoteCode = useModule(liveRemotes, eligible && props.active);
+  const remote = useMemo(() => eligible && remoteCode.module && serverId
+    ? new remoteCode.module.SupabaseLiveRemote(loadedClient(), props.client.projectId!, serverId) : null,
+  [eligible, remoteCode.module, props.client.projectId, serverId]);
+  const [room, setRoom] = useState<LiveState | null>(null);
+  const [joined, setJoined] = useState(false);
+  const [initializing, setInitializing] = useState(eligible);
+  const attempted = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [returned, setReturned] = useState<TabFile | null>(null);
+  const dirty = useRef(props.initial.savedContent !== undefined && props.initial.content !== props.initial.savedContent);
+  const onState = useCallback((path: string, unsaved: boolean, notice: string | null) => {
+    dirty.current = unsaved;
+    parentState(path, unsaved, notice);
+  }, [parentState]);
+  useEffect(() => {
+    if (!remote || !props.active || joined) return;
+    let alive = true, reading = false;
+    const check = () => {
+      if (reading || !alive) return;
+      reading = true;
+      void remote.read().then(state => { if (alive) setRoom(state?.active ? state : null); })
+        .catch(async () => {
+          const { LiveJournal } = await import('../collaboration/journal');
+          const cached = await LiveJournal.rooms(props.client.persistenceKey, remote.fileId).catch(() => []);
+          if (alive && cached[0]?.active) setRoom(cached[0]);
+        })
+        .finally(() => { reading = false; });
+    };
+    check();
+    const disconnect = remote.subscribe(check);
+    window.addEventListener('focus', check);
+    window.addEventListener('online', check);
+    return () => { alive = false; disconnect(); window.removeEventListener('focus', check); window.removeEventListener('online', check); };
+  }, [remote, props.active, props.client.persistenceKey, joined]);
+  const code = useModule(liveWorkspace, joined && Boolean(room));
+  const join = useCallback(async () => {
+    if (!remote || !props.server || busy) return;
+    setError(null); setBusy(true);
+    try {
+      if (dirty.current || props.conflicted || props.blocked) throw new Error('Save or export and discard the private draft before opening live editing. The draft stays on this device.');
+      const { LiveJournal } = await import('../collaboration/journal');
+      const cached = await LiveJournal.rooms(props.client.persistenceKey, remote.fileId).catch(() => []);
+      const fallback = room ?? cached.find(state => state.active) ?? null;
+      await props.client.flushLocalDrafts();
+      await props.client.sharedReviews?.refresh().catch(error => { if (!fallback) throw error; });
+      const local = await props.client.read(props.initial.path);
+      if (local.content !== local.savedContent || local.draft || local.conflict || local.unsynced) throw new Error('Synchronize this note before opening live editing.');
+      let state = await remote.read().catch(error => { if (!fallback) throw error; return fallback; });
+      if (!state?.active) {
+        if (props.readOnly) throw new Error('An editor must start live editing.');
+        state = await remote.start(local.server?.version ?? props.server.version);
+      }
+      setRoom(state); setJoined(true);
+    } catch (error) { setError(error instanceof Error ? error.message : String(error)); }
+    finally { setBusy(false); setInitializing(false); }
+  }, [remote, props, busy, room]);
+  useEffect(() => {
+    if (!remote || !props.active || attempted.current) return;
+    attempted.current = true;
+    if (dirty.current || props.conflicted || props.blocked) { setInitializing(false); return; }
+    void join();
+  }, [remote, props.active, props.conflicted, props.blocked, join]);
+  const leave = async () => {
+    await props.client.sharedReviews?.refresh();
+    await props.refreshList();
+    const file = await props.client.read(props.initial.path);
+    setReturned({ path: file.path, content: file.content, savedContent: file.savedContent, revision: file.revision });
+    dirty.current = false;
+    setJoined(false); setRoom(null);
+  };
+  if (joined && room && remote) {
+    if (code.module) return <code.module.LiveWorkspace {...props} state={room} remote={remote} onLeave={leave} />;
+    return <Banner action={code.error ? <BannerAction onClick={code.retry}>Try again</BannerAction> : undefined}>{code.error ? 'Live editing could not load. The shared note remains saved.' : 'Opening live editing…'}</Banner>;
+  }
+  return <OrdinaryWorkspaceSession {...props} initial={returned ?? props.initial} onState={onState}
+    fileChangeBlocked={room ? 'Finish live editing before moving, deleting or replacing this note.' : undefined}
+    readOnly={initializing ? props.readOnly ?? 'Connecting document sync…' : room?.active ? props.readOnly ?? 'Open document sync to edit the shared note. Your existing draft is kept.' : props.readOnly}
+    liveAction={eligible && (!props.readOnly || room) ? { label: 'Enable document sync', disabled: busy || !remote, onSelect: () => void join() } : undefined}
+    liveControl={eligible ? <Banner action={remoteCode.error ? <BannerAction onClick={remoteCode.retry}>Try again</BannerAction> : !initializing ? <BannerAction disabled={busy || !remote} onClick={() => void join()}>Enable document sync</BannerAction> : undefined}>
+      {remoteCode.error ? 'Document sync could not load. Your saved note and local drafts are kept. Try again when connected.' : error ?? (initializing ? 'Connecting document sync…' : 'Manual save · existing drafts stay private on this device. Save your draft before enabling document sync, or export a recovery copy.')}
+    </Banner> : undefined} />;
+}
 
 type Mode = EditorView;
 const NO_REVIEW: LocalReviewSnapshot = { review: null, document: null, baseRevision: null, busy: false, keeping: false, kept: true, error: null, durability: "browser", ready: true, loading: false, completedReview: null, sharedReview: null };
@@ -103,7 +196,7 @@ function sameImages(a: Record<string, ImagePreview>, b: Record<string, ImagePrev
  * based on. Drawings open in `DrawingView` and D2 diagrams in `DiagramView`
  * instead; other files open here as text.
  */
-export function WorkspaceSession({
+export function OrdinaryWorkspaceSession({
   client,
   localFileId,
   initial,
@@ -126,6 +219,9 @@ export function WorkspaceSession({
   documentEmbeds,
   embeddedViews = [],
   replacementEpoch = 0,
+  liveControl,
+  liveAction,
+  fileChangeBlocked,
 }: {
   client: WorkspaceStore;
   localFileId?: string;
@@ -156,6 +252,9 @@ export function WorkspaceSession({
   embeddedViews?: readonly EmbeddedDocumentView[];
   /** Intentional source replacement, independent of which views are open. */
   replacementEpoch?: number;
+  liveControl?: ReactNode;
+  liveAction?: MenuEntry;
+  fileChangeBlocked?: string;
 }) {
   // A note opened to follow an agent starts empty (TabFile.arriving), and
   // takes its saved version once its views show that (below).
@@ -663,7 +762,7 @@ export function WorkspaceSession({
   useLayoutEffect(() => { frozen.current = locked; }, [locked]);
   useLayoutEffect(() => {
     onOperationSession?.(initial.path, {
-      state: () => ({dirty:store.snapshot().dirty || Boolean(localReview?.snapshot().review && (localReview.snapshot().durability === "server" ? !localReview.snapshot().kept : localReview.snapshot().review?.suggestions.length)), pending:renderedPendingRef.current || pendingOperation.current > 0 || Boolean(localReview?.snapshot().busy),
+      state: () => ({fileChangeBlocked, dirty:store.snapshot().dirty || Boolean(localReview?.snapshot().review && (localReview.snapshot().durability === "server" ? !localReview.snapshot().kept : localReview.snapshot().review?.suggestions.length)), pending:renderedPendingRef.current || pendingOperation.current > 0 || Boolean(localReview?.snapshot().busy),
           saving:savingRef.current || openFile.save.stage === "saving",
           reconciled:openFile.baseRevision !== null && openFile.save.stage !== "conflict" && openFile.serverChanged === null}),
       freeze: () => { frozen.current = true; },
@@ -676,7 +775,7 @@ export function WorkspaceSession({
         renderedPendingRef.current ? new Promise<void>((resolve) => { editWaiters.current.push(resolve); }) : Promise.resolve(),
     });
     return () => onOperationSession?.(initial.path,null);
-  }, [client,initial.path,localReview,locked,notAnEdit,onOperationSession,openFile,readOnly,store]);
+  }, [fileChangeBlocked,client,initial.path,localReview,locked,notAnEdit,onOperationSession,openFile,readOnly,store]);
 
   const displayName = openFile.path ?? openFile.pendingName ?? "No file open";
   const isNote = openFile.kind === "note";
@@ -1614,6 +1713,7 @@ export function WorkspaceSession({
   // A menu opened in an edit's first moments shows them on: each action that
   // needs the edit waits for it when chosen (editLanded, doWrite).
   const fileActions: MenuEntry[] = [
+    ...(liveAction ? [liveAction] : []),
     ...(editorReadOnly ? [] : [{ label: review ? (client.sharedReviews ? "Save suggestions" : "Keep review locally") : "Save", disabled: saveDisabled || reviewSnapshot.busy, onSelect: save }]),
     ...(localReview && isNote && canPropose && !review ? [{ label: !reviewSnapshot.ready && reviewSnapshot.loading ? "Loading suggestions…" : client.sharedReviews ? "Suggest changes" : "Suggest changes locally", disabled: !reviewSnapshot.ready || reviewSnapshot.loading || pendingShown || !hasFile, onSelect: startReview }] : []),
     ...(localReview && isNote && !readOnly && !review ? [{ label: "Import suggestions", disabled: !reviewSnapshot.ready || reviewSnapshot.loading || pendingShown || !hasFile || snapshot.dirty || conflicted || blocked, onSelect: () => reviewImportInput.current?.click() }] : []),
@@ -1658,6 +1758,7 @@ export function WorkspaceSession({
         save={!readOnly && !review && overallDirty ? { disabled: headerSaveDisabled, onSave: save } : null}
         actions={fileActions}
       />
+      {liveControl}
       {transferred && <section className="local-suggestions" aria-label="Transferred suggestions">
         <h2>Suggestions from your local project</h2>
         <p>Your proposed changes moved with this note. Restore them to a shared review or export a copy from this device.</p>

@@ -68,6 +68,13 @@ those bytes to the OS in a temporary file. Only the top-level trusted
 document can use these adapters. A custom MDX component keeps the web
 sandbox's existing permissions.
 
+The default [Live sync and manual-save modes](live-notes.md) use the same Yjs
+source binding and mode controls on desktop and mobile. Rendered prose edits
+share that source. `collaboration.spec.ts` checks human/agent convergence,
+selective Undo, offline reopening, private manual drafts and explicit pull on
+phone browsers.
+Those checks do not replace installed-device IME, dictation and lifecycle tests.
+
 ### iPhone comment sheet
 
 In the candidate app and web workbench, selecting text in a saved project

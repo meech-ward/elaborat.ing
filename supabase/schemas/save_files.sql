@@ -125,6 +125,10 @@ begin
       select * into current_file
       from public.project_files f
       where f.project_id = p.id and f.path = change_path;
+      if current_file.id is not null and exists (select 1 from private.live_notes n where n.file_id = current_file.id and n.active)
+        and current_setting('app.live_checkpoint', true) is distinct from current_file.id::text then
+        raise exception 'This note is live. Use live passage edits, or finish live editing before replacing, moving or deleting it.' using errcode = '55000';
+      end if;
       if (base_version is null and current_file.id is not null)
         or (base_version is not null and current_file.version is distinct from base_version) then
         conflict_list := conflict_list || jsonb_build_object(

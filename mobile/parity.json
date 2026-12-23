@@ -1,5 +1,12 @@
 [
   {
+    "name": "Live sync, manual drafts and collaboration",
+    "delivery": "shared",
+    "surfaces": ["src/features/collaboration"],
+    "checks": ["tests/browser/collaboration.spec.ts", "src/features/collaboration/document.test.ts", "src/features/collaboration/session.test.ts"],
+    "deviceCheck": "Exercise all three sync presets while an agent edits another passage. Verify private manual drafts, explicit review and pull, presence, marked text, dictation, Undo, reconnect, app backgrounding and recovery after relaunch on signed installations."
+  },
+  {
     "name": "Projects, membership and personal categories",
     "delivery": "shared",
     "surfaces": ["src/routes/index.tsx", "src/routes/search.tsx", "src/routes/projects.$projectId.tsx", "src/routes/projects.$projectId.index.tsx", "src/features/projects", "src/features/project-categories"],

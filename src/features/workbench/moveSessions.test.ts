@@ -14,6 +14,7 @@ test("a move waits for open files it touches to be saved and settled, and for it
   expect(moveSessionProblem(plan, [{ ...tab, dirty: true }], session(ready))).toMatch(/unsaved changes/);
   expect(moveSessionProblem(plan, [{ ...tab, path: "folder/a.md", revision: null }], new Map())).toMatch(/already open/);
   expect(moveSessionProblem(plan, [tab], session(ready))).toBeNull();
+  expect(moveSessionProblem(plan, [tab], session({ ...ready, fileChangeBlocked: 'Finish live editing first.' }))).toBe('Finish live editing first.');
   expect(moveSessionProblem(plan, [{ ...tab, path: "elsewhere.md", dirty: true }], new Map())).toBeNull();
 });
 

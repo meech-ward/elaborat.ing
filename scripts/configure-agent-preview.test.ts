@@ -16,7 +16,7 @@ async function exists(filename: string): Promise<boolean> {
   try { await access(filename); return true } catch { return false }
 }
 
-/** Real CLI subprocess, but every bunx invocation is a refusing local fixture. */
+/** Real script subprocess, but every bunx invocation is a local fixture. */
 async function invoke(args: string[], secret = fixtureSecret, fail = false) {
   const directory = await mkdtemp(path.join(tmpdir(), 'configure-preview-test-'))
   try {
@@ -25,22 +25,35 @@ async function invoke(args: string[], secret = fixtureSecret, fail = false) {
     await writeFile(path.join(bin, 'bunx'), `#!${process.execPath}
 import { readFile, stat, writeFile } from 'node:fs/promises';
 const args = process.argv.slice(2), result = {args};
-if (args[0] !== 'wrangler' || args[1] !== 'deploy') {
+const supabase = args[0] === 'supabase@3.6.0' && args[1] === 'secrets' && args[2] === 'set';
+if (supabase && (!args.includes('--remote=aaaaaaaaaaaaaaaaaaaa') || !args.includes('--yes'))) {
+  result.rejected = 'Hosted CLI v3 writes need an explicit target and unattended consent';
+  await writeFile(process.env.PREVIEW_TEST_CAPTURE, JSON.stringify(result));
+  process.exit(42);
+}
+if (!supabase && (args[0] !== 'wrangler' || args[1] !== 'deploy')) {
   result.rejected = 'A newer staged version prevents the old secret put command';
   await writeFile(process.env.PREVIEW_TEST_CAPTURE, JSON.stringify(result));
   process.exit(42);
 }
-const index = args.indexOf('--secrets-file');
+const index = args.indexOf(supabase ? '--env-file' : '--secrets-file');
 if (index !== -1) {
   result.filename = args[index + 1];
   result.mode = (await stat(result.filename)).mode & 0o777;
-  result.secrets = JSON.parse(await readFile(result.filename, 'utf8'));
+  const text = await readFile(result.filename, 'utf8');
+  result.secrets = supabase
+    ? Object.fromEntries(text.trim().split('\\n').map(line => {
+      const separator = line.indexOf('=');
+      return [line.slice(0, separator), line.slice(separator + 1)];
+    }))
+    : JSON.parse(text);
 }
 await writeFile(process.env.PREVIEW_TEST_CAPTURE, JSON.stringify(result));
 process.exit(process.env.PREVIEW_TEST_FAIL === '1' ? 23 : 0);
 `, { mode: 0o700 })
     const child = Bun.spawn([process.execPath, script, ...args], {
       env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}`, TMPDIR: directory,
+        SUPABASE_PROJECT_ID: 'aaaaaaaaaaaaaaaaaaaa', AGENT_PREVIEW_ENDPOINT: 'https://preview.example.test/render',
         AGENT_PREVIEW_SECRET: secret, PREVIEW_TEST_CAPTURE: capturePath, PREVIEW_TEST_FAIL: fail ? '1' : '0' },
       stdout: 'pipe', stderr: 'pipe',
     })
@@ -102,4 +115,21 @@ test('the Supabase target retains its no-credential no-op behavior', async () =>
   expect(result.exitCode).toBe(0)
   expect(result.captured).toBeUndefined()
   expect(result.stdout).toContain('keeping previews unavailable')
+})
+
+test('Supabase credentials use the explicit hosted target and are removed after success or failure', async () => {
+  for (const fail of [false, true]) {
+    const result = await invoke(['supabase'], fixtureSecret, fail)
+    expect(result.exitCode === 0).toBe(!fail)
+    expect(result.captured?.rejected).toBeUndefined()
+    expect(result.captured?.secrets).toEqual({
+      AGENT_PREVIEW_SECRET: fixtureSecret,
+      AGENT_PREVIEW_ENDPOINT: 'https://preview.example.test/render',
+    })
+    expect(result.captured?.mode).toBe(0o600)
+    expect(result.secretFileExists).toBe(false)
+    expect(result.secretDirectoryExists).toBe(false)
+    expect(result.stdout + result.stderr).not.toContain(fixtureSecret)
+    if (fail) expect(result.stderr).toContain('The Supabase preview credential could not be configured.')
+  }
 })

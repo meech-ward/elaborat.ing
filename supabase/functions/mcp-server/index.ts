@@ -50,6 +50,7 @@ const SERVER_INSTRUCTIONS =
   "Tools use the signed-in user's project access. " +
   'Find project ids with list_projects and paths with list_files. Before replacing, moving or deleting a file, read_file and pass its current version as base_version. ' +
   'On a conflict or after a user saves in a chat card, re-read before changing the file. Merge conflicts against the latest version. ' +
+  'For simultaneous human and agent editing, start_live_note at the saved version, read_live_note for current text, then edit_live_note with exact unique passages and a reusable mutation id. Checkpoint once per completed change with checkpoint_live_note. While live, do not use whole-file replacement or append tools. Hosted notes open in Live by default. People may keep private drafts with manual save and independently pause incoming updates. Only shared edits are visible to tools. Use set_live_note_presence to announce document activity while working; edit_live_note also announces its operation. ' +
   'Before set_project_categories, read list_project_categories and preserve assignments the user did not ask to remove. ' +
   // How elaborat.ing files are written, so what agents create renders in the
   // app; the in-app assistant's instructions use the same text.

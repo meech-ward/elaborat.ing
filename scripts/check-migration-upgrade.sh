@@ -21,7 +21,7 @@ for file in supabase/migrations/*.sql; do
   [[ $history == staging && $version == 20261116* ]] && continue
   cp "$file" "$tmp/supabase/migrations/"
 done
-cli=(bun x supabase@2.118.0)
+cli=(bun x supabase@3.6.0)
 cleanup() {
   "${cli[@]}" stop --no-backup --workdir "$tmp" >/dev/null || true
   rm -rf "$tmp"
@@ -29,5 +29,5 @@ cleanup() {
 trap cleanup EXIT
 "${cli[@]}" db start --workdir "$tmp"
 cp supabase/migrations/*.sql "$tmp/supabase/migrations/"
-bun "$root/scripts/push-migrations.mjs" --local --skip-vault --workdir "$tmp"
+bun "$root/scripts/push-migrations.mjs" --skip-vault --workdir "$tmp"
 "${cli[@]}" test db --workdir "$tmp"

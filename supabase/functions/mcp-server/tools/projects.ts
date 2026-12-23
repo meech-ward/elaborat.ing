@@ -125,7 +125,7 @@ export function registerProjectTools(server: McpServer, context: ToolContext): v
     'read_file',
     {
       description:
-        'Read one file: text content or image metadata, and its version. Image bytes are not returned.',
+        'Read a saved file checkpoint: text content or image metadata, and its version. Live sessions may have newer shared edits not yet checkpointed. Image bytes are not returned.',
       inputSchema: z.object({ project_id: projectId, path }),
       annotations: { title: 'Read file', readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       // update_and_show's card reads the file as saved before the change, to show what stays.

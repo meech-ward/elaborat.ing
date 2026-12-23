@@ -223,6 +223,8 @@ Deno.test('the tests cover every tool the server lists', async () => {
     // append_to_note in appendToNote.test.ts, the comment tools in comments.test.ts, and open_panel,
     // panel_pass and panel_origins in panel.test.ts.
     const tested = [
+      // Authenticated Edge transport is exercised in liveNotes.test.ts.
+      'read_live_note', 'start_live_note', 'edit_live_note', 'checkpoint_live_note', 'set_live_note_presence',
       ...CASES.map(([name]) => name),
       'create_project',
       'open_panel',

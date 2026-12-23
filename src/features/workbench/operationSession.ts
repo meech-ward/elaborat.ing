@@ -4,6 +4,8 @@ export interface OperationState {
   pending: boolean;
   saving: boolean;
   reconciled: boolean;
+  /** Shared live notes must finish before whole-file moves or replacements. */
+  fileChangeBlocked?: string;
 }
 
 export interface OperationSession {

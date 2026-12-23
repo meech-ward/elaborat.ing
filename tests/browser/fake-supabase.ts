@@ -113,6 +113,7 @@ export type FakeSupabase = {
   accountDeleted: boolean
   /** Push a change signal for a project over Realtime. */
   signal(projectId: string, revision: number): void
+  liveSignal(fileId: string, event?: string): void
   /** The Realtime topics the page has left, such as `realtime:project:<id>`. */
   left: string[]
   /** A new pass for the app in a chat's panel, as the MCP server mints one for `person`; redeem_panel_pass takes it once. */
@@ -154,6 +155,9 @@ export async function fakeSupabase(page: Page, options: Options = {}): Promise<F
       for (const socket of sockets) {
         socket.send(JSON.stringify([null, null, `realtime:project:${projectId}`, "broadcast", { type: "broadcast", event: "changed", payload: { revision } }]))
       }
+    },
+    liveSignal(fileId, event = 'changed') {
+      for (const socket of sockets) socket.send(JSON.stringify([null, null, `realtime:live:${fileId}`, "broadcast", { type: "broadcast", event, payload: {} }]))
     },
   }
   const json = (route: Route, body: unknown, status = 200) =>

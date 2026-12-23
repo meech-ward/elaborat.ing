@@ -201,7 +201,7 @@ password_requirements = "letters_digits"
 # Configure passkey sign-ins.
 # elaborat.ing: on. A person signs in another way first, then adds a passkey
 # in Settings. `config push` does not send this section or [auth.webauthn]
-# yet (CLI 2.118.0), so the hosted project sets the same values in the
+# yet (CLI 3.6.0), so the hosted project sets the same values in the
 # dashboard (Authentication, Passkeys); `supabase start` applies them.
 [auth.passkey]
 enabled = true
@@ -241,7 +241,7 @@ web3 = 30
 
 [auth.email]
 # Allow/disallow new user signups via email to your project.
-enable_signup = true
+enabled = true
 # If enabled, a user will be required to confirm any email change on both the old, and new email
 # addresses. If disabled, only the new email is required to confirm.
 double_confirm_changes = true
@@ -312,7 +312,7 @@ content_path = "./supabase/templates/password_changed_notification.html"
 
 [auth.sms]
 # Allow/disallow new user signups via SMS to your project.
-enable_signup = false
+enabled = false
 # If enabled, users need to confirm their phone number before signing in.
 enable_confirmations = false
 # Template for sending OTP to users
@@ -492,6 +492,9 @@ verify_jwt = true
 # Uploads verify user tokens in withSupabase; the cleanup route verifies a
 # secret key instead. Storage writes use trusted validated bytes only.
 [functions.images]
+verify_jwt = false
+
+[functions.live-notes]
 verify_jwt = false
 
 [edge_runtime]
