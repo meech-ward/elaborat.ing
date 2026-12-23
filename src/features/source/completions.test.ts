@@ -112,6 +112,13 @@ describe("source completion context", () => {
     expect(labels('<Drawing src="flow¦" />', "mdx", paths)).toEqual([]);
     expect(labels('<Callout tone="fo¦" />')).toEqual([]);
   });
+  it("puts the files whose path, folder or name starts with the typed text first", () => {
+    const paths = ["archive/notes/old.mdx", "archive/today.mdx", "design.mdx", "notes/today.mdx", "readme.mdx"];
+    // Every .mdx path has a d in it.
+    expect(labels('<Document src="d¦" />', "mdx", paths)).toEqual(["design.mdx", "archive/notes/old.mdx", "archive/today.mdx", "notes/today.mdx", "readme.mdx"]);
+    expect(labels('<Document src="to¦" />', "mdx", paths)).toEqual(["archive/today.mdx", "notes/today.mdx"]);
+    expect(labels('<Document src="notes/¦" />', "mdx", paths)).toEqual(["notes/today.mdx", "archive/notes/old.mdx"]);
+  });
   it("offers D2 keys and values in property contexts, not comments or labels", () => {
     expect(labels("node: {\n  sha¦\n}", "d2")).toEqual(["shape"]);
     expect(labels("node.shape: ¦", "d2")).toContain("sql_table");

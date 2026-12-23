@@ -1132,7 +1132,7 @@ export function WorkspaceWorkbench({
         <PanelMessage size={narrow ? "touch" : "default"} className="px-2 py-1.5">{readOnly ? "No files yet." : "No files yet. Create one to start."}</PanelMessage>
       )}
       {/* On a computer the same cards are where a file opens. */}
-      {listed && !listError && treeIsEmpty && narrow && !readOnly && !creating && (
+      {listed && !listError && treeIsEmpty && narrow && !readOnly && (
         <NewFileCards onChoose={startCreate} className="px-1 pt-1" />
       )}
     </>
@@ -1507,6 +1507,8 @@ export function WorkspaceWorkbench({
                     ))}
                     {!state.tabs.length && !hideSessions && (
                       <EmptyState
+                        // Zoomed in, or over the bottom panel, it is taller than its space and scrolls from its top.
+                        className="min-h-0 justify-center-safe overflow-y-auto"
                         icon={<Diamond />}
                         title="A place for connected ideas."
                         description={readOnly ? "Open a file to read it." : treeIsEmpty ? "Create a note, a drawing or a diagram to begin." : "Open a file, or create one to begin."}

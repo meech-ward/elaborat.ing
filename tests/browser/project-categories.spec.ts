@@ -103,13 +103,53 @@ test("a project that cannot be added to its category is kept, and the page says 
   }))
   await page.getByLabel("New project", { exact: true }).fill("Launch teaser")
   appErrors.expect(/The project was created and is under Uncategorized, but it was not added to Videos/)
-  await page.getByRole("button", { name: "Create", exact: true }).click()
+  await page.keyboard.press("Tab")
+  await page.keyboard.press("Enter")
   await expect(page.getByText(`The project was created and is under Uncategorized, but it was not added to Videos: ${refusal}`, { exact: true })).toBeVisible()
   await expect(page.getByRole("button", { name: "Create", exact: true })).toBeEnabled()
+  await expect(page.getByRole("button", { name: "Create", exact: true })).toBeFocused()
   expect([...fake.server.projects.values()].map(candidate => candidate.title)).toEqual(["Launch teaser"])
   await page.getByRole("link", { name: "Back to categories", exact: true }).click()
   await page.getByRole("link", { name: "Uncategorized", exact: true }).click()
   await expect(page.getByRole("link", { name: "Launch teaser", exact: true })).toBeVisible()
+})
+
+test("losing the connection while a project is created in a category is said in words", async ({ page, appErrors }) => {
+  const fake = await fakeSupabase(page)
+  const videos = category(fake, "Videos")
+  await signedIn(page)
+  await home(page, videos)
+  await page.route("**/rest/v1/rpc/set_project_category_membership", route => route.abort("internetdisconnected"))
+  await page.getByLabel("New project", { exact: true }).fill("Launch teaser")
+  const said = "The project was created and is under Uncategorized, but it was not added to Videos: The connection was lost."
+  appErrors.expect(said)
+  await page.keyboard.press("Enter")
+  await expect(page.getByText(said, { exact: true })).toBeVisible()
+})
+
+test("someone who goes on to another page while a project is created stays there", async ({ page }) => {
+  const fake = await fakeSupabase(page)
+  const alpha = await project(fake, "Alpha")
+  const videos = category(fake, "Videos", [alpha])
+  await signedIn(page)
+  await home(page, videos)
+  let go = () => {}
+  const held = new Promise<void>(resolve => { go = resolve })
+  await page.route("**/rest/v1/rpc/set_project_category_membership", async route => { await held; await route.fallback() })
+  await page.getByLabel("New project", { exact: true }).fill("Launch teaser")
+  await page.keyboard.press("Enter")
+  await expect(page.getByRole("button", { name: "Creating…", exact: true })).toBeVisible()
+  await expect(page.getByLabel("New project", { exact: true })).toHaveValue("Launch teaser")
+  await page.getByRole("link", { name: "Back to categories", exact: true }).click()
+  // The field here is a new one: the title it had is on its way.
+  await expect(page.getByLabel("New project", { exact: true })).toHaveValue("")
+  await page.getByLabel("New project", { exact: true }).fill("Another")
+  go()
+  await expect(page.getByRole("status").filter({ hasText: "Created Launch teaser in Videos." })).toBeVisible()
+  await expect(page.getByRole("heading", { name: "Categories", exact: true })).toBeVisible()
+  await expect(page.getByLabel("New project", { exact: true })).toHaveValue("Another")
+  const created = [...fake.server.projects.values()].find(candidate => candidate.title === "Launch teaser")!
+  expect(fake.categories.categories.get(videos)?.projects).toEqual(new Set([alpha, created.id]))
 })
 
 test("a category that cannot take projects now does not offer to create one in it", async ({ page }) => {

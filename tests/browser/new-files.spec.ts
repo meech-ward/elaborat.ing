@@ -118,6 +118,18 @@ test("a project with no files offers a note, a drawing and a diagram where a fil
   await expect.poll(() => serverPaths(fake, id)).toEqual(["sketch.excalidraw"])
 })
 
+test("where the three choices do not fit, as in a zoomed in window, they scroll", async ({ page }) => {
+  await page.setViewportSize({ width: 768, height: 365 })
+  await openProject(page, {})
+  const start = page.getByRole("group", { name: "Create a file", exact: true })
+  const empty = page.locator("[data-slot='empty']")
+  await expect(empty.getByText("A place for connected ideas.")).toBeInViewport({ ratio: 1 })
+  await expect(start.getByRole("button", { name: "New diagram", exact: true })).not.toBeInViewport({ ratio: 1 })
+  await empty.hover()
+  await page.mouse.wheel(0, 600)
+  await expect(start.getByRole("button", { name: "New diagram", exact: true })).toBeInViewport({ ratio: 1 })
+})
+
 test("letters typed straight after choosing New note, while the menu closes, all reach the name field", async ({ page }) => {
   await openProject(page, { "a.md": "a\n" })
   // A menu that takes a second to close, as one can on a busy machine.
@@ -222,8 +234,15 @@ test.describe("on a phone", () => {
     await expect(start.getByRole("button")).toHaveCount(3)
     for (const box of await Promise.all((await start.getByRole("button").all()).map((button) => button.boundingBox()))) expect(box!.height).toBeGreaterThanOrEqual(44)
     await expectNoAxeViolations(page, 'nav[aria-label="Workspace files"]')
-    await start.getByRole("button", { name: "New note", exact: true }).tap()
+    // Cancelling, from the keyboard, goes back to the choice.
     const dialog = page.getByRole("dialog", { name: "New note in Workspace root" })
+    await start.getByRole("button", { name: "New note", exact: true }).focus()
+    await page.keyboard.press("Enter")
+    await expect(dialog.getByLabel("Name")).toBeFocused()
+    await page.keyboard.press("Escape")
+    await expect(dialog).toBeHidden()
+    await expect(start.getByRole("button", { name: "New note", exact: true })).toBeFocused()
+    await start.getByRole("button", { name: "New note", exact: true }).tap()
     await expect(dialog.getByLabel("Name")).toBeFocused()
     await dialog.getByLabel("Name").fill("ideas.mdx")
     await dialog.getByRole("button", { name: "Create" }).click()
