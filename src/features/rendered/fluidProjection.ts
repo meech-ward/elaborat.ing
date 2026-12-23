@@ -22,7 +22,7 @@ import {
   type Instrumentation,
 } from "./instrumentation";
 import { fluidSchema } from "./fluidSchema";
-import { codeFenceOpener } from "./fluidCommands";
+import { codeFenceOpener, typedComponent } from "./fluidCommands";
 import { changeTo, rebaseSteps, sameMarkdownForm } from "./nearestForm";
 import { prepareComponentEnvironment, type ComponentEnvironment } from '../document/componentModules';
 import { COMPONENT_CATALOG } from '../document/componentCatalog';
@@ -2140,6 +2140,37 @@ export function codeFenceFromParagraph(
       expected: projection.text.slice(root.from, root.to),
     },
     focus: root.from + open.length + 1,
+  };
+}
+
+/**
+ * A top-level paragraph that is only a typed component (`<Drawing flow`)
+ * becomes the block it names: its source is replaced by `markup`, and `focus`
+ * is the offset of the empty line after it, where writing goes on. Null for
+ * any other node at `pos`.
+ */
+export function componentFromParagraph(
+  projection: FluidProjection,
+  pos: number,
+  markup: string,
+): { patch: SourcePatch; focus: number } | null {
+  const root = projection.mapping.roots.find((entry) => entry.pos === pos);
+  if (!root || !typedComponent(root.node)) return null;
+  const { doc, text } = projection;
+  const newline = /\r\n|\n|\r/.exec(text)?.[0] ?? "\n";
+  const blank = (node: PMNode | null) => node?.type === fluidSchema.nodes.paragraph && node.content.size === 0;
+  // A new line at the end of a note that ends with a line break is written
+  // after three of them. Beside a block the third shows as an empty line, so
+  // it goes, unless an empty line already shows there.
+  const above = doc.resolve(pos).nodeBefore;
+  const extra = above && !blank(above) && text.slice(0, root.from).endsWith(newline.repeat(3)) ? newline.length : 0;
+  const from = root.from - extra;
+  const block = markup.replace(/\r\n|\r|\n/g, newline);
+  // The caret goes to an empty line after the block: the one there, or a new one.
+  const insert = block + (blank(doc.nodeAt(pos + root.node.nodeSize)) ? "" : newline + newline);
+  return {
+    patch: { from, to: root.to, insert, expected: text.slice(from, root.to) },
+    focus: from + block.length + 2 * newline.length,
   };
 }
 

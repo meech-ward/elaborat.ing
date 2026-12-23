@@ -320,11 +320,12 @@ export class FluidEditor {
   private held: HeldBreak | null = null;
   private flashTimer = 0;
   /**
-   * A typed code fence opening the parent is making a code block of (`pos`
-   * is its paragraph). Until the new document arrives, typed text is kept
-   * here for the code block instead of going into the paragraph.
+   * A typed code fence opening, or a typed `component`, the parent is making
+   * a block of (`pos` is its paragraph). Until the new document arrives,
+   * typed text is kept here for the code block, or for the line after the
+   * component, instead of going into the paragraph.
    */
-  private fence: { pos: number; sent: boolean; typed: string } | null = null;
+  private fence: { pos: number; sent: boolean; typed: string; component?: { element: string; path?: string } } | null = null;
   private fenceTyped = "";
   private notifyIslands: () => void;
   private send: (message: object) => void;
@@ -964,6 +965,18 @@ export class FluidEditor {
     this.view.updateState(state.apply(tr));
   }
 
+  /**
+   * Ask the parent to put a component in place of the typed paragraph at
+   * `pos` (componentPopup.ts). As for a typed code fence, every earlier edit
+   * is checked first.
+   */
+  insertComponent(pos: number, element: string, path?: string) {
+    if (this.fence) return;
+    this.fence = { pos, sent: false, typed: "", component: path === undefined ? { element } : { element, path } };
+    this.group++;
+    this.flush();
+  }
+
   /** What was typed while the code block now shown was being made. */
   get typedForCodeBlock(): string {
     return this.fenceTyped;
@@ -986,7 +999,8 @@ export class FluidEditor {
       // Every earlier edit is checked, so the parent has this paragraph too.
       this.fence.sent = true;
       this.post({ kind: "fluid-pending", pending: false });
-      this.post({ kind: "fluid-code-fence", epoch: this.epoch, pos: this.fence.pos });
+      const { pos, component } = this.fence;
+      this.post(component ? { kind: "fluid-component", epoch: this.epoch, pos, ...component } : { kind: "fluid-code-fence", epoch: this.epoch, pos });
     } else if (this.historyPending) {
       const direction = this.historyPending;
       this.historyPending = null;
@@ -1010,7 +1024,8 @@ export class FluidEditor {
     this.session = message.session;
     this.revision = message.revision;
     // The new document has the code block, if the parent made one.
-    this.fenceTyped = reset && this.fence ? this.fence.typed : "";
+    const made = reset ? this.fence : null;
+    this.fenceTyped = made && !made.component ? made.typed : "";
     if (reset) {
       this.fence = null;
       this.epoch = fluid.epoch;
@@ -1061,6 +1076,10 @@ export class FluidEditor {
     }
     this.post({ kind: "rendered" });
     this.flush();
+    // What was typed while a component was being made goes on after it, or
+    // after the typed text the parent left as it was.
+    const typed = made?.component ? made.typed.replace(/\n+/g, " ").trimStart() : "";
+    if (typed) this.view.dispatch(this.view.state.tr.insertText(typed));
   }
 
   /** The note revision the document on screen was rendered from. */

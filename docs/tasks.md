@@ -835,6 +835,13 @@ matters.
 - If the first click into a note is reported more than 20 ms late,
   ProseMirror's check after focus writes the old selection back over it; the
   workaround catches up only when keys were pressed since focus.
+- A code fence typed at the end of a note whose source ends in a line break
+  leaves an empty line above the new code block in Rendered.
+  `codeFenceFromParagraph` in `src/features/rendered/fluidProjection.ts` could
+  drop the extra line break as `componentFromParagraph` does.
+- Every Document inserted in a note is titled "Details", because the catalog's
+  template says so. Without a title its header shows the file's path
+  (`src/preview/DocumentEmbed.tsx`), which says more.
 - A delete or a format change in a note's Rendered view that leaves italics
   or bold ending in a quote or other punctuation right before a letter writes
   that letter as a numeric reference (`*"*&#116;hese`, `**(two)**&#116;hree`):

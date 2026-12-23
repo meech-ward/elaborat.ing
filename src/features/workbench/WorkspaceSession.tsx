@@ -16,6 +16,7 @@ import type { ImagePreview } from "../images/transport";
 import type { RenderedEditorApi } from "@/features/rendered";
 import type { SourcePatch } from "@/features/document";
 import { isDocumentPath } from "../document/documentPaths";
+import { hideGeneratedFiles } from "./folderTree";
 import type { WriteIn } from "@/features/document/writeIn";
 import { LazyRenderedEditor, preloadRenderedEditor } from "./LazyRenderedEditor";
 import type { NotePlace, RenderedPatchOptions } from "../source/renderedHistory";
@@ -691,7 +692,8 @@ export function WorkspaceSession({
   const allowedPathsKey = JSON.stringify(refs.map((ref) => ref.path));
   const allowedResourcePaths = useMemo<readonly string[]>(() => JSON.parse(allowedPathsKey), [allowedPathsKey]);
   const availableResourcePaths = useMemo(
-    () => workspacePaths.filter((path) => /\.(?:excalidraw(?:\.md)?|d2)$/.test(path) || (path !== initial.path && isDocumentPath(path))),
+    // As the file tree shows them: a diagram's generated drawing belongs to the diagram.
+    () => hideGeneratedFiles(workspacePaths).filter((path) => /\.(?:excalidraw(?:\.md)?|d2)$/.test(path) || (path !== initial.path && isDocumentPath(path))),
     [initial.path, workspacePaths],
   );
   const otherPaths = useMemo(() => workspacePaths.filter((path) => path !== initial.path), [initial.path, workspacePaths]);

@@ -6,7 +6,7 @@ import type { BlockBoundary } from "./blocks";
 import { encodePropLiteral } from "./protocol";
 import { imageMarkdown, relativeImagePath, safeImagePath } from '../images/paths';
 import { imageFigureMarkdown } from '../images/captions';
-import { isDocumentPath } from '../document/documentPaths';
+import { blockFiles } from './blockOptions';
 
 const ordinary: Record<string, string> = {
   Paragraph: "",
@@ -36,6 +36,33 @@ export function insertImages(
   return {patch:{from:boundary.offset,to:boundary.offset,expected:'',insert},focus:boundary.offset + insert.length};
 }
 
+/**
+ * What a component is written as: its catalog template, with the chosen
+ * project file where it shows one. Refuses a component or a file the note's
+ * own lists do not have.
+ */
+export function componentMarkup(
+  format: DocumentSnapshot["format"],
+  request: { element: string; path?: string },
+  availablePaths: readonly string[],
+  catalog: readonly ComponentDefinition[] = COMPONENT_CATALOG,
+): string {
+  if (format !== "mdx")
+    throw new Error("Components can only be inserted in MDX.");
+  const definition = getComponentDefinition(request.element, catalog);
+  if (!definition) throw new Error("Unknown component.");
+  const files = blockFiles(request.element, availablePaths);
+  if (!files) return definition.template;
+  const path = request.path ?? "";
+  if (!files.includes(path) || (request.element !== "Document" && !isAllowedWorkspacePath(path)))
+    throw new Error("Choose an existing allowed workspace resource.");
+  // Concrete catalog template owns syntax; only a validated literal path varies.
+  return definition.template.replace(
+    /src="[^"]*"/,
+    () => `src=${encodePropLiteral("quoted-double", "string", path)}`,
+  );
+}
+
 export function insertBlock(
   document: DocumentSnapshot,
   revision: number,
@@ -51,32 +78,7 @@ export function insertBlock(
     throw new Error("Rejected insertion outside a parsed block boundary.");
   let content = Object.hasOwn(ordinary, request.element)
     ? ordinary[request.element]
-    : undefined;
-  if (content == null) {
-    if (document.format !== "mdx")
-      throw new Error("Components can only be inserted in MDX.");
-    const definition = getComponentDefinition(request.element, catalog);
-    if (!definition) throw new Error("Unknown component.");
-    content = definition.template;
-    if (request.element === "Drawing" || request.element === "Diagram" || request.element === 'Document') {
-      const path = request.path ?? "";
-      const correctKind =
-        request.element === "Drawing"
-          ? /\.excalidraw(?:\.md)?$/.test(path)
-          : request.element === 'Document' ? isDocumentPath(path) : /\.d2$/.test(path);
-      if (
-        !availablePaths.includes(path) ||
-        !(request.element === 'Document' ? isDocumentPath(path) : isAllowedWorkspacePath(path)) ||
-        !correctKind
-      )
-        throw new Error("Choose an existing allowed workspace resource.");
-      // Concrete catalog template owns syntax; only a validated literal path varies.
-      content = content.replace(
-        /src="[^"]*"/,
-        () => `src=${encodePropLiteral("quoted-double", "string", path)}`,
-      );
-    }
-  }
+    : componentMarkup(document.format, request, availablePaths, catalog);
   const from = boundary.offset;
   const newline = /\r\n|\n|\r/.exec(document.text)?.[0] ?? '\n';
   content = content.replace(/\r\n|\r|\n/g,newline);
