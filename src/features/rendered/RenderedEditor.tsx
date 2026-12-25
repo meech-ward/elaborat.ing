@@ -1,5 +1,4 @@
 import { projectForEditor } from './backgroundProjection';
-import { latestProjection } from './latestProjection';
 import {registerComponentSurface, surfaceFor, type ComponentSurface} from '../component-links/reveal';
 /**
  * RenderedEditor: the editable rendered view of a note.
@@ -346,8 +345,6 @@ type Exposed = FluidProjection & {
 };
 
 export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
-  const [incomingProjection] = useState(() => latestProjection(projectForEditor));
-  useEffect(() => () => incomingProjection.cancel(), [incomingProjection]);
   const { appearance, reading } = useAppearance();
   const {
     document,
@@ -812,10 +809,10 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
       return;
     let cancelled = false;
     const generation = ++epoch.current;
-    incomingProjection.request(document.text, document.format, componentEnvironment,
+    projectForEditor(document.text, document.format, componentEnvironment,
       provisional ? {label: deferredLabel} : undefined).then(
       (projection) => {
-        if (cancelled || projection === null) return;
+        if (cancelled) return;
         try {
           if (generation !== epoch.current) return;
           const focus =
@@ -885,7 +882,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     return () => {
       cancelled = true;
     };
-  }, [incomingProjection, document.text, document.revision, document.format, documentId, documentPath, componentEnvironment, componentFailure, componentPending, exposed, renderingNeeded, onError, onPendingChange, rejectPendingDraft, retainedSavedBuiltinPresentation]);
+  }, [document.text, document.revision, document.format, documentId, documentPath, componentEnvironment, componentFailure, componentPending, exposed, renderingNeeded, onError, onPendingChange, rejectPendingDraft, retainedSavedBuiltinPresentation]);
 
   // Presentation updates do not re-evaluate MDX or replace in-progress edits.
   // Each goes to a frame as soon as it has its port, and again only when it
