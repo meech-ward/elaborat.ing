@@ -434,6 +434,10 @@ for (const density of [1, 2, 3]) {
   })
 }
 
+const width = async (image: Locator) => Math.round((await image.boundingBox())!.width)
+/** How wide a picture can be in its area: some systems keep a place for the scrollbar. */
+const room = (area: Locator) => area.evaluate(element => element.clientWidth - 32)
+
 for (const [device, size] of [['computer', { width: 1280, height: 800 }], ['phone', { width: 390, height: 800 }]] as const) {
   test(`a tall drawing's own link on a ${device} fits the window, or shows whole and scrolls`, async ({ page }) => {
     await page.setViewportSize(size)
@@ -448,7 +452,7 @@ for (const [device, size] of [['computer', { width: 1280, height: 800 }], ['phon
     await popup.getByRole('switch', { name: 'Full-height drawings and diagrams' }).click()
     const area = page.getByRole('group', { name: 'Shared drawing', exact: true })
     await expect(area).toBeVisible()
-    await expect.poll(async () => Math.round((await image.boundingBox())!.width)).toBe(Math.min(520, size.width - 32))
+    await expect.poll(async () => await width(image) === Math.min(520, await room(area))).toBe(true)
     await page.keyboard.press('Escape')
     await area.focus()
     await page.keyboard.press('End')
@@ -464,7 +468,6 @@ const at = (image: Locator, x: number) => image.evaluate((element, x) => {
   const box = element.getBoundingClientRect()
   return Math.round((x - box.x) / box.width * 100) / 100
 }, x)
-const width = async (image: Locator) => Math.round((await image.boundingBox())!.width)
 
 for (const full of [false, true])
   test(`a wide drawing's own link on a phone opens whole and zooms in${full ? ', also at full height' : ''}`, async ({ page }) => {
@@ -475,13 +478,14 @@ for (const full of [false, true])
     const area = page.getByRole('group', { name: 'Shared drawing', exact: true })
     const zoom = page.getByRole('group', { name: 'Zoom', exact: true })
     await expect(image).toBeVisible({ timeout: 20_000 })
-    await expect.poll(() => width(image)).toBe(358)
+    const whole = await room(area)
+    await expect.poll(() => width(image)).toBe(whole)
     await expect(zoom.getByRole('button', { name: 'Zoom out' })).toBeDisabled()
     expect(await area.evaluate(element => [element.scrollWidth > element.clientWidth, element.scrollHeight > element.clientHeight])).toEqual([false, false])
     // The middle stays in the middle, and the browser scrolls to the rest.
     for (let step = 0; step < 8; step++) await zoom.getByRole('button', { name: 'Zoom in' }).click()
     await expect.poll(() => width(image)).toBeGreaterThan(2000)
-    expect(await at(image, 195)).toBe(0.5)
+    expect(await at(image, whole / 2 + 16)).toBe(0.5)
     await area.evaluate(element => element.scrollTo({ left: 0 }))
     expect((await image.boundingBox())!.x).toBeGreaterThanOrEqual(0)
     // With Ctrl held the wheel zooms where the pointer is.
@@ -495,13 +499,13 @@ for (const full of [false, true])
     expect(await at(image, 120)).toBe(before)
     expect(await new AxeBuilder({ page }).analyze().then(result => result.violations)).toEqual([])
     await zoom.getByRole('button', { name: 'Fit', exact: true }).click()
-    await expect.poll(() => width(image)).toBe(358)
+    await expect.poll(() => width(image)).toBe(whole)
     await expect(area).toBeVisible()
     await area.focus()
     await page.keyboard.press('+')
     await expect.poll(() => width(image)).toBeGreaterThan(400)
     await page.keyboard.press('0')
-    await expect.poll(() => width(image)).toBe(358)
+    await expect.poll(() => width(image)).toBe(whole)
   })
 
 test.describe('with two fingers', () => {
@@ -512,7 +516,8 @@ test.describe('with two fingers', () => {
     await page.goto(link())
     const image = page.getByRole('img', { name: 'Shared drawing wide.excalidraw' })
     await expect(image).toBeVisible({ timeout: 20_000 })
-    await expect.poll(() => width(image)).toBe(358)
+    const area = page.getByRole('group', { name: 'Shared drawing', exact: true })
+    await expect.poll(async () => await width(image) === await room(area)).toBe(true)
     const session = await page.context().newCDPSession(page)
     const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', ...points: [number, number][]) =>
       session.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) })
@@ -524,7 +529,6 @@ test.describe('with two fingers', () => {
     expect(await at(image, 100)).toBe(before)
     // The page itself did not zoom.
     expect(await page.evaluate(() => visualViewport!.scale)).toBe(1)
-    const area = page.getByRole('group', { name: 'Shared drawing', exact: true })
     const left = await area.evaluate(element => element.scrollLeft)
     await touch('touchStart', [300, 330])
     for (let x = 290; x >= 100; x -= 10) await touch('touchMove', [x, 330])
