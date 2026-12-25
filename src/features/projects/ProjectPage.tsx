@@ -79,6 +79,7 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
   const download = useProjectDownload(library, onError, setNotice)
   const entry = state.entries.find((candidate) => candidate.id === projectId)
   const syncing = state.syncing.includes(projectId)
+  const accessNotice = entry?.stopped === "access-lost" ? stoppedSyncMessage(entry.stopped) : null
   const [syncRequests] = useState(() => new SyncRequests())
 
   const syncNow = useCallback(async (retryStopped = false) => {
@@ -245,8 +246,9 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
 
   const resolveConflict = useCallback(
     async (path: string, choice: ConflictChoice) => {
-      await library.sync.resolve(projectId, path, choice)
+      const resolution = await library.sync.resolve(projectId, path, choice)
       if (account.online) await syncNow()
+      return resolution
     },
     [account.online, library, projectId, syncNow],
   )
@@ -258,7 +260,7 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
   const commentsOffline = !account.online || state.offline
   const commentsViewer = role === "viewer"
   const commentsValue: ProjectCommentsValue | null =
-    comments && role
+    comments && role && !accessNotice
       ? {
           ...comments,
           userId: account.userId,
@@ -361,11 +363,11 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
 
   // The sync state sits with the person in the account panel.
   const offline = !account.online || state.offline
-  const sync = entry && !account.local ? syncDot(entry, offline, syncing) : null
+  const sync = entry && !account.local ? { ...syncDot(entry, offline, syncing), accessNotice } : null
 
   return (
     <ProjectCommentsProvider value={commentsValue}>
-      <AgentChangesProvider value={agentChanges}>
+      <AgentChangesProvider value={accessNotice ? null : agentChanges}>
       <CustomCodeProvider value={customCode}>
       <Suspense
         fallback={
@@ -389,7 +391,7 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
           sync={sync}
           onSyncNow={account.online && !account.local ? () => void syncNow(true) : undefined}
           syncNowDisabled={syncing}
-          searchFiles={account.online && !account.local ? searchFiles : null}
+          searchFiles={account.online && !account.local && !accessNotice ? searchFiles : null}
           onLeaveGuard={registerLeaveGuard}
           onResolveConflict={resolveConflict}
           readOnly={readOnly}

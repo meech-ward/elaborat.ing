@@ -756,6 +756,11 @@ See the scope for exact evidence and remaining host-specific checks.
 Found while doing other tasks; each is small or rare. Make one a task when it
 matters.
 
+- Show in the files panel which files changed in two places. The project says
+  so, and the choice shows once the file is open.
+- Keep theirs and Keep both now do the same: both keep the other version in
+  the file and leave a copy of this device's. Remove one when no supported
+  app's tests use it.
 - Return MDX syntax diagnostics to agents from note-writing tools. Saves
   currently accept invalid MDX, and ordinary note preview failures do not
   reach the model. Cover replacement, append and atomic batch writes with

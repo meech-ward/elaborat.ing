@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Banner } from "@/features/design-system";
 import type { ImageAsset } from "@/features/images/types";
-import type { ConflictChoice } from "@/features/project-storage/sync";
+import type { ConflictChoice, ConflictResolution } from "@/features/project-storage/sync";
 import { ConflictBanner } from "./ConflictBanner";
 import type { WorkspaceStore } from "./workspaceStore";
 
@@ -12,7 +12,7 @@ export function ImageConflictBanner({ path, client, draft, onResolveConflict }: 
   path: string;
   client: Pick<WorkspaceStore, "readConflict" | "readImageAsset">;
   draft: boolean;
-  onResolveConflict?: (choice: ConflictChoice) => Promise<void>;
+  onResolveConflict?: (choice: ConflictChoice) => Promise<ConflictResolution | void>;
 }) {
   const [notice, setNotice] = useState<string | null>(null);
   return <div className="px-4">

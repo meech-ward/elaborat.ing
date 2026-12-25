@@ -7,7 +7,7 @@ import { useCanvasComments } from "@/features/comments";
 import { parseDrawingFile } from "@/features/drawings/parse.ts";
 import { saveDrawingFile } from "@/features/drawings/serialize.ts";
 import { LocalConflictError, type LocalChange } from "@/features/project-storage/fileStore";
-import type { ConflictChoice } from "@/features/project-storage/sync";
+import type { ConflictChoice, ConflictResolution } from "@/features/project-storage/sync";
 import { SourceEditor, type SourceEditorApi } from "@/features/source";
 import { d2ErrorLines } from "@/features/structured/d2ErrorLines";
 import { compileD2Diagram } from "@/features/structured/compiler";
@@ -86,7 +86,7 @@ export function DiagramView({
   savedRevision?: string | null;
   /** Sync found this file changed in two places. */
   conflicted?: boolean;
-  onResolveConflict?: (choice: ConflictChoice) => Promise<void>;
+  onResolveConflict?: (choice: ConflictChoice) => Promise<ConflictResolution | void>;
   /** Copies the file, as it is on screen, next to itself and opens the copy. Absent when read-only. */
   onDuplicate?: () => void;
   /** Why the project cannot be changed, or null. The code and canvas are then shown, never edited or kept as drafts. */
@@ -144,6 +144,7 @@ export function DiagramView({
   const [regenerating, setRegenerating] = useState(false);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [persistenceFailure, setPersistenceFailure] = useState<{ message: string; retry: "draft" | "save" } | null>(null);
   const [pendingLabels, setPendingLabels] = useState<LabelEdit[]>([]);
   const [labelError, setLabelError] = useState<string | null>(null);
   /** A save was refused because one of the three files changed after editing began. */
@@ -252,7 +253,7 @@ export function DiagramView({
     ]);
   }, [booted, scene, readOnly, client, path, source, baseRevision, savedRevision, dirty, savedNativeBytes, nativePath, nativeRevision, sidecarText, savedSidecarBytes, sidecarPath, sidecarRevision]);
   useEffect(() => {
-    void persistDraft().catch((error: unknown) => setNotice(`Could not keep unsaved edits on this device: ${message(error)}`));
+    void persistDraft().then(() => setPersistenceFailure(failure => failure?.retry === "draft" ? null : failure), (error: unknown) => setPersistenceFailure({ message: message(error), retry: "draft" }));
   }, [persistDraft]);
 
   useEffect(() => {
@@ -484,11 +485,12 @@ export function DiagramView({
       }
       setConflict(null);
       setChangedElsewhere(null);
+      setPersistenceFailure(null);
       setNotice(`Saved ${path} and its generated files.`);
       return true;
     } catch (error) {
       if (error instanceof LocalConflictError) setConflict({ path: error.path, revision: error.currentRevision, content: error.currentContent });
-      else setNotice(`Not saved: ${message(error)} Your edits are kept.`);
+      else { setPersistenceFailure({ message: message(error), retry: "save" }); setNotice(`Not saved: ${message(error)} Your edits are kept.`); }
       return false;
     } finally {
       setSaving(false);
@@ -596,6 +598,19 @@ export function DiagramView({
     })();
   }, [booted, savedRevision, baseRevision, saving, changedElsewhere, reopen]);
 
+  // Keep theirs and Keep both leave this device's version, unsaved edits
+  // included, in the copy, so the editor then shows the version taken.
+  const settleConflict = async (choice: ConflictChoice) => {
+    checking.current = true;
+    try {
+      const resolution = await onResolveConflict?.(choice);
+      if (choice !== "mine") await reopen().catch(() => {});
+      return resolution;
+    } finally {
+      checking.current = false;
+    }
+  };
+
   const baseName = path.split("/").pop()?.replace(/\.d2$/i, "") ?? "diagram";
   const exportSvg = useCallback(async () => {
     settle();
@@ -689,6 +704,8 @@ export function DiagramView({
         active={active}
         navigation={navigation}
         view={viewHeader}
+        fillsScreen={view !== "source"}
+        status={readOnly ? "View only" : persistenceFailure ? "Not saved" : saving ? "Saving" : undefined}
         save={!readOnly && dirty && !savingAtOpen ? { disabled: saving, onSave: () => void save() } : null}
         actions={[
           ...(readOnly ? [] : [{ label: regenerating ? "Regenerating…" : "Regenerate", disabled: regenerating, onSelect: () => void regenerate() }]),
@@ -703,14 +720,19 @@ export function DiagramView({
       {/* The saved state, the diagram's counts and the last notice, for
           screen readers: Save and the tab's unsaved dot show it on screen. */}
       <div aria-live="polite" className="sr-only">
-        <span>{dirty ? "Unsaved changes" : "Saved"}</span>
+        <span>{dirty ? "Unsaved changes. " : "Saved. "}</span>
         <span>
-          {scene.elements.length} elements · {conflicts.length} conflicts
+          {scene.elements.length} elements · {conflicts.length} conflicts.{" "}
         </span>
         {saving && <span>Saving…</span>}
         {notice && <span>{notice}</span>}
         {pendingLabels.length > 0 && <span role={labelError ? "alert" : "status"}>{labelError ?? "Updating the code with the canvas label…"}</span>}
       </div>
+
+      {persistenceFailure && <Banner role="alert" tone="danger" className="mt-2" action={<BannerAction onClick={() => {
+        if (persistenceFailure.retry === "save") void save();
+        else void persistDraft().then(() => setPersistenceFailure(null), error => setPersistenceFailure({ message: message(error), retry: "draft" }));
+      }}>Retry local save</BannerAction>}>Your edits are still open. {persistenceFailure.message}</Banner>}
 
       {shownErrors && (
         <Banner tone="danger" className="mt-2">
@@ -751,9 +773,10 @@ export function DiagramView({
           path={path}
           client={client}
           compareAs={{ kind: "text", language: "d2" }}
+          orCompare={{ path: nativePath, compareAs: { kind: "drawing" } }}
           noun="diagram"
           hasUnsavedEdits={() => dirty}
-          onResolveConflict={onResolveConflict}
+          onResolveConflict={settleConflict}
           onNotice={setNotice}
         />
       )}

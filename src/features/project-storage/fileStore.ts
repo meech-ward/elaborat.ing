@@ -2,7 +2,9 @@ import type { ProjectDatabase, StorageTransaction } from "./database"
 import {
   byteLength,
   canEdit,
+  companionPaths,
   contentToken,
+  isDirty,
   isValidProjectPath,
   MAX_ENTRIES,
   MAX_FILE_BYTES,
@@ -368,22 +370,30 @@ export class ProjectFileStore {
     })
   }
 
-  /** Both versions of a file whose sync conflicts, or null when it has no conflict. */
+  /**
+   * Both versions of a file whose sync conflicts, or null when it has no
+   * conflict. A diagram's three files conflict together: one of them that
+   * changed on one side only is compared too, and one that did not change is not.
+   */
   async conflictCopies(path: string): Promise<ConflictCopies | null> {
     checkPath(path)
-    const file = await this.db.transaction(this.partition, "readonly", async (tx) => {
+    return this.db.transaction(this.partition, "readonly", async (tx) => {
       await this.project(tx)
-      return tx.getFile(this.projectId, path)
+      const file = await tx.getFile(this.projectId, path)
+      if (!file) return null
+      let conflicted = file.conflict !== null
+      if (!conflicted && isDirty(file)) for (const name of companionPaths(path)) conflicted ||= Boolean((await tx.getFile(this.projectId, name))?.conflict)
+      if (!conflicted) return null
+      const theirs = file.conflict ? file.conflict.current : file.base
+      return {
+        mine: file.content,
+        theirs: theirs?.content ?? null,
+        ...(file.kind === "image" || theirs?.kind === "image" ? {
+          mineAsset: file.content !== null ? file.asset ?? null : null,
+          theirsAsset: theirs?.asset ?? null,
+        } : {}),
+      }
     })
-    if (!file?.conflict) return null
-    return {
-      mine: file.content,
-      theirs: file.conflict.current?.content ?? null,
-      ...(file.kind === "image" || file.conflict.current?.kind === "image" ? {
-        mineAsset: file.content !== null ? file.asset ?? null : null,
-        theirsAsset: file.conflict.current?.asset ?? null,
-      } : {}),
-    }
   }
 
   /** Save one file on this device. */

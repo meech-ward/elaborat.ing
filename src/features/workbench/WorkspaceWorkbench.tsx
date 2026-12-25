@@ -1,3 +1,4 @@
+import { FileStatusContext, documentFiles } from "./fileStatus";
 import {
   useCallback,
   useEffect,
@@ -37,7 +38,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { accountName, personName, signOut, useAuth } from "@/features/auth";
 import { LocalConflictError } from "@/features/project-storage/fileStore";
 import { companionPaths, isValidProjectPath } from "@/features/project-storage/model";
-import type { ConflictChoice } from "@/features/project-storage/sync";
+import type { ConflictChoice, ConflictResolution } from "@/features/project-storage/sync";
 import { parseDrawingFile } from "@/features/drawings/parse";
 import { readChosenFile } from "@/lib/fileAdapter";
 import { kindForPath } from "./session";
@@ -169,7 +170,7 @@ export function WorkspaceWorkbench({
   syncNowDisabled?: boolean;
   /** Finds this project's files by their text (the files panel's search); null when offline or signed out. */
   searchFiles?: ((query: string) => Promise<FileSearchHit[]>) | null;
-  onResolveConflict?: (path: string, choice: ConflictChoice) => Promise<void>;
+  onResolveConflict?: (path: string, choice: ConflictChoice) => Promise<ConflictResolution | void>;
   /**
    * Why the project cannot be changed (the person is a viewer, or it is
    * archived), or null. Files are then shown read-only, and nothing offers to
@@ -236,15 +237,21 @@ export function WorkspaceWorkbench({
   const [listError, setListError] = useState<string | null>(null);
   const [deletedHistory, setDeletedHistory] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  // The version a conflict choice did not take: where its copy is.
+  const [conflictCopy, setConflictCopy] = useState<{ path: string; whose: "Your" | "The other" } | null>(null);
   const narrow = useCompactWorkbench();
-  // The side panels start open on a desktop; on a phone `sidebar` is the files
-  // screen, which shows over the open file until a file is opened.
-  const [sidebar, setSidebar] = useState(() => !narrow);
+  // A wide explorer and a compact Files destination are independent choices.
+  // Folding a window must not turn the visible sidebar into a screen that
+  // covers the document. Explicitly opened Files still survives a resize.
+  const [expandedSidebar, setExpandedSidebar] = useState(true);
+  const [compactFiles, setCompactFiles] = useState(false);
+  const sidebar = narrow ? compactFiles : expandedSidebar;
+  const setSidebar = narrow ? setCompactFiles : setExpandedSidebar;
   useEffect(() => {
     const showFiles = () => setSidebar(true);
     window.addEventListener("elaborating:show-files:v1", showFiles);
     return () => window.removeEventListener("elaborating:show-files:v1", showFiles);
-  }, []);
+  }, [setSidebar]);
   const [panel, setPanel] = useState(false);
   // The comments of the file on screen (from the project page), and their
   // panel; without an account the panel only links to sign-up.
@@ -456,6 +463,20 @@ export function WorkspaceWorkbench({
       }
     } else savedSessions.current.delete(path);
   }, [projectId]);
+  const resolveConflict = async (path: string, choice: ConflictChoice) => {
+    const session = leaveSessions.current.get(path);
+    session?.freeze();
+    try {
+      await session?.whenEditFinished?.();
+      await session?.persistDraft?.();
+      await client.flushLocalDrafts();
+      const resolution = await onResolveConflict?.(path, choice);
+      const copy = resolution?.retainedPaths[0];
+      setConflictCopy(copy ? { path: copy, whose: choice === "mine" ? "The other" : "Your" } : null);
+      await refreshFiles();
+      return resolution;
+    } finally { session?.release(); }
+  };
   // Drafts on this device are durable, so leaving keeps them rather than refusing.
   useLayoutEffect(() => {
     onLeaveGuard?.(() => prepareProjectLeave(leaveSessions.current, true, () => client.flushLocalDrafts()));
@@ -633,9 +654,9 @@ export function WorkspaceWorkbench({
     const request = ++sequence.current;
     dispatch({ type: "request", sequence: request });
     dispatch({ type: "opened", sequence: request, file });
-    if (narrow) setSidebar(false);
+    setCompactFiles(false);
     if (restoreDone.current) setPersistReady(true);
-  }, [narrow, selectFolder]);
+  }, [selectFolder]);
   /** Names new files and folders must not take: every file, open unsaved tab and folder. */
   const takenNames = useCallback(
     () => ({ files: [...files.map((file) => file.path), ...stateRef.current.tabs.map((tab) => tab.path)], dirs: directories }),
@@ -657,7 +678,7 @@ export function WorkspaceWorkbench({
       // Open the folder the field shows in.
       if (dir !== "") setFolderPrefs((prev) => ({ ...prev, expanded: revealAncestors(prev.expanded, joinFolder(dir, "untitled")) }));
     },
-    [directories, folderPrefs.selectedFolder, narrow, takenNames],
+    [directories, folderPrefs.selectedFolder, narrow, takenNames, setSidebar],
   );
   /** Create what `creating` names, saved at once, and open a file in its tab. A refusal is thrown for the field to show. */
   const createEntry = useCallback(
@@ -715,7 +736,7 @@ export function WorkspaceWorkbench({
       },
       liveContainer: () => sessionsArea.current,
       reveal: () => {
-        if (narrow) setSidebar(false);
+        setCompactFiles(false);
       },
     };
   });
@@ -953,7 +974,7 @@ export function WorkspaceWorkbench({
     interacted.current = true;
     // Synchronize the agent's saves (an outside store) with the tabs, and on a phone show the file.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    if (narrow) setSidebar(false);
+    setCompactFiles(false);
     if (stateRef.current.tabs.some((tab) => tab.path === save.path)) {
       dispatch({ type: "request", sequence: ++sequence.current });
       dispatch({ type: "select", path: save.path });
@@ -962,7 +983,7 @@ export function WorkspaceWorkbench({
     }
     // A file with edits kept on this device, or a conflict to resolve, opens as it is.
     void openPath(save.path, false, kindForPath(save.path) !== "diagram" && !listed.draft && !listed.conflict);
-  }, [agentSave, commentDraft, creating, files, narrow, openPath]);
+  }, [agentSave, commentDraft, creating, files, openPath]);
   useEffect(() => {
     function key(event: KeyboardEvent) {
       if (!(event.ctrlKey || event.metaKey)) return;
@@ -989,7 +1010,7 @@ export function WorkspaceWorkbench({
     }
     window.addEventListener("keydown", key, true);
     return () => window.removeEventListener("keydown", key, true);
-  }, [narrow, palette, paletteMode]);
+  }, [narrow, palette, paletteMode, setSidebar]);
   // ⌘D / Ctrl+D duplicates the active file, in place of the browser's
   // bookmark shortcut. The code editor and the canvases keep their own ⌘D
   // (select the next match, duplicate the selection), and text fields and
@@ -1016,7 +1037,11 @@ export function WorkspaceWorkbench({
   const invalidLink = target.kind === "invalid" ? target.message
     : target.projectId !== projectId ? "That link is for another project." : null;
   const linkProblem = invalidLink ?? (conflictingIdentity ? "The linked document no longer exists at this location." : locationProblem?.href === href ? locationProblem.message : null);
-  const awaitingTarget = Boolean(targetPath && targetPath !== state.active);
+  // An explicit tab selection has already opened the new file. While its
+  // URL catches up, treating the old URL as an incoming link would hide the
+  // editor and its actions for a frame. Incoming navigation clears the
+  // outbound command in navigationTabTransition before the next paint.
+  const awaitingTarget = Boolean(targetPath && targetPath !== state.active && !state.locationCommand);
   const hideSessions = Boolean(linkProblem || awaitingTarget);
   const navigationOutsideSession = hideSessions;
   // A drawing or a diagram on screen is the comments panel's file (a note's
@@ -1039,7 +1064,7 @@ export function WorkspaceWorkbench({
     return () => commentsController.leave(commentsPath);
   }, [commentsController, commentsPath, commentsFileId, commentsVersion, canvasPath, canvasFileId, canvasVersion]);
   const openFromNavigation = async (path: string) => {
-    if (await openPath(path)) { if (narrow) setSidebar(false); }
+    if (await openPath(path)) { setCompactFiles(false); }
   };
   const serverPaths = new Set(files.map((file) => file.path));
   const draftPaths = state.tabs
@@ -1301,6 +1326,7 @@ export function WorkspaceWorkbench({
       <p>File saves use revision checks. This panel does not execute commands.</p>
     </div>
   );
+  const fileStatusContext = useMemo(() => ({ files, sync, local: Boolean(local) }), [files, sync, local]);
   const focusKey = commandShortcut(".", isApplePlatform());
   const filesScreen = narrow && (sidebar || (!state.tabs.length && !hideSessions));
   return (
@@ -1325,6 +1351,7 @@ export function WorkspaceWorkbench({
       }
     >
     <AssistantUiProvider value={import.meta.env.VITE_CHATGPT_PLAN && assistantHost ? { open: assistantOpen, busy: assistantBusy, setOpen: openAssistant } : null}>
+    <FileStatusContext value={fileStatusContext}>
     <SidebarProvider open={sidebar} onOpenChange={setSidebar} className="wb-sidebar-provider">
     <div
       className="wb-app"
@@ -1404,7 +1431,14 @@ export function WorkspaceWorkbench({
                 </IconButton>
               )}
               </EditorHeader>
+              {narrow && !focus && sync?.accessNotice && <Banner className="wb-notice">{sync.accessNotice}</Banner>}
               {notice && <Banner tone="info" className="wb-notice">{notice}</Banner>}
+              {conflictCopy && <Banner tone="info" className="wb-notice" role="status" action={<span className="wb-retained-actions inline-flex flex-wrap gap-x-3">
+                <BannerAction onClick={async () => {
+                  if (await openPath(conflictCopy.path)) setConflictCopy(null);
+                }}>Open the copy</BannerAction>
+                <BannerAction onClick={() => setConflictCopy(null)}>Dismiss</BannerAction>
+              </span>}>{conflictCopy.whose} version is in {conflictCopy.path}.</Banner>}
               {(linkProblem || awaitingTarget) && (
                 <Banner
                   tone={linkProblem ? "warn" : "info"}
@@ -1454,8 +1488,8 @@ export function WorkspaceWorkbench({
                             onState={onState}
                             onOperationSession={registerSession}
                             savedRevision={files.find((file) => file.path === tab.path)?.revision}
-                            conflicted={files.find((file) => file.path === tab.path)?.conflict ?? false}
-                            onResolveConflict={onResolveConflict ? (choice) => onResolveConflict(tab.path, choice) : undefined}
+                            conflicted={documentFiles(files, tab.path).some((file) => file.conflict)}
+                            onResolveConflict={onResolveConflict ? (choice) => resolveConflict(tab.path, choice) : undefined}
                             onDuplicate={readOnly ? undefined : () => void duplicateFile(tab.path)}
                             readOnly={readOnly}
                           />
@@ -1468,8 +1502,8 @@ export function WorkspaceWorkbench({
                             onState={onState}
                             onOperationSession={registerSession}
                             savedRevision={files.find((file) => file.path === tab.path)?.revision}
-                            conflicted={files.find((file) => file.path === tab.path)?.conflict ?? false}
-                            onResolveConflict={onResolveConflict ? (choice) => onResolveConflict(tab.path, choice) : undefined}
+                            conflicted={documentFiles(files, tab.path).some((file) => file.conflict)}
+                            onResolveConflict={onResolveConflict ? (choice) => resolveConflict(tab.path, choice) : undefined}
                             onDuplicate={readOnly ? undefined : () => void duplicateFile(tab.path)}
                             readOnly={readOnly}
                           />
@@ -1477,7 +1511,7 @@ export function WorkspaceWorkbench({
                           <LazyWorkspaceImageSession path={tab.path} file={files.find(file => file.path === tab.path)} client={client}
                             active={!hideSessions && state.active === tab.path} navigation={!navigationOutsideSession && state.active === tab.path ? navigation : null}
                             readOnly={readOnly} onState={onState} refreshList={refreshFiles}
-                            onResolveConflict={onResolveConflict ? (choice) => onResolveConflict(tab.path, choice) : undefined} />
+                            onResolveConflict={onResolveConflict ? (choice) => resolveConflict(tab.path, choice) : undefined} />
                         ) : (
                           <LazyWorkspaceSession
                             componentHash={componentHash && target.kind === "workspace" && target.path === tab.path && state.active === tab.path && !conflictingIdentity ? componentHash : undefined}
@@ -1494,8 +1528,8 @@ export function WorkspaceWorkbench({
                             onOperationSession={registerSession}
                             savedRevision={files.find((file) => file.path === tab.path)?.revision}
                             server={files.find((file) => file.path === tab.path)?.server ?? null}
-                            conflicted={files.find((file) => file.path === tab.path)?.conflict ?? false}
-                            onResolveConflict={onResolveConflict ? (choice) => onResolveConflict(tab.path, choice) : undefined}
+                            conflicted={documentFiles(files, tab.path).some((file) => file.conflict)}
+                            onResolveConflict={onResolveConflict ? (choice) => resolveConflict(tab.path, choice) : undefined}
                             onDuplicate={readOnly ? undefined : () => void duplicateFile(tab.path)}
                             readOnly={readOnly}
                             onActivity={follow ? markUsed : undefined}
@@ -1626,6 +1660,7 @@ export function WorkspaceWorkbench({
 
     </div>
     </SidebarProvider>
+    </FileStatusContext>
     </AssistantUiProvider>
     </CommentsGuestProvider>
     </FileHistoryProvider>
