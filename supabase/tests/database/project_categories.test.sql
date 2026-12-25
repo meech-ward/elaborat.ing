@@ -1,4 +1,6 @@
--- Private, flat project organization. Every fixture and mutation rolls back.
+-- Private project organization, with every category at the top. Categories
+-- inside others are in nested_project_categories.test.sql. Every fixture and
+-- mutation rolls back.
 begin;
 create extension if not exists pgtap with schema extensions;
 select no_plan();
