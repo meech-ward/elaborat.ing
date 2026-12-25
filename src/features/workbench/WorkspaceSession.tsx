@@ -1,6 +1,6 @@
 import {LazyComponentTargetNotice} from '../component-links/LazyComponentTargetNotice';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type ComponentProps } from "react";
-import type { OperationSession } from "./operationSession";
+import { EDITING_PAUSE_MS, type OperationSession, type ViewPlace } from "./operationSession";
 import type { DocumentEmbedSessions, EmbeddedDocumentView } from "./documentEmbeds";
 import { Banner, BannerAction, EDITOR_VIEWS, SplitPanes, commandShortcut, confirmAction, isApplePlatform, type EditorView, type MenuEntry } from "@/features/design-system";
 import { FileHeader } from "./FileHeader";
@@ -44,6 +44,7 @@ import {
   kindForPath,
   markConflict,
   markSaved,
+  withoutSavedCopy,
   markSaving,
   newUntitledNote,
   openWorkspaceFile,
@@ -70,6 +71,11 @@ type Mode = EditorView;
 const NO_REVIEW: LocalReviewSnapshot = { review: null, document: null, baseRevision: null, busy: false, keeping: false, kept: true, error: null, durability: "browser", ready: true, loading: false, completedReview: null, sharedReview: null };
 const noReview = () => NO_REVIEW;
 const noReviewSubscription = () => () => {};
+/** Where the person was in a note opened again (TabFile.place), if that was in this view. */
+const placeIn = (file: TabFile, view: ViewPlace["view"]) => (file.place?.view === view ? file.place.at : null);
+/** Suggestions only this editor has: the project does not have them yet, or there is no project to keep them. */
+const heldSuggestions = (state: LocalReviewSnapshot | undefined): boolean =>
+  Boolean(state?.review && (state.durability === "server" ? !state.kept : state.review.suggestions.length));
 
 /** Each view's code loads when it first shows; the pointer on the view switch starts both. */
 function preloadViews() {
@@ -217,6 +223,7 @@ export function WorkspaceSession({
   const canPropose = !readOnly || commenter;
   const editorReadOnly = (review && commenter ? null : readOnly) ?? (reviewSnapshot.busy ? "Finishing the suggestion decision." : null);
   const reviewing = Boolean(review);
+  const suggesting = heldSuggestions(reviewSnapshot);
   const savedReviewTarget = Boolean(savedRevision && savedRevision !== ARRIVING_REVISION);
   const reviewServerId = server?.id;
   const reviewServerVersion = server?.version;
@@ -551,6 +558,8 @@ export function WorkspaceSession({
     (dirty: boolean) => openFile.baseRevision === ARRIVING_REVISION || isStaleCleanDraft(dirty, openFile.baseRevision, savedRevision),
     [openFile.baseRevision, savedRevision],
   );
+  const editedAt = useRef(0);
+  useEffect(() => { editedAt.current = performance.now(); }, [snapshot.text]);
   useEffect(() => {
     if (frozen.current || readOnly || notAnEdit(snapshot.dirty)) return;
     let alive = true;
@@ -590,9 +599,10 @@ export function WorkspaceSession({
   // shown takes the caret or selection from the other, or the text at its top
   // (NotePlace). Source shows once Rendered has said where it is; Rendered
   // shows Source's place once it has the note's current text.
-  const [renderedPlace, setRenderedPlace] = useState<NotePlace | null>(null);
+  // A note that followed a move made elsewhere opens where they were.
+  const [renderedPlace, setRenderedPlace] = useState<NotePlace | null>(() => placeIn(opening, "rendered"));
   const renderedPlaceShown = useCallback(() => setRenderedPlace(null), []);
-  const sourcePlace = useRef<NotePlace | null>(null);
+  const sourcePlace = useRef<NotePlace | null>(placeIn(opening, "source"));
   const shownView = useRef(view);
   useLayoutEffect(() => {
     shownView.current = view;
@@ -622,11 +632,11 @@ export function WorkspaceSession({
       show(place);
     });
   }, []);
-  // Source takes the place from Rendered once it shows.
+  // Source takes the place from Rendered once it shows, and a note opened again its own.
   useEffect(() => {
     const place = sourcePlace.current;
     sourcePlace.current = null;
-    if (place && view === "source") editorApi.current?.showPlace(place);
+    if (place && view !== "rendered") editorApi.current?.showPlace(place);
   }, [view]);
   const handleViewPending = useCallback((id: string, value: boolean) => {
     if (value) pendingViews.current.add(id); else pendingViews.current.delete(id);
@@ -667,8 +677,8 @@ export function WorkspaceSession({
   useLayoutEffect(() => { frozen.current = locked; }, [locked]);
   useLayoutEffect(() => {
     onOperationSession?.(initial.path, {
-      state: () => ({dirty:store.snapshot().dirty || Boolean(localReview?.snapshot().review && (localReview.snapshot().durability === "server" ? !localReview.snapshot().kept : localReview.snapshot().review?.suggestions.length)), pending:renderedPendingRef.current || pendingOperation.current > 0 || Boolean(localReview?.snapshot().busy),
-          saving:savingRef.current || openFile.save.stage === "saving",
+      state: () => ({dirty:store.snapshot().dirty || heldSuggestions(localReview?.snapshot()), suggesting:heldSuggestions(localReview?.snapshot()), pending:renderedPendingRef.current || pendingOperation.current > 0 || Boolean(localReview?.snapshot().busy),
+          editing:performance.now() - editedAt.current < EDITING_PAUSE_MS, saving:savingRef.current || openFile.save.stage === "saving",
           reconciled:openFile.baseRevision !== null && openFile.save.stage !== "conflict" && openFile.serverChanged === null}),
       freeze: () => { frozen.current = true; },
       release: () => { frozen.current = locked; },
@@ -678,9 +688,20 @@ export function WorkspaceSession({
       },
       whenEditFinished: () =>
         renderedPendingRef.current ? new Promise<void>((resolve) => { editWaiters.current.push(resolve); }) : Promise.resolve(),
+      place: async () => {
+        const keyboard = document.activeElement?.closest(".wb-rendered-stage") ? "rendered" : document.activeElement?.closest(".wb-source-stage") ? "source" : null;
+        const shown = keyboard ?? (shownView.current === "source" ? "source" : "rendered");
+        const at = shown === "rendered" ? await renderedApi.current?.place() : editorApi.current?.place();
+        if (!at) return null;
+        return { view: shown, at: keyboard || "top" in at ? at : { top: at.selection.head } };
+      },
+      becomeUnsaved: () => {
+        setOpenFile((file) => withoutSavedCopy(file, initial.path));
+        setSnapshot(store.markSaved(""));
+      },
     });
     return () => onOperationSession?.(initial.path,null);
-  }, [client,initial.path,localReview,locked,notAnEdit,onOperationSession,openFile,readOnly,store]);
+  }, [client,initial.path,localReview,locked,notAnEdit,onOperationSession,openFile,readOnly,store,suggesting]);
 
   const displayName = openFile.path ?? openFile.pendingName ?? "No file open";
   const isNote = openFile.kind === "note";
@@ -1265,7 +1286,13 @@ export function WorkspaceSession({
         return !store.snapshot().dirty;
       } catch (error) {
         if (store.snapshot().docId !== captured.docId) return false;
-        if (error instanceof LocalConflictError) {
+        if (error instanceof LocalConflictError && error.currentRevision === "") {
+          // Moved or deleted elsewhere a moment ago: there is no saved version
+          // to load or replace, so the text stays here as a file not saved yet.
+          setOpenFile((f) => withoutSavedCopy(f, target));
+          setSnapshot(store.markSaved(""));
+          setNotice(`${target} was moved or deleted elsewhere. Your edits are kept here. Save again to create it.`);
+        } else if (error instanceof LocalConflictError) {
           setOpenFile((f) =>
             markConflict(f, {
               currentRevision: error.currentRevision,

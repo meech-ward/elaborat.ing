@@ -29,7 +29,7 @@ export function backfillFlags(list) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const args = process.argv.slice(2);
-  const cli = ['x', 'supabase@2.118.0'];
+  const cli = ['x', 'supabase@3.6.0'];
   const history = execFileSync('bun', [...cli, 'migration', 'list', '--output-format', 'json', ...args.filter(arg => arg !== '--skip-vault')], {
     encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'],
   });

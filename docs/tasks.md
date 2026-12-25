@@ -772,10 +772,6 @@ matters.
 
 - On a computer, a day's combined comparison in a file's version history still
   moves the saves below it as it loads. On a phone it comes after them.
-- Return MDX syntax diagnostics to agents from note-writing tools. Saves
-  currently accept invalid MDX, and ordinary note preview failures do not
-  reach the model. Cover replacement, append and atomic batch writes with
-  the app's syntax rules, including literal `<` and `{` in prose.
 - Investigate multiline composition insertion in Firefox's Source editor.
   Playwright's `keyboard.insertText` can insert the same text twice after
   returning from Rendered: one caret, a composition end followed by an
@@ -790,24 +786,12 @@ matters.
   shown; the global error event currently reports that shown tree's epoch.
   Keep late background errors from revoking a newer healthy projection.
 
-- Consider an explicit local sign-out and account-switch flow. The current
-  Sign out action uses Supabase's default global scope, which signs out
-  other devices too. Cover session scope and account switching with tests
-  so a reviewer account can be used without revoking personal sessions.
 - Investigate intermittent browser checks: the animated image's
   reduced-motion Play/Pause check passed on retry during the sharing release,
   and `typing-errors.spec.ts`'s press of Canvas right after typing JSON that
   is not a drawing failed once under parallel load (it passed 16 runs alone).
   Keep the assertions and use their traces to distinguish readiness races from
   application regressions.
-- Under Bun 1.3.10 on a Mac, Shiki does not read end-of-line JavaScript
-  comments as comments, so their annotations (`// [!code focus]`) are ignored
-  and `codeHighlight.test.ts`'s "comment annotations highlight ranges, focus
-  and show diffs without changing input" fails every time; under the pinned
-  Bun 1.4.2, as on CI, it passes. If it fails under Bun 1.4, preserve the
-  annotation assertions and find why before changing Shiki's regex engine or
-  tokenization budget.
-
 - The chat-card build audit retains its original direct `eval`, `new Function`
   and request checks, now ignoring JavaScript literals and comments. A broader
   audit should first handle the bundled UMD global-detection fallbacks: bare
@@ -1068,10 +1052,6 @@ matters.
   `RenderedEditor` with it, once more after each one. Place the threads in a
   child that the deferral renders alone, or keep the comments prop the same
   while the marks are.
-- Once Rendered has shown, its hidden editor keeps projecting every Source
-  keystroke (`RenderedEditor`'s projection effect does not check `active`),
-  so typing in Source compiles the note three times a key. Pause the
-  projection while it is hidden, and project once when it shows.
 - Keys typed in Rendered while an edit is being checked wait in the frame, as
   one edit, until the app answers, so a forced reload or a crash loses them
   (leaving a note with unsaved changes asks first). Flush them on `pagehide`,
@@ -1082,14 +1062,6 @@ matters.
   other paragraph. Rebase waiting rendered edits over a Source change, and
   leave a focused Source editor's selection alone (`applyExternalPatches` in
   `src/features/source/MonacoSourceEditor.tsx`).
-- An embedded document's unsaved draft has no unsaved marker in the explorer
-  when the document has no tab of its own: `ExplorerTree`'s `isDirty` reads
-  only the tabs. Let it also read the listed file's draft or the published
-  embed state.
-- After a remote move or deletion, an open file with unsaved edits still
-  needs explicit moved/deleted conflict recovery rather than appearing as
-  an ordinary file at its old path. Preserve the dirty recovery draft.
-  Clean note, drawing and diagram sessions no longer recreate vanished paths.
 - A Split-view click 2 px inside the source pane's right edge once raised an
   uncaught "Matching panels not found" (`SplitPanes`, next to the resize
   handle), and it did not happen again. Check the handle's hit area.
@@ -1104,12 +1076,34 @@ matters.
 
 ## Done
 
+- Open files follow moves and deletes made by other people, agents and other
+  devices. A moved file's tab goes to the new path with its view and unsaved
+  edits; a deleted file's tab closes, or stays as a file not saved yet when it
+  has unsaved edits. A note with suggestions the project does not have yet stays
+  put until they are settled. Edits kept on the device while a newer version was
+  saved say so when the file opens again, and Save asks first. An embedded
+  document's unsaved edits have the explorer's unsaved mark without a tab, and a
+  renamed note keeps its view. `tests/browser/followed-files.spec.ts` covers the
+  journeys; unit tests cover the stored drafts, the tabs and the follow plan.
+
 - Notes have two more reading settings: full-height drawings and diagrams, and
   wide code blocks. A shared file opens with the settings its owner chose, which
   Share file shows and changes, and anyone reading it can change them for their
   own device from Display. Drawings in notes are the same size on every screen;
   they were twice as large on high-density ones. See
   [file sharing](file-sharing.md).
+
+- Sign out signs out this device only, and Settings > Account signs out the
+  others. A page that stays open looks for a new version about once an hour, and
+  the first press of Update ready now reloads into it also in the visit that
+  installed the app. `auth.spec.ts`, `settings.spec.ts` and `offline.spec.ts`
+  cover them.
+
+- Agents are told when an MDX note they saved will not render: `write_file`,
+  `save_files`, `append_to_note`, `create_and_show` and `update_and_show` name
+  the note, the place and how to write a literal `<` or `{`. The save is kept as
+  it was sent. `noteSyntax.test.ts` and each tool's own tests cover it.
+
 - Project categories can be inside each other, up to five levels. A category's
   page shows the categories in it and links back up, and New category, Move
   category, archive and restore work on whole groups. Apps from before this

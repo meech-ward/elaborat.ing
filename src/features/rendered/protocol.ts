@@ -827,6 +827,8 @@ export const childMessageSchema = z.discriminatedUnion("kind", [
     meta: z.boolean(),
     ctrl: z.boolean(),
     alt: z.boolean(),
+    /** Save's: the frame's count of its presses, the same on both ways it is sent. */
+    press: z.optional(whole),
   }),
   z.object({
     kind: z.literal("rendered"),

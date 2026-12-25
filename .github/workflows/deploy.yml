@@ -122,7 +122,7 @@ jobs:
       - run: bun test scripts/provision-image-bucket.test.ts
       - uses: supabase/setup-cli@45a513f8c64c0bc8e0e3dfe572b5c95be85f6359 # v3.0.1
         with:
-          version: 2.118.0
+          version: 3.6.0
       # Functions first, so embed exists before Vault gives the database its key.
       # The asset-dependent functions have their own job. The list is every folder with
       # an index.ts, as the CLI finds functions when given no names, so a new
@@ -131,11 +131,11 @@ jobs:
         run: |
           names=$(printf '%s\n' supabase/functions/*/index.ts | cut -d/ -f3 | grep -Evx 'mcp-server|drawing-previews')
           mapfile -t functions <<< "$names"
-          supabase functions deploy "${functions[@]}" --use-api --yes --project-ref "$SUPABASE_PROJECT_ID"
+          supabase functions deploy "${functions[@]}" --use-api --yes --remote="$SUPABASE_PROJECT_ID"
       # No `supabase link`: it needs a token that can read every secret API key.
-      # The --project-ref flag makes db push use the IPv4 pooler, since runners
+      # The explicit --remote target makes db push use the IPv4 pooler, since runners
       # have no IPv6. It also writes [db.vault] when it applies a migration.
-      - run: bun scripts/push-migrations.mjs --project-ref "$SUPABASE_PROJECT_ID"
+      - run: bun scripts/push-migrations.mjs --remote="$SUPABASE_PROJECT_ID"
       # Provision only project-images; the generic seed command can prune
       # undeclared analytics buckets. The script uses the existing API secret.
       - run: bun scripts/provision-image-bucket.ts
@@ -214,8 +214,8 @@ jobs:
           ref: ${{ needs.supabase.outputs.sha }}
       - uses: supabase/setup-cli@45a513f8c64c0bc8e0e3dfe572b5c95be85f6359 # v3.0.1
         with:
-          version: 2.118.0
-      - run: supabase functions deploy drawing-previews mcp-server --use-api --yes --project-ref "$SUPABASE_PROJECT_ID"
+          version: 3.6.0
+      - run: supabase functions deploy drawing-previews mcp-server --use-api --yes --remote="$SUPABASE_PROJECT_ID"
 
   # Scoped token: Project Settings and Auth Config Read-write, Add-ons Read, and
   # the config reads. Only this job's environment holds it.
@@ -246,15 +246,15 @@ jobs:
           ref: ${{ needs.supabase.outputs.sha }}
       - uses: supabase/setup-cli@45a513f8c64c0bc8e0e3dfe572b5c95be85f6359 # v3.0.1
         with:
-          version: 2.118.0
-      - run: supabase config diff --project-ref "$SUPABASE_PROJECT_ID"
-      # Without --yes, a run with no terminal skips everything and still passes.
+          version: 3.6.0
+      - run: supabase config diff --remote="$SUPABASE_PROJECT_ID"
+      # CLI v3 refuses unattended hosted changes without --yes.
       - if: github.event_name == 'workflow_run' || inputs.push_config
         shell: bash
         run: |
-          supabase config push --yes --project-ref "$SUPABASE_PROJECT_ID" 2>&1 | tee push.log
+          supabase config push --yes --remote="$SUPABASE_PROJECT_ID" 2>&1 | tee push.log
           ! grep -q "credential value was not pushed" push.log
-      # config push (CLI 2.118.0) does not send [auth.passkey] or [auth.webauthn],
+      # config push (CLI 3.6.0) does not send [auth.passkey] or [auth.webauthn],
       # so the same values from config.toml go through the Management API.
       - if: github.event_name == 'workflow_run' || inputs.push_config
         name: Push passkey settings
