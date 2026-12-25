@@ -218,6 +218,44 @@ Deno.test('archiving saves what was typed, and later edits are refused as archiv
   assertEquals(await refusal(ada.type('first paragraph', ' late').result), '55000')
 })
 
+Deno.test('an archived note opens as it was saved last, also when its room never took that save in', async () => {
+  const { db, ask, join } = world()
+  const ada = await join('ada')
+  await ada.type('first paragraph', ' typed').result
+  db.saveLive()
+  assertEquals((await ask('eve', { action: 'open' })).room!.sequence, 1)
+  assertEquals(db.saveFile('bob', null, { op: 'put', path: 'note.md', base: 2, content: 'Saved outside\n' }).status, 'saved')
+  db.archive()
+  for (const user of ['eve', 'bob', 'ada']) {
+    const read = await ask(user, { action: 'open' })
+    // No room: its text is older than the file's.
+    assertEquals([read.enabled, read.can_edit, read.version, read.room], [true, false, 3, null])
+  }
+  assertEquals(await refusal(ada.type('first paragraph', ' late').result), '55000')
+  assertEquals(await refusal(ask('ada', edit('Saved', 'Changed'), 'agent-1')), '55000')
+  db.archived = false
+  assertEquals(hydrateLiveRoom((await ask('ada', { action: 'open' })).room!).getText('source').toString(), 'Saved outside\n')
+})
+
+Deno.test('an edit that others keep getting ahead of waits for a gap between them', async () => {
+  const { db, ask, join, text } = world()
+  const bob = await join('bob')
+  // Bob types without a pause for a while: before every step of anyone else, he is there first.
+  const until = Date.now() + 60
+  let typed = 0
+  db.between = async () => {
+    if (Date.now() > until) return
+    const { between } = db
+    db.between = async () => {}
+    await bob.type('second paragraph', ` ${typed++}`).result
+    db.between = between
+  }
+  assertEquals((await ask('ada', edit('# Plan', '# The plan'), 'agent-1')).status, 'applied')
+  assert(typed > 6)
+  db.between = async () => {}
+  assertStringIncludes(await text(), '# The plan')
+})
+
 Deno.test('a save over text typed live is a conflict that already holds it', async () => {
   const { db, join } = world()
   await (await join('ada')).type('first paragraph', ' typed').result

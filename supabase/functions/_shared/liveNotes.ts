@@ -66,6 +66,8 @@ type Keys = { project_id: string; file_id: string }
 /** Without `version` when the change had arrived already. */
 type Applied = { status: 'applied'; sequence: number; version?: number | null }
 const ATTEMPTS = 6
+/** Before trying again: up to 20 ms, then 40, up to 320. At random, so two who got in each other's way do not meet again. */
+const pause = (attempt: number) => new Promise<void>((resolve) => setTimeout(resolve, 10 * 2 ** (attempt - 1) * (1 + Math.random())))
 
 /** Shared code says what is wrong with an update in plain errors; here they refuse the request for good. */
 function checked<T>(work: () => T): T {
@@ -154,7 +156,11 @@ async function append(
  * and takes in what was saved outside it. The caller destroys `doc`.
  */
 async function enter(deps: LiveDeps, keys: Keys, start: boolean): Promise<{ read: LiveRead; doc: Y.Doc | null }> {
+  // Someone else changed the note first.
+  let late = false
   for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
+    if (late) await pause(attempt)
+    late = false
     const { earlier, ...read } = (await deps.rpc('read_live_note', keys)) as LiveRead
     if (!read.enabled) throw new LiveError('off', 'Live editing is off for this project.')
     if (earlier && read.can_edit) {
@@ -169,7 +175,7 @@ async function enter(deps: LiveDeps, keys: Keys, start: boolean): Promise<{ read
     const restart = async (source: string, replaced: LiveRoom | null) => {
       const doc = seedLiveDocument(source)
       try {
-        await deps.serviceRpc('start_live_note', {
+        late = !(await deps.serviceRpc('start_live_note', {
           ...keys,
           user_id: deps.userId,
           session_id: crypto.randomUUID(),
@@ -177,7 +183,7 @@ async function enter(deps: LiveDeps, keys: Keys, start: boolean): Promise<{ read
           snapshot: encodeBytes(Y.encodeStateAsUpdate(doc)),
           replace_session: replaced?.session_id ?? null,
           expected_sequence: replaced?.sequence ?? null,
-        })
+        }))
       } finally {
         doc.destroy()
       }
@@ -205,12 +211,13 @@ async function enter(deps: LiveDeps, keys: Keys, start: boolean): Promise<{ read
       }
       if (file.version <= room.saved_version) continue
       const outside = changed(doc, () => applyTextChanges(doc, textChanges(doc.getText('source').toString(), file.content)))
-      await append(deps, keys, room, doc, outside, {
+      const taken = await append(deps, keys, room, doc, outside, {
         mutationId: crypto.randomUUID(),
         hash: '0'.repeat(64),
         label: 'Saved outside live editing',
         takeIn: file.version,
       })
+      late = taken.status !== 'applied'
     } finally {
       if (!keep) doc.destroy()
     }
@@ -225,9 +232,17 @@ export async function liveRequest(raw: unknown, deps: LiveDeps): Promise<unknown
     keys = { project_id: input.project_id, file_id: input.file_id }
   await deps.rpc('count_live_request', { weight: 1 + (input.action === 'update' ? Math.floor(input.update.length / 65_536) : 0) })
   if (input.action === 'open') {
-    const { read, doc } = await enter(deps, keys, true)
-    doc?.destroy()
-    return read
+    try {
+      const { read, doc } = await enter(deps, keys, true)
+      doc?.destroy()
+      return read
+    } catch (error) {
+      if ((error as { code?: string } | null)?.code !== '55000') throw error
+      // An archived project takes nothing in. A note saved outside its room is
+      // read from the file, because the room's text is older.
+      const { earlier: _, ...read } = (await deps.rpc('read_live_note', keys)) as LiveRead
+      return { ...read, room: read.room && read.version > read.room.saved_version ? null : read.room }
+    }
   }
   if (input.action === 'update' && deps.agentClientId)
     throw new LiveError('access', 'Agents change passages; they cannot send document updates.', 403)
@@ -238,6 +253,7 @@ export async function liveRequest(raw: unknown, deps: LiveDeps): Promise<unknown
   if (earlier) return earlier
   const incoming = input.action === 'update' ? checked(() => decodeBytes(input.update, LIVE_UPDATE_LIMIT)) : null
   for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
+    if (attempt) await pause(attempt)
     const { read, doc } = await enter(deps, keys, input.action === 'edit')
     const room = read.room
     try {
