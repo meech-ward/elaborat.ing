@@ -2138,6 +2138,25 @@ space between words; and only the app can say what the source holds (a space
 kept as `&#32;` reads back exactly), so the frame does not normalize its own
 document.
 
+**Decision: a web or email address in the rendered note is a link wherever
+Markdown makes one, and only there.** GFM makes a link of an address by
+itself, and reads no escapes in it: a backslash written there becomes part of
+the address. So an address is written with its characters as they are
+(`encodeProseText`, `src/features/document/index.ts`), and an edit in or
+beside one writes its whole word again. Where characters around it would be
+read as its own, such as bold text right after it, its own mark is escaped
+instead (`https:/\/example.com`): the word is then text with escapes, of which
+Markdown still makes a link. Between the brackets of a link or an image,
+Markdown makes no link of an address and reads escapes, so there it has them.
+The links GFM makes come and go as an address is typed, so they are no part
+of what an edit must match. When only they differ, the document the source
+makes is taken as a nearest form is, with mark steps (`changeTo`), which move
+no position, so the caret stays where the person is typing. A link with its
+own brackets keeps where it goes, whatever its text says. remark-gfm gives
+the links it makes from plain text no place in the source;
+`addressPlacesPlugin` gives them one, so a paragraph with an address in square
+brackets can be edited like any other.
+
 **Decision: list keys run ProseMirror's own commands, and the app makes their
 results writable.** Enter, Tab, Shift+Tab, Backspace and Delete in a list do
 what they do in ProseMirror and Google Docs, and the serializer
