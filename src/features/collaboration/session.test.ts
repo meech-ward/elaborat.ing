@@ -1,159 +1,470 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { IDBFactory } from 'fake-indexeddb'
-import * as Y from 'yjs'
-import { createLiveDocument, encodeBytes, decodeBytes, applyLiveEdits, replacementEdit, validateLiveDocument, type LiveState } from '../../../shared/live-note'
-import { LiveSession } from './session'
-import type { LiveRemote } from './remote'
+import { expect, test } from "bun:test"
+import { FakeLiveNotes } from "../../../supabase/functions/_shared/fakeLiveNotes"
+import { LiveJournal, type LiveDatabase } from "./journal"
+import { LiveRemoteError, LiveSession } from "./session"
+import { never, testDatabase, testRemote, type Network } from "./testing"
 
-const sessions: LiveSession[] = []
-const globals = ['indexedDB', 'window', 'document'] as const
-const original = new Map(globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]))
-beforeEach(() => {
-  Object.defineProperty(globalThis, 'indexedDB', { value: new IDBFactory(), configurable: true })
-  Object.defineProperty(globalThis, 'window', { value: new EventTarget(), configurable: true })
-  Object.defineProperty(globalThis, 'document', { value: new EventTarget(), configurable: true })
-})
-afterEach(async () => {
-  for (const session of sessions.splice(0)) await session.dispose()
-  for (const key of globals) { const descriptor = original.get(key); if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key) }
-})
-function setup() {
-  const server = createLiveDocument('Human passage.\nAgent passage.\n')
-  const initial: LiveState = { file_id: crypto.randomUUID(), project_id: crypto.randomUUID(), session_id: crypto.randomUUID(), path: 'note.md', sequence: 0, snapshot_sequence: 0, snapshot: encodeBytes(Y.encodeStateAsUpdate(server)), saved_version: 1, active: true, operations: [] }
-  let state = initial, pushes = 0
-  const payloads: string[] = []
-  const remote: LiveRemote = {
-    read: async () => structuredClone(state), start: async () => state, subscribe: () => () => {},
-    checkpoint: async () => ({ version: 1, active: true }),
-    push: async (_session, mutation, update) => {
-      pushes++; payloads.push(new TextDecoder().decode(decodeBytes(update)))
-      Y.applyUpdate(server, decodeBytes(update))
-      validateLiveDocument(server)
-      state = { ...state, sequence: state.sequence + 1, operations: [...state.operations, { sequence: state.sequence + 1, mutation_id: mutation, update, actor_id: null, via_agent: false, label: 'Human edit', created_at: new Date().toISOString() }] }
-      return state.sequence
-    },
+/** What these tests watch inside. */
+type InsideSession = { holding: boolean }
+type InsideJournal = { write(work: unknown): Promise<void> }
+/** A tab: its session, and a power switch that stops it anywhere, as a crash does. */
+class Tab {
+  power = { on: true }
+  session!: LiveSession
+  /** Words that reached the journal, so no crash may lose them. */
+  durable: string[] = []
+  n = 0
+  /** A draft may be in the note only up to here: what the last Save covered. */
+  shared = 0
+  /** A write to this browser's storage that fails. */
+  diskFails = () => false
+  /** The text changed while it was being composed. */
+  disturbed = false
+  constructor(
+    readonly db: FakeLiveNotes,
+    readonly disk: LiveDatabase,
+    readonly user: string,
+    readonly name: string,
+    readonly network: Network,
+  ) {}
+  mode: "live" | "manual-live" | "manual" = "live"
+  async start(mode = this.mode) {
+    this.mode = mode
+    const power = (this.power = { on: true })
+    const journal = new LiveJournal(this.disk, this.name),
+      disk = journal as unknown as InsideJournal,
+      write = disk.write.bind(journal)
+    disk.write = (work) => (!power.on ? never() : this.diskFails() ? Promise.reject(new Error("no space")) : write(work))
+    const session = (this.session = await LiveSession.open(
+      testRemote(this.db, this.user, this.network, power),
+      journal,
+      { version: this.db.version, content: this.db.content! },
+      mode,
+    ))
+    const inside = session as unknown as InsideSession
+    session.onText((event) => {
+      if (event.remote && inside.holding) this.disturbed = true
+    })
   }
-  const open = async (writer = crypto.randomUUID()) => {
-    const session = new LiveSession(remote, 'test', state, writer)
-    sessions.push(session); await session.open(state); return session
+  crash() {
+    this.power.on = false
   }
-  const agent = (before: string, after: string) => {
-    const vector = Y.encodeStateVector(server)
-    applyLiveEdits(server, replacementEdit(server.getText('source').toString(), server.getText('source').toString().replace(before, after)))
-    state = { ...state, sequence: state.sequence + 1, operations: [...state.operations, { sequence: state.sequence + 1, mutation_id: crypto.randomUUID(), update: encodeBytes(Y.encodeStateAsUpdate(server, vector)), actor_id: null, via_agent: true, label: 'Agent edit', created_at: new Date().toISOString() }] }
+  get holding() {
+    return (this.session as unknown as InsideSession).holding
   }
-  return { open, agent, remote, payloads, text: () => server.getText('source').toString(), pushes: () => pushes }
+  async type(at?: (text: string) => number) {
+    const session = this.session,
+      power = this.power,
+      text = session.text(),
+      word = `[${this.name}${this.n++}]`
+    const spots = [...text.matchAll(/\n|$/g)].map((match) => match.index),
+      spot = at ? at(text) : spots[Math.floor(Math.random() * spots.length)]
+    session.change([{ from: spot, to: spot, insert: word }])
+    const kept = await session.persist().then(
+      () => true,
+      () => false,
+    )
+    if (power.on && kept) this.durable.push(word)
+    return word
+  }
+}
+const good: Network = { lost: () => null }
+const world = async () => {
+  const db = new FakeLiveNotes("# Plan\n\nOne.\n\nTwo.\n\nThree.\n")
+  db.roles.set("ada", "owner").set("bob", "editor").set("eve", "viewer")
+  return { db, disk: testDatabase() }
 }
 
-test('manual-save live incoming merges agent edits without publishing a private draft, including from another live tab', async () => {
-  const room = setup(), manual = await room.open(), live = await room.open()
-  await manual.setMode('manual-live')
-  manual.change(manual.text().replace('Human passage.', 'Private human draft.'))
-  await manual.keep()
-  room.agent('Agent passage.', 'Agent improvement.')
-  await manual.pull(); await manual.flush(); await live.pull(); await live.flush()
-  expect(manual.text()).toContain('Private human draft.')
-  expect(manual.text()).toContain('Agent improvement.')
-  expect(live.text()).not.toContain('Private human draft.')
-  expect(room.text()).not.toContain('Private human draft.')
-  expect(room.pushes()).toBe(0)
-  await manual.checkpoint()
-  expect(room.text()).toContain('Private human draft.')
-  expect(room.text()).toContain('Agent improvement.')
-  expect(manual.snapshot().pending).toBe(false)
+test("typing before the room exists starts it, and two tabs that opened offline share the text", async () => {
+  const { db, disk } = await world(),
+    ada = new Tab(db, disk, "ada", "a", good),
+    bob = new Tab(db, disk, "bob", "b", good)
+  await ada.start()
+  await bob.start()
+  await ada.type()
+  await bob.type()
+  expect(db.room).toBeNull()
+  await ada.session.send()
+  await bob.session.send()
+  await ada.session.pull()
+  expect(ada.session.text()).toBe(bob.session.text())
+  expect(ada.session.text()).toContain("[a0]")
+  expect(ada.session.text()).toContain("[b0]")
+  expect(ada.session.text().match(/# Plan/g)).toHaveLength(1)
 })
-
-test('manual incoming remains paused after review and reload, and explicit pull preserves the private draft', async () => {
-  const room = setup(), writer = crypto.randomUUID(), manual = await room.open(writer)
-  await manual.setMode('manual')
-  manual.change(manual.text().replace('Human passage.', 'Private draft.'))
-  await manual.keep()
-  room.agent('Agent passage.', 'Agent improvement.')
-  await manual.pull()
-  expect(manual.text()).not.toContain('Agent improvement.')
-  expect(manual.snapshot().incoming).toBe(true)
-  expect(manual.review().after).toContain('Agent improvement.')
-  await manual.markReviewed()
-  expect(manual.snapshot().incoming).toBe(true)
-  expect(manual.snapshot().unseen).toBe(0)
-  await manual.dispose(); sessions.splice(sessions.indexOf(manual), 1)
-  const reopened = await room.open(writer)
-  expect(reopened.snapshot().mode).toBe('manual')
-  expect(reopened.text()).toContain('Private draft.')
-  expect(reopened.text()).not.toContain('Agent improvement.')
-  expect(reopened.snapshot().incoming).toBe(true)
-  await reopened.pullIncoming()
-  expect(reopened.text()).toContain('Private draft.')
-  expect(reopened.text()).toContain('Agent improvement.')
-  await reopened.flush()
-  expect(room.pushes()).toBe(0)
+test("edits made offline are placed in a note that was folded away and changed since", async () => {
+  const { db, disk } = await world(),
+    ada = new Tab(db, disk, "ada", "a", good)
+  await ada.start()
+  await ada.type()
+  await ada.session.send()
+  const word = await ada.type()
+  ada.crash()
+  db.saveLive()
+  db.fold()
+  db.saveFile("bob", null, { op: "put", path: db.path, base: db.version, content: db.content!.replace("Three.", "Three, changed.") })
+  await ada.start()
+  expect(ada.session.text()).toContain(word)
+  await ada.session.send()
+  db.saveLive()
+  expect(db.content).toContain(word)
+  expect(db.content).toContain("Three, changed.")
+  expect(db.content!.match(/\[a0\]/g)).toHaveLength(1)
 })
-
-test('switching to Live requires explicit draft publication and never authorizes another tab', async () => {
-  const room = setup(), first = await room.open(), second = await room.open()
-  await first.setMode('manual'); await second.setMode('manual-live')
-  first.change(first.text() + 'First private.')
-  second.change(second.text() + 'Second private.')
-  await expect(first.setMode('live')).rejects.toThrow('Publish draft')
-  await first.setMode('live', true); await first.flush(); await second.flush()
-  expect(room.text()).toContain('First private.')
-  expect(room.text()).not.toContain('Second private.')
+test("a private draft stays private through all of that, until Save", async () => {
+  const { db, disk } = await world(),
+    ada = new Tab(db, disk, "ada", "a", good),
+    bob = new Tab(db, disk, "bob", "b", good)
+  await ada.start("manual-live")
+  await bob.start()
+  await bob.type()
+  await bob.session.send()
+  await ada.session.pull()
+  const word = await ada.type()
+  await ada.session.send()
+  db.saveLive()
+  db.fold()
+  ada.crash()
+  await ada.start()
+  await bob.type()
+  await bob.session.send()
+  await ada.session.pull()
+  expect(ada.session.text()).toContain("[b1]")
+  expect(ada.session.text()).toContain(word)
+  expect(db.room!.source).not.toContain(word)
+  await ada.session.send(true)
+  expect(db.room!.source).toContain(word)
+  expect(ada.session.pending).toBe(false)
 })
-
-test('Save authorizes a fixed boundary, later edits stay private while the request is in flight', async () => {
-  const room = setup(), manual = await room.open()
-  await manual.setMode('manual-live')
-  manual.change(manual.text() + 'First draft.')
-  let release!: () => void, started!: () => void
-  const wait = new Promise<void>(resolve => { release = resolve })
-  const sent = new Promise<void>(resolve => { started = resolve })
-  const push = room.remote.push
-  room.remote.push = async (...args) => { started(); await wait; return push(...args) }
-  const saving = manual.checkpoint()
-  await sent
-  manual.change(manual.text() + ' Later draft.')
-  await manual.keep()
-  release(); await saving
-  expect(room.text()).toContain('First draft.')
-  expect(room.text()).not.toContain('Later draft.')
-  expect(manual.snapshot().pending).toBe(true)
-  expect(manual.snapshot().queued).toBe(false)
+test("in Manual nothing on screen changes until the person asks, also when the note was started again", async () => {
+  const { db, disk } = await world(),
+    ada = new Tab(db, disk, "ada", "a", good),
+    bob = new Tab(db, disk, "bob", "b", good)
+  await ada.start("manual")
+  await bob.start()
+  await bob.type()
+  await bob.session.send()
+  await ada.session.pull()
+  const mine = await ada.type(),
+    shown = ada.session.text()
+  expect(shown).not.toContain("[b0]")
+  expect(ada.session.serverText()).toContain("[b0]")
+  db.saveLive()
+  db.fold()
+  await bob.type()
+  await bob.session.send()
+  await ada.session.pull()
+  expect(ada.session.text()).toBe(shown)
+  expect(ada.session.serverText()).toContain("[b1]")
+  expect(db.room!.source).not.toContain(mine)
+  ada.crash()
+  await ada.start()
+  expect(ada.session.text()).toBe(shown)
+  await ada.session.pull(true)
+  for (const word of [mine, "[b0]", "[b1]"]) expect(ada.session.text().split(word)).toHaveLength(2)
+  expect(db.room!.source).not.toContain(mine)
+  await ada.session.send(true)
+  expect(db.room!.source).toBe(ada.session.text())
+  // After a save, a reload still shows this draft and not what came in meanwhile.
+  await bob.session.pull()
+  await bob.type()
+  await bob.session.send()
+  const after = await ada.type(),
+    screen = ada.session.text()
+  await ada.session.pull()
+  ada.crash()
+  await ada.start()
+  expect(ada.session.text()).toBe(screen)
+  expect(ada.session.serverText()).toContain("[b2]")
+  await ada.session.setMode("live")
+  ada.mode = "live"
+  expect(ada.session.text()).toContain("[b2]")
+  await ada.session.send()
+  expect(db.room!.source).toContain(after)
+  expect(db.room!.source).toBe(ada.session.text())
 })
-
-test('selective Undo after an incoming edit preserves the agent change', async () => {
-  const room = setup(), manual = await room.open()
-  await manual.setMode('manual-live')
-  manual.change(manual.text() + 'Private sentence.')
-  room.agent('Agent passage.', 'Improved by agent.')
-  await manual.pull()
-  manual.history('undo')
-  expect(manual.text()).toContain('Improved by agent.')
-  expect(manual.text()).not.toContain('Private sentence.')
-  await manual.flush()
-  expect(room.pushes()).toBe(0)
+test("Undo takes back one group at a time and only this person's edits", async () => {
+  const { db, disk } = await world(),
+    ada = new Tab(db, disk, "ada", "a", good),
+    bob = new Tab(db, disk, "bob", "b", good)
+  await ada.start()
+  await bob.start()
+  const { session } = ada,
+    add = (insert: string, group?: string) => session.change([{ from: session.text().length, to: session.text().length, insert }], group)
+  add("a", "typing 1")
+  add("b", "typing 1")
+  await bob.type(() => 0)
+  await bob.session.send()
+  await session.pull()
+  add("c", "typing 1")
+  add("d", "typing 2")
+  add("pasted")
+  add("again")
+  const start = db.content!
+  expect(session.history("undo")).toBe(`[b0]${start}abcdpasted`)
+  expect(session.history("undo")).toBe(`[b0]${start}abcd`)
+  expect(session.history("undo")).toBe(`[b0]${start}abc`)
+  expect(session.history("undo")).toBe(`[b0]${start}`)
+  expect(session.history("undo")).toBe(`[b0]${start}`)
+  expect(session.history("redo")).toBe(`[b0]${start}abc`)
+  add("e", "typing 1")
+  expect(session.history("undo")).toBe(`[b0]${start}abc`)
 })
-
-test('explicit Save waits for a rendered edit already in progress', async () => {
-  const room = setup(), manual = await room.open()
-  await manual.setMode('manual-live')
-  manual.setInputPending(true)
-  const saving = manual.checkpoint()
-  await Promise.resolve()
-  expect(room.pushes()).toBe(0)
-  manual.change(manual.text() + 'Rendered draft arriving.')
-  manual.setInputPending(false)
-  await saving
-  expect(room.text()).toContain('Rendered draft arriving.')
-  expect(manual.snapshot().pending).toBe(false)
+test("a private draft that is thrown away is no draft; Undo brings it back until the note is closed", async () => {
+  const { db, disk } = await world(),
+    ada = new Tab(db, disk, "ada", "a", good),
+    bob = new Tab(db, disk, "bob", "b", good)
+  for (const mode of ["manual-live", "manual"] as const) {
+    await ada.start(mode)
+    await bob.start()
+    await bob.type()
+    await bob.session.send()
+    await ada.session.pull(true)
+    const word = await ada.type(),
+      theirs = await bob.type()
+    await bob.session.send()
+    await ada.session.pull()
+    expect(ada.session.pending).toBe(true)
+    await ada.session.discard()
+    expect(ada.session.pending).toBe(false)
+    expect(ada.session.text()).toBe(ada.session.takenText())
+    expect(ada.session.text().includes(theirs)).toBe(mode === "manual-live")
+    expect(ada.session.history("undo")).toContain(word)
+    expect(ada.session.pending).toBe(true)
+    await ada.session.discard()
+    const before = db.room!.sequence
+    ada.crash()
+    await ada.start(mode)
+    expect(ada.session.pending).toBe(false)
+    expect(ada.session.text()).toBe(ada.session.takenText())
+    await ada.session.pull(true)
+    await ada.session.send(true)
+    expect(db.room!.sequence).toBe(before)
+    expect(ada.session.text()).toBe(db.room!.source)
+    ada.crash()
+  }
 })
-
-
-test('manual Save does not upload deleted private draft history', async () => {
-  const room = setup(), manual = await room.open()
-  await manual.setMode('manual-live')
-  manual.change(manual.text() + 'PRIVATE_DISCARDED_SENTENCE')
-  manual.change(manual.text().replace('PRIVATE_DISCARDED_SENTENCE', 'Approved sentence.'))
-  await manual.checkpoint()
-  expect(room.text()).toContain('Approved sentence.')
-  expect(room.payloads.join('')).not.toContain('PRIVATE_DISCARDED_SENTENCE')
+test("a passage changed on both sides keeps the shared text and gives the person theirs", async () => {
+  const { db, disk } = await world(),
+    ada = new Tab(db, disk, "ada", "a", good)
+  await ada.start()
+  await ada.type()
+  await ada.session.send()
+  const at = ada.session.text().indexOf("Two.")
+  ada.session.change([{ from: at, to: at + 4, insert: "Twenty." }])
+  await ada.session.persist()
+  ada.crash()
+  db.saveLive()
+  db.fold()
+  db.saveFile("bob", null, { op: "put", path: db.path, base: db.version, content: db.content!.replace("Two.", "Second.") })
+  await ada.start()
+  await ada.session.pull()
+  expect(ada.session.text()).toContain("Second.")
+  expect(ada.session.kept.map((clash) => clash.mine).join()).toContain("Twenty")
+  ada.crash()
+  await ada.start()
+  expect(ada.session.kept).toHaveLength(1)
 })
+test("text being composed stays as it is, also when the note is started again, and what came in meanwhile follows", async () => {
+  const { db, disk } = await world(),
+    ada = new Tab(db, disk, "ada", "a", good),
+    bob = new Tab(db, disk, "bob", "b", good)
+  await ada.start()
+  await bob.start()
+  await ada.type()
+  await ada.session.send()
+  await bob.session.pull()
+  void ada.session.holdIncoming(true)
+  const composing = await ada.type(),
+    screen = ada.session.text()
+  await bob.type()
+  await bob.session.send()
+  await ada.session.pull()
+  await ada.session.send()
+  expect(ada.session.text()).toBe(screen)
+  expect(db.room!.source).toContain(composing)
+  db.saveLive()
+  db.fold()
+  await bob.type()
+  await bob.session.send()
+  const more = await ada.type(),
+    later = ada.session.text()
+  await ada.session.send()
+  await ada.session.pull()
+  expect(ada.session.text()).toBe(later)
+  expect(ada.session.pending).toBe(true)
+  await ada.session.holdIncoming(false)
+  await ada.session.send()
+  await ada.session.pull()
+  for (const word of [composing, more, "[b0]", "[b1]"]) expect(ada.session.text().split(word)).toHaveLength(2)
+  expect(ada.session.text()).toBe(db.room!.source)
+  expect(ada.session.pending).toBe(false)
+})
+test("a Save pressed offline goes out later with exactly what it covered, also after a reload and when the note was started again", async () => {
+  const { db, disk } = await world(),
+    line = { lost: (): "request" | null => (online ? null : "request") }
+  let online = true
+  const ada = new Tab(db, disk, "ada", "a", line),
+    bob = new Tab(db, disk, "bob", "b", good)
+  await ada.start("manual-live")
+  await bob.start()
+  await bob.type()
+  await bob.session.send()
+  await ada.session.pull()
+  online = false
+  const saved = await ada.type()
+  await ada.session.send(true).catch(() => {})
+  const later = await ada.type()
+  expect(ada.session.sending).toBe(true)
+  ada.crash()
+  db.saveLive()
+  db.fold()
+  await bob.type()
+  await bob.session.send()
+  online = true
+  await ada.start()
+  await ada.session.send()
+  expect(db.room!.source).toContain(saved)
+  expect(db.room!.source).not.toContain(later)
+  for (const word of [saved, later, "[b0]", "[b1]"]) expect(ada.session.text().split(word)).toHaveLength(2)
+  expect([ada.session.sending, ada.session.pending]).toEqual([false, true])
+})
+test("what was typed in Live still goes out after switching to Manual offline; what comes after stays private", async () => {
+  const { db, disk } = await world(),
+    line = { lost: (): "request" | null => (online ? null : "request") }
+  let online = true
+  const ada = new Tab(db, disk, "ada", "a", line)
+  await ada.start()
+  await ada.type()
+  await ada.session.send()
+  online = false
+  const live = await ada.type()
+  await ada.session.setMode("manual")
+  const draft = await ada.type()
+  online = true
+  await ada.session.send()
+  expect(db.room!.source).toContain(live)
+  expect(db.room!.source).not.toContain(draft)
+})
+const play =
+  (modes: ("live" | "manual-live" | "manual")[], diskFails = 0) =>
+  async () => {
+    // LIVE_GAMES_MS=120000 plays for two minutes: run it that long after changing the session, the journal or the function.
+    const until = Date.now() + Number(process.env.LIVE_GAMES_MS ?? 2_000),
+      totals = { held: 0, games: 0, words: 0, crashes: 0, restarts: 0, kept: 0, versions: 0 }
+    while (Date.now() < until) {
+      const { db, disk } = await world(),
+        random = Math.random,
+        wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+      const speed = random() * 2
+      db.between = () => wait(random() * speed)
+      let calm = false
+      const network: Network = { lost: () => (calm || random() > 0.12 ? null : random() < 0.5 ? "request" : "reply") }
+      const tabs = ["ada", "ada", "bob"].map((user, index) => new Tab(db, disk, user, "abc"[index], network))
+      await Promise.all(tabs.map((tab, index) => tab.start(modes[index])))
+      for (const tab of tabs) {
+        let failed = false
+        tab.diskFails = () => (failed = !failed && !calm && random() < diskFails)
+      }
+      const outside: string[] = [],
+        leaks: string[] = []
+      const settle = async (work: Promise<unknown>): Promise<void> => {
+        try {
+          await work
+        } catch (error) {
+          if (!(error instanceof LiveRemoteError)) throw error
+        }
+      }
+      let busy = true
+      const typists = tabs.map(async (tab) => {
+        for (let round = 0; round < 25; round++) {
+          await tab.type()
+          const session = tab.session,
+            work = random()
+          if (random() < 0.15) {
+            totals.held++
+            void settle(session.holdIncoming(!tab.holding))
+          }
+          const manual = session.mode !== "live",
+            save = manual && work < 0.15
+          if (save || (!manual && work < 0.5)) tab.shared = tab.n
+          const sent = settle(
+            work < 0.5 ? session.send(save) : work < 0.7 ? session.pull(manual && work < 0.6 ? true : undefined) : Promise.resolve(),
+          )
+          if (random() < 0.08) {
+            await wait(random() * 3)
+            tab.crash()
+            totals.crashes++
+            await wait(1)
+            await tab.start()
+          } else if (random() < 0.7) await sent
+          await wait(random() * 3)
+        }
+      })
+      const others = (async () => {
+        while (busy) {
+          await wait(random() * 12)
+          const chance = random(),
+            everywhere = `${db.room?.source ?? ""}${db.content}`
+          for (const tab of tabs)
+            if (tab.session.mode !== "live")
+              for (let n = tab.shared; n < tab.n; n++) if (everywhere.includes(`[${tab.name}${n}]`)) leaks.push(`[${tab.name}${n}]`)
+          if (chance < 0.4) db.saveLive()
+          else if (chance < 0.5) {
+            db.saveLive()
+            if (db.room) totals.restarts++
+            db.fold()
+          } else if (chance < 0.7) {
+            const word = `[out${outside.length}]`
+            if (db.saveFile("bob", null, { op: "put", path: db.path, base: db.version, content: `${db.content}${word}\n` }).status === "saved")
+              outside.push(word)
+          } else if (chance < 0.75) {
+            db.enabled = false
+            await wait(3)
+            db.enabled = true
+          } else if (chance < 0.8) {
+            db.archive()
+            await wait(3)
+            db.archived = false
+          }
+        }
+      })()
+      await Promise.all(typists)
+      busy = false
+      await others
+      calm = true
+      for (const tab of tabs) await tab.session.holdIncoming(false)
+      for (let round = 0; round < 6; round++)
+        for (const tab of tabs) {
+          await tab.session.pull(true)
+          await tab.session.send(true)
+        }
+      db.saveLive()
+      const kept = tabs.flatMap((tab) => tab.session.kept.map((clash) => clash.mine)).join("\n"),
+        problems = leaks.map((word) => `${word} was shared before Save`)
+      for (const tab of tabs) {
+        if (tab.disturbed) problems.push(`${tab.name} changed while composing`)
+        if (tab.session.pending) problems.push(`${tab.name} still pending`)
+        if (tab.session.text() !== db.content) problems.push(`${tab.name} differs`)
+      }
+      for (const word of [...tabs.flatMap((tab) => tab.durable), ...outside]) {
+        const count = db.content!.split(word).length - 1
+        if (count > 1 || (count === 0 && !kept.includes(word))) problems.push(`${word} ${count} times`)
+      }
+      if (db.bytes !== new TextEncoder().encode(db.content!).length) problems.push("size drifted")
+      totals.games++
+      totals.words += tabs.reduce((sum, tab) => sum + tab.durable.length, 0)
+      totals.kept += tabs.reduce((sum, tab) => sum + tab.session.kept.length, 0)
+      totals.versions += db.versions.length
+      expect(problems).toEqual([])
+      for (const tab of tabs) tab.crash()
+    }
+    if (process.env.LIVE_GAMES_MS) console.log(modes.join(), totals)
+  }
+test(
+  "many tabs, crashes, lost answers, restarts and outside saves: nothing that reached the journal is lost or doubled",
+  play(["live", "live", "live"]),
+  200_000,
+)
+test("the same with private drafts: they are shared by Save and by nothing else", play(["manual", "live", "manual-live"]), 200_000)
+test("the same while storage in the browser fails now and then, but not twice in a row", play(["live", "manual-live", "live"], 0.1), 200_000)

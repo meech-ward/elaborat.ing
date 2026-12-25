@@ -1,176 +1,158 @@
-import { z } from 'zod/mini'
-import { LiveStateSchema } from './remote'
-import type { LiveState } from '../../../shared/live-note'
-import type { SyncMode } from './mode'
+/**
+ * One journal is one writer's copy of one note: the shared document as this
+ * device last knew it, what was typed here since, and the batch whose answer
+ * is still missing. Every change of it is one strict transaction.
+ */
+import type { Clash } from "../../../shared/text-merge"
+export type SyncMode = "live" | "manual-live" | "manual"
+/** `session` is null until the note's room exists. `seed_version` is the saved version its first text came from. */
+export type KnownRoom = {
+  session: string | null
+  seed_version: number
+  sequence: number
+  saved_version: number
+  saved_sequence: number
+  snapshot: Uint8Array
+}
+/** Sent again exactly like this until it is answered: the server recognises it by its id. `upTo` is the last edit in it. */
+export type Batch = { id: string; session: string; update: string; upTo: number }
+type Edit = { id: string; room: string; order: number; update: Uint8Array }
+/**
+ * `shown`: in Manual, the shared document as the person last took it in.
+ * `approved`: the last edit of a private draft that a Save covered and that has not arrived.
+ * `kept`: passages changed here and elsewhere at once, until the person settles them.
+ * `drafts`: unsaved drafts of the ordinary editor that are in the note already.
+ */
+export type Stored = {
+  room: KnownRoom
+  shown: Uint8Array | null
+  mode: SyncMode
+  approved: number | null
+  kept: Clash[]
+  drafts: string[]
+  edits: Edit[]
+  batch: Batch | null
+}
+type Document = Pick<Stored, "room" | "shown" | "mode" | "approved" | "kept" | "drafts">
+/** Whether a journal holds something the server may not have. */
+export const holdsText = ({ edits, batch, kept }: Stored) => edits.length > 0 || batch !== null || kept.length > 0
 
-export type JournalRecord = { id: string; room: string; update: Uint8Array; pending: boolean; publish?: boolean; generation?: number; order?: number }
-export type JournalSettings = { mode: SyncMode; applied: number; reviewed: string; unseen: number; activity: string | null }
-const Settings = z.object({ mode: z.enum(['live', 'manual-live', 'manual']), applied: z.number(), reviewed: z.string(), unseen: z.number(), activity: z.nullable(z.string()) })
-export type PendingBatch = { id: string; update: string; records: string[] }
-export class LiveStorageError extends Error {
-  constructor(cause: unknown) {
-    super('Live recovery storage is unavailable. Export the current note before closing it.', { cause })
+const answer = <T>(request: IDBRequest<T>) =>
+  new Promise<T>((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result)
+    request.onerror = () => reject(request.error)
+  })
+/**
+ * The page's connection to its journals. A phone may close it while the app is
+ * in the background, so after a failure the next use opens it again.
+ */
+export class LiveDatabase {
+  private opening: Promise<IDBDatabase> | null = null
+  constructor(private readonly factory: IDBFactory = indexedDB) {}
+  get(): Promise<IDBDatabase> {
+    if (this.opening) return this.opening
+    const request = this.factory.open("elaborating-live-notes", 3)
+    request.onupgradeneeded = ({ oldVersion }) => {
+      if (oldVersion < 2) {
+        request.result.createObjectStore("updates", { keyPath: "id" }).createIndex("room", "room")
+        request.result.createObjectStore("batches")
+        request.result.createObjectStore("rooms")
+      }
+      request.result.createObjectStore("notes")
+    }
+    const opening = answer(request)
+    this.opening = opening
+    opening.then(
+      (db) => {
+        db.onversionchange = db.onclose = () => this.reset()
+      },
+      () => this.reset(),
+    )
+    return opening
+  }
+  reset() {
+    void this.opening?.then((db) => db.close()).catch(() => {})
+    this.opening = null
+  }
+  /** What this device remembers about a note for an account, whichever tab it is open in: what the person last looked at. */
+  async recall<T>(scope: string, fileId: string): Promise<T | null> {
+    const notes = (await this.get()).transaction("notes", "readonly").objectStore("notes")
+    return (await answer<T | undefined>(notes.get(JSON.stringify([scope, fileId])))) ?? null
+  }
+  async keep(scope: string, fileId: string, value: unknown): Promise<void> {
+    const notes = (await this.get()).transaction("notes", "readwrite").objectStore("notes")
+    await answer(notes.put(value, JSON.stringify([scope, fileId])))
   }
 }
-const Batch = z.object({ id: z.uuid(), update: z.string(), records: z.array(z.uuid()) })
-const openings = new WeakMap<IDBFactory, Promise<IDBDatabase>>()
 
-function database(factory: IDBFactory = indexedDB): Promise<IDBDatabase> {
-  let opening = openings.get(factory)
-  if (opening) return opening
-  opening = new Promise((resolve, reject) => {
-    const request = factory.open('elaborating-live-notes', 2)
-    request.onupgradeneeded = () => {
-      if (!request.result.objectStoreNames.contains('updates')) {
-        const updates = request.result.createObjectStore('updates', { keyPath: 'id' })
-        updates.createIndex('room', 'room')
-        request.result.createObjectStore('batches')
-      }
-      request.result.createObjectStore('rooms')
-    }
-    request.onerror = () => { openings.delete(factory); reject(new LiveStorageError(request.error)) }
-    request.onsuccess = () => {
-      const db = request.result
-      db.onversionchange = () => { db.close(); openings.delete(factory) }
-      resolve(db)
-    }
-  })
-  openings.set(factory, opening)
-  return opening
-}
-
-function committed(transaction: IDBTransaction): Promise<void> {
-  return new Promise((resolve, reject) => {
-    transaction.oncomplete = () => resolve()
-    transaction.onabort = () => reject(new LiveStorageError(transaction.error))
-    transaction.onerror = () => reject(new LiveStorageError(transaction.error))
-  })
-}
-
-/** Incremental recovery records are partitioned by account, file and room epoch. */
 export class LiveJournal {
-  constructor(readonly room: string, private factory?: IDBFactory) {}
-  async remember(state: LiveState, settings?: JournalSettings): Promise<void> {
-    const db = await database(this.factory)
-    const tx = db.transaction('rooms', 'readwrite')
-    tx.objectStore('rooms').put({ state, settings, seen: Date.now() }, this.room)
-    await committed(tx)
-  }
-  async remembered(): Promise<{ state: LiveState; settings?: JournalSettings } | null> {
-    const db = await database(this.factory)
-    const tx = db.transaction('rooms', 'readonly')
-    const request = tx.objectStore('rooms').get(this.room)
-    await committed(tx)
-    if (!request.result) return null
-    return z.object({ state: LiveStateSchema, settings: z.optional(Settings) }).parse(request.result)
-  }
-  static async entries(scope: string, fileId: string, factory?: IDBFactory): Promise<{ key: string; state: LiveState; seen: number }[]> {
-    const db = await database(factory)
-    const tx = db.transaction('rooms', 'readonly')
-    const keys = tx.objectStore('rooms').getAllKeys(), values = tx.objectStore('rooms').getAll()
-    await committed(tx)
-    return keys.result.flatMap((key, index) => {
-      if (typeof key !== 'string') return []
-      let identity: unknown
-      try { identity = JSON.parse(key) } catch { return [] }
-      if (!Array.isArray(identity) || identity[0] !== scope || identity[1] !== fileId) return []
-      const parsed = z.object({ state: LiveStateSchema, seen: z.number() }).safeParse(values.result[index])
-      return parsed.success ? [{ key, state: parsed.data.state, seen: parsed.data.seen }] : []
-    }).sort((a, b) => b.seen - a.seen)
-  }
-  static async rooms(scope: string, fileId: string, factory?: IDBFactory): Promise<LiveState[]> {
-    const db = await database(factory)
-    const tx = db.transaction('rooms', 'readonly')
-    const store = tx.objectStore('rooms')
-    const keys = store.getAllKeys(), values = store.getAll()
-    await committed(tx)
-    return keys.result.flatMap((key, index) => {
-      if (typeof key !== 'string') return []
-      let identity: unknown
-      try { identity = JSON.parse(key) } catch { return [] }
-      if (!Array.isArray(identity) || identity[0] !== scope || identity[1] !== fileId) return []
-      const record = z.object({ state: LiveStateSchema, seen: z.number() }).safeParse(values.result[index])
-      return record.success ? [record.data] : []
-    }).sort((a, b) => b.seen - a.seen).map(record => record.state)
-  }
-  async append(update: Uint8Array, pending: boolean, publish = pending, generation = 0): Promise<void> {
-    const db = await database(this.factory)
-    const tx = db.transaction(['updates', 'batches'], 'readwrite', { durability: 'strict' })
-    // Allocate order in the same transaction as the update. UUID key order
-    // cannot preserve causal dependencies when a long offline queue is split.
-    const metadata = tx.objectStore('batches')
-    const counterKey = `order:${this.room}`
-    const counter = metadata.get(counterKey)
-    counter.onsuccess = () => {
-      try {
-        const order = typeof counter.result === 'number' ? counter.result + 1 : 1
-        metadata.put(order, counterKey)
-        tx.objectStore('updates').add({ id: crypto.randomUUID(), room: this.room, update, pending, publish, generation, order } satisfies JournalRecord)
-      } catch { tx.abort() }
+  constructor(
+    private readonly db: LiveDatabase,
+    readonly key: string,
+  ) {}
+  private async write(work: (updates: IDBObjectStore, batches: IDBObjectStore, rooms: IDBObjectStore) => void): Promise<void> {
+    try {
+      const tx = (await this.db.get()).transaction(["updates", "batches", "rooms"], "readwrite", { durability: "strict" })
+      work(tx.objectStore("updates"), tx.objectStore("batches"), tx.objectStore("rooms"))
+      await new Promise<void>((resolve, reject) => {
+        tx.oncomplete = () => resolve()
+        tx.onabort = tx.onerror = () => reject(tx.error ?? new Error("The browser did not store this."))
+      })
+    } catch (error) {
+      this.db.reset()
+      throw error
     }
-    await committed(tx)
   }
-  /** Replace captured private operations with one garbage-collected current-state update.
-   * Later input retains its private records. An uncertain earlier batch is untouched. */
-  async publishSnapshot(update: Uint8Array, generation: number): Promise<void> {
-    const db = await database(this.factory)
-    const tx = db.transaction(['updates', 'batches'], 'readwrite', { durability: 'strict' })
-    const updates = tx.objectStore('updates'), batches = tx.objectStore('batches')
-    const captured = updates.index('room').getAll(this.room)
-    captured.onsuccess = () => {
-      for (const record of captured.result as JournalRecord[]) {
-        if (record.pending && (record.generation ?? 0) <= generation) updates.put({ ...record, pending: false, publish: false })
+  async load(): Promise<Stored | null> {
+    const tx = (await this.db.get()).transaction(["updates", "batches", "rooms"], "readonly")
+    const [document, edits, batch] = await Promise.all([
+      answer<Document | undefined>(tx.objectStore("rooms").get(this.key)),
+      answer<Edit[]>(tx.objectStore("updates").index("room").getAll(this.key)),
+      answer<Batch | undefined>(tx.objectStore("batches").get(this.key)),
+    ])
+    return document ? { ...document, edits: edits.sort((a, b) => a.order - b.order), batch: batch ?? null } : null
+  }
+  private record({ order, update }: { order: number; update: Uint8Array }): Edit {
+    return { id: `${this.key}#${order}`, room: this.key, order, update }
+  }
+  append(edit: { order: number; update: Uint8Array }) {
+    return this.write((updates) => {
+      updates.put(this.record(edit))
+    })
+  }
+  setBatch(batch: Batch) {
+    return this.write((_, batches) => {
+      batches.put(batch, this.key)
+    })
+  }
+  remember(document: Document) {
+    return this.write((_updates, _batches, rooms) => {
+      rooms.put(document, this.key)
+    })
+  }
+  /** Exactly this and nothing else, all or nothing: after an answer, for another document, and when storage works again. */
+  replace(document: Document, edits: readonly { order: number; update: Uint8Array }[], batch: Batch | null) {
+    return this.write((updates, batches, rooms) => {
+      const records = edits.map((edit) => this.record(edit)),
+        ids = new Set<IDBValidKey>(records.map(({ id }) => id))
+      const known = updates.index("room").getAllKeys(this.key)
+      known.onsuccess = () => {
+        for (const id of known.result) if (!ids.has(id)) updates.delete(id)
       }
-    }
-    const key = `order:${this.room}`, counter = batches.get(key)
-    counter.onsuccess = () => {
-      const order = typeof counter.result === 'number' ? counter.result + 1 : 1
-      batches.put(order, key)
-      updates.add({ id: crypto.randomUUID(), room: this.room, update, pending: true, publish: true, generation, order } satisfies JournalRecord)
-    }
-    await committed(tx)
+      for (const record of records) updates.put(record)
+      if (batch) batches.put(batch, this.key)
+      else batches.delete(this.key)
+      rooms.put(document, this.key)
+    })
   }
-  async read(): Promise<{ records: JournalRecord[]; batch: PendingBatch | null }> {
-    const db = await database(this.factory)
-    const tx = db.transaction(['updates', 'batches'], 'readonly')
-    const updates = tx.objectStore('updates').index('room').getAll(this.room)
-    const batch = tx.objectStore('batches').get(this.room)
-    await committed(tx)
-    const records = updates.result as JournalRecord[]
-    if (records.some(record => record.room !== this.room || !(record.update instanceof Uint8Array) || typeof record.pending !== 'boolean'))
-      throw new Error('The live recovery journal is invalid. Export the current note before continuing.')
-    const parsed = batch.result == null ? null : Batch.parse(batch.result)
-    return { records: records.sort((a, b) => (a.order ?? 0) - (b.order ?? 0)), batch: parsed }
-  }
-  async setBatch(batch: PendingBatch): Promise<void> {
-    const db = await database(this.factory)
-    const tx = db.transaction('batches', 'readwrite', { durability: 'strict' })
-    tx.objectStore('batches').put(batch, this.room)
-    await committed(tx)
-  }
-  async acknowledge(batch: PendingBatch): Promise<void> {
-    const db = await database(this.factory)
-    const tx = db.transaction(['updates', 'batches'], 'readwrite', { durability: 'strict' })
-    const updates = tx.objectStore('updates')
-    for (const id of batch.records) {
-      const request = updates.get(id)
-      request.onsuccess = () => {
-        const record = request.result as JournalRecord | undefined
-        if (record?.room === this.room) updates.put({ ...record, pending: false })
+  remove() {
+    return this.write((updates, batches, rooms) => {
+      const known = updates.index("room").getAllKeys(this.key)
+      known.onsuccess = () => {
+        for (const id of known.result) updates.delete(id)
       }
-    }
-    tx.objectStore('batches').delete(this.room)
-    await committed(tx)
-  }
-  /** Delete only acknowledged records included in this exact encoded snapshot. */
-  async compact(records: JournalRecord[], snapshot: Uint8Array): Promise<void> {
-    const acknowledged = records.filter(record => !record.pending)
-    if (acknowledged.length < 128) return
-    const db = await database(this.factory)
-    const tx = db.transaction('updates', 'readwrite', { durability: 'strict' })
-    const updates = tx.objectStore('updates')
-    for (const record of acknowledged) updates.delete(record.id)
-    updates.add({ id: crypto.randomUUID(), room: this.room, update: snapshot, pending: false } satisfies JournalRecord)
-    await committed(tx)
+      batches.delete(this.key)
+      rooms.delete(this.key)
+    })
   }
 }

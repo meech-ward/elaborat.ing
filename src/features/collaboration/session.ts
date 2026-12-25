@@ -1,339 +1,575 @@
-import * as Y from 'yjs'
-import { applyLiveEdits, changesFromDelta, createLiveDocument, decodeBytes, encodeBytes, LIVE_LOCAL, LIVE_REMOTE,
-  replacementEdit, LIVE_UPDATE_LIMIT, type LiveState, type TextChange, type TextEdit, validateLiveDocument } from '../../../shared/live-note'
-import { LiveJournal, LiveStorageError } from './journal'
-import { LiveRemoteError, type LiveRemote } from './remote'
-import { receivesLive, type SyncMode } from './mode'
+import * as Y from "yjs"
+import {
+  applyTextChanges,
+  changesFromDelta,
+  decodeBytes,
+  encodeBytes,
+  hydrateLiveRoom,
+  LIVE_LOCAL,
+  LIVE_REMOTE,
+  LIVE_UPDATE_LIMIT,
+  seedLiveDocument,
+  type LiveRead,
+  type LiveRoom,
+} from "../../../shared/live-note"
+import { holdsText, type Batch, type KnownRoom, type LiveJournal, type Stored, type SyncMode } from "./journal"
+import { mergeText, textChanges, type Clash, type Merge, type TextChange } from "../../../shared/text-merge"
 
-export type LiveStatus = {
-  state: 'connecting' | 'synced' | 'syncing' | 'offline' | 'error' | 'ended'
-  pending: boolean; durable: boolean; queued: boolean; mode: SyncMode
-  incoming: boolean; unseen: number; error: string | null; activity: string | null
+/** The codes of supabase/functions/_shared/liveNotes.ts. */
+export type LiveCode =
+  "off" | "changed" | "writer" | "busy" | "passage" | "access" | "archived" | "limit" | "account-limit" | "too-large" | "invalid" | "failed"
+export class LiveRemoteError extends Error {
+  constructor(
+    readonly code: LiveCode | "network",
+    message: string = code,
+  ) {
+    super(message)
+  }
 }
+export interface LiveRemote {
+  /** The note's room; only what is newer than `since` when that is enough. */
+  read(since?: { session: string; sequence: number }): Promise<LiveRead>
+  /** The same after starting the room and taking in what was saved outside it. */
+  open(): Promise<LiveRead>
+  push(session: string, mutation: string, update: string): Promise<{ sequence: number }>
+}
+/** Refusals that say for certain that a batch did not arrive and will not. Any other failure leaves that open. */
+const REFUSED = new Set<string>(["changed", "writer", "too-large", "invalid", "limit"])
+/** Refusals that last until someone does something about them. */
+const STOPS = new Set<string>(["access", "archived", "off", "limit", "too-large", "invalid"])
+const textOf = (doc: Y.Doc) => doc.getText("source").toString()
+const documentOf = (state: Uint8Array) => {
+  const doc = new Y.Doc()
+  Y.applyUpdate(doc, state)
+  doc.getText("source")
+  return doc
+}
+const cloneOf = (doc: Y.Doc) => documentOf(Y.encodeStateAsUpdate(doc))
+
+/** The text a journal holds, as its editor would show it. */
+export function storedText({ room, shown, edits }: Stored): string {
+  const doc = documentOf(shown ?? room.snapshot)
+  for (const edit of edits) Y.applyUpdate(doc, edit.update)
+  return textOf(doc)
+}
+
+/** Exact changes, with offsets into `before`. `remote` is anything this person did not just type. */
 export type LiveTextEvent = { before: string; text: string; changes: TextChange[]; remote: boolean }
-const RECOVERY = Symbol('recovery')
 
-/** Each tab owns its private journal. Only explicitly authorized records can leave it. */
 export class LiveSession {
-  readonly doc = createLiveDocument()
-  private readonly server = createLiveDocument()
-  readonly undo = new Y.UndoManager(this.doc.getText('source'), { trackedOrigins: new Set([LIVE_LOCAL]), captureTimeout: 500 })
-  readonly sessionId: string
-  readonly journal: LiveJournal
-  private status: LiveStatus = { state: 'connecting', pending: false, durable: true, queued: false, mode: 'live', incoming: false, unseen: 0, error: null, activity: null }
-  private listeners = new Set<() => void>()
-  private textListeners = new Set<(event: LiveTextEvent) => void>()
-  private sequence = 0
-  private generation = 0
-  private applied = 0
-  private reviewed = ''
-  private metadata: LiveState
-  private own = new Set<string>()
-  private lastText = ''
-  private writes: { update: Uint8Array; pending: boolean; publish: boolean; generation: number }[] = []
-  private writing: Promise<void> | null = null
-  private remembering: Promise<void> = Promise.resolve()
-  private sending: Promise<void> | null = null
-  private pulling: Promise<void> | null = null
-  private pullAgain = false
-  private timer: ReturnType<typeof setTimeout> | undefined
-  private checkpointTimer: ReturnType<typeof setTimeout> | undefined
-  private checkpointMax: ReturnType<typeof setTimeout> | undefined
-  private disconnect: (() => void) | undefined
-  private disposed = false
-  private failureDelay = 1000
-  private checkpointing: Promise<void> | null = null
+  /**
+   * The text on screen with its undo history, and the shared document as this
+   * device knows it. All three are replaced when the note was started again:
+   * `onReplaced` says so, before the change of text that comes with it.
+   */
+  doc!: Y.Doc
+  undo!: Y.UndoManager
+  private server!: Y.Doc
+  private known!: Omit<KnownRoom, "snapshot">
+  /** Passages of this device that lost their place, until the person settles them. */
+  kept: Clash[] = []
+  /** In Manual, a document that replaced the known one waits here until the person asks for updates or saves. */
+  private ahead: LiveRead | null = null
+  /** In Manual, the shared document as the person last took it in. Their screen is this and their own edits. */
+  private shown: Uint8Array | null = null
+  /** While someone composes text in a source editor, nothing may change under it. */
+  private holding = false
+  private batch: Batch | null = null
+  /** Unsaved drafts of the ordinary editor that are in the note already, by the names their owner gave them. */
+  private drafts: readonly string[] = []
+  /** The next write to the journal puts everything there at once. */
+  private whole = false
+  /** The last edit of a private draft that a Save covers. It is sent when it can be, and nothing after it is. */
+  private approved: number | null = null
+  /** Typed here and not acknowledged: the journal's edits, by order. */
+  private unsent: { order: number; update: Uint8Array }[] = []
+  private typed: Uint8Array[] = []
+  private order = 0
+  private writing: Promise<void> = Promise.resolve()
+  /** The journal holds everything typed here. False while this browser's storage fails: keep the page open. */
+  stored = true
+  private turn: Promise<unknown> = Promise.resolve()
+  private last = ""
+  /** Why the server takes nothing from here until something changes. The text typed here is kept. */
+  stopped: LiveCode | null = null
+  /** From the newest answer: this person may change the note. */
+  canEdit = true
+  /** In Manual: the shared text is not what the person last took in. */
+  incoming = false
+  /** Where the note is now, from the newest answer. Null before the first. */
+  path: string | null = null
+  private taken = ""
+  private readonly textListeners = new Set<(event: LiveTextEvent) => void>()
+  private readonly replacedListeners = new Set<() => void>()
   private group: string | undefined
-  private needsCheckpoint = false
-  private inputPending = false
-  private inputWaiters = new Set<() => void>()
-  private readonly resume = () => { void this.pull().then(() => this.flush()).catch(error => this.failed(error)) }
 
-  constructor(readonly remote: LiveRemote, scope: string, state: LiveState, readonly writer: string = crypto.randomUUID()) {
-    this.sessionId = state.session_id
-    this.metadata = state
-    this.journal = new LiveJournal(JSON.stringify([scope, state.file_id, state.session_id, writer]))
-    this.doc.getText('source').observe((event, transaction) => {
-      const text = this.text(), before = this.lastText
-      this.lastText = text
-      if (transaction.origin === RECOVERY) return
-      const remote = transaction.origin === LIVE_REMOTE
-      for (const listener of this.textListeners) listener({ before, text, changes: changesFromDelta(event.delta), remote })
+  private constructor(
+    private readonly remote: LiveRemote,
+    private readonly journal: LiveJournal,
+    public mode: SyncMode,
+  ) {}
+  /**
+   * Opens without the network: from the journal, or from the saved text, which
+   * every device turns into the same document. Text the journal still holds
+   * keeps the mode it was typed in, so a private draft is never sent because
+   * the person has since chosen Live: read `mode` afterwards.
+   */
+  static async open(
+    remote: LiveRemote,
+    journal: LiveJournal,
+    saved: { version: number; content: string },
+    mode: SyncMode = "live",
+  ): Promise<LiveSession> {
+    const session = new LiveSession(remote, journal, mode),
+      stored = await journal.load()
+    // Without text of its own a journal is only a cache, and the saved copy on this device may be newer.
+    if (stored && (holdsText(stored) || stored.room.saved_version >= saved.version)) {
+      if (holdsText(stored)) session.mode = stored.mode
+      session.kept = stored.kept
+      session.drafts = stored.drafts
+      session.batch = stored.batch
+      session.approved = stored.approved
+      session.unsent = stored.edits
+      session.order = stored.edits.at(-1)?.order ?? 0
+      const { snapshot, ...known } = stored.room
+      session.shown = session.mode === "manual" ? (stored.shown ?? snapshot) : null
+      const server = documentOf(snapshot),
+        doc = documentOf(session.shown ?? snapshot)
+      for (const edit of stored.edits) Y.applyUpdate(doc, edit.update)
+      session.use(server, doc, known)
+      // A private draft that was thrown away: its edits add up to nothing.
+      if (stored.edits.length && !session.pending) {
+        session.unsent = []
+        if (!stored.kept.length) session.mode = mode
+        session.shown = session.mode === "manual" ? (session.shown ?? snapshot) : null
+        session.use(server, documentOf(session.shown ?? snapshot), known)
+        await session.store(() => journal.replace(session.document(), [], null))
+      } else if (session.mode !== stored.mode) await session.store(() => journal.remember(session.document()))
+    } else {
+      const server = seedLiveDocument(saved.content)
+      if (mode === "manual") session.shown = Y.encodeStateAsUpdate(server)
+      session.use(server, cloneOf(server), {
+        session: null,
+        seed_version: saved.version,
+        sequence: 0,
+        saved_version: saved.version,
+        saved_sequence: 0,
+      })
+      await session.store(() => journal.remember(session.document()))
+    }
+    return session
+  }
+  private use(server: Y.Doc, doc: Y.Doc, known: Omit<KnownRoom, "snapshot">) {
+    this.server = server
+    this.doc = doc
+    this.known = known
+    this.last = textOf(doc)
+    this.look()
+    doc.getText("source").observe((event, transaction) => {
+      const before = this.last,
+        text = textOf(doc)
+      this.last = text
+      this.tell({ before, text, changes: changesFromDelta(event.delta), remote: transaction.origin === LIVE_REMOTE })
     })
-    this.doc.on('update', (update: Uint8Array, origin: unknown) => {
-      if (origin === RECOVERY || this.disposed) return
-      const pending = origin !== LIVE_REMOTE, publish = pending && this.status.mode === 'live'
-      this.writes.push({ update, pending, publish, generation: ++this.generation })
-      if (pending) this.setStatus({ state: publish ? 'syncing' : this.status.state, pending: true, durable: this.status.pending ? this.status.durable : false, queued: this.status.queued || publish })
-      void this.persist().then(() => {
-        if (!this.writes.length) this.setStatus({ durable: true })
-        if (publish) this.schedule()
-      }).catch(error => this.failed(error))
-    })
-  }
-  setInputPending(pending: boolean) {
-    this.inputPending = pending
-    if (!pending) { for (const resolve of this.inputWaiters) resolve(); this.inputWaiters.clear() }
-  }
-  whenInputSettled() { return this.inputPending ? new Promise<void>(resolve => this.inputWaiters.add(resolve)) : Promise.resolve() }
-  snapshot = () => this.status
-  subscribe = (listener: () => void) => { this.listeners.add(listener); return () => this.listeners.delete(listener) }
-  onText(listener: (event: LiveTextEvent) => void) { this.textListeners.add(listener); return () => this.textListeners.delete(listener) }
-  text() { return this.doc.getText('source').toString() }
-  serverText() { return this.server.getText('source').toString() }
-  review() { return { before: this.reviewed, after: this.serverText(), activity: this.status.activity } }
-  async keep() { await this.persist(); await this.remember() }
-  private setStatus(next: Partial<LiveStatus>) {
-    const status = { ...this.status, ...next }
-    if (JSON.stringify(status) === JSON.stringify(this.status)) return
-    this.status = status
-    for (const listener of this.listeners) listener()
-  }
-  private remember() {
-    const state = { ...this.metadata, sequence: this.sequence, snapshot_sequence: this.sequence, snapshot: encodeBytes(Y.encodeStateAsUpdate(this.server)), operations: [] }
-    const settings = { mode: this.status.mode, applied: this.applied, reviewed: this.reviewed, unseen: this.status.unseen, activity: this.status.activity }
-    this.remembering = this.remembering.catch(() => {}).then(() => this.journal.remember(state, settings))
-    return this.remembering
-  }
-  async open(state: LiveState) {
-    const [recovered, remembered] = await Promise.all([this.journal.read(), this.journal.remembered()])
-    if (this.disposed) return
-    if (remembered?.settings) {
-      const settings = remembered.settings
-      this.applied = settings.applied; this.reviewed = settings.reviewed
-      this.setStatus({ mode: settings.mode, unseen: settings.unseen, activity: settings.activity })
-    }
-    this.generation = recovered.records.reduce((highest, record) => Math.max(highest, record.generation ?? 0), 0)
-    for (const record of recovered.records) Y.applyUpdate(this.doc, record.update, RECOVERY)
-    if (recovered.batch) this.own.add(recovered.batch.id)
-    if (remembered) {
-      this.applyServer(remembered.state)
-      this.sequence = remembered.state.sequence
-    }
-    const fresh = !recovered.records.length
-    if (fresh) this.reviewed = this.textFrom(state)
-    this.applyState(state, RECOVERY, fresh)
-    validateLiveDocument(this.doc)
-    await this.journal.append(Y.encodeStateAsUpdate(this.doc), false)
-    await this.remember()
-    if (this.disposed) return
-    this.lastText = this.text()
-    await this.refreshPending()
-    if (!state.active) this.setStatus({ state: 'ended' })
-    this.disconnect = this.remote.subscribe(this.resume)
-    window.addEventListener('online', this.resume)
-    window.addEventListener('focus', this.resume)
-    document.addEventListener('visibilitychange', this.foreground)
-    if (state.active) this.schedule()
-  }
-  private textFrom(state: LiveState) {
-    const doc = createLiveDocument()
-    try {
-      if (state.snapshot) Y.applyUpdate(doc, decodeBytes(state.snapshot))
-      for (const operation of state.operations) if (operation.update) Y.applyUpdate(doc, decodeBytes(operation.update))
-      return doc.getText('source').toString()
-    } finally { doc.destroy() }
-  }
-  private foreground = () => { if (document.visibilityState === 'visible') this.resume() }
-  private applyServer(state: LiveState) {
-    this.server.transact(() => {
-      if (state.snapshot) Y.applyUpdate(this.server, decodeBytes(state.snapshot), LIVE_REMOTE)
-      for (const operation of state.operations) if (operation.update) Y.applyUpdate(this.server, decodeBytes(operation.update), LIVE_REMOTE)
-    }, LIVE_REMOTE)
-  }
-  private applyState(state: LiveState, origin: unknown = LIVE_REMOTE, initial = false) {
-    if (state.session_id !== this.sessionId || !state.active) {
-      this.setStatus({ state: 'ended', error: 'Live editing ended. Your recovery copy is kept on this device.' })
-      if (state.session_id !== this.sessionId) return
-    }
-    if (state.sequence < this.sequence) return
-    const previous = this.sequence
-    const newer = state.operations.filter(operation => operation.sequence > previous && !this.own.has(operation.mutation_id))
-    const ownCount = state.operations.filter(operation => operation.sequence > previous && this.own.has(operation.mutation_id)).length
-    const unseen = Math.max(0, state.sequence - previous - ownCount)
-    this.applyServer(state)
-    this.sequence = state.sequence; this.metadata = state
-    if (receivesLive(this.status.mode) || initial) {
-      Y.applyUpdate(this.doc, Y.encodeStateAsUpdate(this.server, Y.encodeStateVector(this.doc)), origin)
-      this.applied = state.sequence
-    } else if (!unseen && this.applied === previous) this.applied = state.sequence
-    const last = newer.at(-1)
-    this.setStatus({ incoming: this.applied < this.sequence,
-      unseen: initial ? 0 : this.status.unseen + unseen,
-      ...(last ? { activity: last.via_agent ? `Agent: ${last.label}` : `${last.actor_name ?? 'Someone'}: ${last.label || 'updated this note'}` } : {}),
+    this.undo?.destroy()
+    this.undo = new Y.UndoManager(doc.getText("source"), { trackedOrigins: new Set([LIVE_LOCAL]), captureTimeout: Infinity })
+    this.group = undefined
+    doc.on("update", (update: Uint8Array, origin: unknown) => {
+      if (origin !== LIVE_REMOTE) {
+        this.typed.push(update)
+        void this.persist().catch(() => {})
+      }
     })
   }
-  async setMode(mode: SyncMode, publishDraft = false) {
-    await this.whenInputSettled()
-    if (mode === 'live' && this.status.pending && !publishDraft) throw new Error('Choose Publish draft and switch to Live to send your private changes.')
-    if (mode === 'live' && this.status.pending) await this.publishDraft()
-    else await this.persist()
-    this.setStatus({ mode })
-    if (receivesLive(mode)) await this.pullIncoming()
-    await this.remember()
-    if (mode === 'live') this.schedule()
+  private look() {
+    this.taken = textOf(this.shown ? documentOf(this.shown) : this.server)
   }
-  async markReviewed(expected = this.serverText()) {
-    if (expected !== this.serverText()) throw new Error('More changes arrived. Refresh the comparison before marking it reviewed.')
-    this.reviewed = this.serverText()
-    this.setStatus({ unseen: 0 })
-    await this.remember()
+  private state() {
+    const { shown, mode, approved, kept, drafts } = this
+    return { shown, mode, approved, kept, drafts: [...drafts] }
   }
-  async pullIncoming() {
-    Y.applyUpdate(this.doc, Y.encodeStateAsUpdate(this.server, Y.encodeStateVector(this.doc)), LIVE_REMOTE)
-    this.applied = this.sequence
-    this.setStatus({ incoming: false })
-    await this.keep()
+  private document() {
+    const snapshot = Y.encodeStateAsUpdate(this.server)
+    this.size = snapshot.length
+    return { room: { ...this.known, snapshot }, ...this.state() }
   }
-  change(text: string, patches?: TextEdit[], group?: string) {
-    if (this.status.state === 'ended' || this.status.state === 'error') throw new Error(this.status.error ?? 'Live editing is unavailable.')
-    if (group !== undefined && group !== this.group) this.undo.stopCapturing()
+  private tell(event: LiveTextEvent) {
+    for (const listener of [...this.textListeners]) listener(event)
+  }
+  onText(listener: (event: LiveTextEvent) => void) {
+    this.textListeners.add(listener)
+    return () => {
+      this.textListeners.delete(listener)
+    }
+  }
+  onReplaced(listener: () => void) {
+    this.replacedListeners.add(listener)
+    return () => {
+      this.replacedListeners.delete(listener)
+    }
+  }
+  text() {
+    return textOf(this.doc)
+  }
+  /** What the note holds for everyone, which a person in Manual has not taken in yet. */
+  serverText() {
+    return this.ahead?.room ? textOf(hydrateLiveRoom(this.ahead.room)) : textOf(this.server)
+  }
+  /** The shared text as the person last took it in: in Manual without the updates that wait. */
+  takenText() {
+    return this.taken
+  }
+  /**
+   * Never refused: whatever the server says, this text is the person's. The caller checks the size limit first.
+   * Edits with the same `group` are one step of Undo; an edit without one is a step of its own.
+   */
+  change(changes: readonly TextChange[], group?: string) {
+    if (group === undefined || group !== this.group) this.undo.stopCapturing()
     this.group = group
-    applyLiveEdits(this.doc, patches ?? replacementEdit(this.text(), text), LIVE_LOCAL)
+    applyTextChanges(this.doc, changes, LIVE_LOCAL)
   }
-  history(direction: 'undo' | 'redo') {
+  /** Throw a private draft away. It is a step of Undo like any other, until the note is closed. */
+  discard() {
+    this.change(textChanges(this.text(), this.taken))
+    return this.persist()
+  }
+  hasDraft(name: string) {
+    return this.drafts.includes(name)
+  }
+  /**
+   * Text from the ordinary editor: a draft that was not saved, or what was typed
+   * while the note was opening. It becomes an edit like any other. Its name goes
+   * into the journal in the same write, so it is never added twice.
+   */
+  addDraft(name: string, base: string, text: string): Promise<void> {
+    if (this.hasDraft(name)) return this.persist()
+    const merge = mergeText(base, text, this.text())
+    this.kept = [...this.kept, ...merge.clashes]
+    this.drafts = [...this.drafts, name]
+    this.whole = true
+    this.change(merge.changes)
+    return this.persist()
+  }
+  /** The ordinary editor no longer has these. */
+  forgetDrafts(): Promise<void> {
+    if (!this.drafts.length) return this.persist()
+    this.drafts = []
+    this.whole = true
+    return this.persist()
+  }
+  /** Everything typed here that the server does not have, placed in other text: in the saved file when live editing is off, or in a copy. */
+  placedIn(content: string): Merge {
+    const mine = cloneOf(this.server)
+    Y.applyUpdate(mine, Y.encodeStateAsUpdate(this.doc))
+    return mergeText(textOf(this.server), textOf(mine), content)
+  }
+  history(direction: "undo" | "redo") {
+    this.group = undefined
     this.undo.stopCapturing()
-    if (direction === 'undo') this.undo.undo(); else this.undo.redo()
+    if (direction === "undo") this.undo.undo()
+    else this.undo.redo()
     return this.text()
   }
-  private persist(): Promise<void> {
-    if (this.writing) return this.writing
-    this.writing = (async () => {
-      while (this.writes.length) {
-        // Never mix private writes with remote or previously authorized writes.
-        const first = this.writes[0]
-        let count = 1
-        while (count < this.writes.length && this.writes[count].pending === first.pending && this.writes[count].publish === first.publish) count++
-        const writes = this.writes.splice(0, count)
-        try { await this.journal.append(Y.mergeUpdates(writes.map(write => write.update)), first.pending, first.publish) }
-        catch (error) { this.writes.unshift(...writes); throw new LiveStorageError(error) }
-      }
-    })().finally(() => { this.writing = null })
-    return this.writing
+  /** Text typed here is not on the server. A private draft that says what the note says is none. */
+  get pending() {
+    const typed = this.unsent.length > 0 || this.typed.length > 0
+    return this.batch !== null || (typed && (this.mode === "live" || this.approved !== null || this.last !== this.taken))
   }
-  private schedule(delay = 100) {
-    if (this.disposed || this.timer || this.status.state === 'ended' || this.status.state === 'error') return
-    this.timer = setTimeout(() => { this.timer = undefined; void this.pull().then(() => this.flush()).catch(error => this.failed(error)) }, delay)
+  /** Roughly what the document weighs on the server. */
+  size = 0
+  /** The person decided what to do with a passage both sides changed. */
+  settle(passage: Clash) {
+    this.kept = this.kept.filter((clash) => clash !== passage)
+    void this.inTurn(() => this.store(() => this.journal.remember(this.document())))
   }
-  private async refreshPending() {
-    const { records, batch } = await this.journal.read()
-    const pending = records.some(record => record.pending) || this.writes.some(write => write.pending)
-    const queued = Boolean(batch) || records.some(record => record.pending && record.publish !== false) || this.writes.some(write => write.publish)
-    if (this.status.state !== 'ended') this.setStatus({ state: queued ? 'syncing' : 'synced', pending, queued, durable: !this.writes.length, error: null })
-    return queued
+  /** Text the person chose to share is on its way: everything in Live, what a Save covered otherwise. */
+  get sending() {
+    return this.mode === "live" ? this.pending : Boolean(this.batch) || this.approved !== null
   }
-  async flush(): Promise<void> {
-    if (this.sending) return this.sending
-    if (this.status.state === 'ended' || this.status.state === 'error' || this.disposed) return
-    this.sending = (async () => {
-      await this.persist()
-      let { records, batch } = await this.journal.read()
-      if (!batch) {
-        const pending = [] as typeof records
-        let bytes = 0
-        for (const record of records) {
-          if (!record.pending) continue
-          if (record.publish === false) continue
-          if (pending.length && bytes + record.update.length > LIVE_UPDATE_LIMIT - 1024) break
-          pending.push(record); bytes += record.update.length
-        }
-        if (!pending.length) { await this.refreshPending(); return }
-        batch = { id: crypto.randomUUID(), update: encodeBytes(Y.mergeUpdates(pending.map(record => record.update))), records: pending.map(record => record.id) }
-        await this.journal.setBatch(batch)
-      }
-      this.own.add(batch.id)
-      await this.remote.push(this.sessionId, batch.id, batch.update)
-      await this.journal.acknowledge(batch)
-      this.needsCheckpoint = true
-      this.failureDelay = 1000
-      await this.pull()
-      await this.persist()
-      records = (await this.journal.read()).records
-      await this.journal.compact(records, Y.encodeStateAsUpdate(this.doc))
-      if (await this.refreshPending()) this.schedule()
-    })().finally(() => { this.sending = null; if (this.needsCheckpoint && !this.checkpointTimer && !this.checkpointing) this.scheduleCheckpoint() })
-    return this.sending
+  /** The room as this device knows it. More than `saved_sequence` means text that is not a file version yet. */
+  get room(): Readonly<Omit<KnownRoom, "snapshot">> {
+    return this.known
   }
-  async pull(): Promise<void> {
-    if (this.disposed) return
-    if (this.pulling) { this.pullAgain = true; return this.pulling }
-    this.pulling = (async () => {
-      do {
-        this.pullAgain = false
-        let state: LiveState | null
-        try { state = await this.remote.read(this.sequence) }
-        catch (error) { if (!(error instanceof LiveRemoteError) || error.status !== 400) throw error; state = await this.remote.read() }
-        if (!state) throw new LiveRemoteError('This live note is unavailable. Your recovery copy is kept.', 403)
-        this.applyState(state)
-        await this.keep()
-      } while (this.pullAgain && !this.disposed)
-    })().finally(() => { this.pulling = null })
-    return this.pulling
+
+  /** Everything typed so far is in the journal when this resolves. Keys pressed during a write share the next one. */
+  persist(): Promise<void> {
+    const written = this.writing.then(() => this.write())
+    this.writing = written.catch(() => {})
+    return written
   }
-  private scheduleCheckpoint() {
-    clearTimeout(this.checkpointTimer)
-    this.checkpointTimer = setTimeout(() => { void this.checkpoint(false, false).catch(error => this.failed(error)) }, 2000)
-    this.checkpointMax ??= setTimeout(() => { void this.checkpoint(false, false).catch(error => this.failed(error)) }, 10_000)
+  private async write(): Promise<void> {
+    if (this.typed.length) {
+      const edit = { order: ++this.order, update: Y.mergeUpdates(this.typed.splice(0)) }
+      this.unsent.push(edit)
+      await this.store(() => this.journal.append(edit))
+    } else if (!this.stored || this.whole) await this.store(() => Promise.resolve())
+    if (!this.stored) throw new Error("This browser could not keep these edits.")
   }
-  private async publishDraft() {
-    // Capture before awaiting storage or network. Deleted private typing is
-    // garbage-collected in a clone, so Save sends the chosen draft, not its
-    // private edit history retained for Undo on this device.
-    const generation = this.generation
-    const copy = createLiveDocument()
-    let update: Uint8Array
+  /**
+   * A write to the journal. When one fails, the text stays in memory and still
+   * goes out, and the next write puts everything there again.
+   */
+  private async store(work: () => Promise<void>): Promise<void> {
+    const everything = !this.stored || this.whole
+    this.whole = false
     try {
-      Y.applyUpdate(copy, Y.encodeStateAsUpdate(this.doc))
-      update = Y.encodeStateAsUpdate(copy, Y.encodeStateVector(this.server))
-    } finally { copy.destroy() }
-    if (update.length > LIVE_UPDATE_LIMIT) throw new Error('This draft is too large to publish in one save. Export a recovery copy before continuing.')
-    await this.persist()
-    await this.journal.publishSnapshot(update, generation)
-    await this.refreshPending()
-  }
-  /** Auto checkpoints only already-published server state; Save authorizes this draft. */
-  async checkpoint(finish = false, publish = true): Promise<void> {
-    if (publish) { await this.whenInputSettled(); if (this.status.pending) await this.publishDraft() }
-    if (this.checkpointing) { await this.checkpointing; if (!finish && !publish) return }
-    clearTimeout(this.checkpointTimer); clearTimeout(this.checkpointMax)
-    this.checkpointTimer = undefined; this.checkpointMax = undefined
-    this.checkpointing = (async () => {
-      do {
-        if (this.status.state === 'ended' || this.status.state === 'error') throw new Error(this.status.error ?? 'Saving is unavailable.')
-        await this.flush()
-      } while (!this.disposed && await this.refreshPending())
-      if (finish && this.status.pending) throw new Error('Save the remaining draft before finishing.')
-      const result = await this.remote.checkpoint(this.sessionId, finish)
-      this.needsCheckpoint = false
-      if (!result.active) this.setStatus({ state: 'ended', error: null })
-    })().catch(error => { this.failed(error); throw error }).finally(() => {
-      this.checkpointing = null
-      if (this.needsCheckpoint && !this.disposed && this.status.state !== 'error') this.scheduleCheckpoint()
-    })
-    return this.checkpointing
-  }
-  private failed(error: unknown) {
-    const message = error instanceof Error ? error.message : String(error)
-    if (error instanceof LiveStorageError || error instanceof LiveRemoteError && [400, 403, 413].includes(error.status)) this.setStatus({ state: 'error', error: message })
-    else if (error instanceof LiveRemoteError && error.status === 409 && message.includes('ended')) this.setStatus({ state: 'ended', error: message })
-    else {
-      this.setStatus({ state: 'offline', error: message })
-      this.schedule(this.failureDelay)
-      this.failureDelay = Math.min(this.failureDelay * 2, 30_000)
+      await (everything ? this.journal.replace(this.document(), this.unsent, this.batch) : work())
+      this.stored = true
+    } catch {
+      this.stored = false
     }
   }
-  async dispose() {
-    this.disposed = true
-    this.setInputPending(false)
-    clearTimeout(this.timer); clearTimeout(this.checkpointTimer); clearTimeout(this.checkpointMax)
-    this.disconnect?.()
-    window.removeEventListener('online', this.resume)
-    window.removeEventListener('focus', this.resume)
-    document.removeEventListener('visibilitychange', this.foreground)
-    await this.persist()
-    await Promise.allSettled([this.sending, this.pulling, this.checkpointing].filter(Boolean))
-    await this.remember()
-    this.undo.destroy(); this.doc.destroy(); this.server.destroy()
-    this.textListeners.clear(); this.listeners.clear()
+
+  private get unfit() {
+    return this.stopped === "limit" || this.stopped === "too-large" || this.stopped === "invalid"
+  }
+  /** Sending and receiving take turns, so each starts from what the other left. Typing never waits for them. */
+  private inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const result = this.turn.then(work).catch((error: unknown) => {
+      if (error instanceof LiveRemoteError && STOPS.has(error.code)) this.stopped = error.code as LiveCode
+      if (error instanceof LiveRemoteError && (error.code === "access" || error.code === "archived")) this.canEdit = false
+      throw error
+    })
+    this.turn = result.catch(() => {})
+    return result
+  }
+  private get takesIn() {
+    return this.mode !== "manual" && !this.holding
+  }
+  /** Learn what others did. In Manual the text on screen stays as it is, until `accept`: Get updates. */
+  pull(accept = this.takesIn) {
+    return this.inTurn(() => this.receive(accept))
+  }
+  /** Others' changes wait while text is being composed, and come in when it ends. Typing and sending go on. */
+  holdIncoming(on: boolean): Promise<void> {
+    this.holding = on
+    return this.inTurn(async () => {
+      if (!this.takesIn) return
+      if (this.ahead) return this.startAgain(this.ahead)
+      this.takeIn()
+      await this.store(() => this.journal.remember(this.document()))
+    })
+  }
+  /**
+   * Send what was typed here; true when it arrived. A private draft goes only
+   * with `save`, as it is at that moment. When that cannot be sent now, a later
+   * call sends just that.
+   */
+  send(save = false): Promise<boolean> {
+    if (!save || this.mode === "live") return this.inTurn(() => this.deliver())
+    const written = this.write()
+    this.approved = this.order
+    this.writing = Promise.allSettled([this.writing, written]).then(() => {})
+    return this.inTurn(async () => {
+      await this.writing
+      await this.store(() => this.journal.remember(this.document()))
+      return this.deliver()
+    })
+  }
+  private async receive(accept = this.takesIn): Promise<void> {
+    const { session, sequence } = this.known
+    await this.take(await this.remote.read(session ? { session, sequence } : undefined), accept)
+  }
+  private async take(read: LiveRead, accept = this.takesIn): Promise<void> {
+    if (!read.enabled) {
+      this.stopped = "off"
+      return
+    }
+    // What was wrong with this device's own edits is not answered by reading.
+    if (!this.unfit) this.stopped = null
+    this.canEdit = read.can_edit
+    this.path = read.path
+    if ((read.room && read.version > read.room.saved_version) || (!read.room && this.known.session && read.can_edit)) read = await this.remote.open()
+    const { room } = read
+    if (!room) return
+    const { session, sequence, seed_version } = this.known
+    // The same document: the one this device knows, or the one everyone makes from the same saved version.
+    if (session ? room.session_id !== session || room.sequence < sequence : room.seed_version !== seed_version) {
+      if (accept && !this.holding) return this.startAgain(read)
+      this.ahead = read
+      this.incoming = this.mode === "manual"
+      return
+    }
+    if (room.snapshot) Y.applyUpdate(this.server, decodeBytes(room.snapshot), LIVE_REMOTE)
+    for (const operation of room.operations) if (operation.update) Y.applyUpdate(this.server, decodeBytes(operation.update), LIVE_REMOTE)
+    this.known = {
+      session: room.session_id,
+      seed_version: room.seed_version,
+      sequence: room.sequence,
+      saved_version: room.saved_version,
+      saved_sequence: room.saved_sequence,
+    }
+    if (accept && !this.holding) this.takeIn()
+    else if (this.shown) this.incoming = this.taken !== textOf(this.server)
+    await this.store(() => this.journal.remember(this.document()))
+  }
+  private takeIn() {
+    Y.applyUpdate(this.doc, Y.encodeStateAsUpdate(this.server, Y.encodeStateVector(this.doc)), LIVE_REMOTE)
+    this.shown = this.mode === "manual" ? Y.encodeStateAsUpdate(this.server) : null
+    this.incoming = false
+    this.look()
+  }
+  setMode(mode: SyncMode) {
+    return this.inTurn(async () => {
+      // Choosing a mode ends a composition. What was typed in Live was meant for everyone and still goes.
+      this.holding = false
+      await this.persist().catch(() => {})
+      this.approved = this.mode === "live" && mode !== "live" && this.pending ? this.order : mode === "live" ? null : this.approved
+      this.mode = mode
+      if (mode !== "manual" && this.ahead) await this.startAgain(this.ahead)
+      this.takeIn()
+      await this.store(() => this.journal.remember(this.document()))
+    })
+  }
+
+  /**
+   * The note has another document now: it was unused for two weeks, its history
+   * was full, or these edits cannot be added as they are. Their place in it is
+   * found by text: what changed here since the text the server is known to have.
+   */
+  private async startAgain(read: LiveRead): Promise<void> {
+    // Whether the batch arrived decides what is new here, so ask before comparing anything.
+    if (this.batch) {
+      const batch = this.batch
+      try {
+        await this.remote.push(batch.session, batch.id, batch.update)
+        Y.applyUpdate(this.server, decodeBytes(batch.update, LIVE_UPDATE_LIMIT), LIVE_REMOTE)
+      } catch (error) {
+        if (!(error instanceof LiveRemoteError && REFUSED.has(error.code))) throw error
+      }
+      // The note may have changed again while asking.
+      read = await this.remote.open()
+    }
+    this.canEdit = read.can_edit
+    if (!read.enabled || !read.room) {
+      this.stopped = read.enabled ? null : "off"
+      return
+    }
+    if (this.holding) {
+      this.ahead = read
+      return
+    }
+    // Nothing waits from here to the journal's transaction, so nothing typed in between can be missed.
+    const room = read.room as LiveRoom,
+      next = hydrateLiveRoom(room),
+      doc = cloneOf(next),
+      before = this.text()
+    const withEdits = (updates: Uint8Array[]) => {
+      const mine = cloneOf(this.server)
+      for (const update of updates) Y.applyUpdate(mine, update)
+      return textOf(mine)
+    }
+    // What a Save covers and what was typed after it stay two edits, so the second one stays private.
+    const drafts = [withEdits([Y.encodeStateAsUpdate(this.doc)])],
+      { approved } = this
+    if (this.mode !== "live" && approved !== null)
+      drafts.unshift(withEdits(this.unsent.filter(({ order }) => order <= approved).map(({ update }) => update)))
+    let base = textOf(this.server),
+      text = textOf(next)
+    this.unsent = []
+    this.approved = null
+    for (const [index, mine] of drafts.entries()) {
+      const merge = mergeText(base, mine, text),
+        known = Y.encodeStateVector(doc)
+      this.kept = [...this.kept, ...merge.clashes]
+      base = mine
+      text = merge.text
+      if (!merge.changes.length) continue
+      applyTextChanges(doc, merge.changes, LIVE_LOCAL)
+      this.unsent.push({ order: ++this.order, update: Y.encodeStateAsUpdate(doc, known) })
+      if (drafts.length === 2 && index === 0) this.approved = this.order
+    }
+    this.typed = []
+    this.batch = null
+    this.ahead = null
+    this.incoming = false
+    this.shown = this.mode === "manual" ? Y.encodeStateAsUpdate(next) : null
+    this.use(next, doc, {
+      session: room.session_id,
+      seed_version: room.seed_version,
+      sequence: room.sequence,
+      saved_version: room.saved_version,
+      saved_sequence: room.saved_sequence,
+    })
+    for (const listener of [...this.replacedListeners]) listener()
+    if (before !== text) this.tell({ before, text, changes: textChanges(before, text), remote: true })
+    await this.store(() => this.journal.replace(this.document(), this.unsent, null))
+  }
+
+  private async deliver(attempt = 0): Promise<boolean> {
+    if (this.holding && this.ahead) return false
+    // One made before is sent again as it was, and what came after it follows.
+    const again = this.batch !== null
+    if (!this.batch) {
+      if (!this.sending) return true
+      if (!this.known.session) await this.take(await this.remote.open())
+      if (this.ahead) {
+        if (this.holding) return false
+        await this.startAgain(this.ahead)
+      }
+      if (!this.known.session || !this.canEdit || this.stopped === "off") return false
+      // Until nothing typed is waiting for the journal; the batch is then made at once, so it ends exactly here.
+      do await this.persist().catch(() => {})
+      while (this.typed.length)
+      const last = this.mode === "live" ? this.order : (this.approved ?? 0),
+        edits = this.unsent.filter((edit) => edit.order <= last)
+      if (!edits.length) {
+        this.approved = null
+        await this.store(() => this.journal.remember(this.document()))
+        return true
+      }
+      this.batch = { id: crypto.randomUUID(), session: this.known.session, update: encodeBytes(this.outgoing(edits)), upTo: last }
+      const made = this.batch,
+        held = this.stored
+      await this.store(() => this.journal.setBatch(made))
+      // A batch the journal does not know could arrive twice after a crash. Only when storage fails altogether is it sent all the same.
+      if (held && !this.stored) {
+        this.batch = null
+        throw new LiveRemoteError("busy")
+      }
+    }
+    const batch = this.batch
+    try {
+      const { sequence } = await this.remote.push(batch.session, batch.id, batch.update),
+        update = decodeBytes(batch.update, LIVE_UPDATE_LIMIT)
+      Y.applyUpdate(this.server, update, LIVE_REMOTE)
+      if (this.shown) this.shown = Y.mergeUpdates([this.shown, update])
+      this.look()
+      const next = sequence === this.known.sequence + 1
+      if (next) this.known = { ...this.known, sequence }
+      this.batch = null
+      if (this.unfit) this.stopped = null
+      this.unsent = this.unsent.filter((edit) => edit.order > batch.upTo)
+      if (this.approved !== null && this.approved <= batch.upTo) this.approved = null
+      await this.store(() => this.journal.replace(this.document(), this.unsent, null))
+      if (!next) await this.receive()
+      return again ? await this.deliver(attempt) : true
+    } catch (error) {
+      if (!(error instanceof LiveRemoteError)) throw error
+      if ((error.code === "changed" || error.code === "writer" || error.code === "too-large") && attempt < 4) {
+        const read = await this.remote.open()
+        if (this.holding) {
+          this.ahead = read
+          return false
+        }
+        await this.startAgain(read)
+        return this.deliver(attempt + 1)
+      }
+      // Asking again with the same edits gives the same answer; the next ones may make it fit.
+      if (error.code === "limit" || error.code === "invalid") this.batch = null
+      throw error
+    }
+  }
+  private outgoing(edits: { update: Uint8Array }[]): Uint8Array {
+    // The edits themselves are the smallest; after a long time offline a document holds them in fewer pieces.
+    if (this.mode === "live")
+      return edits.length <= 500
+        ? Y.mergeUpdates(edits.map((edit) => edit.update))
+        : Y.encodeStateAsUpdate(this.doc, Y.encodeStateVector(this.server))
+    // A draft goes without what was typed and deleted again in private: a copy forgets deleted text.
+    const draft = new Y.Doc()
+    Y.applyUpdate(draft, this.shown ?? Y.encodeStateAsUpdate(this.server))
+    for (const edit of edits) Y.applyUpdate(draft, edit.update)
+    return Y.encodeStateAsUpdate(cloneOf(draft), Y.encodeStateVector(this.server))
   }
 }
