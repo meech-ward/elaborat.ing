@@ -2,6 +2,7 @@ import type { CallToolResult, McpServer } from 'npm:@modelcontextprotocol/server
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.108.2'
 import { z } from 'npm:zod@4.4.3'
 
+import { noteSyntaxProblems, withSyntaxAdvice } from './noteSyntax.ts'
 import { COMPONENTS_META_KEY, componentEditors, componentSources, sharedWithUser } from './componentSources.ts'
 import { completeFile, DrawError } from './drawingCompletion.ts'
 import { drawingSvg, MAX_SVG_CHARS, parseDrawing } from './drawingSvg.ts'
@@ -11,7 +12,7 @@ import { IMAGES_META_KEY, imageReferences, imageViews } from './imageAssets.ts'
 import { type EmbedRef, renderNote } from './markdown.ts'
 import { baseVersion, mutationId, path, projectId, VIEW_CALLABLE } from './projects.ts'
 import { errorResult, runtimeErrorResult } from './result.ts'
-import { saveClient, saveMerging } from './saveMerging.ts'
+import { saveClient, saveMerging, textsNow } from './saveMerging.ts'
 import type { ToolContext } from './types.ts'
 
 // show_file and its MCP Apps view. Hosts that render MCP Apps (Claude and
@@ -35,9 +36,12 @@ import type { ToolContext } from './types.ts'
 // https://developers.openai.com/apps-sdk/mcp-apps-in-chatgpt
 
 /** Change the URI when the HTML changes: hosts cache the view by it. */
-export const FILE_VIEW_URI = 'ui://elaborating/file-view-v68.html'
+export const FILE_VIEW_URI = 'ui://elaborating/file-view-v71.html'
 /** Earlier URIs still served, with the current HTML, until hosts refresh the tool list. */
 const OLD_FILE_VIEW_URIS = [
+  'ui://elaborating/file-view-v70.html',
+  'ui://elaborating/file-view-v69.html',
+  'ui://elaborating/file-view-v68.html',
   'ui://elaborating/file-view-v67.html',
   'ui://elaborating/file-view-v66.html',
   'ui://elaborating/file-view-v65.html',
@@ -542,7 +546,7 @@ export function registerFileView(server: McpServer, context: ToolContext): void 
         if (data?.status === 'conflict') {
           return errorResult(`A file already exists at ${path}. Nothing was saved. To change it, read it and use update_and_show or write_file with base_version.`)
         }
-        return await showFilePayload(context, project_id, path, { made: 'created' })
+        return withSyntaxAdvice(await showFilePayload(context, project_id, path, { made: 'created' }), noteSyntaxProblems([{ path, content }]))
       } catch (error) {
         if (error instanceof DrawError) return errorResult(error.message)
         return runtimeErrorResult(error)
@@ -594,7 +598,9 @@ export function registerFileView(server: McpServer, context: ToolContext): void 
             structuredContent: data,
           }
         }
-        return await showFilePayload(context, project_id, path, { made: 'updated', merged: Boolean(data?.merged?.length) })
+        const merged = data?.merged ?? []
+        const shown = await showFilePayload(context, project_id, path, { made: 'updated', merged: merged.length > 0 })
+        return withSyntaxAdvice(shown, noteSyntaxProblems(await textsNow(context.supabase, project_id, merged, [{ path, content }])))
       } catch (error) {
         if (error instanceof DrawError) return errorResult(error.message)
         return runtimeErrorResult(error)

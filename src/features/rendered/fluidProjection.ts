@@ -8,11 +8,13 @@ import {
 import { Fragment, Mark, type Node as PMNode } from "prosemirror-model";
 import {
   Step,
+  StepMap,
+  Transform,
   ReplaceStep,
   AddMarkStep,
   RemoveMarkStep,
+  type Mappable,
 } from "prosemirror-transform";
-import { decodeString } from "micromark-util-decode-string";
 import { z } from "zod/mini";
 import { en } from "zod/locales";
 import type { FluidSyntaxHint } from "./protocol";
@@ -21,8 +23,10 @@ import {
   type ComponentSlot,
   type Instrumentation,
 } from "./instrumentation";
+import { gapOffset } from "./blocks";
+import { decodedBoundaries } from "./decodedBoundaries";
 import { fluidSchema } from "./fluidSchema";
-import { codeFenceOpener } from "./fluidCommands";
+import { codeFenceOpener, typedComponent } from "./fluidCommands";
 import { changeTo, rebaseSteps, sameMarkdownForm } from "./nearestForm";
 import { prepareComponentEnvironment, type ComponentEnvironment } from '../document/componentModules';
 import { COMPONENT_CATALOG } from '../document/componentCatalog';
@@ -203,63 +207,6 @@ function islandHash(value: string): string {
   for (let i = 0; i < value.length; i++)
     hash = Math.imul(hash ^ value.charCodeAt(i), 16777619);
   return (hash >>> 0).toString(36);
-}
-
-/** Decoded UTF-16 boundaries point only to complete source tokens. */
-function decodedBoundaries(
-  raw: string,
-  value: string,
-  from: number,
-  code: boolean,
-): Array<number | null> {
-  const result: Array<number | null> = Array(value.length + 1).fill(null);
-  let input = 0,
-    output = 0;
-  result[0] = from;
-  while (input < raw.length) {
-    const remaining = raw.slice(input);
-    let token = remaining.startsWith("\r\n")
-      ? "\r\n"
-      : String.fromCodePoint(raw.codePointAt(input)!);
-    if (!code)
-      token =
-        /^(?:\\[!-/:-@\[-`{-~]|&(?:#[xX][\da-fA-F]+|#\d+|[A-Za-z][A-Za-z\d]+);)/.exec(
-          remaining,
-        )?.[0] ?? token;
-    let decoded = code
-      ? token.replace(/\r\n?|\n/g, " ")
-      : decodeString(token).replace(/\r\n?/g, "\n");
-    // Spaces and tabs before a line break are absent from the parser's text
-    // value too: they go with the line break, so text typed at the end of
-    // the line is written before them.
-    const suffix = !code && value[output] === "\n" ? /^[ \t]+(?:\r\n?|\n)/.exec(remaining)?.[0] : undefined;
-    if (suffix) {
-      token = suffix;
-      decoded = "\n";
-    }
-    if (
-      !value.startsWith(decoded, output) &&
-      output > 0 &&
-      value[output - 1] === "\n"
-    ) {
-      // Markdown container prefixes are absent from the parser's text value.
-      const prefix = /^(?:[ \t]*>[ \t]?)+|^[ \t]+/.exec(remaining)?.[0];
-      if (prefix) {
-        input += prefix.length;
-        result[output] = from + input;
-        continue;
-      }
-    }
-    if (!value.startsWith(decoded, output))
-      throw new Error("Cannot map decoded source text exactly");
-    result[output] = from + input;
-    input += token.length;
-    output += decoded.length;
-    result[output] = from + input;
-  }
-  if (output !== value.length)
-    throw new Error("Decoded source length differs from its parser value");
-  return result;
 }
 
 /** A task item's box in its source: the list marker, spaces, then `[ ]` or `[x]`. */
@@ -671,7 +618,7 @@ export async function projectFluidSource(
         // A four-newline terminal gap becomes an inter-block blank paragraph
         // plus the typed terminal paragraph. Project both before typing, too.
         if (/^\s*$/.test(tail) && (tail.match(/\n/g)?.length ?? 0) >= 4)
-          gaps.set(tailFrom + 2, tailFrom + 2);
+          gaps.set(gapOffset(text, tailFrom), gapOffset(text, tailFrom));
       }
       const entries = [
         ...sourceChildren,
@@ -923,6 +870,7 @@ function inlineSource(
   preserve?: FluidProjection,
   hint?: FluidSyntaxHint,
   delimiters?: Delimiter[],
+  flank = false,
 ): string {
   let active = start,
     output = "";
@@ -1002,7 +950,11 @@ function inlineSource(
     transition(frames);
     let encoded = node.marks.some((mark) => mark.type.name === "code")
       ? node.text!
-      : encodeProseText(node.text!, format);
+      : encodeProseText(
+          node.text!,
+          format,
+          node.marks.some((mark) => mark.type.name === "link") ? "brackets" : flank ? "tight" : node.marks.length ? "marks" : undefined,
+        );
     if (
       preserve &&
       node.marks.length &&
@@ -1163,6 +1115,7 @@ function inlinePatch(
       undefined,
       hint,
       delimiters,
+      flank,
     );
   let lead = 0;
   if (start.leaf?.pad && insert && !split) {
@@ -1209,6 +1162,68 @@ function inlinePatch(
         delimiters.map((delimiter) => ({ ...delimiter, at: delimiter.at + lead })),
       )
     : patch;
+}
+
+/** A link Markdown makes of an address by itself (`https://example.com`, `<https://example.com>`), so it goes where its text says. */
+type Address = Pick<Frame, "mark" | "pos" | "end">;
+function addressesIn(projection: FluidProjection): Address[] {
+  const links = projection.mapping.leaves.flatMap((leaf) =>
+    leaf.frames.filter((frame) => frame.mark.type === fluidSchema.marks.link && /^<?$/.test(frame.open) && /^>?$/.test(frame.close)),
+  );
+  return [...new Set(links)];
+}
+/** `doc` with the links of these addresses, in its order, taken off their text; `map` says where a step moved it. */
+function withoutLinks(doc: PMNode, addresses: readonly Address[], map: Mappable = StepMap.empty): PMNode {
+  let next = 0;
+  // `start` is where the node's content starts.
+  const bare = (node: PMNode, start: number): PMNode => {
+    const size = node.content.size;
+    const reached = () => next < addresses.length && map.map(addresses[next].pos, -1) < start + size;
+    if (!reached()) return node;
+    if (node.isTextblock) {
+      const tr = new Transform(node);
+      for (; reached(); next++) {
+        const { mark, pos, end } = addresses[next];
+        const from = Math.max(0, map.map(pos, -1) - start), to = map.map(end, 1) - start;
+        if (from < to) tr.removeMark(from, Math.min(to, size), mark);
+        // Split by the step: the rest is in the next block.
+        if (to > size) break;
+      }
+      return tr.doc;
+    }
+    const children: PMNode[] = [];
+    node.forEach((child, offset) => children.push(child.isLeaf ? child : bare(child, start + offset + 1)));
+    return node.copy(Fragment.from(children));
+  };
+  return bare(doc, 0);
+}
+/** The end, before `position` or after it, of the word there: text without a space, a line break or an object. */
+function wordEdge(doc: PMNode, position: number, side: -1 | 1): number {
+  const at = doc.resolve(position);
+  if (!at.parent.isTextblock) return position;
+  const text = at.parent.textBetween(0, at.parent.content.size, undefined, "\ufffc");
+  let edge = at.parentOffset;
+  while (/[^\s\ufffc]/.test(text[side < 0 ? edge - 1 : edge] ?? " ")) edge += side;
+  return at.start() + edge;
+}
+/**
+ * Typing or a delete in a web address or beside one, with the whole word
+ * written again: an address has no escapes, so a character is written one way
+ * in it and another beside it. `after` is the step's document without the
+ * word's own links, and `map` where the step moved the word.
+ */
+function addressPatch(
+  projection: FluidProjection,
+  after: PMNode,
+  word: { from: number; to: number },
+  map: Mappable,
+  hint?: FluidSyntaxHint,
+  flank = false,
+): SourcePatch | null {
+  const from = map.map(word.from, -1), to = map.map(word.to, 1);
+  const words = [projection.doc.textBetween(word.from, word.to), after.textBetween(from, to)];
+  if (!words.some((text) => /:\/\/|www\./i.test(text))) return null;
+  return inlinePatch(projection, word.from, word.to, after.slice(from, to).content, false, hint, flank);
 }
 
 /**
@@ -2143,6 +2158,44 @@ export function codeFenceFromParagraph(
   };
 }
 
+/**
+ * A top-level paragraph that is only a typed component (`<Drawing flow`)
+ * becomes the block it names: its source is replaced by `markup`, and `focus`
+ * is the offset of the empty line after it, where writing goes on. `typed` is
+ * where the typed text ended, for undo. Null for any other node at `pos`.
+ */
+export function componentFromParagraph(
+  projection: FluidProjection,
+  pos: number,
+  markup: string,
+): { patch: SourcePatch; focus: number; typed: number } | null {
+  const root = projection.mapping.roots.find((entry) => entry.pos === pos);
+  if (!root || !typedComponent(root.node)) return null;
+  const { doc, text } = projection;
+  const newline = /\r\n|\n|\r/.exec(text)?.[0] ?? "\n";
+  const blank = (node: PMNode | null) => node?.type === fluidSchema.nodes.paragraph && node.content.size === 0;
+  // A new line at the end of a note that ends with a line break is written
+  // after three of them. Beside a block the third shows as an empty line, so
+  // it goes, unless an empty line already shows there.
+  const above = doc.resolve(pos).nodeBefore;
+  const third = /(?:\r\n|\n|\r(?!\n)){2}(\r\n|\n|\r)$/.exec(text.slice(0, root.from))?.[1] ?? "";
+  const extra = above && !blank(above) ? third.length : 0;
+  const from = root.from - extra;
+  const block = markup.replace(/\r\n|\r|\n/g, newline);
+  // Then the caret's empty line, in place of the blank lines there: two line
+  // breaks at the end of the note, or four, which show it before another
+  // block and also show the two empty lines a note can end with. With any
+  // other number beside a block, text typed there could not be written.
+  const [tail] = /^(?:[ \t]*(?:\r\n|\n|\r))*/.exec(text.slice(root.to))!;
+  const to = root.to + tail.length;
+  const last = !text.slice(to).trim() && tail.split("\n").length <= 4;
+  return {
+    patch: { from, to, insert: block + newline.repeat(last ? 2 : 4), expected: text.slice(from, to) },
+    focus: from + block.length + 2 * newline.length,
+    typed: root.to,
+  };
+}
+
 const stepShape = z.looseObject({
   stepType: z.enum(["replace", "replaceAround", "addMark", "removeMark"]),
   from: z.int().check(z.nonnegative()),
@@ -2223,6 +2276,14 @@ export async function prepareFluidTransaction(
         ? step.slice.content
         : null;
     const formatted = step instanceof AddMarkStep || step instanceof RemoveMarkStep;
+    // An address keeps its link only for as long as Markdown reads one there,
+    // so the links of addresses are no part of what must match. The words this
+    // step changes are written without theirs. A format change says itself
+    // which links it wants.
+    const map = step.getMap();
+    const addresses = formatted ? [] : addressesIn(candidate);
+    const word = { from: wordEdge(candidate.doc, from, -1), to: wordEdge(candidate.doc, to, 1) };
+    const written = withoutLinks(result.doc, addresses.filter((link) => link.pos <= word.to && link.end >= word.from), map);
     // Typing, a delete or a format change over an island would change it;
     // a change that moves blocks may move islands, which are written as
     // they are, but must keep every one of them.
@@ -2261,27 +2322,35 @@ export async function prepareFluidTransaction(
             ...countingOn(candidate, from, to),
           ]),
         );
+      if (inline)
+        attempts.push(() => {
+          const patch = addressPatch(candidate, written, word, map, hint);
+          return patch && joined(candidate.text, [patch, ...countingOn(candidate, from, to)]);
+        });
     }
     // Bold, italics or another format added or taken off: the text with its new formatting.
     const marked = formatted ? result.doc.slice(from, to).content : null;
     if (marked)
       attempts.push(() => inlinePatch(candidate, from, to, marked, false, hint));
-    attempts.push(() => structuralPatch(candidate, result.doc!, hint));
+    attempts.push(() => structuralPatch(candidate, written, hint));
     // Then a delete, typing or format change that leaves a formatting
     // delimiter where Markdown would not read it as one, with the spaces
-    // beside it moved out of the formatting or the letter a reference (`flanked`).
+    // beside it moved out of the formatting or the letter a reference (`flanked`),
+    // or an address right against it written so that it ends there.
     if (inline ?? marked)
       attempts.push(() =>
         joined(candidate.text, [
-          inlinePatch(candidate, from, to, (inline ?? marked)!, false, hint, true),
+          (inline && addressPatch(candidate, written, word, map, hint, true)) ??
+            inlinePatch(candidate, from, to, (inline ?? marked)!, false, hint, true),
           ...(inline ? countingOn(candidate, from, to) : []),
         ]),
       );
     // Last, the changed blocks set apart by a blank line from a block on the
     // line next to them, which they would otherwise run into.
-    attempts.push(() => structuralPatch(candidate, result.doc!, hint, true));
+    attempts.push(() => structuralPatch(candidate, written, hint, true));
     let accepted: FluidProjection | undefined,
       near: FluidProjection | undefined,
+      plain: PMNode | undefined,
       failure: unknown;
     for (const attempt of attempts) {
       try {
@@ -2307,7 +2376,14 @@ export async function prepareFluidTransaction(
           accepted = projected;
           break;
         }
-        if (!near && sameMarkdownForm(projected.doc, result.doc)) near = projected;
+        const read = formatted ? projected.doc : withoutLinks(projected.doc, addressesIn(projected));
+        plain ??= withoutLinks(result.doc, addresses, map);
+        if (read.eq(plain)) {
+          // Only the links Markdown makes of addresses differ, as they would in any other way of writing it.
+          near = projected;
+          break;
+        }
+        if (!near && sameMarkdownForm(read, plain)) near = projected;
         throw new Error(
           "Source projection differs from proposed editor transaction",
         );

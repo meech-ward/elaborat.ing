@@ -23,12 +23,14 @@ import {
   writeSidecarFile,
 } from "@/features/structured/structuredClient";
 import type { Diagnostic, GeneratedBaseline, MergeConflict } from "@/features/structured/types.ts";
+import { finishCanvasText, settleChoice, type SavedVersion } from "./conflictChoice";
+import type { DocumentConflict } from "./conflictWords";
 import { ConflictBanner } from "./ConflictBanner";
 import { nativePathFor, projectDiagramArtifact, readDiagramCompanion } from "./diagramArtifact";
 import { downloadBlob, downloadText } from "./download";
-import type { OperationSession } from "./operationSession";
+import { EDITING_PAUSE_MS, type OperationSession } from "./operationSession";
 import { readProjectView, writeProjectView } from "./projectViews";
-import type { TabFile } from "./tabs";
+import { baseRevisionOf, type TabFile } from "./tabs";
 import { useCanvasPresentation, useCanvasTheme } from "./viewTheme";
 import { FileHeader } from "./FileHeader";
 import { isStaleCleanDraft } from "./draftPersistence";
@@ -47,6 +49,9 @@ async function compileOrThrow(source: string) {
   if (!compiled.ok) throw new Error(compiled.error);
   return compiled.diagram;
 }
+
+/** How long a conflict choice waits for the canvas to follow the code. */
+const REDRAW_WAIT_MS = 5000;
 
 /**
  * One open D2 diagram: its code, and the canvas generated from it. A diagram
@@ -69,8 +74,9 @@ export function DiagramView({
   blocked = false,
   navigation,
   savedRevision,
-  conflicted = false,
+  syncConflict = null,
   onResolveConflict,
+  onDeletedElsewhere,
   onDuplicate,
   readOnly = null,
 }: {
@@ -84,15 +90,18 @@ export function DiagramView({
   navigation?: ReactNode;
   /** The saved copy's revision in the latest file list; a change made elsewhere shows up here. */
   savedRevision?: string | null;
-  /** Sync found this file changed in two places. */
-  conflicted?: boolean;
+  /** What this diagram met on the server, when its sync stopped for a choice. */
+  syncConflict?: DocumentConflict | null;
   onResolveConflict?: (choice: ConflictChoice) => Promise<ConflictResolution | void>;
+  /** The version a choice took is a deletion: close this diagram. */
+  onDeletedElsewhere?: () => void;
   /** Copies the file, as it is on screen, next to itself and opens the copy. Absent when read-only. */
   onDuplicate?: () => void;
   /** Why the project cannot be changed, or null. The code and canvas are then shown, never edited or kept as drafts. */
   readOnly?: string | null;
 }) {
   const path = initial.path;
+  const conflicted = syncConflict !== null;
   const theme = useCanvasTheme();
   const desktop = useDesktopFrame();
   const present = useCanvasPresentation("diagram");
@@ -252,7 +261,11 @@ export function DiagramView({
         : [{ path: sidecarPath, content: (dirty ? sidecarText : savedSidecarBytes)!, baseRevision: sidecarRevision }]),
     ]);
   }, [booted, scene, readOnly, client, path, source, baseRevision, savedRevision, dirty, savedNativeBytes, nativePath, nativeRevision, sidecarText, savedSidecarBytes, sidecarPath, sidecarRevision]);
+  // A conflict choice is being stored (settleChoice): edits go on, and are kept once it is.
+  const choosing = useRef(false);
   useEffect(() => {
+    // While a choice is being stored, or something holds the file still (a move, say), that keeps the edits itself.
+    if (choosing.current || frozen.current) return;
     void persistDraft().then(() => setPersistenceFailure(failure => failure?.retry === "draft" ? null : failure), (error: unknown) => setPersistenceFailure({ message: message(error), retry: "draft" }));
   }, [persistDraft]);
 
@@ -260,6 +273,8 @@ export function DiagramView({
     onState(path, dirty, notice);
   }, [path, dirty, notice, onState]);
 
+  const editedAt = useRef(0);
+  useEffect(() => { editedAt.current = performance.now(); }, [source, scene, sidecarText]);
   const operation = useRef({ dirty, saving, pending: true, reconciled: false });
   useLayoutEffect(() => {
     operation.current = {
@@ -271,7 +286,7 @@ export function DiagramView({
   }, [dirty, saving, booted, regenerating, pendingLabels.length, bootError, baseRevision, conflict, changedElsewhere, conflicted, conflicts.length]);
   useLayoutEffect(() => {
     onOperationSession?.(path, {
-      state: () => operation.current,
+      state: () => ({ ...operation.current, editing: performance.now() - editedAt.current < EDITING_PAUSE_MS }),
       freeze: () => {
         frozen.current = true;
       },
@@ -290,8 +305,8 @@ export function DiagramView({
       try {
         const [native, sidecar] = await Promise.all([readDiagramCompanion(client, nativePath), readDiagramCompanion(client, sidecarPath)]);
         if (!alive) return;
-        setNativeRevision(native?.revision ?? null);
-        setSidecarRevision(sidecar?.revision ?? null);
+        setNativeRevision(native ? baseRevisionOf(native) : null);
+        setSidecarRevision(sidecar ? baseRevisionOf(sidecar) : null);
         setSavedNativeBytes(native?.savedContent ?? null);
         setSavedSidecarBytes(sidecar?.savedContent ?? null);
         const result = await projectDiagramArtifact({
@@ -554,6 +569,19 @@ export function DiagramView({
   const savedState = useRef({ baseRevision, dirty, saving });
   useLayoutEffect(() => { savedState.current = { baseRevision, dirty, saving }; }, [baseRevision, dirty, saving]);
 
+  /** Show a saved version in place of what is here. */
+  const showSaved = useCallback(async (saved: SavedVersion) => {
+    setBooted(false);
+    setConflict(null);
+    setChangedElsewhere(null);
+    setSource(saved.savedContent);
+    setSavedSource(saved.savedContent);
+    setBaseRevision(saved.revision);
+    // Unsaved edits are replaced, so their drafts go too.
+    await Promise.all([path, nativePath, sidecarPath].map((file) => client.discardLocalDraft(file).catch(() => {})));
+    setOpened({ source: saved.savedContent, saved: saved.savedContent, revision: saved.revision });
+  }, [client, path, nativePath, sidecarPath]);
+
   /** Start over from the saved files (after a change from elsewhere, or loading the saved version). */
   const reopen = useCallback(async (onlyIfChanged = false) => {
     const before = latest.current;
@@ -569,16 +597,8 @@ export function DiagramView({
         return;
       }
     }
-    setBooted(false);
-    setConflict(null);
-    setChangedElsewhere(null);
-    setSource(read.savedContent);
-    setSavedSource(read.savedContent);
-    setBaseRevision(read.revision);
-    // Unsaved edits are replaced, so their drafts go too.
-    await Promise.all([path, nativePath, sidecarPath].map((file) => client.discardLocalDraft(file).catch(() => {})));
-    setOpened({ source: read.savedContent, saved: read.savedContent, revision: read.revision });
-  }, [client, path, nativePath, sidecarPath]);
+    await showSaved({ ...read, revision: read.revision, savedContent: read.savedContent });
+  }, [client, path, showSaved]);
 
   // A newer saved source (another tab, or sync): an untouched diagram reloads;
   // one with edits keeps them and offers the choice.
@@ -598,14 +618,65 @@ export function DiagramView({
     })();
   }, [booted, savedRevision, baseRevision, saving, changedElsewhere, reopen]);
 
+  // `shown`: what the last render holds, as its `persistDraft` keeps it.
+  const shown = useRef({ source, scene, dirty, persistDraft });
+  useLayoutEffect(() => { shown.current = { source, scene, dirty, persistDraft }; }, [source, scene, dirty, persistDraft]);
+  // A label renamed on the canvas reaches the code a moment later, and in
+  // Split new code redraws the canvas: a choice waits for either.
+  const settled = useRef({ settling: false, waiting: [] as Array<() => void> });
+  useLayoutEffect(() => {
+    settled.current.settling = !labelError && booted && !bootError && !frozen.current &&
+      (pendingLabels.length > 0 || regenerating || (view === "split" && source !== generatedFrom.current));
+    if (!settled.current.settling) for (const resolve of settled.current.waiting.splice(0)) resolve();
+  });
   // Keep theirs and Keep both leave this device's version, unsaved edits
   // included, in the copy, so the editor then shows the version taken.
   const settleConflict = async (choice: ConflictChoice) => {
     checking.current = true;
     try {
-      const resolution = await onResolveConflict?.(choice);
-      if (choice !== "mine") await reopen().catch(() => {});
-      return resolution;
+      return await settleChoice<{ source: string; scene: DrawingScene | null }>({
+        finishEdits: async () => {
+          await finishCanvasText();
+          // Let what that changed render, so `settled` knows of it.
+          await new Promise((resolve) => setTimeout(resolve));
+          if (!settled.current.settling) return;
+          // The code has the edits already, so a canvas that cannot be redrawn is not waited for.
+          await new Promise<void>((resolve) => {
+            settled.current.waiting.push(resolve);
+            setTimeout(resolve, REDRAW_WAIT_MS);
+          });
+        },
+        hold: () => { choosing.current = true; },
+        release: (replaced) => {
+          choosing.current = false;
+          if (!replaced && shown.current.dirty) void shown.current.persistDraft().catch((error: unknown) => setPersistenceFailure({ message: message(error), retry: "draft" }));
+        },
+        keep: async () => {
+          const { source, scene, persistDraft } = shown.current;
+          await persistDraft();
+          return { source, scene };
+        },
+        holds: (held) => {
+          const now = latest.current;
+          return now.source === held.source && (now.scene === held.scene || Boolean(now.scene && held.scene && scenesEqual(held.scene, now.scene)));
+        },
+        show: (saved) => void showSaved(saved),
+        keepEdits: (saved) => {
+          if (saved) setChangedElsewhere(saved.revision);
+          else {
+            // The diagram is gone, so these edits are a new one's.
+            setBaseRevision(null);
+            setNativeRevision(null);
+            setSidecarRevision(null);
+            setSavedSource("");
+            setSavedScene(null);
+            setSavedNativeBytes(null);
+            setSavedSidecarText(null);
+            setSavedSidecarBytes(null);
+          }
+        },
+        close: () => onDeletedElsewhere?.(),
+      }, choice, client, path, async () => onResolveConflict?.(choice));
     } finally {
       checking.current = false;
     }
@@ -767,10 +838,11 @@ export function DiagramView({
         </Banner>
       )}
 
-      {conflicted && onResolveConflict && (
+      {syncConflict && onResolveConflict && (
         <ConflictBanner
           name={path}
           path={path}
+          conflict={syncConflict}
           client={client}
           compareAs={{ kind: "text", language: "d2" }}
           orCompare={{ path: nativePath, compareAs: { kind: "drawing" } }}

@@ -88,6 +88,8 @@ export class ProjectLibrary {
   private state: LibraryState = { entries: [], deleted: [], invitations: [], offline: false, syncing: [], loaded: false }
   private readonly syncing = new Set<{ projectId: string }>()
   private catalog: RemoteProject[] = []
+  /** For each list on its way from the server, what the person changed since it was asked for (null: gone). */
+  private readonly listings = new Set<Map<string, RemoteProject | null>>()
   private readonly preparationErrors = new Map<string, string>()
   private readonly downloads = new Map<string, { ready: Promise<boolean>; complete: Promise<LocalProject> }>()
   /** Deleted projects removed from this device since this page opened, still to tell the person about. */
@@ -275,10 +277,32 @@ export class ProjectLibrary {
     await this.load()
   }
 
+  /** Ask the server for a list, with what the person changed meanwhile: the answer can be from before that, and what they did stands. */
+  private async listed<T>(ask: () => Promise<T[]>): Promise<{ list: T[]; since: ReadonlyMap<string, RemoteProject | null> }> {
+    const since = new Map<string, RemoteProject | null>()
+    this.listings.add(since)
+    try {
+      return { list: await ask(), since }
+    } finally {
+      this.listings.delete(since)
+    }
+  }
+
+  private async listProjects(ask: () => Promise<RemoteProject[]>): Promise<void> {
+    const { list, since } = await this.listed(ask)
+    this.catalog = [...list.filter((entry) => !since.has(entry.id)), ...[...since.values()].filter((entry) => entry !== null)]
+  }
+
+  /** A project as the server just changed it for the person, or null when it is no longer theirs. */
+  private put(projectId: string, project: RemoteProject | null) {
+    for (const since of this.listings) since.set(projectId, project)
+    this.catalog = [...this.catalog.filter((entry) => entry.id !== projectId), ...(project ? [project] : [])]
+  }
+
   /** Ask the server for the account's projects and pull changes into those on this device. */
   async refresh(): Promise<void> {
     try {
-      this.catalog = await this.sync.refresh()
+      await this.listProjects(() => this.sync.refresh())
       this.set({ offline: false })
     } catch (error) {
       if (!(error instanceof RemoteError) || error.kind !== "network") throw error
@@ -327,7 +351,7 @@ export class ProjectLibrary {
     if (!entry) {
       try {
         // Opening a requested project must not await pulls of unrelated projects.
-        this.catalog = await this.remote.listProjects(signal)
+        await this.listProjects(() => this.remote.listProjects(signal))
         this.set({ offline: false })
       } catch (error) {
         if (!(error instanceof RemoteError) || error.kind !== "network") throw error
@@ -402,8 +426,9 @@ export class ProjectLibrary {
   /** Ask the server for the invitations waiting for this account. Offline, the last ones stay. */
   async refreshInvitations(): Promise<void> {
     try {
-      const listed = await this.remote.listInvitations()
-      this.set({ invitations: listed.map((entry) => ({ projectId: entry.project_id, title: entry.title, role: entry.role })), offline: false })
+      const { list, since } = await this.listed(() => this.remote.listInvitations())
+      const open = list.filter((entry) => !since.has(entry.project_id))
+      this.set({ invitations: open.map((entry) => ({ projectId: entry.project_id, title: entry.title, role: entry.role })), offline: false })
     } catch (error) {
       if (!(error instanceof RemoteError) || error.kind !== "network") throw error
       this.set({ offline: true })
@@ -413,7 +438,7 @@ export class ProjectLibrary {
   /** Accept an invitation: the project joins the list and is downloaded to this device. */
   async accept(projectId: string): Promise<void> {
     const project = await this.remote.acceptInvitation(projectId)
-    this.catalog = [...this.catalog.filter((entry) => entry.id !== project.id), project]
+    this.put(project.id, project)
     this.set({ invitations: this.state.invitations.filter((entry) => entry.projectId !== project.id) })
     await this.sync.download(project)
     await this.load()
@@ -448,7 +473,7 @@ export class ProjectLibrary {
       if (error instanceof RemoteError && error.kind === "network") throw new Error("Leaving a project needs a connection. Try again when you are online.")
       throw error
     }
-    this.catalog = this.catalog.filter((entry) => entry.id !== projectId)
+    this.put(projectId, null)
     await this.sync.forget(projectId)
     await this.load()
   }
@@ -515,7 +540,7 @@ export class ProjectLibrary {
       if (error instanceof RemoteError && error.kind === "network") throw new Error("Transferring a project needs a connection. Try again when you are online.")
       throw error
     }
-    this.catalog = [...this.catalog.filter((entry) => entry.id !== project.id), project]
+    this.put(project.id, project)
     await this.sync.adopt(project)
     await this.load()
   }
@@ -553,7 +578,7 @@ export class ProjectLibrary {
       }
       throw error
     }
-    this.catalog = [...this.catalog.filter((entry) => entry.id !== project.id), project]
+    this.put(project.id, project)
     await this.sync.adopt(project)
     await this.load()
   }
@@ -579,7 +604,7 @@ export class ProjectLibrary {
         throw error
       }
     }
-    this.catalog = this.catalog.filter((entry) => entry.id !== projectId)
+    this.put(projectId, null)
     await this.sync.forget(projectId)
     await this.load()
   }

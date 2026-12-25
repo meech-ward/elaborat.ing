@@ -115,7 +115,9 @@ Developer first, friendly for everyone.
   the visitor to sign in, without granting project membership. Private project
   comments stay private. Owners and their agents can review link threads in
   the project, including retired links. Agent answers to link feedback stay
-  private to the owner. See [unlisted file sharing](file-sharing.md).
+  private to the owner. A link opens with the reading settings its owner chose,
+  and each reader can change them for themselves. See
+  [unlisted file sharing](file-sharing.md).
 - **Roles:** viewer (the default), commenter, editor, plus the owner. The
   owner can hand the project to a member who has accepted it, whatever their
   role: that person becomes the owner, with permanent delete, and the old

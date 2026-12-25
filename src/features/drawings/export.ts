@@ -87,7 +87,9 @@ export async function exportDrawingSvg(
   const [{ exportToSvg }, { repairNativeSvgMasks }] = await Promise.all([loadExporters(), import('./svgMask.ts')]);
   const svg = await exportToSvg({
     elements: scene.elements,
-    appState: exportAppState(scene, options),
+    // Its size on the canvas at 100%. Without this Excalidraw multiplies the
+    // size by the screen's pixel density: twice as large on a Retina screen.
+    appState: Object.assign({}, exportAppState(scene, options), { exportScale: 1 }),
     files: scene.files ?? null,
     exportPadding: options?.padding ?? 10,
   });

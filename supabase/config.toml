@@ -314,7 +314,7 @@ content_path = "./supabase/templates/password_changed_notification.html"
 # Allow/disallow new user signups via SMS to your project.
 enabled = false
 # If enabled, users need to confirm their phone number before signing in.
-enable_confirmations = false
+enable_confirmations = true
 # Template for sending OTP to users
 template = "Your code is {{ .Code }}"
 # Controls the minimum amount of time that must pass before sending another sms otp.

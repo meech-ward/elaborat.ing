@@ -271,8 +271,9 @@ After the backend, app, config and MCP jobs succeed, the workflow records the
 exact deployed SHA and a link to the run. A retry of that SHA reuses the receipt.
 
 - **No `supabase link`.** Linking reads the project's API keys, which needs a
-  token that can see every secret key. Each command takes `--remote=<project-ref>`
-  instead, which also makes `db push` connect through the IPv4 pooler.
+  token that can see every secret key. Each command names its target with
+  `--remote` instead, which also makes `db push` connect through the IPv4
+  pooler.
 - **Two scoped access tokens.** The deploy token, which the `supabase` and
   `mcp-server` jobs use, has Edge Functions Read-write and Connection Pooling
   Read. The config token has Project Settings and Auth Config Read-write,
@@ -380,6 +381,14 @@ moderate. Revocation or replacement invalidates the old link, including
 further reads and comment writes, without granting or removing project
 membership. Already delivered content cannot be taken back. See
 [unlisted file sharing](file-sharing.md) for release scope and verification.
+
+**Decision: a file link keeps a copy of its owner's Reading settings.** Reading
+settings live in each browser, so there is no single current value for a link
+to follow, and a copy survives a change of owner. The link's settings are
+changed by an operation of their own (`set_file_share_view`), which can never
+turn a link on. A reader's own changes stay on their device and are never sent.
+A drawing, diagram or image shared on its own opens whole, or at full height,
+and zooms from there: the page itself does not zoom on phones.
 
 **Decision (T63, T64): owner review and private agent handoffs.** The current
 owner and agents acting for that owner can also read link threads through the
@@ -546,6 +555,25 @@ source, canvas and layout are one choice and one copy, because the explorer
 shows only the source: a conflict in any of the three shows on the diagram. A
 file deleted here and edited elsewhere comes back with that edit, and one
 deleted on both devices goes: this device has no version of its own to choose.
+
+Making a choice is one short transaction on the device, without the sync lock
+and without waiting for the server: the next sync sends it, and an answer to a
+save made before the choice cannot undo it. The editor first finishes edits
+still on their way (an open code block, table cell or canvas label) and stores
+its text, and goes on taking edits. What is typed after that is not in the
+copy: it stays in the editor as unsaved edits over the version taken, or as a
+new file when the version taken is a deletion.
+
+A copy never stops sync. Its name leaves a folder whose name is now a file,
+and is cut to fit the longest path the server takes. When the project has no
+room for it, a copy of the other version is not made, since the server's
+version history has it, and the person is told; a copy of this device's
+version stays on the device and is sent once there is room. A file whose name
+is taken on the server by another file or folder can only be kept under
+another name, so Keep both is the one choice. One server file is one file on
+the device: an older record of it goes when nothing changed in it, and any
+unsaved edits it has stay as a new file.
+
 Two known gaps: swapping two files' paths offline
 cannot sync (the server takes each path once per save), and a pulled file can
 briefly sit under a local file of the same name until the push marks the path
@@ -598,6 +626,27 @@ The move is planned again just before saving, and if anything changed since
 the preview the person sees the new preview first. There is no move journal on
 the server: the device's save is atomic, and the mutation id covers a lost
 answer. The planner is `src/features/workbench/movePlan.ts`.
+
+**Decision: open files follow what happens to them elsewhere.** When another
+person, an agent or another device moves a file that is open here, its tab goes
+to the new path, found by the file's identity on this device
+(`FileRef.localId`), and keeps its view and its unsaved edits, still based on
+the saved copy they started from. A file deleted elsewhere closes its tab, or
+stays as a file not saved yet when it has unsaved edits, so Save creates it
+again; a note's editor goes on as it is. One line says which. A note with
+suggestions the project does not have yet stays where it is until they are
+saved or settled, since opening it again would lose them. A moved file opens
+again at its new path, so its undo history starts over, as after a rename made
+here. The one on screen first waits for a pause of a second in the person's
+typing, and a note then puts them back where they were. One move, delete or
+follow runs at a time, and a follow ends once the tabs show it
+(`useFollowedFiles.ts` and `followFiles.ts` in `src/features/workbench/`).
+
+**Decision: unsaved edits keep the version they started from.** A draft kept on
+the device records the revision of the saved copy it was based on, and the file
+opens with that revision rather than the newest one (`baseRevisionOf` in
+`src/features/workbench/tabs.ts`). When a newer version was saved in the
+meantime the editor says so, and Save asks before replacing it.
 
 **Decision: D2 compiles in the browser.** D2 runs in a worker from
 `@terrastruct/d2`'s own files, loaded the first time a diagram compiles: its
@@ -1014,6 +1063,12 @@ device remembers the last account signed in, so its projects can open offline;
 this marker selects local data only and is never a credential. Someone signed
 in stays signed in while the Auth server cannot be reached.
 
+**Decision: Sign out is for this device.** It ends this session only (Auth's
+`local` scope), so leaving a borrowed computer or a second account does not sign
+out the person's phone. Settings > Account has "Sign out other devices" (the
+`others` scope) for a lost one. A page already open there can keep working until
+its access token runs out, an hour at most (`jwt_expiry`).
+
 **Decision: a person deletes their own account with one Edge Function.**
 Settings > Account first shows what happens, from `account_deletion_summary`
 (read as the person): the projects they own, each with how many people have
@@ -1143,6 +1198,13 @@ The production server's tools are unchanged.
   archive and unarchive, share, and leave. There is no tool to
   permanently delete a project or accept an invitation; the database refuses
   both for agents anyway. Search is added with hybrid search.
+- **Decision: a save says when a note will not render, and is never refused for
+  it.** `write_file`, `save_files`, `append_to_note`, `create_and_show` and
+  `update_and_show` keep an `.mdx` note as it was sent. The result then names
+  each note that does not parse, with the place and how to write a literal `<`
+  or `{`, so the agent can fix it (`tools/noteSyntax.ts`). They parse with the
+  plugins search reads notes with and run nothing. A call checks at most 128 K
+  characters, which keeps it well inside a function's CPU time.
 - **Every tool states its title and three hints** (`annotations.title`,
   `readOnlyHint`, `destructiveHint`, `openWorldHint`). Claude's directory
   requires the title in the annotations. Tools with a top-level `title` use
@@ -1962,7 +2024,9 @@ message, so Safari blocked the new tab the app opened. The app takes those
 posts only from the frame's window and with the editor's session, which only
 the frame's first document was sent. Document actions and Save additionally
 require the current source revision and active user activation; port messages
-cannot authorize them. The frame is given nothing a component
+cannot authorize them. Save's key also goes over the port, and the app saves
+once both have arrived: the two ways have no common order, and only the port's
+comes after everything typed before it. The frame is given nothing a component
 in it could not already see. A frame that loads a second time has navigated
 itself (a note's code, or a link): the app closes its port and puts a new
 frame in its place, or stops the preview, with a notice, when it happens
@@ -2149,6 +2213,25 @@ its boundary map. Read-only notes offer neither control. The Insert block
 dialog lists the note's positions only while it is open, since they change
 with every keystroke.
 
+**Decision: a typed `<` lists the components a note can hold.** At the start
+of a top-level paragraph in an editable MDX note, `<` opens the list, letters
+narrow it, and Tab, Enter or a click inserts one. A component that shows a
+file (Drawing, Diagram, Document) lists the project's own files next, so its
+path is always one that exists. The frame draws the list, as only it knows
+where the caret is, and asks the parent for the component by the paragraph's
+position. The parent finds the paragraph in its own projection, takes the
+component and the path only from its own lists, and replaces the paragraph's
+source as one undo step, so undo returns the typed text. Escape, or a click in
+the text, closes the list until the line no longer starts with `<`. The list
+reads the line instead of tracking keys, so input methods and other people's
+edits need nothing of their own, and while it is closed a keystroke costs one
+look at the line's first character. Only the person's typing opens it: not a
+paste, a ticked task, undo or a newer version. Until the project's first
+download has every file, the list says so and takes in the files as they come.
+The text may not be editable for a moment while the component is made; the keys
+pressed then are kept and typed after it. Plain Markdown has no components, so
+the list never opens there.
+
 **Decision: the rendered view's editor takes the browser's caret before it acts
 on a key.** The frame edits prose with ProseMirror. In Chromium, a caret moved
 by a native key (an arrow, Home, End) reaches ProseMirror through a
@@ -2195,6 +2278,25 @@ would drop those keys. Ignoring whitespace altogether would accept a lost
 space between words; and only the app can say what the source holds (a space
 kept as `&#32;` reads back exactly), so the frame does not normalize its own
 document.
+
+**Decision: a web or email address in the rendered note is a link wherever
+Markdown makes one, and only there.** GFM makes a link of an address by
+itself, and reads no escapes in it: a backslash written there becomes part of
+the address. So an address is written with its characters as they are
+(`encodeProseText`, `src/features/document/index.ts`), and an edit in or
+beside one writes its whole word again. Where characters around it would be
+read as its own, such as bold text right after it, its own mark is escaped
+instead (`https:/\/example.com`): the word is then text with escapes, of which
+Markdown still makes a link. Between the brackets of a link or an image,
+Markdown makes no link of an address and reads escapes, so there it has them.
+The links GFM makes come and go as an address is typed, so they are no part
+of what an edit must match. When only they differ, the document the source
+makes is taken as a nearest form is, with mark steps (`changeTo`), which move
+no position, so the caret stays where the person is typing. A link with its
+own brackets keeps where it goes, whatever its text says. remark-gfm gives
+the links it makes from plain text no place in the source;
+`addressPlacesPlugin` gives them one, so a paragraph with an address in square
+brackets can be edited like any other.
 
 **Decision: list keys run ProseMirror's own commands, and the app makes their
 results writable.** Enter, Tab, Shift+Tab, Backspace and Delete in a list do
@@ -2248,7 +2350,8 @@ can, and otherwise do nothing, so the keys typed next are never lost. Escape,
 then Tab or Shift+Tab within two seconds, moves focus on as the browser would
 (CodeMirror's convention), so the text is not a keyboard trap; a pointer
 press ends that window, and from a control inside an island, such as a
-table's scroll region, Tab moves on at once. Mod-Enter in a task item ticks or
+table's scroll region, Tab moves on at once. While the list a typed `<` opens
+is showing, Tab chooses from it and Escape only closes it. Mod-Enter in a task item ticks or
 unticks its box with the edit a click on the box makes, as Notion's shortcut
 does.
 
@@ -2656,7 +2759,8 @@ purpose in the editor app (`maximum-scale=1`, `touch-action: manipulation`,
 16px text controls on touch screens and iOS pinch gestures cancelled, in the
 app and the preview frame), so the browser specs turn off axe's
 `meta-viewport` rule; the drawing and diagram canvases keep their own pinch
-zoom, and text size is adjustable in Settings > Reading.
+zoom, and text size is adjustable in Settings > Reading, and in Display on a
+shared file's page.
 
 ## Offline start
 
@@ -2707,7 +2811,10 @@ contention on every network. Its inventory and offline guarantee are unchanged.
   installs in the background and `src/features/updates/UpdateReady.tsx` shows
   "Update ready". The tab where it is chosen reloads into the new version;
   other tabs keep running until it is chosen there too, so the app never
-  reloads by itself. Workbox removes the old version's files from the cache
+  reloads by itself. While a page stays open it looks for a new version about
+  once an hour, when it is in front and online
+  (`src/features/updates/watchForUpdates.ts`), since the browser looks by itself
+  only as a page loads. Workbox removes the old version's files from the cache
   only once the new worker activates. The first version takes over the page
   that installed it (`clientsClaim`), so lazy chunks come from the cache if the
   connection drops later in that visit.
@@ -2731,10 +2838,6 @@ For concurrent worktrees, `ELABORATING_BROWSER_TEST_PORT_OFFSET=100 npx
 playwright test` uses 4273, 4274 and 4275 for the app, harness and sandbox.
 The default remains 4173 through 4175. A nonzero offset starts its own strict
 servers instead of reusing another checkout's preview build.
-
-**Not yet:** icons in the web manifest (browsers will not offer to install the
-app without them), and update checks while a page stays open (a new version is
-found when a page loads).
 
 ## Manual steps
 
@@ -2800,8 +2903,9 @@ are called through a real MCP client, so input validation is tested too.
 `supabase/tests/`. They set the role and JWT claims to act as different users,
 and prove grants, isolation between users, the save protocol and the agent
 rules. They run on a throwaway local stack built from the migrations:
-`supabase db start`, then `supabase test db`. Until CI runs them, whoever
-changes the schema runs them before the change lands.
+`supabase db start`, then `supabase test db`. CI runs them on every pull request
+against a database upgraded from each shipped migration history
+(`scripts/check-migration-upgrade.sh`).
 
 **Decision:** browser tests use Playwright with axe, in Chromium and Firefox,
 against production builds: the app, and a test-only harness page

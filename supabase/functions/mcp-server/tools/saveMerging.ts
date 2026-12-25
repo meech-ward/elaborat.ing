@@ -41,6 +41,15 @@ export function saveClient(supabase: SupabaseClient, project_id: string): SaveCl
   }
 }
 
+/** The notes an agent wrote, as they are now: a merged one holds what others changed too. One that cannot be read is left out. */
+export async function textsNow(supabase: SupabaseClient, project_id: string, merged: string[], written: { path: string; content: string }[]) {
+  const shared = written.filter(({ path }) => merged.includes(path)).map(({ path }) => path)
+  if (!shared.length) return written
+  const { data } = await supabase.from('project_files').select('path, content').eq('project_id', project_id).in('path', shared)
+  const now = (data ?? []) as { path: string; content: string }[]
+  return [...written.filter(({ path }) => !shared.includes(path)), ...now]
+}
+
 /** One id for one request with one content, so its retry is recognised and the same id with other content is not. */
 export async function idFor(id: string, content: unknown): Promise<string> {
   const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(id + JSON.stringify(content)))).slice(0, 16)

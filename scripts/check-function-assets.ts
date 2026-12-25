@@ -82,6 +82,7 @@ try {
         "src/features/images/types.ts",
         "src/features/images/format.ts",
         "src/features/images/svg.ts",
+        "src/features/appearance/reading.ts",
       ]) assert(assets.has(path), `${name} deployment must contain ${path}`)
     } else if (name === "drawing-previews") {
       for (const path of [

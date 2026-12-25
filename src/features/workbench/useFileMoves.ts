@@ -4,6 +4,7 @@ import type { FolderMoveRequest, MovePlan, MoveRequest, MoveSourceFile } from ".
 import { holdsReferences } from "./moveRules";
 import { affectedMovePaths, moveSessionProblem } from "./moveSessions";
 import type { OperationSession } from "./operationSession";
+import { moveProjectView } from "./projectViews";
 import type { OpenTab, TabAction } from "./tabs";
 import type { WorkspaceStore } from "./workspaceStore";
 
@@ -51,10 +52,14 @@ class StalePlanError extends Error {
  * reference, and a folder's explicit folders), which sync sends to the
  * server as one save. Open tabs follow their files.
  */
-export function useFileMoves({ client, tabs, sessions, dispatch, notify, onFolderMove }: {
+export function useFileMoves({ client, tabs, sessions, busyRef, onBusy, dispatch, notify, onFolderMove }: {
   client: WorkspaceStore;
   tabs: RefObject<OpenTab[]>;
   sessions: RefObject<Map<string, OperationSession>>;
+  /** One file operation at a time, shared with deletes and with following what others do. */
+  busyRef: RefObject<boolean>;
+  /** Called as one of these moves starts, and as it ends with its tabs already told. */
+  onBusy: (busy: boolean) => void;
   dispatch: Dispatch<TabAction>;
   notify: (message: string) => void;
   /** Called just before a folder move is saved, so the explorer's folder state can go with it. */
@@ -68,7 +73,6 @@ export function useFileMoves({ client, tabs, sessions, dispatch, notify, onFolde
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [stale, setStale] = useState(false);
-  const busy = useRef(false);
   const request = useRef(0);
 
   const planFor = useCallback(async (move: MoveRequest | FolderMoveRequest) => {
@@ -101,6 +105,7 @@ export function useFileMoves({ client, tabs, sessions, dispatch, notify, onFolde
       const files = await Promise.all(open.map(async tab => {
         const path = moved.get(tab.path) ?? tab.path;
         const read = await client.read(path);
+        if (path !== tab.path) moveProjectView(client.persistenceKey, tab.path, path);
         return { from: tab.path, path, content: read.content, revision: read.revision };
       }));
       dispatch({ type: "move-reconciled", files });
@@ -111,25 +116,28 @@ export function useFileMoves({ client, tabs, sessions, dispatch, notify, onFolde
   }, [client, dispatch, onFolderMove, planFor, sessions, tabs]);
 
   const renameWith = useCallback(async (move: MoveRequest | FolderMoveRequest) => {
-    if (busy.current) return;
-    busy.current = true;
+    if (busyRef.current) return;
+    busyRef.current = true;
+    onBusy(true);
     try {
       notify(summary("Renamed", await apply(move, null)));
     } catch (cause) {
       notify(`Rename refused: ${message(cause)}`);
     } finally {
-      busy.current = false;
+      busyRef.current = false;
+      onBusy(false);
     }
-  }, [apply, notify]);
+  }, [apply, busyRef, notify, onBusy]);
   const rename = useCallback((path: string, name: string) => renameWith({ path, name }), [renameWith]);
   const renameFolder = useCallback((folder: string, name: string) => renameWith({ folder, name }), [renameWith]);
   /** Direct explorer drop: the same freshly planned atomic move and editor guards as the dialog. */
   const moveFile = useCallback(async (path: string, folder: string): Promise<boolean> => {
-    if (busy.current) {
+    if (busyRef.current) {
       notify("Move refused: Another file operation is in progress. Wait for it to finish.");
       return false;
     }
-    busy.current = true;
+    busyRef.current = true;
+    onBusy(true);
     try {
       notify(summary("Moved", await apply({ path, folder }, null)));
       return true;
@@ -137,15 +145,16 @@ export function useFileMoves({ client, tabs, sessions, dispatch, notify, onFolde
       notify(`Move refused: ${message(cause)}`);
       return false;
     } finally {
-      busy.current = false;
+      busyRef.current = false;
+      onBusy(false);
     }
-  }, [apply, notify]);
+  }, [apply, busyRef, notify, onBusy]);
   const requestFor = (destination: string): MoveRequest | FolderMoveRequest | null =>
     target === null ? null : kind === "folder" ? { folder: target, into: destination } : { path: target, folder: destination };
 
   const preview = async () => {
     const move = requestFor(folder);
-    if (!move || busy.current) return;
+    if (!move || busyRef.current) return;
     const sequence = ++request.current;
     setPending(true);
     setError(null);
@@ -166,8 +175,9 @@ export function useFileMoves({ client, tabs, sessions, dispatch, notify, onFolde
 
   const commit = async () => {
     const move = requestFor(folder);
-    if (!move || !plan || busy.current || plan.blockers.length) return;
-    busy.current = true;
+    if (!move || !plan || busyRef.current || plan.blockers.length) return;
+    busyRef.current = true;
+    onBusy(true);
     setPending(true);
     setError(null);
     try {
@@ -184,13 +194,14 @@ export function useFileMoves({ client, tabs, sessions, dispatch, notify, onFolde
         setError(message(cause));
       }
     } finally {
-      busy.current = false;
+      busyRef.current = false;
+      onBusy(false);
       setPending(false);
     }
   };
 
   const openFor = (path: string, what: "file" | "folder") => {
-    if (busy.current) return;
+    if (busyRef.current) return;
     ++request.current;
     setTarget(path);
     setKind(what);
@@ -212,7 +223,7 @@ export function useFileMoves({ client, tabs, sessions, dispatch, notify, onFolde
       setStale(false);
     },
     close: () => {
-      if (busy.current) return;
+      if (busyRef.current) return;
       ++request.current;
       setTarget(null);
       setPlan(null);

@@ -35,6 +35,25 @@ test('title, body and code edits serialize against each acknowledged compiled so
   expect(store.recovery).toEqual([]);
 });
 
+test('an edit already sent is not called interrupted when its editor closes before the answer', () => {
+  const store = new SourceDraftStore(() => {});
+  store.beginRender('session-test', 1); store.finishRender([region]);
+  store.capture(region, { value: 'Body edited', start: 11, end: 11, focused: false }, 'Body');
+  store.queue(body());
+  // The same revision renders again, without the editor, before the app answers.
+  store.beginRender('session-test', 1); store.finishRender([]);
+  expect(store.recovery).toEqual([]);
+  store.beginRender('session-test', 2, { fromRevision: 1, draftId: 1, patches: [{ from: 20, to: 24, insertLength: 11 }] });
+  store.finishRender([]);
+  expect(store.recovery).toEqual([]);
+  // Refused, it is kept for recovery all the same.
+  store.capture(region, { value: 'Body again', start: 0, end: 0, focused: false }, 'Body');
+  store.queue({ ...body(2), value: 'Body again' });
+  store.beginRender('session-test', 2); store.finishRender([]);
+  store.settle(2, 'rejected', 'Refused.');
+  expect(store.recovery).toEqual([{ value: 'Body again', reason: 'Refused.' }]);
+});
+
 test('external revisions and mismatched new baselines retain drafts without sending stale edits', () => {
   for (const external of [true, false]) {
     const sent: unknown[] = [], store = new SourceDraftStore(message => sent.push(message));

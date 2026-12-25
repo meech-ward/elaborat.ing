@@ -102,6 +102,11 @@ export function newUntitledNote(name: string): OpenFile {
   };
 }
 
+/** The open file after its saved copy was moved or deleted elsewhere: the text stays, as a file not saved yet. */
+export function withoutSavedCopy(file: OpenFile, path: string): OpenFile {
+  return { ...file, path: null, pendingName: path, baseRevision: null, save: { stage: "idle" }, serverChanged: null };
+}
+
 /** Effective save target: the open path, or the pending name for new notes. */
 export function saveTarget(file: OpenFile): string | null {
   return file.path ?? file.pendingName;

@@ -1,4 +1,4 @@
-import { encodeProseText, type DocumentFormat } from '../document';
+import { encodeProseText, type DocumentFormat, type ProseWithin } from '../document';
 
 export type CodeRegion = {
   value: string;
@@ -27,11 +27,11 @@ export function codeRegion(source: string, from: number, to: number, value: stri
 
 /** The parent chooses encoding from its own instrumentation, never from the frame. */
 export function encodeTextLeaf(
-  leaf: { expected: string; code?: CodeRegion },
+  leaf: { expected: string; code?: CodeRegion; within?: ProseWithin },
   value: string,
   format: DocumentFormat,
 ): string {
-  if (!leaf.code) return encodeProseText(value, format);
+  if (!leaf.code) return encodeProseText(value, format, leaf.within);
   const region = leaf.code;
   if (value === region.value) return leaf.expected;
   const normalized = value.replace(/\r\n?/g, '\n');

@@ -69,6 +69,7 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
   const [opened, setOpened] = useState<"opening" | "open" | "missing">("opening")
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [waitingCopy, setWaitingCopy] = useState<{ notice: string; dismissed: boolean } | null>(null)
   const [sharing, setSharing] = useState(false)
   const [sharingFile, setSharingFile] = useState<{ fileId: string; path: string } | null>(null)
   const onError = useCallback((message: string) => setError(message), [])
@@ -89,12 +90,18 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
       const outcome = await library.syncProject(projectId, retryStopped, projectRequests.controller.signal)
       // The library keeps the recovered files even if this page has since closed.
       if (projectRequests.controller.signal.aborted) return
+      if (outcome.status === "synced" && outcome.notice && !outcome.waiting) setNotice(outcome.notice)
       if (outcome.projectId !== projectId) {
         await navigate({ href: projectHref(outcome.projectId), replace: true, ignoreBlocker: true })
       } else if (isCurrent()) {
         // Stopped errors come from the refreshed project, so a late older
         // request cannot restore its refusal after a successful retry.
         setError(outcome.status === "incomplete" ? outcome.message : null)
+        if (outcome.status === "synced") {
+          const { notice, waiting } = outcome
+          // A copy waiting for room is found again by every sync: say it once, until there is room.
+          setWaitingCopy((current) => (notice && waiting ? (current?.notice === notice ? current : { notice, dismissed: false }) : null))
+        }
       }
     } catch (cause) {
       if (isCurrent() && !projectRequests.controller.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause))
@@ -247,7 +254,8 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
   const resolveConflict = useCallback(
     async (path: string, choice: ConflictChoice) => {
       const resolution = await library.sync.resolve(projectId, path, choice)
-      if (account.online) await syncNow()
+      // The choice is made; the sync that sends it reports for itself.
+      if (account.online) void syncNow()
       return resolution
     },
     [account.online, library, projectId, syncNow],
@@ -358,6 +366,11 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
           {notice}
         </Banner>
       ) : null}
+      {waitingCopy && !waitingCopy.dismissed ? (
+        <Banner tone="info" action={<BannerAction onClick={() => setWaitingCopy({ ...waitingCopy, dismissed: true })}>Dismiss</BannerAction>}>
+          {waitingCopy.notice}
+        </Banner>
+      ) : null}
     </>
   )
 
@@ -395,6 +408,7 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
           onLeaveGuard={registerLeaveGuard}
           onResolveConflict={resolveConflict}
           readOnly={readOnly}
+          filesLoading={entry?.preparation?.initial === true && !entry.preparation.metadata}
           local={account.local}
           follow={agentFollow}
         />

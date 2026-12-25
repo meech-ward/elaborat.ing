@@ -1,5 +1,5 @@
 import { CircleAlert } from "lucide-react"
-import { useId, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from "react"
+import { useEffect, useId, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { cn } from "@/lib/utils"
@@ -100,6 +100,15 @@ export function CommentComposer({
   }
   const disabled = Boolean(disabledReason)
   const touch = size === "touch"
+  // The text is only in this page until it is sent, so the browser asks before the page goes.
+  // Not while it is being sent: a reader's comment is kept and the page left to sign in.
+  const unsent = !pending && value.trim() !== "" && value.trim() !== defaultValue.trim()
+  useEffect(() => {
+    if (!unsent) return
+    const ask = (event: BeforeUnloadEvent) => event.preventDefault()
+    window.addEventListener("beforeunload", ask)
+    return () => window.removeEventListener("beforeunload", ask)
+  }, [unsent])
 
   const submit = async () => {
     if (disabled || pending || !sendable) return
