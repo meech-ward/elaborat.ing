@@ -291,6 +291,44 @@ test("leaving a shared project removes it from the server's list and from this d
   expect(here.getState().entries).toEqual([])
 })
 
+test("a list asked for before the person left, archived or deleted a project does not undo it when it arrives", async () => {
+  const server = new FakeProjectServer()
+  const left = await othersProject(server, "Their notes")
+  server.share(left, OWNER, "editor")
+  const mine = server.remote(OWNER)
+  const [archived, deleted, kept] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()]
+  await mine.createProject(archived, "Archived")
+  await mine.createProject(deleted, "Deleted")
+  await mine.createProject(kept, "Kept")
+  const answers: Array<() => void> = []
+  let slow = false
+  const remote: typeof mine = {
+    ...mine,
+    async listProjects(signal) {
+      const listed = await mine.listProjects(signal)
+      if (slow) await new Promise<void>((resolve) => answers.push(resolve))
+      return listed
+    },
+  }
+  const here = new ProjectLibrary(new MemoryProjectDatabase(), remote, partition)
+  await here.refresh()
+  slow = true
+  const refreshing = here.refresh()
+  while (answers.length === 0) await new Promise((resolve) => setTimeout(resolve))
+  slow = false
+  await here.leave(left)
+  await here.archive(archived)
+  await here.deletePermanently(deleted)
+  const expected = [{ id: archived, archived: true }, { id: kept, archived: false }]
+  const shown = () => here.getState().entries.map(({ id, archived }) => ({ id, archived }))
+  expect(shown()).toEqual(expected)
+  answers[0]()
+  await refreshing
+  expect(shown()).toEqual(expected)
+  await here.refresh()
+  expect(shown()).toEqual(expected)
+})
+
 test("leaving is refused, naming the files, while this device has changes the server does not", async () => {
   const server = new FakeProjectServer()
   const id = await othersProject(server, "Their notes")
