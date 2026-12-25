@@ -1,5 +1,90 @@
 # Live notes
 
+## The database
+
+The rules are at the top of `supabase/schemas/live_notes.sql`, and
+`supabase/tests/database/live_notes.test.sql` tests them. In short: a note's room
+holds its text as a Yjs document beside the file. What people type becomes a file
+version when the app asks for one, before anything replaces the text, before the
+project is archived, and at the latest about two minutes later by a job
+(`sweep-live-notes`, once a minute). A save made outside the room waits until the
+room has taken it in. The sections after this one describe the first build of
+live editing and change with the function, the agent tools and the app.
+
+### Turning it on and off
+
+One row in the database, no deployment. Without a row it is off.
+
+```sql
+-- on for the projects some people own; their members get it too
+insert into private.live_settings (enabled, owners) values (true, array['<user id>']::uuid[])
+on conflict (id) do update set enabled = true, owners = excluded.owners;
+-- on for everyone
+insert into private.live_settings (enabled) values (true)
+on conflict (id) do update set enabled = true, owners = null;
+-- off
+update private.live_settings set enabled = false;
+```
+
+Switched off, no room starts and nothing is added to one. Text already typed is
+still saved, and saving, moving, deleting and archiving work as before. Rooms
+stay, so everyone goes on where they were when it is switched on again.
+
+### Watching it
+
+`stuck` should be 0, and `unread` is 0 unless the earlier build ran there (below).
+
+```sql
+select count(*) as rooms,
+  count(*) filter (where sequence > saved_sequence and unsaved_since < now() - interval '5 minutes') as stuck,
+  count(*) filter (where prepared_source is null and sequence > 0) as unread,
+  max(octet_length(snapshot)) as largest
+from private.live_notes;
+select status, count(*) from cron.job_run_details d join cron.job j using (jobid)
+where j.jobname = 'sweep-live-notes' and d.start_time > now() - interval '1 hour' group by 1;
+```
+
+### Databases that ran the first build
+
+The migration keeps their rooms, and nobody has to finish a live note first. The
+job then folds each room whose text the database knows: text that is in no
+version becomes one, also while live editing is off. A room whose text is only in
+its Yjs document stays until live editing is on and an editor opens the note: the
+`live-notes` function gets the document as `earlier` from `read_live_note` and
+passes its text to `save_earlier_live_note`. Until then the note can be read,
+saved and moved, but deleting it is a conflict. Text that a newer save has
+overtaken goes into the history and does not replace that save.
+
+A mutation id is now unique for a file, no longer for a session. Clients make a
+new one for each change. If this finds a row, the migration stops without
+changing anything, and the older of the two receipts has to be deleted first:
+
+```sql
+select file_id, mutation_id from private.live_note_updates group by 1, 2 having count(*) > 1;
+```
+
+### Two things at once
+
+Every function locks the project's row and then the room's. Checked on December
+25, 2026 with two connections on a local database, each pair in the order given,
+and then with everything at once for 60 seconds:
+
+| First | Second | Answer to the second |
+| --- | --- | --- |
+| A save, delete or move with new text over typed text | An edit | Applied. The first is a conflict that holds the typed text |
+| An outside save | An edit | `behind`: take the save in, then try again |
+| An edit | A save, or an agent's delete | A conflict that holds the edit |
+| Archive | An edit | `55000`, and what was typed before is a version |
+| An edit | Archive | Archived, with the edit in the version |
+| An edit | An edit from the same sequence | `retry` |
+| A start | A start | `false`: join the room that is there |
+| The job | A save, Save or an edit | Waits for the job, then as usual |
+| A save or an edit | The job | The job passes that project by until the next minute |
+| Delete, folding or starting again | An edit | `PT409`, `live_changed` |
+
+There was no deadlock, every word that was answered as typed or saved was in the
+files once, and the project's size was right.
+
 Hosted Markdown and MDX notes open in **Live** by default. The visible **Sync**
 selector has three presets:
 

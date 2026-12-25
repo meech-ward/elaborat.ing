@@ -327,13 +327,13 @@ spend cap), or a persistent branch (about $10 a month, outside the spend cap).
 ## Data
 
 **Decision: live notes share their Markdown/MDX source through Yjs.**
-A hosted note opens in Live by default, with manual-save presets that receive
-updates either live or only on explicit pull. Each tab owns a private journal;
-only authorized outgoing records are sent. The live session has a durable update
-stream in Supabase, independent of
-saved file checkpoints. The Edge Function validates updates, database functions
-check current access and serialize acceptance, and private Broadcast signals
-cause authorized catch-up reads. This custom Yjs transport preserves the existing
+A live note is an ordinary file whose typed text becomes versions by itself:
+`save_files` saves what was typed before it replaces or deletes a note's text, and
+a job in the database saves what a closed device left. Nothing is refused because
+a note is live. Live editing is behind one row in the database and is off without
+it. The Edge Function validates updates, database functions check current access
+and accept them one after another, and private Broadcast signals cause authorized
+catch-up reads. This custom Yjs transport preserves the existing
 Supabase-only self-hosting model without adding a required application server.
 The protocol and pending release checks are in [Live notes](live-notes.md).
 Ordinary private drafts keep their current behavior outside live sessions.
@@ -1060,6 +1060,8 @@ files panel's search shows it; the MCP server returns it to the agent as is.
 | New projects | 100 a day | `create_project`, only when it creates one (a repeated call does not count) |
 | Projects owned, archived included | 1,000 | `create_project`; permanently deleting one makes room |
 | Saves | 300 a minute | `save_files` (every call, retries included; the app's save, every MCP write tool) |
+| Live editing requests | 900 a minute, by weight | `count_live_request`, which the `live-notes` function calls before it reads a document; large updates and documents count for more |
+| Live presence | 360 a minute | `touch_live_note_presence` |
 | Searches | 120 a minute | `hybrid_search` (the `search` function, which answers 429, and the MCP `search` tool) |
 | Agent tool calls | 300 a minute | the MCP server calls `count_tool_call()` before every tool runs |
 | Invitations by email | 50 a day | `prepare_email_invitation`, which the `share` function calls for every invitation, for the owner |

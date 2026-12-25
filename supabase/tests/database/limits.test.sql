@@ -13,7 +13,7 @@ select table_privs_are('private', 'limit_counters', 'authenticated', array[]::te
 select table_privs_are('private', 'limit_counters', 'anon', array[]::text[], 'Anonymous users cannot touch the counters');
 select ok((select relrowsecurity from pg_class where oid = 'private.limit_counters'::regclass), 'Row-level security is enabled on the counters');
 select function_privs_are(
-  'private', 'count_use', array['uuid', 'text', 'integer', 'interval', 'text'], 'authenticated', array[]::text[],
+  'private', 'count_use', array['uuid', 'text', 'integer', 'interval', 'text', 'integer'], 'authenticated', array[]::text[],
   'Signed-in users cannot count uses for someone else'
 );
 select function_privs_are('public', 'count_tool_call', array[]::text[], 'anon', array[]::text[], 'Anonymous users cannot count tool calls');
@@ -25,6 +25,7 @@ select results_eq(
       ('category_changes_per_minute', 300, interval '1 minute'),
       ('comment_writes_per_minute', 120, interval '1 minute'), ('image_uploads_per_minute', 30, interval '1 minute'),
       ('invitations_per_day', 50, interval '1 day'),
+      ('live_presence_per_minute', 360, interval '1 minute'), ('live_requests_per_minute', 900, interval '1 minute'),
       ('project_categories', 1000, null::interval),
       ('project_category_levels', 5, null::interval),
       ('projects', 1000, null::interval), ('projects_per_category', 10000, null::interval),
