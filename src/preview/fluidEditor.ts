@@ -345,7 +345,8 @@ export class FluidEditor {
   private queue: Operation[] = [];
   private group = 0;
   private lastInput = 0;
-  private historyPending: "undo" | "redo" | null = null;
+  /** Undo and redo asked for while an edit is being checked, in order. */
+  private historyPending: Array<"undo" | "redo"> = [];
   private keysSinceFocus = false;
   /** Until when Tab and Shift+Tab leave the text, after Escape (see `indenting`). */
   private tabLeaves = 0;
@@ -1227,7 +1228,7 @@ export class FluidEditor {
     if (line) this.closeLine();
     if (direction === "undo" && (held ? !held.sent : line && !line.clicked)) return;
     this.group++;
-    this.historyPending = direction;
+    this.historyPending.push(direction);
     this.flush();
   }
 
@@ -1351,11 +1352,11 @@ export class FluidEditor {
       this.post({ kind: "fluid-pending", pending: false });
       const { pos, component } = this.fence;
       this.post(component ? { kind: "fluid-component", epoch: this.epoch, pos, ...component } : { kind: "fluid-code-fence", epoch: this.epoch, pos });
-    } else if (this.historyPending) {
-      const direction = this.historyPending;
-      this.historyPending = null;
+    } else if (this.historyPending.length) {
+      const directions = this.historyPending;
+      this.historyPending = [];
       this.post({ kind: "fluid-pending", pending: false });
-      this.post({ kind: "fluid-history", epoch: this.epoch, direction });
+      for (const direction of directions) this.post({ kind: "fluid-history", epoch: this.epoch, direction });
     } else {
       this.post({ kind: "fluid-pending", pending: false });
     }
@@ -1382,7 +1383,7 @@ export class FluidEditor {
       this.inFlight = false;
       this.sent = null;
       this.queue = [];
-      this.historyPending = null;
+      this.historyPending = [];
       this.group++;
       const doc = fluidSchema.nodeFromJSON(fluid.doc);
       const line = fluid.selection ? null : this.heldLine();

@@ -477,7 +477,9 @@ export function WorkspaceSession({
     })().catch(() => {
       if (!live) return;
       imagesRead.current = null;
-      show(NO_IMAGES);
+      // Source that does not parse yet says nothing about its pictures: the
+      // note's last ones stay, and only another note's go.
+      if (imageOwner.current.client !== client || imageOwner.current.identity !== viewDocument.docId) show(NO_IMAGES);
     });
     return () => { live = false; controller.abort(); };
   }, [previewActive, client, initial.path, viewDocument.docId, viewDocument.text, viewDocument.format, imageModuleSources, imageGeneration]);
@@ -597,7 +599,8 @@ export function WorkspaceSession({
   const pendingMode = useRef<Mode | null>(null);
   // Switching between Source and Rendered keeps the person's place: the view
   // shown takes the caret or selection from the other, or the text at its top
-  // (NotePlace). Source shows once Rendered has said where it is; Rendered
+  // (NotePlace). The view Split adds only comes to the same text: the keyboard
+  // stays in the one already there. Source shows once Rendered has said where it is; Rendered
   // shows Source's place once it has the note's current text.
   // A note that followed a move made elsewhere opens where they were.
   const [renderedPlace, setRenderedPlace] = useState<NotePlace | null>(() => placeIn(opening, "rendered"));
@@ -611,13 +614,15 @@ export function WorkspaceSession({
   const showMode = useCallback((next: Mode) => {
     const asked = ++placeAsked.current;
     const from = shownView.current;
-    setRenderedPlace(from === "source" && next === "rendered" ? (editorApi.current?.place() ?? null) : null);
+    const beside = (place: NotePlace | null): NotePlace | null =>
+      next === "split" && place && "selection" in place ? { top: Math.min(place.selection.anchor, place.selection.head) } : place;
+    setRenderedPlace(from === "source" && next !== "source" ? beside(editorApi.current?.place() ?? null) : null);
     const show = (place: NotePlace | null) => {
-      sourcePlace.current = place;
+      sourcePlace.current = beside(place);
       setMode(next);
     };
     const rendered = renderedApi.current;
-    if (from !== "rendered" || next !== "source" || !rendered) {
+    if (from !== "rendered" || next === "rendered" || !rendered) {
       show(null);
       return;
     }

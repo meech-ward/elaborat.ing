@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page } from "./fixtures.ts"
 import { textAnchor } from "../../src/features/comments/placement.ts"
 import { FakeProjectServer } from "../../src/features/project-storage/fakeServer.ts"
 import { fakeSupabase, person, signedIn } from "./fake-supabase.ts"
-import { clickAt, frameOf, load, openHarness, paragraph, press, recordFrameMessages, revision, settled, source } from "./rendered-support.ts"
+import { clickAt, frameOf, load, openHarness, paragraph, pasteText, press, recordFrameMessages, revision, settled, source } from "./rendered-support.ts"
 import { APP_URL, SANDBOX_URL } from "./urls.ts"
 
 // The rendered note stays still while it is edited: an edit renders again
@@ -586,6 +586,21 @@ After paragraph.
     await expect.poll(() => source(page)).toBe(note.replace("| a |", "| axyzw |").replace("| b | 2 |", "| b | 298 |"))
     await expect(frameOf(page).locator("tbody tr")).toHaveCount(2)
     await expect(page.getByText(/^Edit not applied:/)).toHaveCount(0)
+  })
+
+  test("text pasted into a table cell goes in as one line, without the line break a spreadsheet copies after a cell", async ({ page }) => {
+    await openHarness(page)
+    const note = "Intro.\n\n| A | B |\n| --- | --- |\n| a | 1 |\n\nMore text.\n"
+    for (const [pasted, written] of [["42\n", "| a42 | 1 |"], ["first  line\r\n  second line\n", "| afirst  line second line | 1 |"], ["plain", "| aplain | 1 |"]]) {
+      await load(page, note, "mdx", "More text.")
+      const cell = frameOf(page).locator("tbody td").first().getByRole("textbox")
+      const box = (await cell.boundingBox())!
+      await page.mouse.click(box.x + box.width - 1, box.y + box.height / 2)
+      await pasteText(cell, pasted)
+      await page.keyboard.press("Enter")
+      await expect.poll(() => source(page)).toBe(note.replace("| a | 1 |", written))
+      await expect(page.getByText(/^Edit not applied:/)).toHaveCount(0)
+    }
   })
 
   test("typing into a second table cell survives the first cell's acknowledgement", async ({ page }) => {

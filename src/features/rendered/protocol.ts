@@ -1014,10 +1014,14 @@ export type ChildMessage = z.infer<typeof childMessageSchema>;
  * - `drop`: an acknowledgement or render error, which the newer render
  *   replaces, or a request to open or view a file, which can be made again;
  * - `refusal`: the frame refused a command, and its message still says why;
+ * - `history`: undo or redo, which steps through the note's own history and
+ *   says nothing about the revision the frame has, so it is done;
  * - `lost-edit`: an edit made against the older revision, which is lost.
  */
-export function staleChildMessage(kind: ChildMessage["kind"]): "status" | "drop" | "refusal" | "lost-edit" {
+export function staleChildMessage(kind: ChildMessage["kind"]): "status" | "drop" | "refusal" | "history" | "lost-edit" {
   switch (kind) {
+    case "fluid-history":
+      return "history";
     case "source-draft-pending":
     case "fluid-pending":
       return "status";

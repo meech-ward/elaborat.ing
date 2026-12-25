@@ -2346,9 +2346,9 @@ key that moves the caret or splits, a click elsewhere or leaving the editor
 takes it out again, locally. An edit that leaves a break at the end of
 its paragraph, such as deleting the text after it, goes without the break,
 which the frame keeps showing while the caret is just after it. That holds for
-a line break the source wraps its text with too. Enter right before either
-kind of break, or right after a hard one, takes it out and makes two paragraphs
-of the two lines (`lineBreakEnter`).
+a line break the source wraps its text with too. Enter right before or after
+either kind of break takes it out and makes two paragraphs of the two lines
+(`lineBreakEnter`).
 
 **Decision: Backspace, Delete and Shift+Tab join and lift list items, and a
 lift goes as one step.** Delete at the end of an item's text joins the text
@@ -2377,7 +2377,9 @@ and changes the block tree (the kinds of blocks and how they nest,
 `blockShape` in `src/features/source/renderedHistory.ts`), or has a step that
 is not a replace, so list Enter, joins and lifts undo on their own. Undo and
 redo asked from Rendered put the code editor's caret where the rendered edit
-recorded it was before its group, or after it for redo.
+recorded it was before its group, or after it for redo. Each press counts, also
+one made before the note the last one made has rendered: they step through the
+note's own history, so the revision the frame shows does not matter.
 
 **Decision: the rendered view parses a note once per projection.**
 `compileProjection` (`src/features/rendered/instrumentation.ts`) runs one
@@ -2455,7 +2457,9 @@ stay in the flow.
 **Decision: a table cell is one line of the note.** Enter and Shift+Enter in
 a cell (an island's text that is not a component's) send what was typed and
 keep the caret there: it goes back into the cell when the table is made again
-for the new text. The app refuses a line break in text that is one line of
+for the new text. Pasted text goes in as one line: its line breaks become
+spaces, and one at its end, as a spreadsheet copies after a cell, goes. The app
+refuses a line break in text that is one line of
 the source, so a cell edit can never add rows. When an edit a text sent
 itself changes nothing or is refused, the app answers with `edit-settled`,
 naming its revision and its range or block, so the text can send again; a

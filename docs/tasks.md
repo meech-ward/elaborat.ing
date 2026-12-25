@@ -845,10 +845,6 @@ matters.
 - A delete in a note's Rendered view from plain text into italics that leaves
   them starting with a space writes it as a reference (`*&#32;italic*`), which
   holds it exactly; ` *italic*` would read better.
-- Enter at the start of a later paragraph of a quote whose earlier paragraph
-  spans several lines now writes the empty paragraph between the two quotes
-  (`> one\n> two\n\n\n\n> three`), but no test covers it. Add one through
-  `prepareFluidTransaction`, in md and mdx.
 - In a note's Rendered view, Enter right before a space inside italics or
   bold writes the space as a reference (`*&#32;two*`), which holds it exactly;
   `*two*` would read better, but the editor would then take a document
@@ -859,9 +855,6 @@ matters.
   "Rejected stale view request; source has changed." (`onError` in
   `src/features/rendered/RenderedEditor.tsx`); the plain "Edit not applied:"
   notice is for edits.
-- Switching a note from Source or Rendered to Split doesn't carry the caret
-  or the text at the top to the pane that appears, as switching between
-  Source and Rendered does (WorkspaceSession's `showMode`).
 - An edit that would move a multi-line island (a code block, a component) in
   a quoted list, or in a list item indented with a tab, is refused:
   `islandCopy` (`src/features/rendered/fluidProjection.ts`) has no exact copy
@@ -887,10 +880,6 @@ matters.
   `fluidProjection.ts`), where `**alpha\\\nbravo**` reads back the same. A
   line break has no formatting either, so Shift+Enter inside a link that
   spans a soft line break makes two links.
-- **Done.** Typing in Rendered preserves soft line breaks entered in Source,
-  including inside bold text. Chromium and Firefox saved and reopened the
-  original newline. Browser checks also cover CRLF, explicit hard breaks,
-  multiline plain-text paste and formatted HTML paste.
 - Typing right after a soft line break that has a space before it can make
   it a hard break, and the edit is refused.
 - After a held line break (Shift+Enter at the end of a line), Home, PageUp
@@ -910,11 +899,6 @@ matters.
   reads as the heading's closing sequence. Escape a trailing `#` run after a
   space when an insert ends a heading; the frame's `#` exception in
   `typedTogether` can then go.
-- Two Ctrl+Z presses with no wait between them in Rendered can drop the
-  second undo (about 1 run in 4): `FluidEditor` posts the second
-  `fluid-history` before the first one's reset render arrives, with the old
-  epoch, and the app ignores it. Hold history requests in the frame until the
-  reset arrives, or let the app take one from the epoch it just replaced.
 - In Chromium, Home or ArrowLeft before an image at the start of a line puts
   the caret inside the image island's hidden controls, so typing there does
   nothing. Keep the caret out of an island's inactive controls in the frame.
@@ -934,13 +918,6 @@ matters.
   the regions in a registry in the frame, and give the controls of Counter,
   Callout and custom components a slot selector that ignores offsets, which
   they need only to commit.
-- In a note's Rendered view, Enter at the start of a line the source wraps (a
-  line break inside a paragraph) is refused: the paragraph above would end with
-  that line break, which Markdown drops. Have `lineBreakEnter`
-  (`src/features/rendered/fluidCommands.ts`) take out the line break before the
-  caret too, as it does one after it. The browser test "an edit Markdown
-  cannot hold is undone with a plain reason" uses this very edit and needs
-  another example then.
 - A drawing, table or component selected in a note's Rendered view cannot be
   deleted there: Backspace, or typing over a selection that includes one,
   shows "This selection crosses computed output". Backspace beside a drawing
@@ -962,8 +939,6 @@ matters.
 - Enter at the end of a note whose source ends in a line break drops that line
   break, and a line added above the first block leaves blank lines at the top.
   Only Source shows it.
-- Pasting text with line breaks into a table cell is refused, as a cell is
-  one line of the note; the frame could turn the line breaks into spaces.
 - Typing straight after leaving a code block's editor or a table cell can lose
   the first keystroke: the island's edit moves the revision and epoch, the
   frame's next edit, made in the old epoch, is refused as stale, the reset
@@ -978,11 +953,6 @@ matters.
   preview over with the edit, keep previews across a reload, or give sizes
   from the image file's metadata (`WorkspaceSession.tsx`,
   `RenderedEditor.tsx`).
-- When `WorkspaceSession`'s image effect fails (for example
-  `parseImageReferences` throws on MDX that does not parse while Source is
-  typed in), it gives the rendered view an empty image set, and the frame's
-  pictures go, keeping their boxes, until the note parses again. Keep the
-  last pixels instead.
 - An embedded document's header gets its Open separately and Save document
   buttons only at the first expansion, which reflows the header row
   (`src/preview/DocumentEmbed.tsx`).
@@ -1070,6 +1040,14 @@ matters.
   files pass 2 MiB.
 
 ## Done
+
+- Rendered takes Enter at either end of a line the source wraps, and over text
+  beside one. Undo and redo pressed faster than a long note is checked each take
+  a step. Text pasted into a table cell goes in as one line. The pane Split adds
+  shows the text the other one is at, and a note's pictures stay while its source
+  does not parse for a moment. `fluidLists.test.ts` covers the edits in md and
+  mdx; the rendered editing, undo, place and smoothness browser tests and
+  `images.spec.ts` cover the rest.
 
 - Open files follow moves and deletes made by other people, agents and other
   devices. A moved file's tab goes to the new path with its view and unsaved

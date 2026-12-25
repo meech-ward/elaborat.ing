@@ -357,24 +357,24 @@ export const nestedStartEnter: Command = (state, dispatch) => {
 };
 
 /**
- * Enter at the end of a line inside a paragraph, before a hard line break or
- * one the source wraps the text with, or right after a hard one: the break
- * goes, as Markdown has none at a paragraph's start or end, and the two lines
- * are the two paragraphs. So do spaces with nothing after them. `split` is the
- * Enter that makes the two. Enter right after a break the source wraps with is
- * still refused (docs/tasks.md).
+ * Enter at either end of a line inside a paragraph, beside a hard line break or
+ * one the source wraps the text with, or over text next to one: the break goes,
+ * as Markdown has none at a paragraph's start or end, and the two lines are the
+ * two paragraphs. So do spaces with nothing after them. `split` is the Enter
+ * that makes the two.
  */
 export const lineBreakEnter = (split: Command): Command => (state, dispatch, view) => {
-  const { $from, empty } = state.selection;
-  if (!empty || $from.parent.type !== fluidSchema.nodes.paragraph) return false;
-  const start = $from.start(), at = $from.parentOffset;
+  const { $from, $to, empty } = state.selection;
+  if (state.selection instanceof NodeSelection || !$from.sameParent($to) || $from.parent.type !== fluidSchema.nodes.paragraph) return false;
+  const start = $from.start(), from = $from.parentOffset, to = $to.parentOffset;
   const text = $from.parent.textBetween(0, $from.parent.content.size, undefined, (leaf) => (leaf.type === fluidSchema.nodes.hard_break ? "\v" : "\ufffc"));
-  const before = /\v$/.exec(text.slice(0, at))?.[0].length ?? 0;
-  const spaces = /^[ \t]+$/.test(text.slice(at));
-  const after = spaces ? text.length - at : /^(?:\r?\n|\v)/.exec(text.slice(at))?.[0].length ?? 0;
+  const before = /(?:\r?\n|\v)$/.exec(text.slice(0, from))?.[0].length ?? 0;
+  const spaces = empty && /^[ \t]+$/.test(text.slice(to));
+  const after = spaces ? text.length - to : /^(?:\r?\n|\v)/.exec(text.slice(to))?.[0].length ?? 0;
+  if (!before && !after) return false;
   // With nothing else on one side there are not two lines to part.
-  if ((!before && !after) || !text.slice(0, at - before).trim() || (!spaces && !text.slice(at + after).trim())) return false;
-  const interim = state.apply(state.tr.delete(start + at - before, start + at + after));
+  if (empty && (!text.slice(0, from - before).trim() || (!spaces && !text.slice(to + after).trim()))) return false;
+  const interim = state.apply(state.tr.delete(start + from - before, start + to + after));
   return split(interim, dispatch && ((next) => {
     const tr = state.tr;
     for (const step of changeTo(state.doc, next.doc).steps) tr.step(step);

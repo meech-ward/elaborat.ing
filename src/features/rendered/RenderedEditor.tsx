@@ -739,6 +739,8 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   const pendingFocus = useRef<{ revision: number; offset: number } | null>(
     null,
   );
+  // The note the last undo or redo from the frame made, until the app renders it.
+  const stepped = useRef<{ revision: number; text: string } | null>(null);
   const hasExposed = exposed !== null;
   const imageTarget = useRef({documentId,documentPath,active,onPatch});
   const imageReadInFlight = useRef<{key:string;preview?:ImagePreview;identity?:number;path:string;text:string;revision:number;format:DocumentSnapshot['format'];port:MessagePort;reader:NonNullable<RenderedEditorProps['onReadImage']>} | null>(null);
@@ -1341,6 +1343,33 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         onActivity, onContentHeight, onEditResource, onError, onHistory, onInsertImage, onPatch, onPendingChange,
         onPendingChangeProp, onReadImage, onShown, rejectPendingDraft, currentPresentationRevision, resources,
       } = latest.current;
+      // Undo and redo step through Source's own history, not a place in the
+      // frame's document, so each one counts: also while the note the last
+      // one made is still being projected (a held Ctrl+Z asks faster than a
+      // long note projects), and while the note does not compile.
+      const stepHistory = (direction: 'undo' | 'redo') => {
+        try {
+          if (!onHistory) throw new Error('Source history is unavailable.');
+          const known = stepped.current && stepped.current.revision > latestDocument.current.revision ? stepped.current : latestDocument.current;
+          const result = onHistory(direction);
+          setEditNotice(null);
+          const before = authority.current;
+          if (result.text !== known.text) {
+            stepped.current = { revision: known.revision + 1, text: result.text };
+            ++epoch.current;
+            pendingFocus.current = { revision: known.revision + 1, offset: result.selection.head };
+          } else if (before && before.epoch === epoch.current && before.text === result.text) {
+            // Nothing to undo or redo: the frame has the note, and gets the caret.
+            const anchor = fluidPositionForSourceOffset(before, result.selection.anchor) ?? 1;
+            const head = fluidPositionForSourceOffset(before, result.selection.head) ?? anchor;
+            const reset = { ...before, epoch: ++epoch.current, operation: 0, reset: true, selection: { anchor, head } };
+            authority.current = reset;
+            setExposed(reset);
+          }
+        } catch (error) {
+          onError?.(error instanceof Error ? error.message : String(error));
+        }
+      };
       const commitLocalEdit = (revision: number, patches: SourcePatch[], draftId?: number) => {
         // Keep a rebase lease only for the exact source result of this local
         // rendered edit. External Source/Undo/Reload receives no such lease.
@@ -1429,6 +1458,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           const outcome = staleChildMessage(message.kind);
           if (outcome === "status" && message.kind === "fluid-pending") onPendingChange?.(message.pending);
           if (outcome === "refusal" && message.kind === "edit-rejected") setEditNotice(message.message);
+          if (outcome === "history" && message.kind === "fluid-history") stepHistory(message.direction);
           if (outcome === "lost-edit") {
             // Source invalidates authority before its replacement projection
             // arrives. That projection must not erase this rejected edit's
@@ -1697,43 +1727,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         return;
       }
       if (message.kind === "fluid-history") {
-        const before = authority.current;
-        if (
-          !before ||
-          before.epoch !== message.epoch ||
-          before.epoch !== epoch.current
-        )
-          return;
-        try {
-          if (!onHistory) throw new Error("Source history is unavailable.");
-          const result = onHistory(message.direction);
-          setEditNotice(null);
-          if (result.text === before.text) {
-            const anchor =
-              fluidPositionForSourceOffset(before, result.selection.anchor) ??
-              1;
-            const head =
-              fluidPositionForSourceOffset(before, result.selection.head) ??
-              anchor;
-            const reset = {
-              ...before,
-              epoch: ++epoch.current,
-              operation: 0,
-              reset: true,
-              selection: { anchor, head },
-            };
-            authority.current = reset;
-            setExposed(reset);
-          } else {
-            ++epoch.current;
-            pendingFocus.current = {
-              revision: before.revision + 1,
-              offset: result.selection.head,
-            };
-          }
-        } catch (error) {
-          onError?.(error instanceof Error ? error.message : String(error));
-        }
+        stepHistory(message.direction);
         return;
       }
       if (message.kind === "fluid-code-fence" || message.kind === "fluid-component") {

@@ -397,7 +397,7 @@ describe('staleChildMessage', () => {
       place: 'drop',
       'edit-rejected': 'refusal',
       'fluid-transaction': 'lost-edit',
-      'fluid-history': 'lost-edit',
+      'fluid-history': 'history',
       'fluid-code-fence': 'lost-edit',
       'fluid-component': 'lost-edit',
       'prose-enter': 'lost-edit',

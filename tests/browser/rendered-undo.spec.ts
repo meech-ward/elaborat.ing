@@ -137,6 +137,22 @@ test("Ctrl+Z in the rendered prose undoes the same way, newest first, and Ctrl+S
   expect(await saved(page, fake, id)).toBe(NOTE.replace(FIRST, `${FIRST} ONE`))
 })
 
+test("undo and redo pressed faster than a long note is checked each take one step", async ({ page }) => {
+  const filler = Array.from({ length: 200 }, (_, n) => `Filler ${n} with **bold** text and a [link](https://example.com/${n}).`).join("\n\n")
+  await openNote(page, `${NOTE}\n${filler}\n`)
+  await first(page).click()
+  await press(page, "End")
+  for (const word of [" one", " two", " three", " four", " five"]) {
+    await page.keyboard.type(word)
+    await page.waitForTimeout(800) // Typing after 750 ms is an edit of its own.
+  }
+  await expect(first(page)).toHaveText(`${FIRST} one two three four five`)
+  for (let step = 0; step < 4; step++) await page.keyboard.press("ControlOrMeta+z")
+  await expect(first(page)).toHaveText(`${FIRST} one`)
+  for (let step = 0; step < 3; step++) await page.keyboard.press("ControlOrMeta+Shift+z")
+  await expect(first(page)).toHaveText(`${FIRST} one two three four`)
+})
+
 for (const delimiter of [".", ")"]) {
   test(`ordered ${delimiter} list Enter keeps exact source through rendered Undo and Redo`, async ({ page }) => {
     const note = `# Numbered steps\n\n12${delimiter} first\n13${delimiter} second\n14${delimiter} third\n\nUntouched **tail**.\n`

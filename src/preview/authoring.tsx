@@ -402,7 +402,10 @@ function EditableText(props: {
         clear();
         const selection = window.getSelection();
         if (!selection?.rangeCount) return;
-        const text = event.clipboardData.getData("text/plain");
+        const pasted = event.clipboardData.getData("text/plain");
+        // A cell is one line of the note: pasted lines join with a space, and
+        // the line break a spreadsheet puts after a copied cell goes.
+        const text = cell ? pasted.replace(/^[\r\n]+|[\r\n]+$/g, "").replace(/[ \t]*[\r\n]+[ \t]*/g, " ") : pasted;
         const node = document.createTextNode(text);
         const range = selection.getRangeAt(0);
         range.deleteContents();
