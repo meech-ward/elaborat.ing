@@ -22,12 +22,12 @@ const panel = (page: Page) => page.getByRole("tabpanel", { name: PATH })
 const unsaved = (page: Page) => panel(page).getByText("Unsaved changes", { exact: true })
 const saves = (fake: FakeSupabase) => fake.requests.filter((request) => request.url().endsWith("/rpc/save_files")).length
 
-async function openNote(page: Page) {
+async function openNote(page: Page, content = NOTE) {
   const fake = await fakeSupabase(page)
   const remote = fake.server.remote(person.id)
   const id = crypto.randomUUID()
   await remote.createProject(id, "Notes")
-  await remote.saveFiles(id, crypto.randomUUID(), [{ op: "put", path: PATH, content: NOTE }])
+  await remote.saveFiles(id, crypto.randomUUID(), [{ op: "put", path: PATH, content }])
   await signedIn(page)
   await page.goto(projectUrl(id, PATH))
   await expect(panel(page)).toBeVisible({ timeout: 15_000 })
@@ -81,6 +81,27 @@ test.describe("on a touch screen", () => {
     await quiet(fake)
     expect(saves(fake)).toBe(saved)
     expect(fake.server.content(id, PATH)).toBe(NOTE)
+  })
+
+  test("a finger drag starting inside a table cell never activates the editor", async ({ page, browserName }) => {
+    test.skip(browserName !== "chromium", "Trusted touch drag requires Chromium's DevTools protocol.")
+    const content = "| Name | Value |\n| --- | --- |\n| Example | 12 |\n\n" + NOTE
+    const { fake, id } = await openNote(page, content)
+    const cell = frameOf(page).locator("td").filter({ hasText: "Example" }).getByRole("textbox")
+    await expect(cell).toBeVisible()
+    await cell.evaluate(node => node.addEventListener("focus", () => node.setAttribute("data-had-focus", "yes")))
+    const box = (await cell.boundingBox())!
+    const x = box.x + box.width / 2, y = box.y + box.height / 2
+    const cdp = await page.context().newCDPSession(page)
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] })
+    for (let step = 1; step <= 8; step++) {
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y - step * 12 }] })
+    }
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+    await expect.poll(() => scrollTop(page)).toBeGreaterThan(25)
+    await expect(cell).not.toHaveAttribute("data-had-focus", "yes")
+    expect(await proseFocused(page)).toBe(false)
+    expect(fake.server.content(id, PATH)).toBe(content)
   })
 
   test("a tap on a paragraph focuses it, and typing there saves only that change", async ({ page, browserName }) => {

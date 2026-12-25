@@ -313,7 +313,9 @@ function EditableText(props: {
         // Firefox can place a selection in a sandboxed editable without
         // activating it. Focus first, then let the native pointer default
         // place the caret; do not preventDefault or replace the selection.
-        event.currentTarget.focus();
+        // A touch may become a scroll: a completed tap places the caret and
+        // opens the keyboard by itself, as it does in the note's prose.
+        if (event.pointerType !== 'touch') event.currentTarget.focus();
       }}
       onCompositionStart={() => {
         composing.current = true;

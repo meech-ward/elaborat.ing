@@ -26,18 +26,26 @@ export type ResourceView = {
 /** The fitted view every opening starts from. */
 export const INITIAL_VIEW: ResourceView = { scale: 1, x: 0, y: 0 };
 
-/** A fresh fitted view (Fit control and dialog open reset here). */
-export function fitView(): ResourceView {
-  return { ...INITIAL_VIEW };
-}
-
-/** Open at reading width; tall drawings start at the top rather than shrinking
- * to fit their entire height. The explicit Fit action still shows everything. */
+/** As wide as the viewport: a tall drawing starts at its top rather than
+ * shrinking to fit its entire height. */
 export function fitWidthView(width: number, height: number, aspect: number): ResourceView {
-  if (width <= 0 || height <= 0 || aspect <= 0) return fitView();
+  if (width <= 0 || height <= 0 || aspect <= 0) return INITIAL_VIEW;
   const fittedWidth = Math.min(width, height * aspect);
   const scale = width / fittedWidth;
   return { scale, x: 0, y: Math.max(0, (fittedWidth / aspect * scale - height) / 2) };
+}
+
+/**
+ * What the viewer shows: all of the picture (how every one opens) or its full
+ * width, both of which follow the viewport's size, or where someone has
+ * panned and zoomed to.
+ */
+export type ViewChoice = "fit" | "width" | ResourceView;
+
+/** The view a choice shows, given the full-width view at this size. */
+export function viewFor(choice: ViewChoice, widthView: ResourceView): ResourceView {
+  if (choice === "fit") return INITIAL_VIEW;
+  return choice === "width" ? widthView : choice;
 }
 
 /** Clamp a scale into the supported viewer range. */
@@ -59,7 +67,7 @@ export function stepViewScale(
 }
 
 /** Keep the same image point under a moving zoom/pinch anchor.
- * Points are CSS pixels relative to the viewport centre, like the pan offset.
+ * Points are CSS pixels relative to the middle of the picture's place, like the pan offset.
  */
 export function scaleViewAt(
   view: ResourceView,

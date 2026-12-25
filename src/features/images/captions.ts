@@ -1,7 +1,7 @@
 import {unified} from 'unified';
 import remarkParse from 'remark-parse';
 import remarkGfm from 'remark-gfm';
-import {encodeProseText,type DocumentFormat} from '../document';
+import {encodeProseText,proseWithin,type DocumentFormat,type ProseWithin} from '../document';
 import {imageMarkdown} from './paths';
 
 type Node = {type:string;url?:string;value?:string;children?:Node[];position?:{start:{offset?:number};end:{offset?:number}}};
@@ -11,16 +11,16 @@ export function captionMarkdown(source:string,format:DocumentFormat):string {
   const tree = unified().use(remarkParse).use(remarkGfm).parse(source) as Node;
   if (tree.children?.length !== 1 || tree.children[0].type !== 'paragraph') throw new Error('Use one caption paragraph with bold, italics, links or code.');
   const patches:Array<{from:number;to:number;insert:string}> = [];
-  const visit = (node:Node) => {
+  const visit = (node:Node, within?:ProseWithin) => {
     if (!['paragraph','text','strong','emphasis','delete','inlineCode','link','break'].includes(node.type))
       throw new Error('Captions support text, bold, italics, links and code.');
     if (node.type === 'link' && (/^[a-z][a-z\d+.-]*:/i.test(node.url ?? '') && !/^(?:https?:|mailto:)/i.test(node.url ?? '') || /[\\\u0000-\u001f\u007f]/.test(node.url ?? ''))) throw new Error('Use a web, email or project link in the caption.');
     if (node.type === 'text') {
       const from = node.position?.start.offset,to = node.position?.end.offset;
       if (from === undefined || to === undefined) throw new Error('The caption could not be positioned.');
-      patches.push({from,to,insert:encodeProseText(node.value ?? '',format)});
+      patches.push({from,to,insert:encodeProseText(node.value ?? '',format,within)});
     }
-    for (const child of node.children ?? []) visit(child);
+    for (const child of node.children ?? []) visit(child,proseWithin(node,source,within));
   };
   visit(tree.children[0]);
   let result = source;

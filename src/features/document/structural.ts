@@ -188,11 +188,10 @@ export function encodeInlineInput(
   value: string,
   format: DocumentSnapshot["format"],
 ): string {
-  const encode = (text: string) => encodeProseText(text, format);
   let result = "";
   let plain = "";
   const flush = () => {
-    result += encode(plain);
+    result += encodeProseText(plain, format);
     plain = "";
   };
   for (let index = 0; index < value.length;) {
@@ -213,7 +212,7 @@ export function encodeInlineInput(
       if (inner && !/\n/.test(inner) && !/^\s|\s$/.test(inner)) {
         flush();
         result +=
-          delimiter + (delimiter === "`" ? inner : encode(inner)) + delimiter;
+          delimiter + (delimiter === "`" ? inner : encodeProseText(inner, format, "marks")) + delimiter;
         index = end + delimiter.length;
         continue;
       }

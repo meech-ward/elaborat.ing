@@ -7,7 +7,7 @@ export class CommentSubmissions {
   private slot(target: Target): Slot {
     const existing = typeof target === "string" ? this.replies.get(target) : this.drafts.get(target)
     if (existing) return existing
-    const slot = { key: crypto.randomUUID(), pending: null }
+    const slot = { key: crypto.randomUUID(), pending: null, draft: "" }
     if (typeof target === "string") this.replies.set(target, slot)
     else this.drafts.set(target, slot)
     return slot
@@ -15,6 +15,9 @@ export class CommentSubmissions {
 
   /** Gives a new selection its own mounted text input, even in the same file. */
   formKey(request: CommentRequest): string { return this.slot(request).key }
+
+  readDraft(target: Target): string { return this.slot(target).draft }
+  writeDraft(target: Target, text: string): void { this.slot(target).draft = text }
 
   begin(target: Target, body: string, askAgent = false): Submission {
     const slot = this.slot(target)
@@ -26,13 +29,14 @@ export class CommentSubmissions {
   /** A late acknowledgement can only release the operation it belongs to. */
   release(target: Target, expected?: Submission): boolean {
     const slot = typeof target === "string" ? this.replies.get(target) : this.drafts.get(target)
-    if (!slot?.pending || (expected && slot.pending !== expected)) return false
-    if (typeof target === "string") this.replies.delete(target)
-    else slot.pending = null
+    if (!slot || (expected && slot.pending !== expected)) return false
+    if (!slot.pending && expected) return false
+    slot.pending = null
+    slot.draft = ""
     return true
   }
 }
 
 type Target = CommentRequest | string
-type Slot = { key: string; pending: Submission | null }
+type Slot = { key: string; pending: Submission | null; draft: string }
 export type Submission = { id: string; body: string; askAgent: boolean }

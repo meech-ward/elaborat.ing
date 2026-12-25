@@ -756,6 +756,8 @@ See the scope for exact evidence and remaining host-specific checks.
 Found while doing other tasks; each is small or rare. Make one a task when it
 matters.
 
+- On a computer, a day's combined comparison in a file's version history still
+  moves the saves below it as it loads. On a phone it comes after them.
 - Return MDX syntax diagnostics to agents from note-writing tools. Saves
   currently accept invalid MDX, and ordinary note preview failures do not
   reach the model. Cover replacement, append and atomic batch writes with

@@ -168,6 +168,27 @@ describe('applySourcePatches', () => {
 });
 
 describe('encodeProseText', () => {
+  test('a web address keeps its characters, since a backslash in one would become part of it', () => {
+    for (const [text, written] of [
+      ['see https://my-site.com/a_b*c?d=1&e=2#f *now*', 'see https://my-site.com/a_b*c?d=1&e=2#f \\*now\\*'],
+      ['(www.example.com/~me).', '(www.example.com/~me).'],
+      ['<https://example.com>', '\\<https://example.com&gt;'],
+      // Not addresses to Markdown, so escapes work in them, but not in the domain that decides it.
+      ['http://my_host:80/a_b', 'http://my_host:80/a\\_b'],
+      ['xhttps://a*b*c', 'xhttps://a\\*b\\*c'],
+      // What means something else first is escaped, and with it the address's own mark.
+      ['https://example.com/a|b_c', 'https:/\\/example.com/a\\|b\\_c'],
+      ['https://example.com/&copy;', 'https:/\\/example.com/&amp;copy;'],
+    ]) expect(encodeProseText(text, 'md')).toBe(written);
+    // Between brackets Markdown makes no address a link; a mark after one would be read as closing the text's own.
+    expect(encodeProseText('https://example.com/_a_', 'md', 'brackets')).toBe('https://example.com/\\_a\\_');
+    expect(encodeProseText('https://example.com/_a_', 'md', 'marks')).toBe('https:/\\/example.com/\\_a\\_');
+    expect(encodeProseText('https://example.com/a_b', 'md', 'marks')).toBe('https://example.com/a_b');
+    expect(encodeProseText('www.', 'md', 'tight')).toBe('www\\.');
+    expect(encodeProseText('https://example.com/{id}', 'md')).toBe('https://example.com/{id}');
+    expect(encodeProseText('https://example.com/{id}', 'mdx')).toBe('https:/\\/example.com/\\{id\\}');
+  });
+
   test('escapes inline metacharacters without forming code or links', () => {
     const out = encodeProseText('*hi* `code` [link](http://x) a|b ~~s~~ \\ back', 'md');
     expect(out).toBe(
