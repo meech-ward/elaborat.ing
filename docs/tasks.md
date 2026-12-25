@@ -840,9 +840,6 @@ matters.
 - Keys pressed while a typed code fence becomes a code block may be lost in a
   long note, or in one with code, as its text is not editable for a moment.
   `keepKey` in `src/preview/fluidEditor.ts` keeps them only for a component.
-- Every Document inserted in a note is titled "Details", because the catalog's
-  template says so. Without a title its header shows the file's path
-  (`src/preview/DocumentEmbed.tsx`), which says more.
 - A delete or a format change in a note's Rendered view that leaves italics
   or bold ending in a quote or other punctuation right before a letter writes
   that letter as a numeric reference (`*"*&#116;hese`, `**(two)**&#116;hree`):

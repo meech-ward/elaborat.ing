@@ -675,7 +675,7 @@ test.describe("in the app", () => {
     await expect(rows(page, "Project documents")).toHaveText(["notes/other.mdx"])
     await page.keyboard.press("Tab")
     await expect.poll(() => blocks(page)).toEqual(["First.", "component", "component", ""])
-    await saves('First.\n\n<Diagram src="flow.d2" />\n\n<Document src="notes/other.mdx" title="Details" defaultCollapsed />\n\n')
+    await saves('First.\n\n<Diagram src="flow.d2" />\n\n<Document src="notes/other.mdx" defaultCollapsed />\n\n')
   })
 
   test("the note's own components and the ones it imports are listed", async ({ page }) => {

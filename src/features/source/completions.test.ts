@@ -96,8 +96,8 @@ describe("source completion context", () => {
     const [drawing] = next("<Drawing¦", paths);
     expect(drawing).toMatchObject({ insertText: '<Drawing src="$1" />$0', snippet: true, choosesFile: true });
     expect(next("<Diagram¦", paths)[0]).toMatchObject({ insertText: '<Diagram src="$1" />$0', choosesFile: true });
-    // Its other values keep their examples, to tab through after the file.
-    expect(next("<Document¦", paths)[0]).toMatchObject({ insertText: '<Document src="$1" title="${2:Details}" defaultCollapsed />$0', choosesFile: true });
+    // The rest of its example stays.
+    expect(next("<Document¦", paths)[0]).toMatchObject({ insertText: '<Document src="$1" defaultCollapsed />$0', choosesFile: true });
     expect(next("<Drawing ¦/>", paths)[0]).toMatchObject({ insertText: 'src="$1"', choosesFile: true });
     // With no such file in the project, or in an editor that offers nothing next, the example shows the form a path takes.
     expect(next("<Drawing¦", ["notes/a.mdx"])[0]).toMatchObject({ insertText: '<Drawing src="${1:drawings/example.excalidraw}" />$0' });
