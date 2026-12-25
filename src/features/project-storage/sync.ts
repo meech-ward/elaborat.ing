@@ -34,8 +34,8 @@ import { RemoteError, type ProjectRemote, type RemoteProject, type SaveResult } 
  */
 
 export type SyncOutcome =
-  /** `notice`: a kept copy found no room in the project. Everything else is synced. */
-  | { status: "synced"; projectId: string; notice?: string }
+  /** `notice`: a kept copy found no room in the project (`waiting`: it is still on this device, for when there is). Everything else is synced. */
+  | { status: "synced"; projectId: string; notice?: string; waiting?: true }
   | { status: "offline"; projectId: string; message: string }
   | { status: "incomplete"; projectId: string; message: string }
   | { status: "stopped"; projectId: string; reason: NonNullable<LocalProject["syncError"]>; message: string }
@@ -331,7 +331,7 @@ export class ProjectSync {
         return { kind: "send" as const, pending }
       })
 
-      if (step.kind === "done") return { status: "synced", projectId, ...(notice ? { notice } : {}) }
+      if (step.kind === "done") return { status: "synced", projectId, ...(notice ? { notice } : {}), ...(held.size > 0 ? { waiting: true as const } : {}) }
       if (step.kind === "stopped") return { status: "stopped", projectId, reason: step.reason, message: stoppedSyncMessage(step.reason, step.detail) }
       if (step.kind === "settled") {
         this.emit({ type: "changed", projectId })

@@ -75,10 +75,10 @@ async function changeOnServer(fake: FakeSupabase, id: string, path: string, cont
 }
 
 /** Come back online, so sync sends this device's save and finds the conflict. */
-async function reconnect(page: Page, fake: FakeSupabase) {
+async function reconnect(page: Page, fake: FakeSupabase, says = "was changed on another device too") {
   fake.offline = false
   await page.evaluate(() => window.dispatchEvent(new Event("online")))
-  await expect(page.getByRole("alert").filter({ hasText: "was changed on another device too" })).toBeVisible({ timeout: 15_000 })
+  await expect(page.getByRole("alert").filter({ hasText: says })).toBeVisible({ timeout: 15_000 })
 }
 
 /** Save "My line" as the note's last line on this device, while offline. */
@@ -173,11 +173,13 @@ test("in Cherry Paper light, the conflict banner has the palette's warning backg
   await expect(banner).toHaveCSS("background-color", `rgb(${r}, ${g}, ${b})`)
 })
 
-test("Compare says so when the server deleted the note, instead of a diff", async ({ page }) => {
+test("Compare says so when the server deleted the note, instead of a diff", async ({ page, appErrors }) => {
   const { fake, id } = await openProject(page, { "a.md": NOTE }, "a.md")
   await saveMyLine(page, fake)
   await changeOnServer(fake, id, "a.md", null)
-  await reconnect(page, fake)
+  const says = "a.md was deleted on another device after it was changed here, so its sync stopped."
+  appErrors.expect(says)
+  await reconnect(page, fake, says)
 
   await page.getByRole("button", { name: "Compare" }).click()
   const dialog = page.getByRole("dialog", { name: "Compare a.md" })
@@ -186,7 +188,7 @@ test("Compare says so when the server deleted the note, instead of a diff", asyn
   await dialog.getByRole("button", { name: "Close" }).click()
   await expect(dialog).toBeHidden()
   // Closing chooses nothing.
-  await expect(page.getByRole("alert").filter({ hasText: "was changed on another device too" })).toBeVisible()
+  await expect(page.getByRole("alert").filter({ hasText: says })).toBeVisible()
 })
 
 test("Compare shows a drawing's two versions as pictures with what changed, and Keep theirs from there resolves it", async ({ page }) => {

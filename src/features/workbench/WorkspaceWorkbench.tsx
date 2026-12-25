@@ -1,4 +1,5 @@
-import { FileStatusContext, documentFiles } from "./fileStatus";
+import { FileStatusContext } from "./fileStatus";
+import { documentConflict, NO_ROOM } from "./conflictWords";
 import {
   useCallback,
   useEffect,
@@ -238,7 +239,7 @@ export function WorkspaceWorkbench({
   const [deletedHistory, setDeletedHistory] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   // The version a conflict choice did not take: where its copy is.
-  const [conflictCopy, setConflictCopy] = useState<{ path: string; whose: "Your" | "The other" } | null>(null);
+  const [conflictCopy, setConflictCopy] = useState<{ path: string | null; text: string } | null>(null);
   const narrow = useCompactWorkbench();
   // A wide explorer and a compact Files destination are independent choices.
   // Folding a window must not turn the visible sidebar into a screen that
@@ -464,18 +465,20 @@ export function WorkspaceWorkbench({
     } else savedSessions.current.delete(path);
   }, [projectId]);
   const resolveConflict = async (path: string, choice: ConflictChoice) => {
-    const session = leaveSessions.current.get(path);
-    session?.freeze();
-    try {
-      await session?.whenEditFinished?.();
-      await session?.persistDraft?.();
-      await client.flushLocalDrafts();
-      const resolution = await onResolveConflict?.(path, choice);
-      const copy = resolution?.retainedPaths[0];
-      setConflictCopy(copy ? { path: copy, whose: choice === "mine" ? "The other" : "Your" } : null);
-      await refreshFiles();
-      return resolution;
-    } finally { session?.release(); }
+    // The editor has finished and stored its edits (settleChoice), and goes on taking new ones.
+    await client.flushLocalDrafts();
+    const resolution = await onResolveConflict?.(path, choice);
+    const copy = resolution?.retainedPaths[0];
+    setConflictCopy(copy ? { path: copy, text: `${choice === "mine" ? "The other" : "Your"} version is in ${copy}.` }
+      : resolution?.inHistory ? { path: null, text: NO_ROOM } : null);
+    // The choice is made, whatever becomes of the list.
+    await refreshFiles().catch(() => {});
+    return resolution;
+  };
+  const resolveImageConflict = async (path: string, choice: ConflictChoice) => {
+    const resolution = await resolveConflict(path, choice);
+    if (!(await client.listEntries()).files.some((file) => file.path === path)) closeDeleted([path]);
+    return resolution;
   };
   // Drafts on this device are durable, so leaving keeps them rather than refusing.
   useLayoutEffect(() => {
@@ -1433,12 +1436,13 @@ export function WorkspaceWorkbench({
               </EditorHeader>
               {narrow && !focus && sync?.accessNotice && <Banner className="wb-notice">{sync.accessNotice}</Banner>}
               {notice && <Banner tone="info" className="wb-notice">{notice}</Banner>}
-              {conflictCopy && <Banner tone="info" className="wb-notice" role="status" action={<span className="wb-retained-actions inline-flex flex-wrap gap-x-3">
-                <BannerAction onClick={async () => {
-                  if (await openPath(conflictCopy.path)) setConflictCopy(null);
-                }}>Open the copy</BannerAction>
+              {/* A copy that found no room in the project, or was moved or deleted since, is not there to open. */}
+              {conflictCopy && (!conflictCopy.path || workspacePaths.includes(conflictCopy.path)) && <Banner tone="info" className="wb-notice" role="status" action={<span className="wb-retained-actions inline-flex flex-wrap gap-x-3">
+                {conflictCopy.path && <BannerAction onClick={async () => {
+                  if (conflictCopy.path && await openPath(conflictCopy.path)) setConflictCopy(null);
+                }}>Open the copy</BannerAction>}
                 <BannerAction onClick={() => setConflictCopy(null)}>Dismiss</BannerAction>
-              </span>}>{conflictCopy.whose} version is in {conflictCopy.path}.</Banner>}
+              </span>}>{conflictCopy.text}</Banner>}
               {(linkProblem || awaitingTarget) && (
                 <Banner
                   tone={linkProblem ? "warn" : "info"}
@@ -1488,8 +1492,9 @@ export function WorkspaceWorkbench({
                             onState={onState}
                             onOperationSession={registerSession}
                             savedRevision={files.find((file) => file.path === tab.path)?.revision}
-                            conflicted={documentFiles(files, tab.path).some((file) => file.conflict)}
+                            syncConflict={documentConflict(files, tab.path)}
                             onResolveConflict={onResolveConflict ? (choice) => resolveConflict(tab.path, choice) : undefined}
+                            onDeletedElsewhere={() => closeDeleted([tab.path])}
                             onDuplicate={readOnly ? undefined : () => void duplicateFile(tab.path)}
                             readOnly={readOnly}
                           />
@@ -1502,8 +1507,9 @@ export function WorkspaceWorkbench({
                             onState={onState}
                             onOperationSession={registerSession}
                             savedRevision={files.find((file) => file.path === tab.path)?.revision}
-                            conflicted={documentFiles(files, tab.path).some((file) => file.conflict)}
+                            syncConflict={documentConflict(files, tab.path)}
                             onResolveConflict={onResolveConflict ? (choice) => resolveConflict(tab.path, choice) : undefined}
+                            onDeletedElsewhere={() => closeDeleted([tab.path])}
                             onDuplicate={readOnly ? undefined : () => void duplicateFile(tab.path)}
                             readOnly={readOnly}
                           />
@@ -1511,7 +1517,7 @@ export function WorkspaceWorkbench({
                           <LazyWorkspaceImageSession path={tab.path} file={files.find(file => file.path === tab.path)} client={client}
                             active={!hideSessions && state.active === tab.path} navigation={!navigationOutsideSession && state.active === tab.path ? navigation : null}
                             readOnly={readOnly} onState={onState} refreshList={refreshFiles}
-                            onResolveConflict={onResolveConflict ? (choice) => resolveConflict(tab.path, choice) : undefined} />
+                            onResolveConflict={onResolveConflict ? (choice) => resolveImageConflict(tab.path, choice) : undefined} />
                         ) : (
                           <LazyWorkspaceSession
                             componentHash={componentHash && target.kind === "workspace" && target.path === tab.path && state.active === tab.path && !conflictingIdentity ? componentHash : undefined}
@@ -1528,8 +1534,9 @@ export function WorkspaceWorkbench({
                             onOperationSession={registerSession}
                             savedRevision={files.find((file) => file.path === tab.path)?.revision}
                             server={files.find((file) => file.path === tab.path)?.server ?? null}
-                            conflicted={documentFiles(files, tab.path).some((file) => file.conflict)}
+                            syncConflict={documentConflict(files, tab.path)}
                             onResolveConflict={onResolveConflict ? (choice) => resolveConflict(tab.path, choice) : undefined}
+                            onDeletedElsewhere={() => closeDeleted([tab.path])}
                             onDuplicate={readOnly ? undefined : () => void duplicateFile(tab.path)}
                             readOnly={readOnly}
                             onActivity={follow ? markUsed : undefined}

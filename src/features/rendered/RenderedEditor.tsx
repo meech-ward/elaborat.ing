@@ -247,10 +247,18 @@ export type RenderedEditorApi = {
    * the top. Null when the frame cannot say in time.
    */
   place(): Promise<NotePlace | null>;
+  /**
+   * Has the frame send what is typed in an open code block, table cell or
+   * component text. Resolves once those edits are here, or announced as
+   * pending (`onPendingChange`).
+   */
+  finishEdits(): Promise<void>;
 };
 
 /** How long `place` waits for the frame's answer. */
 const PLACE_WAIT_MS = 250;
+/** How long `finishEdits` waits: long, since without an answer the text may lack an edit. */
+const FINISH_WAIT_MS = 2000;
 
 /** The frame's answer to a place request, in document positions. */
 type FramePlace = { selection: { anchor: number; head: number } | null; top: number | null };
@@ -1198,6 +1206,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   }, [componentFileId, externalFrame, readyTick, session, active]);
   // The frame's answer to the place request being waited for.
   const placeAnswer = useRef<((found: FramePlace | null) => void) | null>(null);
+  const finishAnswers = useRef<Array<() => void>>([]);
   useEffect(() => {
     if (!apiRef) return;
     apiRef.current = {
@@ -1286,6 +1295,20 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           const timer = window.setTimeout(() => answer(null), PLACE_WAIT_MS);
           placeAnswer.current = answer;
           port.postMessage({ kind: "place-request", session });
+        });
+      },
+      finishEdits() {
+        const port = portRef.current;
+        if (!port || !authority.current) return Promise.resolve();
+        return new Promise((resolve) => {
+          const answer = () => {
+            window.clearTimeout(timer);
+            finishAnswers.current = finishAnswers.current.filter((waiting) => waiting !== answer);
+            resolve();
+          };
+          const timer = window.setTimeout(answer, FINISH_WAIT_MS);
+          finishAnswers.current.push(answer);
+          port.postMessage({ kind: "finish-edits", session });
         });
       },
     };
@@ -1478,6 +1501,10 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
       }
       if (message.kind === "place") {
         placeAnswer.current?.(message);
+        return;
+      }
+      if (message.kind === "edits-finished") {
+        finishAnswers.current[0]?.();
         return;
       }
       if (message.kind === "shortcut") {

@@ -1370,6 +1370,14 @@ function onParentMessage(event: MessageEvent): void {
     answerPlace();
     return;
   }
+  if (message.kind === "finish-edits") {
+    // An open text sends itself when it loses the keyboard. The note's prose
+    // sends as it is typed, and keeps the caret.
+    const open = document.activeElement;
+    if (open instanceof HTMLElement && open !== fluidEditor?.view.dom) open.blur();
+    if (activeSession) postToParent({ kind: "edits-finished", session: activeSession });
+    return;
+  }
   if (message.kind === "place-show") {
     placeToShow = message;
     showPlace();

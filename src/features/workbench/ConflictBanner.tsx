@@ -10,10 +10,13 @@ import type { ConflictCopies } from "@/features/project-storage/fileStore";
 import type { ConflictChoice, ConflictResolution } from "@/features/project-storage/sync";
 import { drawingSvgForContent } from "./resources";
 import type { WorkspaceStore } from "./workspaceStore";
+import { choiceWords, conflictChoices, conflictWords, type DocumentConflict } from "./conflictWords";
 import { dialogError } from "./dialogMessages";
 import "./conflict.css";
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+const CHOICES: Record<ConflictChoice, string> = { mine: "Keep mine", theirs: "Keep theirs", both: "Keep both" };
 
 /** How to compare a conflicted file: its text in a diff (with a Monaco language id), or a drawing as two pictures. */
 export type CompareAs = { kind: "text"; language: string } | { kind: "drawing" } | { kind: "custom"; description: string; render: (copies: ConflictCopies) => ReactNode };
@@ -23,10 +26,12 @@ export type CompareAs = { kind: "text"; language: string } | { kind: "drawing" }
  * banner offers the three choices, and Compare, which shows what differs
  * first, with the same choices beside it.
  */
-export function ConflictBanner({ name, path, client, compareAs, orCompare, noun, hasUnsavedEdits, onResolveConflict, onNotice }: {
+export function ConflictBanner({ name, path, conflict, client, compareAs, orCompare, noun, hasUnsavedEdits, onResolveConflict, onNotice }: {
   /** The file as the message names it. */
   name: string;
   path: string;
+  /** What the file met on the server. */
+  conflict: DocumentConflict;
   client: Pick<WorkspaceStore, "readConflict">;
   compareAs: CompareAs;
   /** What to compare when the file itself is the same on both sides: a diagram's canvas. */
@@ -49,10 +54,7 @@ export function ConflictBanner({ name, path, client, compareAs, orCompare, noun,
     setResolving(true);
     onNotice(null);
     try {
-      const copy = (await onResolveConflict(choice))?.retainedPaths[0];
-      onNotice(choice === "mine"
-        ? `Keeping your version.${copy ? ` The other version is in ${copy}.` : ""}`
-        : `Took the other version.${copy ? ` Your version is in ${copy}.` : ""}`);
+      onNotice(choiceWords(choice, await onResolveConflict(choice)));
     } finally {
       setResolving(false);
     }
@@ -98,14 +100,14 @@ export function ConflictBanner({ name, path, client, compareAs, orCompare, noun,
       className="mt-2"
       action={
         <span className="wb-conflict-actions inline-flex flex-wrap gap-x-3">
-          <BannerAction disabled={resolving} onClick={() => void compare()}>Compare</BannerAction>
-          <BannerAction disabled={resolving} onClick={() => void resolve("mine")}>Keep mine</BannerAction>
-          <BannerAction disabled={resolving} onClick={() => void resolve("theirs")}>Keep theirs</BannerAction>
-          <BannerAction disabled={resolving} onClick={() => void resolve("both")}>Keep both</BannerAction>
+          {conflict.with === "path" ? null : <BannerAction disabled={resolving} onClick={() => void compare()}>Compare</BannerAction>}
+          {conflictChoices(conflict).map((choice) => (
+            <BannerAction key={choice} disabled={resolving} onClick={() => void resolve(choice)}>{CHOICES[choice]}</BannerAction>
+          ))}
         </span>
       }
     >
-      {name} was changed on another device too, so its sync stopped. Choose which version to keep. The other one stays in the project as a copy of this {noun}.
+      {conflictWords(name, noun, conflict)}
       {comparing ? (
         <CompareDialog
           name={name}

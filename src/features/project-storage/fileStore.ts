@@ -59,15 +59,17 @@ export type StoredFile = FileRef & {
 
 /**
  * What a conflicted file met on the server: another version, the same version,
- * nothing (it was deleted there), or another file or folder with its name.
+ * a file made there with the name of one made here, nothing (it was deleted
+ * there), or another file or folder where it was moved or made.
  */
-export type ConflictWith = "version" | "same" | "nothing" | "path"
+export type ConflictWith = "version" | "same" | "created" | "nothing" | "path"
 
 function conflictWith(file: LocalFile): ConflictWith {
   const { pathTaken, current } = file.conflict!
   if (pathTaken) return "path"
   if (current === null) return "nothing"
-  return current.content === file.content && (current.asset?.id ?? null) === (file.asset?.id ?? null) ? "same" : "version"
+  if (!file.draft && current.content === file.content && (current.asset?.id ?? null) === (file.asset?.id ?? null)) return "same"
+  return file.base ? "version" : "created"
 }
 
 /** A file's two versions while its sync conflict waits for a choice. */

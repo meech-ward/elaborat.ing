@@ -351,6 +351,7 @@ describe('code copy protocol', () => {
 describe('staleChildMessage', () => {
   test('a message about an older revision is status, dropped, a refusal or a lost edit, never a render error', () => {
     const outcomes: Record<ChildMessage['kind'], ReturnType<typeof staleChildMessage>> = {
+      'edits-finished': 'drop',
       'source-draft-pending': 'status',
       'fluid-pending': 'status',
       ready: 'drop',

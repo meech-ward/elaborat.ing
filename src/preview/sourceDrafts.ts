@@ -160,7 +160,10 @@ export class SourceDraftStore {
     const available = new Set(regions.map(key));
     for (const [id, draft] of this.drafts) {
       if (available.has(id)) continue;
-      this.retainDraft(draft, 'The updated document no longer exposes the same editable text.');
+      // An edit already sent is the app's to answer (settle, beginRender), whether its editor is still open or not.
+      const sent = this.flight && pendingRegion(this.flight);
+      if (!sent || key(sent) !== id || this.flight?.submittedValue !== draft.value)
+        this.retainDraft(draft, 'The updated document no longer exposes the same editable text.');
       this.drafts.delete(id);
     }
     this.pending = this.pending.filter(entry => {

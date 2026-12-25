@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { Banner } from '@/features/design-system'
 import { LazyImageView } from '../images/LazyImages'
 import { ImageConflictBanner } from './ImageConflictBanner'
+import { documentConflict } from './conflictWords'
 import { FileHeader } from './FileHeader'
 import type { WorkspaceFileRef, WorkspaceStore } from './workspaceStore'
 import type { ConflictChoice, ConflictResolution } from '../project-storage/sync'
@@ -15,6 +16,7 @@ export function WorkspaceImageSession({ path, file, client, active, navigation, 
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   useEffect(() => { onState(path, Boolean(file?.draft), notice) }, [path, file?.draft, notice, onState])
+  const conflict = file ? documentConflict([file], path) : null
   const save = async () => {
     if (saving || readOnly || !client.saveImages) return
     setSaving(true); setNotice(null)
@@ -37,7 +39,7 @@ export function WorkspaceImageSession({ path, file, client, active, navigation, 
       save={!readOnly && file?.draft && client.saveImages ? { disabled: saving || file.conflict, onSave: () => void save() } : null}
       actions={!readOnly && file?.draft && client.saveImages ? [{ label: 'Save', disabled: saving || file.conflict, onSelect: () => void save() }] : []} />
     {notice && <Banner tone="warn">{notice}</Banner>}
-    {file?.conflict && <ImageConflictBanner path={path} client={client} draft={file.draft} onResolveConflict={readOnly ? undefined : onResolveConflict} />}
+    {file && conflict && <ImageConflictBanner path={path} conflict={conflict} client={client} draft={file.draft} onResolveConflict={readOnly ? undefined : onResolveConflict} />}
     {client.readImage && file?.asset ? <LazyImageView path={path} asset={file.asset} readImage={client.readImage} /> : <Banner tone="warn">This image has not downloaded completely. Connect and sync to download it.</Banner>}
   </div>
 }

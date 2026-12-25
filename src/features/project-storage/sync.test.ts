@@ -1184,7 +1184,7 @@ test("a kept copy with work of its own waits on this device for room, and holds 
     await put(b.files(id), "b.md", "later work")
     await put(a.files(id), "c.md", "from A")
     await a.sync.sync(id)
-    const outcome = { status: "synced", projectId: id, notice: `This project has no room for ${copy}, so it stays on this device only. Delete something from the project to make room.` }
+    const outcome = { status: "synced", projectId: id, notice: `This project has no room for ${copy}, so it stays on this device only. Delete something from the project to make room.`, waiting: true as const }
     expect(await b.sync.sync(id)).toEqual(outcome as never)
     expect(await b.sync.sync(id)).toEqual(outcome as never)
     expect(server.content(id, "a.md")).toBe(edited ? "from B" : "from A")
@@ -1250,7 +1250,7 @@ test("a listed file says what its conflict is with", async () => {
   await b.sync.sync(id)
   const { files } = await b.files(id).listEntries()
   expect(Object.fromEntries(files.filter((file) => file.conflict).map((file) => [file.path, file.conflictWith]))).toEqual({
-    "changed.md": "version", "gone.md": "nothing", "same.md": "same", "made.md": "version", "taken.md": "path", "docs/b.md": "path",
+    "changed.md": "version", "gone.md": "nothing", "same.md": "same", "made.md": "created", "taken.md": "path", "docs/b.md": "path",
   })
   expect(files.find((file) => file.path === "fine.md")).not.toHaveProperty("conflictWith")
 })

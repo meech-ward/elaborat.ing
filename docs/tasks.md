@@ -758,6 +758,12 @@ matters.
 
 - Show in the files panel which files changed in two places. The project says
   so, and the choice shows once the file is open.
+- A copy of this device's version that found no room in a full project waits on
+  the device. The project says so once each time it is opened, and the files
+  panel does not mark the file.
+- A key pressed in Rendered in the few milliseconds between the end of a
+  conflict choice and the frame showing the version taken is refused, with a
+  notice. The frame would have to hold its input until the new version is in.
 - Keep theirs and Keep both now do the same: both keep the other version in
   the file and leave a copy of this device's. Remove one when no supported
   app's tests use it.

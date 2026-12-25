@@ -22,6 +22,8 @@ import { LazyRenderedEditor, preloadRenderedEditor } from "./LazyRenderedEditor"
 import type { NotePlace, RenderedPatchOptions } from "../source/renderedHistory";
 import { LocalConflictError } from "@/features/project-storage/fileStore";
 import type { ConflictChoice, ConflictResolution } from "@/features/project-storage/sync";
+import { settleChoice } from "./conflictChoice";
+import type { DocumentConflict } from "./conflictWords";
 import { ConflictBanner } from "./ConflictBanner";
 import type { WorkspaceStore } from "./workspaceStore";
 import { createDocumentStore, type StoreState } from "@/lib/documentStore";
@@ -119,8 +121,9 @@ export function WorkspaceSession({
   navigation,
   savedRevision,
   server = null,
-  conflicted = false,
+  syncConflict = null,
   onResolveConflict,
+  onDeletedElsewhere,
   onDuplicate,
   readOnly = null,
   onActivity,
@@ -144,9 +147,11 @@ export function WorkspaceSession({
   savedRevision?: string | null;
   /** The server's id and version for the file (comments hang off the id), or null before it is on the server. */
   server?: { id: string; version: number } | null;
-  /** Sync found this file changed in two places. */
-  conflicted?: boolean;
+  /** What this file met on the server, when its sync stopped for a choice. */
+  syncConflict?: DocumentConflict | null;
   onResolveConflict?: (choice: ConflictChoice) => Promise<ConflictResolution | void>;
+  /** The version a choice took is a deletion: close this file. */
+  onDeletedElsewhere?: () => void;
   /** Copies the file, as it is on screen, next to itself and opens the copy. Absent when read-only. */
   onDuplicate?: () => void;
   /** Why the project cannot be changed (a viewer, or an archived project), or null. The file is then shown, never edited or kept as a draft. */
@@ -158,6 +163,7 @@ export function WorkspaceSession({
   /** Intentional source replacement, independent of which views are open. */
   replacementEpoch?: number;
 }) {
+  const conflicted = syncConflict !== null;
   // A note opened to follow an agent starts empty (TabFile.arriving), and
   // takes its saved version once its views show that (below).
   const [opening, setOpening] = useState<TabFile>(() =>
@@ -543,6 +549,8 @@ export function WorkspaceSession({
   };
 
   const frozen = useRef(false);
+  // A conflict choice is being stored (settleChoice): edits go on, and are kept once it is.
+  const choosing = useRef(false);
   // Text that is not an edit is never kept as a draft: an arriving note's
   // empty start, or a clean saved copy while a newer one waits to be taken
   // (below; in a chat's panel, while the note is not on screen). As a draft
@@ -552,7 +560,7 @@ export function WorkspaceSession({
     [openFile.baseRevision, savedRevision],
   );
   useEffect(() => {
-    if (frozen.current || readOnly || notAnEdit(snapshot.dirty)) return;
+    if (frozen.current || choosing.current || readOnly || notAnEdit(snapshot.dirty)) return;
     let alive = true;
     void client.persistDrafts([{ path: initial.path, content: snapshot.text, baseRevision: openFile.baseRevision }]).then(() => {
       if (alive) setDraftFailure(null);
@@ -667,6 +675,13 @@ export function WorkspaceSession({
   const pendingOperation = useRef(0);
   const locked = blocked || Boolean(readOnly && !(review && commenter));
   useLayoutEffect(() => { frozen.current = locked; }, [locked]);
+  const persistDraft = useCallback(async () => {
+    if (readOnly || notAnEdit(store.snapshot().dirty)) return;
+    await client.persistDrafts([{ path: initial.path, content: store.snapshot().text, baseRevision: openFile.baseRevision }]);
+  }, [client, initial.path, notAnEdit, openFile.baseRevision, readOnly, store]);
+  // As of the latest render, for a choice that outlives the render it began in.
+  const keepDraft = useRef(persistDraft);
+  useLayoutEffect(() => { keepDraft.current = persistDraft; }, [persistDraft]);
   useLayoutEffect(() => {
     onOperationSession?.(initial.path, {
       state: () => ({dirty:store.snapshot().dirty || Boolean(localReview?.snapshot().review && (localReview.snapshot().durability === "server" ? !localReview.snapshot().kept : localReview.snapshot().review?.suggestions.length)), pending:renderedPendingRef.current || pendingOperation.current > 0 || Boolean(localReview?.snapshot().busy),
@@ -674,15 +689,12 @@ export function WorkspaceSession({
           reconciled:openFile.baseRevision !== null && openFile.save.stage !== "conflict" && openFile.serverChanged === null}),
       freeze: () => { frozen.current = true; },
       release: () => { frozen.current = locked; },
-      persistDraft: async () => {
-        if (readOnly || notAnEdit(store.snapshot().dirty)) return;
-        await client.persistDrafts([{ path: initial.path, content: store.snapshot().text, baseRevision: openFile.baseRevision }]);
-      },
+      persistDraft,
       whenEditFinished: () =>
         renderedPendingRef.current ? new Promise<void>((resolve) => { editWaiters.current.push(resolve); }) : Promise.resolve(),
     });
     return () => onOperationSession?.(initial.path,null);
-  }, [client,initial.path,localReview,locked,notAnEdit,onOperationSession,openFile,readOnly,store]);
+  }, [initial.path,localReview,locked,onOperationSession,openFile,persistDraft,store]);
 
   const displayName = openFile.path ?? openFile.pendingName ?? "No file open";
   const isNote = openFile.kind === "note";
@@ -1510,10 +1522,33 @@ export function WorkspaceSession({
   const settleConflict = async (choice: ConflictChoice) => {
     checkingSaved.current = true;
     try {
-      const resolution = await onResolveConflict?.(choice);
-      const read = choice === "mine" ? null : await client.read(initial.path).catch(() => null);
-      if (read?.revision && read.savedContent !== null) takeSaved(read.savedContent, read.revision);
-      return resolution;
+      return await settleChoice<string>({
+        finishEdits: async () => {
+          await renderedApi.current?.finishEdits();
+          await editLanded(store.snapshot().docId);
+        },
+        hold: () => { choosing.current = true; },
+        release: (shown) => {
+          choosing.current = false;
+          if (!shown && store.snapshot().dirty) void keepDraft.current().catch((error: unknown) => setDraftFailure(error instanceof Error ? error.message : String(error)));
+        },
+        keep: async () => {
+          const { text } = store.snapshot();
+          await keepDraft.current();
+          return text;
+        },
+        holds: (held) => store.snapshot().text === held,
+        show: (saved) => takeSaved(saved.savedContent, saved.revision),
+        keepEdits: (saved) => {
+          if (saved) setOpenFile((file) => applyReload(file, { revision: saved.revision, content: saved.savedContent }, true).file);
+          else {
+            // The file is gone, so these edits are a new one's.
+            setSnapshot(store.restoreUnsaved(store.snapshot().text, formatForFilename(initial.path), ""));
+            setOpenFile({ ...newUntitledNote(initial.path), kind: kindForPath(initial.path) });
+          }
+        },
+        close: () => onDeletedElsewhere?.(),
+      }, choice, client, initial.path, async () => onResolveConflict?.(choice));
     } finally {
       checkingSaved.current = false;
     }
@@ -1817,10 +1852,11 @@ export function WorkspaceSession({
         </Banner>
       )}
 
-      {conflicted && onResolveConflict && (
+      {syncConflict && onResolveConflict && (
         <ConflictBanner
           name={displayName}
           path={openFile.path ?? initial.path}
+          conflict={syncConflict}
           client={client}
           compareAs={{ kind: "text", language: editorLanguageForPath(openFile.path ?? initial.path) }}
           noun="file"
