@@ -1358,7 +1358,8 @@ function onParentMessage(event: MessageEvent): void {
     document.documentElement.style.setProperty('--reading-top-inset', `${message.topInset ?? 0}px`);
     document.documentElement.dataset.immersive = String(Boolean(message.immersive));
     document.documentElement.style.setProperty('--native-text-scale', String(message.textScale ?? 1));
-    document.documentElement.style.fontSize = `${16 * (message.textScale ?? 1)}px`;
+    // Preserve the browser's preferred root size when scaling the preview.
+    document.documentElement.style.fontSize = `${100 * (message.textScale ?? 1)}%`;
     const nextTop = Number.parseFloat(getComputedStyle(document.body).paddingTop);
     if (nextTop !== previousTop) scheduleCaretCheck();
     if (previousScroll > previousTop) {

@@ -21,6 +21,7 @@ html[data-embed] .wb-app { height: 100%; }
 .wb-sidebar-provider {
   display: contents;
 }
+.wb-app:not([data-compact="true"]) .wb-main { position: relative; }
 .wb-main {
   display: flex;
   flex-direction: column;

@@ -1468,6 +1468,12 @@ export function WorkspaceWorkbench({
   const fileStatusContext = useMemo(() => ({ files, sync, local: Boolean(local) }), [files, sync, local]);
   const focusKey = commandShortcut(".", isApplePlatform());
   const filesScreen = narrow && (sidebar || (!state.active && !hideSessions));
+  const focusControl = state.active && !hideSessions && !filesScreen && (
+    <div className="wb-focus-control">
+      <RoundIconButton label={focus ? "Exit full screen" : "Full screen"} aria-pressed={focus} aria-keyshortcuts={focusKey.aria}
+        onClick={() => { setFocus(value => !value); setTopHidden(false); }}>{focus ? <Minimize2 /> : <Maximize2 />}</RoundIconButton>
+    </div>
+  );
   return (
     <FileHistoryProvider workspace={client} enabled={!local} compact={narrow} readOnly={readOnly} deletedOpen={deletedHistory} onCloseDeleted={() => setDeletedHistory(false)}
       isDirty={path => {
@@ -1716,6 +1722,7 @@ export function WorkspaceWorkbench({
               </ResizablePanelGroup>
               </Tabs>
               </TablineProvider>
+              {!narrow && focusControl}
             </main>
           </ResizablePanel>
         </ResizablePanelGroup>
@@ -1735,10 +1742,7 @@ export function WorkspaceWorkbench({
         )}
       </div>
       {!focus && narrow && !hideSessions && state.active && <CommentsSurface compact />}
-      {state.active && !hideSessions && !filesScreen && <div className="wb-focus-control">
-        <RoundIconButton label={focus ? "Exit full screen" : "Full screen"} aria-pressed={focus} aria-keyshortcuts={focusKey.aria}
-          onClick={() => { setFocus(value => !value); setTopHidden(false); }}>{focus ? <Minimize2 /> : <Maximize2 />}</RoundIconButton>
-      </div>}
+      {narrow && focusControl}
       {import.meta.env.VITE_CHATGPT_PLAN && assistantHost && narrow && (
         <LazyAssistant host={assistantHost} compact open={assistantOpen && !hideSessions && !focus} onOpenChange={openAssistant} onBusyChange={setAssistantBusy} />
       )}

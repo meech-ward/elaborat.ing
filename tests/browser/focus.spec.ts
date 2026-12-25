@@ -6,6 +6,7 @@ import { showView } from "./views.ts"
 // Focus mode (desktop): only the file and a stable way out.
 
 test.describe.configure({ timeout: 60_000 })
+test.use({ launchOptions: { firefoxUserPrefs: { "browser.formfill.enable": false, "font.size.variable.x-western": 20 } } })
 
 async function openNote(page: Page) {
   const fake = await fakeSupabase(page)
@@ -32,6 +33,18 @@ test("focus mode hides the side panels and tabs, and Exit full screen brings the
   await expect(tab).toBeVisible()
   await page.getByRole("button", { name: "Full screen", exact: true }).click()
   await expect(files).toHaveCount(0)
+})
+
+test("the preview keeps the browser's default text size while entering Focus", async ({ browserName, page }) => {
+  await openNote(page)
+  await showView(page, "Rendered")
+  const frame = page.frameLocator('iframe[title="Isolated document preview"]')
+  const size = browserName === "firefox" ? "20px" : "16px"
+  await expect(frame.getByText("Write here.")).toBeVisible()
+  await expect(frame.locator("html")).toHaveCSS("font-size", size)
+  await page.keyboard.press("ControlOrMeta+Period")
+  await expect(page.getByRole("button", { name: "Exit full screen" })).toBeVisible()
+  await expect(frame.locator("html")).toHaveCSS("font-size", size)
 })
 
 test("desktop Focus keeps the writing surface open when editing begins", async ({ page }) => {
