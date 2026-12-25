@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { AddMarkStep, RemoveMarkStep, ReplaceStep, Transform } from "prosemirror-transform";
-import { Slice, Fragment, type Node as PMNode } from "prosemirror-model";
+import { Slice, Fragment, type Mark, type Node as PMNode } from "prosemirror-model";
 import { fluidSchema } from "./fluidSchema";
 import { codeFenceFromParagraph, projectFluidSource, prepareFluidTransaction } from "./fluidProjection";
 import { applySourcePatches } from "../document";
@@ -20,7 +20,8 @@ import {
   sinkListItem,
   wrapInList,
 } from "prosemirror-schema-list";
-import { emptyListBackspace, keepingEmptyParagraphs, quoteStartEnter } from "./fluidCommands";
+import { awaitsText, emptyListBackspace, keepingEmptyParagraphs, quoteStartEnter } from "./fluidCommands";
+import { changeTo } from "./nearestForm";
 import { baseKeymap, splitBlock } from "prosemirror-commands";
 
 const guard = "export const preserved = 7;\n\n{/* keep  this comment */}\n\n";
@@ -934,6 +935,78 @@ test("bold or italics added up to the space before a word, or taken off a word i
   expect(await format("one (two)three", "(two)", "three", AddMarkStep)).toEqual({ text: "one **(two)**&#116;hree", nearest: false });
 });
 
+test("punctuation typed at the edge of bold or italics that touch a letter is written, with that letter as a reference", async () => {
+  /** Type `typed` in the text with `inside`'s formatting, at its end or its start. */
+  const type = async (text: string, inside: string, side: "end" | "start", typed: string) => {
+    const { doc } = await projectFluidSource(text, "mdx");
+    const tr = new Transform(doc);
+    doc.descendants((node, pos) => {
+      if (node.text === inside) tr.insert(side === "end" ? pos + node.nodeSize : pos, fluidSchema.text(typed, node.marks));
+    });
+    expect(tr.steps).toHaveLength(1);
+    const next = await edit(text, tr.steps.map((step) => step.toJSON()));
+    if (next.nearest === null) expect((await projectFluidSource(next.text, "mdx")).doc.eq(tr.doc)).toBe(true);
+    return next.text;
+  };
+  const text = "Some **bold words**here.";
+  expect(await type(text, "bold words", "end", "?")).toBe("Some **bold words?**&#104;ere.");
+  expect(await type(text, "bold words", "end", ",")).toBe("Some **bold words,**&#104;ere.");
+  expect(await type(text, "bold words", "end", ")")).toBe("Some **bold words)**&#104;ere.");
+  // A letter needs no help, and a space goes outside the bold.
+  expect(await type(text, "bold words", "end", "s")).toBe("Some **bold wordss**here.");
+  expect(await type(text, "bold words", "end", " ")).toBe("Some **bold words** here.");
+  // Text typed after it goes on as before.
+  expect(await type("Some **bold words?**&#104;ere.", "bold words?", "end", ",")).toBe("Some **bold words?,**&#104;ere.");
+  expect(await type("*it*1", "it", "end", "?")).toBe("*it?*&#49;");
+  expect(await type("- Some ~~old~~here", "old", "end", "?")).toBe("- Some ~~old?~~&#104;ere");
+  expect(await type("Some **bold *in***here.", "in", "end", "?")).toBe("Some **bold *in?***&#104;ere.");
+  expect(await type("Pre**bold**", "bold", "start", "(")).toBe("Pr&#101;**(bold**");
+});
+
+test("text typed right after bold or italics that end in punctuation or a space, and a space typed first in bold, are written", async () => {
+  const { strong, em } = fluidSchema.marks;
+  const type = async (text: string, typed: string, marks: Mark[] = []) => {
+    const { doc } = await projectFluidSource(text, "mdx");
+    const next = await edit(text, new Transform(doc).insert(doc.content.size - 1, fluidSchema.text(typed, marks)).steps.map((step) => step.toJSON()));
+    return { text: next.text, nearest: next.nearest !== null };
+  };
+  expect(await type("Hi. **bold?**", "p")).toEqual({ text: "Hi. **bold?**&#112;", nearest: false });
+  expect(await type("Hi. *(it)*", "plain")).toEqual({ text: "Hi. *(it)*&#112;lain", nearest: false });
+  // The space goes outside the bold.
+  expect(await type("Hi. **bold&#32;**", "p")).toEqual({ text: "Hi. **bold** p", nearest: true });
+  expect(await type("Hello", " bold", [strong.create()])).toEqual({ text: "Hello **bold**", nearest: true });
+  expect(await type("Hello", " it", [em.create()])).toEqual({ text: "Hello *it*", nearest: true });
+});
+
+test("bold inside italics is written inside them, and bold italic text typed a letter at a time is one span", async () => {
+  const { strong, em } = fluidSchema.marks;
+  const add = async (text: string, words: string) => {
+    const shown = (await projectFluidSource(text, "mdx")).doc.textContent;
+    const from = 1 + shown.indexOf(words);
+    return (await edit(text, [new AddMarkStep(from, from + words.length, strong.create()).toJSON()])).text;
+  };
+  expect(await add("*Hello there you*", "there")).toBe("*Hello **there** you*");
+  expect(await add("*Hello there you*", "ell")).toBe("*H**ell**o there you*");
+  let text = "Hello";
+  for (const [index, letter] of [..."abc"].entries())
+    text = (await edit(text, [new ReplaceStep(1 + index, 1 + index, new Slice(Fragment.from(fluidSchema.text(letter, [em.create(), strong.create()])), 0, 0)).toJSON()])).text;
+  expect(text).toBe("***abc***Hello");
+});
+
+test("a list typed under one of its kind in a quote stays a list of its own", async () => {
+  const typed = async (text: string, list: "bullet_list" | "ordered_list") => {
+    const { doc } = await projectFluidSource(text, "mdx");
+    const item = fluidSchema.nodes.list_item.create(null, fluidSchema.nodes.paragraph.create(null, fluidSchema.text("two")));
+    const quote = doc.firstChild!;
+    const next = doc.copy(Fragment.from(quote.copy(quote.content.replaceChild(1, fluidSchema.nodes[list].create(null, item)))));
+    return (await edit(text, changeTo(doc, next).steps.map((step) => step.toJSON()))).text;
+  };
+  expect(await typed("> - one\n>\n> x", "bullet_list")).toMatch(/^> - one\n(> \n)+> \* two$/);
+  expect(await typed("> 1. one\n>\n> x", "ordered_list")).toMatch(/^> 1\. one\n(> \n)+> 1\) two$/);
+  // The list after it keeps its marker.
+  expect(await typed("> - one\n>\n> x\n>\n> + three", "bullet_list")).toMatch(/^> - one\n(> \n)+> \* two\n(> \n)+> \+ three$/);
+});
+
 test("Enter right before a space splits there, and the new paragraph or heading starts with the next word", async () => {
   const enter = async (text: string, offset: number) => {
     const projection = await projectFluidSource(text, "mdx");
@@ -987,7 +1060,7 @@ test("Enter at the start of a line in a quote puts an empty paragraph just outsi
   expect(await enter(quote, quote.indexOf("quoted"))).toBeNull();
 });
 
-test("Enter that would leave two empty paragraphs side by side where Markdown keeps one does nothing", async () => {
+test("Enter that would leave two empty paragraphs side by side where Markdown keeps one holds the line for text, or does nothing", async () => {
   const enter = async (text: string, block: number) => {
     const projection = await projectFluidSource(text, "mdx");
     let pos = 1;
@@ -995,14 +1068,18 @@ test("Enter that would leave two empty paragraphs side by side where Markdown ke
     const state = EditorState.create({ doc: projection.doc, selection: TextSelection.create(projection.doc, pos) });
     let transaction: Transaction | undefined;
     expect(keepingEmptyParagraphs(baseKeymap.Enter)(state, (tr) => (transaction = tr))).toBe(true);
-    return transaction ? (await edit(text, transaction.steps.map((step) => step.toJSON()))).text : null;
+    if (!transaction) return null;
+    // A line the editor holds goes with the text typed on it, as one step.
+    const steps = awaitsText(transaction) ? changeTo(projection.doc, transaction.insertText("x").doc).steps : transaction.steps;
+    return (await edit(text, steps.map((step) => step.toJSON()))).text;
   };
-  // On the empty line Enter made between two blocks, at the start of the
-  // block after it, on one before the first block, and on the note's second
-  // last empty line: nothing changes, and nothing is refused.
-  expect(await enter("A\n\n\n\nB", 1)).toBeNull();
+  // On the empty line Enter made between two blocks, and on one before the
+  // first block: one more line, for text.
+  expect(await enter("A\n\n\n\nB", 1)).toBe("A\n\n\n\nx\n\nB");
+  expect(await enter("\n\n\n\nA", 0)).toBe("\n\n\n\nx\n\nA");
+  // At the start of the block after an empty line, and on the note's second
+  // empty line at its end: nothing changes, and nothing is refused.
   expect(await enter("A\n\n\n\nB", 2)).toBeNull();
-  expect(await enter("\n\n\n\nA", 0)).toBeNull();
   expect(await enter("A\n\n\n\n", 2)).toBeNull();
   // The note's last empty line takes a second one after it, as before.
   expect(await enter("A\n\n", 1)).toBe("A\n\n\n\n");

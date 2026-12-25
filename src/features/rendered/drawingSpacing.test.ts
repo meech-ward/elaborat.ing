@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { EditorState, TextSelection, type Command, type Transaction } from 'prosemirror-state'
 import { baseKeymap } from 'prosemirror-commands'
 import { Transform } from 'prosemirror-transform'
-import { keepingEmptyParagraphs } from './fluidCommands'
+import { awaitsText, keepingEmptyParagraphs } from './fluidCommands'
 import { fluidPositionForSourceOffset, fluidSourceOffsetForPosition, prepareFluidTransaction, projectFluidSource } from './fluidProjection'
 
 const paragraph = 'Following paragraph.'
@@ -37,20 +37,23 @@ for (const fixture of fixtures) {
     test(`${fixture.name}: Backspace removes only the ${side} empty line and Enter keeps its caret writable`, async () => {
       const projection = await projectFluidSource(note, fixture.format)
       const position = projection.mapping.roots[1].pos + 1
-      const state = EditorState.create({ doc: projection.doc, selection: TextSelection.create(projection.doc, position) })
+      let state = EditorState.create({ doc: projection.doc, selection: TextSelection.create(projection.doc, position) })
       const run = (command: Command) => {
         let made: Transaction | undefined
         expect(command(state, tr => { made = tr })).toBe(true)
         return made
       }
-      // The existing one-empty-paragraph convention still holds: another Enter
-      // stays on this line, where the next typed text can be written exactly.
-      expect(run(keepingEmptyParagraphs(baseKeymap.Enter))).toBeUndefined()
       const deletion = run(baseKeymap.Backspace)!
       const next = await prepareFluidTransaction({ text: note, format: fixture.format, revision: 0 }, projection, deletion.steps.map(step => step.toJSON()))
       expect(next.text).toBe(note.replace('\n\n\n', '\n\n'))
       expect(next.projection.doc.eq(deletion.doc)).toBe(true)
       expect(next.projection.islands.map(island => island.id)).toEqual(projection.islands.map(island => island.id))
+      // The existing one-empty-paragraph convention still holds: another Enter
+      // makes a line that waits for text, and one more does nothing.
+      const more = run(keepingEmptyParagraphs(baseKeymap.Enter))!
+      expect(awaitsText(more)).toBe(true)
+      state = state.apply(more)
+      expect(run(keepingEmptyParagraphs(baseKeymap.Enter))).toBeUndefined()
     })
   }
 }

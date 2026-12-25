@@ -176,17 +176,24 @@ export function SourceCode(props: { from: number; to: number; expected: string; 
   const { session, revision, metadata } = useSyncExternalStore(subscribe, getAuthoringContext);
   const readOnly = useReadOnly();
   // An empty code block the parent put the caret in was just made from a
-  // typed fence: it opens for typing, with anything typed meanwhile, and
-  // Ctrl+Z before anything else undoes making it.
+  // typed fence: it opens for typing, with anything typed meanwhile
+  // (`openMade`), and Ctrl+Z before anything else undoes making it.
   const [made] = useState(() => {
     const focus = metadata?.focus;
     if (props.value !== '' || focus == null || focus <= props.from || focus >= props.to) return false;
-    startSourceDraft(props, codeBlockHooks.typed(), props.value);
+    startSourceDraft(props, "", props.value);
     return true;
   });
+  const openMade = (element: HTMLTextAreaElement) => {
+    restoreSourceDraft(element);
+    const typed = codeBlockHooks.typed();
+    if (!typed) return;
+    element.setRangeText(typed, element.selectionStart, element.selectionEnd, "end");
+    captureSourceDraft(element);
+  };
   return <EditableCodeFence value={props.value} language={props.language} sourceRegion={props} readOnly={readOnly}
     onUndo={made ? codeBlockHooks.undo : undefined}
-    draft={getSourceDraft(props)} onEditorInput={captureSourceDraft} onEditorMount={restoreSourceDraft} onCommit={value => {
+    draft={getSourceDraft(props)} onEditorInput={captureSourceDraft} onEditorMount={made ? openMade : restoreSourceDraft} onCommit={value => {
     if (value === props.value) return;
     queueRangeEdit({ kind: 'prose-edit', session, revision, from: props.from, to: props.to, expected: props.expected, value });
   }} />;
@@ -290,6 +297,9 @@ function EditableText(props: {
     if (cell && newerText === undefined && ref.current.textContent !== props.value)
       ref.current.textContent = props.value;
   }, [revision, props.from, props.leaf?.expected, props.literal, props.value, cell]);
+  // A link can be dragged, and in one Firefox puts the caret at the start of
+  // its text wherever the click is, and selects nothing.
+  useLayoutEffect(() => { ref.current?.closest('a')?.setAttribute('draggable', 'false'); });
   if (readOnly)
     return <span data-source-text={`${props.from}:${props.leaf?.to ?? props.from + props.value.length}`}>{props.value}</span>;
   return (
@@ -349,6 +359,12 @@ function EditableText(props: {
       }}
       onKeyDown={(event) => {
         if (event.nativeEvent.isComposing || composing.current) return;
+        // Select All is for this text: a browser would select the whole note around it.
+        if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "a") {
+          event.preventDefault();
+          document.getSelection()?.selectAllChildren(event.currentTarget);
+          return;
+        }
         if (event.key === "Enter" && (!event.shiftKey || !props.block)) {
           event.preventDefault();
           if (props.literal) {
@@ -415,11 +431,13 @@ function EditableText(props: {
   );
 }
 
-export function BlockPicker({ blockPositionAt, insertionPosition }: {
+export function BlockPicker({ blockPositionAt, insertionPosition, openLine }: {
   /** The clicked top-level editor block, or -1 for space before the note. */
   blockPositionAt?: (event: MouseEvent | ClipboardEvent | DragEvent) => number | null;
   /** Selection when editing, otherwise the block in the middle of the viewport. */
   insertionPosition?: () => number | null;
+  /** Put the caret on an empty line after the block at `position`, or above the note for -1. False when it cannot. */
+  openLine?: (position: number) => boolean;
 }): ReactNode {
   const dialog = useRef<HTMLDialogElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -520,14 +538,22 @@ export function BlockPicker({ blockPositionAt, insertionPosition }: {
   const files = blockFiles(element, paths);
   const resource = files !== undefined;
   const choices = files ?? [];
-  const insert = (name: string, at: string, resourcePath?: string) => name === 'Image' ? post({kind:'insert-image',session,revision,boundary:at}) : post({
-    kind: "insert-block",
-    session,
-    revision,
-    boundary: at,
-    element: name,
-    ...(resourcePath !== undefined ? { path: resourcePath } : {}),
-  });
+  const insert = (name: string, at: string, resourcePath?: string) => {
+    // A paragraph is a line to type in: the note has it once text is typed there.
+    if (name === "Paragraph" && openLine) {
+      const after = at === "start" ? -1 : metadata?.blockBoundaries?.find(entry => entry.boundary === at)?.position;
+      if (after !== undefined && openLine(after)) return;
+    }
+    if (name === 'Image') post({kind:'insert-image',session,revision,boundary:at});
+    else post({
+      kind: "insert-block",
+      session,
+      revision,
+      boundary: at,
+      element: name,
+      ...(resourcePath !== undefined ? { path: resourcePath } : {}),
+    });
+  };
   return (
     <div className="authoring-insert">
       <div
@@ -689,8 +715,10 @@ export function BlockPicker({ blockPositionAt, insertionPosition }: {
                 // Forms are intentionally forbidden by the preview sandbox.
                 // A native button still supports Enter/Space activation without
                 // requiring a browser submission or expanding iframe authority.
-                insert(element, selectedBoundary, resource ? path : undefined);
+                // The new line has the caret: closing must not take it back.
+                if (element === "Paragraph") returnFocus.current = null;
                 dialog.current?.close();
+                insert(element, selectedBoundary, resource ? path : undefined);
               }}
             >
               Insert

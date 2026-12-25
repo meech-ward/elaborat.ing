@@ -15,6 +15,27 @@ const ordinary: Record<string, string> = {
   Divider: "---",
 };
 
+/** A block with its text to type: the caret goes in it, not after it. */
+const TYPED = ["Heading", "Bullet list", "Quote"];
+
+/**
+ * The line breaks to put before and after a block at `offset`, so that a
+ * blank line sets it apart there: only the ones the note does not have yet.
+ * With `line`, an empty line follows the block, for the caret.
+ */
+function around(text: string, offset: number, newline: string, line: boolean): { before: string; after: string } {
+  const breaks = (space: string) => space.match(/\r\n|\n|\r/g)?.length ?? 0;
+  const before = text.slice(0, offset),
+    after = text.slice(offset);
+  const above = breaks(/\s*$/.exec(before)![0]),
+    below = breaks(/^\s*/.exec(after)![0]);
+  const wanted = (line ? 2 : 1) * (after.trim() ? 2 : 1);
+  return {
+    before: before.trim() ? newline.repeat(Math.max(0, 2 - above)) : "",
+    after: newline.repeat(Math.max(0, wanted - below)),
+  };
+}
+
 /** Trusted picker output at a parser-owned boundary; one source patch for all chosen images. */
 export function insertImages(
   document: DocumentSnapshot,
@@ -30,9 +51,9 @@ export function insertImages(
   if (!images.length || images.length > 8 || images.some(image => !safeImagePath(image.path))) throw new Error('Choose up to eight project images.');
   const content = images.map(image => image.caption?.trim() ? imageFigureMarkdown(relativeImagePath(notePath,image.path),image.alt,image.caption.trim(),document.format) : imageMarkdown(relativeImagePath(notePath,image.path),image.alt,document.format)).join('\n\n');
   const newline = /\r\n|\n|\r/.exec(document.text)?.[0] ?? '\n';
-  const leading = boundary.offset === 0 ? '' : newline + newline;
-  const insert = leading + content.replace(/\r\n|\r|\n/g,newline) + newline + newline;
-  return {patch:{from:boundary.offset,to:boundary.offset,expected:'',insert},focus:boundary.offset + insert.length};
+  const {before,after} = around(document.text,boundary.offset,newline,true);
+  const insert = before + content.replace(/\r\n|\r|\n/g,newline) + after;
+  return {patch:{from:boundary.offset,to:boundary.offset,expected:'',insert},focus:boundary.offset + before.length + content.length + 2 * newline.length};
 }
 
 /**
@@ -80,16 +101,12 @@ export function insertBlock(
     : componentMarkup(document.format, request, availablePaths, catalog);
   const from = boundary.offset;
   const newline = /\r\n|\n|\r/.exec(document.text)?.[0] ?? '\n';
+  // At the start of a note "---" opens frontmatter, which hides the note up to the next "---".
+  if (request.element === "Divider" && !document.text.slice(0, from).trim()) content = "***";
   content = content.replace(/\r\n|\r|\n/g,newline);
-  const leading = from === 0 ? "" : newline + newline;
-  const trailing = newline + newline;
-  const insert = leading + content + trailing;
-  const focus =
-    from +
-    leading.length +
-    content.length +
-    (["Paragraph", "Heading", "Bullet list", "Quote"].includes(request.element)
-      ? 0
-      : trailing.length);
+  const typed = TYPED.includes(request.element);
+  const { before, after } = around(document.text, from, newline, !typed);
+  const insert = before + content + after;
+  const focus = from + before.length + content.length + (typed || request.element === "Paragraph" ? 0 : 2 * newline.length);
   return { patch: { from, to: from, expected: "", insert }, focus };
 }

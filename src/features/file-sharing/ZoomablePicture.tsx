@@ -64,13 +64,13 @@ export function ZoomablePicture({ src, alt, label, width, height, fullHeight = f
 
   /** Zoom by `factor`, with the point of the picture under `from` (or in the middle) coming to `to`. */
   const zoom = useCallback((factor: number, from?: Point, to = from) => {
-    const area = areaRef.current!.getBoundingClientRect(), box = imageRef.current!.getBoundingClientRect()
-    const middle = { x: area.x + area.width / 2, y: area.y + area.height / 2 }
+    const area = areaRef.current!, { x, y } = area.getBoundingClientRect(), box = imageRef.current!.getBoundingClientRect()
+    const middle = { x: x + area.clientWidth / 2, y: y + area.clientHeight / 2 }
     const point = from ?? middle, target = to ?? middle
     const { scale, least, most, smallest } = now.current
     const next = Math.min(most, Math.max(least, scale * factor))
     // It is as large or as small as it goes: two fingers still move it.
-    if (next === scale) return areaRef.current!.scrollBy(point.x - target.x, point.y - target.y)
+    if (next === scale) return area.scrollBy(point.x - target.x, point.y - target.y)
     held.current = { part: { x: (point.x - box.x) / box.width, y: (point.y - box.y) / box.height }, at: target }
     flushSync(() => setChoice(next === least ? smallest : next))
   }, [])

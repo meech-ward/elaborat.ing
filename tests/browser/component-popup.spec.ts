@@ -608,6 +608,45 @@ test.describe("in the app", () => {
     await saves("First.\n\n<Counter initial={3} step={1} />\n\none two\n\nthree and on\n\nLast.\n")
   })
 
+  test("keys pressed while a typed code fence becomes a code block go in the code", async ({ page }) => {
+    const answers = await holdAnswers(page, "editable")
+    // The project's own component in the note is checked again.
+    const { saves } = await open(page, "First.\n\n<Counter initial={3} step={1} />\n\nLast.\n")
+    const code = frame(page).getByRole("textbox", { name: "Edit js code" })
+    await newLine(page)
+    await page.keyboard.type("```js")
+    await answers.hold()
+    await page.keyboard.press("Enter")
+    await expect(editor(page)).toHaveAttribute("contenteditable", "false")
+    await page.keyboard.type("let a = 12")
+    await page.keyboard.press("Backspace")
+    await page.keyboard.press("Enter")
+    await page.keyboard.type("a++")
+    await answers.release()
+    await expect(code).toBeFocused()
+    await expect(code).toHaveValue("let a = 1\na++")
+    await page.keyboard.type(" // more")
+    await expect(code).toHaveValue("let a = 1\na++ // more")
+    await saves("First.\n\n```js\nlet a = 1\na++ // more\n```\n\n<Counter initial={3} step={1} />\n\nLast.\n")
+  })
+
+  test("text typed without a pause through a component and a code block keeps every letter", async ({ page }) => {
+    const { saves } = await open(page, "First.\n\n<Counter initial={3} step={1} />\n\nLast.\n")
+    const letters = "0123456789abcdefghijklmnopqrstuvwxyz"
+    await newLine(page)
+    await page.keyboard.type("<Counter")
+    await expect(list(page)).toBeVisible()
+    await page.keyboard.press("Enter")
+    await page.keyboard.type(letters, { delay: 10 })
+    await page.keyboard.press("Enter")
+    await page.keyboard.type("```js")
+    await page.keyboard.press("Enter")
+    await page.keyboard.type(letters, { delay: 10 })
+    await expect(frame(page).getByRole("textbox", { name: "Edit js code" })).toHaveValue(letters)
+    const counter = "<Counter initial={3} step={1} />"
+    await saves(`First.\n\n${counter}\n\n${letters}\n\n\`\`\`js\n${letters}\n\`\`\`\n\n${counter}\n\nLast.\n`)
+  })
+
   test("keys pressed once the text can be edited again, before the component shows, are typed after it", async ({ page }) => {
     const answers = await holdAnswers(page, "document")
     const { saves } = await open(page, "First.\n\nLast.\n")

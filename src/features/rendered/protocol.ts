@@ -868,6 +868,8 @@ export const childMessageSchema = z.discriminatedUnion("kind", [
     revision: whole,
     range: z.nullable(z.strictObject({ from: whole, to: whole })),
     rect: z.nullable(frameRectSchema),
+    /** Where the text column ends at the right, by the selection. */
+    edge: z.nullable(z.number()),
   }),
   // The heading under the pointer (a position in it) and where its words are, or none.
   z.strictObject({
@@ -876,6 +878,7 @@ export const childMessageSchema = z.discriminatedUnion("kind", [
     revision: whole,
     pos: z.nullable(whole),
     rect: z.nullable(frameRectSchema),
+    edge: z.nullable(z.number()),
   }),
   // Where the commented text is: for each line where marked threads start,
   // their ids (ones the parent sent) and the line's middle in the frame's

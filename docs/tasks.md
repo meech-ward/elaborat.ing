@@ -837,9 +837,6 @@ matters.
   leaves an empty line above the new code block in Rendered.
   `codeFenceFromParagraph` in `src/features/rendered/fluidProjection.ts` could
   drop the extra line break as `componentFromParagraph` does.
-- Keys pressed while a typed code fence becomes a code block may be lost in a
-  long note, or in one with code, as its text is not editable for a moment.
-  `keepKey` in `src/preview/fluidEditor.ts` keeps them only for a component.
 - A delete or a format change in a note's Rendered view that leaves italics
   or bold ending in a quote or other punctuation right before a letter writes
   that letter as a numeric reference (`*"*&#116;hese`, `**(two)**&#116;hree`):
@@ -848,11 +845,6 @@ matters.
 - A delete in a note's Rendered view from plain text into italics that leaves
   them starting with a space writes it as a reference (`*&#32;italic*`), which
   holds it exactly; ` *italic*` would read better.
-- In a note's Rendered view, Enter at the start or end of a line the source
-  wraps (a line break inside a paragraph) is refused: one of the two
-  paragraphs would start or end with that line break, which Markdown drops.
-  Taking it as whitespace Markdown cannot hold (`markdownForm` in
-  `src/features/rendered/nearestForm.ts`) would apply it.
 - Enter at the start of a later paragraph of a quote whose earlier paragraph
   spans several lines now writes the empty paragraph between the two quotes
   (`> one\n> two\n\n\n\n> three`), but no test covers it. Add one through
@@ -870,17 +862,6 @@ matters.
 - Switching a note from Source or Rendered to Split doesn't carry the caret
   or the text at the top to the pane that appears, as switching between
   Source and Rendered does (WorkspaceSession's `showMode`).
-- In a note's Rendered view, Enter at the end of a list item's first paragraph
-  is refused when the item has another paragraph (`- a\n\n  para two\n- b`):
-  it would leave an empty paragraph before the item's other one, which
-  Markdown cannot hold. Decide what Enter does there, such as a new item after
-  the whole item, in the frame's Enter chain (`src/preview/fluidEditor.ts`).
-- Enter on an empty middle item of a nested list, in a quote or not, is
-  refused: the standard Enter leaves an empty paragraph inside the parent
-  item. Have the frame's Enter outdent the item there instead (`liftItem`),
-  which is written exactly: `- a\n  - b\n  - \n  - d\n- e` becomes
-  `- a\n  - b\n- \n  - d\n- e`. A top-level empty middle item in a quote has
-  no Markdown form either way.
 - An edit that would move a multi-line island (a code block, a component) in
   a quoted list, or in a list item indented with a tab, is refused:
   `islandCopy` (`src/features/rendered/fluidProjection.ts`) has no exact copy
@@ -906,11 +887,6 @@ matters.
   `fluidProjection.ts`), where `**alpha\\\nbravo**` reads back the same. A
   line break has no formatting either, so Shift+Enter inside a link that
   spans a soft line break makes two links.
-- Typing a space at the start of the line after a line break (before `bravo`
-  in `alpha\\\nbravo`) is refused. Markdown drops that space, but
-  `markdownForm` (`src/features/rendered/nearestForm.ts`) drops spaces only at
-  the start of a paragraph or heading: drop spaces and tabs right after a
-  `hard_break` too.
 - **Done.** Typing in Rendered preserves soft line breaks entered in Source,
   including inside bold text. Chromium and Firefox saved and reopened the
   original newline. Browser checks also cover CRLF, explicit hard breaks,
@@ -958,10 +934,34 @@ matters.
   the regions in a registry in the frame, and give the controls of Counter,
   Callout and custom components a slot selector that ignores offsets, which
   they need only to commit.
-- In an island's prose (a table's cells, a component's children), a click
-  beside a leaf selects the island, and typing then shows "crosses computed
-  output" (`objectView` in `src/preview/fluidEditor.ts`,
-  `src/preview/authoring.tsx`).
+- In a note's Rendered view, Enter at the start of a line the source wraps (a
+  line break inside a paragraph) is refused: the paragraph above would end with
+  that line break, which Markdown drops. Have `lineBreakEnter`
+  (`src/features/rendered/fluidCommands.ts`) take out the line break before the
+  caret too, as it does one after it. The browser test "an edit Markdown
+  cannot hold is undone with a plain reason" uses this very edit and needs
+  another example then.
+- A drawing, table or component selected in a note's Rendered view cannot be
+  deleted there: Backspace, or typing over a selection that includes one,
+  shows "This selection crosses computed output". Backspace beside a drawing
+  now selects it, so a second Backspace is what people try next. Decide
+  whether the rendered view may delete an island, with undo; until then, a
+  plainer notice: "This selection includes a drawing, table or component.
+  Change it in Source."
+- Paste in a note's Rendered view: pasted Markdown shows as escaped text, a
+  pasted web table loses its cells, `<pre>` becomes one line of inline code,
+  and in Chromium plain text that starts with blank lines, or has several in a
+  row, is refused whole. Fix the refusal first.
+- In a note's Rendered view, `## ` typed in front of a heading's words, `[ ] `
+  in a plain paragraph, `1) ` and `# ` in a list item stay as typed. They could
+  be shortcuts too.
+- In a note's Rendered view, bold beside italics that end in punctuation, with
+  no space between (`**a?***b*`), refuses some edits at the place they touch.
+- Escape in a table cell of a note's Rendered view leaves the keyboard on the
+  page. It should select the table.
+- Enter at the end of a note whose source ends in a line break drops that line
+  break, and a line added above the first block leaves blank lines at the top.
+  Only Source shows it.
 - Pasting text with line breaks into a table cell is refused, as a cell is
   one line of the note; the frame could turn the line breaks into spaces.
 - Typing straight after leaving a code block's editor or a table cell can lose
@@ -1178,6 +1178,13 @@ matters.
   Retry progress covers queued work, disables duplicate manual retries and
   returns to Synced without refresh. Older request results cannot restore a
   stale error after recovery; saved files and newer drafts remain intact.
+- In Rendered, a click on blank space or below the note's content opens a line
+  to write on, and the note changes only once text is typed. Enter always gives
+  a line, also under a heading, in a quote, beside empty lines and at the end of
+  a line the source wraps. Empty table cells take text, punctuation at the end of bold text
+  is written, and keys pressed while a code block is made go in it. The comment
+  buttons sit beside the text and skip empty headings. Unit and
+  Chromium/Firefox regressions pass.
 - The rendered view edits lists in many more shapes with the standard keys
   (Enter, Tab, Shift+Tab, Backspace, Delete, Shift+Enter), keeps numbered
   lists counting, keeps each island's state across edits, answers each
