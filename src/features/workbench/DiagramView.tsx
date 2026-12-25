@@ -28,7 +28,7 @@ import { nativePathFor, projectDiagramArtifact, readDiagramCompanion } from "./d
 import { downloadBlob, downloadText } from "./download";
 import type { OperationSession } from "./operationSession";
 import { readProjectView, writeProjectView } from "./projectViews";
-import type { TabFile } from "./tabs";
+import { baseRevisionOf, type TabFile } from "./tabs";
 import { useCanvasPresentation, useCanvasTheme } from "./viewTheme";
 import { FileHeader } from "./FileHeader";
 import { isStaleCleanDraft } from "./draftPersistence";
@@ -252,6 +252,8 @@ export function DiagramView({
     ]);
   }, [booted, scene, readOnly, client, path, source, baseRevision, savedRevision, dirty, savedNativeBytes, nativePath, nativeRevision, sidecarText, savedSidecarBytes, sidecarPath, sidecarRevision]);
   useEffect(() => {
+    // While something holds the file still (a move, say), it keeps the edits itself.
+    if (frozen.current) return;
     void persistDraft().catch((error: unknown) => setNotice(`Could not keep unsaved edits on this device: ${message(error)}`));
   }, [persistDraft]);
 
@@ -289,8 +291,8 @@ export function DiagramView({
       try {
         const [native, sidecar] = await Promise.all([readDiagramCompanion(client, nativePath), readDiagramCompanion(client, sidecarPath)]);
         if (!alive) return;
-        setNativeRevision(native?.revision ?? null);
-        setSidecarRevision(sidecar?.revision ?? null);
+        setNativeRevision(native ? baseRevisionOf(native) : null);
+        setSidecarRevision(sidecar ? baseRevisionOf(sidecar) : null);
         setSavedNativeBytes(native?.savedContent ?? null);
         setSavedSidecarBytes(sidecar?.savedContent ?? null);
         const result = await projectDiagramArtifact({

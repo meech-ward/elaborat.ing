@@ -180,6 +180,8 @@ export function DrawingView({
     await client.persistDrafts([{ path, content: currentText(), baseRevision }]);
   }, [client, path, currentText, baseRevision, readOnly, dirty, savedRevision]);
   useEffect(() => {
+    // While something holds the file still (a move, say), it keeps the edits itself.
+    if (frozen.current) return;
     void persistDraft().catch((error: unknown) => setNotice(`Could not keep unsaved edits on this device: ${message(error)}`));
   }, [persistDraft]);
 

@@ -3,6 +3,7 @@ import { MemoryProjectDatabase, type ProjectDatabase, type StorageTransaction } 
 import { FileStoreError, LocalConflictError, ProjectFileStore } from "./fileStore"
 import { contentToken } from "./model"
 import { device, FakeProjectServer, put } from "./testing"
+import { fileToOpen } from "../workbench/tabs"
 import { projectWorkspace } from "../workbench/workspaceStore"
 
 async function setup() {
@@ -547,4 +548,46 @@ test("a snapshot has every file's saved copy and unsaved edits, and the explicit
     { path: "new.md", saved: null, draft: "never saved" },
   ])
   expect(snapshot.folders).toEqual(["empty"])
+})
+
+test("unsaved edits open at the saved version they started from, whatever was saved since", async () => {
+  const { store } = await setup()
+  const workspace = projectWorkspace(store, { afterSave: () => {}, subscribeSync: () => () => {} })
+  const first = await store.write("a.md", "one", null)
+  await store.persistDrafts([{ path: "a.md", content: "one, edited", baseRevision: first.revision }])
+  expect(fileToOpen("a.md", await workspace.read("a.md"))).toEqual({ path: "a.md", content: "one, edited", revision: first.revision, savedContent: "one" })
+  // Another tab of this browser (or a sync) saves a newer version: the edits are kept, and still based on the first.
+  await store.persistDrafts([{ path: "a.md", content: "one, edited", baseRevision: first.revision }])
+  const second = await store.write("a.md", "two", first.revision)
+  await store.persistDrafts([{ path: "a.md", content: "one, edited", baseRevision: first.revision }])
+  expect(fileToOpen("a.md", await workspace.read("a.md"))).toEqual({ path: "a.md", content: "one, edited", revision: first.revision, savedContent: "two" })
+  await store.discardDraft("a.md")
+  expect(fileToOpen("a.md", await workspace.read("a.md"))).toEqual({ path: "a.md", content: "two", revision: second.revision, savedContent: "two" })
+  // A file never saved, and one whose saved copy is gone, open as not saved yet.
+  await store.persistDrafts([{ path: "new.md", content: "never saved", baseRevision: null }])
+  expect(fileToOpen("new.md", await workspace.read("new.md")).revision).toBeNull()
+  await store.delete("a.md", second.revision)
+  await store.persistDrafts([{ path: "a.md", content: "kept", baseRevision: second.revision }])
+  expect(fileToOpen("a.md", await workspace.read("a.md")).revision).toBeNull()
+})
+
+test("unsaved edits follow files that moved while open, with their base and new images", async () => {
+  const { store } = await setup()
+  const one = await store.write("one.md", "one", null)
+  const two = await store.write("two.md", "two", null)
+  // Both files changed places, and each editor kept its edits under the old path.
+  await store.save([{ kind: "move", from: "one.md", to: "one-then.md", expectedRevision: one.revision }])
+  await store.save([{ kind: "move", from: "two.md", to: "one.md", expectedRevision: two.revision }])
+  await store.persistDrafts([
+    { path: "one.md", content: "one, edited", baseRevision: one.revision },
+    { path: "two.md", content: "two, edited", baseRevision: two.revision },
+  ])
+  await store.moveDrafts([{ from: "one.md", to: "one-then.md" }, { from: "two.md", to: "one.md" }, { from: "none.md", to: "one.md" }])
+  const read = async (path: string) => {
+    const { content, savedContent, draftRevision } = await store.read(path)
+    return { content, savedContent, draftRevision }
+  }
+  expect(await read("one-then.md")).toEqual({ content: "one, edited", savedContent: "one", draftRevision: one.revision })
+  expect(await read("one.md")).toEqual({ content: "two, edited", savedContent: "two", draftRevision: two.revision })
+  expect((await store.listEntries()).files.map((file) => file.path).sort()).toEqual(["one-then.md", "one.md"])
 })

@@ -50,6 +50,8 @@ export type StoredFile = FileRef & {
   content: string
   /** The saved copy, or null when there is none. Present so a draft can be compared or discarded. */
   savedContent: string | null
+  /** With unsaved edits: the revision of the saved copy they started from, or "" when there was none. */
+  draftRevision?: string
 }
 
 /** A file's two versions while its sync conflict waits for a choice. */
@@ -186,6 +188,7 @@ export class ProjectFileStore {
       revision: await savedToken(file),
       size: file.kind === "image" ? (file.draft?.asset ?? file.asset)?.byte_length ?? 0 : byteLength(content),
       draft: file.draft !== null,
+      ...(file.draft ? { draftRevision: file.draft.token ?? "" } : {}),
       unsynced: file.base === null ? saved !== null : saved !== file.base.content || file.path !== file.base.path || (file.asset?.id ?? null) !== (file.base.asset?.id ?? null),
       conflict: file.conflict !== null,
       server: file.base === null ? null : { id: file.base.id, version: file.base.version },
@@ -205,9 +208,10 @@ export class ProjectFileStore {
     for (const file of files) {
       const stored = await this.ref(file)
       if (!stored) continue
-      const { content: _content, savedContent: _saved, ...ref } = stored
+      const { content: _content, savedContent: _saved, draftRevision: _from, ...ref } = stored
       void _content
       void _saved
+      void _from
       refs.push(ref)
     }
     const explicit = folders.filter((folder) => folder.local).map((folder) => folder.path)
@@ -673,6 +677,44 @@ export class ProjectFileStore {
       await tx.putFile({ ...file, path: to })
     })
     this.emit()
+  }
+
+  /**
+   * Unsaved edits follow files that moved elsewhere while they were open:
+   * the draft kept at each `from` goes onto the file now at `to`, still based
+   * on the saved copy it started from, and takes the new images only it uses.
+   */
+  async moveDrafts(moves: ReadonlyArray<{ from: string; to: string }>): Promise<void> {
+    if (!moves.length) return
+    await this.flushDrafts()
+    for (const { from, to } of moves) {
+      checkPath(from)
+      checkPath(to)
+    }
+    await this.db.transaction(this.partition, "readwrite", async (tx) => {
+      await this.project(tx)
+      const taken: Array<{ to: string; draft: NonNullable<LocalFile["draft"]> }> = []
+      for (const { from, to } of moves) {
+        const file = await tx.getFile(this.projectId, from)
+        if (!file?.draft) continue
+        taken.push({ to, draft: file.draft })
+        if (file.content === null && file.base === null) await tx.deleteFile(this.projectId, from)
+        else await tx.putFile({ ...file, draft: null })
+      }
+      for (const { to, draft } of taken) {
+        const file = await tx.getFile(this.projectId, to)
+        await tx.putFile(file
+          ? { ...file, draft: draft.content === file.content ? null : draft }
+          : { partition: this.partition, projectId: this.projectId, localId: crypto.randomUUID(), path: to, base: null, content: null, batch: null, draft, conflict: null })
+      }
+      const moved = new Map(moves.map(({ from, to }) => [from, to]))
+      for (const file of await tx.listFiles(this.projectId)) {
+        const note = file.draft?.asset?.draft_note
+        const to = note === undefined ? undefined : moved.get(note)
+        if (to !== undefined) await tx.putFile({ ...file, draft: { ...file.draft!, asset: { ...file.draft!.asset!, draft_note: to } } })
+      }
+    })
+    this.emit("unsaved")
   }
 
   async discardDraft(path: string): Promise<void> {
