@@ -1,0 +1,457 @@
+import { expect, test, type Page } from "./fixtures.ts"
+import { fakeSupabase, person, signedIn } from "./fake-supabase.ts"
+import { accepted, clickAt, frameOf, load, openHarness, press, revision, selection, source } from "./rendered-support.ts"
+import { APP_URL } from "./urls.ts"
+import { showView } from "./views.ts"
+
+// Click to write: a click or tap on blank space in the rendered note puts the
+// caret where text can go, on a new line where there is none. The note does
+// not change until text is typed there. And the keys beside empty lines,
+// drawings, tables and dividers: each does something, and loses no text.
+
+test.use({ serviceWorkers: "allow", viewport: { width: 1280, height: 900 } })
+
+const FRAME = 'iframe[title="Isolated document preview"]'
+const SOMEONE_ELSE = "5d6e7f80-9a1b-4c2d-8e3f-4a5b6c7d8e9f"
+const TABLE = "| a | b |\n| - | - |\n| one | two |"
+const DRAWING = '<Drawing src="a.excalidraw" />'
+const blocks = (page: Page) => frameOf(page).locator(".ProseMirror > *")
+const emptyLines = (page: Page) => frameOf(page).locator(".ProseMirror > p").filter({ hasText: /^$/ })
+const refused = (page: Page) => page.getByText(/^Edit not applied:/)
+
+/** Load a note that may have no text to wait for. */
+async function show(page: Page, text: string) {
+  await page.evaluate((text) => window.renderedHarness.load(text, "mdx"), text)
+  await expect(frameOf(page).locator(".ProseMirror")).toHaveAttribute("contenteditable", "true")
+  await expect.poll(() => source(page)).toBe(text)
+}
+/** A place in the blank space far under the note. */
+async function underNote(page: Page) {
+  const frame = (await page.locator(FRAME).boundingBox())!
+  return { x: frame.x + frame.width / 2, y: frame.y + frame.height - 60 }
+}
+async function clickUnder(page: Page) {
+  const { x, y } = await underNote(page)
+  await page.mouse.click(x, y)
+}
+/** The caret is on an empty line, block `index` of the note. */
+async function onEmptyLine(page: Page, index: number) {
+  await expect(blocks(page).nth(index)).toHaveText("")
+  await expect.poll(async () => (await selection(page)).focus).toEqual({ paragraph: "", offset: 0 })
+  await expect(frameOf(page).locator(".ProseMirror")).toBeFocused()
+}
+
+test.describe("in a note", () => {
+  test.beforeEach(async ({ page }) => { await openHarness(page) })
+
+  for (const [name, last] of [
+    ["a drawing", DRAWING],
+    ["a table", TABLE],
+    ["a code block", "```js\nlet a = 1\n```"],
+    ["a divider", "***"],
+    ["a component", '<Alert title="Note">Careful.</Alert>'],
+    ["a picture", "![A photo](photo.png)"],
+    ["a list", "- one\n- two"],
+    ["a quote", "> said"],
+    ["code the note does not show", `${DRAWING}\n\nexport const a = 1`],
+  ] as const) {
+    test(`a click under ${name} that ends the note opens a line, which the note has once text is typed on it`, async ({ page }) => {
+      const note = `${last}\n`
+      await show(page, note)
+      const count = await blocks(page).count()
+      await clickUnder(page)
+      await expect(blocks(page)).toHaveCount(count + 1)
+      await onEmptyLine(page, count)
+      expect(await source(page)).toBe(note)
+      await page.keyboard.type("Typed here.")
+      await expect.poll(() => source(page)).toBe(`${note}\nTyped here.\n`)
+      await expect(refused(page)).toHaveCount(0)
+    })
+  }
+
+  test("a click between two drawings, over the first or beside one goes where text can go", async ({ page }) => {
+    const note = `${DRAWING}\n\n<Drawing src="b.excalidraw" />\n\nWords.\n`
+    await show(page, note)
+    const top = (await blocks(page).nth(0).boundingBox())!, next = (await blocks(page).nth(1).boundingBox())!
+    await page.mouse.click(top.x + 300, (top.y + top.height + next.y) / 2)
+    await onEmptyLine(page, 1)
+    await page.keyboard.press("Escape")
+    await expect(blocks(page)).toHaveCount(3)
+    await page.mouse.click(top.x + 300, top.y - 10)
+    await onEmptyLine(page, 0)
+    await page.keyboard.type("First.")
+    await expect.poll(() => source(page)).toBe(`First.\n\n${note}`)
+    // Beside a drawing: the drawing. What is typed goes on a line after it.
+    const drawing = (await blocks(page).nth(2).boundingBox())!
+    await page.mouse.click(drawing.x - 60, drawing.y + drawing.height / 2)
+    await expect(blocks(page).nth(2)).toHaveClass(/ProseMirror-selectednode/)
+    await page.keyboard.type("After.")
+    await expect.poll(() => source(page)).toBe(`First.\n\n${note.replace("\n\nWords.", "\n\nAfter.\n\nWords.")}`)
+    await expect(refused(page)).toHaveCount(0)
+  })
+
+  test("a line left without text goes, and the note was never changed", async ({ page }) => {
+    const note = `Intro words.\n\n${TABLE}\n`
+    const mark = await load(page, note, "mdx", "Intro words.")
+    for (const leave of [
+      () => clickAt(page, "Intro words.", 3),
+      () => page.keyboard.press("Escape"),
+      () => page.keyboard.press("Backspace"),
+      () => page.keyboard.press("ArrowUp"),
+      () => frameOf(page).locator("body").evaluate(() => (document.activeElement as HTMLElement).blur()).then(() => clickAt(page, "Intro words.", 3)),
+    ]) {
+      await clickUnder(page)
+      await expect(blocks(page)).toHaveCount(3)
+      // A second click there uses the line that is open.
+      await clickUnder(page)
+      await expect(blocks(page)).toHaveCount(3)
+      await leave()
+      await expect(blocks(page)).toHaveCount(2)
+    }
+    expect(await source(page)).toBe(note)
+    expect(await revision(page)).toEqual(mark)
+  })
+
+  test("a drag, a shift-click, a right-click and a click that closes the block menu open no line", async ({ page }) => {
+    const note = `Intro words.\n\n${TABLE}\n`
+    await load(page, note, "mdx", "Intro words.")
+    const under = await underNote(page)
+    const words = (await blocks(page).nth(0).boundingBox())!
+    await page.mouse.move(words.x + 5, words.y + 10)
+    await page.mouse.down()
+    // Small steps: Firefox extends a drag only to the places it passes in the text.
+    await page.mouse.move(under.x, under.y, { steps: 25 })
+    await page.mouse.up()
+    expect((await selection(page)).collapsed).toBe(false)
+    await expect(blocks(page)).toHaveCount(2)
+    await clickAt(page, "Intro words.", 3)
+    await page.keyboard.down("Shift")
+    await clickUnder(page)
+    await page.keyboard.up("Shift")
+    await expect(blocks(page)).toHaveCount(2)
+    await page.mouse.click(under.x, under.y, { button: "right" })
+    const menu = frameOf(page).getByRole("menu", { name: "Insert block" })
+    await expect(menu).toBeVisible()
+    await expect(blocks(page)).toHaveCount(2)
+    await page.mouse.click(under.x - 260, under.y)
+    await expect(menu).toBeHidden()
+    await expect(blocks(page)).toHaveCount(2)
+    // With the menu gone, the next one is a click to write.
+    await clickUnder(page)
+    await onEmptyLine(page, 2)
+    expect(await source(page)).toBe(note)
+  })
+
+  for (const [typed, written] of [
+    ["## Plan", "## Plan"],
+    ["- one", "- one"],
+    ["1. one", "1. one"],
+    ["> said", "> said"],
+    ["- [ ] do", "- [ ] do"],
+  ] as const) {
+    test(`"${typed}" typed on the new line is Markdown`, async ({ page }) => {
+      await show(page, `${TABLE}\n`)
+      await clickUnder(page)
+      await page.keyboard.type(typed)
+      await expect.poll(() => source(page)).toBe(`${TABLE}\n\n${written}\n`)
+      await expect(refused(page)).toHaveCount(0)
+    })
+  }
+
+  test("Enter after a heading goes to the empty line under it", async ({ page }) => {
+    const note = "# Title\n\n\n\nBody.\n"
+    await load(page, note, "mdx", "Body.")
+    await frameOf(page).getByRole("heading", { name: "Title" }).click()
+    await press(page, "End")
+    await press(page, "Enter")
+    await onEmptyLine(page, 1)
+    await expect(blocks(page)).toHaveCount(3)
+    await page.keyboard.type("Words.")
+    await expect.poll(() => source(page)).toBe("# Title\n\nWords.\n\nBody.\n")
+  })
+
+  test("a paragraph the source wraps takes words at either end of a line, and Enter at its end", async ({ page }) => {
+    const note = "First line\nsecond line.\n\nEnd.\n"
+    for (const [steps, written] of [
+      [["ArrowUp", "End", " and", " more"], "First line and more\nsecond line.\n\nEnd.\n"],
+      [["ArrowUp", "End", "Enter", "new"], "First line\n\nnewsecond line.\n\nEnd.\n"],
+      [["Home", " ", "new"], "First line\nnewsecond line.\n\nEnd.\n"],
+      // Taking out all of the last line's words, or the first's, leaves its line to write on.
+      [["End", ..."<".repeat("second line.".length), "new last"], "First line\nnew last\n\nEnd.\n"],
+      [["ArrowUp", "End", ..."<".repeat("First line".length), "new first"], "new first\nsecond line.\n\nEnd.\n"],
+      [["ArrowUp", "Home", "# "], "# First line second line.\n\nEnd.\n"],
+    ] as const) {
+      await load(page, note, "mdx", "second line.")
+      await clickAt(page, "First line", note.indexOf("cond line"))
+      for (const step of steps) {
+        if (["ArrowUp", "End", "Home", "Enter"].includes(step)) await press(page, step)
+        else if (step === "<") await press(page, "Backspace")
+        else await page.keyboard.type(step, { delay: 30 })
+      }
+      await expect.poll(() => source(page)).toBe(written)
+      await expect(refused(page)).toHaveCount(0)
+    }
+  })
+
+  test("a list typed after a nested one, on its item or in a quote, is written", async ({ page }) => {
+    for (const [note, text, keys, typed, written] of [
+      ["- one\n  - deep\n", "deep", 2, "- more", /^- one\n {2}- deep\n {2}- more\n$/],
+      ["1. one\n   - deep\n", "deep", 2, "- more", /^1\. one\n {3}- deep\n {3}- more\n$/],
+      ["- one\n  1. deep\n", "deep", 2, "1. more", /^- one\n {2}1\. deep\n {2}2\. more\n$/],
+      ["1. one\n2. two\n3. three\n", "one", 2, "1. more", /^1\. one\n2\. more\n\n1\) two\n2\) three\n$/],
+      ["> - one\n", "one", 2, "- more", /^> - one\n(> \n)+> \* more\n$/],
+      ["> One.\n>\n> Two.\n", "One.", 1, "- more", /^> One\.\n> ?\n> - more\n> ?\n> Two\.\n$/],
+    ] as const) {
+      await load(page, note, "mdx", text)
+      await clickAt(page, text, 1)
+      await press(page, "End")
+      await press(page, "Enter", keys)
+      await page.keyboard.type(typed)
+      await expect.poll(() => source(page)).toMatch(written)
+      await expect(refused(page)).toHaveCount(0)
+    }
+  })
+
+  test("bold and italics turned on before a space, and off after punctuation, keep every letter", async ({ page }) => {
+    for (const [typed, written] of [
+      [["ControlOrMeta+b", " bold words", "ControlOrMeta+b", " end"], "Hello **bold words** end\n"],
+      [[" ", "ControlOrMeta+b", "bold ", "ControlOrMeta+b", "plain"], "Hello **bold** plain\n"],
+      [[" ", "ControlOrMeta+b", "bold?", "ControlOrMeta+b", "plain"], "Hello **bold?**&#112;lain\n"],
+      [[" ", "ControlOrMeta+i", "(it)", "ControlOrMeta+i", ", plain"], "Hello *(it)*, plain\n"],
+    ] as const) {
+      await load(page, "Hello\n", "mdx", "Hello")
+      await clickAt(page, "Hello", 2)
+      await press(page, "End")
+      for (const keys of typed) {
+        if (keys.startsWith("ControlOrMeta")) await press(page, keys)
+        else await page.keyboard.type(keys)
+      }
+      await expect.poll(() => source(page)).toBe(written)
+      await expect(refused(page)).toHaveCount(0)
+    }
+  })
+
+  test("Enter leaves a quote from an empty line at its end", async ({ page }) => {
+    const note = "> said\n"
+    await load(page, note, "mdx", "said")
+    await clickAt(page, "said", 1)
+    await press(page, "End")
+    await press(page, "Enter")
+    await expect(frameOf(page).locator("blockquote > p")).toHaveText(["said", ""])
+    expect(await source(page)).toBe(note)
+    await press(page, "Enter")
+    await expect(frameOf(page).locator("blockquote > p")).toHaveText(["said"])
+    await page.keyboard.type("After.")
+    // As after any Enter at the end of a note, its last line break is now the one over the new line.
+    await expect.poll(() => source(page)).toBe("> said\n\nAfter.")
+    await expect(refused(page)).toHaveCount(0)
+  })
+
+  test("Backspace after a drawing selects it, and the text of a paragraph beside an empty line can be deleted", async ({ page }) => {
+    await load(page, `${DRAWING}\n\nWords.\n\n\n\nMore.\n`, "mdx", "Words.")
+    await clickAt(page, "Words.", 1)
+    await press(page, "Home")
+    await press(page, "Backspace")
+    await expect(blocks(page).nth(0)).toHaveClass(/ProseMirror-selectednode/)
+    const mark = await revision(page)
+    await clickAt(page, "Words.", 1)
+    await press(page, "Shift+End")
+    await press(page, "Shift+Home")
+    await clickAt(page, "Words.", 1)
+    await page.mouse.click((await blocks(page).nth(1).boundingBox())!.x + 10, (await blocks(page).nth(1).boundingBox())!.y + 10, { clickCount: 3 })
+    await press(page, "Backspace")
+    await accepted(page, mark)
+    await expect.poll(() => source(page)).not.toContain("Words.")
+    await page.keyboard.type("New.")
+    await expect.poll(() => source(page)).toBe(`${DRAWING}\n\nNew.\n\n\n\nMore.\n`)
+    await expect(refused(page)).toHaveCount(0)
+  })
+
+  test("a click anywhere in a table's cell is for its text, and an emptied cell stays one to write in", async ({ page }) => {
+    const table = (cell: string) => `Words.\n\n| Name | Role |\n| ---- | ---- |\n| ${cell} | x    |\n|      | y    |\n`
+    const note = table("Ann ")
+    await show(page, note)
+    const cells = frameOf(page).locator("td")
+    // Beside the text, not on it.
+    const box = (await cells.first().boundingBox())!
+    await page.mouse.click(box.x + box.width - 6, box.y + box.height / 2)
+    await page.keyboard.type("a")
+    await expect.poll(() => source(page)).toBe(table("Anna "))
+    // All of it deleted, a pause long enough to save that, then a new name.
+    await page.keyboard.press("ControlOrMeta+a")
+    await page.keyboard.press("Backspace")
+    await expect.poll(() => source(page)).toBe(table(" "))
+    await expect(cells.first()).toHaveText("")
+    await page.keyboard.type("Bo")
+    await expect.poll(() => source(page)).toBe(table("Bo "))
+    // A cell that was empty all along.
+    await cells.nth(2).click()
+    await page.keyboard.type("Cy")
+    await expect.poll(() => source(page)).toBe(table("Bo ").replace("|      |", "| Cy     |"))
+    await expect(refused(page)).toHaveCount(0)
+  })
+
+  test("a click in the words of a link in a table's cell puts the caret there, and a double-click takes the word", async ({ page }) => {
+    const table = (name: string, address: string) => `Words.\n\n| Site | More |\n| - | - |\n| [${name}](https://example.com) | x |\n| ${address} | y |\n`
+    await show(page, table("the long words", "https://example.com/path"))
+    const cells = frameOf(page).locator("td")
+    const selected = () => frameOf(page).locator("body").evaluate(() => document.getSelection()?.toString().trim())
+    const caret = () => frameOf(page).locator("body").evaluate(() => document.getSelection()?.isCollapsed ? document.getSelection()!.focusOffset : -1)
+    for (const [cell, text, offset] of [[0, "the long words", 7], [2, "https://example.com/path", 12]] as const) {
+      const words = cells.nth(cell).getByText(text, { exact: true })
+      const box = (await words.boundingBox())!
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+      expect(Math.abs((await caret()) - offset)).toBeLessThan(3)
+      await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2)
+      await expect.poll(selected).toBe(cell ? "example" : "long")
+    }
+    await cells.nth(0).getByText("the long words").dblclick()
+    await page.keyboard.type("short")
+    await expect.poll(() => source(page)).toBe(table("the short words", "https://example.com/path"))
+    await expect(refused(page)).toHaveCount(0)
+  })
+
+  test("punctuation typed at the end of bold text that touches a letter is kept", async ({ page }) => {
+    await load(page, "Some **bold words**here.\n", "mdx", "bold words")
+    await clickAt(page, "here", 16)
+    await press(page, "ArrowLeft")
+    await page.keyboard.type("?!")
+    await expect(frameOf(page).locator("strong")).toHaveText("bold words?!")
+    await expect.poll(() => source(page)).toMatch(/^Some \*\*bold words\?\\?!\*\*&#104;ere\.\n$/)
+    await expect(refused(page)).toHaveCount(0)
+  })
+
+  test("text is typed after a drawing that has three line breaks under it", async ({ page }) => {
+    await show(page, `${DRAWING}\n\n\n`)
+    await clickUnder(page)
+    await page.keyboard.type("Typed here.")
+    await expect.poll(() => source(page)).toMatch(/^<Drawing src="a\.excalidraw" \/>\n\n+Typed here\.\n*$/)
+    await expect(refused(page)).toHaveCount(0)
+  })
+
+  test("an input method composes on a new line, and after a selected table", async ({ page, browserName }) => {
+    test.skip(browserName !== "chromium", "The input method is driven through Chromium's own protocol.")
+    const session = await page.context().newCDPSession(page)
+    const compose = async (parts: string[], text: string) => {
+      for (const part of parts) {
+        await session.send("Input.dispatchKeyEvent", { type: "rawKeyDown", windowsVirtualKeyCode: 229, key: "Process", code: "KeyN" })
+        await session.send("Input.imeSetComposition", { text: part, selectionStart: part.length, selectionEnd: part.length })
+      }
+      await session.send("Input.insertText", { text })
+    }
+    await show(page, `Intro.\n\n${TABLE}\n\nTail.\n\n***\n`)
+    await clickUnder(page)
+    await onEmptyLine(page, 4)
+    await compose(["n", "に", "にほ", "にほん"], "日本")
+    await page.keyboard.type(" ok")
+    await expect.poll(() => source(page)).toBe(`Intro.\n\n${TABLE}\n\nTail.\n\n***\n\n日本 ok\n`)
+    // With the table selected, the text goes on a line after it.
+    await clickAt(page, "Intro.", 3)
+    await press(page, "ArrowDown")
+    await expect(blocks(page).nth(1)).toHaveClass(/ProseMirror-selectednode/)
+    await compose(["n", "に", "にほ"], "日")
+    await expect.poll(() => source(page)).toBe(`Intro.\n\n${TABLE}\n\n日\n\nTail.\n\n***\n\n日本 ok\n`)
+    await expect(refused(page)).toHaveCount(0)
+  })
+
+  test("the component list opens on the new line, and what is chosen takes its place", async ({ page }) => {
+    await page.evaluate(() => window.renderedHarness.setResourcePaths(["art/flow.excalidraw"]))
+    await show(page, `Intro.\n\n${TABLE}\n`)
+    await clickUnder(page)
+    await page.keyboard.type("<Draw")
+    await expect(frameOf(page).getByRole("listbox", { name: "Components" })).toBeVisible()
+    await page.keyboard.press("Enter")
+    await expect(frameOf(page).getByRole("listbox", { name: "Project drawings" })).toBeVisible()
+    await page.keyboard.press("Enter")
+    await expect(blocks(page)).toHaveCount(4)
+    await page.keyboard.type("After.")
+    await expect.poll(() => source(page)).toMatch(/^Intro\.\n\n\| a \| b \|\n\| - \| - \|\n\| one \| two \|\n\n<Drawing src="art\/flow\.excalidraw" \/>\n\nAfter\.\n*$/)
+    await expect(refused(page)).toHaveCount(0)
+  })
+
+  test("an empty note says where to write, and its blank space takes a click", async ({ page }) => {
+    await show(page, "")
+    const editor = frameOf(page).getByRole("textbox", { name: "Rendered document" })
+    await expect(editor).toHaveAttribute("aria-placeholder", "Write something…")
+    await clickUnder(page)
+    await page.keyboard.type("# Trip")
+    await expect.poll(() => source(page)).toBe("# Trip")
+    await expect(editor).not.toHaveAttribute("aria-placeholder", /./)
+  })
+})
+
+test.describe("in the app", () => {
+  test.describe.configure({ timeout: 60_000 })
+  const NOTE = `# Title\n\n${TABLE}\n`
+
+  async function open(page: Page, viewer = false, note = NOTE) {
+    const fake = await fakeSupabase(page), id = crypto.randomUUID()
+    const remote = fake.server.remote(viewer ? SOMEONE_ELSE : person.id)
+    await remote.createProject(id, "Notes")
+    await remote.saveFiles(id, crypto.randomUUID(), [
+      { op: "put", path: "a.mdx", content: note },
+      { op: "put", path: "a.excalidraw", content: '{"type":"excalidraw","version":2,"elements":[],"appState":{},"files":{}}' },
+    ])
+    if (viewer) fake.server.share(id, person.id, "viewer")
+    await signedIn(page)
+    await page.goto(new URL(`projects/${id}/a.mdx`, APP_URL).href)
+    await showView(page, "Rendered")
+    await expect(frameOf(page).locator(".ProseMirror")).toHaveAttribute("contenteditable", viewer ? "false" : "true", { timeout: 15_000 })
+    return { fake, id }
+  }
+  const saves = (fake: Awaited<ReturnType<typeof fakeSupabase>>) => fake.requests.filter((request) => request.url().endsWith("/rpc/save_files")).length
+  const unsaved = (page: Page) => page.getByText("Unsaved changes", { exact: true })
+
+  test.describe("on a touch screen", () => {
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
+
+    test("a tap under a drawing opens a line, and a tap at the screen's edge does not", { tag: "@mobile-parity" }, async ({ page }) => {
+      const note = `Intro words.\n\n${DRAWING}\n`
+      const { fake, id } = await open(page, false, note)
+      const editor = frameOf(page).locator(".ProseMirror")
+      await expect(blocks(page)).toHaveCount(2)
+      const frame = (await page.locator(FRAME).boundingBox())!, under = await underNote(page)
+      await page.touchscreen.tap(frame.x + 5, under.y)
+      await page.waitForTimeout(300)
+      await expect(blocks(page)).toHaveCount(2)
+      await expect(editor).not.toBeFocused()
+      await page.touchscreen.tap(under.x, under.y)
+      await onEmptyLine(page, 2)
+      await expect(unsaved(page)).toHaveCount(0)
+      await page.keyboard.type("Typed here.")
+      await expect(unsaved(page).first()).toBeAttached()
+      await page.keyboard.press("ControlOrMeta+s")
+      await expect.poll(() => fake.server.content(id, "a.mdx")).toBe(`${note}\nTyped here.\n`)
+    })
+  })
+
+  test("a click under the note leaves it saved, and one undo takes back the line with its text", async ({ page }) => {
+    const { fake, id } = await open(page)
+    const saved = saves(fake)
+    await clickUnder(page)
+    await onEmptyLine(page, 2)
+    await page.keyboard.press("ControlOrMeta+s")
+    await page.waitForTimeout(1500)
+    await expect(unsaved(page)).toHaveCount(0)
+    expect(saves(fake)).toBe(saved)
+    await page.keyboard.type("Typed here.")
+    await expect(unsaved(page).first()).toBeAttached()
+    await page.keyboard.press("ControlOrMeta+z")
+    await expect(blocks(page)).toHaveCount(2)
+    await expect(unsaved(page)).toHaveCount(0)
+    await page.keyboard.press("ControlOrMeta+Shift+z")
+    await expect(blocks(page).nth(2)).toHaveText("Typed here.")
+    await page.keyboard.press("ControlOrMeta+s")
+    await expect.poll(() => fake.server.content(id, "a.mdx")).toBe(`${NOTE}\nTyped here.\n`)
+  })
+
+  test("a viewer's click under the note does nothing", async ({ page }) => {
+    const { fake, id } = await open(page, true)
+    await clickUnder(page)
+    await page.keyboard.type("x")
+    await page.waitForTimeout(300)
+    await expect(blocks(page)).toHaveCount(2)
+    await expect(emptyLines(page)).toHaveCount(0)
+    expect(fake.server.content(id, "a.mdx")).toBe(NOTE)
+  })
+})

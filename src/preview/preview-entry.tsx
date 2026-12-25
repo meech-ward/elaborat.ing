@@ -37,6 +37,7 @@ import { createRoot } from "react-dom/client";
 import { createPortal, flushSync } from "react-dom";
 import { captureDraftsBeforeRender, setSourceDraftContext, finishSourceDraftRender, queueRangeEdit, queueComponentValueEdit, settleSourceDraft } from './sourceDrafts';
 import { FluidEditor } from "./fluidEditor";
+import { clickToWrite } from "./blankClick";
 import { typeIn, typeInPlugin, type TypeIn } from "./typeIn";
 import { componentPopup } from "./componentPopup";
 import { TextSelection } from "prosemirror-state";
@@ -733,8 +734,13 @@ const subscribeIslands = (listener: () => void) => {
   };
 };
 let fluidEditor: FluidEditor | null = null;
-/** Resolve nested prose and component DOM to its top-level editor block. */
+clickToWrite(document, () => fluidEditor);
+/** Resolve nested prose and component DOM to its top-level editor block, as the note has it. */
 function blockPositionAt(event: globalThis.MouseEvent | ClipboardEvent | DragEvent): number | null {
+  const position = shownBlockAt(event);
+  return position === null || position < 0 ? position : fluidEditor!.blockInNote(position);
+}
+function shownBlockAt(event: globalThis.MouseEvent | ClipboardEvent | DragEvent): number | null {
   const view = fluidEditor?.view;
   if (!view || fluidEditor?.hasPendingEdits || !(event.target instanceof Element)) return null;
   if (!('clientY' in event) || event.button !== 2 && event.target === view.dom) {
@@ -759,7 +765,20 @@ function blockPositionAt(event: globalThis.MouseEvent | ClipboardEvent | DragEve
   const position = view.state.doc.resolve(view.posAtDOM(block, 0));
   return position.depth ? position.before(1) : position.pos;
 }
+/** For Insert block's Paragraph: an empty line after the block at `position` of the note, or above the note for -1. */
+function openLineAfter(position: number): boolean {
+  if (!fluidEditor) return false;
+  fluidEditor.closeLine();
+  const { doc } = fluidEditor.view.state;
+  const node = position < 0 ? null : doc.nodeAt(position);
+  return position < 0 ? fluidEditor.openLine(0) : node !== null && fluidEditor.openLine(position + node.nodeSize);
+}
+
 function insertionPosition(): number | null {
+  const position = shownInsertionPosition();
+  return position === null || position < 0 ? position : fluidEditor!.blockInNote(position);
+}
+function shownInsertionPosition(): number | null {
   // The desktop end-of-document button retains its existing insertion point.
   if (!matchMedia("(pointer: coarse)").matches) return null;
   const view = fluidEditor?.view;
@@ -1004,7 +1023,7 @@ async function renderDocument(pending: PendingRender): Promise<void> {
           },
         ));
         setCodeBlockHooks({
-          typed: () => editor.typedForCodeBlock,
+          typed: () => editor.takeTypedCode(),
           undo: () => editor.undo(),
         });
       }
@@ -1074,7 +1093,7 @@ async function renderDocument(pending: PendingRender): Promise<void> {
       root.render(
         <StrictMode>
           <DocumentBody key={`${bodyScope}:${bodyGeneration}`} content={Content} />
-          <BlockPicker blockPositionAt={blockPositionAt} insertionPosition={insertionPosition} />
+          <BlockPicker blockPositionAt={blockPositionAt} insertionPosition={insertionPosition} openLine={openLineAfter} />
         </StrictMode>,
       );
       });
@@ -1092,7 +1111,8 @@ async function renderDocument(pending: PendingRender): Promise<void> {
       }
       if (writtenIn !== undefined) {
         const { doc } = editor.view.state;
-        const start = writing === null ? writtenIn : Math.min(writtenIn, mapThroughDoc(shown.doc, doc)(writing));
+        const at = editor.onScreen(writtenIn);
+        const start = writing === null ? at : Math.min(at, mapThroughDoc(shown.doc, doc)(writing));
         const $start = doc.resolve(start);
         followed = follow ? { top: document.scrollingElement?.scrollTop ?? 0, target: -Infinity } : null;
         if (follow) revealWrittenIn(editor, $start.parent.isTextblock ? $start.before() : start);
@@ -1681,6 +1701,7 @@ function answerPlace(): void {
     return;
   }
   const { view } = editor;
+  editor.closeLine();
   const box = view.dom.getBoundingClientRect();
   const top = box.height > 0 ? (view.posAtCoords({ left: box.left + box.width / 2, top: Math.max(box.top, 0) + 1 })?.pos ?? null) : null;
   const { anchor, head } = view.state.selection;
@@ -1763,8 +1784,8 @@ function scheduleMarkerReport(): void {
 }
 // Lines move when the frame changes size and when the document changes (a
 // mutation observer: a resize observer here would trip over the frame's own).
-window.addEventListener("resize", scheduleMarkerReport, { passive: true });
 new MutationObserver(scheduleMarkerReport).observe(document.body, { childList: true, subtree: true, characterData: true });
+window.addEventListener("resize", scheduleMarkerReport, { passive: true });
 void document.fonts.ready.then(scheduleMarkerReport);
 
 const canComment = () => Boolean(activeSession && fluidEditor && commentMarks?.canComment);
@@ -1792,7 +1813,11 @@ function selectedText(): { range: { from: number; to: number }; rect: FrameRect 
     if (anchor === head) return null;
     // The box around all its lines: the parent offers Comment over its first line, or under its last.
     const range = selection.getRangeAt(0);
-    return { range: { from: Math.min(anchor, head), to: Math.max(anchor, head) }, rect: frameRect(range.getBoundingClientRect()) };
+    const inNote = (pos: number) => fluidEditor!.inNote(pos);
+    return {
+      range: { from: inNote(Math.min(anchor, head)), to: inNote(Math.max(anchor, head)) },
+      rect: frameRect(range.getBoundingClientRect()),
+    };
   } catch {
     return null;
   }
@@ -1814,7 +1839,7 @@ function commentTarget(): { from: number; to: number } | null {
   const heading = headingOf(selection?.anchorNode ?? null);
   if (!heading || !fluidEditor) return null;
   try {
-    const pos = fluidEditor.view.posAtDOM(heading, 0);
+    const pos = fluidEditor.inNote(fluidEditor.view.posAtDOM(heading, 0));
     return { from: pos, to: pos };
   } catch {
     return null;
@@ -1839,7 +1864,7 @@ function reportHeading(heading: Element | null): void {
   let rect: FrameRect | null = null;
   if (heading) {
     try {
-      pos = fluidEditor.view.posAtDOM(heading, 0);
+      pos = fluidEditor.inNote(fluidEditor.view.posAtDOM(heading, 0));
       // Beside the heading's words, not its full-width box.
       const words = document.createRange();
       words.selectNodeContents(heading);

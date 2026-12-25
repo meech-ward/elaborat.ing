@@ -17,8 +17,11 @@
   min-height: 5em;
   outline: none;
 }
-.ProseMirror p:empty::before {
+/* A note with nothing in it. No height of its own: the caret keeps the line's. */
+.ProseMirror[aria-placeholder] > p:first-child::before {
   content: "Write something…";
+  float: left;
+  height: 0;
   color: var(--muted);
   pointer-events: none;
 }

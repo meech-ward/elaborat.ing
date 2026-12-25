@@ -562,24 +562,38 @@ test.describe("in the app", () => {
     await saves("First.\n\n<Note>\n\nA useful detail.\n\n</Note>\n\nhello")
   })
 
-  test("keys pressed while the text cannot be edited yet are typed after the component", async ({ page }) => {
-    // Hold back the app's answer that makes the text editable again.
+  /** Lets a test hold back the app's answers from the one that makes the text editable again on. */
+  async function holdAnswers(page: Page) {
     await page.addInitScript(() => {
       const post = MessagePort.prototype.postMessage
-      const answers = { hold: false, held: [] as (() => void)[] }
+      const answers = { hold: false, closed: false, held: [] as (() => void)[] }
       Object.assign(window, { answers })
       MessagePort.prototype.postMessage = function (this: MessagePort, ...args: [unknown]) {
         const data = args[0] as { kind?: string; readOnly?: boolean } | null
         const send = () => post.apply(this, args)
-        if (answers.hold && data?.kind?.startsWith("render") && (answers.held.length || !data.readOnly)) answers.held.push(send)
+        const render = answers.hold && data?.kind?.startsWith("render")
+        if (render && data?.readOnly) answers.closed = true
+        if (render && answers.closed && (answers.held.length || !data?.readOnly)) answers.held.push(send)
         else send()
       } as typeof post
     })
+    return {
+      hold: () => page.evaluate(() => { (window as unknown as { answers: { hold: boolean } }).answers.hold = true }),
+      release: () => page.evaluate(() => {
+        const { answers } = window as unknown as { answers: { hold: boolean; held: (() => void)[] } }
+        answers.hold = false
+        for (const send of answers.held.splice(0)) send()
+      }),
+    }
+  }
+
+  test("keys pressed while the text cannot be edited yet are typed after the component", async ({ page }) => {
+    const answers = await holdAnswers(page)
     const { saves } = await open(page, "First.\n\nLast.\n")
     await newLine(page)
     await page.keyboard.type("<Counter")
     await expect(list(page)).toBeVisible()
-    await page.evaluate(() => { (window as unknown as { answers: { hold: boolean } }).answers.hold = true })
+    await answers.hold()
     await page.keyboard.press("Enter")
     await expect(editor(page)).toHaveAttribute("contenteditable", "false")
     await page.keyboard.type("one twp")
@@ -587,14 +601,49 @@ test.describe("in the app", () => {
     await page.keyboard.type("o")
     await page.keyboard.press("Enter")
     await page.keyboard.type("three")
-    await page.evaluate(() => {
-      const { answers } = window as unknown as { answers: { hold: boolean; held: (() => void)[] } }
-      answers.hold = false
-      for (const send of answers.held.splice(0)) send()
-    })
+    await answers.release()
     await expect.poll(() => blocks(page)).toEqual(["First.", "component", "one two", "three", "Last."])
     await page.keyboard.type(" and on")
     await saves("First.\n\n<Counter initial={3} step={1} />\n\none two\n\nthree and on\n\nLast.\n")
+  })
+
+  test("keys pressed while a typed code fence becomes a code block go in the code", async ({ page }) => {
+    const answers = await holdAnswers(page)
+    // The project's own component in the note is checked again.
+    const { saves } = await open(page, "First.\n\n<Counter initial={3} step={1} />\n\nLast.\n")
+    const code = frame(page).getByRole("textbox", { name: "Edit js code" })
+    await newLine(page)
+    await page.keyboard.type("```js")
+    await answers.hold()
+    await page.keyboard.press("Enter")
+    await expect(editor(page)).toHaveAttribute("contenteditable", "false")
+    await page.keyboard.type("let a = 12")
+    await page.keyboard.press("Backspace")
+    await page.keyboard.press("Enter")
+    await page.keyboard.type("a++")
+    await answers.release()
+    await expect(code).toBeFocused()
+    await expect(code).toHaveValue("let a = 1\na++")
+    await page.keyboard.type(" // more")
+    await expect(code).toHaveValue("let a = 1\na++ // more")
+    await saves("First.\n\n```js\nlet a = 1\na++ // more\n```\n\n<Counter initial={3} step={1} />\n\nLast.\n")
+  })
+
+  test("text typed without a pause through a component and a code block keeps every letter", async ({ page }) => {
+    const { saves } = await open(page, "First.\n\n<Counter initial={3} step={1} />\n\nLast.\n")
+    const letters = "0123456789abcdefghijklmnopqrstuvwxyz"
+    await newLine(page)
+    await page.keyboard.type("<Counter")
+    await expect(list(page)).toBeVisible()
+    await page.keyboard.press("Enter")
+    await page.keyboard.type(letters, { delay: 10 })
+    await page.keyboard.press("Enter")
+    await page.keyboard.type("```js")
+    await page.keyboard.press("Enter")
+    await page.keyboard.type(letters, { delay: 10 })
+    await expect(frame(page).getByRole("textbox", { name: "Edit js code" })).toHaveValue(letters)
+    const counter = "<Counter initial={3} step={1} />"
+    await saves(`First.\n\n${counter}\n\n${letters}\n\n\`\`\`js\n${letters}\n\`\`\`\n\n${counter}\n\nLast.\n`)
   })
 
   test("files with a percent sign in their path go in and show", async ({ page }) => {

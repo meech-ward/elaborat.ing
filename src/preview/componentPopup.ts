@@ -91,7 +91,9 @@ export function componentPopup(host: ComponentPopupHost): Plugin {
     // while closed: a screen reader reads out a change to a status it knows.
     const status = document.createElement("div");
     status.className = "component-popup-status";
-    status.setAttribute("role", "status");
+    // Without the status role, which a component in the note may use itself.
+    status.setAttribute("aria-live", "polite");
+    status.setAttribute("aria-atomic", "true");
     // The caret, and a phone's keyboard, stay in the text.
     popup.addEventListener("mousedown", (event) => event.preventDefault());
     popup.addEventListener("contextmenu", (event) => event.stopPropagation());
