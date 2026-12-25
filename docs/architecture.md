@@ -789,6 +789,12 @@ schema is `supabase/schemas/search.sql`.
   API URL to Vault (`[db.vault]` in `config.toml`). Until then, saved files
   wait in the queue and nothing is sent.
 
+**Decision: the search page's address holds the search** (`/search?q=…`), so
+Back and a reload keep it. It changes in place once typing pauses, because a
+browser limits how often a page may change its address. When a result opens,
+the place in the results is kept in that history entry. The router's own
+scroll restoration stays off: it would move the explorer off the open file.
+
 ## Comments
 
 **Decision:** comments use the W3C Web Annotation model and the anchoring

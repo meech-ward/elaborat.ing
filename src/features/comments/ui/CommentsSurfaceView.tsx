@@ -229,6 +229,8 @@ export function CommentsSurfaceView({ compact, className }: { compact: boolean; 
         await store?.reply(thread.id, reservation.id, body)
         if (submissions.release(thread.id, reservation) && currentComments.current?.store === store) say("Reply sent")
       }}
+      initialReply={submissions.readDraft(thread.id)}
+      onReplyChange={text => submissions.writeDraft(thread.id, text)}
       onCancelReply={() => { submissions.release(thread.id) }}
       onEdit={async (commentId, body) => {
         await store?.edit(commentId, body)
@@ -250,6 +252,8 @@ export function CommentsSurfaceView({ compact, className }: { compact: boolean; 
     draft = (
       <CommentDraft
         key={submissions.formKey(request)}
+        initialDraft={submissions.readDraft(request)}
+        onDraftChange={text => submissions.writeDraft(request, text)}
         anchor={request.anchor.kind === "document" ? { kind: "document", label: `Whole ${noun}` } : anchorView(request.anchor, { attached: true, text: request.text })}
         disabledReason={online ? null : NEEDS_CONNECTION}
         offerAskAgent
