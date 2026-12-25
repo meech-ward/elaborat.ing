@@ -84,3 +84,25 @@ test("a native link goes through the workbench's departure guard and retains the
   expect(fake.server.content(id, "log.md")).toBe(source)
   await expect(page.locator("html")).toHaveAttribute("data-mobile-navigation-test", "same document")
 })
+
+test("Back from a project file opens its list on the first visit and after returning", async ({ page }) => {
+  const fake = await fakeSupabase(page)
+  const id = crypto.randomUUID()
+  const remote = fake.server.remote(person.id)
+  await remote.createProject(id, "Research trips")
+  await remote.saveFiles(id, crypto.randomUUID(), [{ op: "put", path: "trips.md", content: "# Hiking trips\n" }])
+  await signedIn(page)
+  const files = page.getByRole("region", { name: "Files and projects" })
+  const row = files.getByRole("button", { name: "trips.md", exact: true })
+  const heading = page.frameLocator(frame).getByRole("heading", { name: "Hiking trips" })
+  for (const visit of [1, 2]) {
+    await page.goto(APP_URL)
+    await page.getByText("Research trips", { exact: true }).first().tap()
+    await expect(row).toBeVisible()
+    await row.tap()
+    await expect(heading).toBeVisible()
+    await page.getByRole("button", { name: "Back to files and projects" }).tap()
+    await expect(row, `visit ${visit} should return to files`).toBeVisible()
+    await expect(page).toHaveURL(new RegExp("/projects/" + id + "(/.*)?$"))
+  }
+})

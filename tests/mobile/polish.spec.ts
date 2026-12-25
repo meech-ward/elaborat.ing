@@ -42,6 +42,29 @@ test("global search finds project names, file names and contents across permitte
   await expect(field).toHaveValue("tide")
 })
 
+test("rapid search edits coalesce and an immediate project tap preserves the final query", async ({ page }) => {
+  const fake = await fakeSupabase(page)
+  const id = crypto.randomUUID()
+  await fake.server.remote(person.id).createProject(id, "Research trips")
+  await signedIn(page)
+  await page.goto(new URL("search", APP_URL).href)
+  const field = page.getByRole("searchbox", { name: "Search projects and documents" })
+  await expect(field).toBeVisible()
+  const updates: string[] = []
+  page.on("framenavigated", frame => {
+    if (frame === page.mainFrame() && frame.url().includes("/search?q=")) updates.push(frame.url())
+  })
+  await field.pressSequentially("research trips")
+  await expect(page).toHaveURL(/search\?q=research(\+|%20)trips/)
+  expect(updates.length).toBeLessThan(10)
+  await field.fill("trip")
+  await page.getByRole("link", { name: "Research trips" }).tap()
+  await expect(page).toHaveURL(new RegExp("/projects/" + id))
+  await page.goBack()
+  await expect(field).toHaveValue("trip")
+  await quiet(fake)
+})
+
 test("returning from a search result restores the query and result position", async ({ page }) => {
   const fake = await fakeSupabase(page)
   const id = crypto.randomUUID(), remote = fake.server.remote(person.id)

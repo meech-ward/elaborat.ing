@@ -45,3 +45,41 @@ test("native creation uses the existing editor operation only for a current writ
   const duplicate = async () => { throw new Error("That name is taken.") }
   expect(await answerMobileFiles(request, writable, { ...inventory, create: duplicate })).toEqual({ error: "That name is taken." })
 })
+
+test("leaving with a draft requires a current scope and a completed local write", async () => {
+  const request = { action: "keep-draft", key: scope.key, path: "note.md" }
+  const writable = { ...scope, canKeepDraft: true }
+  const pending = Promise.withResolvers<void>()
+  const keepDraft = mock(() => pending.promise)
+  const inventory = { visible: ["note.md"], drafts: [], open: mock(() => {}), keepDraft }
+  expect(answerMobileFiles(request, scope, inventory)).toBeNull()
+  expect(answerMobileFiles({ ...request, key: crypto.randomUUID() }, writable, inventory)).toBeNull()
+  expect(keepDraft).not.toHaveBeenCalled()
+  const reply = answerMobileFiles(request, writable, inventory)
+  expect(keepDraft).toHaveBeenCalledWith("note.md")
+  pending.resolve()
+  expect(await reply).toEqual({ ok: true })
+  const fail = async () => { throw new Error("Storage full") }
+  expect(await answerMobileFiles(request, writable, { ...inventory, keepDraft: fail }))
+    .toEqual({ ok: false, error: "Storage full" })
+  expect(inventory.open).not.toHaveBeenCalled()
+})
+
+test("a scoped file open reports a delayed read failure and cancellation addresses only that request", async () => {
+  const path = "offline.md"
+  const read = Promise.withResolvers<boolean>()
+  const start = mock(() => read.promise)
+  const cancel = mock(() => {})
+  const inventory = { visible: [path], drafts: [], open: mock(() => {}), trackedOpen: { start, cancel } }
+  const request = crypto.randomUUID()
+  const reply = answerMobileFiles({ action: "open", key: scope.key, path, request }, scope, inventory)
+  expect(start).toHaveBeenCalledWith(path, request)
+  read.reject(new Error("This file is not stored on the device."))
+  expect(await reply).toEqual({ ok: false, error: "This file is not stored on the device." })
+  const stop = { action: "cancel-open", key: scope.key, request }
+  expect(answerMobileFiles({ ...stop, key: crypto.randomUUID() }, scope, inventory)).toBeNull()
+  expect(cancel).not.toHaveBeenCalled()
+  expect(answerMobileFiles(stop, scope, inventory)).toBe(true)
+  expect(cancel).toHaveBeenCalledWith(request)
+  expect(inventory.open).not.toHaveBeenCalled()
+})

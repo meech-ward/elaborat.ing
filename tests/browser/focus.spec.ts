@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "./fixtures.ts"
 import { fakeSupabase, person, signedIn } from "./fake-supabase.ts"
 import { APP_URL } from "./urls.ts"
+import { showView } from "./views.ts"
 
 // Focus mode (desktop): only the file and a stable way out.
 
@@ -11,7 +12,7 @@ async function openNote(page: Page) {
   const id = crypto.randomUUID()
   const remote = fake.server.remote(person.id)
   await remote.createProject(id, "Notes")
-  await remote.saveFiles(id, crypto.randomUUID(), [{ op: "put", path: "a.md", content: "# A\n" }, { op: "put", path: "notes/b.md", content: "# B\n" }])
+  await remote.saveFiles(id, crypto.randomUUID(), [{ op: "put", path: "a.md", content: "# A\n\nWrite here.\n\n[Open B](notes/b.md)\n" }, { op: "put", path: "notes/b.md", content: "# B\n" }])
   await signedIn(page)
   await page.goto(new URL(`projects/${id}/a.md`, APP_URL).href)
   await expect(page.getByRole("status").filter({ hasText: "Synced" })).toBeVisible({ timeout: 15_000 })
@@ -31,6 +32,32 @@ test("focus mode hides the side panels and tabs, and Exit full screen brings the
   await expect(tab).toBeVisible()
   await page.getByRole("button", { name: "Full screen", exact: true }).click()
   await expect(files).toHaveCount(0)
+})
+
+test("desktop Focus keeps the writing surface open when editing begins", async ({ page }) => {
+  await openNote(page)
+  await showView(page, "Rendered")
+  const frame = page.frameLocator('iframe[title="Isolated document preview"]')
+  const paragraph = frame.getByText("Write here.")
+  await expect(paragraph).toBeVisible()
+  await page.keyboard.press("ControlOrMeta+Period")
+  await paragraph.click()
+  await page.keyboard.insertText("concentrating")
+  await expect(frame.getByRole("textbox", { name: "Rendered document" })).toContainText("concentrating")
+  await expect(page.getByRole("button", { name: "Exit full screen" })).toBeVisible()
+  await expect(page.getByRole("navigation", { name: "Workspace files" })).toHaveCount(0)
+})
+
+test("a modifier click follows an editable link directly", async ({ page }) => {
+  await openNote(page)
+  await showView(page, "Rendered")
+  const frame = page.frameLocator('iframe[title="Isolated document preview"]')
+  const link = frame.getByRole("link", { name: "Open B" })
+  await link.click()
+  await expect(frame.getByRole("button", { name: "Open link", exact: true })).toBeVisible()
+  await frame.getByRole("button", { name: "Dismiss", exact: true }).click()
+  await link.click({ modifiers: ["ControlOrMeta"] })
+  await expect(page).toHaveURL(/notes\/b\.md$/)
 })
 
 test("Cmd+P finds a file and opens it", async ({ page }) => {

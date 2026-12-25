@@ -242,6 +242,9 @@ export function WorkspaceWorkbench({
   const [notice, setNotice] = useState<string | null>(null);
   const [retainedPaths, setRetainedPaths] = useState<string[]>([]);
   const narrow = useCompactWorkbench();
+  // Remembered tabs can be restored in the background. Entering a project
+  // on a phone must still land on its file list, even after a previous visit.
+  const [startInFiles] = useState(narrow && !embedded && initialTarget.kind === "workspace" && !initialTarget.path);
   const { geometry, folds, style: geometryStyle } = useWorkbenchGeometry();
   // A wide explorer and a compact Files destination are independent choices.
   // Folding a window must not turn the visible sidebar into a screen that
@@ -321,7 +324,12 @@ export function WorkspaceWorkbench({
     let last = 0;
     const interaction = (event: Event) => {
       if (!(event instanceof CustomEvent)) return;
-      if (event.detail.editing) { setFocus(false); if (!event.detail.preserveTop) setTopHidden(false); }
+      // Phone fullscreen gives way to the editing controls. On desktop
+      // Focus remains a writing surface regardless of where focus began.
+      if (event.detail.editing && narrow) {
+        setFocus(false);
+        if (!event.detail.preserveTop) setTopHidden(false);
+      }
       if (typeof event.detail.scroll === "number") {
         const next = event.detail.scroll;
         if (next < 12 || next < last - 8) setTopHidden(false);
@@ -337,7 +345,7 @@ export function WorkspaceWorkbench({
       window.removeEventListener("elaborating:exit-focus:v1", exit);
       window.removeEventListener("elaborating:document-interaction:v1", interaction);
     };
-  }, [state.active]);
+  }, [state.active, narrow]);
   useLayoutEffect(() => {
     window.dispatchEvent(new CustomEvent("elaborating:chrome-focus:v1", { detail: focus }));
 
@@ -374,7 +382,7 @@ export function WorkspaceWorkbench({
   const routerNavigate = useNavigate();
   const router = useRouter();
   const sequence = useRef(0);
-  const foregroundRead = useRef<AbortController | null>(null);
+  const foregroundRead = useRef<{ controller: AbortController; nativeRequest?: string } | null>(null);
   const restoreDone = useRef(false);
   const interacted = useRef(false);
   const closedDuringRestore = useRef(new Set<string>());
@@ -547,12 +555,12 @@ export function WorkspaceWorkbench({
   // `arriving`: a note or drawing opened to follow an agent shows empty at
   // first and fills in (TabFile.arriving), unless it has edits kept here.
   const openPath = useCallback(
-    async (path: string, fromLocation = false, arriving = false, push = false): Promise<boolean> => {
+    async (path: string, fromLocation = false, arriving = false, push = false, nativeRequest?: string): Promise<boolean> => {
       setLocationProblem(null);
       if (!fromLocation) interacted.current = true;
-      foregroundRead.current?.abort();
+      foregroundRead.current?.controller.abort();
       const controller = new AbortController();
-      foregroundRead.current = controller;
+      foregroundRead.current = { controller, nativeRequest };
       const request = ++sequence.current;
       dispatch({ type: "request", sequence: request, fromLocation });
       const preview = push && prepareFileVisit();
@@ -598,6 +606,10 @@ export function WorkspaceWorkbench({
         return true;
       } catch (error) {
         if (sequence.current === request) {
+          if (nativeRequest) {
+            setNotice(null);
+            throw error;
+          }
           setNotice(
             `Open failed: ${error instanceof Error ? error.message : String(error)}`,
           );
@@ -620,7 +632,7 @@ export function WorkspaceWorkbench({
   // Consume location changes once. Every new target invalidates outstanding reads,
   // including invalid links and a move back to a workspace with no file target.
   useLayoutEffect(() => {
-    foregroundRead.current?.abort();
+    foregroundRead.current?.controller.abort();
     ++sequence.current;
     dispatch({ type: "request", sequence: sequence.current, fromLocation: true });
     if (target.kind === "workspace" && target.projectId === projectId && target.path) {
@@ -649,7 +661,7 @@ export function WorkspaceWorkbench({
   }, [listedTarget, locationProblem, href, openPath, conflictingIdentity]);
   useEffect(() => {
     const requests = sequence;
-    return () => { foregroundRead.current?.abort(); ++requests.current; };
+    return () => { foregroundRead.current?.controller.abort(); ++requests.current; };
   }, []);
 
   const appliedCommand = useRef(0);
@@ -687,7 +699,7 @@ export function WorkspaceWorkbench({
       unresolvedRestore.current = transient;
       const current = locationRef.current.target;
       dispatch({ type: "restored", files: successes, order: stored?.openPaths, activePath: stored?.activePath ?? defaultFile?.path ?? null,
-        activate: document.documentElement.dataset.nativeProjectBrowser !== "1" && !interacted.current && current.kind === "workspace" && current.path === null });
+        activate: !startInFiles && document.documentElement.dataset.nativeProjectBrowser !== "1" && !interacted.current && current.kind === "workspace" && current.path === null });
       restoreDone.current = true;
       setPersistReady(true);
       // A remembered tab whose file is gone (deleted or renamed elsewhere, for
@@ -696,7 +708,7 @@ export function WorkspaceWorkbench({
       if (transient.length) setNotice(`Could not restore ${transient.length} tab(s) due to a temporary error; remembered tabs kept. Refresh to retry.`);
     })();
     return () => { cancelled = true; };
-  }, [client, stored, initialTarget, refreshList]);
+  }, [client, stored, initialTarget, refreshList, startInFiles]);
   useEffect(() => {
     if (!persistReady) return;
     try {
@@ -1154,6 +1166,36 @@ export function WorkspaceWorkbench({
     projectId, href, title: projectName, directories,
     visible: visiblePaths, drafts: draftPaths, problem: listError ?? invalidLink,
     open: openFromNavigation,
+    trackedOpen: {
+      start: async (path, request) => {
+        const opened = await openPath(path, false, false, false, request);
+        if (opened) setCompactFiles(false);
+        return opened;
+      },
+      cancel: request => {
+        if (foregroundRead.current?.nativeRequest !== request) return;
+        foregroundRead.current.controller.abort();
+        foregroundRead.current = null;
+        dispatch({ type: "request", sequence: ++sequence.current });
+        setNotice(null);
+      },
+    },
+    keepDraft: readOnly || hideSessions ? undefined : async path => {
+      const session = leaveSessions.current.get(path);
+      const current = () => stateRef.current.active === path && session === leaveSessions.current.get(path);
+      const changed = "The open file changed. Check your draft before leaving.";
+      if (!current()) throw new Error(changed);
+      if (!session) {
+        // Standalone images are staged in durable storage before the editor opens.
+        if (kindForPath(path) !== "image" || !await client.draftImageAsset?.(path)) throw new Error(changed);
+        await client.flushLocalDrafts();
+        if (!current()) throw new Error(changed);
+        return;
+      }
+      const release = await prepareProjectLeave(new Map([[path, session]]), true, () => client.flushLocalDrafts());
+      release();
+      if (!current()) throw new Error(changed);
+    },
     // The native list displays the new folder immediately. A workbench
     // notice here would surface later, on the next document.
     create: writableFolder ? (entry, name) => createEntry(entry, name, false) : undefined,
@@ -1368,7 +1410,7 @@ export function WorkspaceWorkbench({
       {narrow && !embedded && <nav aria-label="Workspace navigation" className="flex items-center gap-2">
         <Link to="/" className={buttonVariants({ variant: "secondary", size: "touch" })}>Home</Link>
         <Link to="/search" className={buttonVariants({ variant: "ghost", size: "touch" })}>Search everything</Link>
-        {!hideSessions && <Button variant="ghost" size="touch" className="ml-auto" onClick={() => setSidebar(false)}>Back to document</Button>}
+        {state.active && !hideSessions && <Button variant="ghost" size="touch" className="ml-auto" onClick={() => setSidebar(false)}>Back to document</Button>}
       </nav>}
       <ProjectPanel
         ref={projectPanel}
@@ -1408,7 +1450,12 @@ export function WorkspaceWorkbench({
   );
   // On a phone: the open file's floating Back button, and the files screen,
   // which shows when it is asked for or when no file is open.
-  const navigation = narrow ? <RoundIconButton label="Back to files and projects" onClick={() => { if (router.history.canGoBack()) router.history.back(); else setSidebar(true); }}><ChevronLeft /></RoundIconButton> : null;
+  const backToOpener = () => {
+    const opener = router.latestLocation.state.fileOpener;
+    if ((opener === "document" || opener === "search") && router.history.canGoBack()) router.history.back();
+    else setCompactFiles(true);
+  };
+  const navigation = narrow ? <RoundIconButton label="Back to files and projects" onClick={backToOpener}><ChevronLeft /></RoundIconButton> : null;
   // The bottom panel's lines (Ctrl+J): the project's files, the active file's state and its last message.
   const diagnostics = (
     <div className="flex flex-col gap-1.5 text-[13px] leading-normal text-muted-foreground">
@@ -1420,7 +1467,7 @@ export function WorkspaceWorkbench({
   );
   const fileStatusContext = useMemo(() => ({ files, sync, local: Boolean(local) }), [files, sync, local]);
   const focusKey = commandShortcut(".", isApplePlatform());
-  const filesScreen = narrow && (sidebar || (!state.tabs.length && !hideSessions));
+  const filesScreen = narrow && (sidebar || (!state.active && !hideSessions));
   return (
     <FileHistoryProvider workspace={client} enabled={!local} compact={narrow} readOnly={readOnly} deletedOpen={deletedHistory} onCloseDeleted={() => setDeletedHistory(false)}
       isDirty={path => {
@@ -1528,7 +1575,7 @@ export function WorkspaceWorkbench({
                   if (await openPath(retainedPaths[0])) setRetainedPaths(current => current === retainedPaths ? current.slice(1) : current);
                 }}>Open retained copy</BannerAction>
                 <BannerAction onClick={() => setRetainedPaths([])}>Dismiss</BannerAction>
-              </span>}>The alternative is kept in {retainedPaths[0]}. Unsaved edits remain available in that copy.</Banner>}
+              </span>}>Kept {retainedPaths[0]}. Saved copies sync with the project. Unsaved edits stay on this device.</Banner>}
               {(linkProblem || awaitingTarget) && (
                 <Banner
                   tone={linkProblem ? "warn" : "info"}

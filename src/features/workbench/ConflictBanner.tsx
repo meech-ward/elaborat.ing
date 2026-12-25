@@ -42,8 +42,9 @@ export function ConflictBanner({ name, path, client, compareAs, noun, hasUnsaved
   const [copies, setCopies] = useState<ConflictCopies | null>(null);
   const [compareError, setCompareError] = useState<string | null>(null);
 
-  /** True once resolved, false if the person chose to keep their unsaved edits after all. Throws when the choice fails. */
-  const settle = async (choice: ConflictChoice): Promise<boolean> => {
+  // A deletion may leave nothing to copy. The workbench lists only the
+  // paths the storage transaction actually retained.
+  const settle = async (choice: ConflictChoice) => {
     setResolving(true);
     onNotice(null);
     try {
@@ -51,8 +52,7 @@ export function ConflictBanner({ name, path, client, compareAs, noun, hasUnsaved
     } finally {
       setResolving(false);
     }
-    onNotice(choice === "mine" ? "Keeping your version; the other version is retained as a copy." : "Took the other version; your version and unsaved edits are retained as a copy.");
-    return true;
+    onNotice(choice === "mine" ? "Kept your version." : "Applied the other version.");
   };
 
   const resolve = async (choice: ConflictChoice) => {
@@ -76,7 +76,8 @@ export function ConflictBanner({ name, path, client, compareAs, noun, hasUnsaved
   const choose = async (choice: ConflictChoice) => {
     setCompareError(null);
     try {
-      if (await settle(choice)) setCopies(null);
+      await settle(choice);
+      setCopies(null);
     } catch (error) {
       setCompareError(`Could not resolve: ${message(error)}`);
     }

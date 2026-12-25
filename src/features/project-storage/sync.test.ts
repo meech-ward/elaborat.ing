@@ -94,6 +94,8 @@ test("a file deleted on the server compares as missing there", async () => {
   await b.sync.sync(id)
 
   expect(await b.files(id).conflictCopies("a.md")).toEqual({ mine: "from B", theirs: null })
+  expect((await b.sync.resolve(id, "a.md", "mine")).retainedPaths).toEqual([])
+  expect((await b.files(id).read("a.md")).content).toBe("from B")
 })
 
 test("taking theirs and keeping both retain this device's change beside theirs", async () => {

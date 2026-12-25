@@ -2,6 +2,12 @@ import { useCallback, useMemo } from "react"
 import { useRouter, useRouterState } from "@tanstack/react-router"
 import { parseProjectLocation, projectHref } from "./location"
 
+declare module "@tanstack/react-router" {
+  interface HistoryState {
+    fileOpener?: "document" | "search"
+  }
+}
+
 /** Where the URL points inside a project, as the workbench reads it. */
 export type FileTarget = { kind: "workspace"; projectId: string; path: string | null } | { kind: "invalid"; message: string }
 
@@ -30,7 +36,12 @@ export function useFileLocation() {
     (projectId: string, path: string | null, replace = false, ignoreBlocker = false, componentHash = "") => {
       const next = projectHref(projectId, path) + componentHash
       if (router.latestLocation.href === next) return Promise.resolve()
-      return router.navigate({ href: next, replace, ignoreBlocker, resetScroll: false })
+      const previous = parseProjectLocation(router.latestLocation.href)
+      const visit = !replace && path && previous.kind === "project" && previous.path
+      return router.navigate({
+        href: next, replace, ignoreBlocker, resetScroll: false,
+        state: visit ? { fileOpener: "document" } : {},
+      })
     },
     [router],
   )

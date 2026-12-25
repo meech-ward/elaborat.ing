@@ -12,7 +12,9 @@ const request = z.discriminatedUnion("action", [
   z.object({ action: z.literal("create"), key: z.uuid(), folder: z.string().check(z.maxLength(1024)),
     kind: z.enum(["mdx", "drawing", "diagram", "folder"]), name: z.string().check(z.maxLength(1024)) }),
   z.object({ action: z.literal("browse"), key: z.uuid(), folder: z.string().check(z.maxLength(1024)), query: z.string().check(z.maxLength(200)), offset: z.int().check(z.nonnegative()) }),
-  z.object({ action: z.literal("open"), key: z.uuid(), path: z.string().check(z.maxLength(1024)) }),
+  z.object({ action: z.literal("keep-draft"), key: z.uuid(), path: z.string().check(z.maxLength(1024)) }),
+  z.object({ action: z.literal("open"), key: z.uuid(), path: z.string().check(z.maxLength(1024)), request: z.optional(z.uuid()) }),
+  z.object({ action: z.literal("cancel-open"), key: z.uuid(), request: z.uuid() }),
   z.object({ action: z.literal("search"), key: z.uuid(), query: z.string().check(z.maxLength(200)), offset: z.int().check(z.nonnegative()) }),
 ])
 const pageSize = 32
@@ -31,7 +33,19 @@ function mobileFilePage(paths: Iterable<string>, query: string, offset: number) 
 }
 
 type Create = (target: { kind: ProjectEntryKind; dir: string }, name: string) => Promise<void>
-type Inventory = { manage?: FileActions; create?: Create; directories?: string[]; visible: string[]; drafts: string[]; open: (path: string) => void }
+type Inventory = {
+  keepDraft?: (path: string) => Promise<void>
+  manage?: FileActions
+  create?: Create
+  directories?: string[]
+  visible: string[]
+  drafts: string[]
+  open: (path: string) => void
+  trackedOpen?: {
+    start(path: string, request: string): Promise<boolean>
+    cancel(request: string): void
+  }
+}
 
 export function answerMobileFiles(raw: unknown, scope: ProjectScope, inventory: Inventory, perform = fileActionHandler()) {
   const parsed = request.safeParse(raw)
@@ -47,8 +61,28 @@ export function answerMobileFiles(raw: unknown, scope: ProjectScope, inventory: 
         error: error instanceof Error ? error.message.slice(0, 2000) : "Couldn’t create the item.",
       }))
   }
+  if (data.action === "keep-draft") {
+    if (!scope.canKeepDraft || !inventory.keepDraft) return null
+    return inventory.keepDraft(data.path).then(
+      () => ({ ok: true }),
+      (error: unknown) => ({ ok: false, error: error instanceof Error ? error.message.slice(0, 2000) : "Couldn’t keep this draft." }),
+    )
+  }
+  if (data.action === "cancel-open") {
+    if (!inventory.trackedOpen) return null
+    inventory.trackedOpen.cancel(data.request)
+    return true
+  }
   if (data.action === "open") {
     if (!visible.includes(data.path) && !drafts.includes(data.path)) return null
+    // Older clients require the synchronous boolean. A scoped request asks
+    // for the outcome of the read, including failures after the initial tap.
+    if (data.request && inventory.trackedOpen) {
+      return inventory.trackedOpen.start(data.path, data.request).then(
+        ok => ({ ok }),
+        (error: unknown) => ({ ok: false, error: error instanceof Error ? error.message.slice(0, 2000) : "Couldn’t open this file." }),
+      )
+    }
     open(data.path)
     return true
   }
@@ -79,15 +113,16 @@ type MobileFiles = Inventory & {
   problem: string | null
 }
 
-export function useMobileFiles({ enabled, projectId, href, visible, drafts, open, title, directories = [], problem, create, manage }: MobileFiles) {
+export function useMobileFiles({ enabled, projectId, href, visible, drafts, open, title, directories = [], problem, create, manage, keepDraft, trackedOpen }: MobileFiles) {
   const inventoryKey = JSON.stringify([visible, drafts, directories])
   // A list update refreshes the native destination without replacing its route.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const version = useMemo(() => crypto.randomUUID(), [inventoryKey])
   const canCreate = !!create
   const canManage = !!manage
-  const names = useRef({ visible, drafts, open, directories, create, manage })
-  useLayoutEffect(() => { names.current = { visible, drafts, open, directories, create, manage } }, [visible, drafts, open, directories, create, manage])
+  const canKeepDraft = !!keepDraft
+  const names = useRef({ visible, drafts, open, directories, create, manage, keepDraft, trackedOpen })
+  useLayoutEffect(() => { names.current = { visible, drafts, open, directories, create, manage, keepDraft, trackedOpen } }, [visible, drafts, open, directories, create, manage, keepDraft, trackedOpen])
   useLayoutEffect(() => {
     if (problem) window.dispatchEvent(new CustomEvent("elaborating:project-status:v1", { detail: { projectId, title: title ?? "Project", loading: false, error: problem.slice(0, 2000) } }))
     if (!enabled || window !== window.top || !navigator.userAgent.includes("ElaboratingMobile/")) return
@@ -98,7 +133,7 @@ export function useMobileFiles({ enabled, projectId, href, visible, drafts, open
     function update(checkNow = false) {
       const available = input.allows(checkNow)
       if (available === Boolean(scope)) return
-      scope = available ? { key: crypto.randomUUID(), route, projectId, title, version, canCreate, canManage } : null
+      scope = available ? { key: crypto.randomUUID(), route, projectId, title, version, canCreate, canManage, canKeepDraft } : null
       window.dispatchEvent(new Event("elaborating:file-availability:v1"))
     }
     const handle = (event: Event) => {
@@ -113,5 +148,5 @@ export function useMobileFiles({ enabled, projectId, href, visible, drafts, open
       window.removeEventListener("elaborating:file-request:v1", handle)
       window.dispatchEvent(new Event("elaborating:file-availability:v1"))
     }
-  }, [enabled, projectId, href, title, version, problem, canCreate, canManage])
+  }, [enabled, projectId, href, title, version, problem, canCreate, canManage, canKeepDraft])
 }

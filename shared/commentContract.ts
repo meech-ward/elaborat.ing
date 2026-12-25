@@ -21,7 +21,8 @@ export type CommentCommand =
   | { scope: string; id: string; action: "send"; body: string }
   | { scope: string; id: string; action: "close" | "web" | "reveal"; draft?: string }
 
-export type CommentResult = { ok: true } | { ok: false; error: string }
+/** Only a refusal before contacting the store lets the composer change its text. */
+export type CommentResult = { ok: true } | { ok: false; error: string; notSubmitted?: true }
 
 /** Larger discussions remain available in the full web panel. */
 export const COMMENT_SHEET_LIMIT = 256 * 1024

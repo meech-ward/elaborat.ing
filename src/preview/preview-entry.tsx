@@ -1948,16 +1948,19 @@ document.addEventListener("click", (event) => {
   if (!link) return;
   event.preventDefault();
   const href = link.getAttribute("href") ?? "";
-  if (!document.getSelection()?.isCollapsed) return;
-  if (fluidEditor?.view.editable && fluidEditor.view.dom.contains(link) && !link.closest("[data-fluid-object]")) {
-    showLinkActions(fluidEditor, link, href => {
-      if (href.startsWith("#")) {
-        let id = href.slice(1); try { id = decodeURIComponent(id); } catch { /* literal heading */ }
-        (document.getElementById(id) ?? document.getElementsByName(id)[0])?.scrollIntoView({ block: "start" });
-      } else if (activeSession && href.trim()) postLinkToParent({ kind: "open-link", session: activeSession, revision: activeRevision, href: href.slice(0, 2048) });
-    });
-    return;
+  // ProseMirror can select the containing block on a modifier click.
+  // That deliberate shortcut still follows the link. A drag never does.
+  if (!event.metaKey && !event.ctrlKey) {
+    if (!document.getSelection()?.isCollapsed) return;
+    if (fluidEditor?.view.editable && fluidEditor.view.dom.contains(link) && !link.closest("[data-fluid-object]")) {
+      showLinkActions(fluidEditor, link, openDocumentLink);
+      return;
+    }
   }
+  openDocumentLink(href);
+});
+
+function openDocumentLink(href: string) {
   if (href.startsWith("#")) {
     let id = href.slice(1);
     try {
@@ -1969,7 +1972,7 @@ document.addEventListener("click", (event) => {
     return;
   }
   if (activeSession && href.trim()) postLinkToParent({ kind: "open-link", session: activeSession, revision: activeRevision, href: href.slice(0, 2048) });
-});
+}
 // Commented text opens its thread when clicked (not when a selection ends on it).
 document.addEventListener("click", (event) => {
   if (!activeSession || !commentMarks || !(event.target instanceof Element)) return;

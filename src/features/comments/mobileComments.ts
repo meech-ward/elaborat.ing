@@ -153,14 +153,18 @@ export function installMobileComments(host: EventTarget, context: () => MobileCo
       return { ok: true }
     }
     if (data.action !== "send") return stale
-    if (!value.canWrite || !value.online || value.viewer) return { ok: false, error: value.writeBlocked ?? "You can read comments in this project." }
-    if (!commentLength(data.body).sendable) return { ok: false, error: "Enter a comment within the character limit." }
     const last = active.pending
     if (last && (last.commandId === data.id || !last.saved)) {
       if (data.body !== last.body || data.id !== last.commandId) return { ok: false, error: "Retry the original comment to confirm it was sent." }
       if (last.saving) return last.saving
       if (last.saved) return { ok: true }
     }
+    // A refusal on retry cannot rule out a successful earlier request.
+    const refused = (error: string): CommentResult => last && !last.saved
+      ? { ok: false, error }
+      : { ok: false, error, notSubmitted: true }
+    if (!value.canWrite || !value.online || value.viewer) return refused(value.writeBlocked ?? "You can read comments in this project.")
+    if (!commentLength(data.body).sendable) return refused("Enter a comment within the character limit.")
     const owner = target.request ?? target.thread!.id
     const reservation = submissions.begin(owner, data.body.trim(), false, data.id)
     const attempt: NonNullable<Session["pending"]> = { commandId: data.id, body: data.body, reservation, saved: false }

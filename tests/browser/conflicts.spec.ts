@@ -117,7 +117,8 @@ test("Compare shows a note's two versions as a diff, and Keep mine from there re
 
   await dialog.getByRole("button", { name: "Keep mine" }).click()
   await expect(dialog).toBeHidden()
-  await expect(page.getByText("Keeping your version; the other version is retained as a copy.")).toBeVisible()
+  await expect(page.getByText("Kept your version.")).toBeVisible()
+  await expect(page.getByText("Kept a (other copy).md.", { exact: false })).toBeVisible()
   await expect(page.getByRole("button", { name: "Open retained copy" })).toBeVisible()
   await expect.poll(() => fake.server.content(id, "a (other copy).md")).toContain("Their line")
   await expect(page.getByRole("alert").filter({ hasText: "was changed on another device too" })).toHaveCount(0)
@@ -154,6 +155,9 @@ test("Compare says so when the server deleted the note, instead of a diff", asyn
   await expect(dialog).toBeHidden()
   // Closing chooses nothing.
   await expect(page.getByRole("alert").filter({ hasText: "was changed on another device too" })).toBeVisible()
+  await page.getByRole("button", { name: "Keep mine" }).click()
+  await expect(page.getByText("Kept your version.")).toBeVisible()
+  await expect(page.getByText("Saved copies sync", { exact: false })).toHaveCount(0)
 })
 
 test("Compare shows a drawing's two versions as pictures with what changed, and Keep theirs from there resolves it", async ({ page }) => {
@@ -187,7 +191,7 @@ test("Compare shows a drawing's two versions as pictures with what changed, and 
 
   await dialog.getByRole("button", { name: "Keep theirs" }).click()
   await expect(dialog).toBeHidden()
-  await expect(status).toContainText("Took the other version; your version and unsaved edits are retained as a copy.")
+  await expect(status).toContainText("Applied the other version.")
   await expect(page.getByRole("button", { name: "Open retained copy" })).toBeVisible()
   await expect(status).toContainText("2 elements")
   await expect(page.getByRole("alert").filter({ hasText: "was changed on another device too" })).toHaveCount(0)

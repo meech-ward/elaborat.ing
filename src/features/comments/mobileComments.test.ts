@@ -91,6 +91,9 @@ test("uses the saved source range and reuses the thread id after a lost acknowle
     return thread
   }
   expect(await env.send(command)).toEqual({ ok: false, error: "Connection lost" })
+  Object.assign(env.account, { online: false, writeBlocked: "Offline" })
+  expect(await env.send(command)).toEqual({ ok: false, error: "Offline" })
+  Object.assign(env.account, { online: true, writeBlocked: null })
   expect((await env.send({ ...command, body: "different" })).ok).toBe(false)
   expect(await Promise.all([env.send(command), env.send(command)])).toEqual([{ ok: true }, { ok: true }])
   expect(env.calls).toEqual([0, 1].map(() => ({ threadId: draftId, fileId: file.fileId, fileVersion: 4, anchor: selected.anchor, body: command.body })))
@@ -144,7 +147,7 @@ test("offline and read-only sessions block writes, and unsupported or private th
   env.support()
   const command = { scope: env.state.sheet!.scope, action: "send", id: crypto.randomUUID(), body: "Blocked" } as const
   Object.assign(env.account, { online: false, canWrite: false, writeBlocked: "Comments need a connection." })
-  expect((await env.send(command)).ok).toBe(false)
+  expect(await env.send(command)).toEqual({ ok: false, notSubmitted: true, error: "Comments need a connection." })
   env.refresh()
   expect(env.state.sheet).toMatchObject({ canWrite: false, writeBlocked: "Comments need a connection." })
   Object.assign(env.account, { online: true, viewer: true, writeBlocked: null })
