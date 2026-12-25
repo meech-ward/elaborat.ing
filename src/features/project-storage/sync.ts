@@ -74,6 +74,8 @@ export type ConflictResolution = { retainedPaths: string[] }
 
 /** A guard against a bug turning one sync into an endless loop; normal syncs stop long before. */
 const MAX_ROUNDS = 1000
+/** How often one sync puts changes on top of newer text while people type in the same note. The next sync tries again. */
+const MAX_LIVE_MERGES = 6
 
 export class ProjectSync {
   private listeners = new Set<(event: SyncEvent) => void>()
@@ -309,6 +311,7 @@ export class ProjectSync {
 
   private async push(startId: string): Promise<SyncOutcome> {
     let projectId = startId
+    let liveMerges = 0
     for (let round = 0; round < MAX_ROUNDS; round++) {
       const step = await this.db.transaction(this.partition, "readwrite", async (tx) => {
         const project = await tx.getProject(projectId)
@@ -369,7 +372,12 @@ export class ProjectSync {
           step.pending = await this.uploadPendingImages(projectId, step.pending)
           const result = await this.remote.saveFiles(projectId, step.pending.mutationId, step.pending.changes)
           if (result.status === "conflict") await this.cacheRemoteImages(projectId, result.conflicts.flatMap((conflict) => conflict.current?.asset ? [conflict.current.asset] : []))
-          await this.acknowledge(projectId, step.pending, result)
+          const { merged, rest } = await this.putLiveTogether(projectId, step.pending, result)
+          if (rest) await this.acknowledge(projectId, step.pending, rest)
+          if (merged && ++liveMerges === MAX_LIVE_MERGES) {
+            this.emit({ type: "changed", projectId })
+            return { status: "incomplete", projectId, message: "Others are typing in this note. Your changes are on this device and will be sent again." }
+          }
         }
       } catch (error) {
         if (!(error instanceof RemoteError)) throw error
@@ -444,6 +452,13 @@ export class ProjectSync {
     if (assets.length === 0) return
     const { cacheRemoteImages } = await import("./cacheRemoteImages")
     await cacheRemoteImages(this.db, this.remote, this.partition, projectId, assets, () => this.emit({type: "changed", projectId}), signal, this.imageTransfers)
+  }
+
+  /** Settle what the refused save changed in notes people edit live. `rest` is what is left to acknowledge. */
+  private async putLiveTogether(projectId: string, pending: PendingSave, result: SaveResult): Promise<{ merged: boolean; rest: SaveResult | null }> {
+    if (result.status === "saved" || !result.conflicts.some(({ current }) => current?.live)) return { merged: false, rest: result }
+    const { mergeLive } = await import("./liveMerge")
+    return mergeLive(this.db, this.partition, projectId, pending, result)
   }
 
   private async acknowledge(projectId: string, pending: PendingSave, result: SaveResult): Promise<void> {
