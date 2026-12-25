@@ -758,10 +758,6 @@ matters.
 
 - On a computer, a day's combined comparison in a file's version history still
   moves the saves below it as it loads. On a phone it comes after them.
-- Return MDX syntax diagnostics to agents from note-writing tools. Saves
-  currently accept invalid MDX, and ordinary note preview failures do not
-  reach the model. Cover replacement, append and atomic batch writes with
-  the app's syntax rules, including literal `<` and `{` in prose.
 - Investigate multiline composition insertion in Firefox's Source editor.
   Playwright's `keyboard.insertText` can insert the same text twice after
   returning from Rendered: one caret, a composition end followed by an
@@ -1079,6 +1075,11 @@ matters.
   files pass 2 MiB.
 
 ## Done
+
+- Agents are told when an MDX note they saved will not render: `write_file`,
+  `save_files`, `append_to_note`, `create_and_show` and `update_and_show` name
+  the note, the place and how to write a literal `<` or `{`. The save is kept as
+  it was sent. `noteSyntax.test.ts` and each tool's own tests cover it.
 
 - Project categories can be inside each other, up to five levels. A category's
   page shows the categories in it and links back up, and New category, Move

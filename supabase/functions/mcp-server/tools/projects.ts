@@ -1,6 +1,7 @@
 import type { CallToolResult, McpServer } from 'npm:@modelcontextprotocol/server@2.0.0'
 import { z } from 'npm:zod@4.4.3'
 
+import { noteSyntaxProblems, withSyntaxAdvice } from './noteSyntax.ts'
 import { completeFile, DrawError } from './drawingCompletion.ts'
 import { errorResult, jsonResult, runtimeErrorResult } from './result.ts'
 import type { ToolContext } from './types.ts'
@@ -67,12 +68,18 @@ export function registerProjectTools(server: McpServer, context: ToolContext): v
   const rpc = rpcCaller(context)
   const { supabase } = context
 
-  const save = (id: string, changes: unknown[], mutation?: string) =>
-    rpc('save_files', {
+  /** Saves, and says which of the notes in it (`written`) will not render: a save is never refused for that. */
+  const save = async (id: string, changes: unknown[], mutation?: string, written: { path: string; content: string }[] = []) => {
+    const result = await rpc('save_files', {
       project_id: id,
       mutation_id: mutation ?? crypto.randomUUID(),
       changes,
     })
+    const saved = result.structuredContent as { status?: string } | undefined
+    if (saved?.status !== 'saved') return result
+    const problems = noteSyntaxProblems(written)
+    return problems.length ? withSyntaxAdvice(jsonResult({ ...saved, syntax_errors: problems }), problems) : result
+  }
 
   server.registerTool(
     'list_projects',
@@ -198,7 +205,7 @@ export function registerProjectTools(server: McpServer, context: ToolContext): v
       } catch (error) {
         return error instanceof DrawError ? errorResult(error.message) : runtimeErrorResult(error)
       }
-      return save(project_id, [{ op: 'put', path, content: saved, base_version }], mutation_id)
+      return save(project_id, [{ op: 'put', path, content: saved, base_version }], mutation_id, [{ path, content: saved }])
     }
   )
 
@@ -238,7 +245,7 @@ export function registerProjectTools(server: McpServer, context: ToolContext): v
           return error instanceof DrawError ? errorResult(`${change.path}: ${error.message}`) : runtimeErrorResult(error)
         }
       }
-      return save(project_id, completed, mutation_id)
+      return save(project_id, completed, mutation_id, completed.flatMap((change) => (change.op === 'put' ? [change] : [])))
     }
   )
 
