@@ -122,6 +122,9 @@ Deleting an account clears its recovery records; signing out preserves its
 local work for the next sign-in. Physical dictation, marked text and mail-app
 link handling still require device acceptance beyond simulator checks.
 
+On the shared search page, Back from a result restores the search and the
+place in its results. Typing changes the search's own history entry.
+
 Backgrounding the app requests a draft flush. Returning to the app rechecks
 project access, open files and discussions because a sleeping phone can miss
 Realtime messages. A previously prepared offline workspace can run in its

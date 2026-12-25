@@ -33,3 +33,12 @@ test('code no-op preserves CRLF and edits preserve indentation and longer closin
   const next = source.slice(0, leaf.from) + insert + source.slice(leaf.to);
   expect((await instrumentMdxSource(next)).leaves.find(entry => entry.code)?.code?.value).toBe('const after = 2;\nconst next = 3;');
 });
+
+test('text beside or inside an address is written by what stands around it, as in a table cell', async () => {
+  const source = '| https://example.com/a_b | **bold** | [words](https://example.org) |\n| --- | --- | --- |\n| a | b | c |\n';
+  const { leaves } = await instrumentMdxSource(source);
+  const write = (expected: string, value: string) => encodeTextLeaf(leaves.find((leaf) => leaf.expected === expected)!, value, 'mdx');
+  expect(write('https://example.com/a_b', 'https://example.com/a_b_c')).toBe('https://example.com/a_b_c');
+  expect(write('bold', 'https://example.com/a_')).toBe('https:/\\/example.com/a\\_');
+  expect(write('words', 'https://example.com/a_b')).toBe('https://example.com/a\\_b');
+});

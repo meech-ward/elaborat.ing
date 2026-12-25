@@ -795,6 +795,12 @@ schema is `supabase/schemas/search.sql`.
   API URL to Vault (`[db.vault]` in `config.toml`). Until then, saved files
   wait in the queue and nothing is sent.
 
+**Decision: the search page's address holds the search** (`/search?q=…`), so
+Back and a reload keep it. It changes in place once typing pauses, because a
+browser limits how often a page may change its address. When a result opens,
+the place in the results is kept in that history entry. The router's own
+scroll restoration stays off: it would move the explorer off the open file.
+
 ## Comments
 
 **Decision:** comments use the W3C Web Annotation model and the anchoring
@@ -1460,14 +1466,15 @@ The production server's tools are unchanged.
   is out of sight (outside the visible part of the canvas, clear of its
   islands), the view first follows them with Excalidraw's `scrollToContent`:
   they go to the middle at the same zoom, zooming out only as far as it takes
-  to fit them (not below the readable zoom a drawing opens at), over 500 ms
+  to fit them (not below 60%, so they stay readable), over 500 ms
   or at once with reduced motion. When the first element is due, the same
   `scrollToContent` without animation puts the view where the move ends and
   cancels the rest of it (React commits each step of the move in a later
   task, so on a busy page a frame can show no step while it still goes on),
   and the sketch starts once the view holds still. It stays put while the
   person draws a shape or line or edits text, and for 3 s after they last
-  pressed, scrolled or typed on the canvas.
+  pressed, scrolled or typed on the canvas. The first elements on a canvas
+  that was blank show whole instead, as a drawing does when it opens.
 - **Decision: writes take draw's short form.** A drawing written whole is
   mostly what `draw` works out: a 15-shape flow with its labels and arrows
   is about 13,100 characters as full elements, which a model takes about a
@@ -2136,6 +2143,25 @@ would drop those keys. Ignoring whitespace altogether would accept a lost
 space between words; and only the app can say what the source holds (a space
 kept as `&#32;` reads back exactly), so the frame does not normalize its own
 document.
+
+**Decision: a web or email address in the rendered note is a link wherever
+Markdown makes one, and only there.** GFM makes a link of an address by
+itself, and reads no escapes in it: a backslash written there becomes part of
+the address. So an address is written with its characters as they are
+(`encodeProseText`, `src/features/document/index.ts`), and an edit in or
+beside one writes its whole word again. Where characters around it would be
+read as its own, such as bold text right after it, its own mark is escaped
+instead (`https:/\/example.com`): the word is then text with escapes, of which
+Markdown still makes a link. Between the brackets of a link or an image,
+Markdown makes no link of an address and reads escapes, so there it has them.
+The links GFM makes come and go as an address is typed, so they are no part
+of what an edit must match. When only they differ, the document the source
+makes is taken as a nearest form is, with mark steps (`changeTo`), which move
+no position, so the caret stays where the person is typing. A link with its
+own brackets keeps where it goes, whatever its text says. remark-gfm gives
+the links it makes from plain text no place in the source;
+`addressPlacesPlugin` gives them one, so a paragraph with an address in square
+brackets can be edited like any other.
 
 **Decision: list keys run ProseMirror's own commands, and the app makes their
 results writable.** Enter, Tab, Shift+Tab, Backspace and Delete in a list do
