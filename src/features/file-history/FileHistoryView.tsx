@@ -188,34 +188,41 @@ export function FileHistoryView({ workspace, projectId, path, compact, readOnly,
         {authorsFailed && <p className="mb-3 text-xs text-muted-foreground">Author names did not load. Saves show account IDs where available.</p>}
         {blocked && !readOnly && fileId && <p className="mb-3 text-xs text-muted-foreground">{blocked}</p>}
         <div className="flex flex-col gap-3">
-          {remote && fileId && days.map(day => <details key={day.day} open={expandedDays.has(day.day)}
-            onToggle={event => { const open = event.currentTarget.open; setExpandedDays(values => toggle(values, day.day, open)) }}
-            className="rounded-panel border border-border">
-            <summary className="cursor-pointer rounded-panel px-3 py-3 font-semibold focus-visible:outline-2 focus-visible:outline-ring">{formatHistoryDay(day.day)} · {day.versions.length} {day.versions.length === 1 ? "save" : "saves"}</summary>
-            {expandedDays.has(day.day) && <div className="flex flex-col gap-4 px-3 pb-3">
+          {remote && fileId && days.map(day => {
+            // On phones a late comparison can push a save out from under a tap.
+            const combined = <>
               <h3 className="m-0 text-xs font-semibold text-muted-foreground">Combined changes for this day</h3>
               <Comparison remote={remote} projectId={projectId} fileId={fileId} first={day.versions.at(-1)!} after={day.after} contents={contents} />
-              <div className="flex flex-col gap-2" aria-label={`Individual saves on ${formatHistoryDay(day.day)}`}>
-                {day.versions.map(version => <details key={version.version} open={expandedSaves.has(version.version)}
-                  onToggle={event => { const open = event.currentTarget.open; setExpandedSaves(values => toggle(values, version.version, open)) }}
-                  className="rounded-tool border border-border">
-                  <summary className="cursor-pointer px-3 py-2 focus-visible:outline-2 focus-visible:outline-ring">
-                    <span className="font-semibold">Version {version.version}</span> · {historyAuthorName(version.author_id, authors)} · <time dateTime={version.created_at}>{formatHistoryTimestamp(version.created_at)}</time>
-                  </summary>
-                  {expandedSaves.has(version.version) && <div className="flex flex-col gap-3 px-3 pb-3">
-                    <p className="m-0 break-all text-xs text-muted-foreground">Saved at {version.path}{version.deleted ? " (deleted)" : ""}</p>
-                    <Comparison remote={remote} projectId={projectId} fileId={fileId} first={version} after={version} contents={contents} />
-                    {!readOnly && !version.deleted && <Button variant="secondary" className="self-start" size={compact ? "touch" : "sm"}
-                      disabled={Boolean(blocked) || (!deleted && Boolean(restoreBlocked(current, version, readOnly, isDirty(current?.path ?? path)))) || restoring !== null || version.version === baseline?.server?.version}
-                      onClick={() => void restore(version)}>{restoring === version.version ? "Restoring…" : `${deleted ? "Recover" : "Restore"} version ${version.version}`}</Button>}
-                    {version.deleted && <p className="m-0 text-xs text-muted-foreground">This save records a deletion. Expand an earlier save to restore its content.</p>}
-                    {version.version === baseline?.server?.version && <p className="m-0 text-xs text-muted-foreground">Current saved version</p>}
-                    {results.has(version.version) && <p role="status" className="m-0 text-xs">{results.get(version.version)}</p>}
-                  </div>}
-                </details>)}
-              </div>
-            </div>}
-          </details>)}
+            </>
+            return <details key={day.day} open={expandedDays.has(day.day)}
+              onToggle={event => { const open = event.currentTarget.open; setExpandedDays(values => toggle(values, day.day, open)) }}
+              className="rounded-panel border border-border">
+              <summary className="cursor-pointer rounded-panel px-3 py-3 font-semibold focus-visible:outline-2 focus-visible:outline-ring">{formatHistoryDay(day.day)} · {day.versions.length} {day.versions.length === 1 ? "save" : "saves"}</summary>
+              {expandedDays.has(day.day) && <div className="flex flex-col gap-4 px-3 pb-3">
+                {!compact && combined}
+                <div className="flex flex-col gap-2" aria-label={`Individual saves on ${formatHistoryDay(day.day)}`}>
+                  {day.versions.map(version => <details key={version.version} open={expandedSaves.has(version.version)}
+                    onToggle={event => { const open = event.currentTarget.open; setExpandedSaves(values => toggle(values, version.version, open)) }}
+                    className="rounded-tool border border-border">
+                    <summary className="cursor-pointer px-3 py-2 focus-visible:outline-2 focus-visible:outline-ring">
+                      <span className="font-semibold">Version {version.version}</span> · {historyAuthorName(version.author_id, authors)} · <time dateTime={version.created_at}>{formatHistoryTimestamp(version.created_at)}</time>
+                    </summary>
+                    {expandedSaves.has(version.version) && <div className="flex flex-col gap-3 px-3 pb-3">
+                      <p className="m-0 break-all text-xs text-muted-foreground">Saved at {version.path}{version.deleted ? " (deleted)" : ""}</p>
+                      <Comparison remote={remote} projectId={projectId} fileId={fileId} first={version} after={version} contents={contents} />
+                      {!readOnly && !version.deleted && <Button variant="secondary" className="self-start" size={compact ? "touch" : "sm"}
+                        disabled={Boolean(blocked) || (!deleted && Boolean(restoreBlocked(current, version, readOnly, isDirty(current?.path ?? path)))) || restoring !== null || version.version === baseline?.server?.version}
+                        onClick={() => void restore(version)}>{restoring === version.version ? "Restoring…" : `${deleted ? "Recover" : "Restore"} version ${version.version}`}</Button>}
+                      {version.deleted && <p className="m-0 text-xs text-muted-foreground">This save records a deletion. Expand an earlier save to restore its content.</p>}
+                      {version.version === baseline?.server?.version && <p className="m-0 text-xs text-muted-foreground">Current saved version</p>}
+                      {results.has(version.version) && <p role="status" className="m-0 text-xs">{results.get(version.version)}</p>}
+                    </div>}
+                  </details>)}
+                </div>
+                {compact && combined}
+              </div>}
+            </details>
+          })}
         </div>
         {problem && <p role="alert" className="mt-3">{problem}</p>}
         {page?.more && <Button variant="ghost" className="mt-3" disabled={loadingMore} onClick={() => void showEarlier()}>{loadingMore ? "Loading…" : "Show earlier"}</Button>}

@@ -64,6 +64,38 @@ test("duplicate creates coalesce and a stale account cannot open the asynchronou
   expect(opened).toBe(false)
 })
 
+test("the category filter names each one with the ones it is inside, and shows everything in it", async () => {
+  const [videos, shorts, supabase, talks, hidden] = Array.from({ length: 5 }, () => crypto.randomUUID())
+  const categories = [
+    { id: shorts, name: "Shorts", parent_id: videos, archived_at: null, project_ids: [entries[1].id] },
+    { id: supabase, name: "Supabase", parent_id: shorts, archived_at: null, project_ids: [entries[2].id, entries[1].id] },
+    { id: talks, name: "Talks", parent_id: null, archived_at: null, project_ids: [entries[3].id] },
+    { id: videos, name: "Videos", parent_id: null, archived_at: null, project_ids: [entries[0].id] },
+    { id: hidden, name: "Hidden", parent_id: talks, archived_at: "2026-12-01T00:00:00Z", project_ids: [entries[4].id] },
+  ]
+  const home = harness({ kind: "account", online: true, state: initialState(), error: null, categories, open: async () => {}, create: async () => {} })
+  const scope = home.state()!.scope
+  expect(home.state()!.categories).toEqual([
+    { id: talks, name: "Talks" }, { id: videos, name: "Videos" }, { id: shorts, name: "Videos › Shorts" }, { id: supabase, name: "Videos › Shorts › Supabase" },
+  ])
+  const shown = async (category: string | null) => {
+    expect(await home.send({ id: crypto.randomUUID(), scope, action: "search", query: "", offset: 0, category })).toEqual({ ok: true })
+    return { selected: home.state()!.category, rows: home.state()!.rows.map(row => row.id) }
+  }
+  expect(await shown(videos)).toEqual({ selected: videos, rows: [entries[0].id, entries[1].id, entries[2].id] })
+  expect(await shown(supabase)).toEqual({ selected: supabase, rows: [entries[1].id, entries[2].id] })
+  // One that is not offered selects nothing, as before.
+  expect((await shown(hidden)).selected).toBeNull()
+  home.bridge.dispose()
+
+  // A path too long to read in a filter falls back to the category's own name.
+  const long = "n".repeat(120)
+  const deep = harness({ kind: "account", online: true, state: initialState(), error: null, open: async () => {}, create: async () => {},
+    categories: [{ id: videos, name: long, parent_id: null, project_ids: [] }, { id: shorts, name: long, parent_id: videos, project_ids: [] }] })
+  expect(deep.state()!.categories!.map(category => category.name)).toEqual([long, long])
+  deep.bridge.dispose()
+})
+
 test("guest scopes can open the local project and never read or mutate the account list", async () => {
   const actions: string[] = []
   const home = harness({ kind: "guest", open: async action => { actions.push(action) } })

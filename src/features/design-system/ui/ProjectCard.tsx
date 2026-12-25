@@ -94,6 +94,7 @@ export function NewProjectCard({
   label = "New project",
   placeholder = "Project title",
   submitLabel = "Create",
+  busy = false,
   disabled,
   className,
 }: {
@@ -105,6 +106,8 @@ export function NewProjectCard({
   label?: string
   placeholder?: string
   submitLabel?: string
+  /** While the project is being created: the button says so, and the field keeps its text and focus. */
+  busy?: boolean
   disabled?: boolean
   className?: string
 }) {
@@ -127,10 +130,12 @@ export function NewProjectCard({
             onChange={(event) => onValueChange(event.target.value)}
             placeholder={placeholder}
             disabled={disabled}
+            readOnly={busy}
             className="pointer-coarse:h-10"
           />
-          <Button type="submit" disabled={disabled}>
-            {submitLabel}
+          {/* While busy it keeps the focus it was pressed with, which a disabled button would drop. */}
+          <Button type="submit" disabled={disabled || busy} focusableWhenDisabled={busy && !disabled} className="data-disabled:pointer-events-none data-disabled:opacity-45">
+            {busy ? "Creating…" : submitLabel}
           </Button>
         </div>
       </form>

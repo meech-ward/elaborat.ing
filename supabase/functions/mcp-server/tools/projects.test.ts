@@ -94,7 +94,8 @@ const CASES: [string, Record<string, unknown>, Call[], Record<string, Answer>?][
   ['list_project_categories', {}, [{ rpc: 'list_project_categories' }]],
   ['create_project_category', { category_id: MUTATION, name: '  Video scripts  ' }, [{ rpc: 'create_project_category', args: { category_id: MUTATION, name: 'Video scripts' } }]],
   ['rename_project_category', { category_id: MUTATION, name: 'Work' }, [{ rpc: 'rename_project_category', args: { category_id: MUTATION, name: 'Work' } }]],
-  ['set_project_category_archived', { category_id: MUTATION, archived: true }, [{ rpc: 'set_project_category_archived', args: { category_id: MUTATION, archived: true } }]],
+  ['move_project_category', { category_id: MUTATION, parent_id: PROJECT }, [{ rpc: 'move_project_category', args: { category_id: MUTATION, parent_id: PROJECT } }]],
+  ['set_project_category_archived', { category_id: MUTATION, archived: true }, [{ rpc: 'set_project_category_archived', args: { category_id: MUTATION, archived: true, with_contents: true } }]],
   ['set_project_category_membership', { category_id: MUTATION, project_id: PROJECT, included: true }, [{ rpc: 'set_project_category_membership', args: { category_id: MUTATION, project_id: PROJECT, included: true } }]],
   ['set_project_categories', { project_id: PROJECT, category_ids: [MUTATION] }, [{ rpc: 'set_project_categories', args: { project_id: PROJECT, category_ids: [MUTATION] } }]],
   ['list_invitations', {}, [{ rpc: 'list_invitations' }]],
@@ -282,12 +283,23 @@ Deno.test('category creation supplies an identity and category lists wrap readab
   assertMatch(String(category_id), UUID)
   assertEquals(name, 'Video scripts')
 
-  const categories = [{ id: MUTATION, name: 'Video scripts', archived_at: null, revision: 2, project_ids: [PROJECT] }]
+  const categories = [{ id: MUTATION, parent_id: null, name: 'Video scripts', archived_at: null, revision: 2, project_ids: [PROJECT] }]
   const listed = await callTool('list_project_categories', {}, { list_project_categories: { data: categories, error: null } })
   assertEquals(listed.result.structuredContent, { categories })
   const assigned = await callTool('set_project_categories', { project_id: PROJECT, category_ids: [] }, { set_project_categories: { data: categories, error: null } })
   assertEquals(assigned.calls, [{ rpc: 'set_project_categories', args: { project_id: PROJECT, category_ids: [] } }])
   assertEquals(assigned.result.structuredContent, { categories })
+})
+
+Deno.test('a category goes inside another only when its parent is named, and moves to the top with null', async () => {
+  const PARENT = 'c0a8f3d2-6b1e-4d75-9f24-8e3a1b7c5d60'
+  const created = await callTool('create_project_category', { category_id: MUTATION, name: 'Shorts', parent_id: PARENT })
+  assertEquals(created.calls, [{ rpc: 'create_project_category', args: { category_id: MUTATION, name: 'Shorts', parent_id: PARENT } }])
+  // The top is said by leaving parent_id out, so this server also works with a database from before nesting.
+  const top = await callTool('create_project_category', { category_id: MUTATION, name: 'Shorts', parent_id: null })
+  assertEquals(top.calls, [{ rpc: 'create_project_category', args: { category_id: MUTATION, name: 'Shorts' } }])
+  const moved = await callTool('move_project_category', { category_id: MUTATION, parent_id: null })
+  assertEquals(moved.calls, [{ rpc: 'move_project_category', args: { category_id: MUTATION, parent_id: null } }])
 })
 
 Deno.test('category name limits count Unicode characters rather than UTF-16 units', async () => {
@@ -415,6 +427,10 @@ Deno.test('invalid input is rejected before any Supabase call', async () => {
     ['share_project', { project_id: PROJECT, member_id: MEMBER, role: 'owner' }],
     ['create_project_category', { name: '   ' }],
     ['rename_project_category', { category_id: MUTATION, name: 'x'.repeat(161) }],
+    ['create_project_category', { name: 'Shorts', parent_id: 'Videos' }],
+    // A move says where to, so a call that forgot the parent never puts a category at the top.
+    ['move_project_category', { category_id: MUTATION }],
+    ['move_project_category', { category_id: MUTATION, parent_id: 'not-a-uuid' }],
     ['set_project_category_archived', { category_id: 'not-a-uuid', archived: true }],
     ['set_project_category_membership', { category_id: MUTATION, project_id: PROJECT, included: 'true' }],
     ['set_project_categories', { project_id: PROJECT, category_ids: ['not-a-uuid'] }],

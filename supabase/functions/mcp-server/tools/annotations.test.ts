@@ -22,6 +22,7 @@ const DESTRUCTIVE = [
   'delete_file',
   'leave_project',
   'move_file',
+  'move_project_category',
   'rename_project',
   'rename_project_category',
   'resolve_comment',

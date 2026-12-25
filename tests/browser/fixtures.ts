@@ -39,7 +39,7 @@ export const test = base.extend<{ appErrors: AppErrors }>({
       const at = () => (Date.now() - started) / 1000
       context.on("weberror", (webError) => {
         const error = webError.error()
-        if (notTheApps(error)) return
+        if (notTheApps(error, webError.page()?.url())) return
         shown.push({ kind: "uncaught", text: `${error.name}: ${error.message}`, stack: error.stack, where: webError.page()?.url() ?? "a page", at: at() })
       })
       await context.exposeBinding(REPORT, (_source, found: Found) => void shown.push({ kind: "on screen", ...found, at: at() }))
@@ -61,9 +61,13 @@ export const test = base.extend<{ appErrors: AppErrors }>({
  * that blocks service workers (playwright.config.ts) runs in every frame, and
  * it throws in a sandboxed one, such as a note's preview. WebKit identifies
  * this script as web-inspector bootstrap code and may append the stack that
- * mounted the frame.
+ * mounted the frame. WebKit also reports a request that leaving the page cut
+ * short as one that access control refused, though it was to the page's own
+ * origin, which access control never refuses.
  */
-function notTheApps(error: Error) {
+function notTheApps(error: Error, page?: string) {
+  const refused = /^Fetch API cannot load (https?:\/\/\S+) due to access control checks\.$/.exec(error.message)?.[1]
+  if (refused && page && URL.canParse(page) && new URL(refused).origin === new URL(page).origin) return true
   const frames = (error.stack ?? "").split("\n").filter((line) => /^\s+at /.test(line))
   if (error.message === "Service Worker is disabled because the context is sandboxed and lacks the 'allow-same-origin' flag"
     && frames[0]?.includes("(web-inspector://bootstrap.js:")) return true
