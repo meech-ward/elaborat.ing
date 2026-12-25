@@ -19,9 +19,6 @@ final class App: UIResponder, UIApplicationDelegate {
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   private static let restorationType = "ing.elaborat.mobile.window"
   var window: UIWindow?
-  #if DEBUG && GUEST_FIXTURE
-    private var assets: GuestAssets?
-  #endif
   private(set) weak var navigation: Navigation?
 
   func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
@@ -46,9 +43,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let root = Bundle.main.url(forResource: "Guest", withExtension: "bundle") else {
           throw WorkspaceFailure.configuration
         }
-        let server = try GuestAssets(directory: root)
-        assets = server
-        server.start { [weak navigation] problem in
+        try GuestServer.shared.start(directory: root) { [weak navigation] problem in
           if let problem {
             navigation?.loadingFailed(problem)
           }

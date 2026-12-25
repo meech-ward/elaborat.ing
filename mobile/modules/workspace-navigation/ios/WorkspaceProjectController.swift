@@ -29,20 +29,25 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
   var importDocument: (() -> Void)?
   private var canManage = false
   private var rows: [Row] = []
-  var openPath: String? {
-    didSet {
-      guard openPath != oldValue, isViewLoaded else { return }
-      for index in tableView.indexPathsForVisibleRows ?? [] where rows.indices.contains(index.row) {
-        if let cell = tableView.cellForRow(at: index) {
-          mark(cell, path: rows[index.row].path)
-        }
+  private var openPath: String?
+  private var sidebar = false
+
+  func showSelection(_ path: String?, inSidebar: Bool) {
+    guard path != openPath || sidebar != inSidebar else { return }
+    openPath = path
+    sidebar = inSidebar
+    guard isViewLoaded else { return }
+    for index in tableView.indexPathsForVisibleRows ?? [] where rows.indices.contains(index.row) {
+      if let cell = tableView.cellForRow(at: index) {
+        mark(cell, row: rows[index.row])
       }
     }
   }
 
-  private func mark(_ cell: UITableViewCell, path: String) {
-    let current = openPath == path
-    cell.accessoryType = current ? .checkmark : .disclosureIndicator
+  private func mark(_ cell: UITableViewCell, row: Row) {
+    let current = openPath == row.path
+    let pushes = !sidebar || row.kind == "folder"
+    cell.accessoryType = current ? .checkmark : (pushes ? .disclosureIndicator : .none)
     if current {
       cell.accessibilityTraits.insert(.selected)
     }
@@ -350,7 +355,7 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
         }
       content.image = UIImage(systemName: symbol)
       label = "\(name), \(type)"
-      mark(cell, path: path)
+      mark(cell, row: row)
     }
     cell.contentConfiguration = content
     cell.accessibilityLabel = label

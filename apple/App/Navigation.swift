@@ -14,7 +14,15 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
   lazy var comments = Comments(workspace: workspace)
   private lazy var recovery = DraftRecovery(workspace: workspace)
   private var animated: Bool { view.window != nil && !UIAccessibility.isReduceMotionEnabled }
-  private var folders: [Folder] { viewControllers.compactMap { $0 as? Folder } }
+  private var browser: UINavigationController { split?.browser ?? self }
+  private var current: UIViewController? {
+    topViewController is EmptyDetail ? browser.topViewController : topViewController
+  }
+  private var folders: [Folder] {
+    // A project reached via global search keeps its result page underneath it.
+    let levels = (split?.browser?.viewControllers ?? []) + viewControllers
+    return levels.compactMap { $0 as? Folder }
+  }
 
   init(workspace: Workbench) {
     self.workspace = workspace
@@ -71,12 +79,26 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
     fallback?.cancel()
     pendingRoute = nil
     route = .page("/")
-    setViewControllers([WebPage(workspace, path: "/", standalone: true)], animated: false)
+    install([projects], detail: [WebPage(workspace, path: "/", standalone: true)], animated: false)
   }
 
   func manage() {
-    guard topViewController === projects else { return }
+    guard current === projects else { return }
     pushViewController(WebPage(workspace, path: "/"), animated: animated)
+  }
+
+  private func install(_ levels: [UIViewController], detail: [UIViewController], animated: Bool) {
+    if let split, let browser = split.browser {
+      if browser.viewControllers != levels {
+        browser.setViewControllers(levels, animated: animated && detail.isEmpty && topViewController === split.empty)
+      }
+      let selection = [split.empty] + detail
+      if viewControllers != selection { setViewControllers(selection, animated: animated) }
+      split.reflow()
+    }
+    else {
+      setViewControllers(levels + detail, animated: animated)
+    }
   }
 
   func openFile(_ file: String, project: UUID) {
@@ -119,11 +141,8 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
     fallback?.cancel()
     switch next {
     case .projects:
-      if viewControllers.first !== projects {
-        setViewControllers([projects], animated: false)
-      }
-      else if topViewController !== projects {
-        popToRootViewController(animated: animated)
+      if current !== projects {
+        install([projects], detail: [], animated: animated && browser.viewControllers.first === projects)
       }
       awaitLibrary()
     case .page(let path):
@@ -131,7 +150,7 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
         page.update(path)
         return
       }
-      setViewControllers([projects, WebPage(workspace, path: path)], animated: animated)
+      install([projects], detail: [WebPage(workspace, path: path)], animated: animated)
     case .project(let id, let file):
       if last == .page("/search"), let search = topViewController as? WebPage {
         let destination: UIViewController
@@ -141,7 +160,7 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
         else {
           destination = Folder(workspace, project: id, title: "Project", path: "")
         }
-        setViewControllers([projects, search, destination], animated: animated)
+        install([projects], detail: [search, destination], animated: animated)
         return
       }
       let existing = folders.filter { $0.project == id }
@@ -153,11 +172,18 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
         editor = nil
       }
       if file == nil, let folder = existing.last {
-        if editor != nil, case .project(_, .some) = last { popToViewController(folder, animated: animated) }
+        if editor != nil, case .project(_, .some) = last {
+          if folder.navigationController === self {
+            popToViewController(folder, animated: animated)
+          }
+          else {
+            popToRootViewController(animated: animated)
+          }
+        }
         return
       }
       // A file opened by this list returns to that exact list, including a
-      // folder search. A link or sidebar change needs the new file's ancestors.
+      // folder search. A deep link may need a different set of ancestors.
       if let file, let editor, editor.requestedPath == file {
         editor.follow(file)
         return
@@ -174,15 +200,23 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
         pushViewController(Editor(workspace, path: file), animated: animated)
         return
       }
-      let stack = ([""] + next.ancestors).map { path in
-        existing.first { $0.path == path } ?? Folder(workspace, project: id, title: "Project", path: path)
+      let stack: [Folder]
+      if let file, existing.last?.lists(file) == true {
+        // A search can include files several levels down. Keep the user's
+        // current query even when replacing a previously selected detail.
+        stack = existing
       }
-      var controllers: [UIViewController] = [projects] + stack
+      else {
+        stack = ([""] + next.ancestors).map { path in
+          existing.first { $0.path == path } ?? Folder(workspace, project: id, title: "Project", path: path)
+        }
+      }
+      var detail: [UIViewController] = []
       if let file {
         editor?.follow(file)
-        controllers.append(editor ?? Editor(workspace, path: file))
+        detail.append(editor ?? Editor(workspace, path: file))
       }
-      setViewControllers(controllers, animated: editor == nil && animated)
+      install([projects] + stack, detail: detail, animated: editor == nil && animated)
     }
   }
 
@@ -191,7 +225,7 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
     fallback = Task { [weak self] in
       do { try await Task.sleep(for: .seconds(12)) }
       catch { return }
-      guard let self, route == .projects, topViewController === projects else { return }
+      guard let self, route == .projects, current === projects else { return }
       projects.showLoadingProblem("Projects are taking longer than usual to load.")
     }
   }
@@ -204,7 +238,7 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
   func libraryChanged(_ page: LibraryPage?) {
     guard route == .projects || pendingRoute?.destination == .projects else { return }
     guard let page else {
-      if route == .projects, topViewController === projects { projects.reset() }
+      if route == .projects, current === projects { projects.reset() }
       return
     }
     fallback?.cancel()
@@ -216,12 +250,11 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
   }
 
   func statusChanged(_ status: ProjectStatus) {
-    split?.statusChanged(status)
     for folder in folders where folder.project == status.projectId { folder.statusChanged() }
   }
 
   func catalogChanged(_ catalog: Catalog?) {
-    split?.refresh()
+    split?.reflow()
     for folder in folders where catalog == nil || folder.project == catalog?.projectId { folder.refresh() }
   }
 
@@ -238,18 +271,33 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
     animated: Bool
   ) {
     if !(controller is Editor) {
-      setNavigationBarHidden((controller as? WebPage)?.standalone == true, animated: animated)
+      navigationController.setNavigationBarHidden(
+        controller is EmptyDetail || (controller as? WebPage)?.standalone == true,
+        animated: animated
+      )
     }
   }
 
   func navigationController(
     _ navigationController: UINavigationController,
-    didShow controller: UIViewController,
+    didShow shown: UIViewController,
     animated: Bool
   ) {
+    guard split?.movingBrowser != true else { return }
+    if navigationController !== self {
+      guard navigationController === split?.browser else { return }
+      if topViewController is Editor, shown === projects {
+        popToRootViewController(animated: false)
+        return
+      }
+      guard topViewController is EmptyDetail else {
+        applyGesturePolicy()
+        return
+      }
+    }
+    guard let controller = current else { return }
     let departed = lastShown
     lastShown = controller
-    if controller === projects || controller is WebPage { split?.reset() }
     applyGesturePolicy()
     if !(controller is Editor || controller is WebPage) { park() }
     // WebKit can publish the file and its draft key during the push. Recheck
@@ -297,7 +345,17 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
   func applyGesturePolicy() {
     split?.reflow()
     let editor = topViewController as? Editor
-    let allowed = viewControllers.count > 1 && (editor?.canLeave ?? true)
+    if let browser = split?.browser {
+      let locked = editor?.canLeave == false
+      if let level = browser.topViewController as? Folder {
+        level.navigationItem.hidesBackButton = locked
+      }
+      let allowPop = !locked && browser.viewControllers.count > 1
+      browser.interactivePopGestureRecognizer?.isEnabled = allowPop
+      if #available(iOS 26, *) { browser.interactiveContentPopGestureRecognizer?.isEnabled = allowPop }
+    }
+    let standalone = (topViewController as? WebPage)?.standalone == true
+    let allowed = viewControllers.count > 1 && !standalone && (editor?.canLeave ?? true)
     interactivePopGestureRecognizer?.isEnabled = allowed
     if #available(iOS 26, *) { interactiveContentPopGestureRecognizer?.isEnabled = allowed && editor == nil }
   }
@@ -317,7 +375,7 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
     recovery.check(nil, presenter: nil)
     projects.reset()
     if presentedViewController != nil { dismiss(animated: false) }
-    if topViewController !== projects { setViewControllers([projects], animated: false) }
+    if current !== projects { install([projects], detail: [], animated: false) }
     if canResume && draft == nil { return true }
     projects.title = "Recovery"
     let message =
@@ -329,7 +387,7 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
   }
 
   func retryStart(fromHome: Bool = false) {
-    if topViewController === projects {
+    if current === projects {
       projects.reset()
       awaitLibrary()
     }
@@ -343,7 +401,7 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
 
   func loadingFailed(_ message: String) {
     fallback?.cancel()
-    if topViewController === projects, !workspace.ready {
+    if current === projects, !workspace.ready {
       projects.reset()
       projects.showLoadingProblem(message)
       return

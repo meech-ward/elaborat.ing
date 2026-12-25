@@ -47,15 +47,16 @@ popping. Downloaded shares use per-operation folders under a per-launch
 directory. All windows share that launch identity. Sweep only abandoned
 exports and leave unrelated temporary files alone.
 
-**iPad navigation today.** The secondary navigation controller keeps the
-complete Projects to folder to file stack across size changes. A wide
-document also has a browsing sidebar with its own query and scroll position.
-This keeps the editor attached across compact, wide and Focus transitions.
-It also means that returning from the document shows a full-width folder
-and can restore a different list position from the sidebar. A persistent
-primary browser would need to transfer the selected folder, query, visible
-row and pending edits across collapse and expansion without duplicating
-the live editor. Track that work in the [task queue](tasks.md#small-things).
+**iPad navigation.** Keep one Projects and folder hierarchy per scene.
+In a regular window at least 820 points wide with standard text sizes,
+put that hierarchy in the primary column. The detail starts with an empty
+selection. A file replaces the selection, a link adds a visit and Back
+returns to the previous visit or clears the selection. Focus and drawing
+temporarily hide the primary column. Narrow windows and accessibility
+text use one stack. Move the same browsing controllers on resize so each
+query and scroll position has one owner. Keep the live editor in its
+navigation controller throughout. A resize must never issue a route
+change, resolve a draft or open a second copy of a document.
 
 A native Insert tap asks the editor for the current block boundary before
 dismissing the keyboard. The isolated preview can report a position for a

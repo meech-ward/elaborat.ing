@@ -20,12 +20,14 @@ final class Projects: UITableViewController, UISearchResultsUpdating, UISearchCo
   private var request: Task<Void, Never>?
   private var filtering: Task<Void, Never>?
   private var loading = UIActivityIndicatorView(style: .medium)
-  private var navigation: Navigation? { navigationController as? Navigation }
+  private var navigation: Navigation? { workspace.navigation }
 
   init(_ workspace: Workbench) {
     self.workspace = workspace
     super.init(style: .insetGrouped)
     title = "Projects"
+    // A collapsed split view can otherwise offer Back to its empty primary.
+    navigationItem.hidesBackButton = true
     navigationItem.backButtonDisplayMode = .minimal
   }
 
@@ -217,7 +219,7 @@ final class Projects: UITableViewController, UISearchResultsUpdating, UISearchCo
 
   func didDismissSearchController(_ searchController: UISearchController) {
     if #unavailable(iOS 26) { navigationItem.searchController = nil }
-    if let page, navigation?.topViewController === self, !page.query.isEmpty {
+    if let page, navigationController?.topViewController === self, !page.query.isEmpty {
       filter(category: page.category, query: "")
     }
   }

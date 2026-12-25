@@ -64,8 +64,12 @@ final class Folder: UIViewController {
     refresh()
   }
 
-  func indicateOpenFile(_ path: String?) {
-    files.openPath = path
+  func indicateOpenFile(_ path: String?, inSidebar: Bool = true) {
+    files.showSelection(path, inSidebar: inSidebar)
+  }
+
+  func lists(_ file: String) -> Bool {
+    listing.rows.contains { $0.path == file }
   }
 
   func statusChanged() {

@@ -1,19 +1,20 @@
 import UIKit
 
-/// UIKit reflows the existing editor when a window resizes. The sidebar has its
-/// own browsing position and shares the document's permission and inventory scope.
+/// Only the browser moves between columns. The editor, its link history and
+/// WebKit stay in Navigation, including during a live window resize.
 final class WorkspaceSplit: UISplitViewController, UISplitViewControllerDelegate {
   private let navigation: Navigation
-  private let browser = UINavigationController()
-  private var project: UUID?
+  private let primary = UINavigationController(rootViewController: UIViewController())
+  let empty = EmptyDetail()
+  private(set) var movingBrowser = false
+  private(set) var browser: UINavigationController?
   private var showingFiles = false
-  private var openPath: String?
-  private var folders: [Folder] { browser.viewControllers.compactMap { $0 as? Folder } }
 
   init(navigation: Navigation) {
     self.navigation = navigation
     super.init(style: .doubleColumn)
     delegate = self
+    primary.delegate = navigation
     preferredSplitBehavior = .tile
     preferredDisplayMode = .secondaryOnly
     displayModeButtonVisibility = .never
@@ -21,7 +22,7 @@ final class WorkspaceSplit: UISplitViewController, UISplitViewControllerDelegate
     minimumPrimaryColumnWidth = 268
     maximumPrimaryColumnWidth = 360
     preferredPrimaryColumnWidthFraction = 0.3
-    setViewController(browser, for: .primary)
+    setViewController(primary, for: .primary)
     setViewController(navigation, for: .secondary)
   }
 
@@ -35,6 +36,7 @@ final class WorkspaceSplit: UISplitViewController, UISplitViewControllerDelegate
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
     if isCollapsed { show(.secondary) }
+    reflow()
   }
 
   override func viewDidLayoutSubviews() {
@@ -43,70 +45,62 @@ final class WorkspaceSplit: UISplitViewController, UISplitViewControllerDelegate
   }
 
   func reflow() {
-    guard isViewLoaded else { return }
-    let workbench = navigation.workspace
-    if !isCollapsed {
-      // A committed pop can return to Projects before the router has
-      // withdrawn the old catalog. Don't recreate a dismissed sidebar.
-      let inProject = navigation.topViewController is Folder || navigation.topViewController is Editor
-      prepareSidebar(inProject ? workbench.catalog : nil)
-    }
-    let hasDocument = workbench.state.map { $0.surface != "canvas" } ?? showingFiles
-    let shouldShow =
+    guard isViewLoaded, !movingBrowser else { return }
+    let wide =
       !isCollapsed && view.bounds.width >= 820 && traitCollection.horizontalSizeClass == .regular
       && !traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-      && navigation.topViewController is Editor && !workbench.focused && !workbench.overlay
-      && hasDocument && project != nil
-    if shouldShow {
-      let path = workbench.state?.path
-      if path != openPath || !showingFiles {
-        openPath = path
-        for folder in folders { folder.indicateOpenFile(path) }
-      }
+    if wide != (browser != nil), !isCollapsed {
+      moveBrowser(toPrimary: wide)
     }
+
+    let workbench = navigation.workspace
+    let editor = navigation.topViewController as? Editor
+    let browsing = navigation.topViewController === empty
+    let folder = browser?.topViewController as? Folder
+    empty.inProject = folder != nil
+    folder?.indicateOpenFile(editor?.requestedPath)
+    let showDetail =
+      editor != nil && folder != nil && workbench.state?.surface != "canvas"
+      && !workbench.focused && !workbench.overlay
+    let shouldShow = browser != nil && (browsing || showDetail)
     guard showingFiles != shouldShow else { return }
     showingFiles = shouldShow
     preferredDisplayMode = shouldShow ? .oneBesideSecondary : .secondaryOnly
   }
 
-  // In compact width UIKit stacks the document navigation controller on
-  // the primary one. Replacing that stack can remove the live editor.
-  private func prepareSidebar(_ catalog: Catalog?) {
-    if let catalog, project != catalog.projectId {
-      project = catalog.projectId
-      let paths = navigation.viewControllers.compactMap { ($0 as? Folder)?.path }
-      let stack = (paths.isEmpty ? [""] : paths).map {
-        Folder(navigation.workspace, project: catalog.projectId, title: catalog.title ?? "Project", path: $0)
+  // Detach before adopting. In particular, never replace the primary stack
+  // after UIKit has pushed the secondary navigation controller onto it.
+  private func moveBrowser(toPrimary: Bool) {
+    guard !movingBrowser, toPrimary != (browser != nil) else { return }
+    movingBrowser = true
+    defer { movingBrowser = false }
+    if toPrimary {
+      let levels = navigation.viewControllers.prefix { $0 is Projects || $0 is Folder }
+      guard levels.first is Projects else { return }
+      let detail = navigation.viewControllers.dropFirst(levels.count)
+      navigation.setViewControllers([empty] + detail, animated: false)
+      primary.setViewControllers(Array(levels), animated: false)
+      browser = primary
+    }
+    else {
+      let levels = primary.viewControllers
+      for case let folder as Folder in levels {
+        folder.navigationItem.hidesBackButton = false
+        folder.indicateOpenFile(nil, inSidebar: false)
       }
-      browser.setViewControllers(stack, animated: false)
+      primary.setViewControllers([UIViewController()], animated: false)
+      navigation.setViewControllers(levels + navigation.viewControllers.dropFirst(), animated: false)
+      browser = nil
     }
-    else if project == nil && !folders.isEmpty {
-      browser.setViewControllers([UIViewController()], animated: false)
-    }
-  }
-
-  func refresh() {
-    reflow()
-    for folder in folders { folder.refresh() }
-  }
-
-  func statusChanged(_ status: ProjectStatus) {
-    guard project == status.projectId else { return }
-    for folder in folders { folder.statusChanged() }
-  }
-
-  func reset() {
-    guard project != nil else { return }
-    project = nil
-    openPath = nil
-    reflow()
+    navigation.applyGesturePolicy()
   }
 
   func splitViewController(
     _ svc: UISplitViewController,
     topColumnForCollapsingToProposedTopColumn proposedTopColumn: UISplitViewController.Column
   ) -> UISplitViewController.Column {
-    .secondary
+    moveBrowser(toPrimary: false)
+    return .secondary
   }
 
   func splitViewControllerDidCollapse(_ svc: UISplitViewController) {
@@ -114,6 +108,7 @@ final class WorkspaceSplit: UISplitViewController, UISplitViewControllerDelegate
   }
 
   func splitViewControllerDidExpand(_ svc: UISplitViewController) {
+    reflow()
     (navigation.topViewController as? Editor)?.splitLayoutChanged()
   }
 
@@ -122,5 +117,37 @@ final class WorkspaceSplit: UISplitViewController, UISplitViewControllerDelegate
     displayModeForExpandingToProposedDisplayMode proposedDisplayMode: UISplitViewController.DisplayMode
   ) -> UISplitViewController.DisplayMode {
     showingFiles ? .oneBesideSecondary : .secondaryOnly
+  }
+}
+
+final class EmptyDetail: UIViewController {
+  private let prompt = UILabel()
+  var inProject = false {
+    didSet {
+      if inProject != oldValue { updatePrompt() }
+    }
+  }
+
+  override func viewDidLoad() {
+    super.viewDidLoad()
+    view.backgroundColor = .systemBackground
+    navigationItem.backButtonDisplayMode = .minimal
+    prompt.font = .preferredFont(forTextStyle: .title2)
+    prompt.adjustsFontForContentSizeCategory = true
+    prompt.textColor = .secondaryLabel
+    prompt.numberOfLines = 0
+    prompt.textAlignment = .center
+    prompt.translatesAutoresizingMaskIntoConstraints = false
+    view.addSubview(prompt)
+    NSLayoutConstraint.activate([
+      prompt.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
+      prompt.centerYAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerYAnchor),
+      prompt.widthAnchor.constraint(lessThanOrEqualTo: view.layoutMarginsGuide.widthAnchor),
+    ])
+    updatePrompt()
+  }
+
+  private func updatePrompt() {
+    prompt.text = inProject ? "Select a file" : "Select a project"
   }
 }

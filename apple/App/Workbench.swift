@@ -1,3 +1,4 @@
+import SafariServices
 import UIKit
 import WebKit
 import WorkspaceKit
@@ -406,10 +407,22 @@ extension Workbench: WKNavigationDelegate {
         }
       }
     }
-    else if action.navigationType == .linkActivated || action.targetFrame == nil,
-      ["http", "https", "mailto", "tel"].contains(url.scheme?.lowercased())
-    {
-      await UIApplication.shared.open(url)
+    else if action.navigationType == .linkActivated || action.targetFrame == nil {
+      switch url.scheme?.lowercased() {
+      case "http", "https":
+        guard let host = url.host, !host.isEmpty, let navigation,
+          navigation.presentedViewController == nil
+        else { return .cancel }
+        if let link = site.incoming(url) {
+          navigation.open(link)
+        }
+        else {
+          navigation.present(SFSafariViewController(url: url), animated: !UIAccessibility.isReduceMotionEnabled)
+        }
+      case "mailto", "tel":
+        await UIApplication.shared.open(url)
+      default: break
+      }
     }
     return .cancel
   }

@@ -28,7 +28,7 @@ mkdir -p "$stage/apple" "$stage/mobile/modules/workspace-navigation"
 rsync -a --exclude=.build --exclude=xcuserdata --exclude=.swiftpm \
   apple/{App,Configuration,Elaborating.xcodeproj,WorkspaceKit} "$stage/apple/"
 rsync -a mobile/modules/workspace-navigation/ios "$stage/mobile/modules/workspace-navigation/"
-cp experiments/SwiftShell/App/GuestAssets.swift "$stage/apple/App/"
+cp experiments/SwiftShell/App/GuestAssets.swift apple/QA/GuestServer.swift "$stage/apple/App/"
 # The lab packager verifies browser-test settings and disconnects the local backend.
 guest="$stage/apple/App/Guest.bundle"
 if ! cmp -s "$guest/index.html" dist/index.html; then
@@ -43,8 +43,6 @@ mkdir -p "$guest/s"
 cp mobile/.maestro/fixtures/c5-{comments,library,library-change,slow-library}.html "$guest/s/"
 cp apple/QA/c5-provider.html "$guest/s/"
 cp "$guest/s/c5-library.html" "$guest/s/c5-startup.html"
-# The isolated loopback fixture binds a single port per process.
-plutil -replace UIApplicationSceneManifest.UIApplicationSupportsMultipleScenes -bool NO "$stage/apple/Configuration/Info.plist"
 plutil -replace CFBundleDisplayName -string 'elaborat.ing QA' "$stage/apple/Configuration/Info.plist"
 plutil -insert NSAppTransportSecurity -json '{"NSAllowsLocalNetworking":true}' "$stage/apple/Configuration/Info.plist"
 cd "$stage/apple"
