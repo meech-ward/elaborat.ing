@@ -252,6 +252,8 @@ function collectMdx(tree: unknown, source: string, catalog: readonly ComponentDe
       const range = offsets(typed);
       if (range) texts.push({ range, within });
     }
+    if (typed.type === "table")
+      for (const { at } of emptyCells(source, typed)) texts.push({ range: { from: at, to: at }, within });
     if (typed.type === 'code' && typeof typed.value === 'string') {
       const range = offsets(typed);
       if (range) {
@@ -388,6 +390,22 @@ const editableChildNames = new Set([
   'ul', 'ol', 'li', 'blockquote', 'details', 'summary', 'figcaption', 'figure',
   'table', 'thead', 'tbody', 'tr', 'td', 'th',
 ]);
+
+/**
+ * A table's empty cells, `| |`, and where text goes in each: where a cell's
+ * text starts in a table laid out by Format, so a cell whose text was deleted
+ * is the same place, and keeps the caret (SourceDraftStore.cell).
+ */
+function emptyCells(source: string, table: unknown): { cell: { children: unknown[] }; at: number }[] {
+  const { align, children: rows } = table as { align?: (string | null)[]; children: { children: ({ children: unknown[] } & Positioned)[] }[] };
+  return rows.flatMap((row) => row.children.flatMap((cell, column) => {
+    const range = cell.children.length ? null : offsets(cell);
+    if (!range) return [];
+    const [, bar, space] = /^(\|?)([ \t]*)/.exec(source.slice(range.from, range.to))!;
+    const before = align?.[column] === 'right' ? space.length - 1 : align?.[column] === 'center' ? Math.floor(space.length / 2) : 1;
+    return [{ cell, at: range.from + bar.length + Math.max(0, Math.min(before, space.length)) }];
+  }));
+}
 
 function emptyChildInsertion(source: string, component: SourceRange): number | undefined {
   const raw = source.slice(component.from, component.to);
@@ -588,6 +606,8 @@ function markPlugin(
       slotByRange.set(`${slot.from}:${slot.to}`, slot.index);
     const insideUnsupported = (from: number, to: number): boolean =>
       unsupportedRanges.some((range) => from >= range.from && to <= range.to);
+    const isLiteral = (from: number, to: number): boolean =>
+      slots.some((slot) => slot.editableChildren && from >= slot.from && to <= slot.to);
     // Ranges already wrapped: `visit` descends into the replacement children,
     // so without this the new child text node would wrap itself forever.
     const wrapped = new Set<string>();
@@ -610,6 +630,16 @@ function markPlugin(
         typed.children = [];
         return;
       }
+      if (typed.type === 'table')
+        for (const { cell, at } of emptyCells(source, typed)) {
+          if (insideUnsupported(at, at)) continue;
+          cell.children = [{ type: 'mdxJsxTextElement', name: 'SourceText', attributes: [
+            { type: 'mdxJsxAttribute', name: 'from', value: expressionLiteral(String(at)) },
+            { type: 'mdxJsxAttribute', name: 'to', value: expressionLiteral(String(at)) },
+            { type: 'mdxJsxAttribute', name: 'expected', value: '' },
+            ...(isLiteral(at, at) ? [{ type: 'mdxJsxAttribute', name: 'literal', value: null }] : []),
+          ], children: [] }];
+        }
       if (typed["type"] === "text") {
         const value = typed["value"];
         if (typeof value !== "string" || value.trim() === "") return;
@@ -650,7 +680,7 @@ function markPlugin(
             value: source.slice(from, to),
           },
         ];
-        if (slots.some(slot => slot.editableChildren && from >= slot.from && to <= slot.to)) {
+        if (isLiteral(from, to)) {
           (typed.attributes as unknown[]).push({ type: 'mdxJsxAttribute', name: 'literal', value: null });
         }
         typed["children"] = [
