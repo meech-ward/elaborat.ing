@@ -1407,6 +1407,8 @@ function onParentMessage(event: MessageEvent): void {
     commentMarks = message;
     applyCommentMarks();
     if (!message.canComment) resetCommentReports();
+    // Text may have been selected before comments were on.
+    else reportSelection();
     return;
   }
   if (message.kind === "comment-reveal") {
@@ -1785,7 +1787,6 @@ function scheduleMarkerReport(): void {
 // Lines move when the frame changes size and when the document changes (a
 // mutation observer: a resize observer here would trip over the frame's own).
 new MutationObserver(scheduleMarkerReport).observe(document.body, { childList: true, subtree: true, characterData: true });
-window.addEventListener("resize", scheduleMarkerReport, { passive: true });
 void document.fonts.ready.then(scheduleMarkerReport);
 
 const canComment = () => Boolean(activeSession && fluidEditor && commentMarks?.canComment);
@@ -1801,8 +1802,16 @@ function frameRect(rect: DOMRect): FrameRect {
   return { top: Math.round(rect.top), left: Math.round(rect.left), bottom: Math.round(rect.bottom), right: Math.round(rect.right) };
 }
 
+/** Where the note's text ends at the right, by the block holding `node`: the parent puts Comment beside it, never over words. */
+function columnEdge(node: Node): number {
+  const dom = fluidEditor!.view.dom;
+  let block = node instanceof Element ? node : node.parentElement;
+  while (block && block.parentElement !== dom) block = block.parentElement;
+  return Math.round((block ?? dom).getBoundingClientRect().right);
+}
+
 /** The selected text as document positions and where it is on screen, or null when nothing is selected there. */
-function selectedText(): { range: { from: number; to: number }; rect: FrameRect } | null {
+function selectedText(): { range: { from: number; to: number }; rect: FrameRect; edge: number } | null {
   const selection = document.getSelection();
   const view = fluidEditor?.view;
   if (!view || !selection || selection.isCollapsed || selection.rangeCount === 0) return null;
@@ -1817,6 +1826,7 @@ function selectedText(): { range: { from: number; to: number }; rect: FrameRect 
     return {
       range: { from: inNote(Math.min(anchor, head)), to: inNote(Math.max(anchor, head)) },
       rect: frameRect(range.getBoundingClientRect()),
+      edge: columnEdge(selection.focusNode!),
     };
   } catch {
     return null;
@@ -1853,7 +1863,7 @@ function reportSelection(): void {
   const key = JSON.stringify(selected);
   if (key === reportedSelection) return;
   reportedSelection = key;
-  postToParent({ kind: "comment-selection", session: activeSession, revision: activeRevision, range: selected?.range ?? null, rect: selected?.rect ?? null });
+  postToParent({ kind: "comment-selection", session: activeSession, revision: activeRevision, range: selected?.range ?? null, rect: selected?.rect ?? null, edge: selected?.edge ?? null });
 }
 
 let hoveredHeading: Element | null = null;
@@ -1862,18 +1872,21 @@ function reportHeading(heading: Element | null): void {
   hoveredHeading = heading;
   let pos: number | null = null;
   let rect: FrameRect | null = null;
-  if (heading) {
+  let edge: number | null = null;
+  // An empty heading is a line to type in: there is nothing to comment on yet.
+  if (heading?.textContent.trim()) {
     try {
       pos = fluidEditor.inNote(fluidEditor.view.posAtDOM(heading, 0));
-      // Beside the heading's words, not its full-width box.
+      // By the heading's first line.
       const words = document.createRange();
       words.selectNodeContents(heading);
-      rect = frameRect(words.getBoundingClientRect());
+      rect = frameRect(words.getClientRects()[0] ?? heading.getBoundingClientRect());
+      edge = columnEdge(heading);
     } catch {
       pos = null;
     }
   }
-  postToParent({ kind: "comment-heading", session: activeSession, revision: activeRevision, pos, rect: pos === null ? null : rect });
+  postToParent({ kind: "comment-heading", session: activeSession, revision: activeRevision, pos, rect: pos === null ? null : rect, edge: pos === null ? null : edge });
 }
 
 /** Comments were turned off (a viewer, or offline): forget what was reported. */
@@ -1906,6 +1919,7 @@ function scheduleMovedReport(): void {
   });
 }
 window.addEventListener("scroll", scheduleMovedReport, { passive: true });
+window.addEventListener("resize", scheduleMovedReport, { passive: true });
 // A link in the note opens through the app: a file in the project in a tab, a
 // web page in a new browser tab. The frame never navigates itself, and a link
 // to a heading of this note scrolls to it. Clicks a component handled itself

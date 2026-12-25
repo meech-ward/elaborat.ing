@@ -212,6 +212,20 @@ describe('checkChildMessage', () => {
       { ...valid, data: { ...valid.data, message: 'x'.repeat(2001) } },
     ]) expect(checkChildMessage(invalid).ok).toBe(false);
   });
+  test('what is commented on says where it is and where the text column ends', () => {
+    const base = { session: 'session-1234', revision: 7, rect: { top: 1, left: 2, bottom: 3, right: 4 }, edge: 740 };
+    const check = (data: object) => checkChildMessage({ data, source: FRAME, expectedSource: FRAME, session: 'session-1234', revision: 7 }).ok;
+    for (const message of [
+      { ...base, kind: 'comment-selection', range: { from: 1, to: 5 } },
+      { ...base, kind: 'comment-heading', pos: 1 },
+    ]) {
+      const { edge, ...withoutEdge } = message;
+      expect(check(message)).toBe(true);
+      expect(check({ ...message, rect: null, edge: null })).toBe(true);
+      expect(check(withoutEdge)).toBe(false);
+      expect(check({ ...message, edge: String(edge) })).toBe(false);
+    }
+  });
   test('accepts a well-formed edit from the known frame', () => {
     const result = checkChildMessage({
       data: proseEdit(),
