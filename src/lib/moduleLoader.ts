@@ -41,13 +41,15 @@ export function moduleLoader<T extends object>(load: () => Promise<T>): ModuleLo
 }
 
 /**
- * Stylesheets that did not load. Vite asks for each only once, and then shows
- * the part that needs it without it, so the next part to load asks again first.
+ * The app's own stylesheets that did not load. Vite asks for each only once,
+ * and then shows the part that needs it without it, so the next part to load
+ * asks again first. One that a note's author or a browser extension links to
+ * is theirs: no part needs it, and a note's frame may not load any.
  */
 const failedStyles = new Set<HTMLLinkElement>()
 if (typeof window !== "undefined") {
   window.addEventListener("error", ({ target }) => {
-    if (target instanceof HTMLLinkElement && target.rel === "stylesheet") failedStyles.add(target)
+    if (target instanceof HTMLLinkElement && target.rel === "stylesheet" && target.href.startsWith(`${window.origin}${import.meta.env.BASE_URL}assets/`)) failedStyles.add(target)
   }, true)
 }
 
