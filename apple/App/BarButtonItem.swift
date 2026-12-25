@@ -13,9 +13,13 @@ extension UIBarButtonItem {
   }
 
   convenience init(label: String, symbol: String, menu: UIMenu) {
-    let image = UIImage(systemName: symbol)
-    self.init(image: image, menu: menu)
+    self.init(image: UIImage(systemName: symbol), menu: nil)
     accessibilityLabel = label
-    menuRepresentation = UIMenu(title: label, image: image, children: menu.children)
+    updateMenu(menu)
+  }
+
+  func updateMenu(_ content: UIMenu) {
+    menu = content
+    menuRepresentation = UIMenu(title: accessibilityLabel ?? content.title, image: image, children: content.children)
   }
 }

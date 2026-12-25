@@ -59,7 +59,7 @@ struct DocumentState: Decodable, Equatable {
   let path, title: String
   let status, surface: String?
   let dirty, saveEnabled: Bool
-  let canInsert, sourceInput: Bool?
+  let canInsert, sourceInput, loading: Bool?
   let actions: [Action]
 }
 

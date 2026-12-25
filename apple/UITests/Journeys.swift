@@ -400,15 +400,20 @@ final class Journeys: XCTestCase {
     XCTAssertTrue(app.buttons["Done"].waitForNonExistence(timeout: 6))
   }
 
-  private func createItem(_ kind: String, name: String) {
+  private func createItem(_ kind: String, name: String, submitWithReturn: Bool = false) {
     let add = app.buttons["Add to project"]
     let input = app.alerts.textFields.firstMatch
     XCTAssertTrue(add.wait(for: \.isEnabled, toEqual: true, timeout: 10))
     add.tap()
     XCTAssertTrue(app.buttons["Import from Files"].waitForExistence(timeout: 6))
     app.buttons[kind].tap()
-    input.typeText(name)
-    app.alerts.buttons["Create"].tap()
+    if submitWithReturn {
+      input.typeText(name + "\n")
+    }
+    else {
+      input.typeText(name)
+      app.alerts.buttons["Create"].tap()
+    }
     XCTAssertTrue(app.alerts.firstMatch.waitForNonExistence(timeout: 8))
   }
 
@@ -909,14 +914,16 @@ final class Journeys: XCTestCase {
       guest.tap()
       XCTAssertTrue(file("welcome.mdx").waitForExistence(timeout: 20))
       let name = "Resize " + UUID().uuidString.prefix(5)
-      createItem("New note", name: name)
+      createItem("New note", name: name, submitWithReturn: true)
       let actions = app.buttons["File actions"]
       XCTAssertTrue(actions.waitForExistence(timeout: 20))
       choose("Source")
       let source = target("Source text")
       XCTAssertTrue(source.waitForExistence(timeout: 15))
       source.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
-      _ = softwareKeyboard()
+      // A Stage Manager window can use a hardware keyboard. Check the
+      // editor's own focus state and verify actual text entry below.
+      XCTAssertTrue(app.webViews.buttons["Hide keyboard"].firstMatch.waitForExistence(timeout: 10))
       app.typeText("Lemon tree")
       let line = source.staticTexts["Lemon tree"].firstMatch
       XCTAssertTrue(line.waitForExistence(timeout: 10))

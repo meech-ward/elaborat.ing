@@ -10,6 +10,11 @@ final class Editor: UIViewController {
   private let controls = WorkspaceEdgeControls()
   private var keyboardLimit: NSLayoutConstraint?
   private let documentTitle = DocumentTitle()
+  private let fileActions = UIBarButtonItem(
+    label: "File actions",
+    symbol: "ellipsis.circle",
+    menu: UIMenu(children: [])
+  )
   private let material = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
   private let fade = CAGradientLayer()
   private let spinner = UIActivityIndicatorView(style: .medium)
@@ -541,7 +546,11 @@ final class Editor: UIViewController {
     if let newWindow = (navigationController as? Navigation)?.newWindowAction { commands.append(newWindow) }
     let menu = UIMenu(title: state.status ?? "", children: commands)
     controls.fileMenu = menu
-    var items = [UIBarButtonItem(label: "File actions", symbol: "ellipsis.circle", menu: menu)]
+    // Loading and save status can change while UIKit is presenting this menu.
+    // Keep the anchor in the bar and refresh both the menu and its overflow copy.
+    fileActions.updateMenu(menu)
+    fileActions.isEnabled = state.loading != true
+    var items = [fileActions]
     if insertInBar, state.canInsert == true {
       let insert = UIBarButtonItem(label: "Insert block", symbol: "plus") { [weak self] _ in
         self?.session.send("insert", scope: state.scope)

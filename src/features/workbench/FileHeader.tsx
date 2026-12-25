@@ -53,6 +53,7 @@ export function FileHeader({
   actions,
   status: suppliedStatus,
   canInsert = false,
+  loading = false,
 }: {
   path: string;
   active: boolean;
@@ -64,15 +65,17 @@ export function FileHeader({
   actions: readonly MenuEntry[];
   status?: string;
   canInsert?: boolean;
+  /** The placeholder keeps Back available while the editor loads its actions. */
+  loading?: boolean;
 }) {
   const { storedStatus, accessNotice } = useFileStatus(path);
-  const status = suppliedStatus ?? (save ? "Unsaved" : storedStatus);
+  const status = loading ? "Loading…" : suppliedStatus ?? (save ? "Unsaved" : storedStatus);
   const showHistory = useFileHistory();
   const fileActions = showHistory ? [...actions, { label: "Version history", onSelect: () => showHistory(path) }] : actions;
   useFileActions(path, fileActions);
   const comments = useRef<HTMLDivElement>(null);
   const viewChanged = useRef(false);
-  const native = useNativeFileHeader({ path, active, view, save, status, canInsert, actions: fileActions,
+  const native = useNativeFileHeader({ path, active, view, save, status, canInsert, loading, actions: fileActions,
     comments: accessNotice ? undefined : () => comments.current?.querySelector<HTMLButtonElement>("[data-comments-toggle]")?.click() });
   const desktop = useDesktopFrame();
   const headerElement = useRef<HTMLDivElement>(null);
@@ -130,7 +133,7 @@ export function FileHeader({
         choice={choice}
         contentProps={{ align: "end", "aria-label": "File actions", finalFocus: () => !viewChanged.current }}
         trigger={
-          <RoundIconButton label="File actions">
+          <RoundIconButton label="File actions" disabled={loading}>
             <MoreHorizontal />
           </RoundIconButton>
         }

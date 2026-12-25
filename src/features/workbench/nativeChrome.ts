@@ -7,7 +7,7 @@ import { observeMobileWorkspaceInput } from "./mobileWorkspaceInput"
 
 export const nativeChrome = () => typeof document !== "undefined" && window === window.top && document.documentElement.dataset.nativeChrome === "1"
 
-type Header = { path: string; active: boolean; view?: FileHeaderView; save: { disabled: boolean; onSave(): void } | null; actions: readonly MenuEntry[]; status: string; canInsert?: boolean; comments?(): void }
+type Header = { path: string; active: boolean; view?: FileHeaderView; save: { disabled: boolean; onSave(): void } | null; actions: readonly MenuEntry[]; status: string; canInsert?: boolean; loading?: boolean; comments?(): void }
 export function useNativeFileHeader(header: Header) {
   const native = nativeChrome()
   const bridge = typeof document !== "undefined" && window === window.top && (native || document.documentElement.dataset.nativeSurface === "1")
@@ -27,6 +27,7 @@ export function useNativeFileHeader(header: Header) {
     const state: ChromeState | null = input.current?.allows() ? { scope, path: value.path, title: value.path.split("/").at(-1) ?? value.path,
       dirty: Boolean(value.save), saveEnabled: Boolean(value.save && !value.save.disabled),
       status: value.status,
+      loading: value.loading || undefined,
       sourceInput: !value.view || value.view.value === "source",
       canInsert: Boolean(value.canInsert && value.view?.value === "rendered"),
       surface: value.view?.names === "canvas" && value.view.value !== "source" ? "canvas" : "document",

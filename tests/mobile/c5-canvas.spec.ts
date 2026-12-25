@@ -15,7 +15,20 @@ for (const path of ["flow.d2", "sketch.excalidraw"]) test(`Source shortcuts neve
   await remote.createProject(id, "Canvas code")
   await remote.saveFiles(id, crypto.randomUUID(), [{ op: "put", path, content }])
   await signedIn(page)
-  await page.goto(new URL(`projects/${id}/${path}`, APP_URL).href)
+  const moduleReady = Promise.withResolvers<void>()
+  await page.route(/\/(?:Diagram|Drawing)View-[^/]+\.js$/, async route => {
+    await moduleReady.promise
+    await route.continue()
+  })
+  const menu = page.getByRole("button", { name: "File actions", exact: true })
+  try {
+    await page.goto(new URL(`projects/${id}/${path}`, APP_URL).href, { waitUntil: "domcontentloaded" })
+    await expect(page.getByRole("button", { name: "Back to files and projects" })).toBeEnabled()
+    await expect(menu).toBeDisabled()
+  } finally {
+    moduleReady.resolve()
+  }
+  await expect(menu).toBeEnabled()
   await showView(page, "Code")
   const editor = page.getByRole("textbox", { name: "Source text" })
   await editor.click()
