@@ -1454,14 +1454,15 @@ The production server's tools are unchanged.
   is out of sight (outside the visible part of the canvas, clear of its
   islands), the view first follows them with Excalidraw's `scrollToContent`:
   they go to the middle at the same zoom, zooming out only as far as it takes
-  to fit them (not below the readable zoom a drawing opens at), over 500 ms
+  to fit them (not below 60%, so they stay readable), over 500 ms
   or at once with reduced motion. When the first element is due, the same
   `scrollToContent` without animation puts the view where the move ends and
   cancels the rest of it (React commits each step of the move in a later
   task, so on a busy page a frame can show no step while it still goes on),
   and the sketch starts once the view holds still. It stays put while the
   person draws a shape or line or edits text, and for 3 s after they last
-  pressed, scrolled or typed on the canvas.
+  pressed, scrolled or typed on the canvas. The first elements on a canvas
+  that was blank show whole instead, as a drawing does when it opens.
 - **Decision: writes take draw's short form.** A drawing written whole is
   mostly what `draw` works out: a 15-shape flow with its labels and arrows
   is about 13,100 characters as full elements, which a model takes about a
