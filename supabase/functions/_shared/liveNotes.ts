@@ -1,118 +1,272 @@
 import * as Y from 'yjs'
 import { z } from 'zod/mini'
 import {
-  applyLiveEdits, createLiveDocument, decodeBytes, encodeBytes, findLiveEdits,
-  hydrateLiveDocument, LIVE_UPDATE_LIMIT, type LiveState, validateLiveDocument,
+  applyLiveEdits,
+  applyTextChanges,
+  decodeBytes,
+  earlierText,
+  encodeBytes,
+  findLiveEdits,
+  hydrateLiveRoom,
+  isFull,
+  LIVE_UPDATE_LIMIT,
+  SEED_CLIENT,
+  seedLiveDocument,
+  validateLiveDocument,
+  writersOf,
+  type LiveRead,
+  type LiveRoom,
 } from '../../../shared/live-note.ts'
+import { textChanges } from '../../../shared/text-merge.ts'
 
 const identity = { project_id: z.uuid(), file_id: z.uuid() }
-const session = { ...identity, session_id: z.uuid() }
-const sequence = z.int().check(z.nonnegative(), z.maximum(Number.MAX_SAFE_INTEGER))
-const label = z.optional(z.string().check(z.maxLength(160)))
+const passage = z.string().check(z.maxLength(2_097_152))
 export const LiveRequest = z.discriminatedUnion('action', [
-  z.strictObject({ action: z.literal('read_text'), ...identity }),
-  z.strictObject({ action: z.literal('read'), ...identity, since_sequence: z.optional(sequence) }),
-  z.strictObject({ action: z.literal('start'), ...identity, base_version: sequence }),
-  z.strictObject({ action: z.literal('update'), ...session, mutation_id: z.uuid(), update: z.string().check(z.maxLength(4_194_304)), label }),
-  z.strictObject({ action: z.literal('edit'), ...session, mutation_id: z.uuid(), base_sequence: sequence, label,
-    edits: z.array(z.strictObject({ expected: z.string().check(z.maxLength(2_097_152)), insert: z.string().check(z.maxLength(2_097_152)) })).check(z.minLength(1), z.maxLength(64)) }),
-  z.strictObject({ action: z.literal('checkpoint'), ...session }),
-  z.strictObject({ action: z.literal('finish'), ...session }),
+  // The note's room: started at an editor's first edit, with saves made outside it taken in.
+  z.strictObject({ action: z.literal('open'), ...identity }),
+  // One tab's typing.
+  z.strictObject({
+    action: z.literal('update'),
+    ...identity,
+    session_id: z.uuid(),
+    mutation_id: z.uuid(),
+    update: z.string().check(z.minLength(1), z.maxLength(4_194_304)),
+  }),
+  // An agent's passage edits, saved as a version.
+  z.strictObject({
+    action: z.literal('edit'),
+    ...identity,
+    mutation_id: z.uuid(),
+    label: z.optional(z.string().check(z.maxLength(160))),
+    edits: z.array(z.strictObject({ expected: passage, insert: passage })).check(z.minLength(1), z.maxLength(64)),
+  }),
 ])
-export type LiveRequest = z.infer<typeof LiveRequest>
+type LiveRequest = z.infer<typeof LiveRequest>
+export type LiveCode =
+  'off' | 'changed' | 'writer' | 'busy' | 'passage' | 'access' | 'archived' | 'limit' | 'account-limit' | 'too-large' | 'invalid' | 'failed'
+export class LiveError extends Error {
+  constructor(
+    readonly code: LiveCode,
+    message: string,
+    readonly status = 409,
+  ) {
+    super(message)
+    this.name = 'LiveError'
+  }
+}
 export type LiveDeps = {
-  userId: string; viaAgent: boolean
+  userId: string
+  /** The agent acting for the person, from the verified token; null in the app. */
+  agentClientId: string | null
   rpc(name: string, args: Record<string, unknown>): Promise<unknown>
   serviceRpc(name: string, args: Record<string, unknown>): Promise<unknown>
-  file(projectId: string, fileId: string): Promise<{ content: string; version: number; path: string } | null>
+  file(projectId: string, fileId: string): Promise<{ content: string; version: number } | null>
 }
-export class LiveError extends Error {
-  constructor(message: string, readonly status = 409) { super(message); this.name = 'LiveError' }
+type Keys = { project_id: string; file_id: string }
+/** Without `version` when the change had arrived already. */
+type Applied = { status: 'applied'; sequence: number; version?: number | null }
+const ATTEMPTS = 6
+
+/** Shared code says what is wrong with an update in plain errors; here they refuse the request for good. */
+function checked<T>(work: () => T): T {
+  try {
+    return work()
+  } catch (error) {
+    throw error instanceof LiveError ? error : new LiveError('invalid', error instanceof Error ? error.message : String(error), 400)
+  }
+}
+
+/** What a failure means to the caller: a code it can act on, and a message that says nothing about the database. */
+export function liveFailure(error: unknown): LiveError {
+  if (error instanceof LiveError) return error
+  const { code, message, details } = (error && typeof error === 'object' ? error : {}) as { code?: string; message?: string; details?: string | null }
+  if (code === '42501') return new LiveError('access', 'This note is unavailable, or changing it needs editor access.', 403)
+  if (code === '55000') return new LiveError('archived', 'This project is archived.')
+  if (code === '54000') return new LiveError('limit', 'A project can hold at most 64 MiB of files.', 413)
+  if (code === 'PT429') return new LiveError('account-limit', message ?? 'Too many requests. Try again in a minute.', 429)
+  if (code === '22023') return new LiveError('invalid', message ?? 'The live note request is malformed.', 400)
+  if (code === 'PT409' && details === 'live_off') return new LiveError('off', 'Live editing is off for this project.')
+  if (code === 'PT409' && details === 'live_writer') return new LiveError('writer', "These edits use another writer's id.")
+  if (code === 'PT409') return new LiveError('changed', 'This note was started again since these edits were made.')
+  return new LiveError('failed', 'The live edit could not be saved. Try again.', 500)
 }
 
 async function requestHash(input: LiveRequest): Promise<string> {
   const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(input)))
-  return [...new Uint8Array(bytes)].map(value => value.toString(16).padStart(2, '0')).join('')
+  return [...new Uint8Array(bytes)].map((value) => value.toString(16).padStart(2, '0')).join('')
+}
+const stateSize = (room: LiveRoom | null) =>
+  (room?.snapshot?.length ?? 0) + (room?.operations.reduce((size, { update }) => size + (update?.length ?? 0), 0) ?? 0)
+
+/** Change a room's document and return only what that added and removed: not the whole list of what was ever deleted. */
+function changed(doc: Y.Doc, work: () => void): { update: Uint8Array; vector: Uint8Array } {
+  const vector = Y.encodeStateVector(doc),
+    updates: Uint8Array[] = []
+  const collect = (update: Uint8Array) => updates.push(update)
+  doc.on('update', collect)
+  try {
+    work()
+  } finally {
+    doc.off('update', collect)
+  }
+  // Two zero bytes are an update that changes nothing: what was sent is already here.
+  return { update: updates.length ? Y.mergeUpdates(updates) : new Uint8Array(2), vector }
+}
+
+/** Add a change to the room its document was read from, with the text the document now holds. */
+async function append(
+  deps: LiveDeps,
+  keys: Keys,
+  room: LiveRoom,
+  doc: Y.Doc,
+  { update, vector }: { update: Uint8Array; vector: Uint8Array },
+  change: { mutationId: string; hash: string; label: string; takeIn?: number },
+): Promise<Applied | { status: 'retry' | 'behind' }> {
+  // Edits that build on something the room does not have cannot be added; the sender starts from the room's text.
+  if (doc.store.pendingStructs || doc.store.pendingDs) throw new LiveError('changed', 'These edits build on text this note no longer has.')
+  const source = checked(() => validateLiveDocument(doc))
+  if (update.length > LIVE_UPDATE_LIMIT) throw new LiveError('too-large', 'Split this edit into smaller passages.', 413)
+  const writers = checked(() => writersOf(update, vector))
+  if (writers.includes(SEED_CLIENT)) throw new LiveError('writer', "These edits use another writer's id.")
+  const compact =
+    room.sequence - room.snapshot_sequence >= 15 ||
+    room.operations.reduce((size, { update }) => size + (update?.length ?? 0), update.length) > 1_048_576
+  return (await deps.serviceRpc('append_live_note', {
+    ...keys,
+    session_id: room.session_id,
+    user_id: deps.userId,
+    agent_client_id: deps.agentClientId,
+    expected_sequence: room.sequence,
+    mutation_id: change.mutationId,
+    request_hash: change.hash,
+    label: change.label,
+    update_data: encodeBytes(update),
+    source,
+    client_ids: writers,
+    snapshot: compact ? encodeBytes(Y.encodeStateAsUpdate(doc)) : null,
+    take_in_version: change.takeIn ?? null,
+  })) as Applied | { status: 'retry' | 'behind' }
+}
+
+/**
+ * The note's room with nothing waiting outside it. Starts one for an editor
+ * when `start`, starts it again from the same text when its history is full,
+ * and takes in what was saved outside it. The caller destroys `doc`.
+ */
+async function enter(deps: LiveDeps, keys: Keys, start: boolean): Promise<{ read: LiveRead; doc: Y.Doc | null }> {
+  for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
+    const { earlier, ...read } = (await deps.rpc('read_live_note', keys)) as LiveRead
+    if (!read.enabled) throw new LiveError('off', 'Live editing is off for this project.')
+    if (earlier && read.can_edit) {
+      // The database cannot read this document. Its text becomes a version before the note gets a room.
+      await deps.serviceRpc('save_earlier_live_note', { ...keys, user_id: deps.userId, session_id: earlier.session_id, source: checked(() => earlierText(earlier)) })
+      continue
+    }
+    const { room } = read
+    // A large document costs more to read, so it counts for more.
+    const extra = Math.floor(stateSize(room) / 524_288)
+    if (extra) await deps.rpc('count_live_request', { weight: extra })
+    const restart = async (source: string, replaced: LiveRoom | null) => {
+      const doc = seedLiveDocument(source)
+      try {
+        await deps.serviceRpc('start_live_note', {
+          ...keys,
+          user_id: deps.userId,
+          session_id: crypto.randomUUID(),
+          source,
+          snapshot: encodeBytes(Y.encodeStateAsUpdate(doc)),
+          replace_session: replaced?.session_id ?? null,
+          expected_sequence: replaced?.sequence ?? null,
+        })
+      } finally {
+        doc.destroy()
+      }
+    }
+    if (!room) {
+      if (!start || !read.can_edit) return { read, doc: null }
+      const file = await deps.file(keys.project_id, keys.file_id)
+      if (!file) throw new LiveError('access', 'This note is unavailable.', 403)
+      await restart(file.content, null)
+      continue
+    }
+    const doc = hydrateLiveRoom(room)
+    let keep = false
+    try {
+      const behind = read.version > room.saved_version
+      const file = behind ? await deps.file(keys.project_id, keys.file_id) : null
+      if (behind && !file) throw new LiveError('access', 'This note is unavailable.', 403)
+      if (read.can_edit && isFull(doc, room)) {
+        await restart(file?.content ?? validateLiveDocument(doc), room)
+        continue
+      }
+      if (!file) {
+        keep = true
+        return { read, doc }
+      }
+      if (file.version <= room.saved_version) continue
+      const outside = changed(doc, () => applyTextChanges(doc, textChanges(doc.getText('source').toString(), file.content)))
+      await append(deps, keys, room, doc, outside, {
+        mutationId: crypto.randomUUID(),
+        hash: '0'.repeat(64),
+        label: 'Saved outside live editing',
+        takeIn: file.version,
+      })
+    } finally {
+      if (!keep) doc.destroy()
+    }
+  }
+  throw new LiveError('busy', 'This note is changing quickly. Try again.')
 }
 
 export async function liveRequest(raw: unknown, deps: LiveDeps): Promise<unknown> {
   const parsed = LiveRequest.safeParse(raw)
-  if (!parsed.success) throw new LiveError('The live note request is malformed.', 400)
-  const input = parsed.data
-  const keys = { project_id: input.project_id, file_id: input.file_id }
-  const read = () => deps.rpc('read_live_note', keys) as Promise<LiveState | null>
-  if (input.action === 'read_text') {
-    const state = await read()
-    if (!state?.active) return { active: false, file_id: input.file_id, file: await deps.file(input.project_id, input.file_id) }
-    const doc = hydrateLiveDocument(state)
-    try { return { active: true, file_id: state.file_id, path: state.path, session_id: state.session_id,
-      sequence: state.sequence, saved_version: state.saved_version, content: validateLiveDocument(doc) } }
-    finally { doc.destroy() }
+  if (!parsed.success) throw new LiveError('invalid', 'The live note request is malformed.', 400)
+  const input = parsed.data,
+    keys = { project_id: input.project_id, file_id: input.file_id }
+  await deps.rpc('count_live_request', { weight: 1 + (input.action === 'update' ? Math.floor(input.update.length / 65_536) : 0) })
+  if (input.action === 'open') {
+    const { read, doc } = await enter(deps, keys, true)
+    doc?.destroy()
+    return read
   }
-  if (input.action === 'read') return deps.rpc('read_live_note', { ...keys, since_sequence: input.since_sequence ?? null })
-  if (input.action === 'start') {
-    const existing = await read()
-    if (existing?.active) return existing
-    const file = await deps.file(input.project_id, input.file_id)
-    if (!file) throw new LiveError('The note is unavailable.', 403)
-    if (file.version !== input.base_version) throw new LiveError('The saved note changed. Synchronize before starting live editing.')
-    const doc = createLiveDocument(file.content)
-    try {
-      validateLiveDocument(doc)
-      await deps.serviceRpc('start_live_note', { ...keys, user_id: deps.userId,
-        session_id: crypto.randomUUID(), base_version: input.base_version, snapshot: encodeBytes(Y.encodeStateAsUpdate(doc)) })
-    } finally { doc.destroy() }
-    return read()
-  }
-  const sessionKeys = { ...keys, session_id: input.session_id }
-  if (input.action === 'checkpoint' || input.action === 'finish') {
-    for (let attempt = 0; attempt < 5; attempt++) {
-      const state = await read()
-      if (!state || state.session_id !== input.session_id) throw new LiveError('This live session has ended. Keep your recovery copy.')
-      if (!state.active) return { status: 'saved', version: state.saved_version, active: false }
-      const doc = hydrateLiveDocument(state)
-      try {
-        const prepared = await deps.serviceRpc('prepare_live_note_checkpoint', {
-          ...sessionKeys, user_id: deps.userId, sequence: state.sequence, source: validateLiveDocument(doc),
-        })
-        if (!prepared) continue
-        const saved = await deps.rpc('checkpoint_live_note', { ...sessionKeys, sequence: state.sequence, finish: input.action === 'finish' }) as { status: string }
-        if (saved.status !== 'retry') return saved
-      } finally { doc.destroy() }
-    }
-    throw new LiveError('Edits are still arriving. Your live changes are retained; retry the checkpoint.')
-  }
-  // A closed room may still answer a lost acknowledgement of an accepted edit.
+  if (input.action === 'update' && deps.agentClientId)
+    throw new LiveError('access', 'Agents change passages; they cannot send document updates.', 403)
+  // Answered first, also for a room that has since been started again or while live editing is off.
   const hash = await requestHash(input)
-  const receipt = await deps.rpc('read_live_note_receipt', { ...sessionKeys, mutation_id: input.mutation_id, request_hash: hash })
-  if (receipt) return { status: 'applied', ...receipt as object }
-  const incoming = input.action === 'update' ? decodeBytes(input.update, LIVE_UPDATE_LIMIT) : null
-  for (let attempt = 0; attempt < 5; attempt++) {
-    const state = await read()
-    if (!state?.active || state.session_id !== input.session_id) throw new LiveError('This live session has ended. Keep your recovery copy.')
-    const doc = hydrateLiveDocument(state)
+  const answer = () => deps.rpc('read_live_note_receipt', { ...keys, mutation_id: input.mutation_id, request_hash: hash })
+  const earlier = await answer()
+  if (earlier) return earlier
+  const incoming = input.action === 'update' ? checked(() => decodeBytes(input.update, LIVE_UPDATE_LIMIT)) : null
+  for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
+    const { read, doc } = await enter(deps, keys, input.action === 'edit')
+    const room = read.room
     try {
-      const vector = Y.encodeStateVector(doc)
-      if (incoming) Y.applyUpdate(doc, incoming)
-      else if (input.action === 'edit') {
-        if (input.base_sequence > state.sequence) throw new LiveError('Read the current note before editing.')
-        const before = doc.getText('source').toString()
-        if (input.base_sequence !== state.sequence && input.edits.some(edit => edit.expected === ''))
-          throw new LiveError('The empty note changed. Read it again before inserting.')
-        applyLiveEdits(doc, findLiveEdits(before, input.edits))
+      if (!doc || !room || (input.action === 'update' && room.session_id !== input.session_id)) {
+        if (input.action === 'edit') throw new LiveError('access', 'Changing this note needs editor access.', 403)
+        // An earlier copy of this request can have arrived just before the note was started again; none can after.
+        const late = await answer()
+        if (late) return late
+        throw new LiveError('changed', 'This note was started again since these edits were made.')
       }
-      validateLiveDocument(doc)
-      const update = incoming ?? Y.encodeStateAsUpdate(doc, vector)
-      if (update.length > LIVE_UPDATE_LIMIT) throw new LiveError('Split this edit into smaller passages.', 413)
-      const compact = state.sequence - state.snapshot_sequence >= 15 ||
-        state.operations.reduce((bytes, op) => bytes + (op.update?.length ?? 0), update.length) > 1_048_576
-      const result = await deps.serviceRpc('append_live_note', { ...sessionKeys, user_id: deps.userId,
-        via_agent: deps.viaAgent, expected_sequence: state.sequence, mutation_id: input.mutation_id,
-        request_hash: hash, update_data: encodeBytes(update), label: input.label ?? (deps.viaAgent ? 'Agent edit' : 'Editing'),
-        snapshot: compact ? encodeBytes(Y.encodeStateAsUpdate(doc)) : null,
-      }) as { status: string; sequence?: number }
-      if (result.status !== 'retry') return result
-    } finally { doc.destroy() }
+      const change = changed(doc, () => {
+        if (incoming) checked(() => Y.applyUpdate(doc, incoming))
+        else if (input.action === 'edit') {
+          try {
+            applyLiveEdits(doc, findLiveEdits(doc.getText('source').toString(), input.edits))
+          } catch (error) {
+            throw new LiveError('passage', error instanceof Error ? error.message : String(error))
+          }
+        }
+      })
+      const result = await append(deps, keys, room, doc, change, {
+        mutationId: input.mutation_id,
+        hash,
+        label: input.action === 'edit' ? (input.label ?? 'Edited a passage') : '',
+      })
+      if (result.status === 'applied') return result.version === undefined ? await answer() : result
+    } finally {
+      doc?.destroy()
+    }
   }
-  throw new LiveError('The note is busy. Retry this same edit with the same mutation id.')
+  throw new LiveError('busy', 'This note is changing quickly. Send the same edit again.')
 }

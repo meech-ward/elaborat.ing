@@ -34,7 +34,9 @@ export type LiveRoom = {
   writers: LiveWriter[] | null
 }
 /** A note's live state. `version` above `room.saved_version` means a save from outside waits to be taken in. */
-export type LiveRead = { enabled: boolean; can_edit: boolean; path: string; version: number; room: LiveRoom | null }
+export type LiveRead = { enabled: boolean; can_edit: boolean; path: string; version: number; room: LiveRoom | null; earlier?: EarlierRoom }
+/** A room of the first build of live editing. Its text is only in its document, and only the live-notes function reads it. */
+export type EarlierRoom = { session_id: string; snapshot: string; updates: string[] }
 
 export function encodeBytes(bytes: Uint8Array): string {
   let binary = ''
@@ -182,6 +184,18 @@ export function hydrateLiveRoom(room: LiveRoom): Y.Doc {
   } catch (error) {
     doc.destroy()
     throw error
+  }
+}
+
+/** The text of a room of the first build. */
+export function earlierText({ snapshot, updates }: EarlierRoom): string {
+  const doc = new Y.Doc()
+  try {
+    Y.applyUpdate(doc, decodeBytes(snapshot))
+    for (const update of updates) Y.applyUpdate(doc, decodeBytes(update, LIVE_UPDATE_LIMIT))
+    return validateLiveDocument(doc)
+  } finally {
+    doc.destroy()
   }
 }
 
