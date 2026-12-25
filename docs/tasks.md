@@ -772,24 +772,12 @@ matters.
   shown; the global error event currently reports that shown tree's epoch.
   Keep late background errors from revoking a newer healthy projection.
 
-- Consider an explicit local sign-out and account-switch flow. The current
-  Sign out action uses Supabase's default global scope, which signs out
-  other devices too. Cover session scope and account switching with tests
-  so a reviewer account can be used without revoking personal sessions.
 - Investigate intermittent browser checks: the animated image's
   reduced-motion Play/Pause check passed on retry during the sharing release,
   and `typing-errors.spec.ts`'s press of Canvas right after typing JSON that
   is not a drawing failed once under parallel load (it passed 16 runs alone).
   Keep the assertions and use their traces to distinguish readiness races from
   application regressions.
-- Under Bun 1.3.10 on a Mac, Shiki does not read end-of-line JavaScript
-  comments as comments, so their annotations (`// [!code focus]`) are ignored
-  and `codeHighlight.test.ts`'s "comment annotations highlight ranges, focus
-  and show diffs without changing input" fails every time; under the pinned
-  Bun 1.4.2, as on CI, it passes. If it fails under Bun 1.4, preserve the
-  annotation assertions and find why before changing Shiki's regex engine or
-  tokenization budget.
-
 - The chat-card build audit retains its original direct `eval`, `new Function`
   and request checks, now ignoring JavaScript literals and comments. A broader
   audit should first handle the bundled UMD global-detection fallbacks: bare
@@ -1040,10 +1028,6 @@ matters.
   `RenderedEditor` with it, once more after each one. Place the threads in a
   child that the deferral renders alone, or keep the comments prop the same
   while the marks are.
-- Once Rendered has shown, its hidden editor keeps projecting every Source
-  keystroke (`RenderedEditor`'s projection effect does not check `active`),
-  so typing in Source compiles the note three times a key. Pause the
-  projection while it is hidden, and project once when it shows.
 - Keys typed in Rendered while an edit is being checked wait in the frame, as
   one edit, until the app answers, so a forced reload or a crash loses them
   (leaving a note with unsaved changes asks first). Flush them on `pagehide`,
@@ -1075,6 +1059,12 @@ matters.
   files pass 2 MiB.
 
 ## Done
+
+- Sign out signs out this device only, and Settings > Account signs out the
+  others. A page that stays open looks for a new version about once an hour, and
+  the first press of Update ready now reloads into it also in the visit that
+  installed the app. `auth.spec.ts`, `settings.spec.ts` and `offline.spec.ts`
+  cover them.
 
 - Agents are told when an MDX note they saved will not render: `write_file`,
   `save_files`, `append_to_note`, `create_and_show` and `update_and_show` name

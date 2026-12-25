@@ -215,7 +215,9 @@ test("the home page shows who is signed in, and signing out forgets the account 
   await page.getByRole("menuitem", { name: "Sign out" }).click()
   await expect(page.getByRole("banner").getByRole("link", { name: "Sign in" })).toBeVisible()
   expect(await remembered()).toBeNull()
-  expect(seen.some((request) => new URL(request.url()).pathname.endsWith("/logout"))).toBe(true)
+  // Only this device is signed out: the person's other ones stay signed in.
+  const signedOut = seen.map((request) => new URL(request.url())).filter((url) => url.pathname.endsWith("/logout"))
+  expect(signedOut.map((url) => url.searchParams.get("scope"))).toEqual(["local"])
 })
 
 test("the signed-out home offers Sign in, Start writing and sign up, and Sign in leads to the sign-in page", async ({ page }) => {

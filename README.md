@@ -56,7 +56,7 @@ In Claude Code:
 - [Architecture](docs/architecture.md): how it fits together, and the decisions behind it
 - [Why the iPhone app shares the workbench](docs/mobile-parity.md#why-the-iphone-app-shares-the-workbench)
 - [Native Mac app proposal](docs/macos-plan.md) for a future SwiftUI app
-- [Progressive loading](docs/progressive-loading.md): required behavior, confirmed gaps and pending work
+- [Progressive loading](docs/progressive-loading.md): required behavior and how it is checked
 - [Roadmap](docs/roadmap.md)
 - [Self-host guide](docs/self-host.md): from a new free Supabase project to a running copy
 - [Platform notes](docs/platform-notes.md): Supabase and Cloudflare details we rely on
