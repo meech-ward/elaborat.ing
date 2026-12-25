@@ -291,42 +291,80 @@ test("leaving a shared project removes it from the server's list and from this d
   expect(here.getState().entries).toEqual([])
 })
 
-test("a list asked for before the person left, archived or deleted a project does not undo it when it arrives", async () => {
-  const server = new FakeProjectServer()
-  const left = await othersProject(server, "Their notes")
-  server.share(left, OWNER, "editor")
+/** The account's remote, whose lists can be held back after the server has answered. */
+function heldLists(server: FakeProjectServer) {
   const mine = server.remote(OWNER)
-  const [archived, deleted, kept] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()]
-  await mine.createProject(archived, "Archived")
-  await mine.createProject(deleted, "Deleted")
-  await mine.createProject(kept, "Kept")
-  const answers: Array<() => void> = []
-  let slow = false
+  const lists = { slow: false, answers: [] as Array<() => void> }
+  const hold = async <T,>(listed: T): Promise<T> => {
+    if (lists.slow) await new Promise<void>((resolve) => lists.answers.push(resolve))
+    return listed
+  }
   const remote: typeof mine = {
     ...mine,
-    async listProjects(signal) {
-      const listed = await mine.listProjects(signal)
-      if (slow) await new Promise<void>((resolve) => answers.push(resolve))
-      return listed
-    },
+    listProjects: async (signal) => hold(await mine.listProjects(signal)),
+    listInvitations: async () => hold(await mine.listInvitations()),
   }
+  /** Start `ask` and wait until its list has left the server; later lists come at once. */
+  const start = async (ask: () => Promise<void>) => {
+    lists.slow = true
+    const asked = ask()
+    while (lists.answers.length === 0) await new Promise((resolve) => setTimeout(resolve))
+    lists.slow = false
+    return async () => {
+      for (const answer of lists.answers.splice(0)) answer()
+      await asked
+    }
+  }
+  return { mine, remote, start }
+}
+
+for (const downloaded of [true, false]) {
+  test(`a list from before the person changed ${downloaded ? "projects on this device" : "projects not downloaded"} does not undo it`, async () => {
+    const server = new FakeProjectServer()
+    const { mine, remote, start } = heldLists(server)
+    const left = await othersProject(server, "Their notes")
+    server.share(left, OWNER, "editor")
+    const own = async (title: string) => {
+      const id = crypto.randomUUID()
+      await mine.createProject(id, title)
+      await mine.saveFiles(id, crypto.randomUUID(), [{ op: "put", path: "a.md", content: "a" }])
+      return id
+    }
+    const [archived, deleted, given, named] = [await own("Archived"), await own("Deleted"), await own("Given away"), await own("Old name")]
+    server.share(given, OTHER, "editor")
+    const here = new ProjectLibrary(new MemoryProjectDatabase(), remote, partition)
+    await here.refresh()
+    // Complete, so no download asks for a list of its own later. A rename needs its project here either way.
+    for (const id of downloaded ? [left, archived, deleted, given, named] : [named]) await here.openComplete(id)
+
+    const arrive = await start(() => here.refresh())
+    await here.leave(left)
+    await here.archive(archived)
+    await here.deletePermanently(deleted)
+    await here.transfer(given, OTHER)
+    await here.sync.rename(named, "New name")
+    await here.syncProject(named)
+    const shown = () => here.getState().entries.map(({ title, archived, role }) => [title, role, archived])
+    const expected = [["Archived", "owner", true], ["Given away", "editor", false], ["New name", "owner", false]]
+    expect(shown()).toEqual(expected)
+    await arrive()
+    expect(shown()).toEqual(expected)
+    await here.refresh()
+    expect(shown()).toEqual(expected)
+  })
+}
+
+test("an invitation accepted while the list of them is on its way stays accepted", async () => {
+  const server = new FakeProjectServer()
+  const { remote, start } = heldLists(server)
+  const [accepted, open] = [await othersProject(server, "Accepted"), await othersProject(server, "Open")]
+  server.invite(accepted, OWNER, "editor")
+  server.invite(open, OWNER, "viewer")
   const here = new ProjectLibrary(new MemoryProjectDatabase(), remote, partition)
-  await here.refresh()
-  slow = true
-  const refreshing = here.refresh()
-  while (answers.length === 0) await new Promise((resolve) => setTimeout(resolve))
-  slow = false
-  await here.leave(left)
-  await here.archive(archived)
-  await here.deletePermanently(deleted)
-  const expected = [{ id: archived, archived: true }, { id: kept, archived: false }]
-  const shown = () => here.getState().entries.map(({ id, archived }) => ({ id, archived }))
-  expect(shown()).toEqual(expected)
-  answers[0]()
-  await refreshing
-  expect(shown()).toEqual(expected)
-  await here.refresh()
-  expect(shown()).toEqual(expected)
+  const arrive = await start(() => here.refreshInvitations())
+  await here.accept(accepted)
+  await arrive()
+  expect(here.getState().invitations.map((entry) => entry.title)).toEqual(["Open"])
 })
 
 test("leaving is refused, naming the files, while this device has changes the server does not", async () => {

@@ -7,9 +7,15 @@ import { VIEW_ZOOM_STEP } from '@/features/rendered/resourceViewer'
 /** How it opens, all of it, its full width, or the scale someone zoomed to (1 is the picture's own size). */
 type Choice = 'start' | 'fit' | 'width' | number
 type Point = { x: number; y: number }
+const TOUCHES = ['touchstart', 'touchmove', 'touchend', 'touchcancel'] as const
+const GESTURES = ['gesturestart', 'gesturechange'] as const
 const MARGIN = 16
 /** Narrower than this, the zoom controls go above the page's own bar instead of between its two ends. */
 const BESIDE_BAR = 860
+/** In a window with less room than this between the bars, all of a picture would be too small to see: it scrolls instead. */
+const LEAST_ROOM = 160
+/** At its limit a zoom button stays in the keyboard's reach, so the keys go on working there. */
+const STEP = 'size-10 data-disabled:pointer-events-none data-disabled:opacity-45'
 
 /**
  * A drawing, diagram or image on a page of its own. It opens with all of it in
@@ -29,16 +35,18 @@ export function ZoomablePicture({ src, alt, label, width, height, fullHeight = f
   const above = room.width < BESIDE_BAR
   const bottom = MARGIN + bottomInset + (above ? 52 : 0)
   const wide = Math.max(1, room.width - 2 * MARGIN) / width
-  const fit = Math.min(wide, Math.max(1, room.height - MARGIN - bottom) / height)
+  const fit = Math.min(wide, Math.max(LEAST_ROOM, room.height - MARGIN - bottom) / height)
   const start = fullHeight ? Math.min(1, wide) : fit
   const least = Math.min(fit, start), most = Math.max(2, wide, 4 * fit)
+  /** The smallest it goes, by name: it follows the window when that changes size. */
+  const smallest: Choice = fit <= start ? 'fit' : 'start'
   const scale = choice === 'start' ? start : choice === 'fit' ? fit : choice === 'width' ? wide : Math.min(most, Math.max(least, choice))
 
   // What the listeners below read, and the point of the picture that stays put while its size changes.
-  const now = useRef({ scale, least, most })
+  const now = useRef({ scale, least, most, smallest })
   const held = useRef<{ part: Point; at: Point } | null>(null)
   useLayoutEffect(() => {
-    now.current = { scale, least, most }
+    now.current = { scale, least, most, smallest }
     const hold = held.current
     held.current = null
     if (!hold) return
@@ -58,10 +66,13 @@ export function ZoomablePicture({ src, alt, label, width, height, fullHeight = f
   const zoom = useCallback((factor: number, from?: Point, to = from) => {
     const area = areaRef.current!.getBoundingClientRect(), box = imageRef.current!.getBoundingClientRect()
     const middle = { x: area.x + area.width / 2, y: area.y + area.height / 2 }
-    const point = from ?? middle
-    held.current = { part: { x: (point.x - box.x) / box.width, y: (point.y - box.y) / box.height }, at: to ?? middle }
-    const { scale, least, most } = now.current
-    flushSync(() => setChoice(Math.min(most, Math.max(least, scale * factor))))
+    const point = from ?? middle, target = to ?? middle
+    const { scale, least, most, smallest } = now.current
+    const next = Math.min(most, Math.max(least, scale * factor))
+    // It is as large or as small as it goes: two fingers still move it.
+    if (next === scale) return areaRef.current!.scrollBy(point.x - target.x, point.y - target.y)
+    held.current = { part: { x: (point.x - box.x) / box.width, y: (point.y - box.y) / box.height }, at: target }
+    flushSync(() => setChoice(next === least ? smallest : next))
   }, [])
 
   useEffect(() => {
@@ -72,8 +83,16 @@ export function ZoomablePicture({ src, alt, label, width, height, fullHeight = f
       const pixels = event.deltaY * (event.deltaMode === 1 ? 16 : 1)
       zoom(Math.exp(-pixels * 0.01), { x: event.clientX, y: event.clientY })
     }
+    // Safari sends a pinch on a trackpad as events of its own, with the size since it began. On a touch screen the fingers say it.
+    let spread = 1, touching = false
+    const onGesture = (event: Event) => {
+      const { scale, clientX, clientY } = event as Event & { scale: number; clientX: number; clientY: number }
+      if (event.type === 'gesturechange' && !touching && scale > 0) zoom(scale / spread, { x: clientX, y: clientY })
+      spread = scale
+    }
     let pinch: { apart: number; middle: Point } | null = null
     const onTouch = (event: TouchEvent) => {
+      touching = event.touches.length > 0
       if (event.touches.length !== 2) {
         pinch = null
         return
@@ -86,10 +105,12 @@ export function ZoomablePicture({ src, alt, label, width, height, fullHeight = f
     }
     // React listens to these passively; a zoom must keep the browser from scrolling or zooming the page.
     area.addEventListener('wheel', onWheel, { passive: false })
-    for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel'] as const) area.addEventListener(type, onTouch, { passive: false })
+    for (const type of TOUCHES) area.addEventListener(type, onTouch, { passive: false })
+    for (const type of GESTURES) area.addEventListener(type, onGesture)
     return () => {
       area.removeEventListener('wheel', onWheel)
-      for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel'] as const) area.removeEventListener(type, onTouch)
+      for (const type of TOUCHES) area.removeEventListener(type, onTouch)
+      for (const type of GESTURES) area.removeEventListener(type, onGesture)
     }
   }, [zoom])
 
@@ -106,13 +127,13 @@ export function ZoomablePicture({ src, alt, label, width, height, fullHeight = f
     <div ref={areaRef} role="group" aria-label={label} tabIndex={0} onKeyDown={onKeyDown}
       className="grid h-full touch-pan-x touch-pan-y justify-items-center overflow-auto p-4 [align-content:safe_center] [scrollbar-gutter:stable] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
       style={{ paddingBottom: bottom }}>
-      <img ref={imageRef} src={src} alt={alt} draggable={false} className="block max-w-none object-contain" style={{ width: width * scale, height: height * scale }} />
+      <img ref={imageRef} src={src} alt={alt} draggable={false} className="block max-w-none" style={{ width: width * scale, height: height * scale }} />
     </div>
-    <div role="group" aria-label="Zoom" className="absolute left-1/2 z-10 flex -translate-x-1/2 items-center gap-0.5 rounded-panel border border-border bg-panel/95 p-0.5 shadow-panel backdrop-blur-sm"
+    <div role="group" aria-label="Zoom" onKeyDown={onKeyDown} className="absolute left-1/2 z-10 flex -translate-x-1/2 items-center gap-0.5 rounded-panel border border-border bg-panel/95 p-0.5 shadow-panel backdrop-blur-sm"
       style={{ bottom: `calc(max(12px, env(safe-area-inset-bottom)) + ${above ? 52 : 0}px)` }}>
-      <Button variant="ghost" size="icon-lg" className="size-10" onClick={() => zoom(1 / VIEW_ZOOM_STEP)} disabled={scale <= least} aria-label="Zoom out" title="Zoom out (−)"><Minus aria-hidden="true" /></Button>
+      <Button variant="ghost" size="icon-lg" className={STEP} onClick={() => zoom(1 / VIEW_ZOOM_STEP)} disabled={scale <= least} focusableWhenDisabled aria-label="Zoom out" title="Zoom out (−)"><Minus aria-hidden="true" /></Button>
       <span role="status" aria-label={`Zoom ${percent}`} title="Of its own size" className="min-w-11 text-center text-xs tabular-nums">{percent}</span>
-      <Button variant="ghost" size="icon-lg" className="size-10" onClick={() => zoom(VIEW_ZOOM_STEP)} disabled={scale >= most} aria-label="Zoom in" title="Zoom in (+)"><Plus aria-hidden="true" /></Button>
+      <Button variant="ghost" size="icon-lg" className={STEP} onClick={() => zoom(VIEW_ZOOM_STEP)} disabled={scale >= most} focusableWhenDisabled aria-label="Zoom in" title="Zoom in (+)"><Plus aria-hidden="true" /></Button>
       <Button variant="ghost" size="sm" className="h-10 gap-1.5 px-2.5 text-xs sm:text-sm" onClick={() => setChoice('fit')} title="Show all of it (0)"><Maximize aria-hidden="true" className="size-4" />Fit</Button>
       <Button variant="ghost" size="icon-lg" className="size-10" onClick={() => setChoice('width')} aria-label="Fit width" title="Fit width"><MoveHorizontal aria-hidden="true" /></Button>
     </div>

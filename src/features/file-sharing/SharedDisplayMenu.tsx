@@ -17,7 +17,7 @@ export function SharedDisplayMenu({wanted, onWant, ...props}: SharedDisplayProps
     <PopoverContent align="end" side="top" sideOffset={8} className="max-h-(--available-height) w-88 gap-3 overflow-y-auto p-4">
       <div className="grid gap-0.5">
         <PopoverTitle>Display</PopoverTitle>
-        <PopoverDescription className="text-xs">Only you see these changes. This device remembers them for every shared file you open.</PopoverDescription>
+        <PopoverDescription className="text-xs">Only you see these changes. This device remembers them for every shared file you open, and light or dark for your own projects too.</PopoverDescription>
       </div>
       {module ? <module.SharedDisplayControls {...props} />
         : <div role="alert" className="grid justify-items-start gap-2"><p>This could not load. Check your connection and try again.</p><Button variant="outline" size="sm" onClick={retry}>Try again</Button></div>}
