@@ -450,7 +450,8 @@ export function WorkspaceWorkbench({
     if (restoreDone.current) setPersistReady(true);
   }, [documentEmbeds]);
   const deletes = useFileDeletes({ client, tabs: tabsRef, sessions: leaveSessions, busyRef: fileOperation, onBusy: setSettling, notify: setNotice, onDeleted: closeDeleted });
-  const sessionSettled = useFollowedFiles({ client, files, open: state.tabs, tabsRef, sessionsRef: leaveSessions, savedRef: savedSessions, embeds: documentEmbeds, busyRef: fileOperation, settling, dispatch, notify: setNotice });
+  const isActive = useCallback((path: string) => stateRef.current.active === path, []);
+  const sessionSettled = useFollowedFiles({ client, files, open: state.tabs, tabsRef, isActive, sessionsRef: leaveSessions, savedRef: savedSessions, embeds: documentEmbeds, busyRef: fileOperation, settling, dispatch, notify: setNotice });
   const registerSession = useCallback((path: string, session: OperationSession | null) => {
     if (session) leaveSessions.current.set(path, session); else leaveSessions.current.delete(path);
     if (session) sessionSettled(session);

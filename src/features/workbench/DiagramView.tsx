@@ -26,7 +26,7 @@ import type { Diagnostic, GeneratedBaseline, MergeConflict } from "@/features/st
 import { ConflictBanner } from "./ConflictBanner";
 import { nativePathFor, projectDiagramArtifact, readDiagramCompanion } from "./diagramArtifact";
 import { downloadBlob, downloadText } from "./download";
-import type { OperationSession } from "./operationSession";
+import { EDITING_PAUSE_MS, type OperationSession } from "./operationSession";
 import { readProjectView, writeProjectView } from "./projectViews";
 import { baseRevisionOf, type TabFile } from "./tabs";
 import { useCanvasPresentation, useCanvasTheme } from "./viewTheme";
@@ -261,6 +261,8 @@ export function DiagramView({
     onState(path, dirty, notice);
   }, [path, dirty, notice, onState]);
 
+  const editedAt = useRef(0);
+  useEffect(() => { editedAt.current = performance.now(); }, [source, scene, sidecarText]);
   const operation = useRef({ dirty, saving, pending: true, reconciled: false });
   useLayoutEffect(() => {
     operation.current = {
@@ -272,7 +274,7 @@ export function DiagramView({
   }, [dirty, saving, booted, regenerating, pendingLabels.length, bootError, baseRevision, conflict, changedElsewhere, conflicted, conflicts.length]);
   useLayoutEffect(() => {
     onOperationSession?.(path, {
-      state: () => operation.current,
+      state: () => ({ ...operation.current, editing: performance.now() - editedAt.current < EDITING_PAUSE_MS }),
       freeze: () => {
         frozen.current = true;
       },

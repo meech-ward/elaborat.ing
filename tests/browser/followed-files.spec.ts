@@ -88,6 +88,32 @@ test("unsaved edits go with a note moved elsewhere, and nothing is left at its o
   await expect.poll(() => saved(project)).toEqual({ "roadmap.md": EDITED, "other.md": OTHER })
 })
 
+/** Whether what is typed now goes into the note. */
+const hasKeyboard = (page: Page, view: "Rendered" | "Source") => view === "Rendered"
+  ? frameOf(page).locator("body").evaluate(() => document.hasFocus() && document.activeElement?.getAttribute("contenteditable") === "true")
+  : page.evaluate(() => Boolean(document.activeElement?.closest(".wb-source-stage")))
+
+// A deleted note goes on in the same editor. A moved one opens again at its new
+// path, so it waits for a pause and then puts the person back where they were.
+for (const view of ["Rendered", "Source"] as const) for (const change of ["moved", "deleted"] as const)
+  test(`typing in ${view} goes on when the note is ${change} elsewhere`, async ({ page }) => {
+    const project = await openNote(page)
+    await showView(page, view)
+    if (view === "Rendered") await words(page).click()
+    else await page.locator(".monaco-editor .view-line").filter({ hasText: "Saved words." }).click()
+    await press(page, "End")
+    const typing = page.keyboard.type(" abcdefghijklmnopqrstuvwxyz0123456789", { delay: 60 })
+    await page.waitForTimeout(700)
+    await elsewhere(project, change === "moved" ? { op: "move", path: "plan.md", to: "roadmap.md" } : { op: "delete", path: "plan.md" })
+    await typing
+    await expect(page.getByText(change === "moved" ? "plan.md was moved to roadmap.md. Your unsaved edits moved with it." : "plan.md was deleted. Your unsaved edits are kept here. Save to create it again.", { exact: true })).toBeVisible()
+    await expect.poll(() => hasKeyboard(page, view)).toBe(true)
+    await page.keyboard.type(" and on")
+    await page.keyboard.press("ControlOrMeta+s")
+    const text = "# Plan\n\nSaved words. abcdefghijklmnopqrstuvwxyz0123456789 and on\n"
+    await expect.poll(() => saved(project)).toEqual({ [change === "moved" ? "roadmap.md" : "plan.md"]: text, "other.md": OTHER })
+  })
+
 test("a note deleted elsewhere closes its tab", async ({ page }) => {
   const project = await openNote(page)
   await elsewhere(project, { op: "delete", path: "plan.md" })
@@ -134,6 +160,27 @@ test("an embedded note edited without a tab of its own keeps its edits when it m
   await page.goto(urlOf(project.id, "notes/child.md"))
   await showView(page, "Rendered")
   await expect(frameOf(page).locator("p").filter({ hasText: "Child words." })).toHaveText("Child words. Mine.", { timeout: 15_000 })
+})
+
+test("an embedded note deleted elsewhere says so once, and Save creates it again with its edits", async ({ page }) => {
+  const project = await openProject(page, { "parent.mdx": '# Parent\n\n<Document src="child.md" />\n', "child.md": "Child words.\n", "other.md": OTHER }, "other.md")
+  await inExplorer(page, "parent.mdx").click()
+  await showView(page, "Rendered")
+  const child = frameOf(page).frameLocator("iframe").locator("p").filter({ hasText: "Child words." })
+  await expect(child).toBeVisible({ timeout: 20_000 })
+  await child.click()
+  await press(page, "End")
+  await page.keyboard.type(" Mine.")
+  await elsewhere(project, { op: "delete", path: "child.md" })
+  await expect(page.getByText("child.md was deleted. Your unsaved edits are kept here. Save to create it again.", { exact: true })).toBeVisible()
+  // Something else happens: the news about the note does not come again with it.
+  await elsewhere(project, { op: "move", path: "other.md", to: "third.md" })
+  await expect(page.getByText("other.md was moved to third.md.", { exact: true })).toBeVisible()
+  await child.click()
+  await press(page, "End")
+  await page.keyboard.type(" More.")
+  await page.keyboard.press("ControlOrMeta+s")
+  await expect.poll(() => saved(project)["child.md"]).toBe("Child words. Mine. More.\n")
 })
 
 test("a note whose suggestions the project does not have yet stays open where it was until they are settled", async ({ page, appErrors }) => {

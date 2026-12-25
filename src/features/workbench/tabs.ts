@@ -1,3 +1,5 @@
+import type { ViewPlace } from "./operationSession";
+
 export interface TabFile {
   path: string;
   content: string;
@@ -11,6 +13,8 @@ export interface TabFile {
    * DrawingView).
    */
   arriving?: boolean;
+  /** Where the person was in the note before it followed a move made elsewhere (useFollowedFiles.ts). */
+  place?: ViewPlace | null;
 }
 /** The revision an arriving file shows empty at: no saved copy has it, so its saved version is newer. */
 export const ARRIVING_REVISION = "arriving";
@@ -47,7 +51,7 @@ export type TabAction =
   | { type: "move-reconciled"; files: Array<TabFile & { from: string }> }
   | { type: "renamed"; from: string; to: string; content: string; revision: string }
   | { type: "draft-renamed"; from: string; to: string; content: string }
-  | { type: "followed"; moved: Array<TabFile & { from: string }>; kept: TabFile[]; closed: string[] }
+  | { type: "followed"; moved: Array<TabFile & { from: string }>; kept: Array<{ path: string; reopen: TabFile | null }>; closed: string[] }
   | { type: "assistant-edit"; file: TabFile };
 export function tabTransition(state: TabState, action: TabAction): TabState {
   switch (action.type) {
@@ -175,18 +179,19 @@ export function tabTransition(state: TabState, action: TabAction): TabState {
     case "followed": {
       // Files moved or deleted elsewhere (useFollowedFiles.ts): a moved file's
       // tab goes to the new path, one deleted with unsaved edits stays as a
-      // file not saved yet, and one deleted without them closes. A tab already
-      // open at the new path stays, and the moved one gives way to it.
+      // file not saved yet (opened again, unless its editor goes on in place),
+      // and one deleted without them closes. A tab already open at the new
+      // path stays, and the moved one gives way to it.
       const moved = new Map(action.moved.map((file) => [file.from, file]));
-      const kept = new Map(action.kept.map((file) => [file.path, file]));
+      const kept = new Map(action.kept.map((file) => [file.path, file.reopen]));
       const closed = new Set(action.closed);
       const staying = new Set(state.tabs.filter((tab) => !moved.has(tab.path) && !closed.has(tab.path)).map((tab) => tab.path));
       const place = (tab: OpenTab): OpenTab | null => {
         const generation = (tab.generation ?? 0) + 1;
         const to = moved.get(tab.path);
-        if (to) return staying.has(to.path) ? null : { path: to.path, content: to.content, revision: to.revision, savedContent: to.savedContent, dirty: tab.dirty, generation };
+        if (to) return staying.has(to.path) ? null : { path: to.path, content: to.content, revision: to.revision, savedContent: to.savedContent, place: to.place, dirty: tab.dirty, generation };
         const own = kept.get(tab.path);
-        if (own) return { ...own, dirty: true, generation };
+        if (own !== undefined) return own ? { ...own, dirty: true, generation } : { ...tab, revision: null, savedContent: null, dirty: true };
         return closed.has(tab.path) ? null : tab;
       };
       const tabs = state.tabs.flatMap((tab) => place(tab) ?? []);
