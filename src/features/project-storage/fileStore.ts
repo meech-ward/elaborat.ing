@@ -1,3 +1,4 @@
+import { editedBatch } from "./conflictCopies"
 import type { ProjectDatabase, StorageTransaction } from "./database"
 import {
   byteLength,
@@ -39,6 +40,8 @@ export type FileRef = {
   unsynced: boolean
   /** A save of this file was refused because the server copy changed; see the sync layer to resolve. */
   conflict: boolean
+  /** With `conflict`, what the server has in the way. */
+  conflictWith?: ConflictWith
   /**
    * The server's id for the file and the version of the copy this device
    * last got from it, or null when the server has no such file yet. The id
@@ -52,6 +55,19 @@ export type StoredFile = FileRef & {
   content: string
   /** The saved copy, or null when there is none. Present so a draft can be compared or discarded. */
   savedContent: string | null
+}
+
+/**
+ * What a conflicted file met on the server: another version, the same version,
+ * nothing (it was deleted there), or another file or folder with its name.
+ */
+export type ConflictWith = "version" | "same" | "nothing" | "path"
+
+function conflictWith(file: LocalFile): ConflictWith {
+  const { pathTaken, current } = file.conflict!
+  if (pathTaken) return "path"
+  if (current === null) return "nothing"
+  return current.content === file.content && (current.asset?.id ?? null) === (file.asset?.id ?? null) ? "same" : "version"
 }
 
 /** A file's two versions while its sync conflict waits for a choice. */
@@ -190,6 +206,7 @@ export class ProjectFileStore {
       draft: file.draft !== null,
       unsynced: file.base === null ? saved !== null : saved !== file.base.content || file.path !== file.base.path || (file.asset?.id ?? null) !== (file.base.asset?.id ?? null),
       conflict: file.conflict !== null,
+      ...(file.conflict ? { conflictWith: conflictWith(file) } : {}),
       server: file.base === null ? null : { id: file.base.id, version: file.base.version },
     }
   }
@@ -525,7 +542,7 @@ export class ProjectFileStore {
             ...file,
             ...(change.kind === "asset" ? { kind: "image" as const, asset: change.asset, asset_id: change.asset.id } : {}),
             content: change.kind === "asset" ? "" : change.content,
-            batch: batch ?? file.batch,
+            batch: batch ?? editedBatch(file.batch),
             // This save supersedes a draft made on the same saved copy (or one it matches).
             draft:
               file.draft && (change.kind === "asset" ? file.draft.asset?.id === change.asset.id : file.draft.content === change.content || file.draft.token === change.expectedRevision) ? null : file.draft,
@@ -553,7 +570,7 @@ export class ProjectFileStore {
             path: change.to,
             ...(change.asset ? { kind: "image" as const, asset: change.asset, asset_id: change.asset.id } : {}),
             content: change.asset ? "" : change.content ?? source.content,
-            batch: batch ?? source.batch,
+            batch: batch ?? editedBatch(source.batch),
             draft: null,
             // Moving is how a file whose path was taken on the server gets a free one.
             conflict: source.conflict?.pathTaken ? null : source.conflict,

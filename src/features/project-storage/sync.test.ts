@@ -877,3 +877,463 @@ test("a deletion an earlier version left in conflict settles at the next sync, w
   expect(await b.record(id, "b.md")).toBeNull()
   expect(server.content(id, "a.md")).toBe("edited again")
 })
+
+/** Delete files on a device in one save, as the workbench deletes a diagram or a folder. */
+async function remove(files: ReturnType<ReturnType<typeof device>["files"]>, ...paths: string[]) {
+  await files.save(await Promise.all(paths.map(async (path) => ({ kind: "delete" as const, path, expectedRevision: (await files.read(path)).revision }))))
+}
+
+/** Move files on a device in one save. */
+async function move(files: ReturnType<ReturnType<typeof device>["files"]>, moves: Record<string, string>) {
+  await files.save(await Promise.all(Object.entries(moves).map(async ([from, to]) => ({ kind: "move" as const, from, to, expectedRevision: (await files.read(from)).revision }))))
+}
+
+/** Every file a device holds, hidden records of deleted files included, without conflicts left behind. */
+async function expectSettled(server: FakeProjectServer, a: ReturnType<typeof device>, id: string) {
+  const files = await a.db.transaction(a.partition, "readonly", (tx) => tx.listFiles(id))
+  expect(Object.fromEntries(files.map((file) => [file.path, file.content]))).toEqual(Object.fromEntries(server.paths(id).map((path) => [path, server.content(id, path)!])))
+  expect(files.filter((file) => file.conflict).map((file) => file.path)).toEqual([])
+  expect((await a.project(id))?.pending).toBeNull()
+  expect((await a.project(id))?.revision).toBe(server.projects.get(id)!.revision)
+}
+
+const FLOW_TO_PLAN = { "flow.d2": "plan.d2", "flow.excalidraw": "plan.excalidraw", "flow.d2.json": "plan.d2.json" }
+
+test("a diagram renamed and then deleted here does not stop sync when another device saved it", async () => {
+  const server = new FakeProjectServer(), a = device(server), b = device(server)
+  const id = await shared(server, a, b, { ...Object.fromEntries(DIAGRAM.map((path) => [path, "base"])), "other.md": "other" })
+  await move(b.files(id), FLOW_TO_PLAN)
+  await remove(b.files(id), ...Object.values(FLOW_TO_PLAN))
+  await saveDiagram(a.files(id), "A")
+  await a.sync.sync(id)
+  await put(b.files(id), "other.md", "later work")
+
+  expect(await b.sync.sync(id)).toEqual({ status: "synced", projectId: id })
+  expect(server.content(id, "other.md")).toBe("later work")
+  expect(await b.sync.sync(id)).toEqual({ status: "synced", projectId: id })
+  for (const path of DIAGRAM) expect(server.content(id, path)).toBe(`${path} by A`)
+  await expectSettled(server, b, id)
+})
+
+/** A diagram moved away and deleted, with a new drawing where its canvas was, while another device saved its source. */
+async function drawingWhereACanvasWas() {
+  const server = new FakeProjectServer(), a = device(server), b = device(server)
+  const id = await shared(server, a, b, { ...Object.fromEntries(DIAGRAM.map((path) => [path, "base"])), "other.md": "other" })
+  await move(b.files(id), FLOW_TO_PLAN)
+  await put(b.files(id), "flow.excalidraw", "a new drawing")
+  await remove(b.files(id), ...Object.values(FLOW_TO_PLAN))
+  await put(a.files(id), "flow.d2", "edited")
+  await a.sync.sync(id)
+  return { server, a, b, id }
+}
+
+test("a new drawing where a deleted diagram's canvas was does not stop sync", async () => {
+  const { server, b, id } = await drawingWhereACanvasWas()
+  await put(b.files(id), "other.md", "later work")
+  expect(await b.sync.sync(id)).toEqual({ status: "synced", projectId: id })
+  expect(server.content(id, "other.md")).toBe("later work")
+  // The canvas the other device did not touch is deleted, and the new drawing takes its name.
+  expect(await b.sync.sync(id)).toEqual({ status: "synced", projectId: id })
+  expect(server.content(id, "flow.d2")).toBe("edited")
+  expect(server.content(id, "flow.excalidraw")).toBe("a new drawing")
+  await expectSettled(server, b, id)
+})
+
+test("hidden conflicts an earlier version left where a new file is do not stop sync", async () => {
+  const { server, b, id } = await drawingWhereACanvasWas()
+  const current = server.projects.get(id)!.files
+  await b.db.transaction(b.partition, "readwrite", async (tx) => {
+    for (const file of await tx.listFiles(id)) {
+      const theirs = file.content === null ? current.get(file.base!.path)! : null
+      if (theirs) await tx.putFile({ ...file, conflict: { current: { id: theirs.id, version: theirs.version, content: theirs.content }, pathTaken: false } })
+    }
+  })
+  await put(b.files(id), "other.md", "later work")
+  expect(await b.sync.sync(id)).toEqual({ status: "synced", projectId: id })
+  expect(server.content(id, "other.md")).toBe("later work")
+  await b.sync.sync(id)
+  await expectSettled(server, b, id)
+})
+
+test("a deleted file whose old name is used again leaves no conflict nobody can see", async () => {
+  const server = new FakeProjectServer(), a = device(server), b = device(server)
+  const id = await shared(server, a, b, { "a.md": "base", "other.md": "other" })
+  await move(b.files(id), { "a.md": "b.md" })
+  await put(b.files(id), "a.md", "a new note")
+  await remove(b.files(id), "b.md")
+  await put(a.files(id), "a.md", "edited by A")
+  await a.sync.sync(id)
+  await b.sync.sync(id)
+
+  expect(await b.record(id, "b.md")).toBeNull()
+  expect(await b.files(id).conflictCopies("a.md")).toEqual({ mine: "a new note", theirs: "edited by A" })
+  await b.sync.resolve(id, "a.md", "mine")
+  await b.sync.sync(id)
+  expect(server.content(id, "a.md")).toBe("a new note")
+  expect(server.content(id, "a (other copy).md")).toBe("edited by A")
+  await expectSettled(server, b, id)
+})
+
+test("a deletion goes through when only the name the file was moved to was taken", async () => {
+  const server = new FakeProjectServer(), a = device(server), b = device(server)
+  const id = await shared(server, a, b, { "a.md": "base", "other.md": "other" })
+  await put(a.files(id), "b.md", "A's own b")
+  await a.sync.sync(id)
+  await move(b.files(id), { "a.md": "b.md" })
+  server.offline = true
+  await b.sync.sync(id)
+  server.offline = false
+  await remove(b.files(id), "b.md")
+  await b.sync.sync(id)
+
+  expect(server.paths(id)).toEqual(["b.md", "other.md"])
+  await expectSettled(server, b, id)
+})
+
+test("a deletion goes through when the folder the file was moved to turned out to be a file", async () => {
+  const server = new FakeProjectServer(), a = device(server), b = device(server)
+  const id = await shared(server, a, b, { "a.md": "base", "other.md": "other" })
+  await put(a.files(id), "docs", "a file named docs")
+  await a.sync.sync(id)
+  await move(b.files(id), { "a.md": "docs/a.md" })
+  server.offline = true
+  await b.sync.sync(id)
+  server.offline = false
+  await remove(b.files(id), "docs/a.md")
+  await b.sync.sync(id)
+
+  expect(server.paths(id)).toEqual(["docs", "other.md"])
+  await expectSettled(server, b, id)
+})
+
+test("keeping a new diagram copies the drawing another device made under its canvas's name", async () => {
+  const server = new FakeProjectServer(), a = device(server), b = device(server)
+  const id = await shared(server, a, b, { "other.md": "other" })
+  await put(a.files(id), "untitled.excalidraw", "A's drawing")
+  await a.sync.sync(id)
+  await b.files(id).writeBatch(["untitled.d2", "untitled.excalidraw", "untitled.d2.json"].map((path) => ({ path, content: `${path} by B`, expectedRevision: null })))
+  await b.sync.sync(id)
+
+  expect(await b.sync.resolve(id, "untitled.d2", "mine")).toEqual({ retainedPaths: ["untitled (other copy).excalidraw"] })
+  await b.sync.sync(id)
+  expect(server.content(id, "untitled.excalidraw")).toBe("untitled.excalidraw by B")
+  expect(server.content(id, "untitled (other copy).excalidraw")).toBe("A's drawing")
+  await expectSettled(server, b, id)
+})
+
+test("keeping a diagram copies the canvas another device changed when it deleted the code", async () => {
+  const server = new FakeProjectServer(), a = device(server), b = device(server)
+  const id = await shared(server, a, b, Object.fromEntries(DIAGRAM.map((path) => [path, "base"])))
+  await remove(a.files(id), "flow.d2")
+  await put(a.files(id), "flow.excalidraw", "A's canvas")
+  await a.sync.sync(id)
+  await saveDiagram(b.files(id), "B")
+  await b.sync.sync(id)
+
+  const { retainedPaths } = await b.sync.resolve(id, "flow.d2", "mine")
+  expect(retainedPaths[0]).toBe("flow (other copy).excalidraw")
+  await b.sync.sync(id)
+  for (const path of DIAGRAM) expect(server.content(id, path)).toBe(`${path} by B`)
+  expect(server.content(id, "flow (other copy).excalidraw")).toBe("A's canvas")
+})
+
+for (const choice of ["mine", "theirs", "both"] as const) {
+  test(`a file renamed elsewhere onto a name used here is one file afterwards, and still follows the server: ${choice}`, async () => {
+    const server = new FakeProjectServer(), a = device(server), b = device(server)
+    const id = await shared(server, a, b, { "a.md": "one", "other.md": "other" })
+    await move(a.files(id), { "a.md": "b.md" })
+    await a.sync.sync(id)
+    await put(b.files(id), "b.md", "B's own b")
+    await b.sync.sync(id)
+    await b.sync.resolve(id, "b.md", choice)
+    await b.sync.sync(id)
+    await expectSettled(server, b, id)
+
+    await a.sync.sync(id)
+    await put(a.files(id), "b.md", "A's later work")
+    await a.sync.sync(id)
+    await b.sync.sync(id)
+    expect((await b.files(id).read("b.md")).content).toBe("A's later work")
+    await expectSettled(server, b, id)
+  })
+}
+
+test("unsaved edits in the old place of a file renamed elsewhere stay when a choice takes the file over", async () => {
+  const server = new FakeProjectServer(), a = device(server), b = device(server)
+  const id = await shared(server, a, b, { "a.md": "one" })
+  await move(a.files(id), { "a.md": "b.md" })
+  await a.sync.sync(id)
+  await put(b.files(id), "b.md", "B's own b")
+  await b.files(id).persistDrafts([{ path: "a.md", content: "typed in a", baseRevision: (await b.files(id).read("a.md")).revision }])
+  await b.files(id).flushDrafts()
+  await b.sync.sync(id)
+  await b.sync.resolve(id, "b.md", "theirs")
+  await b.sync.sync(id)
+  expect(await b.files(id).read("a.md")).toMatchObject({ content: "typed in a", savedContent: null })
+  expect((await b.project(id))?.revision).toBe(server.projects.get(id)!.revision)
+})
+
+for (const choice of ["mine", "theirs"] as const) {
+  test(`a file renamed away again before the choice stays where the server has it: ${choice}`, async () => {
+    const server = new FakeProjectServer(), a = device(server), b = device(server)
+    const id = await shared(server, a, b, { "a.md": "one" })
+    await move(a.files(id), { "a.md": "b.md" })
+    await a.sync.sync(id)
+    await put(b.files(id), "b.md", "B's own b")
+    await b.sync.sync(id)
+    await move(a.files(id), { "b.md": "c.md" })
+    await a.sync.sync(id)
+    await b.sync.sync(id)
+    await b.sync.resolve(id, "b.md", choice)
+    await b.sync.sync(id)
+    expect((await b.files(id).read("c.md")).content).toBe("one")
+    expect(server.content(id, choice === "mine" ? "b.md" : "b (my copy).md")).toBe("B's own b")
+    await expectSettled(server, b, id)
+  })
+}
+
+test("taking the server's version of a moved file works when its old name is used again", async () => {
+  const server = new FakeProjectServer(), a = device(server), b = device(server)
+  const id = await shared(server, a, b, { "a.md": "base" })
+  await put(a.files(id), "a.md", "edited by A")
+  await a.sync.sync(id)
+  await move(b.files(id), { "a.md": "b.md" })
+  await put(b.files(id), "a.md", "a new note")
+  await b.sync.sync(id)
+  expect((await b.record(id, "b.md"))?.conflict).not.toBeNull()
+  expect(await b.sync.resolve(id, "b.md", "theirs")).toEqual({ retainedPaths: ["b (my copy).md"] })
+  await b.sync.sync(id)
+  await b.sync.resolve(id, "a.md", "both")
+  await b.sync.sync(id)
+  expect(server.paths(id)).toEqual(["a (my copy).md", "a.md", "b (my copy).md"])
+  expect(server.content(id, "a.md")).toBe("edited by A")
+  expect(server.content(id, "a (my copy).md")).toBe("a new note")
+  await expectSettled(server, b, id)
+})
+
+test("a copy leaves a folder that is a file on the server", async () => {
+  const server = new FakeProjectServer(), a = device(server), b = device(server)
+  const id = await shared(server, a, b, { "a.md": "base" })
+  await put(a.files(id), "docs", "a file named docs")
+  await a.sync.sync(id)
+  await put(b.files(id), "docs/deep/b.md", "B's note")
+  await b.sync.sync(id)
+  await expect(b.sync.resolve(id, "docs/deep/b.md", "mine")).rejects.toThrow("is taken on the server")
+  expect(await b.sync.resolve(id, "docs/deep/b.md", "both")).toEqual({ retainedPaths: ["b (my copy).md"] })
+  await b.sync.sync(id)
+  expect(server.content(id, "b (my copy).md")).toBe("B's note")
+  await expectSettled(server, b, id)
+})
+
+test("a copy whose name would be too long gets a shorter one", async () => {
+  const server = new FakeProjectServer(), a = device(server), b = device(server)
+  const name = `${"folder-name/".repeat(83)}${"é".repeat(12)}.md`
+  const diagram = `${"folder-name/".repeat(83)}${"d".repeat(8)}.d2`
+  const deep = `${"folder-name/".repeat(85)}a.b`
+  const id = await shared(server, a, b, { [name]: "base", [diagram]: "base", [deep]: "base" })
+  for (const path of [name, diagram, deep]) await put(a.files(id), path, `${path.slice(-4)} by A`)
+  await a.sync.sync(id)
+  for (const path of [name, diagram, deep]) await put(b.files(id), path, `${path.slice(-4)} by B`)
+  await b.sync.sync(id)
+  for (const [path, choice] of [[name, "mine"], [diagram, "both"], [deep, "theirs"]] as const) {
+    const { retainedPaths: [copy] } = await b.sync.resolve(id, path, choice)
+    expect(new TextEncoder().encode(copy).length).toBeLessThanOrEqual(1024)
+    expect(copy).toEndWith(path.slice(path.lastIndexOf(".")))
+    expect(copy).toContain(choice === "mine" ? " (other copy)." : " (my copy).")
+    await b.sync.sync(id)
+    expect(server.content(id, copy)).toBe(`${path.slice(-4)} by ${choice === "mine" ? "A" : "B"}`)
+  }
+  await expectSettled(server, b, id)
+})
+
+/** a.md changed on both devices of a project that holds as many files as it can. */
+async function fullProject() {
+  const server = new FakeProjectServer(), a = device(server), b = device(server)
+  const id = await shared(server, a, b, { "a.md": "base", "b.md": "b", "c.md": "c" })
+  server.maxFiles = 3
+  await put(a.files(id), "a.md", "from A")
+  await a.sync.sync(id)
+  await put(b.files(id), "a.md", "from B")
+  await b.sync.sync(id)
+  return { server, a, b, id }
+}
+
+test("keeping mine in a project with no room for a copy leaves the other version in the file's history", async () => {
+  const { server, a, b, id } = await fullProject()
+  expect(await b.sync.resolve(id, "a.md", "mine")).toEqual({ retainedPaths: ["a (other copy).md"] })
+  await put(b.files(id), "b.md", "later work")
+  // Only the server knows this project is full: it refuses the copy, and the rest goes through.
+  expect(await b.sync.sync(id)).toEqual({
+    status: "synced", projectId: id,
+    notice: "This project has no room for a (other copy).md. That version is in the version history of the file you kept.",
+  })
+  expect(server.paths(id)).toEqual(["a.md", "b.md", "c.md"])
+  expect(server.content(id, "a.md")).toBe("from B")
+  expect(server.content(id, "b.md")).toBe("later work")
+  expect(server.projects.get(id)!.history.filter((entry) => entry.fileId === server.projects.get(id)!.files.get("a.md")!.id)).toHaveLength(3)
+  await expectSettled(server, b, id)
+  await a.sync.sync(id)
+  expect((await a.files(id).read("a.md")).content).toBe("from B")
+})
+
+test("a kept copy with work of its own waits on this device for room, and holds nothing else back", async () => {
+  for (const edited of [false, true]) {
+    const { server, a, b, id } = await fullProject()
+    const { retainedPaths: [copy] } = await b.sync.resolve(id, "a.md", edited ? "mine" : "both")
+    if (edited) await put(b.files(id), copy, "worked on the copy")
+    await put(b.files(id), "b.md", "later work")
+    await put(a.files(id), "c.md", "from A")
+    await a.sync.sync(id)
+    const outcome = { status: "synced", projectId: id, notice: `This project has no room for ${copy}, so it stays on this device only. Delete something from the project to make room.` }
+    expect(await b.sync.sync(id)).toEqual(outcome as never)
+    expect(await b.sync.sync(id)).toEqual(outcome as never)
+    expect(server.content(id, "a.md")).toBe(edited ? "from B" : "from A")
+    expect(server.content(id, "b.md")).toBe("later work")
+    expect((await b.files(id).read("c.md")).content).toBe("from A")
+    expect((await b.files(id).read(copy)).content).toBe(edited ? "worked on the copy" : "from B")
+
+    await remove(b.files(id), "c.md")
+    expect(await b.sync.sync(id)).toEqual({ status: "synced", projectId: id })
+    expect(server.content(id, copy)).toBe(edited ? "worked on the copy" : "from B")
+    await expectSettled(server, b, id)
+  }
+})
+
+test("a project this device knows is full gets no copy of the other version at all", async () => {
+  const server = new FakeProjectServer(), a = device(server), b = device(server)
+  const id = await shared(server, a, b, { "a.md": "base" })
+  const store = a.files(id)
+  await store.writeBatch(Array.from({ length: 4095 }, (_, n) => ({ path: `n/${n}.md`, content: "", expectedRevision: null })))
+  await put(store, "a.md", "from A")
+  await a.sync.sync(id)
+  await put(b.files(id), "a.md", "from B")
+  await b.sync.sync(id)
+  expect(await b.sync.resolve(id, "a.md", "mine")).toEqual({ retainedPaths: [], inHistory: true })
+  expect(await b.sync.sync(id)).toEqual({ status: "synced", projectId: id })
+  expect(server.content(id, "a.md")).toBe("from B")
+}, 60_000)
+
+for (const choice of ["mine", "theirs", "both"] as const) {
+  test(`a choice is stored while a sync waits on the network: ${choice}`, async () => {
+    const server = new FakeProjectServer(), a = device(server), b = device(server)
+    const id = await shared(server, a, b, { "a.md": "base", "b.md": "base" })
+    await put(a.files(id), "a.md", "from A")
+    await a.sync.sync(id)
+    await put(b.files(id), "a.md", "from B")
+    await b.sync.sync(id)
+    const remote = server.remote(OWNER)
+    let sending = () => {}, release = () => {}
+    const sent = new Promise<void>((resolve) => (sending = resolve)), released = new Promise<void>((resolve) => (release = resolve))
+    const slow = new ProjectSync(b.db, { ...remote, saveFiles: async (...args) => { sending(); await released; return remote.saveFiles(...args) } }, b.partition)
+    await put(b.files(id), "b.md", "being sent")
+    const syncing = slow.sync(id)
+    await sent
+    expect((await slow.resolve(id, "a.md", choice)).retainedPaths).toHaveLength(1)
+    expect((await b.files(id).read("a.md")).content).toBe(choice === "mine" ? "from B" : "from A")
+    release()
+    expect(await syncing).toEqual({ status: "synced", projectId: id })
+    expect(server.content(id, "b.md")).toBe("being sent")
+    expect(server.content(id, "a.md")).toBe(choice === "mine" ? "from B" : "from A")
+    expect(server.content(id, choice === "mine" ? "a (other copy).md" : "a (my copy).md")).toBe(choice === "mine" ? "from A" : "from B")
+    await expectSettled(server, b, id)
+  })
+}
+
+test("a listed file says what its conflict is with", async () => {
+  const server = new FakeProjectServer(), a = device(server), b = device(server)
+  const id = await shared(server, a, b, { "changed.md": "base", "gone.md": "base", "same.md": "base", "from.md": "base", "fine.md": "base" })
+  for (const [path, content] of [["changed.md", "A"], ["same.md", "agreed"], ["made.md", "A"], ["taken.md", "A"], ["docs", "a file"]]) await put(a.files(id), path, content)
+  await remove(a.files(id), "gone.md")
+  await a.sync.sync(id)
+  for (const [path, content] of [["changed.md", "B"], ["gone.md", "B"], ["same.md", "agreed"], ["made.md", "B"], ["docs/b.md", "B"]]) await put(b.files(id), path, content)
+  await move(b.files(id), { "from.md": "taken.md" })
+  await b.sync.sync(id)
+  const { files } = await b.files(id).listEntries()
+  expect(Object.fromEntries(files.filter((file) => file.conflict).map((file) => [file.path, file.conflictWith]))).toEqual({
+    "changed.md": "version", "gone.md": "nothing", "same.md": "same", "made.md": "version", "taken.md": "path", "docs/b.md": "path",
+  })
+  expect(files.find((file) => file.path === "fine.md")).not.toHaveProperty("conflictWith")
+})
+
+for (const first of ["mine", "theirs", "both"] as const) {
+  for (const second of ["mine", "theirs", "both"] as const) {
+    test(`a moved file and a new one in its old place are settled one after the other: ${first}, then ${second}`, async () => {
+      const server = new FakeProjectServer(), a = device(server), b = device(server)
+      const id = await shared(server, a, b, { "a.md": "base" })
+      await move(b.files(id), { "a.md": "b.md" })
+      await put(b.files(id), "a.md", "a new note")
+      await put(a.files(id), "a.md", "edited by A")
+      await a.sync.sync(id)
+      await b.sync.sync(id)
+      await b.sync.resolve(id, "b.md", first)
+      if ((await b.record(id, "a.md"))?.conflict) await b.sync.resolve(id, "a.md", second)
+      for (let round = 0; round < 4; round++) {
+        await b.sync.sync(id)
+        const { files } = await b.files(id).listEntries()
+        for (const file of files.filter((entry) => entry.conflict)) await b.sync.resolve(id, file.path, "both")
+      }
+      await expectSettled(server, b, id)
+      const kept = server.paths(id).map((path) => server.content(id, path))
+      for (const text of ["edited by A", "a new note"]) expect(kept).toContain(text)
+    })
+  }
+}
+
+for (const choice of ["theirs", "both"] as const) {
+  test(`a version deleted on the server before the choice does not stay here as if it were synced: ${choice}`, async () => {
+    const server = new FakeProjectServer(), a = device(server), b = device(server)
+    const id = await shared(server, a, b, { "other.md": "other" })
+    await put(a.files(id), "a.md", "from A")
+    await a.sync.sync(id)
+    await put(b.files(id), "a.md", "from B")
+    await b.sync.sync(id)
+    await remove(a.files(id), "a.md")
+    await a.sync.sync(id)
+    await b.sync.sync(id)
+    await b.sync.resolve(id, "a.md", choice)
+    await b.sync.sync(id)
+    expect(server.paths(id)).toEqual(["a (my copy).md", "other.md"])
+    await expectSettled(server, b, id)
+  })
+}
+
+for (const then of ["renamed", "deleted"] as const) {
+  test(`a new file ${then} while its save was on the way does not meet the file that has its first name`, async () => {
+    const server = new FakeProjectServer(), a = device(server), b = device(server)
+    const id = await shared(server, a, b, { "other.md": "other" })
+    await put(a.files(id), "a.md", "from A")
+    await a.sync.sync(id)
+    await put(b.files(id), "a.md", "from B")
+    const remote = server.remote(OWNER)
+    let changed = false
+    const sync = new ProjectSync(b.db, { ...remote, saveFiles: async (...args) => {
+      const result = await remote.saveFiles(...args)
+      if (!changed) {
+        changed = true
+        await move(b.files(id), { "a.md": "b.md" })
+        if (then === "deleted") await remove(b.files(id), "b.md")
+      }
+      return result
+    } }, b.partition)
+    expect(await sync.sync(id)).toEqual({ status: "synced", projectId: id })
+    expect(server.paths(id)).toEqual(then === "renamed" ? ["a.md", "b.md", "other.md"] : ["a.md", "other.md"])
+    expect(server.content(id, "a.md")).toBe("from A")
+    await expectSettled(server, b, id)
+  })
+}
+
+test("two records an earlier version left for one file on the server become one", async () => {
+  const server = new FakeProjectServer(), a = device(server), b = device(server)
+  const id = await shared(server, a, b, { "a.md": "one", "other.md": "other" })
+  const old = (await b.record(id, "a.md"))!
+  await move(a.files(id), { "a.md": "b.md" })
+  await a.sync.sync(id)
+  await b.sync.sync(id)
+  // As "Keep theirs" left it when b.md was also a new file here: the old name too, and a pull that never got past it.
+  await b.db.transaction(b.partition, "readwrite", async (tx) => {
+    await tx.putFile({ ...old, localId: crypto.randomUUID() })
+    await tx.putProject({ ...(await tx.getProject(id))!, revision: old.base!.version })
+  })
+  await b.sync.sync(id)
+  await expectSettled(server, b, id)
+})
