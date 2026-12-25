@@ -84,6 +84,21 @@ CREATE TABLE "private"."live_settings" (
 ALTER TABLE "private"."live_settings"
   ENABLE ROW LEVEL SECURITY;
 
+CREATE TABLE "public"."file_version_coauthors" (
+  "file_id"    uuid    NOT NULL,
+  "version"    bigint  NOT NULL,
+  "place"      integer NOT NULL,
+  "project_id" uuid    NOT NULL,
+  "user_id"    uuid,
+  CONSTRAINT "file_version_coauthors_pkey" PRIMARY KEY (file_id, VERSION, place),
+  CONSTRAINT "file_version_coauthors_place_check" CHECK ((place > 0))
+);
+
+ALTER TABLE "public"."file_version_coauthors"
+  ENABLE ROW LEVEL SECURITY;
+
+REVOKE ALL ON TABLE "public"."file_version_coauthors" FROM "anon";
+
 ALTER TABLE "private"."live_note_updates"
   ADD COLUMN "agent_client_id" text;
 
@@ -125,8 +140,8 @@ CREATE OR REPLACE FUNCTION private.append_live_note (
   AS $function$
 declare
   taking_in boolean := append_live_note.take_in_version is not null;
-  -- Anyone in the project may take a save in: it adds nothing of theirs.
-  p public.projects := private.lock_project_for_live(append_live_note.project_id, append_live_note.user_id, append_live_note.take_in_version is not null);
+  saves boolean := append_live_note.agent_client_id is not null and append_live_note.take_in_version is null;
+  p public.projects;
   receipt private.live_note_updates;
   room private.live_notes;
   file public.project_files;
@@ -136,6 +151,11 @@ declare
   growth bigint;
   new_version bigint;
 begin
+  if saves then
+    perform private.count_limit(author, 'saves_per_minute', 0);
+  end if;
+  -- Anyone in the project may take a save in: it adds nothing of theirs.
+  p := private.lock_project_for_live(append_live_note.project_id, author, taking_in);
   select * into receipt from private.live_note_updates u
   where u.file_id = append_live_note.file_id and u.mutation_id = append_live_note.mutation_id;
   if receipt.mutation_id is not null then
@@ -145,6 +165,10 @@ begin
     return jsonb_build_object('status', 'applied', 'sequence', receipt.sequence);
   end if;
 
+  perform private.hold_live_authors(p.id, array[append_live_note.file_id], case when taking_in then (
+    select v.author_id from public.file_versions v
+    where v.file_id = append_live_note.file_id and v.version = append_live_note.take_in_version and v.project_id = p.id
+  ) else author end);
   select * into room from private.live_notes n
   where n.file_id = append_live_note.file_id and n.project_id = p.id and n.seed_version is not null
   for update;
@@ -188,7 +212,8 @@ begin
     raise exception 'These edits use another writer''s id' using errcode = 'PT409', detail = 'live_writer';
   end if;
 
-  if agent is not null and not taking_in then
+  if saves then
+    perform private.count_limit(author, 'saves_per_minute', 1);
     -- What people typed is a version of its own before an agent changes it, so
     -- undoing the agent keeps it.
     perform private.save_live_text(p.id, array[room.file_id]);
@@ -218,7 +243,7 @@ begin
     update public.projects set content_bytes = content_bytes + growth where id = p.id;
   end if;
 
-  if agent is not null and not taking_in then
+  if saves then
     perform private.save_live_text(p.id, array[room.file_id]);
     select n.saved_version into new_version from private.live_notes n where n.file_id = room.file_id;
     perform private.show_agent_activity(array[room.file_id], author, agent);
@@ -258,18 +283,32 @@ CREATE OR REPLACE FUNCTION private.check_limit (
   SECURITY DEFINER
   SET search_path TO ''
   AS $function$
+begin
+  perform private.count_limit(private.require_user(), check_limit.name, check_limit.amount);
+end;
+$function$;
+
+CREATE OR REPLACE FUNCTION private.count_limit (
+  user_id uuid,
+  name    text,
+  amount  integer
+)
+  RETURNS void
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
 declare
-  uid uuid := private.require_user();
   found_limit record;
 begin
   select * into found_limit
   from private.limits() l
-  where l.name = check_limit.name and l.window_length is not null;
+  where l.name = count_limit.name and l.window_length is not null;
   if not found then
-    raise exception 'Unknown limit: %', check_limit.name using errcode = '22023';
+    raise exception 'Unknown limit: %', count_limit.name using errcode = '22023';
   end if;
-  perform private.count_use(uid, found_limit.name, found_limit.max_count, found_limit.window_length, found_limit.what,
-    greatest(check_limit.amount, 1));
+  perform private.count_use(count_limit.user_id, found_limit.name, found_limit.max_count, found_limit.window_length, found_limit.what,
+    greatest(count_limit.amount, 0));
 end;
 $function$;
 
@@ -301,6 +340,106 @@ begin
       count_use.max_count, count_use.what,
       private.limit_wait(counted.window_start + count_use.window_length - now())
       using errcode = 'PT429', detail = count_use.name;
+  end if;
+end;
+$function$;
+
+CREATE OR REPLACE FUNCTION private.decide_note_review (
+  project_id       uuid,
+  review_id        uuid,
+  expected_version bigint,
+  mutation_id      uuid,
+  decision         text,
+  suggestion_id    text   DEFAULT NULL::text
+)
+  RETURNS jsonb
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  uid uuid := private.require_user(); p public.projects; review public.note_reviews; file public.project_files;
+  request_hash bytea; result jsonb; selected jsonb; remaining jsonb := '[]'::jsonb; next_payload jsonb; item jsonb;
+  next_source text; shift integer; saved jsonb; file_result jsonb := null;
+begin
+  if review_id is null or mutation_id is null or expected_version is null or decision is null or decision not in ('accept','reject') then raise exception 'Invalid review decision' using errcode = '22023'; end if;
+  -- The person's counter comes before the project, as in every function that saves
+  -- (limits.sql). Accepting is counted below, by save_files.
+  perform private.check_limit('saves_per_minute', case decision when 'accept' then 0 else 1 end);
+  p := private.lock_project_for_edit(project_id, true);
+  request_hash := sha256(convert_to(jsonb_build_array('decide',project_id,review_id,expected_version,decision,suggestion_id)::text,'UTF8'));
+  result := private.note_review_replay(project_id,mutation_id,request_hash); if result is not null then return result; end if;
+  if p.archived_at is not null then raise exception 'Project is archived' using errcode = '55000'; end if;
+  select * into review from public.note_reviews r where r.id = review_id and r.project_id = p.id;
+  if review.id is null then raise exception 'Review unavailable' using errcode = '42501'; end if;
+  if review.status <> 'open' then raise exception 'This review is closed' using errcode = '55000'; end if;
+  if review.version <> expected_version then raise exception 'This shared review changed. Reload it before deciding.' using errcode = '40001'; end if;
+  select coalesce(jsonb_agg(s.value order by s.ordinality),'[]') into selected from jsonb_array_elements(review.payload -> 'suggestions') with ordinality s
+    where suggestion_id is null or s.value ->> 'id' = suggestion_id;
+  if jsonb_array_length(selected) = 0 then raise exception 'This suggestion is no longer pending' using errcode = '22023'; end if;
+  next_source := review.payload ->> 'base';
+  if decision = 'accept' then
+    select * into file from public.project_files f where f.id = review.file_id and f.project_id = p.id;
+    if file.id is null or file.kind <> 'text' or file.path <> review.path or file.version <> review.base_version or file.content <> next_source then
+      raise exception 'The saved note changed or moved. Keep the review for recovery.' using errcode = '40001'; end if;
+    next_source := private.note_review_apply(next_source,selected);
+  end if;
+  for item in select jsonb_array_elements(review.payload -> 'suggestions') loop
+    if exists(select 1 from jsonb_array_elements(selected) s where s ->> 'id' = item ->> 'id') then continue; end if;
+    if decision = 'accept' then
+      select coalesce(sum(private.note_review_utf16_length(s ->> 'insert') - ((s ->> 'to')::integer - (s ->> 'from')::integer)),0)::integer into shift
+        from jsonb_array_elements(selected) s where (s ->> 'to')::integer <= (item ->> 'from')::integer;
+      item := item || jsonb_build_object('from',(item ->> 'from')::integer + shift,'to',(item ->> 'to')::integer + shift);
+    end if;
+    remaining := remaining || jsonb_build_array(item);
+  end loop;
+  next_payload := review.payload || jsonb_build_object('base',next_source,'suggestions',remaining);
+  perform private.note_review_payload_source(next_payload);
+  if decision = 'accept' then
+    saved := private.save_files(p.id,mutation_id,jsonb_build_array(jsonb_build_object('op','put','path',file.path,'base_version',file.version,'content',next_source)));
+    if saved ->> 'status' <> 'saved' then raise exception 'The saved note changed before acceptance' using errcode = '40001'; end if;
+    file.version := (saved #>> '{changes,0,version}')::bigint;
+    file_result := jsonb_build_object('id',file.id,'path',file.path,'version',file.version,'content',next_source);
+  else update public.projects set revision = revision + 1, updated_at = now() where id = p.id; end if;
+  update public.note_reviews r set payload = next_payload, base_version = case when decision = 'accept' then file.version else r.base_version end,
+    version = r.version + 1, updated_by = uid, updated_at = now() where r.id = review.id returning * into review;
+  result := jsonb_build_object('review',to_jsonb(review),'file',file_result);
+  insert into public.note_review_decisions(project_id,review_id,mutation_id,actor_id,action,request_hash,selected,result)
+    values(p.id,review.id,mutation_id,uid,decision,request_hash,selected,private.note_review_compact_result(result));
+  return result;
+end;
+$function$;
+
+CREATE OR REPLACE FUNCTION private.hold_live_authors (
+  project_id uuid,
+  file_ids   uuid[]  DEFAULT NULL::uuid[],
+  also       uuid    DEFAULT NULL::uuid,
+  wait       boolean DEFAULT true
+)
+  RETURNS void
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO ''
+  AS $function$
+declare
+  authors uuid[] := array(
+    select u.actor_id
+    from private.live_notes n
+    join private.live_note_updates u on u.file_id = n.file_id and u.session_id = n.session_id and u.sequence > n.saved_sequence
+    where n.project_id = hold_live_authors.project_id and (hold_live_authors.file_ids is null or n.file_id = any (hold_live_authors.file_ids))
+    union
+    select n.last_actor_id
+    from private.live_notes n
+    where n.project_id = hold_live_authors.project_id and n.sequence > n.saved_sequence
+      and (hold_live_authors.file_ids is null or n.file_id = any (hold_live_authors.file_ids))
+    union
+    select hold_live_authors.also
+  );
+begin
+  if hold_live_authors.wait then
+    perform 1 from auth.users u where u.id = any (authors) order by u.id for key share;
+  else
+    perform 1 from auth.users u where u.id = any (authors) order by u.id for key share nowait;
   end if;
 end;
 $function$;
@@ -620,6 +759,7 @@ begin
   if save_earlier_live_note.source is null then
     raise exception 'The note''s text is required' using errcode = '22023';
   end if;
+  perform private.hold_live_authors(p.id, array[save_earlier_live_note.file_id]);
   update private.live_notes n set prepared_source = save_earlier_live_note.source
   where n.file_id = save_earlier_live_note.file_id and n.project_id = p.id and n.session_id = save_earlier_live_note.session_id
     and n.seed_version is null and n.prepared_source is null and n.sequence > 0;
@@ -1053,6 +1193,7 @@ declare
   room_version bigint;
   growth bigint;
 begin
+  perform private.hold_live_authors(save_live_text.project_id, save_live_text.file_ids);
   for room in
     select n.* from private.live_notes n
     where n.project_id = save_live_text.project_id
@@ -1084,6 +1225,12 @@ begin
       insert into public.file_versions (file_id, version, project_id, path, content, author_id, agent_client_id, mutation_id)
       values (room.file_id, new_revision, room.project_id, file.path, room.prepared_source,
         coalesce(room.last_actor_id, last_change.actor_id), room.last_agent_client_id, coalesce(last_change.mutation_id, gen_random_uuid()));
+      insert into public.file_version_coauthors (file_id, version, place, project_id, user_id)
+      select room.file_id, new_revision, row_number() over (order by max(u.sequence) desc), room.project_id, u.actor_id
+      from private.live_note_updates u
+      where u.file_id = room.file_id and u.session_id = room.session_id and u.sequence > room.saved_sequence and u.sequence <= room.sequence
+        and u.actor_id is not null and u.actor_id is distinct from coalesce(room.last_actor_id, last_change.actor_id)
+      group by u.actor_id;
       if file.version = room.saved_version then
         room_version := new_revision;
         growth := growth + octet_length(room.prepared_source) - octet_length(file.content);
@@ -1202,6 +1349,7 @@ begin
   if not private.is_live_note(file.path, file.kind) then
     raise exception 'Live editing needs a Markdown or MDX note' using errcode = '22023';
   end if;
+  perform private.hold_live_authors(p.id, array[file.id]);
   select * into room from private.live_notes n where n.file_id = file.id for update;
   if start_live_note.replace_session is null then
     if room.file_id is not null and room.seed_version is null then
@@ -1253,8 +1401,11 @@ begin
     perform 1 from public.projects p where p.id = due.project_id for update skip locked;
     if found then
       begin
+        perform private.hold_live_authors(due.project_id, due.file_ids, wait => false);
         perform private.save_live_text(due.project_id, due.file_ids);
-      exception when others then
+      exception when lock_not_available then
+        null;
+      when others then
         raise warning 'Saving live notes in project % failed: %', due.project_id, sqlerrm;
       end;
     end if;
@@ -1326,11 +1477,16 @@ begin
     delete from private.live_note_presence l
     where l.file_id = touch_live_note_presence.file_id and l.actor_id = uid and l.peer_id = touch_live_note_presence.peer_id;
   else
-    insert into private.live_note_presence (file_id, actor_id, peer_id, editing_until, expires_at)
-    values (touch_live_note_presence.file_id, uid, touch_live_note_presence.peer_id,
-      case when editing then now() + interval '8 seconds' else now() end, now() + interval '45 seconds')
-    on conflict on constraint live_note_presence_pkey do update
-      set agent_client_id = null, editing_until = excluded.editing_until, expires_at = excluded.expires_at;
+    begin
+      insert into private.live_note_presence (file_id, actor_id, peer_id, editing_until, expires_at)
+      values (touch_live_note_presence.file_id, uid, touch_live_note_presence.peer_id,
+        case when editing then now() + interval '8 seconds' else now() end, now() + interval '45 seconds')
+      on conflict on constraint live_note_presence_pkey do update
+        set agent_client_id = null, editing_until = excluded.editing_until, expires_at = excluded.expires_at;
+    exception when foreign_key_violation then
+      -- Someone deleted the note since the check above.
+      raise exception 'File unavailable' using errcode = '42501';
+    end;
     -- A person's 20 newest open copies of a note count; older ones make room.
     delete from private.live_note_presence l
     where l.file_id = touch_live_note_presence.file_id and l.actor_id = uid and l.peer_id in (
@@ -1522,6 +1678,15 @@ ALTER TABLE "private"."live_notes"
 ALTER TABLE "private"."live_notes"
   ADD CONSTRAINT "live_notes_text_known" CHECK (((prepared_source IS NOT NULL) OR (seed_version IS NULL)));
 
+ALTER TABLE "public"."file_version_coauthors"
+  ADD CONSTRAINT "file_version_coauthors_file_id_version_fkey" FOREIGN KEY (file_id, VERSION) REFERENCES public.file_versions(file_id, VERSION) ON DELETE CASCADE;
+
+ALTER TABLE "public"."file_version_coauthors"
+  ADD CONSTRAINT "file_version_coauthors_project_id_fkey" FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE CASCADE;
+
+ALTER TABLE "public"."file_version_coauthors"
+  ADD CONSTRAINT "file_version_coauthors_user_id_fkey" FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE SET NULL;
+
 CREATE INDEX live_note_clients_actor_idx ON private.live_note_clients USING btree (actor_id);
 
 CREATE INDEX live_note_presence_expires_idx ON private.live_note_presence USING btree (expires_at);
@@ -1531,6 +1696,10 @@ CREATE INDEX live_note_updates_created_at_idx ON private.live_note_updates USING
 CREATE INDEX live_notes_last_actor_idx ON private.live_notes USING btree (last_actor_id);
 
 CREATE INDEX live_notes_updated_at_idx ON private.live_notes USING btree (updated_at);
+
+CREATE INDEX file_version_coauthors_project_id_idx ON public.file_version_coauthors USING btree (project_id);
+
+CREATE INDEX file_version_coauthors_user_id_idx ON public.file_version_coauthors USING btree (user_id);
 
 CREATE POLICY "Writers are available only through checked functions" ON "private"."live_note_clients"
   FOR ALL
@@ -1562,6 +1731,11 @@ CREATE POLICY "The live editing switch is read only through checked functions" O
   USING (false)
   WITH CHECK (false);
 
+CREATE POLICY "People can read who wrote file versions in their projects" ON "public"."file_version_coauthors"
+  FOR SELECT
+  TO "authenticated"
+  USING ((project_id IN ( SELECT private.readable_project_ids() AS readable_project_ids)));
+
 CREATE POLICY "People can receive live signals for readable notes" ON "realtime"."messages"
   FOR SELECT
   TO "authenticated"
@@ -1579,7 +1753,11 @@ REVOKE ALL ON FUNCTION "private"."check_limit"(text, integer) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION "private"."check_limit"(text, integer) TO "authenticated";
 
+REVOKE ALL ON FUNCTION "private"."count_limit"(uuid, text, integer) FROM PUBLIC;
+
 REVOKE ALL ON FUNCTION "private"."count_use"(uuid, text, integer, interval, text, integer) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION "private"."hold_live_authors"(uuid, uuid[], uuid, boolean) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION "private"."is_live_note"(text, text) FROM PUBLIC;
 
@@ -1676,5 +1854,17 @@ GRANT EXECUTE ON FUNCTION "public"."touch_live_note_presence"(uuid, uuid, uuid, 
 REVOKE ALL ON FUNCTION "public"."touch_live_note_presence"(uuid, uuid, uuid, text) FROM "postgres";
 
 GRANT EXECUTE ON FUNCTION "public"."touch_live_note_presence"(uuid, uuid, uuid, text) TO "postgres";
+
+REVOKE ALL ON TABLE "public"."file_version_coauthors" FROM "authenticated";
+
+GRANT SELECT ON TABLE "public"."file_version_coauthors" TO "authenticated";
+
+REVOKE ALL ON TABLE "public"."file_version_coauthors" FROM "postgres";
+
+GRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON TABLE "public"."file_version_coauthors" TO "postgres";
+
+REVOKE ALL ON TABLE "public"."file_version_coauthors" FROM "service_role";
+
+GRANT MAINTAIN, REFERENCES, TRIGGER, TRUNCATE ON TABLE "public"."file_version_coauthors" TO "service_role";
 
 SELECT cron.schedule_in_database('sweep-live-notes', '* * * * *', 'select private.sweep_live_notes()', 'postgres', NULL, true);
