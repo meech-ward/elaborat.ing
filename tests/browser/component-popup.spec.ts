@@ -562,24 +562,39 @@ test.describe("in the app", () => {
     await saves("First.\n\n<Note>\n\nA useful detail.\n\n</Note>\n\nhello")
   })
 
-  test("keys pressed while the text cannot be edited yet are typed after the component", async ({ page }) => {
-    // Hold back the app's answer that makes the text editable again.
-    await page.addInitScript(() => {
+  /** Lets a test hold back the app's answers: from the one that makes the text editable again on, or from the new document on. */
+  async function holdAnswers(page: Page, from: "editable" | "document") {
+    await page.addInitScript((from) => {
       const post = MessagePort.prototype.postMessage
-      const answers = { hold: false, held: [] as (() => void)[] }
+      const answers = { hold: false, closed: false, held: [] as (() => void)[] }
       Object.assign(window, { answers })
       MessagePort.prototype.postMessage = function (this: MessagePort, ...args: [unknown]) {
         const data = args[0] as { kind?: string; readOnly?: boolean } | null
         const send = () => post.apply(this, args)
-        if (answers.hold && data?.kind?.startsWith("render") && (answers.held.length || !data.readOnly)) answers.held.push(send)
+        if (!answers.hold || !data?.kind?.startsWith("render")) return send()
+        if (data.readOnly) answers.closed = true
+        if (answers.closed && (answers.held.length || (from === "document" ? data.kind === "render" : !data.readOnly))) answers.held.push(send)
         else send()
       } as typeof post
-    })
+    }, from)
+    return {
+      hold: () => page.evaluate(() => { (window as unknown as { answers: { hold: boolean } }).answers.hold = true }),
+      holding: () => page.evaluate(() => (window as unknown as { answers: { held: unknown[] } }).answers.held.length > 0),
+      release: () => page.evaluate(() => {
+        const { answers } = window as unknown as { answers: { hold: boolean; held: (() => void)[] } }
+        answers.hold = false
+        for (const send of answers.held.splice(0)) send()
+      }),
+    }
+  }
+
+  test("keys pressed while the text cannot be edited yet are typed after the component", async ({ page }) => {
+    const answers = await holdAnswers(page, "editable")
     const { saves } = await open(page, "First.\n\nLast.\n")
     await newLine(page)
     await page.keyboard.type("<Counter")
     await expect(list(page)).toBeVisible()
-    await page.evaluate(() => { (window as unknown as { answers: { hold: boolean } }).answers.hold = true })
+    await answers.hold()
     await page.keyboard.press("Enter")
     await expect(editor(page)).toHaveAttribute("contenteditable", "false")
     await page.keyboard.type("one twp")
@@ -587,14 +602,38 @@ test.describe("in the app", () => {
     await page.keyboard.type("o")
     await page.keyboard.press("Enter")
     await page.keyboard.type("three")
-    await page.evaluate(() => {
-      const { answers } = window as unknown as { answers: { hold: boolean; held: (() => void)[] } }
-      answers.hold = false
-      for (const send of answers.held.splice(0)) send()
-    })
+    await answers.release()
     await expect.poll(() => blocks(page)).toEqual(["First.", "component", "one two", "three", "Last."])
     await page.keyboard.type(" and on")
     await saves("First.\n\n<Counter initial={3} step={1} />\n\none two\n\nthree and on\n\nLast.\n")
+  })
+
+  test("keys pressed once the text can be edited again, before the component shows, are typed after it", async ({ page }) => {
+    const answers = await holdAnswers(page, "document")
+    const { saves } = await open(page, "First.\n\nLast.\n")
+    await newLine(page)
+    await page.keyboard.type("<Counter")
+    await expect(list(page)).toBeVisible()
+    await answers.hold()
+    await page.keyboard.press("Enter")
+    await expect.poll(answers.holding).toBe(true)
+    await expect(editor(page)).toHaveAttribute("contenteditable", "true")
+    await page.keyboard.type("one twp")
+    await page.keyboard.press("Backspace")
+    await page.keyboard.type("o")
+    await answers.release()
+    await expect.poll(() => blocks(page)).toEqual(["First.", "component", "one two", "Last."])
+    await page.keyboard.type(" and on")
+    await saves("First.\n\n<Counter initial={3} step={1} />\n\none two and on\n\nLast.\n")
+  })
+
+  test("in a note with Windows line breaks no empty line is left above the component", async ({ page }) => {
+    const { saves } = await open(page, "First.\r\n\r\nLast.\r\n")
+    await newLine(page, "Last.")
+    await page.keyboard.type("<No")
+    await page.keyboard.press("Enter")
+    await expect.poll(() => blocks(page)).toEqual(["First.", "Last.", "component", ""])
+    await saves("First.\r\n\r\nLast.\n\n<Note>\r\n\r\nA useful detail.\r\n\r\n</Note>\r\n\r\n")
   })
 
   test("files with a percent sign in their path go in and show", async ({ page }) => {

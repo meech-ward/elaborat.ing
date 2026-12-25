@@ -697,11 +697,13 @@ export class FluidEditor {
    * While a component is made the text may not be editable for a moment (the
    * note's code is checked again), and the browser then types nowhere: the
    * keys pressed are kept, as `fence` keeps those the text still takes.
+   * Chromium also takes the focus from text that is not editable when it
+   * draws, and leaves it on the page once the text is editable again.
    */
   private keepKey = (event: KeyboardEvent) => {
-    if (!(this.fence?.component || this.kept !== null) || this.view.editable || event.isComposing || event.ctrlKey || event.metaKey) return;
+    if (!(this.fence?.component || this.kept !== null) || event.isComposing || event.ctrlKey || event.metaKey) return;
     const focused = document.activeElement;
-    if (focused && focused !== document.body && focused !== this.view.dom) return;
+    if (focused === this.view.dom ? this.view.editable : focused && focused !== document.body) return;
     const typed = event.key === "Enter" ? "\n" : event.key.length === 1 ? event.key : "";
     if (!typed && event.key !== "Backspace") return;
     event.preventDefault();
@@ -715,7 +717,6 @@ export class FluidEditor {
     const keys = this.kept;
     if (keys === null || !this.view.editable) return;
     this.kept = null;
-    if (!keys) return;
     const { view } = this;
     if (document.hasFocus() && document.activeElement === document.body) view.focus();
     for (const key of keys) {

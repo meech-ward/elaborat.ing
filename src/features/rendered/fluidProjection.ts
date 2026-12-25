@@ -2164,7 +2164,8 @@ export function componentFromParagraph(
   // after three of them. Beside a block the third shows as an empty line, so
   // it goes, unless an empty line already shows there.
   const above = doc.resolve(pos).nodeBefore;
-  const extra = above && !blank(above) && text.slice(0, root.from).endsWith(newline.repeat(3)) ? newline.length : 0;
+  const third = /(?:\r\n|\n|\r(?!\n)){2}(\r\n|\n|\r)$/.exec(text.slice(0, root.from))?.[1] ?? "";
+  const extra = above && !blank(above) ? third.length : 0;
   const from = root.from - extra;
   const block = markup.replace(/\r\n|\r|\n/g, newline);
   // Then the caret's empty line, in place of the blank lines there: two line
