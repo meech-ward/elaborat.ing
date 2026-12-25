@@ -322,6 +322,32 @@ Deno.test('write_file without base_version sends a create', async () => {
   assertEquals(rest, { project_id: PROJECT, changes: [{ op: 'put', path: 'new.md', content: 'Hello' }] })
 })
 
+Deno.test('write_file and save_files say which saved notes will not render, and nothing when none was saved', async () => {
+  const saved = { save_files: { data: { status: 'saved', changes: [] }, error: null } }
+  const written = await callTool('write_file', { project_id: PROJECT, path: 'plan.mdx', content: 'Set {x here.\n' }, saved)
+  assert(!written.result.isError, JSON.stringify(written.result))
+  // Saved exactly as sent.
+  const [call] = written.calls
+  assert('rpc' in call)
+  assertEquals((call.args as { changes: unknown[] }).changes, [{ op: 'put', path: 'plan.mdx', content: 'Set {x here.\n' }])
+  const one = written.result.structuredContent as { status: string; syntax_errors: { path: string; message: string }[] }
+  assertEquals([one.status, one.syntax_errors.length, one.syntax_errors[0].path], ['saved', 1, 'plan.mdx'])
+  assertMatch((written.result.content[1] as { text: string }).text, /^Saved, but plan\.mdx will not render\. Invalid MDX: /)
+
+  const changes = [
+    { op: 'put', path: 'fine.mdx', content: 'Under \\<5ms.\n' },
+    { op: 'put', path: 'plain.md', content: 'Set {x here.\n' },
+    { op: 'put', path: 'open.mdx', content: 'Some <b>bold\n' },
+    { op: 'mkdir', path: 'notes' },
+  ]
+  const several = await callTool('save_files', { project_id: PROJECT, changes }, saved)
+  assertEquals((several.result.structuredContent as { syntax_errors: { path: string }[] }).syntax_errors.map(({ path }) => path), ['open.mdx'])
+  const fine = await callTool('save_files', { project_id: PROJECT, changes: changes.slice(0, 2) }, saved)
+  assertEquals([fine.result.content.length, fine.result.structuredContent], [1, { status: 'saved', changes: [] }])
+  const refused = await callTool('save_files', { project_id: PROJECT, changes }, { save_files: { data: { status: 'conflict', conflicts: [] }, error: null } })
+  assertEquals([refused.result.content.length, refused.result.structuredContent], [1, { status: 'conflict', conflicts: [] }])
+})
+
 Deno.test('share_project with role null removes the member', async () => {
   const { calls } = await callTool('share_project', { project_id: PROJECT, member_id: MEMBER, role: null })
   assertEquals(calls, [{ rpc: 'share_project', args: { project_id: PROJECT, member_id: MEMBER, member_role: null } }])
