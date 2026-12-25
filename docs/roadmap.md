@@ -331,6 +331,11 @@ requires no sign-in, and cancels on a changed bundle or known revocation.
   outside its top-right corner; on a phone the text or element being
   commented on moves above the sheet.)
 
+- Several people and agents in one note at the same time. The database, the
+  function, the agent tools, the project sync and the client library are built
+  and tested locally, and switched off. Next: the ordinary note editor on live
+  text, then checks on a hosted project. See [Live notes](live-notes.md).
+
 ## Phase 5: images in notes and drawings
 
 [Image support](images.md) is implemented and tested through T43 to T50 in the

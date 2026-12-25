@@ -62,10 +62,10 @@ Developer first, friendly for everyone.
   documents, images and drawings: [Notion ZIP](notion-export.md) or
   [Google Docs DOCX](google-docs-export.md). Unlisted note readers can export
   the shared content without signing in.
-- **Live notes and private drafts.** Hosted notes save and receive edits live by
-  default. Manual save keeps edits private until Save, with live or explicit
-  incoming updates. Existing private drafts remain private during migration.
-  Local recovery, visible save status and change comparisons protect interrupted work.
+- **Offline drafts.** Edits live in the browser until saved. Saves are
+  revision-checked, and conflicts are recovered visibly, never overwritten.
+  Typing in one note together is [being built](live-notes.md) and not in the
+  editor yet.
 - **Search** across every project a user can read, keyword and semantic
   (hybrid search).
 - **An assistant on your own ChatGPT plan** (local runs for now). It writes

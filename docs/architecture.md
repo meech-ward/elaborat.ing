@@ -326,17 +326,32 @@ spend cap), or a persistent branch (about $10 a month, outside the spend cap).
 
 ## Data
 
-**Decision: live notes share their Markdown/MDX source through Yjs.**
-A live note is an ordinary file whose typed text becomes versions by itself:
-`save_files` saves what was typed before it replaces or deletes a note's text, and
-a job in the database saves what a closed device left. Nothing is refused because
-a note is live. Live editing is behind one row in the database and is off without
-it. The Edge Function validates updates, database functions check current access
-and accept them one after another, and private Broadcast signals cause authorized
-catch-up reads. This custom Yjs transport preserves the existing
-Supabase-only self-hosting model without adding a required application server.
-The protocol and pending release checks are in [Live notes](live-notes.md).
-Ordinary private drafts keep their current behavior outside live sessions.
+**Decision: a live note is an ordinary file whose typed text becomes versions by
+itself.** People and agents share its Markdown or MDX source as a Yjs document
+beside the file. `save_files` makes a version of what was typed before it replaces
+or deletes a note's text, and a job in the database saves what a closed device
+left. Nothing is refused because a note is live. One Edge Function checks each
+update, the database checks current access and accepts changes one after another,
+and private Broadcast signals cause authorized reads. This needs no server
+besides Supabase. Live editing is behind one row in the database and is off
+without it. The database, the function, the agent tools and the project sync are
+built. The app's note editor does not use it yet: it keeps drafts on the device
+until Save. See [Live notes](live-notes.md).
+
+Rejected:
+
+- **Rooms that people open and close, and that lock the note.** The first build did
+  this. A forgotten room blocked saves, renames and deletes of the whole project,
+  and agents' usual tools were refused.
+- **Merging every save in the Edge Function.** All saves would then need the
+  function, and one save of several files would no longer be one transaction.
+- **Accepting a save made from an old version.** An older app would remove text it
+  never showed. It gets the conflict it knows. Only a caller that knows `live`
+  merges and saves again.
+- **A new error code for a live note.** Older apps and agents would stop at an
+  answer they do not know.
+- **A Vault or function secret as the switch.** The function and the database could
+  then disagree about it.
 
 **Decision:** a user's space is their projects. A project holds files and
 folders, has an owner and members, and every save is version-checked.
@@ -1536,8 +1551,8 @@ The production server's tools are unchanged.
   heading and its paragraphs). It only adds, so it is not destructive: the
   note's trailing whitespace is trimmed, then come one blank line, the text
   without blank lines before it, and one line break at the end. A save that
-  conflicts is read again and added once more, since an addition at the end
-  goes on top of any other change; with `base_version`, a note changed since
+  conflicts is added to the note as it is then, up to five times in all, since
+  an addition at the end goes on top of any other change; with `base_version`, a note changed since
   is a conflict. A `mutation_id` that already saved this text gets that save
   back (its version in `file_versions`), so a retry never adds it twice. A
   drawing, diagram or other file is refused with the tool that changes it. In
@@ -1576,6 +1591,16 @@ The production server's tools are unchanged.
   sets the selections back; the frame maps its selection whenever a render
   replaces its document without placing the caret. A note with unsaved edits
   says it changed elsewhere, as before, and writes nothing in.
+- **Decision: passages of a note are changed where they stand (`edit_note`).**
+  `edit_note` (`tools/liveNotes.ts`) takes exact passages that each occur once
+  and what replaces them, so an agent need not send a whole note back or lose
+  what someone changed elsewhere in it. In a live note the `live-notes` function
+  finds them in the text of that moment. While live editing is off they are
+  changed in the saved file, with `save_files`' version check, and looked for
+  again when someone saved in between. The whole-file tools keep what people
+  typed in a live note since the version the agent read, and name the note under
+  `merged` (`tools/saveMerging.ts`). [Live notes](live-notes.md) lists what each
+  tool does.
 - **Decision: a change the person watches is shown as it is written.**
   `update_and_show` (titled Change and show) changes a note, drawing or
   diagram that exists, with the version the agent read, and returns
