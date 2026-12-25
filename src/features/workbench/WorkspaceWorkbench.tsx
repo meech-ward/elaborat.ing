@@ -1723,7 +1723,7 @@ export function WorkspaceWorkbench({
               </ResizablePanelGroup>
               </Tabs>
               </TablineProvider>
-              {!narrow && focusControl}
+              {focusControl}
             </main>
           </ResizablePanel>
         </ResizablePanelGroup>
@@ -1743,7 +1743,6 @@ export function WorkspaceWorkbench({
         )}
       </div>
       {!focus && narrow && !hideSessions && state.active && <CommentsSurface compact />}
-      {narrow && focusControl}
       {import.meta.env.VITE_CHATGPT_PLAN && assistantHost && narrow && (
         <LazyAssistant host={assistantHost} compact open={assistantOpen && !hideSessions && !focus} onOpenChange={openAssistant} onBusyChange={setAssistantBusy} />
       )}

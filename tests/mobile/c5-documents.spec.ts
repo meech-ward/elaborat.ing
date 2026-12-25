@@ -27,10 +27,12 @@ test("document fullscreen has one control, preserves position, and scrolling onl
   await expect(page.locator('.wb-app button:visible')).toHaveCount(1)
   await expect(frame.getByRole("button", { name: "+ Insert block", exact: true })).toBeHidden()
   expect(Math.abs((await passage.boundingBox())!.y - before)).toBeLessThan(3)
+  const originalExit = await exit.elementHandle()
   for (const [width, height] of [[320, 693], [440, 956], [830, 393], [393, 830], [768, 1024], [940, 730], [520, 730], [466, 678], [890, 626], [626, 890]]) {
     await page.setViewportSize({ width, height })
     await expect(exit).toBeVisible()
     await expect(page.locator('.wb-app button:visible')).toHaveCount(1)
+    expect(await originalExit.evaluate(button => button.isConnected)).toBe(true)
     const bounds = (await exit.boundingBox())!
     expect(bounds.x).toBeGreaterThanOrEqual(0)
     expect(bounds.y).toBeGreaterThanOrEqual(0)

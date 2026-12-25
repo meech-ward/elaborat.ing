@@ -325,6 +325,9 @@ html[data-native-chrome="1"] .wb-app[data-compact="true"][data-focus="true"],
 .wb-app[data-compact="true"][data-focus="true"] .wb-native-stage:not(:has(.excalidraw)) { padding-top: 0; }
 .wb-app[data-compact="true"][data-focus="true"] [data-slot="phone-header"] { display: none; }
 .wb-focus-control { position: absolute; z-index: 35; right: var(--control-right, max(16px, env(safe-area-inset-right))); bottom: var(--control-bottom-right, 16px); }
+/* Keep the same button when a window resizes. Compact controls use the
+   device edges. A desktop control stays inside the editor pane. */
+.wb-app[data-compact="true"] .wb-focus-control { position: fixed; }
 .wb-view-controls { position: absolute; z-index: 30; left: var(--control-left, max(16px, env(safe-area-inset-left))); bottom: var(--control-bottom-left, 16px); }
 @media (max-width: 650px), (pointer: coarse) and (max-height: 500px) {
   /* Commented passages remain marked and open their thread in the document.

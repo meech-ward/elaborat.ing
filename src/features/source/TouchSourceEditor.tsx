@@ -333,9 +333,9 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
         if (editor?.hasFocus) editor.dispatch({ effects: EditorView.scrollIntoView(editor.state.selection.main.head, { y: "nearest" }) })
       })
     }
-    // Opening the real keyboard changes the covered area without changing
-    // the selection. Keep the current line above the newly placed toolbar.
-    reveal()
+    // Focus can land between the two taps of a word selection. Scrolling
+    // here would put a different line under the second tap. CodeMirror
+    // handles edits. Reveal the caret when the keyboard changes the viewport.
     window.visualViewport?.addEventListener("resize", reveal)
     window.addEventListener("resize", reveal)
     return () => { cancelAnimationFrame(frame); window.visualViewport?.removeEventListener("resize", reveal); window.removeEventListener("resize", reveal) }

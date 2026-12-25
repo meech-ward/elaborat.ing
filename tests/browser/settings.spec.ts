@@ -76,6 +76,14 @@ test("Settings opens from the home page", { tag: "@mobile-parity" }, async ({ pa
   await page.goto(APP_URL)
   await page.getByRole("button", { name: "Settings" }).click()
   await expect(page.getByRole("dialog", { name: "Settings" }).getByRole("combobox", { name: "Palette" })).toContainText("Supabase Green")
+  if (await page.evaluate(() => matchMedia("(width < 40rem)").matches)) {
+    await page.keyboard.press("Escape")
+    const signIn = page.getByRole("link", { name: "Sign in", exact: true }).first()
+    await expect(signIn).toBeVisible()
+    const action = await page.getByRole("button", { name: "Settings" }).boundingBox()
+    const link = await signIn.boundingBox()
+    expect(action!.x).toBeGreaterThanOrEqual(link!.x + link!.width)
+  }
 })
 
 test("Settings handles a failed plan check and cancels pending checks on close or navigation", { tag: "@mobile-parity" }, async ({ page }) => {
