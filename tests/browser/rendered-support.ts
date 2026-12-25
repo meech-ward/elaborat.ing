@@ -14,8 +14,8 @@ export type Revision = { session: string; revision: number }
 declare global {
   interface Window {
     frameMessages: FrameMessage[]
-    /** When enabled, the frame's edit transactions are held back from the editor. */
-    transactionGate: { enabled: boolean; held: { port: MessagePort; data: unknown }[] }
+    /** When enabled, the frame's edit transactions (with `everything`, all it sends on its port) are held back from the editor. */
+    transactionGate: { enabled: boolean; everything?: boolean; held: { port: MessagePort; data: unknown }[] }
     /** In the frame: the port the page gave it, to hear what the page sends. */
     pagePort?: MessagePort
   }
@@ -51,7 +51,7 @@ export async function recordFrameMessages(page: Page) {
         const port = this.port1
         port.addEventListener("message", (event) => {
           const data = event.data
-          if (window.transactionGate.enabled && data?.kind === "fluid-transaction") {
+          if (window.transactionGate.enabled && (window.transactionGate.everything || data?.kind === "fluid-transaction")) {
             event.stopImmediatePropagation()
             window.transactionGate.held.push({ port, data })
             return

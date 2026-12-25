@@ -268,7 +268,10 @@ if (location.protocol === "https:" || location.protocol === "http:") {
 // view switch) work while the keyboard is in the frame: the frame passes them
 // up instead of letting the frame or the browser act on them. The comment key
 // comments on the selection, or on the heading holding the caret; elsewhere it
-// is passed up too (it shows or hides the comments).
+// is passed up too (it shows or hides the comments). Save goes up twice: as a
+// window post, which shows the app that a person pressed it, and on the port,
+// where it comes after everything typed before it.
+let savePresses = 0;
 window.addEventListener(
   "keydown",
   (event) => {
@@ -287,9 +290,9 @@ window.addEventListener(
     if (key === 's' && !event.isTrusted) return;
     event.preventDefault();
     event.stopPropagation();
-    const message = { kind: "shortcut", session: activeSession, key, meta: event.metaKey, ctrl: event.ctrlKey, alt: event.altKey };
-    if (key === 's') postLinkToParent(message);
-    else postToParent(message);
+    const message = { kind: "shortcut", session: activeSession, key, meta: event.metaKey, ctrl: event.ctrlKey, alt: event.altKey, ...(key === "s" ? { press: ++savePresses } : {}) };
+    postToParent(message);
+    if (key === "s") postLinkToParent(message);
   },
   true,
 );
