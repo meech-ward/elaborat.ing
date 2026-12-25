@@ -65,6 +65,31 @@ test("System follows the device while the page is open", async ({ page }) => {
   await expect.poll(() => background(page)).toBe(rgb(supabase.dark.panel))
 })
 
+test("another open tab follows the palette, dark mode and reading settings", async ({ page, context }) => {
+  await fakeSupabase(page)
+  await page.goto(APP_URL)
+  const other = await context.newPage()
+  await fakeSupabase(other)
+  await other.goto(APP_URL)
+  await expect(other.locator("html")).toHaveAttribute("data-theme", "supabase-green")
+  await page.getByRole("button", { name: "Settings" }).click()
+  const dialog = page.getByRole("dialog", { name: "Settings" })
+  await choosePalette(page, "Glacier Cyan")
+  await dialog.getByRole("button", { name: "Dark", exact: true }).click()
+  await dialog.getByRole("combobox", { name: "Text size" }).click()
+  await page.getByRole("option", { name: "Large", exact: true }).click()
+  await expect(other.locator("html")).toHaveAttribute("data-theme", "glacier-cyan")
+  await expect(other.locator("html")).toHaveClass(/dark/)
+  // A change made there starts from what was chosen here, and comes back.
+  await other.getByRole("button", { name: "Settings" }).click()
+  const there = other.getByRole("dialog", { name: "Settings" })
+  await expect(there.getByRole("combobox", { name: "Text size" })).toContainText("Large")
+  await there.getByRole("button", { name: "Light", exact: true }).click()
+  await expect(page.locator("html")).not.toHaveClass(/dark/)
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "glacier-cyan")
+  await expect(dialog.getByRole("combobox", { name: "Text size" })).toContainText("Large")
+})
+
 test("a first visit is Supabase Green, following the device", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "light" })
   await openProject(page)
@@ -77,6 +102,30 @@ test("Settings opens from the home page", { tag: "@mobile-parity" }, async ({ pa
   await page.goto(APP_URL)
   await page.getByRole("button", { name: "Settings" }).click()
   await expect(page.getByRole("dialog", { name: "Settings" }).getByRole("combobox", { name: "Palette" })).toContainText("Supabase Green")
+})
+
+test("Try again loads a part of the app that did not download, also where the browser remembers the failure", async ({ page, browserName, appErrors }) => {
+  appErrors.expect("Settings could not load.")
+  await fakeSupabase(page)
+  let connected = false
+  await page.route((url) => url.href === APP_URL || url.pathname.includes("/assets/SettingsSections-"), (route) =>
+    connected || route.request().isNavigationRequest() ? route.continue() : route.abort())
+  await page.goto(APP_URL)
+  const open = page.getByRole("button", { name: "Settings" })
+  const dialog = page.getByRole("dialog", { name: "Settings" })
+  await open.click()
+  await expect(dialog.getByText("Settings could not load.")).toBeVisible()
+  // Still no connection: it says so again.
+  await dialog.getByRole("button", { name: "Try again" }).click()
+  await expect(dialog.getByText("Settings could not load.")).toBeVisible()
+  connected = true
+  await dialog.getByRole("button", { name: "Try again" }).click()
+  // Chromium answers from the failure it remembers until the page loads again, so the page does.
+  if (browserName === "chromium") {
+    await expect(dialog).toHaveCount(0)
+    await open.click()
+  }
+  await expect(dialog.getByRole("combobox", { name: "Palette" })).toContainText("Supabase Green")
 })
 
 test("Settings signs the person out on their other devices, and this one stays signed in", async ({ page, appErrors }) => {

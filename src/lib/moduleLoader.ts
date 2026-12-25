@@ -4,7 +4,8 @@ import { useEffect, useState } from "react"
  * A part of the app that loads in its own chunk the first time it is needed
  * (the code editor, the rendered note, the compare view). It loads once; a
  * failed load (a file missing after a deploy, or no connection before the
- * service worker has cached it) is let go, so the next use tries again.
+ * service worker has cached it) is let go, so the next use tries again. Only
+ * Firefox then asks for the file again (`loadPageAgain`).
  */
 export type ModuleLoader<T> = {
   load(): Promise<T>
@@ -72,12 +73,27 @@ if (typeof window !== "undefined") {
 }
 
 /**
+ * Chromium and Safari remember until the page loads again that a module did
+ * not load, and answer from that. So once Try again has failed too, the page
+ * loads again, if the app can be reached. What was typed is kept on this
+ * device, and the browser asks first when it is not stored yet.
+ */
+async function loadPageAgain() {
+  // Not in a frame: a note's is replaced by the app, a chat's belongs to the chat.
+  if (window !== window.top) return
+  const reached = await fetch(import.meta.env.BASE_URL, { method: "HEAD", cache: "no-store" }).then((answer) => answer.ok, () => false)
+  if (reached) window.location.reload()
+}
+
+/**
  * The loader's module once `wanted` (at once when it is already loaded), or
  * why it could not load and a way to try again.
  */
 export function useModule<T extends object>(loader: ModuleLoader<T>, wanted: boolean): { module: T | null; error: string | null; retry: () => void } {
-  const [state, setState] = useState<{ module: T | null; error: string | null; attempt: number }>(() => ({ module: loader.loaded(), error: null, attempt: 0 }))
+  const [state, setState] = useState<{ module: T | null; error: string | null; attempt: number; pressed: number | null }>(() => ({ module: loader.loaded(), error: null, attempt: 0, pressed: null }))
   const { module, attempt } = state
+  /** Whether this attempt is one the person asked for with Try again. */
+  const pressed = state.pressed === attempt
   useEffect(() => {
     if (!wanted || module) return
     let alive = true
@@ -88,18 +104,23 @@ export function useModule<T extends object>(loader: ModuleLoader<T>, wanted: boo
       },
       (error: unknown) => {
         if (!alive) return
-        if (leaving) onReturn.add(again)
-        else setState((current) => ({ ...current, error: error instanceof Error ? error.message : String(error) }))
+        if (leaving) {
+          onReturn.add(again)
+          return
+        }
+        const message = error instanceof Error ? error.message : String(error)
+        setState((current) => ({ ...current, error: message }))
+        if (pressed && MODULE_NOT_LOADED.test(message)) void loadPageAgain()
       },
     )
     return () => {
       alive = false
       onReturn.delete(again)
     }
-  }, [attempt, loader, module, wanted])
+  }, [attempt, loader, module, pressed, wanted])
   return {
     module,
     error: state.error,
-    retry: () => setState((current) => ({ ...current, error: null, attempt: current.attempt + 1 })),
+    retry: () => setState((current) => ({ ...current, error: null, attempt: current.attempt + 1, pressed: current.attempt + 1 })),
   }
 }

@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import type { ReactNode } from "react";
@@ -49,6 +50,14 @@ function readStoredSetting(): AppearanceSetting {
   }
 }
 
+function readStoredReading(): ReadingPreferences {
+  try {
+    return readReading(window.localStorage);
+  } catch {
+    return resetReading();
+  }
+}
+
 const DARK_QUERY = "(prefers-color-scheme: dark)";
 
 function deviceScheme(): ColorScheme {
@@ -91,13 +100,7 @@ export function AppearanceProvider({
     () => ({ theme: setting.theme, scheme: setting.mode === "system" ? device : setting.mode }),
     [setting, device],
   );
-  const [reading, setStoredReading] = useState<ReadingPreferences>(() => {
-    try {
-      return readReading(window.localStorage);
-    } catch {
-      return resetReading();
-    }
-  });
+  const [reading, setStoredReading] = useState<ReadingPreferences>(readStoredReading);
   const setReading = useCallback(
     (next: ReadingPreferences) => setStoredReading((current) => ({ ...current, ...next })),
     [],
@@ -107,8 +110,24 @@ export function AppearanceProvider({
     [],
   );
 
+  // Settings changed in another tab show here too. They are not saved again:
+  // two versions of the app, open side by side, would each write their own
+  // form of them in answer to the other's, without end.
+  const elsewhere = useRef<{ setting: AppearanceSetting | null; reading: ReadingPreferences | null }>({ setting: null, reading: null });
+  const follows = persist && startMode === undefined;
   useEffect(() => {
-    if (!persist) return;
+    if (!follows) return;
+    const follow = ({ key, storageArea }: StorageEvent) => {
+      if (storageArea !== window.localStorage) return;
+      if (key === null || key === APPEARANCE_STORAGE_KEY) setSetting((elsewhere.current.setting = readStoredSetting()));
+      if (key === null || key === READING_STORAGE_KEY) setStoredReading((elsewhere.current.reading = readStoredReading()));
+    };
+    window.addEventListener("storage", follow);
+    return () => window.removeEventListener("storage", follow);
+  }, [follows]);
+
+  useEffect(() => {
+    if (!persist || reading === elsewhere.current.reading) return;
     try {
       window.localStorage.setItem(READING_STORAGE_KEY, JSON.stringify(reading));
     } catch {
@@ -133,7 +152,7 @@ export function AppearanceProvider({
   );
 
   useEffect(() => {
-    if (!persist) return;
+    if (!persist || setting === elsewhere.current.setting) return;
     try {
       window.localStorage.setItem(
         APPEARANCE_STORAGE_KEY,
