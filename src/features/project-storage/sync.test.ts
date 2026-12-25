@@ -1359,3 +1359,137 @@ test("a new file an earlier version left in conflict after it was moved does not
   expect(server.content(id, "moved.md")).toBe("mine")
   await expectSettled(server, b, id)
 })
+
+test("a file renamed on another device is not said to be deleted, and one deleted there is", async () => {
+  const server = new FakeProjectServer(), a = device(server), b = device(server)
+  const id = await shared(server, a, b, { "a.md": "one", "gone.md": "two" })
+  await put(b.files(id), "a.md", "B")
+  await put(b.files(id), "gone.md", "B")
+  await move(a.files(id), { "a.md": "plans.md" })
+  await remove(a.files(id), "gone.md")
+  await a.sync.sync(id)
+  await b.sync.sync(id)
+  const refs = async () => Object.fromEntries((await b.files(id).listEntries()).files.filter((file) => file.conflict).map((file) => [file.path, [file.conflictWith, file.movedTo]]))
+  expect(await refs()).toEqual({ "a.md": ["moved", "plans.md"], "gone.md": ["nothing", undefined] })
+  // Renamed again, and then deleted too, before the choice.
+  await move(a.files(id), { "plans.md": "n/plans.md" })
+  await a.sync.sync(id)
+  await b.sync.sync(id)
+  expect((await refs())["a.md"]).toEqual(["moved", "n/plans.md"])
+  await remove(a.files(id), "n/plans.md")
+  await a.sync.sync(id)
+  await b.sync.sync(id)
+  expect((await refs())["a.md"]).toEqual(["nothing", undefined])
+})
+
+for (const choice of ["mine", "theirs", "both"] as const) {
+  test(`a choice on a file renamed on another device keeps that one too: ${choice}`, async () => {
+    const server = new FakeProjectServer(), a = device(server), b = device(server)
+    const id = await shared(server, a, b, { "a.md": "one" })
+    await put(b.files(id), "a.md", "B")
+    await move(a.files(id), { "a.md": "plans.md" })
+    await a.sync.sync(id)
+    await b.sync.sync(id)
+    await b.sync.resolve(id, "a.md", choice)
+    await b.sync.sync(id)
+    expect(server.content(id, "plans.md")).toBe("one")
+    expect(server.content(id, choice === "mine" ? "a.md" : "a (my copy).md")).toBe("B")
+    expect(server.paths(id)).toHaveLength(2)
+    await expectSettled(server, b, id)
+  })
+
+  test(`a diagram deleted on another device after its canvas changed here is still whole: ${choice}`, async () => {
+    const server = new FakeProjectServer(), a = device(server), b = device(server)
+    const id = await shared(server, a, b, { "flow.d2": "a -> b", "flow.excalidraw": "scene", "flow.d2.json": "layout", "b.md": "B" })
+    await put(b.files(id), "flow.excalidraw", "B's scene")
+    for (const path of ["flow.d2", "flow.excalidraw", "flow.d2.json"]) await remove(a.files(id), path)
+    await a.sync.sync(id)
+    // Opening the project takes in the server's changes before this device's are sent.
+    await b.sync.download((await b.sync.refresh()).find((project) => project.id === id)!)
+    await b.sync.sync(id)
+    expect(await b.paths(id)).toEqual(["b.md", "flow.d2", "flow.d2.json", "flow.excalidraw"])
+    await b.sync.resolve(id, "flow.d2", choice)
+    await b.sync.sync(id)
+    const name = choice === "mine" ? "flow" : "flow (my copy)"
+    expect(server.paths(id)).toEqual(["b.md", `${name}.d2`, `${name}.d2.json`, `${name}.excalidraw`])
+    expect(server.content(id, `${name}.d2`)).toBe("a -> b")
+    expect(server.content(id, `${name}.excalidraw`)).toBe("B's scene")
+    await expectSettled(server, b, id)
+  })
+
+  test(`a diagram renamed on another device leaves its changed canvas here, which its tab can settle: ${choice}`, async () => {
+    const server = new FakeProjectServer(), a = device(server), b = device(server)
+    const id = await shared(server, a, b, { "flow.d2": "a -> b", "flow.excalidraw": "scene", "flow.d2.json": "layout" })
+    await put(b.files(id), "flow.excalidraw", "B's scene")
+    await move(a.files(id), { "flow.d2": "plan.d2", "flow.excalidraw": "plan.excalidraw", "flow.d2.json": "plan.d2.json" })
+    await a.sync.sync(id)
+    await b.sync.sync(id)
+    await b.sync.resolve(id, "flow.d2", choice)
+    await b.sync.sync(id)
+    expect(server.content(id, choice === "mine" ? "flow.excalidraw" : "flow (my copy).excalidraw")).toBe("B's scene")
+    expect(server.content(id, "plan.excalidraw")).toBe("scene")
+    await expectSettled(server, b, id)
+  })
+}
+
+test("a diagram's code deleted on another device goes here too, once the canvas changed here is saved", async () => {
+  const server = new FakeProjectServer(), a = device(server), b = device(server)
+  const id = await shared(server, a, b, { "flow.d2": "a -> b", "flow.excalidraw": "scene" })
+  await put(b.files(id), "flow.excalidraw", "B's scene")
+  await remove(a.files(id), "flow.d2")
+  await a.sync.sync(id)
+  await b.sync.download((await b.sync.refresh()).find((project) => project.id === id)!)
+  await b.sync.sync(id)
+  await b.sync.sync(id)
+  expect(server.content(id, "flow.excalidraw")).toBe("B's scene")
+  await expectSettled(server, b, id)
+})
+
+test("a choice says which name a file went to, when the one given here is taken", async () => {
+  const server = new FakeProjectServer(), a = device(server), b = device(server)
+  const id = await shared(server, a, b, { "a.md": "one" })
+  await move(b.files(id), { "a.md": "taken.md" })
+  await put(a.files(id), "taken.md", "A")
+  await a.sync.sync(id)
+  await b.sync.sync(id)
+  expect(await b.sync.resolve(id, "taken.md", "both")).toEqual({ retainedPaths: [], nowAt: "a.md" })
+  await b.sync.sync(id)
+  await expectSettled(server, b, id)
+})
+
+test("a file renamed to the name another one had a moment before is sent after it", async () => {
+  const server = new FakeProjectServer(), a = device(server), b = device(server)
+  const id = await shared(server, a, b, { "index.md": "See [new](new.md)", "new.md": "New page", "other.md": "other" })
+  const store = a.files(id)
+  await move(store, { "index.md": "old.md" })
+  const old = await store.read("old.md")
+  await store.save([
+    { kind: "move", from: "new.md", to: "index.md", expectedRevision: (await store.read("new.md")).revision },
+    { kind: "write", path: "old.md", content: "See [new](index.md)", expectedRevision: old.revision },
+  ])
+  await put(store, "other.md", "later")
+  expect(await a.sync.sync(id)).toEqual({ status: "synced", projectId: id })
+  expect(Object.fromEntries(server.paths(id).map((path) => [path, server.content(id, path)]))).toEqual({ "index.md": "New page", "old.md": "See [new](index.md)", "other.md": "later" })
+  await expectSettled(server, a, id)
+  await b.sync.sync(id)
+  await expectSettled(server, b, id)
+})
+
+test("files that swapped names in one save reach the server under their new names, as the same files", async () => {
+  const server = new FakeProjectServer(), a = device(server), b = device(server)
+  const id = await shared(server, a, b, { "a.d2": "A", "a.excalidraw": "scene A", "b.d2": "B", "b.excalidraw": "scene B" })
+  const ids = async (path: string) => (await a.record(id, path))!.base!.id
+  const [one, two] = [await ids("a.d2"), await ids("b.d2")]
+  const both = (from: string, to: string) => ({ [`${from}.d2`]: `${to}.d2`, [`${from}.excalidraw`]: `${to}.excalidraw` })
+  await move(a.files(id), both("a", "away"))
+  await move(a.files(id), both("b", "a"))
+  await move(a.files(id), both("away", "b"))
+  // One local save, as when a link in one of them is rewritten with the other's move.
+  await a.db.transaction(a.partition, "readwrite", async (tx) => { for (const file of await tx.listFiles(id)) await tx.putFile({ ...file, batch: "swap" }) })
+  expect(await a.sync.sync(id)).toEqual({ status: "synced", projectId: id })
+  expect(Object.fromEntries(server.paths(id).map((path) => [path, server.content(id, path)]))).toEqual({ "a.d2": "B", "a.excalidraw": "scene B", "b.d2": "A", "b.excalidraw": "scene A" })
+  expect([await ids("b.d2"), await ids("a.d2")]).toEqual([one, two])
+  await expectSettled(server, a, id)
+  await b.sync.sync(id)
+  await expectSettled(server, b, id)
+})

@@ -42,6 +42,8 @@ export type FileRef = {
   conflict: boolean
   /** With `conflict`, what the server has in the way. */
   conflictWith?: ConflictWith
+  /** With "moved": the name the file has on the server now. */
+  movedTo?: string
   /**
    * The server's id for the file and the version of the copy this device
    * last got from it, or null when the server has no such file yet. The id
@@ -60,14 +62,16 @@ export type StoredFile = FileRef & {
 /**
  * What a conflicted file met on the server: another version, the same version,
  * a file made there with the name of one made here, nothing (it was deleted
- * there), or another file or folder where it was moved or made.
+ * there), the same file under another name ("moved"), or another file or
+ * folder where it was moved or made. "gone": no longer there under its name,
+ * and this device has not heard yet whether it was deleted or moved.
  */
-export type ConflictWith = "version" | "same" | "created" | "nothing" | "path"
+export type ConflictWith = "version" | "same" | "created" | "nothing" | "moved" | "gone" | "path"
 
 function conflictWith(file: LocalFile): ConflictWith {
   const { pathTaken, current } = file.conflict!
   if (pathTaken) return "path"
-  if (current === null) return "nothing"
+  if (current === null) return file.base === null ? "nothing" : file.base.path === file.path ? "gone" : "moved"
   if (!file.draft && current.content === file.content && (current.asset?.id ?? null) === (file.asset?.id ?? null)) return "same"
   return file.base ? "version" : "created"
 }
@@ -208,7 +212,7 @@ export class ProjectFileStore {
       draft: file.draft !== null,
       unsynced: file.base === null ? saved !== null : saved !== file.base.content || file.path !== file.base.path || (file.asset?.id ?? null) !== (file.base.asset?.id ?? null),
       conflict: file.conflict !== null,
-      ...(file.conflict ? { conflictWith: conflictWith(file) } : {}),
+      ...(file.conflict ? { conflictWith: conflictWith(file), ...(conflictWith(file) === "moved" ? { movedTo: file.base!.path } : {}) } : {}),
       server: file.base === null ? null : { id: file.base.id, version: file.base.version },
     }
   }
