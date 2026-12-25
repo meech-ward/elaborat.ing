@@ -975,6 +975,12 @@ device remembers the last account signed in, so its projects can open offline;
 this marker selects local data only and is never a credential. Someone signed
 in stays signed in while the Auth server cannot be reached.
 
+**Decision: Sign out is for this device.** It ends this session only (Auth's
+`local` scope), so leaving a borrowed computer or a second account does not sign
+out the person's phone. Settings > Account has "Sign out other devices" (the
+`others` scope) for a lost one. A page already open there can keep working until
+its access token runs out, an hour at most (`jwt_expiry`).
+
 **Decision: a person deletes their own account with one Edge Function.**
 Settings > Account first shows what happens, from `account_deletion_summary`
 (read as the person): the projects they own, each with how many people have
@@ -1102,6 +1108,13 @@ The production server's tools are unchanged.
   archive and unarchive, share, and leave. There is no tool to
   permanently delete a project or accept an invitation; the database refuses
   both for agents anyway. Search is added with hybrid search.
+- **Decision: a save says when a note will not render, and is never refused for
+  it.** `write_file`, `save_files`, `append_to_note`, `create_and_show` and
+  `update_and_show` keep an `.mdx` note as it was sent. The result then names
+  each note that does not parse, with the place and how to write a literal `<`
+  or `{`, so the agent can fix it (`tools/noteSyntax.ts`). They parse with the
+  plugins search reads notes with and run nothing. A call checks at most 128 K
+  characters, which keeps it well inside a function's CPU time.
 - **Every tool states its title and three hints** (`annotations.title`,
   `readOnlyHint`, `destructiveHint`, `openWorldHint`). Claude's directory
   requires the title in the annotations. Tools with a top-level `title` use
@@ -2676,7 +2689,10 @@ contention on every network. Its inventory and offline guarantee are unchanged.
   installs in the background and `src/features/updates/UpdateReady.tsx` shows
   "Update ready". The tab where it is chosen reloads into the new version;
   other tabs keep running until it is chosen there too, so the app never
-  reloads by itself. Workbox removes the old version's files from the cache
+  reloads by itself. While a page stays open it looks for a new version about
+  once an hour, when it is in front and online
+  (`src/features/updates/watchForUpdates.ts`), since the browser looks by itself
+  only as a page loads. Workbox removes the old version's files from the cache
   only once the new worker activates. The first version takes over the page
   that installed it (`clientsClaim`), so lazy chunks come from the cache if the
   connection drops later in that visit.
@@ -2700,10 +2716,6 @@ For concurrent worktrees, `ELABORATING_BROWSER_TEST_PORT_OFFSET=100 npx
 playwright test` uses 4273, 4274 and 4275 for the app, harness and sandbox.
 The default remains 4173 through 4175. A nonzero offset starts its own strict
 servers instead of reusing another checkout's preview build.
-
-**Not yet:** icons in the web manifest (browsers will not offer to install the
-app without them), and update checks while a page stays open (a new version is
-found when a page loads).
 
 ## Manual steps
 
@@ -2769,8 +2781,9 @@ are called through a real MCP client, so input validation is tested too.
 `supabase/tests/`. They set the role and JWT claims to act as different users,
 and prove grants, isolation between users, the save protocol and the agent
 rules. They run on a throwaway local stack built from the migrations:
-`supabase db start`, then `supabase test db`. Until CI runs them, whoever
-changes the schema runs them before the change lands.
+`supabase db start`, then `supabase test db`. CI runs them on every pull request
+against a database upgraded from each shipped migration history
+(`scripts/check-migration-upgrade.sh`).
 
 **Decision:** browser tests use Playwright with axe, in Chromium and Firefox,
 against production builds: the app, and a test-only harness page

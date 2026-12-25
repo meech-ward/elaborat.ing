@@ -79,6 +79,27 @@ test("Settings opens from the home page", { tag: "@mobile-parity" }, async ({ pa
   await expect(page.getByRole("dialog", { name: "Settings" }).getByRole("combobox", { name: "Palette" })).toContainText("Supabase Green")
 })
 
+test("Settings signs the person out on their other devices, and this one stays signed in", async ({ page, appErrors }) => {
+  const fake = await fakeSupabase(page)
+  await signedIn(page)
+  await page.goto(APP_URL)
+  await page.getByRole("banner").getByRole("button", { name: /^Signed in as/ }).click()
+  await page.getByRole("menuitem", { name: "Settings" }).click()
+  const button = page.getByRole("button", { name: "Sign out other devices" })
+  const scopes = () => fake.requests.map((request) => new URL(request.url())).filter((url) => url.pathname.endsWith("/logout")).map((url) => url.searchParams.get("scope"))
+
+  appErrors.expect("Your other devices are still signed in")
+  await page.route("**/auth/v1/logout*", (route) => route.fulfill({ status: 500, json: { message: "Try again" } }), { times: 1 })
+  await button.click()
+  await expect(page.getByText("Your other devices are still signed in", { exact: false })).toBeVisible()
+
+  await button.click()
+  await expect(page.getByText("Signed out on your other devices.", { exact: true })).toBeVisible()
+  expect(scopes()).toEqual(["others"])
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("banner").getByRole("button", { name: /^Signed in as/ })).toBeVisible()
+})
+
 test("Settings handles a failed plan check and cancels pending checks on close or navigation", { tag: "@mobile-parity" }, async ({ page }) => {
   await fakeSupabase(page)
   await page.addInitScript(() => {

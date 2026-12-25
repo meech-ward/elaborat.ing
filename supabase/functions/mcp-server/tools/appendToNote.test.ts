@@ -121,6 +121,24 @@ Deno.test('append_to_note creates the note, then adds each section after it', as
   assertEquals(saves[1].changes[0].base_version, 1)
 })
 
+Deno.test('text that leaves an MDX note unable to render is saved, and the result says why, also for a retry', async () => {
+  const { supabase, files } = project({ [PATH]: { content: NOTE, version: 2 } })
+  const args = { text: '| Limit |\n| --- |\n| <5ms |', mutation_id: '9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b' }
+  for (const result of [await append(supabase, args), await append(supabase, args)]) {
+    assert(!result.isError, text(result))
+    const saved = result.structuredContent as { version: number; syntax_errors: { path: string; message: string }[] }
+    assertEquals([saved.version, saved.syntax_errors.map(({ path }) => path)], [3, [PATH]])
+    assertStringIncludes(saved.syntax_errors[0].message, 'Invalid MDX: ')
+    assertStringIncludes(saved.syntax_errors[0].message, '(7:4)')
+    assertStringIncludes((result.content[1] as { text: string }).text, `Saved, but ${PATH} will not render.`)
+  }
+  assertStringIncludes(files[PATH].content, '<5ms')
+  // The next section says so again until the note is fixed; a .md note is never checked.
+  assertEquals(((await append(supabase, { text: 'More.' })).structuredContent as { syntax_errors?: unknown[] }).syntax_errors?.length, 1)
+  const plain = await append(project({}).supabase, { path: 'notes/launch.md', text: '| <5ms |' })
+  assertEquals(plain.content.length, 1)
+})
+
 Deno.test('the text goes after the note with exactly one blank line between, whatever whitespace either has there', async () => {
   // The note, the text, the note after, and the characters added.
   const cases: [string, string, string, number][] = [

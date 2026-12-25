@@ -2,6 +2,7 @@ import type { CallToolResult, McpServer } from 'npm:@modelcontextprotocol/server
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.108.2'
 import { z } from 'npm:zod@4.4.3'
 
+import { noteSyntaxProblems, withSyntaxAdvice } from './noteSyntax.ts'
 import { COMPONENTS_META_KEY, componentEditors, componentSources, sharedWithUser } from './componentSources.ts'
 import { completeFile, DrawError } from './drawingCompletion.ts'
 import { drawingSvg, MAX_SVG_CHARS, parseDrawing } from './drawingSvg.ts'
@@ -540,7 +541,7 @@ export function registerFileView(server: McpServer, context: ToolContext): void 
         if (data?.status === 'conflict') {
           return errorResult(`A file already exists at ${path}. Nothing was saved. To change it, read it and use update_and_show or write_file with base_version.`)
         }
-        return await showFilePayload(context, project_id, path, { made: 'created' })
+        return withSyntaxAdvice(await showFilePayload(context, project_id, path, { made: 'created' }), noteSyntaxProblems([{ path, content }]))
       } catch (error) {
         if (error instanceof DrawError) return errorResult(error.message)
         return runtimeErrorResult(error)
@@ -591,7 +592,7 @@ export function registerFileView(server: McpServer, context: ToolContext): void 
             structuredContent: data,
           }
         }
-        return await showFilePayload(context, project_id, path, { made: 'updated' })
+        return withSyntaxAdvice(await showFilePayload(context, project_id, path, { made: 'updated' }), noteSyntaxProblems([{ path, content }]))
       } catch (error) {
         if (error instanceof DrawError) return errorResult(error.message)
         return runtimeErrorResult(error)
