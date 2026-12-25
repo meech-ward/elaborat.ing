@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { formatHistoryDay, formatHistoryTimestamp, groupVersions, historyAuthorName, historyDay, HISTORY_TIME_ZONE } from "./grouping"
+import { formatHistoryDay, formatHistoryTimestamp, groupVersions, historyAuthorName, historyAuthorNames, historyDay, HISTORY_TIME_ZONE } from "./grouping"
 import type { FileVersion } from "./remote"
 
 const FILE = "10000000-0000-4000-8000-000000000001"
@@ -59,5 +59,16 @@ describe("UTC daily history", () => {
     expect(historyAuthorName(AUTHOR, [{ user_id: AUTHOR, email: "ada@example.test", name: null }])).toBe("ada@example.test")
     expect(historyAuthorName(AUTHOR, [])).toBe(`Account (${AUTHOR})`)
     expect(historyAuthorName(null, [])).toBe("Deleted account")
+  })
+
+  test("names everyone who typed in a version, whoever typed last first", () => {
+    const [ben, cy] = ["30000000-0000-4000-8000-000000000002", "30000000-0000-4000-8000-000000000003"]
+    const people = [{ user_id: AUTHOR, name: "Zoe" }, { user_id: ben, name: "Ben" }, { user_id: cy, name: "Cy" }].map(person => ({ ...person, email: "one@example.test" }))
+    const names = (coauthors?: { user_id: string | null }[]) => historyAuthorNames({ author_id: AUTHOR, coauthors }, people)
+    expect(names()).toBe("Zoe")
+    expect(names([])).toBe("Zoe")
+    expect(names([{ user_id: ben }])).toBe("Zoe and Ben")
+    expect(names([{ user_id: cy }, { user_id: ben }])).toBe("Zoe, Ben, and Cy")
+    expect(names([{ user_id: null }, { user_id: null }])).toBe("Zoe and Deleted account")
   })
 })

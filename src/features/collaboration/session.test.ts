@@ -92,6 +92,28 @@ test("typing before the room exists starts it, and two tabs that opened offline 
   expect(ada.session.text()).toContain("[b0]")
   expect(ada.session.text().match(/# Plan/g)).toHaveLength(1)
 })
+test("a note opened in an archived project shows what was saved last, and goes live again after unarchiving", async () => {
+  const { db, disk } = await world(),
+    ada = new Tab(db, disk, "ada", "a", good),
+    bob = new Tab(db, disk, "bob", "b", good)
+  await ada.start()
+  await ada.type()
+  await ada.session.send()
+  db.saveLive()
+  db.saveFile("ada", null, { op: "put", path: db.path, base: db.version, content: "Saved outside.\n" })
+  db.archive()
+  await bob.start()
+  await bob.session.pull()
+  expect([bob.session.text(), bob.session.stopped, bob.session.canEdit]).toEqual(["Saved outside.\n", null, false])
+  db.archived = false
+  await bob.session.pull()
+  const word = await bob.type()
+  await bob.session.send()
+  await ada.session.pull()
+  expect(ada.session.text()).toBe(bob.session.text())
+  expect(ada.session.text()).toContain(word)
+  expect(ada.session.text()).toContain("Saved outside.")
+})
 test("edits made offline are placed in a note that was folded away and changed since", async () => {
   const { db, disk } = await world(),
     ada = new Tab(db, disk, "ada", "a", good)

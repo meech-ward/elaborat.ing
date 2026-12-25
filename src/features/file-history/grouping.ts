@@ -49,3 +49,9 @@ export function historyAuthorName(authorId: string | null, authors: readonly Fil
   const author = authors.find(person => person.user_id === authorId)
   return author ? personName(author.name, author.email) ?? `Account (${authorId})` : `Account (${authorId})`
 }
+
+/** Everyone who wrote a version: whoever typed last, then the others by name. */
+export function historyAuthorNames(version: Pick<FileVersion, "author_id" | "coauthors">, authors: readonly FileHistoryAuthor[]): string {
+  const others = (version.coauthors ?? []).map(({ user_id }) => historyAuthorName(user_id, authors)).sort((a, b) => a.localeCompare(b))
+  return new Intl.ListFormat("en").format(new Set([historyAuthorName(version.author_id, authors), ...others]))
+}

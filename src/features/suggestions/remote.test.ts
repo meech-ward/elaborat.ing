@@ -137,6 +137,16 @@ describe("shared review transport", () => {
     await expect(remote().save({ base, suggestions: [] }, { ...record, version: 99 }, crypto.randomUUID())).rejects.toMatchObject({ kind: "conflict" });
   });
 
+  test("a refused acceptance saves what others typed live, so a reload shows what changed", async () => {
+    const { state, remote } = backend();
+    const transport = remote();
+    const record = await transport.save({ base, suggestions: [] }, null, crypto.randomUUID());
+    await expect(transport.decide({ ...record, version: 7 }, "accept", null, crypto.randomUUID())).rejects.toMatchObject({ kind: "conflict" });
+    expect(state.calls.at(-1)).toEqual({ name: "save_live_note", args: { project_id: projectId, file_id: fileId } });
+    await expect(transport.decide({ ...record, version: 7 }, "reject", null, crypto.randomUUID())).rejects.toMatchObject({ kind: "conflict" });
+    expect(state.calls.at(-1)?.name).toBe("decide_note_review");
+  });
+
   test("an account switch refuses queued calls, and a captured request keeps its checked bearer", async () => {
     const { state, remote } = backend();
     const transport = remote();

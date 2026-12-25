@@ -127,6 +127,12 @@ export class SupabaseReviewRemote implements SharedReviewPersistence {
     const result = z.object({ review: z.unknown(), file: z.nullable(AcceptedFile) }).parse(await this.rpc("decide_note_review", {
       project_id: this.context.projectId, review_id: current.id, expected_version: current.version,
       mutation_id: z.uuid().parse(mutationId), decision, suggestion_id: suggestionId,
+    }).catch(async (error: unknown) => {
+      // Text others typed live refuses an acceptance, and the refusal undoes its
+      // version again. Saved by itself, it shows after a reload what changed.
+      if (decision === "accept" && error instanceof SharedReviewError && error.kind === "conflict")
+        await this.rpc("save_live_note", { project_id: this.context.projectId, file_id: this.context.fileId }).catch(() => {});
+      throw error;
     }));
     if (result.file && result.file.id !== this.context.fileId) throw new SharedReviewError("invalid", "The accepted file identity could not be verified.");
     if ((decision === "accept") !== Boolean(result.file)) throw new SharedReviewError("invalid", "The review decision returned an unexpected file result.");
