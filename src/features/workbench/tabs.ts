@@ -16,6 +16,16 @@ export interface TabFile {
 export const ARRIVING_REVISION = "arriving";
 /** The longest an arriving file waits for its view to show it empty before its saved version arrives anyway. */
 export const ARRIVAL_WAIT_MS = 10_000;
+/**
+ * The saved version a file's text is based on. Unsaved edits kept on this
+ * device keep the one they started from: when a newer one was saved since,
+ * the editor says so and Save asks, rather than replacing it unseen.
+ */
+export const baseRevisionOf = (file: { revision: string | null; draftRevision?: string | null }): string | null =>
+  file.revision !== null && file.draftRevision !== undefined ? file.draftRevision : file.revision;
+/** A file as it was read, to open in a tab. */
+export const fileToOpen = (path: string, file: { content: string; revision: string | null; savedContent: string | null; draftRevision?: string | null }): TabFile =>
+  ({ path, content: file.content, revision: baseRevisionOf(file), savedContent: file.savedContent });
 export interface OpenTab extends TabFile {
   dirty: boolean;
   generation?: number;
@@ -37,6 +47,7 @@ export type TabAction =
   | { type: "move-reconciled"; files: Array<TabFile & { from: string }> }
   | { type: "renamed"; from: string; to: string; content: string; revision: string }
   | { type: "draft-renamed"; from: string; to: string; content: string }
+  | { type: "followed"; moved: Array<TabFile & { from: string }>; kept: TabFile[]; closed: string[] }
   | { type: "assistant-edit"; file: TabFile };
 export function tabTransition(state: TabState, action: TabAction): TabState {
   switch (action.type) {
@@ -160,6 +171,30 @@ export function tabTransition(state: TabState, action: TabAction): TabState {
         ),
         active: state.active === action.from ? action.to : state.active,
       };
+    }
+    case "followed": {
+      // Files moved or deleted elsewhere (useFollowedFiles.ts): a moved file's
+      // tab goes to the new path, one deleted with unsaved edits stays as a
+      // file not saved yet, and one deleted without them closes. A tab already
+      // open at the new path stays, and the moved one gives way to it.
+      const moved = new Map(action.moved.map((file) => [file.from, file]));
+      const kept = new Map(action.kept.map((file) => [file.path, file]));
+      const closed = new Set(action.closed);
+      const staying = new Set(state.tabs.filter((tab) => !moved.has(tab.path) && !closed.has(tab.path)).map((tab) => tab.path));
+      const place = (tab: OpenTab): OpenTab | null => {
+        const generation = (tab.generation ?? 0) + 1;
+        const to = moved.get(tab.path);
+        if (to) return staying.has(to.path) ? null : { path: to.path, content: to.content, revision: to.revision, savedContent: to.savedContent, dirty: tab.dirty, generation };
+        const own = kept.get(tab.path);
+        if (own) return { ...own, dirty: true, generation };
+        return closed.has(tab.path) ? null : tab;
+      };
+      const tabs = state.tabs.flatMap((tab) => place(tab) ?? []);
+      if (tabs.length === state.tabs.length && tabs.every((tab, index) => tab === state.tabs[index])) return state;
+      if (state.active === null || (tabs.some((tab) => tab.path === state.active) && !moved.has(state.active))) return { ...state, tabs };
+      const index = state.tabs.findIndex((tab) => tab.path === state.active);
+      const before = state.tabs.slice(0, index).filter((tab) => place(tab) !== null).length;
+      return { ...state, tabs, active: moved.get(state.active)?.path ?? tabs[Math.min(before, tabs.length - 1)]?.path ?? null };
     }
     case "assistant-edit": {
       // The assistant's version of a file, as an unsaved edit over its saved

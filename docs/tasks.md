@@ -1058,14 +1058,6 @@ matters.
   other paragraph. Rebase waiting rendered edits over a Source change, and
   leave a focused Source editor's selection alone (`applyExternalPatches` in
   `src/features/source/MonacoSourceEditor.tsx`).
-- An embedded document's unsaved draft has no unsaved marker in the explorer
-  when the document has no tab of its own: `ExplorerTree`'s `isDirty` reads
-  only the tabs. Let it also read the listed file's draft or the published
-  embed state.
-- After a remote move or deletion, an open file with unsaved edits still
-  needs explicit moved/deleted conflict recovery rather than appearing as
-  an ordinary file at its old path. Preserve the dirty recovery draft.
-  Clean note, drawing and diagram sessions no longer recreate vanished paths.
 - A Split-view click 2 px inside the source pane's right edge once raised an
   uncaught "Matching panels not found" (`SplitPanes`, next to the resize
   handle), and it did not happen again. Check the handle's hit area.
@@ -1079,6 +1071,16 @@ matters.
   files pass 2 MiB.
 
 ## Done
+
+- Open files follow moves and deletes made by other people, agents and other
+  devices. A moved file's tab goes to the new path with its view and unsaved
+  edits; a deleted file's tab closes, or stays as a file not saved yet when it
+  has unsaved edits. A note with suggestions the project does not have yet stays
+  put until they are settled. Edits kept on the device while a newer version was
+  saved say so when the file opens again, and Save asks first. An embedded
+  document's unsaved edits have the explorer's unsaved mark without a tab, and a
+  renamed note keeps its view. `tests/browser/followed-files.spec.ts` covers the
+  journeys; unit tests cover the stored drafts, the tabs and the follow plan.
 
 - Project categories can be inside each other, up to five levels. A category's
   page shows the categories in it and links back up, and New category, Move

@@ -142,4 +142,27 @@ describe("independent file tabs", () => {
     const both = tabTransition(state, { type: "opened", sequence: 0, file: { path: "notes/ideas.md", content: "x", revision: "r" } });
     expect(tabTransition(both, { type: "draft-renamed", from: "notes/untitled.md", to: "notes/ideas.md", content: "y" })).toBe(both);
   });
+  test("tabs follow files moved or deleted elsewhere, and the tab in front stays in front", () => {
+    const tab = (path: string, dirty = false) => ({ path, content: path, revision: "r", savedContent: path, dirty });
+    const read = (path: string, from: string) => ({ from, path, content: path, revision: "r2", savedContent: path });
+    const state = { tabs: [tab("a.md"), tab("b.md", true), tab("c.md")], active: "b.md", sequence: 4 };
+    // Moved: the tab in front goes to the new path, with its unsaved edits.
+    const moved = tabTransition(state, { type: "followed", moved: [read("d.md", "b.md")], kept: [], closed: [] });
+    expect([moved.tabs.map(({ path, dirty }) => [path, dirty]), moved.active]).toEqual([[["a.md", false], ["d.md", true], ["c.md", false]], "d.md"]);
+    expect(moved.tabs[0]).toBe(state.tabs[0]);
+    expect(moved.tabs[1].generation).toBe(1);
+    // Deleted: one with unsaved edits stays as a file not saved yet, one without closes and its neighbour comes forward.
+    const kept = tabTransition(state, { type: "followed", moved: [], kept: [{ path: "b.md", content: "mine", revision: null, savedContent: null }], closed: ["a.md"] });
+    expect([kept.tabs.map(({ path, revision, dirty }) => [path, revision, dirty]), kept.active]).toEqual([[["b.md", null, true], ["c.md", "r", false]], "b.md"]);
+    expect(tabTransition({ ...state, active: "c.md" }, { type: "followed", moved: [], kept: [], closed: ["c.md"] }).active).toBe("b.md");
+    expect(tabTransition({ ...state, tabs: [tab("a.md")], active: "a.md" }, { type: "followed", moved: [], kept: [], closed: ["a.md"] })).toMatchObject({ tabs: [], active: null });
+    // Two files that changed places.
+    const swapped = tabTransition(state, { type: "followed", moved: [read("c.md", "b.md"), read("b.md", "c.md")], kept: [], closed: [] });
+    expect([swapped.tabs.map(({ path }) => path), swapped.active]).toEqual([["a.md", "c.md", "b.md"], "c.md"]);
+    // The new path is open in a tab already: that one stays, and comes forward.
+    const met = tabTransition(state, { type: "followed", moved: [read("a.md", "b.md")], kept: [], closed: [] });
+    expect([met.tabs.map(({ path }) => path), met.active, met.tabs[0]]).toEqual([["a.md", "c.md"], "a.md", state.tabs[0]]);
+    // Nothing here was open.
+    expect(tabTransition(state, { type: "followed", moved: [read("y.md", "x.md")], kept: [], closed: ["z.md"] })).toBe(state);
+  });
 });

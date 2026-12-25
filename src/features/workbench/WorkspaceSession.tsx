@@ -69,6 +69,9 @@ type Mode = EditorView;
 const NO_REVIEW: LocalReviewSnapshot = { review: null, document: null, baseRevision: null, busy: false, keeping: false, kept: true, error: null, durability: "browser", ready: true, loading: false, completedReview: null, sharedReview: null };
 const noReview = () => NO_REVIEW;
 const noReviewSubscription = () => () => {};
+/** Suggestions only this editor has: the project does not have them yet, or there is no project to keep them. */
+const heldSuggestions = (state: LocalReviewSnapshot | undefined): boolean =>
+  Boolean(state?.review && (state.durability === "server" ? !state.kept : state.review.suggestions.length));
 
 /** Each view's code loads when it first shows; the pointer on the view switch starts both. */
 function preloadViews() {
@@ -213,6 +216,7 @@ export function WorkspaceSession({
   const canPropose = !readOnly || commenter;
   const editorReadOnly = (review && commenter ? null : readOnly) ?? (reviewSnapshot.busy ? "Finishing the suggestion decision." : null);
   const reviewing = Boolean(review);
+  const suggesting = heldSuggestions(reviewSnapshot);
   const savedReviewTarget = Boolean(savedRevision && savedRevision !== ARRIVING_REVISION);
   const reviewServerId = server?.id;
   const reviewServerVersion = server?.version;
@@ -663,7 +667,7 @@ export function WorkspaceSession({
   useLayoutEffect(() => { frozen.current = locked; }, [locked]);
   useLayoutEffect(() => {
     onOperationSession?.(initial.path, {
-      state: () => ({dirty:store.snapshot().dirty || Boolean(localReview?.snapshot().review && (localReview.snapshot().durability === "server" ? !localReview.snapshot().kept : localReview.snapshot().review?.suggestions.length)), pending:renderedPendingRef.current || pendingOperation.current > 0 || Boolean(localReview?.snapshot().busy),
+      state: () => ({dirty:store.snapshot().dirty || heldSuggestions(localReview?.snapshot()), suggesting:heldSuggestions(localReview?.snapshot()), pending:renderedPendingRef.current || pendingOperation.current > 0 || Boolean(localReview?.snapshot().busy),
           saving:savingRef.current || openFile.save.stage === "saving",
           reconciled:openFile.baseRevision !== null && openFile.save.stage !== "conflict" && openFile.serverChanged === null}),
       freeze: () => { frozen.current = true; },
@@ -676,7 +680,7 @@ export function WorkspaceSession({
         renderedPendingRef.current ? new Promise<void>((resolve) => { editWaiters.current.push(resolve); }) : Promise.resolve(),
     });
     return () => onOperationSession?.(initial.path,null);
-  }, [client,initial.path,localReview,locked,notAnEdit,onOperationSession,openFile,readOnly,store]);
+  }, [client,initial.path,localReview,locked,notAnEdit,onOperationSession,openFile,readOnly,store,suggesting]);
 
   const displayName = openFile.path ?? openFile.pendingName ?? "No file open";
   const isNote = openFile.kind === "note";
@@ -1260,7 +1264,12 @@ export function WorkspaceSession({
         return !store.snapshot().dirty;
       } catch (error) {
         if (store.snapshot().docId !== captured.docId) return false;
-        if (error instanceof LocalConflictError) {
+        if (error instanceof LocalConflictError && error.currentRevision === "") {
+          // Moved or deleted elsewhere a moment ago: there is no saved version
+          // to load or replace, so the text stays here as a file not saved yet.
+          setOpenFile((f) => ({ ...clearSave(f), path: null, pendingName: target, baseRevision: null }));
+          setNotice(`${target} was moved or deleted elsewhere. Your edits are kept here. Save again to create it.`);
+        } else if (error instanceof LocalConflictError) {
           setOpenFile((f) =>
             markConflict(f, {
               currentRevision: error.currentRevision,

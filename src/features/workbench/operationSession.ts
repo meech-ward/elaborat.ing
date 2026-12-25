@@ -4,6 +4,8 @@ export interface OperationState {
   pending: boolean;
   saving: boolean;
   reconciled: boolean;
+  /** It holds suggestions that are not saved to the project: opening the note again would lose them. */
+  suggesting?: boolean;
 }
 
 export interface OperationSession {
