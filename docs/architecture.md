@@ -260,8 +260,9 @@ After the backend, app, config and MCP jobs succeed, the workflow records the
 exact deployed SHA and a link to the run. A retry of that SHA reuses the receipt.
 
 - **No `supabase link`.** Linking reads the project's API keys, which needs a
-  token that can see every secret key. Each command takes `--project-ref`
-  instead, which also makes `db push` connect through the IPv4 pooler.
+  token that can see every secret key. Each command names its target with
+  `--remote` instead, which also makes `db push` connect through the IPv4
+  pooler.
 - **Two scoped access tokens.** The deploy token, which the `supabase` and
   `mcp-server` jobs use, has Edge Functions Read-write and Connection Pooling
   Read. The config token has Project Settings and Auth Config Read-write,
@@ -994,6 +995,12 @@ device remembers the last account signed in, so its projects can open offline;
 this marker selects local data only and is never a credential. Someone signed
 in stays signed in while the Auth server cannot be reached.
 
+**Decision: Sign out is for this device.** It ends this session only (Auth's
+`local` scope), so leaving a borrowed computer or a second account does not sign
+out the person's phone. Settings > Account has "Sign out other devices" (the
+`others` scope) for a lost one. A page already open there can keep working until
+its access token runs out, an hour at most (`jwt_expiry`).
+
 **Decision: a person deletes their own account with one Edge Function.**
 Settings > Account first shows what happens, from `account_deletion_summary`
 (read as the person): the projects they own, each with how many people have
@@ -1121,6 +1128,13 @@ The production server's tools are unchanged.
   archive and unarchive, share, and leave. There is no tool to
   permanently delete a project or accept an invitation; the database refuses
   both for agents anyway. Search is added with hybrid search.
+- **Decision: a save says when a note will not render, and is never refused for
+  it.** `write_file`, `save_files`, `append_to_note`, `create_and_show` and
+  `update_and_show` keep an `.mdx` note as it was sent. The result then names
+  each note that does not parse, with the place and how to write a literal `<`
+  or `{`, so the agent can fix it (`tools/noteSyntax.ts`). They parse with the
+  plugins search reads notes with and run nothing. A call checks at most 128 K
+  characters, which keeps it well inside a function's CPU time.
 - **Every tool states its title and three hints** (`annotations.title`,
   `readOnlyHint`, `destructiveHint`, `openWorldHint`). Claude's directory
   requires the title in the annotations. Tools with a top-level `title` use
@@ -2164,6 +2178,25 @@ space between words; and only the app can say what the source holds (a space
 kept as `&#32;` reads back exactly), so the frame does not normalize its own
 document.
 
+**Decision: a web or email address in the rendered note is a link wherever
+Markdown makes one, and only there.** GFM makes a link of an address by
+itself, and reads no escapes in it: a backslash written there becomes part of
+the address. So an address is written with its characters as they are
+(`encodeProseText`, `src/features/document/index.ts`), and an edit in or
+beside one writes its whole word again. Where characters around it would be
+read as its own, such as bold text right after it, its own mark is escaped
+instead (`https:/\/example.com`): the word is then text with escapes, of which
+Markdown still makes a link. Between the brackets of a link or an image,
+Markdown makes no link of an address and reads escapes, so there it has them.
+The links GFM makes come and go as an address is typed, so they are no part
+of what an edit must match. When only they differ, the document the source
+makes is taken as a nearest form is, with mark steps (`changeTo`), which move
+no position, so the caret stays where the person is typing. A link with its
+own brackets keeps where it goes, whatever its text says. remark-gfm gives
+the links it makes from plain text no place in the source;
+`addressPlacesPlugin` gives them one, so a paragraph with an address in square
+brackets can be edited like any other.
+
 **Decision: list keys run ProseMirror's own commands, and the app makes their
 results writable.** Enter, Tab, Shift+Tab, Backspace and Delete in a list do
 what they do in ProseMirror and Google Docs, and the serializer
@@ -2675,7 +2708,10 @@ contention on every network. Its inventory and offline guarantee are unchanged.
   installs in the background and `src/features/updates/UpdateReady.tsx` shows
   "Update ready". The tab where it is chosen reloads into the new version;
   other tabs keep running until it is chosen there too, so the app never
-  reloads by itself. Workbox removes the old version's files from the cache
+  reloads by itself. While a page stays open it looks for a new version about
+  once an hour, when it is in front and online
+  (`src/features/updates/watchForUpdates.ts`), since the browser looks by itself
+  only as a page loads. Workbox removes the old version's files from the cache
   only once the new worker activates. The first version takes over the page
   that installed it (`clientsClaim`), so lazy chunks come from the cache if the
   connection drops later in that visit.
@@ -2699,10 +2735,6 @@ For concurrent worktrees, `ELABORATING_BROWSER_TEST_PORT_OFFSET=100 npx
 playwright test` uses 4273, 4274 and 4275 for the app, harness and sandbox.
 The default remains 4173 through 4175. A nonzero offset starts its own strict
 servers instead of reusing another checkout's preview build.
-
-**Not yet:** icons in the web manifest (browsers will not offer to install the
-app without them), and update checks while a page stays open (a new version is
-found when a page loads).
 
 ## Manual steps
 
@@ -2768,8 +2800,9 @@ are called through a real MCP client, so input validation is tested too.
 `supabase/tests/`. They set the role and JWT claims to act as different users,
 and prove grants, isolation between users, the save protocol and the agent
 rules. They run on a throwaway local stack built from the migrations:
-`supabase db start`, then `supabase test db`. Until CI runs them, whoever
-changes the schema runs them before the change lands.
+`supabase db start`, then `supabase test db`. CI runs them on every pull request
+against a database upgraded from each shipped migration history
+(`scripts/check-migration-upgrade.sh`).
 
 **Decision:** browser tests use Playwright with axe, in Chromium and Firefox,
 against production builds: the app, and a test-only harness page

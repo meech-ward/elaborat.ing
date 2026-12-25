@@ -216,17 +216,18 @@ jobs:
           bun-version: 1.4.2
       - uses: supabase/setup-cli@v3
         with:
-          version: 2.118.0
+          version: 3.6.0
+      - run: supabase config validate
       # Local serve can read files the API deploy collector omitted. Capture
       # the real CLI artifact against a refusing loopback API before deployment.
-      - run: bun scripts/check-function-assets.ts
+      - run: bun scripts/check-function-assets.ts supabase
       # Builds shadow databases in Docker, which the runner provides.
       - run: supabase db schema declarative sync --no-apply --strict-coverage --agent no
       - name: Check that supabase/migrations/ is up to date
         run: |
           changes="$(git status --porcelain -- supabase/migrations)"
           if [ -n "$changes" ]; then
-            echo "::error::supabase/migrations/ is out of date with supabase/schemas/. Run 'bunx supabase@2.118.0 db schema declarative sync' and commit the migration it writes."
+            echo "::error::supabase/migrations/ is out of date with supabase/schemas/. Run 'bunx supabase@3.6.0 db schema declarative sync' and commit the migration it writes."
             echo "$changes"
             git diff -- supabase/migrations
             git ls-files --others --exclude-standard -- supabase/migrations | xargs -r cat

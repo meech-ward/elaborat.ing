@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { AddMarkStep, RemoveMarkStep, ReplaceStep, Transform } from "prosemirror-transform";
-import { Slice, Fragment } from "prosemirror-model";
+import { Slice, Fragment, type Node as PMNode } from "prosemirror-model";
 import { fluidSchema } from "./fluidSchema";
 import { codeFenceFromParagraph, projectFluidSource, prepareFluidTransaction } from "./fluidProjection";
 import { applySourcePatches } from "../document";
@@ -35,6 +35,10 @@ const replace = (from: number, to: number, text: string) =>
       0,
     ),
   ).toJSON();
+const insert = (at: number, text: string) => replace(at, at, text);
+/** Text typed at `at`, with the formatting the editor gives it there. */
+const typed = ({ doc }: { doc: PMNode }, at: number, text: string) =>
+  new ReplaceStep(at, at, new Slice(Fragment.from(fluidSchema.text(text, doc.resolve(at).marks())), 0, 0)).toJSON();
 async function edit(text: string, steps: readonly unknown[]) {
   const projection = await projectFluidSource(text, "mdx");
   return prepareFluidTransaction(
@@ -93,25 +97,89 @@ test("decoded escapes/entities remain source-mapped and unrelated MDX stays exac
 });
 
 for (const format of ["md", "mdx"] as const) {
-  test(`bracketed autolinks protect only the prose without source positions in ${format}`, async () => {
+  test(`an address in brackets keeps its place in the source, so all of its paragraph can be edited, in ${format}`, async () => {
     const url = "https://example.com/page";
-    const quote = `[Review here: ${url}]`;
-    const bold = `**${url}**`;
-    const text = `> ${quote}\n\n[See ${bold} here]\n\nOrdinary ${url}\n`;
+    const text = `> [Review here: ${url}]\n\n[See **${url}** here]\n\nOrdinary ${url}\n`;
     const projection = await projectFluidSource(text, format);
+    expect(projection.islands).toEqual([]);
+    expect(projection.doc.textBetween(0, projection.doc.content.size, "\n")).toBe(`[Review here: ${url}]\n[See ${url} here]\nOrdinary ${url}`);
+    for (const word of ["Review", "here]", "page]", "page** here"]) {
+      const pos = fluidPositionForSourceOffset(projection, text.indexOf(word))!;
+      const next = await prepareFluidTransaction({ text, format, revision: 0 }, projection, [typed(projection, pos, "x")]);
+      expect(next.text).toBe(text.replace(word, `x${word}`));
+    }
+  });
 
-    expect(projection.doc.child(0).type.name).toBe("blockquote");
-    expect(projection.doc.child(0).firstChild!.type.name).toBe("object");
-    expect(projection.doc.child(1).textContent).toBe("[See  here]");
-    expect(projection.islands.map(({ from, to, inline }) => [text.slice(from, to), inline]))
-      .toEqual([[quote, false], [bold, true]]);
-    expect(projection.doc.child(2).lastChild!.marks[0].attrs.href).toBe(url);
+  // Markdown makes a link of an address by itself and has no escapes in it.
+  // Each key is one edit, as at a person's pace; `address` is what is typed and what the source then holds.
+  for (const [address, href, note = "Go.\n", written = address] of [
+    ["https://my-site.com/a_b?c=1&d=2#e", "https://my-site.com/a_b?c=1&d=2#e"],
+    ["http://localhost:3000/~me", "http://localhost:3000/~me"],
+    ["www.example.com/a*b", "http://www.example.com/a*b"],
+    ["me@example.com", "mailto:me@example.com"],
+    ["https://example.com/a_b", "https://example.com/a_b", "- one\n- two **Go.** three\n"],
+    ["<https://example.com>", "https://example.com", "Go.\n", "\\<https://example.com&gt;"],
+    ["my_host.b_c https://a_b/c_d", null, "Go.\n", "my\\_host.b\\_c https://a_b/c\\_d"],
+  ] as Array<[string, string | null, string?, string?]>)
+    test(`every key of ${address} is written, in ${format}${note === "Go.\n" ? "" : ", in bold in a list"}`, async () => {
+      let text = note, projection = await projectFluidSource(text, format);
+      let caret = fluidPositionForSourceOffset(projection, text.indexOf("Go.") + 3)!;
+      for (const key of ` ${address}`) {
+        const next = await prepareFluidTransaction({ text, format, revision: 0 }, projection, [typed(projection, caret, key)]);
+        // The caret stays right after the key, also when the editor takes the link.
+        expect(next.nearest?.(caret + 1) ?? caret + 1).toBe(caret + 1);
+        ({ text, projection } = next);
+        caret++;
+      }
+      expect(text).toBe(note.replace("Go.", `Go. ${written}`));
+      const links: unknown[] = [];
+      projection.doc.descendants((node) => void node.marks.forEach((mark) => mark.type.name === "link" && links.push(mark.attrs.href)));
+      expect(links).toEqual(href ? [href] : []);
+    });
 
-    const pos = fluidPositionForSourceOffset(projection, text.indexOf("here]"))!;
-    const next = await prepareFluidTransaction({ text, format, revision: 0 }, projection, [
-      replace(pos, pos + 4, "there"),
-    ]);
-    expect(next.text).toBe(text.replace(" here]", " there]"));
+  test(`an address edited in its middle, or cut short, takes its link along, in ${format}`, async () => {
+    const text = "Go to https://example.com/page now.\n";
+    const projection = await projectFluidSource(text, format);
+    const at = 1 + "Go to https://example".length;
+    const more = await prepareFluidTransaction({ text, format, revision: 0 }, projection, [insert(at, "-2")]);
+    expect(more.text).toBe("Go to https://example-2.com/page now.\n");
+    expect(more.projection.doc.child(0).child(1).marks[0].attrs.href).toBe("https://example-2.com/page");
+    const none = await prepareFluidTransaction({ text, format, revision: 0 }, projection, [new ReplaceStep(at - 7, at + 9, Slice.empty).toJSON()]);
+    expect(none.text).toBe("Go to https:// now.\n");
+    expect(none.projection.doc.child(0).childCount).toBe(1);
+    // A link with words of its own keeps where it goes.
+    const named = await projectFluidSource("[https://example.com](https://example.org)\n", format);
+    const kept = await prepareFluidTransaction({ text: named.text, format, revision: 0 }, named, [typed(named, 9, "x")]);
+    expect(kept.text).toBe("[https://xexample.com](https://example.org)\n");
+  });
+
+  // What stands around an address decides how it is written; the note always shows what was typed.
+  for (const [where, note] of [
+    ["bold text", "Go **now Go.** there\n"],
+    ["a link's text", "[Go. on](https://example.org) there\n"],
+    ["open brackets", "[Go. on] there\n"],
+    ["front of bold text", "Go.**bold** there\n"],
+    ["front of a link", "Go.[a link](https://example.org) there\n"],
+  ] as const)
+    test(`an address with marks in it, typed or pasted in ${where}, is written, in ${format}`, async () => {
+      const words = " https://example.com/_a_";
+      for (const parts of [[words], [...words]]) {
+        let text: string = note, projection = await projectFluidSource(text, format);
+        const shown = projection.doc.textContent;
+        let caret = 1 + shown.indexOf("Go.") + 3;
+        for (const part of parts) {
+          ({ text, projection } = await prepareFluidTransaction({ text, format, revision: 0 }, projection, [typed(projection, caret, part)]));
+          caret += part.length;
+        }
+        expect(projection.doc.textContent).toBe(shown.replace("Go.", `Go.${words}`));
+      }
+    });
+
+  test(`pasted text with addresses is written whole, in ${format}`, async () => {
+    const pasted = " See https://my-site.com/a_b?c=1&d=2 (or www.example.com/x*y), or write to first_last@example.com.";
+    const next = await prepareFluidTransaction({ text: "Go.\n", format, revision: 0 }, await projectFluidSource("Go.\n", format), [insert(4, pasted)]);
+    expect(next.projection.doc.textContent).toBe(`Go.${pasted}`);
+    expect(next.text).toContain("https://my-site.com/a_b?c=1&d=2 (or www.example.com/x*y)");
   });
 }
 

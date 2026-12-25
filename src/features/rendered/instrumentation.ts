@@ -19,7 +19,9 @@ import {
   type PropSyntax,
 } from "./protocol";
 import type { DocumentFormat } from "./types";
+import { addressPlacesPlugin } from "./addressPlaces";
 import { collectBlocks, type BlockMap } from "./blocks";
+import { proseWithin, type ProseWithin } from "../document";
 import { COMPONENT_CATALOG, type ComponentDefinition } from "../document/componentCatalog";
 import { workspaceImportPlugin } from "../document/componentModules";
 import { codeRegion, type CodeRegion } from './sourceRegions';
@@ -31,7 +33,7 @@ export { encodeTextLeaf } from './sourceRegions';
 export type SourceRange = { from: number; to: number };
 
 /** An editable run of prose with its exact source range. */
-export type TextLeaf = SourceRange & { expected: string; literal?: boolean; code?: CodeRegion };
+export type TextLeaf = SourceRange & { expected: string; literal?: boolean; code?: CodeRegion; within?: ProseWithin };
 
 export type { LiteralPropKind };
 
@@ -226,13 +228,15 @@ export function extractLiteralProps(
 
 function collectMdx(tree: unknown, source: string, catalog: readonly ComponentDefinition[] = COMPONENT_CATALOG): Instrumentation {
   const elements: Array<MdxJsxElement & SourceRange> = [];
-  const texts: Array<{ node: Positioned; range: SourceRange; value: string }> =
-    [];
+  const texts: Array<{ range: SourceRange; within?: ProseWithin }> = [];
   const codes: TextLeaf[] = [];
+  const around = new Map<unknown, ProseWithin | undefined>();
 
-  visit(tree as never, (node: unknown) => {
+  visit(tree as never, (node: unknown, _index: unknown, parent: unknown) => {
     const typed = node as { type?: string; value?: unknown } & Positioned &
       MdxJsxElement;
+    const within = around.get(parent);
+    around.set(node, proseWithin(typed, source, within));
     if (
       typed.type === "mdxJsxFlowElement" ||
       typed.type === "mdxJsxTextElement"
@@ -246,7 +250,7 @@ function collectMdx(tree: unknown, source: string, catalog: readonly ComponentDe
     if (typed.type === "text" && typeof typed.value === "string") {
       if (typed.value.trim() === "") return;
       const range = offsets(typed);
-      if (range) texts.push({ node: typed, range, value: typed.value });
+      if (range) texts.push({ range, within });
     }
     if (typed.type === 'code' && typeof typed.value === 'string') {
       const range = offsets(typed);
@@ -304,10 +308,11 @@ function collectMdx(tree: unknown, source: string, catalog: readonly ComponentDe
 
   const leaves: TextLeaf[] = texts
     .filter(({ range }) => !insideUnsupported(range))
-    .map(({ range }) => ({
+    .map(({ range, within }) => ({
       from: range.from,
       to: range.to,
       expected: source.slice(range.from, range.to),
+      ...(within ? { within } : {}),
       ...(components.some(component => component.editableChildren && range.from >= component.from && range.to <= component.to) ? { literal: true } : {}),
     }));
   for (const component of components.filter(entry => entry.editableChildren)) {
@@ -369,7 +374,7 @@ function sourceOffsetsPlugin() {
 }
 
 // The offsets plugin runs first, before any plugin reads a position.
-const SHARED_REMARK_PLUGINS = [sourceOffsetsPlugin, remarkGfm, remarkFrontmatter] as const;
+const SHARED_REMARK_PLUGINS = [sourceOffsetsPlugin, remarkGfm, addressPlacesPlugin, remarkFrontmatter] as const;
 
 // Only components whose implementations preserve their static children. Chart
 // descriptors, resources and unknown JSX never acquire text-edit authority here.

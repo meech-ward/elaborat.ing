@@ -1,6 +1,8 @@
 import { expect, test, type Page } from "./fixtures.ts"
 import { fakeSupabase, person, quiet, signedIn, type FakeSupabase } from "./fake-supabase.ts"
+import { press } from "./rendered-support.ts"
 import { APP_URL } from "./urls.ts"
+import { showView } from "./views.ts"
 
 // A rendered edit changes the note's source, and the Source editor records it
 // in its own undo history, so both views share one history: Ctrl+Z in Source
@@ -29,7 +31,7 @@ async function openNote(page: Page, note = NOTE, shown = (page: Page) => expect(
   await remote.saveFiles(id, crypto.randomUUID(), [{ op: "put", path: PATH, content: note }])
   await signedIn(page)
   await page.goto(projectUrl(id, PATH))
-  await page.getByRole("button", { name: "Rendered" }).click()
+  await showView(page, "Rendered")
   await shown(page)
   return { fake, id }
 }
@@ -281,4 +283,22 @@ test("Enter after a task makes another, and [ ] typed at the start of an item gi
   await page.keyboard.type("[ ] ")
   await expect(box("Snacks")).not.toBeChecked()
   expect(await saved(page, fake, id)).toBe("# Packing\n\n- [x] Book the train\n- [ ] Water\n- [ ] Snacks\n")
+})
+
+test("a web address typed in the rendered prose becomes a link and is saved as typed, and Ctrl+Z takes it back", { tag: "@mobile-parity" }, async ({ page }) => {
+  const { fake, id } = await openNote(page)
+  const link = frameOf(page).locator(".ProseMirror a")
+  const address = "https://my-site.example.com/a_b?c=1&d=2"
+  await first(page).click()
+  await press(page, "End")
+  await page.keyboard.type(` See ${address} now.`, { delay: 30 })
+  await expect(first(page)).toHaveText(`${FIRST} See ${address} now.`)
+  await expect(link).toHaveAttribute("href", address)
+  await page.keyboard.press("ControlOrMeta+s")
+  await expect.poll(() => fake.server.content(id, PATH)).toBe(NOTE.replace(FIRST, `${FIRST} See ${address} now.`))
+  await page.keyboard.press("ControlOrMeta+z")
+  await expect(first(page)).toHaveText(FIRST)
+  await expect(link).toHaveCount(0)
+  await page.keyboard.press("ControlOrMeta+Shift+z")
+  await expect(link).toHaveAttribute("href", address)
 })
