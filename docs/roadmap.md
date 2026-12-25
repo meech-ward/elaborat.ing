@@ -53,9 +53,10 @@ user's files through MCP, on the hosted Supabase project.
    MCP Server block, with tools that wrap the core database functions, served
    at https://elaborat.ing/mcp through the site's Worker. A `show_file` tool
    shows a file in the chat as an MCP Apps view.
-5. **Prove it with real clients.** Done with ChatGPT: it registered itself,
-   the person consented, its Auth session carries its OAuth client id, and it
-   created and edited a project's notes and a drawing. Still to do: Claude.
+5. **Prove it with real clients (done).** ChatGPT registered itself, the person
+   consented, its Auth session carries its OAuth client id, and it created and
+   edited a project's notes and a drawing. Claude did the same work on a computer
+   and a phone ([hosted checks](platform-notes.md#hosted-checks-on-2026-12-02)).
 6. **Hybrid search (built).** Passages per heading, the documented
    `hybrid_search` function, automatic embeddings with the built-in `gte-small`
    model, a `search` function for query embeddings, and an MCP search tool.
@@ -284,7 +285,9 @@ requires no sign-in, and cancels on a changed bundle or known revocation.
 - Unlisted links for individual files (done): rendered anonymous reading, validated
   rendering dependencies, automatic isolated component rendering without a
   custom-code prompt, owner enable/copy/replace/disable controls and a
-  separate discussion that requires sign-in only to post. See
+  separate discussion that requires sign-in only to post. A link opens with
+  the reading settings its owner chose, and each reader can change them for
+  themselves. See
   [unlisted file sharing](file-sharing.md) for release scope and checks.
   Root-first streaming and active-link revision checks allow progressive
   reading and cheap unchanged refresh. Independent failures stay local while

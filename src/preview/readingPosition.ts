@@ -105,3 +105,60 @@ export function restoreReadingPosition(view: EditorView, reading: ReadingPositio
   if (Number.isFinite(difference)) scroller.scrollTop += difference;
   else scroller.scrollTop = reading.scrollTop;
 }
+
+/** The first block in `parent` that reaches below `top`: the one there, or the next after a gap. */
+function blockAt(parent: Element, top: number): Element | null {
+  for (const child of parent.children) {
+    const { display } = getComputedStyle(child);
+    if (display === 'contents') {
+      const inner = blockAt(child, top);
+      if (inner) return inner;
+    } else if (display !== 'none' && !display.startsWith('inline')) {
+      const box = child.getBoundingClientRect();
+      if (box.height > 0 && box.bottom > top) return child;
+    }
+  }
+  return null;
+}
+
+/**
+ * The row, paragraph or picture being read, when it is inside a table,
+ * component or drawing, or when `position` is beside one and not in text.
+ */
+function objectBlockAt(view: EditorView, position: number, top: number): Element | null {
+  let inObject = !view.state.doc.resolve(position).parent.inlineContent;
+  let block: Element = view.dom;
+  while (!block.matches('tr, [data-resource-pixels]')) {
+    const next = blockAt(block, top);
+    if (!next) break;
+    block = next;
+    inObject ||= block.hasAttribute('data-fluid-object');
+  }
+  return inObject && block !== view.dom ? block : null;
+}
+
+/**
+ * Keep what is being read where it is while the page's settings change the
+ * size of things around it. Call it before the change, and what it returns
+ * after. The document stays, and so do its elements: inside an object, where
+ * the document has no positions, the element at the top of the window is held.
+ */
+export function holdReadingPlace(view: EditorView): () => void {
+  const reading = captureReadingPosition(view);
+  if (!reading) return () => {};
+  const block = objectBlockAt(view, reading.position, Math.max(0, view.dom.getBoundingClientRect().top) + 1);
+  if (!block) return () => restoreReadingPosition(view, reading);
+  const { top, bottom, height } = block.getBoundingClientRect();
+  // With most of a row or paragraph above the window, what follows it is being
+  // read. So it is when a drawing, however tall, no longer fills half the window.
+  const all = block.hasAttribute('data-resource-pixels') ? view.dom.ownerDocument.documentElement.clientHeight : height;
+  const past = top < 0 && bottom < all / 2;
+  return () => {
+    const box = block.getBoundingClientRect();
+    const scroller = view.dom.ownerDocument.scrollingElement;
+    // Gone: the browser's own scroll anchoring is the better guess.
+    if (!scroller || !block.isConnected || box.height <= 0) return;
+    // A drawing that is cut off again may be shorter than what was scrolled past: show its end.
+    scroller.scrollTop += past ? box.bottom - bottom : box.top - Math.max(top, 1 - box.height);
+  };
+}

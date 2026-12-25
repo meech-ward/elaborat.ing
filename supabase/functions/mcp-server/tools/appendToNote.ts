@@ -1,6 +1,7 @@
 import type { McpServer } from 'npm:@modelcontextprotocol/server@2.0.0'
 import { z } from 'npm:zod@4.4.3'
 
+import { noteSyntaxProblems, withSyntaxAdvice } from './noteSyntax.ts'
 import { mutationId, path, projectId } from './projects.ts'
 import { errorResult, jsonResult, runtimeErrorResult } from './result.ts'
 import type { ToolContext } from './types.ts'
@@ -98,6 +99,17 @@ export function registerAppendToNote(server: McpServer, { supabase }: ToolContex
         if (error) throw error
         return data ? { content: String(data.content ?? ''), version: Number(data.version) } : null
       }
+      /** What was added, and why the note will not render, if it will not: the text is saved either way. */
+      const saved = (content: string, version: number | null) => {
+        const problems = noteSyntaxProblems([{ path, content }])
+        return withSyntaxAdvice(jsonResult({
+          path,
+          version,
+          added: added.length,
+          length: content.length,
+          ...(problems.length ? { syntax_errors: problems } : {}),
+        }), problems)
+      }
       try {
         if (mutation_id) {
           // A retry of a call that saved: its save, not the text added twice.
@@ -114,7 +126,7 @@ export function registerAppendToNote(server: McpServer, { supabase }: ToolContex
             if (!same?.content) {
               return errorResult(`The mutation_id ${mutation_id} was already used for a different change. Nothing was saved. Use a new mutation_id for new text.`)
             }
-            return jsonResult({ path, version: Number(same.version), added: added.length, length: same.content.length })
+            return saved(same.content, Number(same.version))
           }
         }
         let note = await read()
@@ -135,7 +147,7 @@ export function registerAppendToNote(server: McpServer, { supabase }: ToolContex
           })
           if (error) throw error
           if (data?.status !== 'conflict') {
-            return jsonResult({ path, version: data?.changes?.[0]?.version ?? null, added: added.length, length: content.length })
+            return saved(content, data?.changes?.[0]?.version ?? null)
           }
           // Someone saved the note in between. Added to the note as it is now,
           // the text goes after their change, so it is added once more; a

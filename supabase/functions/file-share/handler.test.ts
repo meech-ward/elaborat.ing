@@ -56,6 +56,29 @@ Deno.test('a public read returns only the root without project or member metadat
   assert(response.headers.get('x-robots-tag')?.includes('noindex'))
 })
 
+Deno.test('how a link opens travels beside every reply, holds only known settings and is left out when never set', async () => {
+  const view = { width: 'wide', textSize: 'enormous', fullHeightDrawings: true, owner: 'private-owner' }
+  const known = { width: 'wide', fullHeightDrawings: true }
+  const first = (text: string) => JSON.parse(text.split('\n')[0]) as Record<string, unknown>
+  for (const [stored, sent] of [[view, { view: known }], [{}, { view: {} }], ['wide', { view: {} }], [null, {}], [undefined, {}]] as const) {
+    const f = fake()
+    Object.assign(f.initial, { view: stored })
+    const whole = await (await handleFileShare({ token: TOKEN }, f.deps)).json() as Record<string, unknown>
+    const { share, files: _files, images: _images, ...beside } = whole
+    assertEquals(beside, sent)
+    const unchanged = await (await handleFileShare({ token: TOKEN, mode: 'manifest', stream: true, known: share }, f.deps)).json()
+    assertEquals(unchanged, { unchanged: true, share, ...sent })
+    const start = first(await (await handleFileShare({ token: TOKEN, mode: 'manifest', stream: true }, f.deps)).text())
+    assertEquals(start, { type: 'start', share, ...sent })
+  }
+  // A reader never names a view.
+  for (const body of [{ token: TOKEN, view: known }, { token: TOKEN, mode: 'manifest', known: { view: known } }]) {
+    const f = fake()
+    assertEquals((await handleFileShare(body, f.deps)).status, 404)
+    assertEquals(f.calls, [])
+  }
+})
+
 Deno.test('malformed tokens and extra browser paths never reach the database', async () => {
   for (const body of [null, {}, { token: 'x' }, { token: TOKEN.toUpperCase() }, { token: TOKEN, path: 'private.md' }, { token: `${TOKEN}\n` }]) {
     const f = fake()

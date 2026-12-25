@@ -337,6 +337,20 @@ Deno.test('update_and_show saves a note or drawing as write_file does and shows 
   }
 })
 
+Deno.test('create_and_show and update_and_show say when the note they saved will not render', async () => {
+  const broken = '| Limit |\n| --- |\n| <5ms |\n'
+  const created = await createAndShow('notes/plan.mdx', broken, [])
+  const updated = await updateAndShow('notes/plan.mdx', 4, broken, [{ ...file('notes/plan.mdx', '# Plan'), version: 4 }])
+  for (const { result, files } of [created, updated]) {
+    assertFalse(result.isError)
+    assertEquals(files[0].content, broken)
+    const [shown, advice, ...rest] = result.content as { type: 'text'; text: string }[]
+    assertEquals(rest, [])
+    assertMatch(shown.text, /showed it to the user/)
+    assertMatch(advice.text, /^Saved, but notes\/plan\.mdx will not render\. Invalid MDX: .*\(3:4\)/)
+  }
+})
+
 Deno.test("update_and_show on a file changed since it was read saves nothing and gives write_file's conflict, after a line for the person", async () => {
   const files = [{ ...file('notes/plan.mdx', '# Changed by Ana'), version: 6 }]
   await withClient(files, async (client) => {

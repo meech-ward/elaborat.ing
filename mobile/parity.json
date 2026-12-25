@@ -64,8 +64,8 @@
     "name": "File sharing and comments",
     "delivery": "shared",
     "surfaces": ["src/features/file-sharing", "src/routes/s.$token.tsx", "src/features/comments"],
-    "checks": ["tests/browser/file-sharing-owner.spec.ts", "tests/browser/file-sharing-public.spec.ts", "tests/browser/comments.spec.ts", "tests/browser/comments-notes.spec.ts", "tests/browser/comments-drawings.spec.ts", "tests/mobile/comments.spec.ts", "src/features/comments/mobileComments.test.ts", "mobile/src/commentSession.test.ts"],
-    "deviceCheck": "Open an unlisted link and confirm disabling it stops access. In a signed-in project select text on an iPhone, post in the native sheet, reply on desktop and reveal the same passage on the phone. Check dictation, VoiceOver, More actions and a lost acknowledgement."
+    "checks": ["tests/browser/file-sharing-owner.spec.ts", "tests/browser/file-sharing-public.spec.ts", "tests/browser/file-sharing-display.spec.ts", "tests/browser/comments.spec.ts", "tests/browser/comments-notes.spec.ts", "tests/browser/comments-drawings.spec.ts", "tests/mobile/comments.spec.ts", "src/features/comments/mobileComments.test.ts", "mobile/src/commentSession.test.ts"],
+    "deviceCheck": "Open an unlisted link, change its Display settings and reopen it, then confirm disabling it stops access. In a signed-in project select text on an iPhone, post in the native sheet, reply on desktop and reveal the same passage on the phone. Check dictation, VoiceOver, More actions and a lost acknowledgement."
   },
   {
     "name": "Durable drafts, sync, conflict recovery and offline restart",
