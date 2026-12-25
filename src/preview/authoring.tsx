@@ -22,6 +22,7 @@ let context: {
   metadata: RenderMessage["authoring"];
 } = { session: "", revision: 0, metadata: undefined };
 let resourcePaths: readonly string[] = [];
+let pathsLoading = false;
 let pendingDraft: {
   element: HTMLElement;
   value: string;
@@ -36,6 +37,8 @@ const subscribe = (listener: () => void) => {
   };
 };
 export const getPaths = () => resourcePaths;
+/** Whether more of the project's files are still to come. */
+export const arePathsLoading = () => pathsLoading;
 const getAuthoringContext = () => context;
 /** The components this note can hold, as Insert block lists them: none in plain Markdown. */
 export const insertableComponents = () =>
@@ -58,8 +61,9 @@ export function settleDirectEdit(settled: DirectEditSettled) {
 }
 const sameTarget = (a: DirectEditTarget, b: DirectEditTarget) =>
   "block" in a ? "block" in b && a.block === b.block : "from" in b && a.from === b.from && a.to === b.to;
-export function setAuthoringPaths(paths: readonly string[]) {
+export function setAuthoringPaths(paths: readonly string[], loading = false) {
   resourcePaths = paths;
+  pathsLoading = loading;
   for (const listener of listeners) listener();
 }
 export function setAuthoringContext(

@@ -111,6 +111,7 @@ export function WorkspaceSession({
   componentHash,
   active,
   workspacePaths,
+  filesLoading = false,
   onOpen,
   refreshList,
   onState,
@@ -134,6 +135,8 @@ export function WorkspaceSession({
   componentHash?: string;
   active: boolean;
   workspacePaths: readonly string[];
+  /** More of the project's files are still to come. */
+  filesLoading?: boolean;
   onOpen: (path: string) => void;
   refreshList: () => Promise<void>;
   onState: (path: string, dirty: boolean, notice: string | null) => void;
@@ -1856,6 +1859,7 @@ export function WorkspaceSession({
                 resources={resourcePixels}
                 allowedResourcePaths={allowedResourcePaths}
                 availableResourcePaths={review ? [] : availableResourcePaths}
+                resourcePathsLoading={!review && filesLoading}
                 onEditResource={handleEditResource}
                 onOpenLink={handleOpenLink}
                 readOnly={Boolean(editorReadOnly)}
@@ -1911,6 +1915,7 @@ export function WorkspaceSession({
       resources={resourcePixels}
       allowedResourcePaths={allowedResourcePaths}
       availableResourcePaths={availableResourcePaths}
+      resourcePathsLoading={filesLoading}
       onEditResource={handleEditResource}
       onOpenLink={handleOpenLink}
       readOnly={Boolean(readOnly) || blocked || Boolean(review)}

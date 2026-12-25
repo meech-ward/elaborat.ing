@@ -1,7 +1,6 @@
 import type { DocumentSnapshot } from "../document";
 import { getComponentDefinition, COMPONENT_CATALOG, type ComponentDefinition } from "../document/componentCatalog";
 import type { StructuralResult } from "../document/structural";
-import { isAllowedWorkspacePath } from "../workspace";
 import type { BlockBoundary } from "./blocks";
 import { encodePropLiteral } from "./protocol";
 import { imageMarkdown, relativeImagePath, safeImagePath } from '../images/paths';
@@ -54,7 +53,7 @@ export function componentMarkup(
   const files = blockFiles(request.element, availablePaths);
   if (!files) return definition.template;
   const path = request.path ?? "";
-  if (!files.includes(path) || (request.element !== "Document" && !isAllowedWorkspacePath(path)))
+  if (!files.includes(path))
     throw new Error("Choose an existing allowed workspace resource.");
   // Concrete catalog template owns syntax; only a validated literal path varies.
   return definition.template.replace(

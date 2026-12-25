@@ -97,6 +97,7 @@ import {
   BlockPicker,
   RestoreAuthoringFocus,
   setAuthoringContext,
+  arePathsLoading,
   getPaths,
   insertableComponents,
   setAuthoringPaths,
@@ -988,6 +989,7 @@ async function renderDocument(pending: PendingRender): Promise<void> {
               componentPopup({
                 components: insertableComponents,
                 paths: getPaths,
+                loading: arePathsLoading,
                 insert: (pos, element, path) => fluidEditor?.insertComponent(pos, element, path),
               }),
             ],
@@ -1345,7 +1347,9 @@ function onParentMessage(event: MessageEvent): void {
     return;
   }
   if (message.kind === "authoring-paths") {
-    setAuthoringPaths(message.paths);
+    setAuthoringPaths(message.paths, message.loading);
+    // An open list of files shows them (componentPopup.ts).
+    fluidEditor?.view.updateState(fluidEditor.view.state);
     return;
   }
   if (message.kind === "resource-focus") {

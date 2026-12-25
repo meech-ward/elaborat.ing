@@ -13,6 +13,10 @@ export type BlockMap = {
   richLeaves: RichTextLeaf[];
 };
 
+/** After the first two line breaks of the blank lines at `offset`: where their empty paragraph is. */
+export const gapOffset = (source: string, offset: number) =>
+  offset + (source.startsWith("\r\n\r\n", offset) ? 4 : 2);
+
 /** Only parser-proven, ordinary text blocks get structural authority. */
 export function collectBlocks(tree: unknown, source: string): BlockMap {
   const root = tree as Node;
@@ -85,7 +89,7 @@ export function collectBlocks(tree: unknown, source: string): BlockMap {
       /^\s*$/.test(source.slice(previousEnd, from)) &&
       (source.slice(previousEnd, from).match(/\n/g)?.length ?? 0) >= 4
     ) {
-      gap(previousEnd + 2);
+      gap(gapOffset(source, previousEnd));
     }
     walk(node, to);
     if (

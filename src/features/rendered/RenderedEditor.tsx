@@ -183,6 +183,8 @@ export type RenderedEditorProps = {
   allowedResourcePaths?: readonly string[];
   /** Listing metadata for insertion, not authority to open/edit a resource. */
   availableResourcePaths?: readonly string[];
+  /** More of the project's files are still to come. */
+  resourcePathsLoading?: boolean;
   onEditResource?: (path: string) => void;
   /** A link in the note was clicked (its href as written), while the click is still active. */
   onOpenLink?: (href: string) => void;
@@ -376,6 +378,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     onInsertImage,
     allowedResourcePaths,
     availableResourcePaths: availableResourcePathsProp,
+    resourcePathsLoading = false,
     onEditResource,
     onOpenLink,
     sandboxOrigin = SANDBOX_ORIGIN,
@@ -1019,8 +1022,9 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         kind: "authoring-paths",
         session,
         paths: availableResourcePaths ?? [],
+        loading: resourcePathsLoading || undefined,
       });
-  }, [availableResourcePaths, hasExposed, readyTick, session]);
+  }, [availableResourcePaths, resourcePathsLoading, hasExposed, readyTick, session]);
 
   // Resources follow the render (and every repost): the child keeps the
   // latest pixels for the current session/revision. The parent passes a
@@ -1719,7 +1723,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           snapshot.revision !== before.revision
         )
           return;
-        let made: ReturnType<typeof codeFenceFromParagraph> = null;
+        let made: (NonNullable<ReturnType<typeof codeFenceFromParagraph>> & { typed?: number }) | null = null;
         try {
           made = message.kind === "fluid-code-fence"
             ? codeFenceFromParagraph(before, message.pos)
@@ -1733,7 +1737,8 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           // new component. The source's own caret stays after what was typed,
           // so undo brings that back with the caret after it.
           pendingFocus.current = { revision: snapshot.revision + 1, offset: made.focus };
-          const typed = { anchor: made.patch.to, head: made.patch.to };
+          const end = made.typed ?? made.patch.to;
+          const typed = { anchor: end, head: end };
           if (onPatch(snapshot.revision, [made.patch], { before: typed }) !== false) return;
           pendingFocus.current = null;
         }

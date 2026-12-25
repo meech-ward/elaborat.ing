@@ -267,7 +267,7 @@ function listItemView(
   box.addEventListener("change", () => {
     const pos = getPos();
     if (!view.editable || pos === undefined) return show();
-    view.dispatch(view.state.tr.setNodeMarkup(pos, undefined, { ...current.attrs, checked: box.checked }));
+    view.dispatch(view.state.tr.setNodeMarkup(pos, undefined, { ...current.attrs, checked: box.checked }).setMeta("uiEvent", "tick"));
   });
   // Undo and redo work from the box as from the text.
   box.addEventListener("keydown", (event) => {
@@ -327,6 +327,8 @@ export class FluidEditor {
    */
   private fence: { pos: number; sent: boolean; typed: string; component?: { element: string; path?: string } } | null = null;
   private fenceTyped = "";
+  /** What was typed while a component was made, until the text can be edited again (`typeKept`); null when none was. */
+  private kept: string | null = null;
   private notifyIslands: () => void;
   private send: (message: object) => void;
 
@@ -688,6 +690,43 @@ export class FluidEditor {
     // an update leaves the page's selection alone until the frame shows.
     const hasFocus = this.view.hasFocus.bind(this.view);
     this.view.hasFocus = () => this.view.dom.ownerDocument.getSelection() !== null && hasFocus();
+    window.addEventListener("keydown", this.keepKey, true);
+  }
+
+  /**
+   * While a component is made the text may not be editable for a moment (the
+   * note's code is checked again), and the browser then types nowhere: the
+   * keys pressed are kept, as `fence` keeps those the text still takes.
+   */
+  private keepKey = (event: KeyboardEvent) => {
+    if (!(this.fence?.component || this.kept !== null) || this.view.editable || event.isComposing || event.ctrlKey || event.metaKey) return;
+    const focused = document.activeElement;
+    if (focused && focused !== document.body && focused !== this.view.dom) return;
+    const typed = event.key === "Enter" ? "\n" : event.key.length === 1 ? event.key : "";
+    if (!typed && event.key !== "Backspace") return;
+    event.preventDefault();
+    const change = (text: string) => (typed ? text + typed : text.slice(0, -1));
+    if (this.fence) this.fence.typed = change(this.fence.typed);
+    else this.kept = change(this.kept ?? "");
+  };
+
+  /** Type what was kept, each key as it would have been: on the line after the component, or after the typed text the parent left as it was. */
+  private typeKept() {
+    const keys = this.kept;
+    if (keys === null || !this.view.editable) return;
+    this.kept = null;
+    if (!keys) return;
+    const { view } = this;
+    if (document.hasFocus() && document.activeElement === document.body) view.focus();
+    for (const key of keys) {
+      if (key === "\n") {
+        view.someProp("handleKeyDown", (handle) => handle(view, new KeyboardEvent("keydown", { key: "Enter", keyCode: 13 })));
+        continue;
+      }
+      const { from, to } = view.state.selection;
+      const plain = () => view.state.tr.insertText(key).scrollIntoView();
+      if (!view.someProp("handleTextInput", (handle) => handle(view, from, to, key, plain))) view.dispatch(plain());
+    }
   }
 
   private post(message: object) {
@@ -950,7 +989,7 @@ export class FluidEditor {
       this.queue = [];
       mapping = changeTo(state.doc, doc).mapping;
     }
-    const tr = state.tr;
+    const tr = state.tr.setMeta("nearest", true);
     for (const step of changeTo(state.doc, next).steps) tr.step(step);
     if (this.fence) this.fence.pos = mapping.map(this.fence.pos);
     tr.setSelection(state.selection.map(tr.doc, mapping));
@@ -1076,10 +1115,9 @@ export class FluidEditor {
     }
     this.post({ kind: "rendered" });
     this.flush();
-    // What was typed while a component was being made goes on after it, or
-    // after the typed text the parent left as it was.
-    const typed = made?.component ? made.typed.replace(/\n+/g, " ").trimStart() : "";
-    if (typed) this.view.dispatch(this.view.state.tr.insertText(typed));
+    if (!preserveSelection) this.kept = null;
+    else if (made?.component) this.kept = made.typed;
+    this.typeKept();
   }
 
   /** The note revision the document on screen was rendered from. */
@@ -1120,6 +1158,7 @@ export class FluidEditor {
 
   destroy() {
     window.clearTimeout(this.flashTimer);
+    window.removeEventListener("keydown", this.keepKey, true);
     this.queue = [];
     this.held = null;
     this.view.destroy();

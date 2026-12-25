@@ -6,11 +6,12 @@ import { componentChoices } from "./componentPopup";
 
 const paragraph = (text: string) => fluidSchema.node("paragraph", null, text ? [fluidSchema.text(text)] : []);
 const paths = ["maps/city.excalidraw", "art/map.excalidraw", "flow.d2", "notes/a.mdx"];
-const offered = (text: string, over: { md?: boolean; paths?: readonly string[] } = {}) => {
+const offered = (text: string, over: { md?: boolean; paths?: readonly string[]; loading?: boolean } = {}) => {
   const typed = typedComponent(paragraph(text));
   const found = typed && componentChoices(typed, {
     components: () => (over.md ? [] : COMPONENT_CATALOG),
     paths: () => over.paths ?? paths,
+    loading: () => over.loading ?? false,
   });
   return found && { label: found.label, rows: found.choices.map((choice) => choice.path ?? choice.element) };
 };
@@ -64,6 +65,14 @@ describe("the list a typed < opens", () => {
     expect(offered("<Drawing zebra")).toBeNull();
     // Other components take no file.
     expect(offered("<Note to self")).toBeNull();
+  });
+
+  test("stays open for a file that may still be loading", () => {
+    expect(offered("<Drawing ", { paths: [], loading: true })).toEqual({ label: "Project drawings", rows: [] });
+    expect(offered("<Drawing zebra", { loading: true })).toEqual({ label: "Project drawings", rows: [] });
+    expect(offered("<Drawing city", { loading: true })?.rows).toEqual(["maps/city.excalidraw"]);
+    // Only a component's files load; its name is matched or not.
+    expect(offered("<Drwa", { loading: true })).toBeNull();
   });
 
   test("offers nothing in plain Markdown", () => {

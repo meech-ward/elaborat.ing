@@ -1,6 +1,6 @@
 import AxeBuilder from "./axe.ts"
 import { FakeProjectServer } from "../../src/features/project-storage/fakeServer.ts"
-import { fakeSupabase, person, signedIn } from "./fake-supabase.ts"
+import { fakeSupabase, person, signedIn, SUPABASE } from "./fake-supabase.ts"
 import { expect, test, type Locator, type Page } from "./fixtures.ts"
 import { clickAt, load, openHarness, press, settled, source } from "./rendered-support.ts"
 import { APP_URL } from "./urls.ts"
@@ -40,6 +40,14 @@ const boxes = (page: Page) => editor(page).evaluate((dom) => {
   }
 })
 
+/** The list is all inside the frame, on the given side of its line. */
+async function placed(page: Page, side: "above" | "below") {
+  await expect.poll(async () => {
+    const { popup, line, frame } = await boxes(page)
+    return popup.top >= 0 && popup.bottom <= frame && popup.bottom - popup.top > 60 && (side === "above" ? popup.bottom <= line.top : popup.top >= line.bottom)
+  }).toBe(true)
+}
+
 /** Click after the last character of a line, then add a line below it. */
 async function newLine(page: Page, after = "First.") {
   await clickAt(page, after, after.length - 1)
@@ -49,6 +57,16 @@ async function newLine(page: Page, after = "First.") {
 
 test.describe("in the harness", () => {
   const FILES = ["art/flow.excalidraw", "art/sketch.excalidraw", "maps/flow chart.excalidraw.md", "data/tables.d2", "notes/details.mdx"]
+
+  /** Paste plain text at the caret. */
+  const paste = (page: Page, text: string) => editor(page).evaluate((dom, text) => {
+    const data = new DataTransfer()
+    data.setData("text/plain", text)
+    const event = new ClipboardEvent("paste", { bubbles: true, cancelable: true })
+    // Firefox gives a synthetic event no data.
+    Object.defineProperty(event, "clipboardData", { value: data })
+    dom.dispatchEvent(event)
+  }, text)
 
   async function open(page: Page, text = "First.\n", { format = "mdx" as "md" | "mdx", files = FILES } = {}) {
     await openHarness(page)
@@ -140,15 +158,34 @@ test.describe("in the harness", () => {
   test("a paste does not open it", async ({ page }) => {
     await open(page)
     await newLine(page)
-    await editor(page).evaluate((dom) => {
-      const data = new DataTransfer()
-      data.setData("text/plain", "<Drawing")
-      const event = new ClipboardEvent("paste", { bubbles: true, cancelable: true })
-      // Firefox gives a synthetic event no data.
-      Object.defineProperty(event, "clipboardData", { value: data })
-      dom.dispatchEvent(event)
-    })
+    await paste(page, "<Drawing")
     await expect.poll(() => blocks(page)).toEqual(["First.", "<Drawing"])
+    await expect(anyList(page)).toHaveCount(0)
+  })
+
+  test("nor does what Markdown drops from a paste, or a newer version arriving", async ({ page }) => {
+    await open(page, "First.\n\nLast.\n")
+    await newLine(page)
+    // Markdown keeps no spaces at the start of a line: the editor takes them out after the paste.
+    await paste(page, '  <Drawing src="art/flow.excalidraw" />')
+    const pasted = '<Drawing src="art/flow.excalidraw" />'
+    await expect.poll(() => blocks(page)).toEqual(["First.", pasted, "Last."])
+    await expect(anyList(page)).toHaveCount(0)
+    await settled(page)
+    await page.evaluate(() => window.renderedHarness.edit(window.renderedHarness.source().replace("First.", "Theirs.")))
+    await expect.poll(() => blocks(page)).toEqual(["Theirs.", pasted, "Last."])
+    await expect(anyList(page)).toHaveCount(0)
+    await page.keyboard.press("Enter")
+    await expect.poll(() => blocks(page)).toEqual(["Theirs.", pasted, "", "Last."])
+  })
+
+  test("ticking a task closes it for good", async ({ page }) => {
+    await open(page, "- [ ] Task one\n\nFirst.\n\nLast.\n")
+    await newLine(page)
+    await page.keyboard.type("<No")
+    await expect(list(page)).toBeVisible()
+    await editor(page).getByRole("checkbox").click()
+    await expect.poll(() => source(page)).toBe("- [x] Task one\n\nFirst.\n\n\\<No\n\nLast.\n")
     await expect(anyList(page)).toHaveCount(0)
   })
 
@@ -269,6 +306,29 @@ test.describe("in the harness", () => {
     await expect(anyList(page)).toHaveCount(0)
   })
 
+  test("it changes sides as the page scrolls, and closes when its line leaves the frame", async ({ page }) => {
+    await open(page, "First.\n\n" + Array.from({ length: 60 }, (_, i) => `Line ${i}.`).join("\n\n") + "\n")
+    await newLine(page, "Line 30.")
+    const lineTo = (top: number) => editor(page).evaluate((dom, top) => {
+      const line = [...dom.children].find((block) => block.textContent === "Line 30.")!
+      document.scrollingElement!.scrollBy(0, line.getBoundingClientRect().top - (top < 0 ? innerHeight + top : top))
+    }, top)
+    await lineTo(60)
+    await page.keyboard.type("<")
+    await placed(page, "below")
+    await lineTo(-110)
+    await placed(page, "above")
+    await lineTo(60)
+    await placed(page, "below")
+    await lineTo(-110)
+    await placed(page, "above")
+    // The window shrinks and leaves its line outside.
+    await page.setViewportSize({ width: 1280, height: 320 })
+    await expect(anyList(page)).toHaveCount(0)
+    await page.keyboard.press("Enter")
+    await expect.poll(async () => (await blocks(page)).slice(30, 35)).toEqual(["Line 29.", "Line 30.", "<", "", "Line 31."])
+  })
+
   test("short of room it scrolls to its last row, by key and by scrolling", async ({ page }) => {
     await page.setViewportSize({ width: 900, height: 300 })
     await open(page)
@@ -331,6 +391,28 @@ test.describe("in the harness", () => {
     await expect.poll(() => source(page)).toBe("First.\n\n\n\\<Drawing floor")
   })
 
+  test("files that are still loading are said to be, and fill the open list when they come", async ({ page }) => {
+    await open(page)
+    await page.evaluate(() => window.renderedHarness.setResourcePaths([], true))
+    await newLine(page)
+    await page.keyboard.type("<Drawing art")
+    const note = frame(page).locator(".component-popup-note"), status = frame(page).locator(".component-popup-status")
+    await expect(note).toHaveText("The project's files have not all loaded yet.")
+    await expect(status).toHaveText("The project's files have not all loaded yet.")
+    await page.evaluate(() => window.renderedHarness.setResourcePaths(["art/sketch.excalidraw", "art/tree.excalidraw"], true))
+    await expect(rows(page, "Project drawings")).toHaveText(["art/sketch.excalidraw", "art/tree.excalidraw"])
+    await expect(status).toHaveText("2 choices. The project's files have not all loaded yet.")
+    await page.keyboard.press("ArrowDown")
+    await page.evaluate((files) => window.renderedHarness.setResourcePaths([...files, "art/tree.excalidraw"]), FILES)
+    await expect(rows(page, "Project drawings")).toHaveText(["art/flow.excalidraw", "art/sketch.excalidraw", "art/tree.excalidraw", "maps/flow chart.excalidraw.md"])
+    // The row chosen so far stays chosen.
+    expect(await active(page)).toBe("art/tree.excalidraw")
+    await expect(note).toHaveText("Tab or Enter to insert, Esc to keep typing")
+    await expect(status).toHaveText("4 choices.")
+    await page.keyboard.press("Enter")
+    await expect.poll(() => source(page)).toBe('First.\n\n<Drawing src="art/tree.excalidraw" />\n\n')
+  })
+
   test("an input method's Enter is its own", async ({ page, browserName }) => {
     test.skip(browserName !== "chromium", "composes over CDP")
     await open(page)
@@ -364,6 +446,25 @@ test.describe("in the harness", () => {
     await page.keyboard.press("Escape")
     await expect.poll(height).toBeLessThan(tall)
   })
+
+  test("a slow click under an embedded note lands while its list closes", async ({ page }) => {
+    await openHarness(page)
+    await page.evaluate(() => {
+      window.renderedHarness.setEmbeddedDocuments({ "notes/child.mdx": "Child text.\n" })
+      window.renderedHarness.load('Above.\n\n<Document src="notes/child.mdx" title="Child" />\n\n- [ ] Task below\n', "mdx")
+    })
+    const child = frame(page).frameLocator("iframe"), height = () => child.locator("body").evaluate(() => innerHeight)
+    await child.getByText("Child text.").click()
+    await press(page, "End")
+    await press(page, "Enter")
+    await page.keyboard.type("<")
+    await expect(child.getByRole("option").nth(5)).toBeInViewport({ ratio: 1 })
+    const tall = await height(), task = editor(page).first().getByRole("checkbox")
+    await task.click({ delay: 300 })
+    await expect(child.getByRole("listbox")).toHaveCount(0)
+    await expect(task).toBeChecked()
+    await expect.poll(height).toBeLessThan(tall)
+  })
 })
 
 test.describe("in the app", () => {
@@ -380,11 +481,12 @@ test.describe("in the app", () => {
   // flow.excalidraw is flow.d2's own drawing, which nobody chooses.
   const FILES = { "art/sketch.excalidraw": scene, "flow.d2": "a -> b\n", "flow.excalidraw": scene, "notes/other.mdx": "Other.\n" }
 
-  async function open(page: Page, text: string, files: Record<string, string> = FILES) {
+  async function open(page: Page, text: string, files: Record<string, string> = FILES, before: () => Promise<unknown> = async () => {}) {
     const fake = await fakeSupabase(page), id = crypto.randomUUID(), remote = fake.server.remote(person.id)
     await remote.createProject(id, "Notes")
     await remote.saveFiles(id, crypto.randomUUID(), Object.entries({ "a.mdx": text, ...files }).map(([path, content]) => ({ op: "put" as const, path, content })))
     await signedIn(page)
+    await before()
     await page.goto(new URL(`projects/${id}/a.mdx`, APP_URL).href)
     await showView(page, "Rendered")
     await expect(editor(page)).toHaveAttribute("contenteditable", "true", { timeout: 30_000 })
@@ -437,6 +539,89 @@ test.describe("in the app", () => {
     await expect.poll(() => blocks(page)).toEqual(["First.", ""])
     await page.keyboard.press("ControlOrMeta+z")
     await expect.poll(() => blocks(page)).toEqual(["First."])
+  })
+
+  test("on the last line of a saved note typing goes on, and each undo takes back one thing", async ({ page }) => {
+    const { saves } = await open(page, "First.\n\nLast.\n")
+    await clickAt(page, "Last.", 2)
+    await press(page, "End")
+    await press(page, "Shift+ArrowLeft", "Last.".length)
+    await page.keyboard.type("<No")
+    await page.keyboard.press("Enter")
+    await expect.poll(() => blocks(page)).toEqual(["First.", "component", ""])
+    await page.keyboard.type("hello")
+    await expect.poll(() => blocks(page)).toEqual(["First.", "component", "hello"])
+    for (const before of [["First.", "component", ""], ["First.", "<No"], ["First.", "Last."]]) {
+      await page.keyboard.press("ControlOrMeta+z")
+      await expect.poll(() => blocks(page)).toEqual(before)
+    }
+    for (const after of [["First.", "<No"], ["First.", "component", ""], ["First.", "component", "hello"]]) {
+      await page.keyboard.press("ControlOrMeta+Shift+z")
+      await expect.poll(() => blocks(page)).toEqual(after)
+    }
+    await saves("First.\n\n<Note>\n\nA useful detail.\n\n</Note>\n\nhello")
+  })
+
+  test("keys pressed while the text cannot be edited yet are typed after the component", async ({ page }) => {
+    // Hold back the app's answer that makes the text editable again.
+    await page.addInitScript(() => {
+      const post = MessagePort.prototype.postMessage
+      const answers = { hold: false, held: [] as (() => void)[] }
+      Object.assign(window, { answers })
+      MessagePort.prototype.postMessage = function (this: MessagePort, ...args: [unknown]) {
+        const data = args[0] as { kind?: string; readOnly?: boolean } | null
+        const send = () => post.apply(this, args)
+        if (answers.hold && data?.kind?.startsWith("render") && (answers.held.length || !data.readOnly)) answers.held.push(send)
+        else send()
+      } as typeof post
+    })
+    const { saves } = await open(page, "First.\n\nLast.\n")
+    await newLine(page)
+    await page.keyboard.type("<Counter")
+    await expect(list(page)).toBeVisible()
+    await page.evaluate(() => { (window as unknown as { answers: { hold: boolean } }).answers.hold = true })
+    await page.keyboard.press("Enter")
+    await expect(editor(page)).toHaveAttribute("contenteditable", "false")
+    await page.keyboard.type("one twp")
+    await page.keyboard.press("Backspace")
+    await page.keyboard.type("o")
+    await page.keyboard.press("Enter")
+    await page.keyboard.type("three")
+    await page.evaluate(() => {
+      const { answers } = window as unknown as { answers: { hold: boolean; held: (() => void)[] } }
+      answers.hold = false
+      for (const send of answers.held.splice(0)) send()
+    })
+    await expect.poll(() => blocks(page)).toEqual(["First.", "component", "one two", "three", "Last."])
+    await page.keyboard.type(" and on")
+    await saves("First.\n\n<Counter initial={3} step={1} />\n\none two\n\nthree and on\n\nLast.\n")
+  })
+
+  test("files with a percent sign in their path go in and show", async ({ page }) => {
+    await open(page, "First.\n", { "art/50% off.excalidraw": scene, "100%25 cover.d2": "a -> b\n" })
+    await newLine(page)
+    for (const [typed, path] of [["<Drawing 50", "art/50% off.excalidraw"], ["<Diagram 100", "100%25 cover.d2"]]) {
+      await page.keyboard.type(typed)
+      await expect(rows(page, typed.startsWith("<Dr") ? "Project drawings" : "Project diagrams")).toHaveText([path])
+      await page.keyboard.press("Enter")
+      await expect(frame(page).locator(`[data-resource-pixels="${path}"] svg`)).toBeVisible({ timeout: 30_000 })
+    }
+  })
+
+  test("a project's first download fills the open list as its files arrive", async ({ page }) => {
+    let release = () => {}
+    const blocked = new Promise<void>((resolve) => { release = resolve })
+    await open(page, "First.\n", FILES, () => page.route(`${SUPABASE}/rest/v1/project_files?**`, async (route) => {
+      if (route.request().method() === "GET" && !new URL(route.request().url()).searchParams.has("path")) await blocked
+      await route.fallback()
+    }))
+    await newLine(page)
+    await page.keyboard.type("<Drawing sk")
+    await expect(frame(page).locator(".component-popup-note")).toHaveText("The project's files have not all loaded yet.")
+    release()
+    await expect(rows(page, "Project drawings")).toHaveText(["art/sketch.excalidraw"])
+    await page.keyboard.press("Enter")
+    await expect.poll(() => blocks(page)).toEqual(["First.", "component", ""])
   })
 
   test("a diagram and a document, without the drawing a diagram makes", async ({ page }) => {
@@ -529,5 +714,32 @@ test.describe("in the app", () => {
     await expect(frame(page).locator('[data-resource-pixels="art/sketch.excalidraw"] svg')).toBeVisible({ timeout: 30_000 })
     await page.keyboard.type("more")
     await expect.poll(async () => (await blocks(page)).slice(9, 14)).toEqual(["Line 9.", "Line 10.", "component", "more", "Line 11."])
+  })
+
+  test("on a phone held sideways with its keyboard up it stays inside the frame", { tag: "@mobile-parity" }, async ({ page, hasTouch }) => {
+    await open(page, Array.from({ length: 14 }, (_, i) => `Line ${i}.`).join("\n\n") + "\n")
+    const line = frame(page).getByText("Line 6.", { exact: true })
+    await line.scrollIntoViewIfNeeded()
+    if (hasTouch) await line.tap({ position: { x: 200, y: 8 } })
+    else await line.click({ position: { x: 200, y: 8 } })
+    await expect(editor(page)).toBeFocused()
+    await page.setViewportSize({ width: 863, height: 240 })
+    await page.keyboard.press("Enter")
+    await page.keyboard.type("<")
+    await expect(list(page)).toBeVisible()
+    await expect.poll(async () => { const { popup, frame } = await boxes(page); return popup.top >= 0 && popup.bottom <= frame && popup.bottom - popup.top > 60 }).toBe(true)
+    // With no room for one row on either side it does not open, and Enter makes a new line.
+    await page.setViewportSize({ width: 863, height: 120 })
+    await page.keyboard.press("Backspace")
+    await expect(anyList(page)).toHaveCount(0)
+    await editor(page).evaluate((dom) => {
+      const { top, bottom } = [...dom.children].find((block) => !block.textContent)!.getBoundingClientRect()
+      document.scrollingElement!.scrollBy({ top: (top + bottom - innerHeight) / 2, behavior: "instant" })
+    })
+    await page.keyboard.type("<")
+    await expect.poll(async () => (await blocks(page)).slice(6, 9)).toEqual(["Line 6.", "<", "Line 7."])
+    await expect(anyList(page)).toHaveCount(0)
+    await page.keyboard.press("Enter")
+    await expect.poll(async () => (await blocks(page)).slice(6, 10)).toEqual(["Line 6.", "<", "", "Line 7."])
   })
 })

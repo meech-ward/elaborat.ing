@@ -585,6 +585,8 @@ export const parentMessageSchema = z.union([
     kind: z.literal("authoring-paths"),
     session: z.string().check(z.minLength(8)),
     paths: z.array(z.string().check(z.maxLength(512))),
+    /** More of the project's files are still to come. */
+    loading: z.optional(z.boolean()),
   }),
   z.object({
     kind: z.literal("resource-focus"),

@@ -2096,8 +2096,12 @@ source as one undo step, so undo returns the typed text. Escape, or a click in
 the text, closes the list until the line no longer starts with `<`. The list
 reads the line instead of tracking keys, so input methods and other people's
 edits need nothing of their own, and while it is closed a keystroke costs one
-look at the line's first character. Plain Markdown has no components, so the
-list never opens there.
+look at the line's first character. Only the person's typing opens it: not a
+paste, a ticked task, undo or a newer version. Until the project's first
+download has every file, the list says so and takes in the files as they come.
+The text may not be editable for a moment while the component is made; the keys
+pressed then are kept and typed after it. Plain Markdown has no components, so
+the list never opens there.
 
 **Decision: the rendered view's editor takes the browser's caret before it acts
 on a key.** The frame edits prose with ProseMirror. In Chromium, a caret moved

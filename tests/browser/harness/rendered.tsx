@@ -21,6 +21,7 @@ let state = {
   snapshot: store.snapshot(),
   resources: undefined as Record<string, string> | undefined,
   resourcePaths: undefined as readonly string[] | undefined,
+  resourcePathsLoading: false,
   images: undefined as Record<string, ImagePreview> | undefined,
   componentsEnabled: false,
   componentGeneration: 0,
@@ -128,7 +129,7 @@ function AppearanceBridge() {
 }
 
 function App() {
-  const { snapshot, resources, resourcePaths, images, componentsEnabled, componentGeneration, active } = useSyncExternalStore(subscribe, () => state)
+  const { snapshot, resources, resourcePaths, resourcePathsLoading, images, componentsEnabled, componentGeneration, active } = useSyncExternalStore(subscribe, () => state)
   // Child layout effects have run here; passive effects for a new editor can still be pending.
   useLayoutEffect(() => {
     window.dispatchEvent(new Event("rendered-harness-document-mounted"))
@@ -152,6 +153,7 @@ function App() {
         documentEmbedHost={embedHost}
         resources={resources}
         availableResourcePaths={resourcePaths}
+        resourcePathsLoading={resourcePathsLoading}
         imageResources={images}
         onReadImage={async key => {
           imageOriginalReads++;
@@ -216,7 +218,7 @@ const harness = {
   state: () => ({ revision: state.snapshot.revision, pending, error: lastError }),
   setResources: (resources: Record<string, string>) => publish({ resources }),
   /** The project files the note can show, as the workbench passes them. */
-  setResourcePaths: (resourcePaths: readonly string[]) => publish({ resourcePaths }),
+  setResourcePaths: (resourcePaths: readonly string[], resourcePathsLoading = false) => publish({ resourcePaths, resourcePathsLoading }),
   /** Image pixels by the key a note's image reference resolves to, as the workbench passes them. */
   setImages: (images: Record<string, ImagePreview>) => publish({ images }),
   setImageOriginals: (images: Record<string,ImagePreview>, resetReads = true) => {imageOriginals=images;if (resetReads) imageOriginalReads=0;},
