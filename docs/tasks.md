@@ -764,6 +764,10 @@ matters.
 - A key pressed in Rendered in the few milliseconds between the end of a
   conflict choice and the frame showing the version taken is refused, with a
   notice. The frame would have to hold its input until the new version is in.
+- Under Playwright's Android profile, Enter in Source followed at once by Ctrl+S
+  can lose the new line (19 of 40 runs): the key seems to reach the text after
+  Save has begun. Check it on a phone with a keyboard, and take keys still on
+  their way before a save.
 - Keep theirs and Keep both now do the same: both keep the other version in
   the file and leave a copy of this device's. Remove one when no supported
   app's tests use it.

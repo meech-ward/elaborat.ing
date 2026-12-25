@@ -923,8 +923,8 @@ async function dropTwins(tx: StorageTransaction, projectId: string, file: LocalF
     return null
   }
   for (const twin of twins) await dropRecord(tx, projectId, twin)
-  // Another device may have changed or deleted it since, unseen by a file that was new here.
-  await pullAgainFrom(tx, projectId, current.version)
+  // This device may never have seen the file itself, or what became of it since.
+  await pullAgainFrom(tx, projectId, current.version - 1)
   return current
 }
 

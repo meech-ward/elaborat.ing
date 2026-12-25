@@ -1337,3 +1337,25 @@ test("two records an earlier version left for one file on the server become one"
   await b.sync.sync(id)
   await expectSettled(server, b, id)
 })
+
+test("a new file an earlier version left in conflict after it was moved does not hide the server's file", async () => {
+  const server = new FakeProjectServer(), a = device(server), b = device(server)
+  const id = await shared(server, a, b, { "other.md": "other" })
+  await put(a.files(id), "new.md", "theirs")
+  await a.sync.sync(id)
+  await put(b.files(id), "moved.md", "mine")
+  // Its save as new.md was refused while it was being moved, and the conflict went with it.
+  const { id: theirs, version } = server.projects.get(id)!.files.get("new.md")!
+  await b.db.transaction(b.partition, "readwrite", async (tx) => {
+    await tx.putFile({ ...(await tx.getFile(id, "moved.md"))!, conflict: { current: { id: theirs, version, content: "theirs" }, pathTaken: false } })
+    await tx.putProject({ ...(await tx.getProject(id))!, revision: server.projects.get(id)!.revision })
+  })
+
+  await b.sync.resolve(id, "moved.md", "mine")
+  await b.sync.sync(id)
+  if ((await b.record(id, "moved.md"))?.conflict) await b.sync.resolve(id, "moved.md", "mine")
+  await b.sync.sync(id)
+  expect(server.content(id, "new.md")).toBe("theirs")
+  expect(server.content(id, "moved.md")).toBe("mine")
+  await expectSettled(server, b, id)
+})

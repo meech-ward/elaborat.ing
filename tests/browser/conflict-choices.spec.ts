@@ -67,7 +67,8 @@ async function typeAtEnd(page: Page, text: string) {
   if (await touch.isVisible()) await touch.click()
   await source(page).click()
   await page.keyboard.press("ControlOrMeta+End")
-  await page.keyboard.insertText(text)
+  // Keys, since Firefox can put inserted text into Source twice (docs/tasks.md).
+  await page.keyboard.type(text)
 }
 
 async function newFile(page: Page, item: string, path: string) {
@@ -84,6 +85,8 @@ async function noteInConflict(page: Page) {
   await showView(page, "Source")
   fake.offline = true
   await typeAtEnd(page, "My line\n")
+  // Under Android's profile, Save can come before the last key is in the text (docs/tasks.md).
+  await expect.poll(() => textOf(page, "a.md")).toBe(`${NOTE}My line\n`)
   await page.keyboard.press("ControlOrMeta+s")
   await expect(page.getByRole("tab", { name: "a.md, unsaved changes" })).toHaveCount(0)
   await onServer(fake, id, { "a.md": `${NOTE}Their line\n` })
@@ -191,7 +194,7 @@ for (const choice of ["Keep mine", "Keep theirs", "Keep both"]) {
     expect(await textOf(page, "a.md")).toBe(`${NOTE}${choice === "Keep mine" ? "My" : "Their"} line\nWhile sending\n`)
   })
 
-  test(`${choice} in a note keeps what is typed while the choice is stored`, async ({ page }) => {
+  test(`${choice} in a note keeps what is typed while the choice is stored`, { tag: "@mobile-parity" }, async ({ page }) => {
     const { fake } = await noteInConflict(page)
     await reconnect(page, fake)
     const release = await holdStorage(page)
@@ -244,7 +247,7 @@ test.describe("with touch", () => {
   ]
   for (const { name, edit } of places) {
     for (const choice of ["Keep mine", "Keep both"]) {
-      test(`${choice} finishes what is typed in ${name} first`, async ({ page }) => {
+      test(`${choice} finishes what is typed in ${name} first`, { tag: "@mobile-parity" }, async ({ page }) => {
         const { fake } = await noteInConflict(page)
         await showView(page, "Rendered")
         await expect(frame(page).getByText("Shared line")).toBeVisible({ timeout: 30_000 })
