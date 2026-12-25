@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import type { MarkType, Node as PMNode } from "prosemirror-model";
 import { Transform } from "prosemirror-transform";
 import { fluidSchema } from "./fluidSchema";
-import { rebaseSteps, sameMarkdownForm } from "./nearestForm";
+import { changeTo, rebaseSteps, sameMarkdownForm } from "./nearestForm";
 
 const { em, strong, link } = fluidSchema.marks;
 const text = (value: string, ...marks: MarkType[]) =>
@@ -45,4 +45,16 @@ test("edits made after one taken in its nearest form are redone on the document 
   const kept = doc(p(text("a", em), text(" b")));
   const more = new Transform(deleted).insert(4, fluidSchema.text("c"));
   expect(rebaseSteps(more.steps, deleted, kept)!.docs.at(-1)!.eq(doc(p(text("a", em), text(" bc"))))).toBe(true);
+});
+
+test("taking the link of an address moves no position, so the caret in it stays put", () => {
+  const typed = doc(p(text(" Go to example, "), text("now", strong)));
+  const read = doc(p(text("Go to "), text("example", link), text(", "), text("now", strong)));
+  const change = changeTo(typed, read);
+  expect(change.doc.eq(read)).toBe(true);
+  // Only the space at the start, which Markdown drops, moves anything.
+  for (const position of [8, 11, 15, 18]) expect(change.mapping.map(position)).toBe(position - 1);
+  // And the other way, when the text is no longer an address.
+  const back = changeTo(read, doc(p(text("Go to example, "), text("now", strong))));
+  expect([7, 10, 14].map((position) => back.mapping.map(position))).toEqual([7, 10, 14]);
 });

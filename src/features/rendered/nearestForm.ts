@@ -65,15 +65,28 @@ export function sameMarkdownForm(a: PMNode, b: PMNode): boolean {
   return a.eq(b) || markdownForm(a).doc.eq(markdownForm(b).doc);
 }
 
+/** Give `tr`'s document the links of `to`, by mark steps, which move no position; false when the two differ by more than links. */
+function takeLinks(tr: Transform, to: PMNode): boolean {
+  const start = tr.doc.content.findDiffStart(to.content), end = tr.doc.content.findDiffEnd(to.content);
+  if (start === null || !end || end.a !== end.b) return false;
+  const { link } = fluidSchema.marks;
+  tr.removeMark(start, end.a, link);
+  to.nodesBetween(start, end.a, (node, pos) => {
+    const mark = node.isInline && link.isInSet(node.marks);
+    if (mark) tr.addMark(Math.max(pos, start), Math.min(pos + node.nodeSize, end.a), mark);
+  });
+  return tr.doc.eq(to);
+}
+
 /**
  * A change from `from` to `to` whose mapping says where each position in
- * `from` goes: Markdown's form of `from` when that is `to`, so only the
- * whitespace it drops moves, else one replacement of the stretch where the
- * two differ.
+ * `from` goes: Markdown's form of `from` when that is `to`, or is but for the
+ * links, so only the whitespace it drops moves, else one replacement of the
+ * stretch where the two differ.
  */
 export function changeTo(from: PMNode, to: PMNode): Transform {
   const form = markdownForm(from);
-  if (form.doc.eq(to)) return form;
+  if (form.doc.eq(to) || takeLinks(form, to)) return form;
   const tr = new Transform(from);
   const start = from.content.findDiffStart(to.content);
   if (start === null) return tr;
