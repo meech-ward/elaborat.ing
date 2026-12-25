@@ -8,7 +8,10 @@ import { ProjectCategoryStore } from "./store"
 const A = "0b6a4a52-6f3e-4c1a-9d59-3b7f1c2a9e01", B = "7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f"
 const ID = "afba0653-7a9e-45fa-9e1f-1923a7e00813", PROJECT = "d0176f25-23d3-47c1-a3d8-60c868a65ce0"
 const partition = (user = A, host = "one.supabase.co") => JSON.stringify([`https://${host}`, user])
-const category = (overrides: Partial<ProjectCategory> = {}): ProjectCategory => ({ id: ID, name: "Video scripts", archived_at: null, updated_at: "2026-11-02T12:00:00+00:00", revision: 1, project_ids: [PROJECT], ...overrides })
+const category = (overrides: Partial<ProjectCategory> = {}): ProjectCategory => ({ id: ID, name: "Video scripts", archived_at: null, updated_at: "2026-11-02T12:00:00+00:00", revision: 1, project_ids: [PROJECT], parent_id: null, ...overrides })
+
+/** A row as it was before categories could be inside each other. */
+const flat = (row = category()) => Object.fromEntries(Object.entries(row).filter(([key]) => key !== "parent_id")) as Omit<ProjectCategory, "parent_id">
 
 function storage() {
   const values = new Map<string, string>()
@@ -24,11 +27,12 @@ function remote(initial = [category()]): ProjectCategoryRemote & { rows: Project
   const fake = {
     rows: initial,
     list: async () => structuredClone(fake.rows),
-    create: async (id: string, name: string) => {
+    create: async (id: string, name: string, parentId: string | null = null) => {
       let row = fake.rows.find(value => value.id === id)
-      if (!row) { row = category({ id, name, project_ids: [] }); fake.rows.push(row) }
+      if (!row) { row = category({ id, name, project_ids: [], parent_id: parentId }); fake.rows.push(row) }
       return structuredClone(row)
     },
+    move: async (id: string, parentId: string | null) => { const row = fake.rows.find(value => value.id === id)!; row.parent_id = parentId; row.revision++; return structuredClone(row) },
     rename: async (id: string, name: string) => { const row = fake.rows.find(value => value.id === id)!; row.name = name; row.revision++; return structuredClone(row) },
     setArchived: async (id: string, archived: boolean) => { const row = fake.rows.find(value => value.id === id)!; row.archived_at = archived ? "2026-11-02T13:00:00Z" : null; row.revision++; return structuredClone(row) },
     setMembership: async (id: string, projectId: string, included: boolean) => {
@@ -59,9 +63,34 @@ describe("category cache", () => {
 
   test("rejects corrupt, unsupported, duplicate, unbounded and unknown stored data", () => {
     const raw = storage(), cache = new ProjectCategoryCache(raw), key = cache.key(partition())
-    const wrapped = (categories: unknown) => JSON.stringify({ version: 1, partition: partition(), categories })
-    for (const value of ["{", "x".repeat(MAX_CATEGORY_CACHE_LENGTH + 1), JSON.stringify({ version: 2, partition: partition(), categories: [] }), wrapped([category(), category()]), wrapped([category({ name: " " })]), wrapped([{ ...category(), extra: "unknown" }]), wrapped([category({ project_ids: [PROJECT, PROJECT] })])]) {
+    const wrapped = (categories: unknown) => JSON.stringify({ version: 2, partition: partition(), categories })
+    for (const value of ["{", "x".repeat(MAX_CATEGORY_CACHE_LENGTH + 1), JSON.stringify({ version: 3, partition: partition(), categories: [] }), wrapped([flat()]), wrapped([category({ parent_id: "Videos" })]), wrapped([category(), category()]), wrapped([category({ name: " " })]), wrapped([{ ...category(), extra: "unknown" }]), wrapped([category({ project_ids: [PROJECT, PROJECT] })])]) {
       raw.values.set(key, value)
+      expect(cache.read(partition()).found).toBe(false)
+    }
+  })
+
+  test("records from before nesting are read as top-level, and never written", () => {
+    const raw = storage(), cache = new ProjectCategoryCache(raw), flatKey = cache.key(partition()).replace(":v2:", ":v1:")
+    const kept = JSON.stringify({ version: 1, partition: partition(), categories: [flat()] })
+    raw.values.set(flatKey, kept)
+    expect(cache.read(partition())).toEqual({ categories: [category()], available: true, found: true })
+    const parent = category({ id: B, name: "Videos", project_ids: [] }), nested = category({ parent_id: B })
+    cache.write(partition(), [parent, nested])
+    // A tab still running an older version refuses a record with parents in it.
+    expect(raw.values.get(flatKey)).toBe(kept)
+    expect(cache.read(partition()).categories).toEqual([parent, nested])
+    // Once something newer is kept, the old record is never used again, even when the newer one cannot be read.
+    raw.values.set(cache.key(partition()), "{")
+    expect(cache.read(partition()).found).toBe(false)
+    cache.clear(partition())
+    expect(raw.values.size).toBe(0)
+  })
+
+  test("a record from before nesting is refused when it holds parents or belongs to someone else", () => {
+    const raw = storage(), cache = new ProjectCategoryCache(raw), flatKey = cache.key(partition()).replace(":v2:", ":v1:")
+    for (const value of [{ version: 1, partition: partition(), categories: [category()] }, { version: 1, partition: partition(B), categories: [flat()] }, { version: 2, partition: partition(), categories: [flat()] }]) {
+      raw.values.set(flatKey, JSON.stringify(value))
       expect(cache.read(partition()).found).toBe(false)
     }
   })
@@ -157,6 +186,79 @@ describe("category state", () => {
     expect(result.id).toBe(ids[0])
   })
 
+  test("the same name in two places is two categories, and each retry keeps the id of its own place", async () => {
+    const server = remote([category({ name: "Videos" }), category({ id: B, name: "Talks" })]), create = server.create, sent: Array<{ id: string; parentId: string | null | undefined }> = []
+    let lose = true
+    server.create = async (id, name, parentId) => { sent.push({ id, parentId }); const row = await create(id, name, parentId); if (lose) { lose = false; throw new RemoteError("network", "answer lost") } return row }
+    const store = new ProjectCategoryStore(partition(), server, new ProjectCategoryCache(storage()))
+    await store.refresh()
+    await expect(store.create("Supabase", ID)).rejects.toThrow("answer lost")
+    await store.refresh()
+    const talks = await store.create("Supabase", B), videos = await store.create("Supabase", ID)
+    expect(sent.map(call => call.parentId)).toEqual([ID, B, ID])
+    expect(sent[2].id).toBe(sent[0].id)
+    expect(talks.id).not.toBe(videos.id)
+    expect(server.rows.filter(row => row.name === "Supabase").map(row => row.parent_id)).toEqual([ID, B])
+  })
+
+  test("moving a category changes only where it is", async () => {
+    const child = category({ id: B, name: "Shorts" }), server = remote([category({ name: "Videos" }), child]), raw = storage(), cache = new ProjectCategoryCache(raw)
+    const store = new ProjectCategoryStore(partition(), server, cache)
+    await store.refresh()
+    await store.move(B, ID)
+    expect(store.getState().categories.find(row => row.id === B)).toEqual({ ...child, parent_id: ID, revision: 2 })
+    expect(cache.read(partition()).categories.find(row => row.id === B)!.parent_id).toBe(ID)
+    await store.move(B, null)
+    expect(store.getState().categories.find(row => row.id === B)!.parent_id).toBeNull()
+    const offline = new ProjectCategoryStore(partition(), null, cache)
+    await expect(offline.move(B, ID)).rejects.toThrow("Connect to organize")
+  })
+
+  test("archiving or restoring a category reads again what is inside it", async () => {
+    const child = category({ id: B, name: "Shorts", parent_id: ID }), alone = category({ id: PROJECT, name: "Work" }), server = remote([category({ name: "Videos" }), child, alone])
+    const archive = server.setArchived, list = server.list
+    let lists = 0
+    server.list = () => { lists++; return list() }
+    server.setArchived = async (id, archived) => { for (const row of server.rows) if (row.parent_id === id) await archive(row.id, archived); return archive(id, archived) }
+    const store = new ProjectCategoryStore(partition(), server, new ProjectCategoryCache(storage()))
+    await store.refresh()
+    await store.setArchived(ID, true)
+    expect(store.getState().categories.map(row => row.archived_at !== null)).toEqual([true, true, false])
+    await store.setArchived(ID, false)
+    expect(store.getState().categories.every(row => row.archived_at === null)).toBe(true)
+    expect(lists).toBe(3)
+    // Nothing inside: the reply says it all.
+    await store.setArchived(PROJECT, true)
+    expect(lists).toBe(3)
+    // The change was made even when reading the rest fails, so it is not reported as a failure.
+    server.list = async () => { throw new RemoteError("network", "offline") }
+    expect((await store.setArchived(ID, true)).archived_at).not.toBeNull()
+    expect(store.getState()).toMatchObject({ error: null, busy: false })
+  })
+
+  test("a restore whose list cannot be read again holds changes until it can", async () => {
+    const child = category({ id: B, name: "Shorts", parent_id: ID }), server = remote([category({ name: "Videos", project_ids: [] }), child])
+    const archive = server.setArchived, list = server.list
+    server.setArchived = async (id, archived) => { for (const row of server.rows) if (row.parent_id === id) await archive(row.id, archived); return archive(id, archived) }
+    const store = new ProjectCategoryStore(partition(), server, new ProjectCategoryCache(storage()))
+    await store.refresh()
+    await store.setArchived(ID, true)
+    for (const failure of [new RemoteError("network", "offline"), new RemoteError("invalid", "canceling statement due to statement timeout")]) {
+      server.list = async () => { throw failure }
+      await store.setArchived(ID, false)
+      // Shorts is back on the server and still archived here, so a save would leave it out.
+      expect(store.getState()).toMatchObject({ offline: true, error: null, busy: false })
+      expect(store.getState().categories.find(row => row.id === B)!.archived_at).not.toBeNull()
+      await expect(store.setProjectCategories(PROJECT, [ID])).rejects.toThrow("Connect to organize")
+      expect(server.rows.find(row => row.id === B)!.project_ids).toEqual([PROJECT])
+      server.list = list
+      await store.refresh()
+      expect(store.getState().offline).toBe(false)
+      expect(store.getState().categories.every(row => row.archived_at === null)).toBe(true)
+      await store.setArchived(ID, true)
+    }
+  })
+
   test("project category changes are a single atomic call and retain archived memberships", async () => {
     const archived = category({ id: crypto.randomUUID(), name: "Old", archived_at: "2026-11-01T00:00:00Z" }), server = remote([category(), archived])
     let calls = 0
@@ -197,7 +299,8 @@ function rpcClient() {
       const request = Promise.resolve().then(async () => {
         value.requests.push({ name, args, authorization })
         await gate
-        if (name === "create_project_category") return { data: await server.create(args!.category_id as string, args!.name as string), error: null }
+        if (name === "create_project_category") return { data: await server.create(args!.category_id as string, args!.name as string, args!.parent_id as string | undefined), error: null }
+        if (name === "move_project_category") return { data: await server.move(args!.category_id as string, args!.parent_id as string | null), error: null }
         if (name === "rename_project_category") return { data: await server.rename(args!.category_id as string, args!.name as string), error: null }
         return { data: await server.list(), error: null }
       })
@@ -218,6 +321,23 @@ describe("category remote account boundary", () => {
     expect(fake.value.requests[0].authorization).toBe("Bearer test-session-a")
     await expect(api.list()).rejects.toThrow("signed-in account changed")
     expect(fake.value.requests).toHaveLength(1)
+  })
+
+  test("a parent is sent only when there is one, a move to the top says so, and a reply without one is top-level", async () => {
+    const fake = rpcClient(), api = new SupabaseProjectCategoryRemote(fake.client, A)
+    await api.create(ID, "Videos")
+    await api.create(B, "Shorts", ID)
+    await api.move(B, null)
+    expect(fake.value.requests.map(request => request.args)).toEqual([
+      { category_id: ID, name: "Videos" },
+      { category_id: B, name: "Shorts", parent_id: ID },
+      { category_id: B, parent_id: null },
+    ])
+    fake.server.rows = [flat() as ProjectCategory]
+    expect((await api.list())[0].parent_id).toBeNull()
+    await expect(api.create(PROJECT, "Work", "Videos")).rejects.toThrow()
+    await expect(api.move(B, "Videos")).rejects.toThrow()
+    expect(fake.value.requests).toHaveLength(4)
   })
 
   test("queued old-account mutations cannot run under a newly signed-in account or cache its data", async () => {

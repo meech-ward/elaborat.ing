@@ -10,6 +10,7 @@ export function EmptyState({
   title,
   description,
   actions,
+  children,
   titleLevel,
   className,
 }: {
@@ -20,6 +21,8 @@ export function EmptyState({
   description?: ReactNode
   /** Buttons, the main one last. */
   actions?: ReactNode
+  /** Wider choices than buttons, such as StartCards, between the words and `actions`. */
+  children?: ReactNode
   className?: string
 }) {
   return (
@@ -31,6 +34,7 @@ export function EmptyState({
         </EmptyTitle>
         {description && <EmptyDescription>{description}</EmptyDescription>}
       </EmptyHeader>
+      {children && <EmptyContent className="max-w-xl">{children}</EmptyContent>}
       {actions && <EmptyContent className="flex-row flex-wrap justify-center gap-2">{actions}</EmptyContent>}
     </Empty>
   )

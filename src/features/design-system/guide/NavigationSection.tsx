@@ -138,7 +138,7 @@ function States() {
         <GuideValue>28 high, radius 7, 13px; hover seg; selected accentSoft 600.</GuideValue>
         <GuideLabel>Panel messages</GuideLabel>
         <PanelMessage className="px-2">Loading files…</PanelMessage>
-        <PanelMessage size="touch" className="px-2">No files yet. Create a note to start.</PanelMessage>
+        <PanelMessage size="touch" className="px-2">No files yet. Create one to start.</PanelMessage>
         <GuideValue>Words in place of rows: muted, 13px, and 15px on a phone.</GuideValue>
         <GuideLabel>Floating panels</GuideLabel>
         <div className="grid grid-cols-2 gap-4">

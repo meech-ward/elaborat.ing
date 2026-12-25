@@ -61,6 +61,7 @@ import { AgentChangesEntry, AgentChangesSurface, type AgentFollow, type AgentSav
 import { AssistantToggle, AssistantUiProvider, LazyAssistant, type AssistantHost } from "@/features/assistant";
 import { makeAssistantHost, type AssistantHostState } from "./assistantHost";
 import { NewEntryField } from "./NewEntryField";
+import { NewFileCards } from "./NewFileCards";
 import { duplicatePath, nameStemLength, newEntryNoun, newFilePath, newFolderError, proposedName, type NewEntryKind } from "./newEntries";
 import { nativePathFor, readDiagramCompanion } from "./diagramFiles";
 import { RenameDialog } from "./RenameDialog";
@@ -1128,7 +1129,11 @@ export function WorkspaceWorkbench({
         />
       )}
       {listed && !listError && treeIsEmpty && (
-        <PanelMessage size={narrow ? "touch" : "default"} className="px-2 py-1.5">{readOnly ? "No files yet." : "No files yet. Create a note to start."}</PanelMessage>
+        <PanelMessage size={narrow ? "touch" : "default"} className="px-2 py-1.5">{readOnly ? "No files yet." : "No files yet. Create one to start."}</PanelMessage>
+      )}
+      {/* On a computer the same cards are where a file opens. */}
+      {listed && !listError && treeIsEmpty && narrow && !readOnly && (
+        <NewFileCards onChoose={startCreate} className="px-1 pt-1" />
       )}
     </>
   );
@@ -1502,16 +1507,15 @@ export function WorkspaceWorkbench({
                     ))}
                     {!state.tabs.length && !hideSessions && (
                       <EmptyState
+                        // Zoomed in, or over the bottom panel, it is taller than its space and scrolls from its top.
+                        className="min-h-0 justify-center-safe overflow-y-auto"
                         icon={<Diamond />}
                         title="A place for connected ideas."
-                        description={readOnly ? "Open a file to read it." : "Open a file or create a note to begin."}
-                        actions={(!sidebar || !readOnly) && (
-                          <>
-                            {!sidebar && <Button variant="secondary" onClick={() => setSidebar(true)}>Open explorer</Button>}
-                            {!readOnly && <Button onClick={() => startCreate("mdx")}>New note</Button>}
-                          </>
-                        )}
-                      />
+                        description={readOnly ? "Open a file to read it." : treeIsEmpty ? "Create a note, a drawing or a diagram to begin." : "Open a file, or create one to begin."}
+                        actions={!sidebar && <Button variant="secondary" onClick={() => setSidebar(true)}>Open explorer</Button>}
+                      >
+                        {!readOnly && <NewFileCards onChoose={startCreate} />}
+                      </EmptyState>
                     )}
                   </div>
                 </ResizablePanel>

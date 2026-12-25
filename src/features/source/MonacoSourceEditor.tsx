@@ -224,6 +224,7 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
             language: model.getLanguageId(),
             workspacePaths: live.current.workspacePaths,
             componentCatalog: live.current.componentCatalog,
+            offersNext: true,
           });
           return {
             suggestions: suggestions.map((item) => ({
@@ -259,6 +260,13 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
                 model.getPositionAt(item.from),
                 model.getPositionAt(item.to),
               ),
+              // Accepting a component that embeds a file lists the project's
+              // files at once, and choosing one moves on past its quotes.
+              command: item.choosesFile
+                ? { id: "editor.action.triggerSuggest", title: "Choose a file" }
+                : item.kind === "file"
+                  ? { id: "jumpToNextSnippetPlaceholder", title: "Continue" }
+                  : undefined,
             })),
           };
         },
