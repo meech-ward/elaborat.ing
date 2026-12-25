@@ -585,6 +585,8 @@ export const parentMessageSchema = z.union([
     kind: z.literal("authoring-paths"),
     session: z.string().check(z.minLength(8)),
     paths: z.array(z.string().check(z.maxLength(512))),
+    /** More of the project's files are still to come. */
+    loading: z.optional(z.boolean()),
   }),
   z.object({
     kind: z.literal("resource-focus"),
@@ -764,6 +766,18 @@ export const childMessageSchema = z.discriminatedUnion("kind", [
     epoch: whole,
     pos: whole,
   }),
+  // A component picked from the list a typed `<` opens: put it in place of the
+  // paragraph at `pos`. The parent checks the paragraph in its own projection,
+  // and the component and its file against its own lists.
+  z.strictObject({
+    kind: z.literal("fluid-component"),
+    session: z.string().check(z.minLength(8)),
+    revision: whole,
+    epoch: whole,
+    pos: whole,
+    element: z.string().check(z.minLength(1), z.maxLength(100)),
+    path: z.optional(z.string().check(z.maxLength(512))),
+  }),
   z.object({
     kind: z.literal("prose-enter"),
     session: z.string().check(z.minLength(1)),
@@ -819,6 +833,8 @@ export const childMessageSchema = z.discriminatedUnion("kind", [
     meta: z.boolean(),
     ctrl: z.boolean(),
     alt: z.boolean(),
+    /** Save's: the frame's count of its presses, the same on both ways it is sent. */
+    press: z.optional(whole),
   }),
   z.object({
     kind: z.literal("rendered"),
@@ -836,10 +852,12 @@ export const childMessageSchema = z.discriminatedUnion("kind", [
   }),
   // The person used the frame (a key, a press, the wheel): the page around
   // it cannot see input there. In a chat's panel the workbench then leaves
-  // the files on screen as they are for a few seconds.
+  // the files on screen as they are for a few seconds. `press` marks a click
+  // or a tap, never a scroll, which puts away a panel open over the note.
   z.strictObject({
     kind: z.literal("activity"),
     session: z.string().check(z.minLength(1)),
+    press: z.optional(z.literal(true)),
   }),
   // The note needs a part of the frame's own code that loads on first use
   // (src/preview/frameModules.ts): charts, or code highlighting.
@@ -1083,10 +1101,12 @@ export function checkChildMessage(args: {
   }
   // A shortcut is a key press, not an edit, a module request asks for the
   // frame's own code, activity is only input, and `edits-finished` follows
-  // edits that are checked themselves: none has a revision to be stale.
-  const revision = (message.kind === 'view-image' || message.kind === 'document-height')
+  // edits that are checked themselves: none has a revision to be stale. A
+  // height is how tall the frame's page is, whatever its text: one sent while
+  // an edit is on its way still counts, and is not sent again.
+  const revision = message.kind === 'view-image'
     ? args.presentationRevision ?? args.revision : args.revision;
-  if (message.kind !== "ready" && message.kind !== "shortcut" && message.kind !== "load-module" && message.kind !== "activity" && message.kind !== "edits-finished" && message.revision !== revision) {
+  if (message.kind !== "ready" && message.kind !== "shortcut" && message.kind !== "load-module" && message.kind !== "activity" && message.kind !== "edits-finished" && message.kind !== 'document-height' && message.revision !== revision) {
     return {
       ok: false,
       error: `Rejected stale frame message (revision ${message.revision}, current ${revision}).`,

@@ -41,6 +41,8 @@ export interface WorkspaceStore {
   discardLocalDraft(path: string): Promise<void>
   /** Rename a new file that was never saved: only the name it will be saved under changes. */
   renameDraft(from: string, to: string): Promise<void>
+  /** Put the unsaved edits kept at each `from` on the file now at `to`, for files moved elsewhere while open. */
+  moveDrafts(moves: ReadonlyArray<{ from: string; to: string }>): Promise<void>
   /**
    * Called after any change on this device, including changes sync brings in.
    * "drafts" says it only replaced the unsaved text of files that already had
@@ -56,7 +58,7 @@ export type WorkspaceChange = FileStoreChange
 
 /** A listed file. `revision` is null for a file that exists only as an unsaved draft. */
 export type WorkspaceFileRef = Omit<FileRef, "revision"> & { revision: string | null }
-export type WorkspaceFile = Omit<StoredFile, "revision"> & { revision: string | null }
+export type WorkspaceFile = Omit<StoredFile, "revision" | "draftRevision"> & { revision: string | null; draftRevision?: string | null }
 
 const revisionOf = (token: string): string | null => (token === "" ? null : token)
 
@@ -121,7 +123,8 @@ export function projectWorkspace(
         if (error instanceof FileStoreError && error.message.endsWith("is not in this project.")) throw new MissingFileError(path)
         throw error
       }
-      return { ...file, revision: revisionOf(file.revision) }
+      const { draftRevision, ...read } = file
+      return { ...read, revision: revisionOf(file.revision), ...(draftRevision === undefined ? {} : { draftRevision: revisionOf(draftRevision) }) }
     },
     readConflict: (path) => store.conflictCopies(path),
     fileIdentity: (path) => store.fileIdentity(path),
@@ -144,6 +147,7 @@ export function projectWorkspace(
     flushLocalDrafts: () => store.flushDrafts(),
     discardLocalDraft: (path) => store.discardDraft(path),
     renameDraft: (from, to) => store.renameDraft(from, to),
+    moveDrafts: (moves) => store.moveDrafts(moves),
     subscribe(listener) {
       const local = store.subscribe(listener)
       const synced = subscribeSync(() => listener("files"))

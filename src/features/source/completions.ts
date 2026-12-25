@@ -10,6 +10,7 @@ export interface SourceCompletion {
   choosesFile?: boolean;
 }
 import { isDocumentPath } from '../document/documentPaths';
+import { matching } from '../document/matching';
 import { hideGeneratedFiles } from '../workbench/folderTree';
 
 export interface CompletionRequest {
@@ -51,18 +52,6 @@ const resourcePaths = (kind: ComponentPropDefinition["resourceKind"], paths: rea
         : kind === "document" ? isDocumentPath(path) : /\.d2$/i.test(path),
     )
     .sort();
-
-/**
- * The paths with the typed text in them, so typing a file's name finds it in a
- * folder too. The ones that start with it come first, then those with a folder
- * or a name that does: an editor may show only the first few.
- */
-function matchingPaths(paths: readonly string[], typed: string): string[] {
-  const text = typed.toLowerCase();
-  const rank = (path: string) => (path.startsWith(text) ? 0 : path.includes(`/${text}`) ? 1 : path.includes(text) ? 2 : 3);
-  const ranked = paths.map((path) => ({ path, rank: rank(path.toLowerCase()) }));
-  return [0, 1, 2].flatMap((at) => ranked.filter((one) => one.rank === at).map((one) => one.path));
-}
 
 // A bounded lexical context check, not an MDX parser. Closed code/comments
 // are skipped; an unfinished one suppresses suggestions until it is closed.
@@ -169,7 +158,7 @@ function completeMdx(
     const to =
       endQuote >= 0 && (lineEnd < 0 || endQuote < lineEnd) ? endQuote : offset;
     const choices = prop.resourceKind
-      ? matchingPaths(resourcePaths(prop.resourceKind, workspacePaths), value[3])
+      ? matching(resourcePaths(prop.resourceKind, workspacePaths), value[3])
       : (prop.choices ?? []).filter((choice) => choice.startsWith(value[3]));
     return choices
       .map((choice) => ({

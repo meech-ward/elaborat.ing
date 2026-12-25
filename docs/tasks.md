@@ -741,6 +741,18 @@ See the scope for exact evidence and remaining host-specific checks.
 
 ## Small things
 
+- "Wide drawings and diagrams" does not widen a project image on a line of its
+  own. It needs a mark on those paragraphs from the renderer, not CSS alone.
+- A reader inside an embedded document loses their place when a reading
+  setting changes: its frame is as tall as its content, so it cannot tell what
+  is in the window. The outer note would have to scroll by what the embedded
+  frame says its text moved (`holdReadingPlace`, `src/preview/readingPosition.ts`).
+- In a chat's panel, Try again after a part of the app failed to download asks
+  again only in Firefox. Chromium and WebKit remember the failure until the
+  page reloads; the app's own page then does (`src/lib/moduleLoader.ts`), and a
+  panel, which is a frame of the chat, does not.
+- The phone apps' own Display sheet does not offer full-height drawings or wide
+  code blocks, and calls the wide setting "Wide images and diagrams".
 - Measure hosted supersession/disconnect-to-browser-cleanup timing with
   `enable_request_signal`. Keep the distinction between two database leases
   and actual provider browser overlap explicit.
@@ -836,6 +848,16 @@ matters.
 - If the first click into a note is reported more than 20 ms late,
   ProseMirror's check after focus writes the old selection back over it; the
   workaround catches up only when keys were pressed since focus.
+- A code fence typed at the end of a note whose source ends in a line break
+  leaves an empty line above the new code block in Rendered.
+  `codeFenceFromParagraph` in `src/features/rendered/fluidProjection.ts` could
+  drop the extra line break as `componentFromParagraph` does.
+- Keys pressed while a typed code fence becomes a code block may be lost in a
+  long note, or in one with code, as its text is not editable for a moment.
+  `keepKey` in `src/preview/fluidEditor.ts` keeps them only for a component.
+- Every Document inserted in a note is titled "Details", because the catalog's
+  template says so. Without a title its header shows the file's path
+  (`src/preview/DocumentEmbed.tsx`), which says more.
 - A delete or a format change in a note's Rendered view that leaves italics
   or bold ending in a quote or other punctuation right before a letter writes
   that letter as a numeric reference (`*"*&#116;hese`, `**(two)**&#116;hree`):
@@ -1053,14 +1075,6 @@ matters.
   other paragraph. Rebase waiting rendered edits over a Source change, and
   leave a focused Source editor's selection alone (`applyExternalPatches` in
   `src/features/source/MonacoSourceEditor.tsx`).
-- An embedded document's unsaved draft has no unsaved marker in the explorer
-  when the document has no tab of its own: `ExplorerTree`'s `isDirty` reads
-  only the tabs. Let it also read the listed file's draft or the published
-  embed state.
-- After a remote move or deletion, an open file with unsaved edits still
-  needs explicit moved/deleted conflict recovery rather than appearing as
-  an ordinary file at its old path. Preserve the dirty recovery draft.
-  Clean note, drawing and diagram sessions no longer recreate vanished paths.
 - A Split-view click 2 px inside the source pane's right edge once raised an
   uncaught "Matching panels not found" (`SplitPanes`, next to the resize
   handle), and it did not happen again. Check the handle's hit area.
@@ -1074,6 +1088,23 @@ matters.
   files pass 2 MiB.
 
 ## Done
+
+- Open files follow moves and deletes made by other people, agents and other
+  devices. A moved file's tab goes to the new path with its view and unsaved
+  edits; a deleted file's tab closes, or stays as a file not saved yet when it
+  has unsaved edits. A note with suggestions the project does not have yet stays
+  put until they are settled. Edits kept on the device while a newer version was
+  saved say so when the file opens again, and Save asks first. An embedded
+  document's unsaved edits have the explorer's unsaved mark without a tab, and a
+  renamed note keeps its view. `tests/browser/followed-files.spec.ts` covers the
+  journeys; unit tests cover the stored drafts, the tabs and the follow plan.
+
+- Notes have two more reading settings: full-height drawings and diagrams, and
+  wide code blocks. A shared file opens with the settings its owner chose, which
+  Share file shows and changes, and anyone reading it can change them for their
+  own device from Display. Drawings in notes are the same size on every screen;
+  they were twice as large on high-density ones. See
+  [file sharing](file-sharing.md).
 
 - Sign out signs out this device only, and Settings > Account signs out the
   others. A page that stays open looks for a new version about once an hour, and

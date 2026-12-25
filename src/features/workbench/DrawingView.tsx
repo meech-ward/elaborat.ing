@@ -26,7 +26,7 @@ import type { DocumentConflict } from "./conflictWords";
 import { ConflictBanner } from "./ConflictBanner";
 import { downloadBlob, downloadText } from "./download";
 import { buildNativeDownload } from "./nativeDownload";
-import type { OperationSession } from "./operationSession";
+import { EDITING_PAUSE_MS, type OperationSession } from "./operationSession";
 import { readProjectView, writeProjectView } from "./projectViews";
 import { ARRIVAL_WAIT_MS, ARRIVING_REVISION, type TabFile } from "./tabs";
 import { useCanvasPresentation, useCanvasTheme } from "./viewTheme";
@@ -189,7 +189,8 @@ export function DrawingView({
   // A conflict choice is being stored (settleChoice): edits go on, and are kept once it is.
   const choosing = useRef(false);
   useEffect(() => {
-    if (choosing.current) return;
+    // While a choice is being stored, or something holds the file still (a move, say), that keeps the edits itself.
+    if (choosing.current || frozen.current) return;
     void persistDraft().then(() => setPersistenceFailure(failure => failure?.retry === "draft" ? null : failure), (error: unknown) => setPersistenceFailure({ message: message(error), retry: "draft" }));
   }, [persistDraft]);
 
@@ -197,13 +198,15 @@ export function DrawingView({
     onState(path, dirty, notice);
   }, [path, dirty, notice, onState]);
 
+  const editedAt = useRef(0);
+  useEffect(() => { editedAt.current = performance.now(); }, [scene, sourceDraft]);
   const operation = useRef({ dirty, saving, reconciled: false });
   useLayoutEffect(() => {
     operation.current = { dirty, saving, reconciled: baseRevision !== null && !conflict && !changedElsewhere && !conflicted };
   }, [dirty, saving, baseRevision, conflict, changedElsewhere, conflicted]);
   useLayoutEffect(() => {
     onOperationSession?.(path, {
-      state: () => ({ ...operation.current, pending: false }),
+      state: () => ({ ...operation.current, pending: false, editing: performance.now() - editedAt.current < EDITING_PAUSE_MS }),
       freeze: () => {
         frozen.current = true;
       },

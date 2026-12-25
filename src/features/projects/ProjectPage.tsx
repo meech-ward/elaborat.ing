@@ -408,6 +408,7 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
           onLeaveGuard={registerLeaveGuard}
           onResolveConflict={resolveConflict}
           readOnly={readOnly}
+          filesLoading={entry?.preparation?.initial === true && !entry.preparation.metadata}
           local={account.local}
           follow={agentFollow}
         />

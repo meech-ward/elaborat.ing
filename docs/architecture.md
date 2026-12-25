@@ -344,6 +344,14 @@ further reads and comment writes, without granting or removing project
 membership. Already delivered content cannot be taken back. See
 [unlisted file sharing](file-sharing.md) for release scope and verification.
 
+**Decision: a file link keeps a copy of its owner's Reading settings.** Reading
+settings live in each browser, so there is no single current value for a link
+to follow, and a copy survives a change of owner. The link's settings are
+changed by an operation of their own (`set_file_share_view`), which can never
+turn a link on. A reader's own changes stay on their device and are never sent.
+A drawing, diagram or image shared on its own opens whole, or at full height,
+and zooms from there: the page itself does not zoom on phones.
+
 **Decision (T63, T64): owner review and private agent handoffs.** The current
 owner and agents acting for that owner can also read link threads through the
 workbench and `list_comments`, without a token. Members get no additional
@@ -580,6 +588,27 @@ The move is planned again just before saving, and if anything changed since
 the preview the person sees the new preview first. There is no move journal on
 the server: the device's save is atomic, and the mutation id covers a lost
 answer. The planner is `src/features/workbench/movePlan.ts`.
+
+**Decision: open files follow what happens to them elsewhere.** When another
+person, an agent or another device moves a file that is open here, its tab goes
+to the new path, found by the file's identity on this device
+(`FileRef.localId`), and keeps its view and its unsaved edits, still based on
+the saved copy they started from. A file deleted elsewhere closes its tab, or
+stays as a file not saved yet when it has unsaved edits, so Save creates it
+again; a note's editor goes on as it is. One line says which. A note with
+suggestions the project does not have yet stays where it is until they are
+saved or settled, since opening it again would lose them. A moved file opens
+again at its new path, so its undo history starts over, as after a rename made
+here. The one on screen first waits for a pause of a second in the person's
+typing, and a note then puts them back where they were. One move, delete or
+follow runs at a time, and a follow ends once the tabs show it
+(`useFollowedFiles.ts` and `followFiles.ts` in `src/features/workbench/`).
+
+**Decision: unsaved edits keep the version they started from.** A draft kept on
+the device records the revision of the saved copy it was based on, and the file
+opens with that revision rather than the newest one (`baseRevisionOf` in
+`src/features/workbench/tabs.ts`). When a newer version was saved in the
+meantime the editor says so, and Save asks before replacing it.
 
 **Decision: D2 compiles in the browser.** D2 runs in a worker from
 `@terrastruct/d2`'s own files, loaded the first time a diagram compiles: its
@@ -1944,7 +1973,9 @@ message, so Safari blocked the new tab the app opened. The app takes those
 posts only from the frame's window and with the editor's session, which only
 the frame's first document was sent. Document actions and Save additionally
 require the current source revision and active user activation; port messages
-cannot authorize them. The frame is given nothing a component
+cannot authorize them. Save's key also goes over the port, and the app saves
+once both have arrived: the two ways have no common order, and only the port's
+comes after everything typed before it. The frame is given nothing a component
 in it could not already see. A frame that loads a second time has navigated
 itself (a note's code, or a link): the app closes its port and puts a new
 frame in its place, or stops the preview, with a notice, when it happens
@@ -2131,6 +2162,25 @@ its boundary map. Read-only notes offer neither control. The Insert block
 dialog lists the note's positions only while it is open, since they change
 with every keystroke.
 
+**Decision: a typed `<` lists the components a note can hold.** At the start
+of a top-level paragraph in an editable MDX note, `<` opens the list, letters
+narrow it, and Tab, Enter or a click inserts one. A component that shows a
+file (Drawing, Diagram, Document) lists the project's own files next, so its
+path is always one that exists. The frame draws the list, as only it knows
+where the caret is, and asks the parent for the component by the paragraph's
+position. The parent finds the paragraph in its own projection, takes the
+component and the path only from its own lists, and replaces the paragraph's
+source as one undo step, so undo returns the typed text. Escape, or a click in
+the text, closes the list until the line no longer starts with `<`. The list
+reads the line instead of tracking keys, so input methods and other people's
+edits need nothing of their own, and while it is closed a keystroke costs one
+look at the line's first character. Only the person's typing opens it: not a
+paste, a ticked task, undo or a newer version. Until the project's first
+download has every file, the list says so and takes in the files as they come.
+The text may not be editable for a moment while the component is made; the keys
+pressed then are kept and typed after it. Plain Markdown has no components, so
+the list never opens there.
+
 **Decision: the rendered view's editor takes the browser's caret before it acts
 on a key.** The frame edits prose with ProseMirror. In Chromium, a caret moved
 by a native key (an arrow, Home, End) reaches ProseMirror through a
@@ -2249,7 +2299,8 @@ can, and otherwise do nothing, so the keys typed next are never lost. Escape,
 then Tab or Shift+Tab within two seconds, moves focus on as the browser would
 (CodeMirror's convention), so the text is not a keyboard trap; a pointer
 press ends that window, and from a control inside an island, such as a
-table's scroll region, Tab moves on at once. Mod-Enter in a task item ticks or
+table's scroll region, Tab moves on at once. While the list a typed `<` opens
+is showing, Tab chooses from it and Escape only closes it. Mod-Enter in a task item ticks or
 unticks its box with the edit a click on the box makes, as Notion's shortcut
 does.
 
@@ -2657,7 +2708,8 @@ purpose in the editor app (`maximum-scale=1`, `touch-action: manipulation`,
 16px text controls on touch screens and iOS pinch gestures cancelled, in the
 app and the preview frame), so the browser specs turn off axe's
 `meta-viewport` rule; the drawing and diagram canvases keep their own pinch
-zoom, and text size is adjustable in Settings > Reading.
+zoom, and text size is adjustable in Settings > Reading, and in Display on a
+shared file's page.
 
 ## Offline start
 

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useAppearance } from '@/features/appearance'
 import { Banner, LoadingLine } from '@/features/design-system'
 import { useComponentEnvironment } from '@/features/document/useComponentEnvironment'
 import { LazyRenderedEditor } from '@/features/workbench/LazyRenderedEditor'
@@ -9,11 +10,14 @@ import { isDocumentPath } from '@/features/document/documentPaths'
 import type { RenderedComments, RenderedEditorApi, RenderedEditorProps } from '@/features/rendered'
 import { parseImageReferences } from '@/features/images/referenceParser'
 import type { ImagePreview } from '@/features/images/transport'
+import { darkPicture } from '@/features/drawings/presentation'
+import { pictureSize } from '@/features/rendered/resourceViewer'
 import { drawingSvgForContent, diagramSvgForWorkspace } from '@/features/workbench/resources'
 import { MissingFileError } from '@/features/workbench/workspaceStore'
 import { parseSourceRefs } from '@/features/workbench/refs'
 import { prepareVisibleAssets } from '@/features/workbench/progressiveAssets'
 import { SharedResourcePixels, type ResourceTarget, type ResourceSnapshot } from './resourcePixels'
+import { ZoomablePicture } from './ZoomablePicture'
 import type { SharedBundle, SharedFile } from './publicRemote'
 
 type Attached = Parameters<DocumentEmbedHost['attach']>[0] & {active?: boolean}
@@ -31,6 +35,8 @@ type Props = {
   onOpenEmbedded: (path: string) => void;
   onRequestImages: (paths: string[]) => void;
   onReadFile: (path: string) => Promise<SharedFile>;
+  /** A click or a tap in the note, or in a document inside it. */
+  onPress?: () => void;
   bottomInset?: number;
   place?: RenderedEditorProps['place'];
   onPlaceShown?: () => void;
@@ -90,15 +96,16 @@ export function SharedFileRenderer(props: Props) {
   const {onRequestImages, file: rootFile} = props
   useEffect(() => {onRequestImages([rootFile.path])}, [rootFile.path, onRequestImages])
   const [budget] = useState(documentBudget)
+  const {fullHeightDrawings} = useAppearance().reading
   const image = props.bundle.images.find(i => i.path === props.file.path)
   const pendingImage = props.bundle.pendingImages?.find(i => i.path === props.file.path)
   if (pendingImage && !image) return props.bundle.imageErrors?.includes(props.file.path)
     ? <Banner tone="warn">This image could not load.</Banner> : <LoadingLine label="Loading shared image" />
-  if (image) return <figure className="h-full min-h-0 p-4" style={{paddingBottom: 16 + (props.bottomInset ?? 0)}}><img src={image.dataURL} alt={props.file.path.split('/').pop() ?? 'Shared image'} width={image.width} height={image.height} className="h-full w-full object-contain" /></figure>
+  if (image) return <ZoomablePicture label="Shared image" alt={props.file.path.split('/').pop() ?? 'Shared image'} src={image.dataURL} width={image.width} height={image.height} bottomInset={props.bottomInset} />
   if (/\.(?:excalidraw(?:\.md)?|d2)$/i.test(props.file.path)) {
     if (!pixels) return <LoadingLine label="Rendering drawing" />
     const svg = pixels.pixels[props.file.path]
-    return svg ? <img alt={`Shared drawing ${props.file.path}`} className="h-full w-full object-contain p-4" style={{paddingBottom: 16 + (props.bottomInset ?? 0)}} src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`} />
+    return svg ? <SharedDrawing key={String(fullHeightDrawings)} path={props.file.path} svg={svg} fullHeight={fullHeightDrawings} bottomInset={props.bottomInset} />
       : pixels.failedPaths.includes(props.file.path) ? <Banner tone="danger">The drawing could not render.</Banner>
       : <LoadingLine label="Rendering drawing" />
   }
@@ -108,7 +115,15 @@ export function SharedFileRenderer(props: Props) {
   </div>
 }
 
-function SharedNote({bundle, file, comments, apiRef, onOpenEmbedded, onRequestImages, onReadFile, budget, embed, bottomInset = 0, place, onPlaceShown, registerSnapshot}: Props & {
+/** A drawing or diagram on its own page: in dark, as its canvas shows it. */
+function SharedDrawing({path, svg, fullHeight, bottomInset}: {path: string; svg: string; fullHeight?: boolean; bottomInset?: number}) {
+  const dark = useAppearance().appearance.scheme === 'dark'
+  const src = useMemo(() => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(dark ? darkPicture(svg) : svg)}`, [dark, svg])
+  const size = useMemo(() => pictureSize(svg) ?? {width: 800, height: 600}, [svg])
+  return <ZoomablePicture label="Shared drawing" alt={`Shared drawing ${path}`} src={src} {...size} fullHeight={fullHeight} bottomInset={bottomInset} />
+}
+
+function SharedNote({bundle, file, comments, apiRef, onOpenEmbedded, onRequestImages, onReadFile, onPress, budget, embed, bottomInset = 0, place, onPlaceShown, registerSnapshot}: Props & {
   budget: Budget; embed?: Attached
 }) {
   const format = /\.mdx$/i.test(file.path) ? 'mdx' : 'md'
@@ -273,7 +288,7 @@ function SharedNote({bundle, file, comments, apiRef, onOpenEmbedded, onRequestIm
       <LazyRenderedEditor active={active} document={{text: file.content, format, revision: file.version}} documentId={file.version} documentPath={file.path} componentFileId={file.id}
         externalFrame={embed?.frame} externalFrameScriptUrl={embed?.frameScriptUrl} embeddedAncestors={embed?.ancestors ?? [file.path]}
         documentEmbedHost={host} componentEnvironment={componentState.environment} componentError={componentState.error} componentPending={componentState.pending}
-        readOnly onPatch={() => false} onOpenLink={openLink} onError={setRenderError} errorBanner={false}
+        readOnly onActivity={press => {if (press) onPress?.()}} onPatch={() => false} onOpenLink={openLink} onError={setRenderError} errorBanner={false}
         minViewportHeight={0} bottomInset={embed ? 0 : bottomInset}
         resources={resources} allowedResourcePaths={Object.keys(resources)} imageDimensions={imageDimensions?.file === file ? imageDimensions.dimensions : {}} imageResources={images?.file === file ? images.pixels : {}} onReadImage={readImage}
         onContentHeight={embed ? contentHeight : undefined} comments={comments} apiRef={rendererApi} place={place} onPlaceShown={onPlaceShown} />
@@ -281,7 +296,7 @@ function SharedNote({bundle, file, comments, apiRef, onOpenEmbedded, onRequestIm
     {views.map(view => {
       const child = bundle.files.find(f => f.path === view.path)
       return child ? <SharedNote key={view.id} bundle={bundle} file={child} budget={budget}
-        embed={view} onOpenEmbedded={onOpenEmbedded} onRequestImages={onRequestImages} onReadFile={onReadFile} registerSnapshot={registerSnapshot} /> : null
+        embed={view} onOpenEmbedded={onOpenEmbedded} onRequestImages={onRequestImages} onReadFile={onReadFile} onPress={onPress} registerSnapshot={registerSnapshot} /> : null
     })}
   </>
 }

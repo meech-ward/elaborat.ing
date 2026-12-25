@@ -32,8 +32,12 @@ for (const [scheme, width] of [["light", 1280], ["dark", 390]] as const) {
     await expect(page.getByRole("link", { name: "GitHub repository" })).toHaveAttribute("href", "https://github.com/meech-ward/elaborat.ing/issues")
     await expect(page.getByRole("link", { name: "sam@notjust.software" }).first()).toHaveAttribute("href", "mailto:sam@notjust.software")
     await fitsAndAxeFindsNothing(page)
+    // Settings asks for the ChatGPT plan's status. WebKit reports it as an error
+    // when the page is left before the answer.
+    const answered = page.waitForResponse("**/chatgpt/status")
     await page.getByRole("button", { name: "Open Settings" }).click()
     await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible()
+    await answered
     await page.keyboard.press("Escape")
 
     await page.goto(new URL("sign-up", APP_URL).href)

@@ -286,7 +286,9 @@ requires no sign-in, and cancels on a changed bundle or known revocation.
 - Unlisted links for individual files (done): rendered anonymous reading, validated
   rendering dependencies, automatic isolated component rendering without a
   custom-code prompt, owner enable/copy/replace/disable controls and a
-  separate discussion that requires sign-in only to post. See
+  separate discussion that requires sign-in only to post. A link opens with
+  the reading settings its owner chose, and each reader can change them for
+  themselves. See
   [unlisted file sharing](file-sharing.md) for release scope and checks.
   Root-first streaming and active-link revision checks allow progressive
   reading and cheap unchanged refresh. Independent failures stay local while

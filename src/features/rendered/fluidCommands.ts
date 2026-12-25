@@ -23,6 +23,30 @@ export function codeFenceOpener(
   return match ? { ticks: match[1], info: match[2].trim() } : null;
 }
 
+/** What a line typed as a component says so far (`typedComponent`). */
+export type TypedComponent = {
+  /** Its name so far, empty for the `<` alone. */
+  name: string;
+  /** What follows the name and a space (`<Drawing flow`), or null without one. */
+  rest: string | null;
+  /** The whole tag is typed (`<Note>`, `<Drawing />`). */
+  closed: boolean;
+};
+
+/**
+ * A paragraph that is only a component being typed, in plain text: `<`, its
+ * first letters, its name, or the name and more. The list of components
+ * reads it (componentPopup.ts), and the parent reads it again in its own
+ * projection before it puts a block there (`componentFromParagraph`).
+ */
+export function typedComponent(paragraph: PMNode): TypedComponent | null {
+  if (paragraph.type !== fluidSchema.nodes.paragraph || paragraph.childCount !== 1) return null;
+  const child = paragraph.firstChild!;
+  if (child.text?.[0] !== "<" || child.marks.length) return null;
+  const match = /^<(?:([A-Za-z][\w.]*)(?:(\s*\/?>)|\s+(.*))?)?$/.exec(child.text);
+  return match && { name: match[1] ?? "", rest: match[3] ?? null, closed: match[2] !== undefined };
+}
+
 /** Backspace removes an empty middle item, returning to the previous textblock.
  * Lifting it would split its list around an empty paragraph, which Markdown
  * cannot hold. An empty first line with blocks after it, as Enter at the end

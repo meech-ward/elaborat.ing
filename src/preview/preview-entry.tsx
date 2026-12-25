@@ -38,13 +38,14 @@ import { createPortal, flushSync } from "react-dom";
 import { captureDraftsBeforeRender, setSourceDraftContext, finishSourceDraftRender, queueRangeEdit, queueComponentValueEdit, settleSourceDraft } from './sourceDrafts';
 import { FluidEditor } from "./fluidEditor";
 import { typeIn, typeInPlugin, type TypeIn } from "./typeIn";
+import { componentPopup } from "./componentPopup";
 import { TextSelection } from "prosemirror-state";
 import { mapThroughDoc } from "../features/document/writeIn";
 import { Note, Warning, Important, Instruction, SideBySide, SideBySideBlock, ExampleCard, Tabs, Tab, type SideBySideProps } from '../features/rendered/documentBlocks';
 import { InlineLiteral } from './InlineLiteral';
 import { isReadOnly, setReadOnly, subscribeReadOnly, useReadOnly } from './readOnly';
 import {SavedFocusLease} from './savedFocusHandoff';
-import { captureReadingPosition, restoreReadingPosition } from './readingPosition';
+import { captureReadingPosition, holdReadingPlace, restoreReadingPosition } from './readingPosition';
 import { CodeFence } from '../features/rendered/codeFence';
 import { LAZY_CHART_COMPONENTS } from './lazyCharts';
 import {withExportSignal} from './withExportSignal';
@@ -96,6 +97,9 @@ import {
   BlockPicker,
   RestoreAuthoringFocus,
   setAuthoringContext,
+  arePathsLoading,
+  getPaths,
+  insertableComponents,
   setAuthoringPaths,
   setCodeBlockHooks,
   settleDirectEdit,
@@ -264,7 +268,10 @@ if (location.protocol === "https:" || location.protocol === "http:") {
 // view switch) work while the keyboard is in the frame: the frame passes them
 // up instead of letting the frame or the browser act on them. The comment key
 // comments on the selection, or on the heading holding the caret; elsewhere it
-// is passed up too (it shows or hides the comments).
+// is passed up too (it shows or hides the comments). Save goes up twice: as a
+// window post, which shows the app that a person pressed it, and on the port,
+// where it comes after everything typed before it.
+let savePresses = 0;
 window.addEventListener(
   "keydown",
   (event) => {
@@ -283,9 +290,9 @@ window.addEventListener(
     if (key === 's' && !event.isTrusted) return;
     event.preventDefault();
     event.stopPropagation();
-    const message = { kind: "shortcut", session: activeSession, key, meta: event.metaKey, ctrl: event.ctrlKey, alt: event.altKey };
-    if (key === 's') postLinkToParent(message);
-    else postToParent(message);
+    const message = { kind: "shortcut", session: activeSession, key, meta: event.metaKey, ctrl: event.ctrlKey, alt: event.altKey, ...(key === "s" ? { press: ++savePresses } : {}) };
+    postToParent(message);
+    if (key === "s") postLinkToParent(message);
   },
   true,
 );
@@ -315,6 +322,14 @@ for (const type of ["keydown", "pointerdown", "wheel", "touchstart"]) {
     { capture: true, passive: true },
   );
 }
+// A press is always passed up: a panel open over the note closes on it, as it
+// does on a press outside the frame. A finger's counts once it lifts, because
+// one that scrolls the note is cancelled instead.
+for (const type of ["pointerdown", "pointerup"] as const)
+  window.addEventListener(type, (event) => {
+    if (activeSession && (event.pointerType === "mouse") === (type === "pointerdown"))
+      postToParent({ kind: "activity", session: activeSession, press: true });
+  }, { capture: true, passive: true });
 
 // The page never zooms on phones and tablets (docs/architecture.md): a pinch
 // over the frame must not zoom the app's page either. iOS Safari ignores the
@@ -978,7 +993,18 @@ async function renderDocument(pending: PendingRender): Promise<void> {
           },
           message => postToParent((message as {kind?: unknown}).kind === 'rendered'
             ? {...message, epoch:shownEpoch} : message),
-          { codeFences: true, plugins: [typeInPlugin] },
+          {
+            codeFences: true,
+            plugins: [
+              typeInPlugin,
+              componentPopup({
+                components: insertableComponents,
+                paths: getPaths,
+                loading: arePathsLoading,
+                insert: (pos, element, path) => fluidEditor?.insertComponent(pos, element, path),
+              }),
+            ],
+          },
         ));
         setCodeBlockHooks({
           typed: () => editor.typedForCodeBlock,
@@ -1318,21 +1344,26 @@ function onParentMessage(event: MessageEvent): void {
     return;
   }
   if (message.kind === "reading-preferences") {
+    // What is being read stays where it is while the note's size changes
+    // around it. Browsers do this only for some changes, and Safari for fewer.
+    const restore = fluidEditor && holdReadingPlace(fluidEditor.view);
     document.documentElement.style.setProperty('--reading-bottom-inset', `${message.bottomInset ?? 0}px`);
     for (const [property, value] of Object.entries(
       readingStyle(message.preferences),
     ))
       document.documentElement.style.setProperty(property, value);
-    document.documentElement.dataset.wideMedia = String(
-      message.preferences.wideMedia,
-    );
-    document.documentElement.dataset.wideTables = String(
-      message.preferences.wideTables,
-    );
+    const { wideMedia, wideTables, wideCode = false, fullHeightDrawings = false } = message.preferences;
+    for (const [name, on] of Object.entries({ wideMedia, wideTables, wideCode, fullHeightDrawings }))
+      document.documentElement.dataset[name] = String(on);
+    restore?.();
+    // The commented and the selected text moved with it.
+    scheduleMovedReport();
     return;
   }
   if (message.kind === "authoring-paths") {
-    setAuthoringPaths(message.paths);
+    setAuthoringPaths(message.paths, message.loading);
+    // An open list of files shows them (componentPopup.ts).
+    fluidEditor?.view.updateState(fluidEditor.view.state);
     return;
   }
   if (message.kind === "resource-focus") {
@@ -1849,21 +1880,18 @@ document.addEventListener("mouseover", (event) => {
 document.documentElement.addEventListener("mouseleave", () => {
   if (hoveredHeading) reportHeading(null);
 });
-let scrollFrame = 0;
-window.addEventListener(
-  "scroll",
-  () => {
-    cancelAnimationFrame(scrollFrame);
-    scrollFrame = requestAnimationFrame(() => {
-      // Whatever was reported has moved: report it again where it is now.
-      reportedSelection = "";
-      reportSelection();
-      if (hoveredHeading) reportHeading(hoveredHeading);
-      reportMarkers();
-    });
-  },
-  { passive: true },
-);
+let movedFrame = 0;
+/** Whatever was reported has moved: report it again where it is now. */
+function scheduleMovedReport(): void {
+  cancelAnimationFrame(movedFrame);
+  movedFrame = requestAnimationFrame(() => {
+    reportedSelection = "";
+    reportSelection();
+    if (hoveredHeading) reportHeading(hoveredHeading);
+    reportMarkers();
+  });
+}
+window.addEventListener("scroll", scheduleMovedReport, { passive: true });
 // A link in the note opens through the app: a file in the project in a tab, a
 // web page in a new browser tab. The frame never navigates itself, and a link
 // to a heading of this note scrolls to it. Clicks a component handled itself

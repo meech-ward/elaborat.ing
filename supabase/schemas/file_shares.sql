@@ -3,13 +3,30 @@
 -- Neither anonymous nor authenticated clients can read these tables directly.
 grant usage on schema private to anon;
 
+-- How a link's page opens: the app's Reading settings by name
+-- (src/features/appearance/reading.ts), each optional. Nothing else is
+-- accepted, so a link can carry no text, styles or word about its owner.
+create function private.is_valid_file_share_view(view jsonb)
+returns boolean language sql immutable set search_path = '' as $$
+  select case when jsonb_typeof(view) is distinct from 'object' then false else
+    view - array['width', 'textSize', 'wideMedia', 'wideTables', 'wideCode', 'fullHeightDrawings'] = '{}'::jsonb
+    and coalesce(view -> 'width' in ('"standard"'::jsonb, '"wide"'::jsonb, '"full"'::jsonb), true)
+    and coalesce(view -> 'textSize' in ('"default"'::jsonb, '"large"'::jsonb, '"larger"'::jsonb), true)
+    and not exists (select 1 from jsonb_each(view - array['width', 'textSize']) setting
+      where jsonb_typeof(setting.value) <> 'boolean')
+  end
+$$;
+revoke all on function private.is_valid_file_share_view(jsonb) from public, anon, authenticated;
+
 create table private.file_shares (
   id uuid primary key default gen_random_uuid(),
   project_id uuid not null references public.projects(id) on delete cascade,
   file_id uuid not null,
   token text not null unique check (token ~ '^[0-9a-f]{64}$'),
   created_at timestamptz not null default now(),
-  revoked_at timestamptz
+  revoked_at timestamptz,
+  -- Null: never set, so the page opens in the standard view.
+  view jsonb constraint file_shares_view_valid check (view is null or private.is_valid_file_share_view(view))
 );
 create unique index file_shares_active_file_idx on private.file_shares(project_id, file_id) where revoked_at is null;
 create index file_shares_file_id_idx on private.file_shares(file_id);
@@ -93,7 +110,7 @@ create function private.file_share_owner_json(s private.file_shares)
 returns jsonb language sql stable set search_path = '' as $$
   select jsonb_build_object('id', s.id, 'file_id', s.file_id,
     'path', (select f.path from public.project_files f where f.id = s.file_id and f.project_id = s.project_id),
-    'token', s.token, 'created_at', s.created_at, 'revoked_at', s.revoked_at)
+    'token', s.token, 'created_at', s.created_at, 'revoked_at', s.revoked_at, 'view', s.view)
 $$;
 revoke all on function private.file_share_owner_json(private.file_shares) from public, anon, authenticated;
 
@@ -119,12 +136,17 @@ as $$ select private.get_file_share(project_id, file_id) $$;
 revoke all on function public.get_file_share(uuid, uuid) from public, anon;
 grant execute on function public.get_file_share(uuid, uuid) to authenticated;
 
-create function private.set_file_share(project_id uuid, file_id uuid, enabled boolean, replace_link boolean default false)
+-- `view` is how a link made by this call opens. A replacement given none keeps
+-- the old link's. A link that is already on keeps its own (set_file_share_view).
+create function private.set_file_share(project_id uuid, file_id uuid, enabled boolean, replace_link boolean default false, view jsonb default null)
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare uid uuid := private.file_share_person(); p public.projects; s private.file_shares; changed boolean := false;
 begin
   if enabled is null or replace_link is null then
     raise exception 'Choose whether to enable the link' using errcode = '22023';
+  end if;
+  if set_file_share.view is not null and not private.is_valid_file_share_view(set_file_share.view) then
+    raise exception 'A file link keeps only the app''s Reading settings' using errcode = '22023';
   end if;
   perform private.count_use(uid, 'file_share_changes_per_minute', 60, interval '1 minute', 'file share changes a minute');
   select * into p from public.projects where id = set_file_share.project_id for update;
@@ -142,8 +164,8 @@ begin
     if s.id is not null then
       update private.file_shares fs set revoked_at = clock_timestamp() where fs.id = s.id;
     end if;
-    insert into private.file_shares(project_id, file_id, token, created_at)
-      values(p.id, set_file_share.file_id, encode(extensions.gen_random_bytes(32), 'hex'), clock_timestamp()) returning * into s;
+    insert into private.file_shares(project_id, file_id, token, created_at, view)
+      values(p.id, set_file_share.file_id, encode(extensions.gen_random_bytes(32), 'hex'), clock_timestamp(), coalesce(set_file_share.view, s.view)) returning * into s;
   elsif not enabled and s.id is not null then
     changed := true;
     update private.file_shares fs set revoked_at = clock_timestamp() where fs.id = s.id returning * into s;
@@ -155,13 +177,46 @@ begin
   return case when s.id is null then null else private.file_share_owner_json(s) end;
 end;
 $$;
-revoke all on function private.set_file_share(uuid, uuid, boolean, boolean) from public, anon;
-grant execute on function private.set_file_share(uuid, uuid, boolean, boolean) to authenticated;
-create function public.set_file_share(project_id uuid, file_id uuid, enabled boolean, replace_link boolean default false)
+revoke all on function private.set_file_share(uuid, uuid, boolean, boolean, jsonb) from public, anon;
+grant execute on function private.set_file_share(uuid, uuid, boolean, boolean, jsonb) to authenticated;
+create function public.set_file_share(project_id uuid, file_id uuid, enabled boolean, replace_link boolean default false, view jsonb default null)
 returns jsonb language sql security invoker set search_path = ''
-as $$ select private.set_file_share(project_id, file_id, enabled, replace_link) $$;
-revoke all on function public.set_file_share(uuid, uuid, boolean, boolean) from public, anon;
-grant execute on function public.set_file_share(uuid, uuid, boolean, boolean) to authenticated;
+as $$ select private.set_file_share(project_id, file_id, enabled, replace_link, view) $$;
+revoke all on function public.set_file_share(uuid, uuid, boolean, boolean, jsonb) from public, anon;
+grant execute on function public.set_file_share(uuid, uuid, boolean, boolean, jsonb) to authenticated;
+
+-- How the link that is on opens from now on. Apart from set_file_share, whose
+-- `enabled` makes a link: changing the look can never turn one back on. No file
+-- changed, so the project's revision stays and open pages load nothing again.
+create function private.set_file_share_view(project_id uuid, file_id uuid, view jsonb)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare uid uuid := private.file_share_person(); p public.projects; s private.file_shares;
+begin
+  if not private.is_valid_file_share_view(set_file_share_view.view) then
+    raise exception 'A file link keeps only the app''s Reading settings' using errcode = '22023';
+  end if;
+  perform private.count_use(uid, 'file_share_changes_per_minute', 60, interval '1 minute', 'file share changes a minute');
+  select * into p from public.projects where id = set_file_share_view.project_id for update;
+  if p.id is null or p.owner_id <> uid
+    or not exists (select 1 from public.project_files f where f.id = set_file_share_view.file_id and f.project_id = p.id) then
+    raise exception 'File unavailable' using errcode = '42501';
+  end if;
+  update private.file_shares fs set view = set_file_share_view.view
+  where fs.project_id = p.id and fs.file_id = set_file_share_view.file_id and fs.revoked_at is null
+  returning * into s;
+  if s.id is null then
+    raise exception 'This link is off. Enable it to choose how it opens.' using errcode = '22023';
+  end if;
+  return private.file_share_owner_json(s);
+end;
+$$;
+revoke all on function private.set_file_share_view(uuid, uuid, jsonb) from public, anon;
+grant execute on function private.set_file_share_view(uuid, uuid, jsonb) to authenticated;
+create function public.set_file_share_view(project_id uuid, file_id uuid, view jsonb)
+returns jsonb language sql security invoker set search_path = ''
+as $$ select private.set_file_share_view(project_id, file_id, view) $$;
+revoke all on function public.set_file_share_view(uuid, uuid, jsonb) from public, anon;
+grant execute on function public.set_file_share_view(uuid, uuid, jsonb) to authenticated;
 
 -- The same immutable committed-asset projection used by saved image snapshots,
 -- without uploader, reservation or expiry metadata. Only server readers use it.
@@ -186,7 +241,7 @@ begin
   select * into p from public.projects where id = s.project_id;
   return jsonb_build_object('id', s.id, 'project_id', s.project_id, 'file_id', f.id, 'path', f.path,
     'content', f.content, 'kind', f.kind, 'asset_id', f.asset_id, 'asset', private.file_share_asset(f.project_id, f.asset_id),
-    'version', f.version, 'revision', p.revision, 'archived', p.archived_at is not null);
+    'version', f.version, 'revision', p.revision, 'archived', p.archived_at is not null, 'view', s.view);
 end;
 $$;
 revoke all on function private.file_share_context(text) from public, anon, authenticated;
