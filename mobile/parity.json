@@ -22,7 +22,7 @@
     "name": "File explorer, commands, search and source editing",
     "delivery": "shared",
     "surfaces": ["src/features/workbench", "src/features/workspace", "src/features/source", "src/features/navigation", "src/routes/projects.$projectId.$.tsx"],
-    "checks": ["tests/mobile/file-actions.spec.ts", "tests/browser/workbench.spec.ts", "tests/browser/concurrent-updates.spec.ts", "tests/browser/source-update-continuity.spec.ts", "tests/browser/save-continuity.spec.ts", "tests/browser/side-panels.spec.ts", "tests/browser/new-files.spec.ts", "tests/browser/moves.spec.ts", "tests/browser/deletes.spec.ts", "tests/browser/duplicate.spec.ts", "tests/browser/focus.spec.ts", "tests/browser/navigation.spec.ts"],
+    "checks": ["tests/mobile/file-actions.spec.ts", "tests/browser/workbench.spec.ts", "tests/browser/concurrent-updates.spec.ts", "tests/browser/source-update-continuity.spec.ts", "tests/browser/save-continuity.spec.ts", "tests/browser/side-panels.spec.ts", "tests/browser/new-files.spec.ts", "tests/browser/moves.spec.ts", "tests/browser/deletes.spec.ts", "tests/browser/followed-files.spec.ts", "tests/browser/duplicate.spec.ts", "tests/browser/focus.spec.ts", "tests/browser/navigation.spec.ts"],
     "deviceCheck": "Locate a nested file, type with the software keyboard, save, and return to it through Back and Forward. Verify that changing apps while typing preserves the draft."
   },
   {

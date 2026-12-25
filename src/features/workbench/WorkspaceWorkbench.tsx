@@ -85,14 +85,16 @@ import {
   writeFolderPreferences,
   type FolderPreferences,
 } from "./folderPreferences";
-import { type TabFile } from "./tabs";
+import { fileToOpen, type TabFile } from "./tabs";
 import { LazyMoveDialog } from "./LazyMoveDialog";
 import { DeleteDialog } from "./DeleteDialog";
 import { LazyDiagramView as DiagramView, LazyDrawingView as DrawingView } from "./LazyCanvasViews";
 import { FLOW_D2_EXAMPLE } from "@/features/structured/examples";
 import { useFileMoves } from "./useFileMoves";
+import { useFollowedFiles } from "./useFollowedFiles";
 import { useFileDeletes } from "./useFileDeletes";
 import { emptyNavigationTabs, navigationTabTransition } from "./navigationTabs";
+import { moveProjectView } from "./projectViews";
 import { useFileLocation } from "../navigation/useFileLocation";
 import {
   isMissingFileError,
@@ -201,7 +203,7 @@ export function WorkspaceWorkbench({
   const leaveSessions = useRef(new Map<string, OperationSession>());
   const savedSessions = useRef(new Set<string>());
   const documentEmbeds = useMemo(() => new DocumentEmbedSessions(
-    path => client.read(path),
+    async path => fileToOpen(path, await client.read(path)),
   ), [client]);
   const embedSnapshot = useSyncExternalStore(documentEmbeds.subscribe, documentEmbeds.snapshot);
   const preferenceStorage = useMemo(() => ({
@@ -430,7 +432,11 @@ export function WorkspaceWorkbench({
   const followFolder = useCallback((from: string, to: string) => {
     setFolderPrefs((prev) => followFolderMove(prev, from, to));
   }, []);
-  const moves = useFileMoves({ client, tabs: tabsRef, sessions: leaveSessions, dispatch, notify: setNotice, onFolderMove: followFolder });
+  // One move, delete or following pass at a time. `settling` is part of the
+  // same renders as the tabs: false again only once they show what it did.
+  const fileOperation = useRef(false);
+  const [settling, setSettling] = useState(false);
+  const moves = useFileMoves({ client, tabs: tabsRef, sessions: leaveSessions, busyRef: fileOperation, onBusy: setSettling, dispatch, notify: setNotice, onFolderMove: followFolder });
   // Tabs of deleted files close, as a close does; their edits were settled before the delete.
   const closeDeleted = useCallback((paths: string[]) => {
     const gone = new Set(paths);
@@ -443,9 +449,12 @@ export function WorkspaceWorkbench({
     for (const tab of open) dispatch({ type: "close", path: tab.path, discard: true });
     if (restoreDone.current) setPersistReady(true);
   }, [documentEmbeds]);
-  const deletes = useFileDeletes({ client, tabs: tabsRef, sessions: leaveSessions, notify: setNotice, onDeleted: closeDeleted });
+  const deletes = useFileDeletes({ client, tabs: tabsRef, sessions: leaveSessions, busyRef: fileOperation, onBusy: setSettling, notify: setNotice, onDeleted: closeDeleted });
+  const isActive = useCallback((path: string) => stateRef.current.active === path, []);
+  const sessionSettled = useFollowedFiles({ client, files, open: state.tabs, tabsRef, isActive, sessionsRef: leaveSessions, savedRef: savedSessions, embeds: documentEmbeds, busyRef: fileOperation, settling, dispatch, notify: setNotice });
   const registerSession = useCallback((path: string, session: OperationSession | null) => {
     if (session) leaveSessions.current.set(path, session); else leaveSessions.current.delete(path);
+    if (session) sessionSettled(session);
     if (session?.state().reconciled) {
       savedSessions.current.add(path);
       const location = locationRef.current;
@@ -455,7 +464,7 @@ export function WorkspaceWorkbench({
         void location.navigate(projectId, path, true);
       }
     } else savedSessions.current.delete(path);
-  }, [projectId]);
+  }, [projectId, sessionSettled]);
   // Drafts on this device are durable, so leaving keeps them rather than refusing.
   useLayoutEffect(() => {
     onLeaveGuard?.(() => prepareProjectLeave(leaveSessions.current, true, () => client.flushLocalDrafts()));
@@ -496,10 +505,7 @@ export function WorkspaceWorkbench({
           sequence: request,
           fromLocation,
           file: {
-            path,
-            content: read.content,
-            revision: read.revision,
-            savedContent: read.savedContent,
+            ...fileToOpen(path, read),
             ...(arriving && read.revision !== null && read.content === read.savedContent ? { arriving } : {}),
           },
         });
@@ -583,7 +589,7 @@ export function WorkspaceWorkbench({
       const paths = stored?.openPaths ?? (initialTarget.kind === "workspace" && initialTarget.path === null
         ? defaultFile ? [defaultFile.path] : [] : []);
       const results = await Promise.all(paths.map(async path => {
-        try { const read = await client.read(path); return { ...read, path, ok: true as const }; }
+        try { return { ...fileToOpen(path, await client.read(path)), ok: true as const }; }
         catch (error) { return { path, ok: false as const, error }; }
       }));
       if (cancelled) return;
@@ -745,6 +751,7 @@ export function WorkspaceWorkbench({
         await client.flushLocalDrafts();
         await client.renameDraft(path, to);
         const renamed = await client.read(to);
+        moveProjectView(client.persistenceKey, path, to);
         dispatch({ type: "draft-renamed", from: path, to, content: renamed.content });
         await refreshList();
         setNotice(`Renamed ${path} to ${to}. It is not saved yet.`);
@@ -1051,6 +1058,7 @@ export function WorkspaceWorkbench({
   useMobileFiles(listed && !listError && !invalidLink, projectId, href, visiblePaths, draftPaths, openFromNavigation);
   // A file with no saved copy: renaming it only changes the name it will be saved under.
   const neverSaved = (path: string) => draftPaths.includes(path) || files.some((file) => file.path === path && file.revision === null);
+  const unsaved = new Set(files.filter((file) => file.draft).map((file) => file.path));
   const treeIsEmpty =
     tree.folders.length === 0 && tree.rootFiles.length === 0;
   const requestShareFile = async (path: string) => {
@@ -1096,6 +1104,7 @@ export function WorkspaceWorkbench({
           onFeedback={setNotice}
           onRenameFile={readOnly ? undefined : (path, name) => (neverSaved(path) ? renameNewFile(path, name) : moves.rename(path, name))}
           isNeverSaved={neverSaved}
+          isUnsaved={(path) => unsaved.has(path)}
           onMoveFile={readOnly ? undefined : moves.open}
           onDropFile={readOnly ? undefined : (path, folder) => {
             void moves.moveFile(path, folder).then((moved) => {

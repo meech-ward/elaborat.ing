@@ -26,9 +26,9 @@ import type { Diagnostic, GeneratedBaseline, MergeConflict } from "@/features/st
 import { ConflictBanner } from "./ConflictBanner";
 import { nativePathFor, projectDiagramArtifact, readDiagramCompanion } from "./diagramArtifact";
 import { downloadBlob, downloadText } from "./download";
-import type { OperationSession } from "./operationSession";
+import { EDITING_PAUSE_MS, type OperationSession } from "./operationSession";
 import { readProjectView, writeProjectView } from "./projectViews";
-import type { TabFile } from "./tabs";
+import { baseRevisionOf, type TabFile } from "./tabs";
 import { useCanvasPresentation, useCanvasTheme } from "./viewTheme";
 import { FileHeader } from "./FileHeader";
 import { isStaleCleanDraft } from "./draftPersistence";
@@ -252,6 +252,8 @@ export function DiagramView({
     ]);
   }, [booted, scene, readOnly, client, path, source, baseRevision, savedRevision, dirty, savedNativeBytes, nativePath, nativeRevision, sidecarText, savedSidecarBytes, sidecarPath, sidecarRevision]);
   useEffect(() => {
+    // While something holds the file still (a move, say), it keeps the edits itself.
+    if (frozen.current) return;
     void persistDraft().catch((error: unknown) => setNotice(`Could not keep unsaved edits on this device: ${message(error)}`));
   }, [persistDraft]);
 
@@ -259,6 +261,8 @@ export function DiagramView({
     onState(path, dirty, notice);
   }, [path, dirty, notice, onState]);
 
+  const editedAt = useRef(0);
+  useEffect(() => { editedAt.current = performance.now(); }, [source, scene, sidecarText]);
   const operation = useRef({ dirty, saving, pending: true, reconciled: false });
   useLayoutEffect(() => {
     operation.current = {
@@ -270,7 +274,7 @@ export function DiagramView({
   }, [dirty, saving, booted, regenerating, pendingLabels.length, bootError, baseRevision, conflict, changedElsewhere, conflicted, conflicts.length]);
   useLayoutEffect(() => {
     onOperationSession?.(path, {
-      state: () => operation.current,
+      state: () => ({ ...operation.current, editing: performance.now() - editedAt.current < EDITING_PAUSE_MS }),
       freeze: () => {
         frozen.current = true;
       },
@@ -289,8 +293,8 @@ export function DiagramView({
       try {
         const [native, sidecar] = await Promise.all([readDiagramCompanion(client, nativePath), readDiagramCompanion(client, sidecarPath)]);
         if (!alive) return;
-        setNativeRevision(native?.revision ?? null);
-        setSidecarRevision(sidecar?.revision ?? null);
+        setNativeRevision(native ? baseRevisionOf(native) : null);
+        setSidecarRevision(sidecar ? baseRevisionOf(sidecar) : null);
         setSavedNativeBytes(native?.savedContent ?? null);
         setSavedSidecarBytes(sidecar?.savedContent ?? null);
         const result = await projectDiagramArtifact({

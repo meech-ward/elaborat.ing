@@ -561,6 +561,27 @@ the preview the person sees the new preview first. There is no move journal on
 the server: the device's save is atomic, and the mutation id covers a lost
 answer. The planner is `src/features/workbench/movePlan.ts`.
 
+**Decision: open files follow what happens to them elsewhere.** When another
+person, an agent or another device moves a file that is open here, its tab goes
+to the new path, found by the file's identity on this device
+(`FileRef.localId`), and keeps its view and its unsaved edits, still based on
+the saved copy they started from. A file deleted elsewhere closes its tab, or
+stays as a file not saved yet when it has unsaved edits, so Save creates it
+again; a note's editor goes on as it is. One line says which. A note with
+suggestions the project does not have yet stays where it is until they are
+saved or settled, since opening it again would lose them. A moved file opens
+again at its new path, so its undo history starts over, as after a rename made
+here. The one on screen first waits for a pause of a second in the person's
+typing, and a note then puts them back where they were. One move, delete or
+follow runs at a time, and a follow ends once the tabs show it
+(`useFollowedFiles.ts` and `followFiles.ts` in `src/features/workbench/`).
+
+**Decision: unsaved edits keep the version they started from.** A draft kept on
+the device records the revision of the saved copy it was based on, and the file
+opens with that revision rather than the newest one (`baseRevisionOf` in
+`src/features/workbench/tabs.ts`). When a newer version was saved in the
+meantime the editor says so, and Save asks before replacing it.
+
 **Decision: D2 compiles in the browser.** D2 runs in a worker from
 `@terrastruct/d2`'s own files, loaded the first time a diagram compiles: its
 22 MB `.wasm`, fetched as a file of its own and compiled while it downloads,
