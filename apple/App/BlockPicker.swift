@@ -12,7 +12,16 @@ struct BlockOptions: Decodable {
   let request: UUID
   let count: Int
   let position: Int
+  let labels: [Int: String]?
   let items: [Item]
+
+  func title(at index: Int) -> String {
+    if index == 0 { return "Document start" }
+    if let label = labels?[index], !label.isEmpty, label.utf16.count <= 100 {
+      return "After “\(label)”"
+    }
+    return "After block \(index)"
+  }
 
   var valid: Bool {
     (1...1_000_000).contains(count) && (0..<count).contains(position)
@@ -53,7 +62,7 @@ private struct BlockPicker: View {
           }
           Picker("Position", selection: $position) {
             ForEach(0..<options.count, id: \.self) { index in
-              Text(index == 0 ? "Document start" : "After block \(index)").tag(index)
+              Text(verbatim: options.title(at: index)).tag(index)
             }
           }
         } footer: {

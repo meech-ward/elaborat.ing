@@ -1873,6 +1873,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         if (!chooserCurrent()) return;
         void pickBlock(pending.pick, message, exposed.instrumentation.boundaries,
           document.format === "mdx" ? exposed.components.catalog : [], availableResourcePaths ?? [],
+          exposed.instrumentation.blocks,
         ).then(choice => {
           if (!choice) return;
           if (!chooserCurrent() || latest.current.availableResourcePaths !== availableResourcePaths) {
