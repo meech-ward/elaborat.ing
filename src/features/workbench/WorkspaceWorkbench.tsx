@@ -1503,6 +1503,7 @@ export function WorkspaceWorkbench({
       className="wb-app"
       data-compact={narrow}
       data-focus={focus}
+      data-rendered-keyboard={geometry?.renderedKeyboard || undefined}
       data-top-hidden={topHidden}
       style={{ ...geometryStyle, "--document-top-inset": `${presentation.topInset}px` } as CSSProperties}
       data-comment-draft={(narrow && commentsUi.panelOpen && commentsUi.request !== null) || undefined}

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 // Excalidraw's own layout. Without it the canvas sizes itself to its content,
 // which grows without limit.
 import "@excalidraw/excalidraw/index.css";
+import "./canvasOverrides.css";
 import { Banner, BannerAction, commandShortcut, confirmAction, isApplePlatform, type MenuEntry } from "@/features/design-system";
 import {
   DrawingCanvas,

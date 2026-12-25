@@ -596,6 +596,32 @@ test("a keyboard scroll cannot queue a hidden navigation bar for dismissal", asy
   await expect.poll(header).toBe(false)
 })
 
+test("document controls leave text clear in a narrow window and use side gutters in landscape", async ({ page }) => {
+  await fakeSupabase(page, { origin: phoneBackend })
+  await install(page)
+  await page.setViewportSize({ width: 375, height: 275 })
+  await page.goto(phoneOrigin + "/projects/6c0ca1a0-0000-4000-8000-000000000001/welcome.mdx")
+  const safe = { top: 0, bottom: 0, left: 0, right: 64 }
+  const layout = (width: number, height: number, renderedKeyboard: boolean) => send(page, "geometry", {
+    ...safe, safe, top: 54, restingTop: 54, width, height, textScale: 1, regions: [], renderedKeyboard,
+  })
+  const header = () => report(page, "chrome-state")
+  await expect.poll(header).toMatchObject({ path: "welcome.mdx" })
+  const frame = page.locator('iframe[title="Isolated document preview"]')
+  await layout(375, 550, true)
+  await expect.poll(() => frame.evaluate(el => el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(211)
+  await layout(375, 550, false)
+  await page.setViewportSize({ width: 375, height: 550 })
+  await expect.poll(() => frame.evaluate(el => el.getBoundingClientRect().bottom)).toBeGreaterThan(530)
+  await send(page, "editor", { scope: (await header() as { scope: string }).scope, id: "view:source" })
+  const source = page.locator(".touch-source .cm-scroller:visible")
+  await expect(source).toBeVisible()
+  await expect.poll(() => source.evaluate(el => el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(486)
+  await page.setViewportSize({ width: 956, height: 440 })
+  await layout(956, 440, false)
+  await expect.poll(() => source.evaluate(el => el.getBoundingClientRect().bottom)).toBeGreaterThan(420)
+})
+
 test("Rendered keeps the active line above a docked keyboard after rotation", async ({ page }) => {
   await fakeSupabase(page, { origin: phoneBackend })
   await install(page)

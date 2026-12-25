@@ -1,0 +1,33 @@
+/* Load with the drawing and diagram views, after Excalidraw's own styles. */
+.wb-native-view[data-canvas-bleed] .excalidraw .layer-ui__wrapper {
+  top: var(--canvas-area-top);
+  left: var(--canvas-area-left);
+  width: calc(100% - var(--canvas-area-left) - var(--canvas-area-right));
+  height: calc(100% - var(--canvas-area-top));
+}
+/* In Split the selection properties start below the tool island, which
+   the uncovered half is too narrow to have beside them. */
+.wb-native-view[data-canvas-bleed][data-view="split"] .excalidraw .App-menu_top__left {
+  margin-top: 58px;
+}
+.wb-native-view[data-canvas-bleed] .excalidraw .sidebar {
+  top: max(76px, calc(var(--canvas-notice-bottom, 0px) + 16px));
+  right: calc(var(--canvas-area-right) + 16px);
+  bottom: 16px;
+  border-radius: var(--radius-menu);
+}
+/* In focus mode Excalidraw's top right (its stats) keeps clear of the focus panel. */
+.wb-app[data-focus="true"] .wb-native-view[data-canvas-bleed]:not([data-view="split"]) .excalidraw .layer-ui__wrapper__top-right {
+  margin-top: 60px;
+}
+/* Excalidraw's own panels (the selection's properties) in the palette's island colours. */
+.wb-native-view[data-canvas-bleed] .excalidraw {
+  --island-bg-color: var(--island);
+  --shadow-island: 0 1px 4px var(--island-shadow), 0 0 0 1px var(--island-ring);
+  --icon-fill-color: var(--tool-ink);
+  --color-surface-primary-container: var(--tool-on);
+  --color-on-primary-container: var(--tool-on-ink);
+  --color-surface-low: var(--island);
+}
+
+.wb-app[data-focus="true"] .wb-native-view .excalidraw :is(.layer-ui__wrapper, .App-menu, .footer-center, .excalidraw-contextMenuContainer) { display: none !important; }

@@ -307,36 +307,6 @@ html[data-embed] .wb-app { height: 100%; }
 .wb-app[data-focus="true"] .wb-native-view[data-canvas-bleed]:not([data-view="split"]) > [data-canvas-stage] {
   --canvas-area-top: var(--canvas-notice-bottom, 0px);
 }
-.wb-native-view[data-canvas-bleed] .excalidraw .layer-ui__wrapper {
-  top: var(--canvas-area-top);
-  left: var(--canvas-area-left);
-  width: calc(100% - var(--canvas-area-left) - var(--canvas-area-right));
-  height: calc(100% - var(--canvas-area-top));
-}
-/* In Split the selection properties start below the tool island, which
-   the uncovered half is too narrow to have beside them. */
-.wb-native-view[data-canvas-bleed][data-view="split"] .excalidraw .App-menu_top__left {
-  margin-top: 58px;
-}
-.wb-native-view[data-canvas-bleed] .excalidraw .sidebar {
-  top: max(76px, calc(var(--canvas-notice-bottom, 0px) + 16px));
-  right: calc(var(--canvas-area-right) + 16px);
-  bottom: 16px;
-  border-radius: var(--radius-menu);
-}
-/* In focus mode Excalidraw's top right (its stats) keeps clear of the focus panel. */
-.wb-app[data-focus="true"] .wb-native-view[data-canvas-bleed]:not([data-view="split"]) .excalidraw .layer-ui__wrapper__top-right {
-  margin-top: 60px;
-}
-/* Excalidraw's own panels (the selection's properties) in the palette's island colours. */
-.wb-native-view[data-canvas-bleed] .excalidraw {
-  --island-bg-color: var(--island);
-  --shadow-island: 0 1px 4px var(--island-shadow), 0 0 0 1px var(--island-ring);
-  --icon-fill-color: var(--tool-ink);
-  --color-surface-primary-container: var(--tool-on);
-  --color-on-primary-container: var(--tool-on-ink);
-  --color-surface-low: var(--island);
-}
 
 /* The current iOS shell owns the system bar and reports its actual bounds.
    Older shells and ordinary browsers keep the shared safe-area layout. */
@@ -404,7 +374,6 @@ html[data-native-surface="1"] .wb-app[data-compact="true"] { padding: 0; }
 .touch-source-tools button { display: grid; place-items: center; flex: 0 0 48px; min-height: 48px; }
 .touch-source-tools svg { width: 20px; height: 20px; }
 .touch-source-formats { display: flex; flex: 1 1 auto; min-width: 0; overflow-x: auto; overscroll-behavior: contain; }
-.wb-app[data-focus="true"] .wb-native-view .excalidraw :is(.layer-ui__wrapper, .App-menu, .footer-center, .excalidraw-contextMenuContainer) { display: none !important; }
 .wb-app[data-focus="true"] .wb-native-view > :not([data-canvas-stage], .wb-native-stage, [aria-live]) { display: none !important; }
 @media (prefers-reduced-transparency: reduce) {
   .wb-app[data-compact="true"] .wb-session::after { backdrop-filter: none; background: var(--panel); mask-image: none; }
@@ -438,12 +407,30 @@ html[data-native-surface="1"] .wb-app[data-compact="true"]:not([data-focus="true
   padding-right: max(0px, calc(var(--native-right, 0px) - var(--fold-right, 0px) + var(--control-gutter, 0px)));
 }
 
+/* Keep code and line numbers readable through the last visible row. A docked
+   keyboard already shortens the rendered viewport. The floating actions sit
+   immediately above it, inside that shorter viewport. */
+html[data-native-edge-controls="1"] .wb-app[data-compact="true"]:not([data-focus="true"]) {
+  --source-controls: calc(max(16px, var(--native-bottom, 0px)) + 54px);
+  --keyboard-controls: clamp(0px, 100dvh - var(--native-top, 0px) - 72px, 70px);
+}
+html[data-native-edge-controls="1"] .touch-source[data-editing="false"] {
+  padding-bottom: var(--source-controls, 0px);
+}
+html[data-native-edge-controls="1"] .wb-app[data-compact="true"][data-rendered-keyboard]:not([data-focus="true"]) {
+  padding-bottom: var(--keyboard-controls, 0px);
+}
+
 /* The phone's landscape buttons sit just inside the hardware safe area.
    Reserve their width in the scrolling content so a line never starts
    immediately against a button. Narrow multitasking panes keep their width. */
 @media (orientation: landscape) and (min-width: 620px) and (max-height: 540px) {
   html[data-native-edge-controls="1"] .wb-app[data-compact="true"] {
     --control-gutter: 48px;
+  }
+  html[data-native-edge-controls="1"] .wb-app[data-compact="true"]:not([data-focus="true"]) {
+    --source-controls: 0px;
+    --keyboard-controls: 0px;
   }
 }
 

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { Banner, BannerAction, PhoneHeader, commandShortcut, confirmAction, isApplePlatform, type MenuEntry } from "@/features/design-system";
 // Excalidraw's own layout, for the generated canvas.
 import "@excalidraw/excalidraw/index.css";
+import "./canvasOverrides.css";
 import { DrawingCanvas, exportDrawingPng, exportDrawingSvg, scenesEqual, type DrawingCanvasApi, type DrawingScene } from "@/features/drawings/index.ts";
 import { useCanvasComments } from "@/features/comments";
 import { parseDrawingFile } from "@/features/drawings/parse.ts";
