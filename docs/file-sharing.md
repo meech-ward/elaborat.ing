@@ -58,6 +58,10 @@ A link opens the way its owner chose: document width, text size, full-height
 and wide drawings, wide tables and wide code blocks. Enabling a link copies the
 owner's Reading settings from the device they are using. **Share file** shows
 how the link opens, can change it, and can copy the owner's settings again.
+It offers what the file's page can use: every setting for a note, only
+full-height drawings for a drawing or diagram, and nothing for an image. It
+shows a choice at once, and goes back to the last look the server confirmed
+when a save fails. Close, Replace link and Disable link wait for a save.
 Later changes in Settings do not reach links already made. A replacement opens
 the way the old link did. A link with nothing stored, such as one made before
 this existed, opens in the standard view.
@@ -65,8 +69,12 @@ this existed, opens in the standard view.
 **Display**, in the floating controls, changes the same settings for the person
 reading, signed in or not. Their changes stay on their device for every link
 they open, are never sent, and never change the file, the link or their own
-Reading settings. **Reset to how it was shared** removes them. A drawing's or
-diagram's own page offers only the full-height setting.
+Reading settings. Where the browser stores nothing, they last until the page
+closes. **Reset to how it was shared** removes them. A drawing's or diagram's
+own page offers only the full-height setting. Scrolling the note leaves the
+panel open, and pressing the note closes it. What is being read stays in place
+as the settings change, inside tables, components and drawings too. A drawing
+in a component's own dialog never takes its full height, so the dialog fits.
 
 The link stores only these settings, checked by name and value in the database,
 and they travel beside the file's identity, before any file. They are not part

@@ -830,10 +830,12 @@ export const childMessageSchema = z.discriminatedUnion("kind", [
   }),
   // The person used the frame (a key, a press, the wheel): the page around
   // it cannot see input there. In a chat's panel the workbench then leaves
-  // the files on screen as they are for a few seconds.
+  // the files on screen as they are for a few seconds. `press` marks a click
+  // or a tap, never a scroll, which puts away a panel open over the note.
   z.strictObject({
     kind: z.literal("activity"),
     session: z.string().check(z.minLength(1)),
+    press: z.optional(z.literal(true)),
   }),
   // The note needs a part of the frame's own code that loads on first use
   // (src/preview/frameModules.ts): charts, or code highlighting.

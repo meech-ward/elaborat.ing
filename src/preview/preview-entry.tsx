@@ -44,7 +44,7 @@ import { Note, Warning, Important, Instruction, SideBySide, SideBySideBlock, Exa
 import { InlineLiteral } from './InlineLiteral';
 import { isReadOnly, setReadOnly, subscribeReadOnly, useReadOnly } from './readOnly';
 import {SavedFocusLease} from './savedFocusHandoff';
-import { captureReadingPosition, restoreReadingPosition } from './readingPosition';
+import { captureReadingPosition, holdReadingPlace, restoreReadingPosition } from './readingPosition';
 import { CodeFence } from '../features/rendered/codeFence';
 import { LAZY_CHART_COMPONENTS } from './lazyCharts';
 import {withExportSignal} from './withExportSignal';
@@ -315,6 +315,14 @@ for (const type of ["keydown", "pointerdown", "wheel", "touchstart"]) {
     { capture: true, passive: true },
   );
 }
+// A press is always passed up: a panel open over the note closes on it, as it
+// does on a press outside the frame. A finger's counts once it lifts, because
+// one that scrolls the note is cancelled instead.
+for (const type of ["pointerdown", "pointerup"] as const)
+  window.addEventListener(type, (event) => {
+    if (activeSession && (event.pointerType === "mouse") === (type === "pointerdown"))
+      postToParent({ kind: "activity", session: activeSession, press: true });
+  }, { capture: true, passive: true });
 
 // The page never zooms on phones and tablets (docs/architecture.md): a pinch
 // over the frame must not zoom the app's page either. iOS Safari ignores the
@@ -1320,7 +1328,7 @@ function onParentMessage(event: MessageEvent): void {
   if (message.kind === "reading-preferences") {
     // What is being read stays where it is while the note's size changes
     // around it. Browsers do this only for some changes, and Safari for fewer.
-    const reading = fluidEditor ? captureReadingPosition(fluidEditor.view) : null;
+    const restore = fluidEditor && holdReadingPlace(fluidEditor.view);
     document.documentElement.style.setProperty('--reading-bottom-inset', `${message.bottomInset ?? 0}px`);
     for (const [property, value] of Object.entries(
       readingStyle(message.preferences),
@@ -1329,7 +1337,9 @@ function onParentMessage(event: MessageEvent): void {
     const { wideMedia, wideTables, wideCode = false, fullHeightDrawings = false } = message.preferences;
     for (const [name, on] of Object.entries({ wideMedia, wideTables, wideCode, fullHeightDrawings }))
       document.documentElement.dataset[name] = String(on);
-    if (fluidEditor) restoreReadingPosition(fluidEditor.view, reading);
+    restore?.();
+    // The commented and the selected text moved with it.
+    scheduleMovedReport();
     return;
   }
   if (message.kind === "authoring-paths") {
@@ -1842,21 +1852,18 @@ document.addEventListener("mouseover", (event) => {
 document.documentElement.addEventListener("mouseleave", () => {
   if (hoveredHeading) reportHeading(null);
 });
-let scrollFrame = 0;
-window.addEventListener(
-  "scroll",
-  () => {
-    cancelAnimationFrame(scrollFrame);
-    scrollFrame = requestAnimationFrame(() => {
-      // Whatever was reported has moved: report it again where it is now.
-      reportedSelection = "";
-      reportSelection();
-      if (hoveredHeading) reportHeading(hoveredHeading);
-      reportMarkers();
-    });
-  },
-  { passive: true },
-);
+let movedFrame = 0;
+/** Whatever was reported has moved: report it again where it is now. */
+function scheduleMovedReport(): void {
+  cancelAnimationFrame(movedFrame);
+  movedFrame = requestAnimationFrame(() => {
+    reportedSelection = "";
+    reportSelection();
+    if (hoveredHeading) reportHeading(hoveredHeading);
+    reportMarkers();
+  });
+}
+window.addEventListener("scroll", scheduleMovedReport, { passive: true });
 // A link in the note opens through the app: a file in the project in a tab, a
 // web page in a new browser tab. The frame never navigates itself, and a link
 // to a heading of this note scrolls to it. Clicks a component handled itself

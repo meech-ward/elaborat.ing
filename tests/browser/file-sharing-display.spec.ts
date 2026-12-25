@@ -1,5 +1,5 @@
 import AxeBuilder from './axe.ts'
-import { expect, test, type Page, type Route } from './fixtures.ts'
+import { expect, test, type Locator, type Page, type Route } from './fixtures.ts'
 import { fakeSupabase, signedIn, SUPABASE } from './fake-supabase.ts'
 import { APP_URL } from './urls.ts'
 
@@ -28,12 +28,12 @@ const TALL = scene(box('a0', 0), box('a1', 900), box('a2', 1900))
 const words = Array.from({ length: 30 }, (_, index) => `Paragraph ${index + 1}, long enough that a wider column or larger text puts it on a different number of lines, which is what moves the page while somebody is reading it.`).join('\n\n')
 const NOTE = `# Shared guide\n\nThe first paragraph fills the reading column at every width, so its box is as wide as the column is.\n\n<Drawing src="tall.excalidraw" />\n\n${words}\n`
 
-async function setup(page: Page, options: { view?: View; views?: Record<string, View>; path?: string; content?: string; others?: Record<string, string>; own?: View; signedIn?: boolean; stream?: boolean } = {}) {
+async function setup(page: Page, options: { view?: View; views?: Record<string, View>; path?: string; content?: string; others?: Record<string, string>; own?: View; signedIn?: boolean; stream?: boolean; threads?: unknown[] } = {}) {
   await fakeSupabase(page)
   if (options.signedIn) await signedIn(page)
   if (options.own) await page.addInitScript(([key, value]) => { if (window === window.top && !localStorage.getItem(key)) localStorage.setItem(key, value) }, [OWN_READING, JSON.stringify(options.own)] as const)
   const path = options.path ?? 'guide.mdx'
-  const state = { view: options.view, calls: [] as { name: string; args: Record<string, unknown> }[] }
+  const state = { view: options.view, failing: false, calls: [] as { name: string; args: Record<string, unknown> }[] }
   const share = { id: SHARE, file_id: FILE, path, version: 7, revision: 7, archived: false }
   const files = [{ id: FILE, path, content: options.content ?? NOTE, version: 7 },
     ...Object.entries({ ...(path === 'guide.mdx' ? { 'tall.excalidraw': TALL } : {}), ...options.others })
@@ -41,6 +41,7 @@ async function setup(page: Page, options: { view?: View; views?: Record<string, 
   const json = (route: Route, value: unknown) => route.fulfill({ headers: CORS, contentType: 'application/json', body: JSON.stringify(value) })
   await page.route(`${SUPABASE}/functions/v1/file-share`, route => {
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS })
+    if (state.failing) return route.fulfill({ status: 503, headers: CORS })
     const args = route.request().postDataJSON() as Record<string, unknown>
     state.calls.push({ name: 'read', args })
     const view = options.views?.[String(args.token)] ?? state.view
@@ -53,7 +54,7 @@ async function setup(page: Page, options: { view?: View; views?: Record<string, 
   await page.route(`${SUPABASE}/rest/v1/rpc/*file_share*`, route => {
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS })
     state.calls.push({ name: new URL(route.request().url()).pathname.split('/').pop()!, args: route.request().postDataJSON() as Record<string, unknown> })
-    return json(route, { share_id: SHARE, file_id: FILE, file_version: 7, archived: false, can_moderate: false, threads: [] })
+    return json(route, { share_id: SHARE, file_id: FILE, file_version: 7, archived: false, can_moderate: false, threads: options.threads ?? [] })
   })
   return state
 }
@@ -213,6 +214,128 @@ test('what is being read stays in place when the view changes', async ({ page })
   expect(Math.abs(await top() - 5)).toBeLessThan(8)
 })
 
+const rows = Array.from({ length: 50 }, (_, index) => `| ${index + 1} | Row ${index + 1}, with enough words that a wider table puts them on fewer lines, which changes how tall every row is. | ${'More about this step. '.repeat(4)}|`).join('\n')
+const inside = Array.from({ length: 24 }, (_, index) => `Inside ${index + 1}, a paragraph of the tab below its drawing, long enough to fill more than one line of the reading column.`).join('\n\n')
+/** Every place is inside something the note's text has no positions in. */
+const PLACES = `# Shared guide\n\nBefore.\n\n| Step | What happens | Notes |\n|---|---|---|\n${rows}\n\n<Tabs>\n  <Tab name="Overview">\n\n<Drawing src="tall.excalidraw" />\n\n${inside}\n\n  </Tab>\n</Tabs>\n\n${words}\n\n<Drawing src="last.excalidraw" />\n\n${words}\n`
+for (const [name, label, find, at] of [
+  ['a row of a long table', 'Wide tables', (note: Locator) => note.locator('tr', { hasText: 'Row 25,' }), 5],
+  ['a paragraph inside Tabs, below a drawing', 'Full-height drawings and diagrams', (note: Locator) => note.getByText('Inside 5,', { exact: false }), 5],
+  ['the lower half of a drawing that is cut off', 'Full-height drawings and diagrams', (note: Locator) => note.locator('[data-resource-pixels="last.excalidraw"]'), -300],
+] as const) {
+  test(`${name} stays in place when the view changes`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await setup(page, { view: {}, content: PLACES, others: { 'last.excalidraw': TALL } })
+    await openNote(page)
+    await expect(frame(page).locator('[data-resource-pixels="last.excalidraw"] > svg')).toBeAttached({ timeout: 20_000 })
+    const target = find(frame(page).locator('body'))
+    const top = () => target.evaluate(element => element.getBoundingClientRect().top)
+    const height = () => frame(page).locator('html').evaluate(() => document.scrollingElement!.scrollHeight)
+    await expect.poll(async () => {
+      await target.evaluate((element, to) => { document.scrollingElement!.scrollTop += element.getBoundingClientRect().top - to }, at)
+      return Math.abs(await top() - at)
+    }).toBeLessThan(2)
+    const setting = (await display(page)).getByRole('switch', { name: label, exact: true })
+    // On, and off again.
+    for (let times = 0; times < 2; times++) {
+      const before = await height()
+      await setting.click()
+      await expect.poll(async () => Math.abs(await height() - before)).toBeGreaterThan(200)
+      // The browser's own adjustment, if any, comes with the next frames.
+      await frame(page).locator('html').evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
+      expect(Math.abs(await top() - at)).toBeLessThan(8)
+    }
+  })
+}
+
+test('comment markers and the Comment button follow their text when the view changes', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 })
+  const thread = (n: number) => {
+    const exact = `Paragraph ${n}, long enough`, start = NOTE.indexOf(exact), end = start + exact.length
+    return { id: `c0000000-0000-4000-8000-00000000000${n}`, file_id: FILE, path: 'guide.mdx', file_deleted: false, file_version: 7,
+      anchor: { kind: 'text', quote: { type: 'TextQuoteSelector', exact, prefix: NOTE.slice(start - 32, start), suffix: NOTE.slice(end, end + 32) }, position: { type: 'TextPositionSelector', start, end } },
+      created_at: '2026-11-03T10:00:00Z', resolved_at: null, resolved_by: null, ask_agent: false,
+      comments: [{ id: `d0000000-0000-4000-8000-00000000000${n}`, author: { user_id: 'b0000000-0000-4000-8000-000000000001', email: null, name: 'Visitor' }, via_agent: false, agent: null, body: `About paragraph ${n}`, created_at: '2026-11-03T10:00:00Z', edited_at: null, deleted_at: null, file_version: null }] }
+  }
+  await setup(page, { view: {}, threads: [thread(1), thread(3)] })
+  await openNote(page)
+  const markers = page.locator('.rendered-comment-rail button')
+  await expect(markers).toHaveCount(2, { timeout: 20_000 })
+  await frame(page).getByText('Paragraph 2,', { exact: false }).dblclick({ position: { x: 40, y: 12 } })
+  // Over the selection: the other Comment controls are in the bar and the list.
+  const comment = page.locator('button.absolute.z-10')
+  await expect(comment).toBeVisible()
+  /** How far each control is from its text, down the page. */
+  const apart = async () => {
+    const [first, second, button] = await Promise.all([markers.nth(0), markers.nth(1), comment].map(async control => { const box = (await control.boundingBox())!; return box.y + box.height / 2 }))
+    const text = await frame(page).locator('html').evaluate(root => ({
+      lines: ['1', '3'].map(n => { const line = root.querySelector(`[data-comment-thread$="${n}"]`)!.getClientRects()[0]; return (line.top + line.bottom) / 2 }),
+      selected: getSelection()!.getRangeAt(0).getBoundingClientRect().top,
+    }))
+    return { markers: Math.max(Math.abs(first - text.lines[0]), Math.abs(second - text.lines[1])), button: Math.abs(button - text.selected), selected: text.selected }
+  }
+  const before = await apart()
+  expect(before.markers).toBeLessThan(3)
+  await display(page)
+  await choose(page, 'Text size', 'Larger')
+  await expect.poll(async () => (await apart()).selected).toBeGreaterThan(before.selected + 20)
+  await expect.poll(async () => { const now = await apart(); return now.markers < 3 && Math.abs(now.button - before.button) < 8 }).toBe(true)
+})
+
+test("a component's dialog keeps its tall drawing inside the window", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await setup(page, { view: { fullHeightDrawings: true }, content: `import {useState} from 'react'
+
+export function Details({children}) {
+  const [open, setOpen] = useState(false)
+  return <div>
+    <button type="button" onClick={() => setOpen(true)}>Open details</button>
+    {open ? <div role="dialog" aria-modal="true" aria-label="Plan details" style={{position:'fixed',top:'50%',left:'50%',transform:'translate(-50%, -50%)',width:600,padding:24,background:'white',color:'black'}}>
+      {children}
+      <button type="button" onClick={() => setOpen(false)}>Done</button>
+    </div> : null}
+  </div>
+}
+
+# Shared guide
+
+<Details>
+
+<Drawing src="tall.excalidraw" />
+
+</Details>
+
+<Drawing src="tall.excalidraw" />
+` })
+  await openNote(page)
+  await expect.poll(async () => Math.round((await frame(page).locator('[data-resource-pixels]').boundingBox())!.height)).toBe(2120)
+  await frame(page).getByRole('button', { name: 'Open details', exact: true }).click()
+  const dialog = frame(page).getByRole('dialog', { name: 'Plan details' })
+  await expect(dialog.locator('[data-resource-pixels][data-clipped]')).toBeVisible()
+  const box = (await dialog.boundingBox())!
+  expect(box.y).toBeGreaterThanOrEqual(0)
+  expect(box.y + box.height).toBeLessThanOrEqual(800)
+})
+
+test('without site data the changes last while the page is open, through a failed check too', async ({ page, appErrors }) => {
+  await page.addInitScript(() => {
+    if (window === window.top) Object.defineProperty(window, 'localStorage', { configurable: true, get() { throw new DOMException('The operation is insecure.', 'SecurityError') } })
+  })
+  const state = await setup(page, { view: {} })
+  await openNote(page)
+  await display(page)
+  await choose(page, 'Text size', 'Larger')
+  await expect.poll(async () => (await look(page)).text).toBe('19px')
+  appErrors.expect('The shared file could not load.')
+  state.failing = true
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(page.getByRole('heading', { name: 'Shared file unavailable' })).toBeVisible()
+  state.failing = false
+  await page.getByRole('button', { name: 'Try again', exact: true }).click()
+  await noteReady(page)
+  await expect.poll(async () => (await look(page)).text).toBe('19px')
+})
+
 for (const width of [1280, 390, 320]) {
   test(`the controls fit and are accessible at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 700 })
@@ -265,6 +388,29 @@ test('a reader makes the text larger and shows a drawing whole', { tag: '@mobile
     return { whole: now.drawing! > 1000 && !now.cut, larger: parseFloat(now.text) > parseFloat(before.text) }
   }).toEqual({ whole: true, larger: true })
   expect(await stored(page, LINK_VIEW)).toEqual({ fullHeightDrawings: true, textSize: 'larger' })
+})
+
+test('scrolling the note keeps Display open, and a press on the note puts it away', { tag: '@mobile-parity' }, async ({ page, hasTouch }) => {
+  await setup(page, { view: {} })
+  await openNote(page)
+  const popup = await display(page)
+  await popup.getByRole('switch', { name: 'Wide tables', exact: true }).click()
+  const size = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }))
+  // Phones have no wheel to turn.
+  if (!hasTouch) {
+    await page.mouse.move(40, 60)
+    await page.mouse.wheel(0, 200)
+    await expect.poll(() => frame(page).locator('html').evaluate(() => document.scrollingElement!.scrollTop)).toBeGreaterThan(50)
+    await expect(popup).toBeVisible()
+  }
+  // Above the panel on a phone, beside it on a computer.
+  if (hasTouch) await page.touchscreen.tap(size.width / 2, 30)
+  else await page.mouse.click(200, 200)
+  await expect(popup).toBeHidden()
+  // The note keeps the focus the press gave it: closing does not pull it back to the button.
+  await expect(page.locator(FRAME).first()).toBeFocused()
+  // And it opens again.
+  await display(page)
 })
 
 for (const density of [1, 2, 3]) {

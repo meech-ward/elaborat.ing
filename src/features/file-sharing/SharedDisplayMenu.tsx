@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import { SlidersHorizontal } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverDescription, PopoverTitle, PopoverTrigger } from '@/components/ui/popover'
@@ -9,12 +8,11 @@ import type { SharedDisplayProps } from './SharedDisplayControls'
 const controls = moduleLoader(() => import('./SharedDisplayControls'))
 
 /** How this reader sees shared files. Nothing here changes the file, the link or anyone else's view. */
-export function SharedDisplayMenu(props: SharedDisplayProps) {
-  const [wanted, setWanted] = useState(false)
+export function SharedDisplayMenu({wanted, onWant, ...props}: SharedDisplayProps & {wanted: boolean; onWant: (wanted: boolean) => void}) {
   const {module, error, retry} = useModule(controls, wanted)
   // Opens once there is something to show: a panel that grows after it opened
   // hangs below the window until it is placed again.
-  return <Popover open={wanted && (module !== null || error !== null)} onOpenChange={setWanted}>
+  return <Popover open={wanted && (module !== null || error !== null)} onOpenChange={onWant}>
     <PopoverTrigger render={<Button variant="ghost" size="icon-lg" className="size-10" aria-label="Display" title="Display" onPointerEnter={controls.preload} onFocus={controls.preload}><SlidersHorizontal aria-hidden="true" /></Button>} />
     <PopoverContent align="end" side="top" sideOffset={8} className="max-h-(--available-height) w-88 gap-3 overflow-y-auto p-4">
       <div className="grid gap-0.5">

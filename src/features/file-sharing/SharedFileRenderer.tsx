@@ -32,6 +32,8 @@ type Props = {
   onOpenEmbedded: (path: string) => void;
   onRequestImages: (paths: string[]) => void;
   onReadFile: (path: string) => Promise<SharedFile>;
+  /** A click or a tap in the note, or in a document inside it. */
+  onPress?: () => void;
   bottomInset?: number;
   place?: RenderedEditorProps['place'];
   onPlaceShown?: () => void;
@@ -116,7 +118,7 @@ export function SharedFileRenderer(props: Props) {
   </div>
 }
 
-function SharedNote({bundle, file, comments, apiRef, onOpenEmbedded, onRequestImages, onReadFile, budget, embed, bottomInset = 0, place, onPlaceShown, registerSnapshot}: Props & {
+function SharedNote({bundle, file, comments, apiRef, onOpenEmbedded, onRequestImages, onReadFile, onPress, budget, embed, bottomInset = 0, place, onPlaceShown, registerSnapshot}: Props & {
   budget: Budget; embed?: Attached
 }) {
   const format = /\.mdx$/i.test(file.path) ? 'mdx' : 'md'
@@ -281,7 +283,7 @@ function SharedNote({bundle, file, comments, apiRef, onOpenEmbedded, onRequestIm
       <LazyRenderedEditor active={active} document={{text: file.content, format, revision: file.version}} documentId={file.version} documentPath={file.path} componentFileId={file.id}
         externalFrame={embed?.frame} externalFrameScriptUrl={embed?.frameScriptUrl} embeddedAncestors={embed?.ancestors ?? [file.path]}
         documentEmbedHost={host} componentEnvironment={componentState.environment} componentError={componentState.error} componentPending={componentState.pending}
-        readOnly onPatch={() => false} onOpenLink={openLink} onError={setRenderError} errorBanner={false}
+        readOnly onActivity={press => {if (press) onPress?.()}} onPatch={() => false} onOpenLink={openLink} onError={setRenderError} errorBanner={false}
         minViewportHeight={0} bottomInset={embed ? 0 : bottomInset}
         resources={resources} allowedResourcePaths={Object.keys(resources)} imageDimensions={imageDimensions?.file === file ? imageDimensions.dimensions : {}} imageResources={images?.file === file ? images.pixels : {}} onReadImage={readImage}
         onContentHeight={embed ? contentHeight : undefined} comments={comments} apiRef={rendererApi} place={place} onPlaceShown={onPlaceShown} />
@@ -289,7 +291,7 @@ function SharedNote({bundle, file, comments, apiRef, onOpenEmbedded, onRequestIm
     {views.map(view => {
       const child = bundle.files.find(f => f.path === view.path)
       return child ? <SharedNote key={view.id} bundle={bundle} file={child} budget={budget}
-        embed={view} onOpenEmbedded={onOpenEmbedded} onRequestImages={onRequestImages} onReadFile={onReadFile} registerSnapshot={registerSnapshot} /> : null
+        embed={view} onOpenEmbedded={onOpenEmbedded} onRequestImages={onRequestImages} onReadFile={onReadFile} onPress={onPress} registerSnapshot={registerSnapshot} /> : null
     })}
   </>
 }

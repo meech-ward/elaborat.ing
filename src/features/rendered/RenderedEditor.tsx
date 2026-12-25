@@ -204,8 +204,8 @@ export type RenderedEditorProps = {
   writeIn?: WriteIn | null;
   /** Called each time the frame has shown the note as it stands. */
   onShown?: () => void;
-  /** The person used the frame: a key, a press or the wheel there, which the page around it cannot see. */
-  onActivity?: () => void;
+  /** The person used the frame: a key, a press (`press`: a click or a tap) or the wheel there, which the page around it cannot see. */
+  onActivity?: (press?: boolean) => void;
   /**
    * Where the person was in Source when the view switched here: shown once
    * the note shows its current text (selected, in view and with the
@@ -1473,7 +1473,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         return;
       }
       if (message.kind === "activity") {
-        onActivity?.();
+        onActivity?.(message.press);
         return;
       }
       if (message.kind === "place") {

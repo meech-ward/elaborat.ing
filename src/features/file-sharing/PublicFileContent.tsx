@@ -70,6 +70,7 @@ export function PublicFileContent({token, bundle, view, onUnavailable, onRequest
   const root = bundle.files.find(file => file.id === bundle.share.file_id)!
   const discussion = useSharedDiscussion(token, bundle, onUnavailable)
   const look = useLinkView(view)
+  const [displaying, setDisplaying] = useState(false)
   const drawing = /\.(?:excalidraw(?:\.md)?|d2)$/i.test(root.path)
   const note = isDocumentPath(root.path) && !bundle.images.some(image => image.path === root.path)
   const hash = useRouterState({select: state => state.location.hash})
@@ -94,7 +95,7 @@ export function PublicFileContent({token, bundle, view, onUnavailable, onRequest
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       {hash.startsWith('component=') && <LazyComponentTargetNotice key={hash + ':' + bundle.share.revision} hash={'#' + hash} revision={bundle.share.revision} api={discussion.apiRef} />}
       <section aria-label="Shared file" className="min-h-0 min-w-0 flex-1">
-        <SharedFileRenderer onReadFile={onReadFile} onRequestImages={onRequestImages} bundle={bundle} file={root} comments={discussion.comments} apiRef={discussion.apiRef} onOpenEmbedded={setSeparate} bottomInset={72}
+        <SharedFileRenderer onReadFile={onReadFile} onRequestImages={onRequestImages} onPress={() => setDisplaying(false)} bundle={bundle} file={root} comments={discussion.comments} apiRef={discussion.apiRef} onOpenEmbedded={setSeparate} bottomInset={72}
           place={discussion.readingPlace} onPlaceShown={discussion.readingPlaceShown} registerSnapshot={registerSnapshot} />
       </section>
       <div className="pointer-events-none absolute inset-x-3 bottom-[max(12px,env(safe-area-inset-bottom))] z-20 flex items-end justify-between gap-3 sm:inset-x-4">
@@ -104,7 +105,7 @@ export function PublicFileContent({token, bundle, view, onUnavailable, onRequest
           <span className="sr-only">Shared file, read only{bundle.share.archived ? '. This project is archived. Comments are read only.' : ''}</span>
         </div>
         <div role="group" aria-label="Shared file controls" className="pointer-events-auto flex shrink-0 items-center gap-1 rounded-panel border border-border bg-panel/95 p-0.5 shadow-panel backdrop-blur-sm">
-          {note || drawing ? <SharedDisplayMenu reading={look.reading} drawing={drawing} onChange={look.change} onReset={look.reset} /> : null}
+          {note || drawing ? <SharedDisplayMenu wanted={displaying} onWant={setDisplaying} reading={look.reading} drawing={drawing} onChange={look.change} onReset={look.reset} /> : null}
           {note
             ? <SharedExportControl key={exportKey} token={token} bundle={bundle} existingSnapshot={existingSnapshot} /> : null}
           <Button id="shared-comments-toggle" variant="ghost" size="icon-lg" className="size-10" onClick={discussion.toggle} aria-expanded={discussion.open} aria-label="Comments" title="Comments"><MessageSquare aria-hidden="true" /></Button>
