@@ -371,9 +371,11 @@ source stream. Files and images arrive as separate graph-bound records and
 publish independently. Active-link revision checks avoid rebuilding unchanged bundles.
 The existing no-store policy and complete export checks remain in force.
 
-**Decision: project categories are personal organization.** Flat categories
-and project associations belong to an account, and a project may be in several.
-They are separate from project content, revisions and access. Even a viewer
+**Decision: project categories are personal organization.** Categories and
+project associations belong to an account. A category can be inside another, up
+to five levels, and a project may be in several. Archiving one archives the
+active ones inside it together, so an active category is never inside an
+archived one. They are separate from project content, revisions and access. Even a viewer
 can organize a readable project without changing collaborators' categories.
 Association reads recheck project access. Category writes require a connection;
 an account-partitioned sidecar caches the last successful view for offline
@@ -794,6 +796,12 @@ schema is `supabase/schemas/search.sql`.
   API URL to Vault (`[db.vault]` in `config.toml`). Until then, saved files
   wait in the queue and nothing is sent.
 
+**Decision: the search page's address holds the search** (`/search?q=…`), so
+Back and a reload keep it. It changes in place once typing pauses, because a
+browser limits how often a page may change its address. When a result opens,
+the place in the results is kept in that history entry. The router's own
+scroll restoration stays off: it would move the explorer off the open file.
+
 ## Comments
 
 **Decision:** comments use the W3C Web Annotation model and the anchoring
@@ -1032,6 +1040,8 @@ files panel's search shows it; the MCP server returns it to the agent as is.
 | Agent tool calls | 300 a minute | the MCP server calls `count_tool_call()` before every tool runs |
 | Invitations by email | 50 a day | `prepare_email_invitation`, which the `share` function calls for every invitation, for the owner |
 | Comment changes | 120 a minute | every comment write: new threads, replies, edits, resolves, reopens and deletes (retries included) |
+| Project categories | 1,000, 128 of them active, 5 levels; 10,000 projects in one | the category functions |
+| Category changes | 300 a minute | every category write |
 | Account deletion attempts | 5 a day | `begin_account_deletion`, which the `delete-account` function calls once the typed email matches |
 | Event subscriptions | 20 live a person | `save_event_subscription`; each `events/subscribe` also counts as an agent tool call |
 
@@ -1457,14 +1467,15 @@ The production server's tools are unchanged.
   is out of sight (outside the visible part of the canvas, clear of its
   islands), the view first follows them with Excalidraw's `scrollToContent`:
   they go to the middle at the same zoom, zooming out only as far as it takes
-  to fit them (not below the readable zoom a drawing opens at), over 500 ms
+  to fit them (not below 60%, so they stay readable), over 500 ms
   or at once with reduced motion. When the first element is due, the same
   `scrollToContent` without animation puts the view where the move ends and
   cancels the rest of it (React commits each step of the move in a later
   task, so on a busy page a frame can show no step while it still goes on),
   and the sketch starts once the view holds still. It stays put while the
   person draws a shape or line or edits text, and for 3 s after they last
-  pressed, scrolled or typed on the canvas.
+  pressed, scrolled or typed on the canvas. The first elements on a canvas
+  that was blank show whole instead, as a drawing does when it opens.
 - **Decision: writes take draw's short form.** A drawing written whole is
   mostly what `draw` works out: a 15-shape flow with its labels and arrows
   is about 13,100 characters as full elements, which a model takes about a

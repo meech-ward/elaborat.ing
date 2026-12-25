@@ -404,6 +404,28 @@ test("project commenters never see the owner's link discussions or private answe
   await expect(panel(page).getByText(/Link comments/)).toHaveCount(0)
 })
 
+test("a half-written comment and reply are still there when the panel opens again", async ({ page }) => {
+  const { fake } = await openNote(page, { comments: ["Is the plan still current?"] })
+  await toggle(page).click()
+  const whole = thread(page, "Comments on Whole note")
+  await whole.getByRole("button", { name: "Reply" }).click()
+  await whole.getByRole("textbox", { name: "Reply" }).fill("Half a thought")
+  await panel(page).getByRole("button", { name: "Comment on the whole note" }).first().click()
+  await panel(page).getByRole("textbox", { name: "New comment" }).fill("Half a comment")
+  await panel(page).getByRole("button", { name: "Close comments" }).click()
+  await expect(panel(page)).toBeHidden()
+
+  await toggle(page).click()
+  await expect(whole.getByRole("textbox", { name: "Reply" })).toHaveValue("Half a thought")
+  // It waits for a click: opening the panel does not put the keyboard in it.
+  await expect(whole.getByRole("textbox", { name: "Reply" })).not.toBeFocused()
+  await whole.getByRole("textbox", { name: "Reply" }).press("ControlOrMeta+Enter")
+  await expect(whole.getByRole("paragraph").filter({ hasText: "Half a thought" })).toBeVisible()
+  await whole.getByRole("button", { name: "Reply" }).click()
+  await expect(whole.getByRole("textbox", { name: "Reply" })).toHaveValue("")
+  expect(fake.comments.comments.map((comment) => comment.body)).toEqual(["Is the plan still current?", "Half a thought"])
+})
+
 test("the shortcut shows the panel and focus goes back to the toggle when it closes", async ({ page }) => {
   // The first press comes before the panel's code has arrived, and still shows it.
   let release = () => {}

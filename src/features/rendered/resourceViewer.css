@@ -63,10 +63,13 @@
 }
 .rv-viewport:active { cursor: grabbing; }
 .rv-viewport:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: -3px; }
+/* The picture's place, clear of the controls: they are 50px tall, with 8px over them. */
 .rv-image {
   position: absolute;
+  top: 16px;
+  left: 16px;
   width: calc(100% - 32px);
-  height: calc(100% - 32px);
+  height: calc(100% - 16px - 58px - max(16px, env(safe-area-inset-bottom)));
   max-width: none;
   max-height: none;
   object-fit: contain;

@@ -761,6 +761,8 @@ matters.
 - Keep theirs and Keep both now do the same: both keep the other version in
   the file and leave a copy of this device's. Remove one when no supported
   app's tests use it.
+- On a computer, a day's combined comparison in a file's version history still
+  moves the saves below it as it loads. On a phone it comes after them.
 - Return MDX syntax diagnostics to agents from note-writing tools. Saves
   currently accept invalid MDX, and ordinary note preview failures do not
   reach the model. Cover replacement, append and atomic batch writes with
@@ -1082,6 +1084,12 @@ matters.
   files pass 2 MiB.
 
 ## Done
+
+- Project categories can be inside each other, up to five levels. A category's
+  page shows the categories in it and links back up, and New category, Move
+  category, archive and restore work on whole groups. Apps from before this
+  keep working with a flat list, and agents have `move_project_category`. See
+  [project categories](project-categories.md).
 
 - Library status and catalog refreshes no longer report unchanged workspace
   files. Open projects observe their durable saved copies, server versions,
