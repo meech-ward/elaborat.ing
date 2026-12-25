@@ -171,9 +171,16 @@ function islandCopy(text: string, from: number, to: number, column: number | nul
  * such as a paragraph's lazy line, keeps what it has.
  */
 function detached(text: string, from: number, to: number): string {
+  return withoutPrefix(text, from, text.slice(from, to));
+}
+/**
+ * `source`, from the node that starts at `from` in `text`, without that node's
+ * prefix on its later lines. In `prose`, a tab for the rest of it is only
+ * indentation too.
+ */
+function withoutPrefix(text: string, from: number, source: string, prose = false): string {
   const start = text.lastIndexOf("\n", from - 1) + 1;
   const prefix = text.slice(start, from).replace(/[^\s>]/g, " ");
-  const source = text.slice(from, to);
   if (!prefix) return source;
   return source
     .split("\n")
@@ -181,6 +188,7 @@ function detached(text: string, from: number, to: number): string {
       if (!i) return line;
       let at = 0;
       while (at < prefix.length && line[at] === prefix[at]) at++;
+      if (prose && at < prefix.length && line[at] === "\t") at++;
       return line.slice(at);
     })
     .join("\n");
@@ -984,9 +992,12 @@ function inlineSource(
         Array.from(spaces, (char) => `&#${char.codePointAt(0)};`).join(""),
       );
     }
-    output += original
-      ? preserve!.text.slice(original.from, original.to)
-      : encoded;
+    if (original) {
+      // Its later lines without what its list or quote puts before them: the writer adds that again.
+      const source = preserve!.text.slice(original.from, original.to);
+      const block = source.includes("\n") && preserve!.mapping.nodes.find((entry) => entry.node.isTextblock && entry.from <= original.from && original.to <= entry.to);
+      output += block ? withoutPrefix(preserve!.text, block.from, source, true) : source;
+    } else output += encoded;
   });
   transition(end);
   return output;
@@ -1095,20 +1106,27 @@ function assertRenderedBetween(
 const LINE_START = /^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?)*/;
 /**
  * `patch`, which leaves spaces right before a line break, with those spaces as
- * references: Markdown drops plain ones there. Null when it leaves none.
+ * references: Markdown drops plain ones there. Null when it leaves none. One
+ * the source had there already, which nobody sees, goes: beside another it
+ * would make a break of its own. After a link or formatting it is before the
+ * place `patch` types at, where it looks like one that is `seen`.
  */
-function holdingSpace(text: string, patch: SourcePatch): SourcePatch | null {
-  if (!/^\r?\n/.test(text.slice(patch.to, patch.to + 2))) return null;
+function holdingSpace(text: string, patch: SourcePatch, seen: boolean): SourcePatch | null {
+  const unseen = /^[ \t]*(?=\r?\n)/.exec(text.slice(patch.to))?.[0].length;
+  if (unseen === undefined) return null;
   const line = text.slice(text.lastIndexOf("\n", patch.from - 1) + 1, patch.from);
   const written = line + patch.insert;
   const kept = written.replace(/[ \t]+$/, "");
   if (kept === written || kept.length < LINE_START.exec(line)![0].length) return null;
   const from = Math.min(patch.from, patch.from - line.length + kept.length);
-  const held = Array.from(written.slice(kept.length), (char) => `&#${char.codePointAt(0)};`).join("");
+  const spaces = seen ? written.slice(kept.length) : /[ \t]*$/.exec(patch.insert)![0];
+  const held = Array.from(spaces, (char) => `&#${char.codePointAt(0)};`).join("");
+  const to = patch.to + unseen;
   return {
     ...patch,
     from,
-    expected: text.slice(from, patch.to),
+    to,
+    expected: text.slice(from, to),
     insert: kept.slice(line.length - (patch.from - from)) + held,
   };
 }
@@ -2572,10 +2590,11 @@ export async function prepareFluidTransaction(
       });
     // An edit that leaves a space at the end of a line the source wraps, or nothing before its break.
     if (inline)
-      attempts.push(() => {
-        const patch = inlinePatch(candidate, from, to, inline, false, hint);
-        return holdingSpace(candidate.text, afterHeldSpace(candidate.text, patch) ?? patch) ?? holdingBreak(candidate.text, patch);
-      });
+      for (const seen of [true, false])
+        attempts.push(() => {
+          const patch = inlinePatch(candidate, from, to, inline, false, hint);
+          return holdingSpace(candidate.text, afterHeldSpace(candidate.text, patch) ?? patch, seen) ?? holdingBreak(candidate.text, patch);
+        });
     // Or a change among empty paragraphs, with the blank lines around it written again.
     attempts.push(() => blankLinesPatch(candidate, written));
     let accepted: FluidProjection | undefined,

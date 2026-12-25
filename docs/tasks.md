@@ -1041,12 +1041,19 @@ matters.
 
 ## Done
 
+- Deleting an account clears every setting this device kept for it. Some could
+  stay, since browsers may reorder them while they are taken out one by one.
+
 - Rendered takes Enter at either end of a line the source wraps, and over text
-  beside one. Undo and redo pressed faster than a long note is checked each take
-  a step. Text pasted into a table cell goes in as one line. The pane Split adds
-  shows the text the other one is at, and a note's pictures stay while its source
-  does not parse for a moment. `fluidLists.test.ts` covers the edits in md and
-  mdx; the rendered editing, undo, place and smoothness browser tests and
+  beside one, and a space at the end of a line that already ended in one. A
+  quote or list written again keeps the lines of its other text as they are:
+  Enter in a wrapped quote with bold text was refused, and each letter typed at
+  the end of bold text in a wrapped list item indented its next line further.
+  Undo and redo pressed faster than a long note is checked each take a step.
+  Text pasted into a table cell goes in as one line. The pane Split adds shows
+  the text the other one is at, and a note's pictures stay while its source does
+  not parse for a moment. `fluidLists.test.ts` covers the edits in md and mdx;
+  the rendered editing, undo, place and smoothness browser tests and
   `images.spec.ts` cover the rest.
 
 - Open files follow moves and deletes made by other people, agents and other

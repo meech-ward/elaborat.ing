@@ -530,6 +530,18 @@ for (const format of ["md", "mdx"] as const)
     const spaced = await type(caret(await note("one\ntwo\n", format), "one\ntwo", 3), " ");
     expect(spaced.text).toBe("one&#32;\ntwo\n");
     expect((await type(spaced, "more words")).text).toBe("one more words\ntwo\n");
+    // Also where the source has a space nobody sees at that line's end, after formatting or a link too.
+    for (const [text, held, written] of [
+      ["one \ntwo\n", "one&#32;\ntwo\n", "one x\ntwo\n"],
+      ["- one\t\n  two\n", "- one&#32;\n  two\n", "- one x\n  two\n"],
+      ["> [one](a) \n> two\n", "> [one](a)&#32;\n> two\n", "> [one](a) x\n> two\n"],
+      ["> **one**\n> two\n", "> **one&#32;**\n> two\n", "> **one x**\n> two\n"],
+    ]) {
+      const n = await note(text, format);
+      const held1 = await type({ ...n, selection: TextSelection.create(n.projection.doc, TextSelection.atStart(n.projection.doc).$from.start() + 3) }, " ");
+      expect(held1.text).toBe(held);
+      expect((await type(held1, "x")).text).toBe(written);
+    }
     // Typed fast, a few keys go as one edit.
     let burst = caret(await note("one\ntwo\n", format), "one\ntwo", 3);
     for (const keys of [" ", "more ", "  ", "words"])
@@ -549,6 +561,23 @@ for (const format of ["md", "mdx"] as const)
     for (let key = 0; key < 3; key++) made = await press(made, backspace);
     expect(made.text).toBe("one&#32;\nthree\n");
     expect((await type(made, "x")).text).toBe("one x\nthree\n");
+  });
+
+for (const format of ["md", "mdx"] as const)
+  test(`${format}: a block written again in a list or a quote keeps the lines of its other text as they are`, async () => {
+    const at = async (text: string, offset: number) => {
+      const n = await note(text, format);
+      return { ...n, selection: TextSelection.create(n.projection.doc, TextSelection.atStart(n.projection.doc).$from.start() + offset) };
+    };
+    for (const [prefix, later] of [["- ", "  "], ["1. ", "   "], ["- [ ] ", "  "], ["> ", "> "], ["> - ", ">   "], ["> > ", "> > "], ["- ", "\t"], ["- ", "      "]]) {
+      const text = `${prefix}**one**\n${later}two **three**\n${later}four\n`;
+      // Typing at the end of the bold text, a letter at a time.
+      const kept = later === "\t" ? "  " : later;
+      expect((await type(await at(text, 3), "xy")).text, text).toBe(text.replace("one", "onexy").replaceAll(`\n${later}`, `\n${kept}`));
+    }
+    // Enter in it.
+    expect((await press(await at("> **one** a\n> two\n", 1), enter)).text).toBe("> **o**\n> \n> **ne** a\n> two\n");
+    expect((await press(await at("- **one** a **b**\n  two\n", 1), enter)).text).toBe("- **o**\n- **ne** a **b**\n  two\n");
   });
 
 test("a paragraph of several lines becomes a heading of one", async () => {
