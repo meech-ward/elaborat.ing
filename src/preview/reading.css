@@ -120,6 +120,83 @@ body {
 @media (pointer: coarse), (max-width: 650px) {
   .authoring-block-menu button { min-height: 40px; }
 }
+/* The list a typed `<` opens (componentPopup.ts), drawn as the menu above. */
+.component-popup {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: min(400px, calc(100vw - 20px));
+  max-height: min(320px, calc(100dvh - 20px));
+  overflow: hidden;
+  padding: 6px;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-menu);
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 16px 40px var(--shadow);
+  font-family: var(--ui-font);
+  font-size: 13px;
+  line-height: 20px;
+}
+/* An embedded note's frame grows to hold it. */
+html[data-embedded-document] .component-popup { max-height: 320px; }
+.component-popup:popover-open {
+  display: flex;
+  flex-direction: column;
+}
+.component-popup [role="listbox"] {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.component-popup [role="option"] {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  min-height: 30px;
+  padding: 5px 10px;
+  border-radius: var(--radius-row);
+  overflow-wrap: anywhere;
+  cursor: default;
+}
+.component-popup [aria-selected="true"] {
+  background: var(--accent-soft);
+  color: var(--accent-soft-text);
+  /* Shown where the system's own colours take the background away. */
+  outline: 1px solid transparent;
+  outline-offset: -1px;
+}
+.component-popup-detail {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[aria-selected="true"] > .component-popup-detail { color: inherit; }
+.component-popup-note {
+  flex: none;
+  padding: 6px 10px 2px;
+  color: var(--dim);
+  font-size: 11px;
+  line-height: 16px;
+}
+.component-popup-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+@media (pointer: coarse), (max-width: 650px) {
+  .component-popup [role="option"] { min-height: 40px; align-items: center; }
+}
+@media (pointer: coarse) {
+  .component-popup-keys { display: none; }
+}
 .authoring-actions {
   display: flex;
   justify-content: flex-end;

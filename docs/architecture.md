@@ -1945,7 +1945,9 @@ message, so Safari blocked the new tab the app opened. The app takes those
 posts only from the frame's window and with the editor's session, which only
 the frame's first document was sent. Document actions and Save additionally
 require the current source revision and active user activation; port messages
-cannot authorize them. The frame is given nothing a component
+cannot authorize them. Save's key also goes over the port, and the app saves
+once both have arrived: the two ways have no common order, and only the port's
+comes after everything typed before it. The frame is given nothing a component
 in it could not already see. A frame that loads a second time has navigated
 itself (a note's code, or a link): the app closes its port and puts a new
 frame in its place, or stops the preview, with a notice, when it happens
@@ -2132,6 +2134,25 @@ its boundary map. Read-only notes offer neither control. The Insert block
 dialog lists the note's positions only while it is open, since they change
 with every keystroke.
 
+**Decision: a typed `<` lists the components a note can hold.** At the start
+of a top-level paragraph in an editable MDX note, `<` opens the list, letters
+narrow it, and Tab, Enter or a click inserts one. A component that shows a
+file (Drawing, Diagram, Document) lists the project's own files next, so its
+path is always one that exists. The frame draws the list, as only it knows
+where the caret is, and asks the parent for the component by the paragraph's
+position. The parent finds the paragraph in its own projection, takes the
+component and the path only from its own lists, and replaces the paragraph's
+source as one undo step, so undo returns the typed text. Escape, or a click in
+the text, closes the list until the line no longer starts with `<`. The list
+reads the line instead of tracking keys, so input methods and other people's
+edits need nothing of their own, and while it is closed a keystroke costs one
+look at the line's first character. Only the person's typing opens it: not a
+paste, a ticked task, undo or a newer version. Until the project's first
+download has every file, the list says so and takes in the files as they come.
+The text may not be editable for a moment while the component is made; the keys
+pressed then are kept and typed after it. Plain Markdown has no components, so
+the list never opens there.
+
 **Decision: the rendered view's editor takes the browser's caret before it acts
 on a key.** The frame edits prose with ProseMirror. In Chromium, a caret moved
 by a native key (an arrow, Home, End) reaches ProseMirror through a
@@ -2250,7 +2271,8 @@ can, and otherwise do nothing, so the keys typed next are never lost. Escape,
 then Tab or Shift+Tab within two seconds, moves focus on as the browser would
 (CodeMirror's convention), so the text is not a keyboard trap; a pointer
 press ends that window, and from a control inside an island, such as a
-table's scroll region, Tab moves on at once. Mod-Enter in a task item ticks or
+table's scroll region, Tab moves on at once. While the list a typed `<` opens
+is showing, Tab chooses from it and Escape only closes it. Mod-Enter in a task item ticks or
 unticks its box with the edit a click on the box makes, as Notion's shortcut
 does.
 

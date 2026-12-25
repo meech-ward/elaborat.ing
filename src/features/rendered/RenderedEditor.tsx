@@ -57,6 +57,7 @@ import { SANDBOX_ORIGIN, sandboxFrameUrl } from "./sandboxFrame";
 import { handleCodeCopyRequest } from '../../preview/codeClipboard';
 import {
   codeFenceFromParagraph,
+  componentFromParagraph,
   prepareFluidTransaction,
   fluidBlockPositionFrom,
   fluidPositionForSourceOffset,
@@ -103,7 +104,7 @@ import {
   encodeInlineInput,
   splitRichLeaf,
 } from "../document/structural";
-import { insertBlock, insertImages } from "./insertBlock";
+import { componentMarkup, insertBlock, insertImages } from "./insertBlock";
 import { imageFilesFromPayloads, type ImagePreview } from '../images/transport';
 import { MAX_IMAGE_PIXELS } from '../images/types';
 import type { ComponentEnvironment } from '../document/componentModules';
@@ -182,6 +183,8 @@ export type RenderedEditorProps = {
   allowedResourcePaths?: readonly string[];
   /** Listing metadata for insertion, not authority to open/edit a resource. */
   availableResourcePaths?: readonly string[];
+  /** More of the project's files are still to come. */
+  resourcePathsLoading?: boolean;
   onEditResource?: (path: string) => void;
   /** A link in the note was clicked (its href as written), while the click is still active. */
   onOpenLink?: (href: string) => void;
@@ -375,6 +378,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     onInsertImage,
     allowedResourcePaths,
     availableResourcePaths: availableResourcePathsProp,
+    resourcePathsLoading = false,
     onEditResource,
     onOpenLink,
     sandboxOrigin = SANDBOX_ORIGIN,
@@ -595,6 +599,19 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
       writeText: text => navigator.clipboard.writeText(text),
     });
   });
+  // Save's key comes twice, in either order: as a window post, which alone
+  // may save, and on the port, after everything typed before it. Saving at
+  // the post alone could leave out the last letters typed.
+  const saveKey = useRef<{ reached: number; waiting: { press: number; save: () => void } | null }>({ reached: 0, waiting: null });
+  const saveKeyReached = useCallback((press: unknown) => {
+    const key = saveKey.current;
+    if (typeof press !== 'number' || press <= key.reached) return;
+    key.reached = press;
+    const { waiting } = key;
+    if (!waiting || waiting.press > press) return;
+    key.waiting = null;
+    waiting.save();
+  }, []);
   const activatedDocumentAction = useEffectEvent((event: MessageEvent, frame: Window) => {
     const current = authority.current;
     const snapshot = latestDocument.current;
@@ -610,17 +627,24 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
       return;
     }
     if (message.kind !== 'shortcut' || message.key !== 's' || (!message.meta && !message.ctrl) || message.alt) return;
-    if (!active || current.identity !== documentId || current.path !== documentPath || current.format !== snapshot.format) return;
-    if (!matchesSnapshot) {
-      const accepted = acceptedFrameEdit.current;
-      if (accepted?.projection !== current || accepted.base !== snapshot ||
-        accepted.port !== portRef.current || current.epoch !== epoch.current) return;
-    }
-    if (externalFrame) onSave?.();
-    else frameRef.current?.dispatchEvent(new KeyboardEvent('keydown', {
-      key:'s',code:'KeyS',metaKey:message.meta,ctrlKey:message.ctrl,
-      bubbles:true,cancelable:true,
-    }));
+    const save = () => {
+      const current = authority.current;
+      const snapshot = latestDocument.current;
+      if (!active || !current || current.identity !== documentId || current.path !== documentPath || current.format !== snapshot.format) return;
+      if (current.text !== snapshot.text || current.revision !== snapshot.revision) {
+        const accepted = acceptedFrameEdit.current;
+        if (accepted?.projection !== current || accepted.base !== snapshot ||
+          accepted.port !== portRef.current || current.epoch !== epoch.current) return;
+      }
+      if (externalFrame) onSave?.();
+      else frameRef.current?.dispatchEvent(new KeyboardEvent('keydown', {
+        key:'s',code:'KeyS',metaKey:message.meta,ctrlKey:message.ctrl,
+        bubbles:true,cancelable:true,
+      }));
+    };
+    const press = message.press ?? 0;
+    if (saveKey.current.reached >= press) save();
+    else saveKey.current.waiting = { press, save };
   });
   // The handshake (docs/architecture.md, Component isolation): the frame's
   // first `ready`, a window post, is answered with one port of a new channel,
@@ -640,6 +664,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
       const channel = new MessageChannel();
       channel.port1.onmessage = (portEvent) => onPortMessage.current?.(portEvent);
       portRef.current = channel.port1;
+      saveKey.current = { reached: 0, waiting: null };
       // First on the port, before a render can go on it: the port is made
       // here, outside React, and a render committed earlier can post on it
       // before the next commit's effects run.
@@ -1018,8 +1043,9 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         kind: "authoring-paths",
         session,
         paths: availableResourcePaths ?? [],
+        loading: resourcePathsLoading || undefined,
       });
-  }, [availableResourcePaths, hasExposed, readyTick, session]);
+  }, [availableResourcePaths, resourcePathsLoading, hasExposed, readyTick, session]);
 
   // Resources follow the render (and every repost): the child keeps the
   // latest pixels for the current session/revision. The parent passes a
@@ -1337,7 +1363,10 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
       // post. The port cannot grant authority to persist or open a document.
       if ((event.data as { kind?: unknown } | null)?.kind === 'copy-code') return;
       if ((event.data as {kind?:unknown}|null)?.kind === 'document-embed-action') return;
-      if ((event.data as {kind?:unknown;key?:unknown}|null)?.kind === 'shortcut' && (event.data as {key?:unknown}).key === 's') return;
+      if ((event.data as {kind?:unknown;key?:unknown}|null)?.kind === 'shortcut' && (event.data as {key?:unknown}).key === 's') {
+        saveKeyReached((event.data as {press?:unknown}).press);
+        return;
+      }
       // The answer to an edit that changed nothing or was refused: a draft
       // hears of it by its id, and a text that sent its edit itself (a leaf
       // or a block of the note) by the range or block the edit named, so it
@@ -1707,7 +1736,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         }
         return;
       }
-      if (message.kind === "fluid-code-fence") {
+      if (message.kind === "fluid-code-fence" || message.kind === "fluid-component") {
         const before = authority.current;
         const snapshot = latestDocument.current;
         if (
@@ -1718,13 +1747,22 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           snapshot.revision !== before.revision
         )
           return;
-        const made = codeFenceFromParagraph(before, message.pos);
+        let made: (NonNullable<ReturnType<typeof codeFenceFromParagraph>> & { typed?: number }) | null = null;
+        try {
+          made = message.kind === "fluid-code-fence"
+            ? codeFenceFromParagraph(before, message.pos)
+            : componentFromParagraph(before, message.pos,
+                componentMarkup(snapshot.format, message, availableResourcePaths ?? [], before.components.catalog));
+        } catch (error) {
+          setEditNotice(notApplied(error instanceof Error ? error.message : String(error)));
+        }
         if (made) {
-          // The caret goes inside the new block. The source's own caret stays
-          // after the fence, so undo brings the typed opening back with the
-          // caret after it.
+          // The caret goes inside a new code block, or on the line after a
+          // new component. The source's own caret stays after what was typed,
+          // so undo brings that back with the caret after it.
           pendingFocus.current = { revision: snapshot.revision + 1, offset: made.focus };
-          const typed = { anchor: made.patch.to, head: made.patch.to };
+          const end = made.typed ?? made.patch.to;
+          const typed = { anchor: end, head: end };
           if (onPatch(snapshot.revision, [made.patch], { before: typed }) !== false) return;
           pendingFocus.current = null;
         }
@@ -2062,7 +2100,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     return () => {
       onPortMessage.current = null;
     };
-  }, [session]);
+  }, [saveKeyReached, session]);
 
   // While the person types in the source, the frame keeps its last good render.
   const safeComponentDisplay = exposed?.provisional && exposed.identity === documentId && exposed.path === documentPath &&

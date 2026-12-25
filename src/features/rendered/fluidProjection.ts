@@ -23,9 +23,10 @@ import {
   type ComponentSlot,
   type Instrumentation,
 } from "./instrumentation";
+import { gapOffset } from "./blocks";
 import { decodedBoundaries } from "./decodedBoundaries";
 import { fluidSchema } from "./fluidSchema";
-import { codeFenceOpener } from "./fluidCommands";
+import { codeFenceOpener, typedComponent } from "./fluidCommands";
 import { changeTo, rebaseSteps, sameMarkdownForm } from "./nearestForm";
 import { prepareComponentEnvironment, type ComponentEnvironment } from '../document/componentModules';
 import { COMPONENT_CATALOG } from '../document/componentCatalog';
@@ -617,7 +618,7 @@ export async function projectFluidSource(
         // A four-newline terminal gap becomes an inter-block blank paragraph
         // plus the typed terminal paragraph. Project both before typing, too.
         if (/^\s*$/.test(tail) && (tail.match(/\n/g)?.length ?? 0) >= 4)
-          gaps.set(tailFrom + 2, tailFrom + 2);
+          gaps.set(gapOffset(text, tailFrom), gapOffset(text, tailFrom));
       }
       const entries = [
         ...sourceChildren,
@@ -2154,6 +2155,44 @@ export function codeFenceFromParagraph(
       expected: projection.text.slice(root.from, root.to),
     },
     focus: root.from + open.length + 1,
+  };
+}
+
+/**
+ * A top-level paragraph that is only a typed component (`<Drawing flow`)
+ * becomes the block it names: its source is replaced by `markup`, and `focus`
+ * is the offset of the empty line after it, where writing goes on. `typed` is
+ * where the typed text ended, for undo. Null for any other node at `pos`.
+ */
+export function componentFromParagraph(
+  projection: FluidProjection,
+  pos: number,
+  markup: string,
+): { patch: SourcePatch; focus: number; typed: number } | null {
+  const root = projection.mapping.roots.find((entry) => entry.pos === pos);
+  if (!root || !typedComponent(root.node)) return null;
+  const { doc, text } = projection;
+  const newline = /\r\n|\n|\r/.exec(text)?.[0] ?? "\n";
+  const blank = (node: PMNode | null) => node?.type === fluidSchema.nodes.paragraph && node.content.size === 0;
+  // A new line at the end of a note that ends with a line break is written
+  // after three of them. Beside a block the third shows as an empty line, so
+  // it goes, unless an empty line already shows there.
+  const above = doc.resolve(pos).nodeBefore;
+  const third = /(?:\r\n|\n|\r(?!\n)){2}(\r\n|\n|\r)$/.exec(text.slice(0, root.from))?.[1] ?? "";
+  const extra = above && !blank(above) ? third.length : 0;
+  const from = root.from - extra;
+  const block = markup.replace(/\r\n|\r|\n/g, newline);
+  // Then the caret's empty line, in place of the blank lines there: two line
+  // breaks at the end of the note, or four, which show it before another
+  // block and also show the two empty lines a note can end with. With any
+  // other number beside a block, text typed there could not be written.
+  const [tail] = /^(?:[ \t]*(?:\r\n|\n|\r))*/.exec(text.slice(root.to))!;
+  const to = root.to + tail.length;
+  const last = !text.slice(to).trim() && tail.split("\n").length <= 4;
+  return {
+    patch: { from, to, insert: block + newline.repeat(last ? 2 : 4), expected: text.slice(from, to) },
+    focus: from + block.length + 2 * newline.length,
+    typed: root.to,
   };
 }
 

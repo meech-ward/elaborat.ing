@@ -38,6 +38,7 @@ import { createPortal, flushSync } from "react-dom";
 import { captureDraftsBeforeRender, setSourceDraftContext, finishSourceDraftRender, queueRangeEdit, queueComponentValueEdit, settleSourceDraft } from './sourceDrafts';
 import { FluidEditor } from "./fluidEditor";
 import { typeIn, typeInPlugin, type TypeIn } from "./typeIn";
+import { componentPopup } from "./componentPopup";
 import { TextSelection } from "prosemirror-state";
 import { mapThroughDoc } from "../features/document/writeIn";
 import { Note, Warning, Important, Instruction, SideBySide, SideBySideBlock, ExampleCard, Tabs, Tab, type SideBySideProps } from '../features/rendered/documentBlocks';
@@ -96,6 +97,9 @@ import {
   BlockPicker,
   RestoreAuthoringFocus,
   setAuthoringContext,
+  arePathsLoading,
+  getPaths,
+  insertableComponents,
   setAuthoringPaths,
   setCodeBlockHooks,
   settleDirectEdit,
@@ -264,7 +268,10 @@ if (location.protocol === "https:" || location.protocol === "http:") {
 // view switch) work while the keyboard is in the frame: the frame passes them
 // up instead of letting the frame or the browser act on them. The comment key
 // comments on the selection, or on the heading holding the caret; elsewhere it
-// is passed up too (it shows or hides the comments).
+// is passed up too (it shows or hides the comments). Save goes up twice: as a
+// window post, which shows the app that a person pressed it, and on the port,
+// where it comes after everything typed before it.
+let savePresses = 0;
 window.addEventListener(
   "keydown",
   (event) => {
@@ -283,9 +290,9 @@ window.addEventListener(
     if (key === 's' && !event.isTrusted) return;
     event.preventDefault();
     event.stopPropagation();
-    const message = { kind: "shortcut", session: activeSession, key, meta: event.metaKey, ctrl: event.ctrlKey, alt: event.altKey };
-    if (key === 's') postLinkToParent(message);
-    else postToParent(message);
+    const message = { kind: "shortcut", session: activeSession, key, meta: event.metaKey, ctrl: event.ctrlKey, alt: event.altKey, ...(key === "s" ? { press: ++savePresses } : {}) };
+    postToParent(message);
+    if (key === "s") postLinkToParent(message);
   },
   true,
 );
@@ -986,7 +993,18 @@ async function renderDocument(pending: PendingRender): Promise<void> {
           },
           message => postToParent((message as {kind?: unknown}).kind === 'rendered'
             ? {...message, epoch:shownEpoch} : message),
-          { codeFences: true, plugins: [typeInPlugin] },
+          {
+            codeFences: true,
+            plugins: [
+              typeInPlugin,
+              componentPopup({
+                components: insertableComponents,
+                paths: getPaths,
+                loading: arePathsLoading,
+                insert: (pos, element, path) => fluidEditor?.insertComponent(pos, element, path),
+              }),
+            ],
+          },
         ));
         setCodeBlockHooks({
           typed: () => editor.typedForCodeBlock,
@@ -1343,7 +1361,9 @@ function onParentMessage(event: MessageEvent): void {
     return;
   }
   if (message.kind === "authoring-paths") {
-    setAuthoringPaths(message.paths);
+    setAuthoringPaths(message.paths, message.loading);
+    // An open list of files shows them (componentPopup.ts).
+    fluidEditor?.view.updateState(fluidEditor.view.state);
     return;
   }
   if (message.kind === "resource-focus") {

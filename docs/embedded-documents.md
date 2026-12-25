@@ -15,7 +15,7 @@ are no URL, cross-project or heading-fragment embeds in this release.
 
 In an editable MDX note, right-click where the document belongs, choose
 **Document**, and select an existing note. Insert block offers the same
-choice. The inserted reference starts collapsed. Expand its title to load
+choice, and so does typing `<Document` on a line of its own. The inserted reference starts collapsed. Expand its title to load
 and edit the child, or open it separately from the header.
 
 - The child remains a separate file. Editing it inline changes its draft;

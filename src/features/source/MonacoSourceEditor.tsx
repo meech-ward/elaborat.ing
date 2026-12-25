@@ -319,6 +319,8 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
     const onHeadingKey = editor.createContextKey<boolean>("elaboratingOnHeading", false);
     const attachingKey = editor.createContextKey<boolean>("elaboratingAttaching", false);
     const headingAt = (lineNumber: number) => {
+      // Undo can take the last lines away before the cursor leaves them.
+      if (lineNumber > model.getLineCount()) return false;
       // Only a line that looks like a heading, or sits over an underline, is checked in full.
       const line = model.getLineContent(lineNumber);
       const next = lineNumber < model.getLineCount() ? model.getLineContent(lineNumber + 1) : "";
