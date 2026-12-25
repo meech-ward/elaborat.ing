@@ -11,7 +11,10 @@ CocoaPods.
 From this directory with Xcode selected, run
 
 ```sh
-swift format lint -s -r App UITests/Journeys.swift WorkspaceKit/Sources WorkspaceKit/Tests
+swift format lint -s -r --configuration .swift-format App UITests/Journeys.swift QA/BridgeSample.swift \
+  WorkspaceKit/Sources WorkspaceKit/Tests \
+  ../mobile/modules/workspace-navigation/ios/Workspace{ProjectController,EdgeControls}.swift
+bash QA/test-bridge.sh
 swift test --package-path WorkspaceKit -Xswiftc -warnings-as-errors
 swift test --package-path WorkspaceKit -c release -Xswiftc -warnings-as-errors
 xcodebuild -project Elaborating.xcodeproj -scheme Elaborating \
@@ -22,6 +25,10 @@ The default workspace is the build 4 mobile preview. Keep its HTTPS origin
 and bundle identifier intact for an upgrade. Switching to a different
 origin creates a different web storage partition. Keep any existing build
 with unsynced work installed until a tested migration is available.
+The separate public host is for sharing content. Paste an HTTPS project or
+share link into Open workspace link to open its path on the installed origin.
+Account callbacks always belong to the installed origin. The app does not
+claim the public site's Universal Links.
 
 ### Separate hardware test application
 
@@ -244,18 +251,25 @@ commands from `apple` on a Mac with an iOS 18.6 simulator runtime.
 export GUEST_DERIVED_DATA="$(mktemp -d)/Build"
 bash QA/build-guest.sh --simulator
 bash QA/test-recovery.sh
+bash QA/test-exports.sh
 ```
 
-The script creates a disposable iPhone 16 Pro Max simulator. To select
-another compatible runtime, set `RECOVERY_RUNTIME` to its identifier from
+Each script creates a disposable iPhone 16 Pro Max simulator. Run them
+sequentially so only one guest uses the loopback port. To select another
+compatible runtime, set `RECOVERY_RUNTIME` or `EXPORT_RUNTIME` to its identifier from
 `xcrun simctl list runtimes`. The simulator build needs no signing team.
 
 The tests stop the disposable simulator’s WebKit content process with a
-draft, comment sheet or fullscreen drawing open. They check the return
+draft, comment sheet, fullscreen drawing or backgrounded reader open. They check the return
 path, available draft actions and controls. The runner requires a single
 WebKit content process under that simulator’s launcher. It removes its
 own simulator on exit and leaves the log and result bundle in the printed
 results directory. The interruption tests are excluded from normal runs.
+
+The export tests observe a populated file in the disposable guest's
+temporary directory before checking that cancellation removes it. They
+also terminate the app with a share in progress and verify cleanup on
+relaunch. Neither test chooses a recipient or sends data.
 
 ### Interrupted Source edits on upgrade
 

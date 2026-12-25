@@ -31,6 +31,32 @@ A completed Back restores that entry. A cancelled gesture leaves the
 editor and history untouched. The appearance sheet applies changes through
 the existing appearance provider so it shares persistence and palettes.
 
+Each Apple scene can restore its last committed project path on the same
+workspace origin. A new incoming link takes precedence. Sign-in responses,
+shared invitations, query strings, fragments and unsaved contents have no
+place in the restoration activity. The workspace origin still owns WebKit
+storage, authentication and recovery. Public content links use the desktop
+host. Opening one in the app maps only its content path back to the installed
+origin. Changing either host requires separate upgrade and link checks.
+
+On a web content process exit, a clean editor may reopen automatically
+once in a minute. Wait for foreground if the scene is in the background.
+Preserve recovery choices for unfinished work. A request to leave with
+a draft must receive a matching local persistence acknowledgement before
+popping. Downloaded shares use per-operation folders under a per-launch
+directory. All windows share that launch identity. Sweep only abandoned
+exports and leave unrelated temporary files alone.
+
+**iPad navigation today.** The secondary navigation controller keeps the
+complete Projects to folder to file stack across size changes. A wide
+document also has a browsing sidebar with its own query and scroll position.
+This keeps the editor attached across compact, wide and Focus transitions.
+It also means that returning from the document shows a full-width folder
+and can restore a different list position from the sidebar. A persistent
+primary browser would need to transfer the selected folder, query, visible
+row and pending edits across collapse and expansion without duplicating
+the live editor. Track that work in the [task queue](tasks.md#small-things).
+
 A native Insert tap asks the editor for the current block boundary before
 dismissing the keyboard. The isolated preview can report a position for a
 pending request. Only the trusted top document can offer choices to Swift.

@@ -2,6 +2,12 @@
 
 Tasks ready for contributors and coding agents are in the [task queue](tasks.md).
 
+The [Swift iPhone and iPad app](apple-delivery.md) is in validation.
+Its UIKit navigation and shared editor must pass upgrade, recovery,
+account and device checks before it replaces the existing iOS build.
+Android continues to use the Expo host. The [parity plan](mobile-parity.md)
+tracks workbench behaviour shared with desktop and mobile web.
+
 The phases below are in order. Each phase ends with something that works end to end.
 Tasks marked **(open for contributors)** need only this repository, plus your
 own free Supabase project for anything that touches the database. They need no

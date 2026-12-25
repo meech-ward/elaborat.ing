@@ -741,6 +741,18 @@ See the scope for exact evidence and remaining host-specific checks.
 
 ## Small things
 
+- iPad sidebar follow-up. Keep one Projects and folder browsing position
+  in regular width, including when the detail is empty. Verify selection,
+  live drafts, folder search, scroll anchors and Back through collapse,
+  rotation, foreground restoration, Focus and a second window.
+
+- Apple delivery follow-up. Exercise the two-window scene restore after
+  system eviction, including a nested note, a changed account and an incoming
+  link. Verify real share extensions on a device. The loopback cancellation
+  and interrupted-export checks live in `apple/QA/test-exports.sh`.
+  Keep build 4's storage origin until a tested in-place upgrade preserves
+  unsynced work. See the [remaining release checks](apple-delivery.md#remaining-release-checks).
+
 - Restore upstream React, ReactNativeDependencies and Hermes dSYMs for iOS
   distribution. The December 11 TestFlight upload of 0.2.0 (3) succeeded with
   missing-symbol warnings; verify matching UUIDs and symbol upload so crashes

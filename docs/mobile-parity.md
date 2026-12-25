@@ -17,6 +17,19 @@ editing would also mean reproducing how an edit beside a custom component
 maps back to Markdown, how undo restores it and where a comment stays
 anchored. Each new editor feature would have to preserve those rules twice.
 
+### Cross-platform return and editing behaviour
+
+| Surface | Behaviour to preserve | Regression coverage |
+|---|---|---|
+| Swift | Projects opens a file list. A document pushes once. Changing Source or Rendered stays in place. Back can keep a local draft after persistence succeeds. | `apple/UITests/Journeys.swift` |
+| Compact web and Android workbench | A project opens its files. A direct file returns to its list. A followed link or search result returns to its explicit opener. | `tests/mobile/workbench.spec.ts` and `polish.spec.ts` |
+| Desktop | Writing in Rendered keeps Focus active. A plain link click shows choices. Command-click or Control-click follows it directly. | `tests/browser/focus.spec.ts` |
+| Shared conflict handling | List retained paths only when a copy exists. Saved versions sync with the project. Unsaved edits remain local. | `tests/browser/conflicts.spec.ts` and `sync.test.ts` |
+| Native comments | A preflight refusal leaves text editable. An uncertain submission keeps its identity and text for retry. | `mobileComments.test.ts` and the native comment journeys |
+
+Browser coverage checks the shared workbench. Run host-specific gestures,
+keyboard and upgrade checks separately on Android and iOS.
+
 For example, the iPhone presents the comment sheet and keyboard. The shared
 editor identifies the selected passage and saved revision, and the shared
 comment operation checks access when the person posts. For a Google Docs

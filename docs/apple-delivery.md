@@ -7,6 +7,10 @@ and upgrade comparisons. Swift Lab is an isolated guest experiment.
 
 ## Acceptance record
 
+The [local review follow-up](#local-review-follow-up) covers the changes
+after the signed candidate. Its simulator builds and unsigned archive
+have no effect on the hosted editor or TestFlight.
+
 The [mobile preview](https://mobile-preview.elaborat.ing) runs the editor
 from `ae1bdc4`. It includes [keyboard formatting in Source](#keyboard-formatting-in-source),
 [returning to a linked draft](#back-from-a-link-inside-a-note),
@@ -1871,6 +1875,48 @@ note field, pressed Command-A and typed `Apple`. UIKit showed
 `PineappleApple`. This reproduces lost key input outside the editor.
 It cannot establish whether every key reaches Source on a physical iPad.
 Keep the live hardware-key test open until that check passes.
+
+### Local review follow-up
+
+The shared editor changes beginning at `32b80f9` add scoped file opening,
+local draft acknowledgements, editable comment refusals and explicit
+return destinations. Keep the installed editor compatible during rollout.
+An older cached workbench still uses its boolean open acknowledgement
+and does not advertise Leave and keep draft.
+
+Local verification on iPhone 16 Pro Max, iOS 18.6, used a synthetic guest
+in a separate simulator. These are the checks to repeat for a release.
+
+| Scenario | Observed result |
+|---|---|
+| Stop WebKit on a drawing or a backgrounded clean reader | Reopened the file with working controls. A deterministic package test checks the one-minute restart limit. |
+| Stop WebKit during an edit or comment | The note retained its recovery and save path. Unfinished comment text remained available to copy. |
+| Leave a draft and terminate the app | Reopening showed the entered text and enabled Save. |
+| Follow a link | Button Back and swipe Back returned to the original note. View switching used one tap and kept the folder underneath. |
+| Post comments | Selection and caret survived dismissal, rotation worked, and an uncertain reply retried once. A rejected comment accepted replacement text and posted it. |
+| Manage project files | The file-management journey and the Projects to files to note hierarchy passed with the typed UIKit list. Search returned to its results. |
+| Share a copy | Before cleanup, an interrupted export remained after relaunch. The new tests observed populated exports and verified removal after cancellation and interrupted relaunch. They never selected a destination. |
+
+The 11-inch iPad Pro simulator on iPadOS 27.0 passed comment rotation,
+one-tap view switching, search and return, share cancellation and sidebar
+Focus. The first screenshot showed the Source and Insert circles touching
+the translucent sidebar. The control area now uses the visible detail pane.
+The repeat journey measures the gap and checks Focus through rotation.
+The keyboard journey also checked the active heading and controls in
+portrait and both landscape orientations.
+
+The separate public host is for outgoing content links and for paths pasted
+into Open workspace link. The existing installed host continues to own
+account callbacks and local storage. The unsigned archive check verifies
+the app identifier, both hosts, embedded bridge and absence of the guest
+bundle. It does not prove distribution signing or Universal Link delivery.
+
+The minimum deployment version is still iOS 16.4. Provider sign-in on this
+host requires iOS 17.4. Earlier versions offer email or password sign-in.
+The oldest runtime verified here is 18.6. Exercise the older fallback on
+a supported device before claiming coverage. Also check window restoration
+after system eviction, real share destinations and keyboard clearance on
+short windows. See [local verification](../apple/README.md#local-verification).
 
 ### Remaining release checks
 
