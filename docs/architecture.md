@@ -817,6 +817,10 @@ approach Hypothesis uses, rather than anything custom.
   context must still match around it, so a deleted quote detaches rather than
   moving onto text that looks a little like it.
 - A section comment quotes its heading line. A document comment has no selector.
+- In a rendered note, the button that comments on a heading or a selection sits
+  in the margin right of the text column, level with it, so it never covers a
+  place to click and write. Where the margin is narrow it is the icon alone.
+  An empty heading offers none.
 - A drawing comment uses the Excalidraw element ID, which is stable.
 - A comment that can no longer be found is shown as detached, at document
   level, with its original quote. Nothing is ever written into the source.
@@ -2095,7 +2099,36 @@ popovers close on the right-button release that opens the menu in Chromium
 and Firefox. The menu waits for typed edits to reach the source before using
 its boundary map. Read-only notes offer neither control. The Insert block
 dialog lists the note's positions only while it is open, since they change
-with every keystroke.
+with every keystroke. Paragraph opens a line at the chosen place (next
+decision) and leaves the note as it is until text is typed. The other blocks
+add only the line breaks that are missing around them.
+
+**Decision: a line can be open on screen before the note has it.** A click on
+blank space must give a place to type, a click must not change a note, and
+Markdown has no empty paragraph in most of those places. So the frame shows
+the empty line and sends nothing. The line and its first text go to the app as
+one step (`HeldLine`, `src/preview/fluidEditor.ts`). Leaving the line without
+text takes it out again, and nothing was dirty or saved. Undo on a line a
+click opened takes back the edit before it, since a click is no edit. A newer
+version of the note keeps the line if its place is still between two blocks.
+Positions the frame reports to the app leave the line out.
+
+A click beside or between blocks (`src/preview/blankClick.ts`) goes to:
+
+- the nearest place in the text beside it, or the empty line there;
+- a new line, below the last block, and between two blocks where the nearer
+  one holds no caret (a drawing, a table, a divider, a component, a picture
+  alone);
+- that object itself, selected, when the click is beside it. Text typed with an
+  object selected goes on a new line after it and never replaces it;
+- the words of a table's cell or a component's text, when the click is in the
+  cell or on their line.
+
+It does nothing in a read-only note, for a drag, with a modifier key, for a
+click that ended a selection or closed the frame's menu, or on a control. A tap
+is taken when the finger lifts, and only over the text column, so holding the
+phone does not open its keyboard. A note with nothing in it
+shows "Write something…" where the text goes.
 
 **Decision: a typed `<` lists the components a note can hold.** At the start
 of a top-level paragraph in an editable MDX note, `<` opens the list, letters
@@ -2113,7 +2146,8 @@ look at the line's first character. Only the person's typing opens it: not a
 paste, a ticked task, undo or a newer version. Until the project's first
 download has every file, the list says so and takes in the files as they come.
 The text may not be editable for a moment while the component is made; the keys
-pressed then are kept and typed after it. Plain Markdown has no components, so
+pressed then are kept and typed after it. The same goes for a typed code fence,
+whose block's editor takes them as it opens. Plain Markdown has no components, so
 the list never opens there.
 
 **Decision: the rendered view's editor takes the browser's caret before it acts
@@ -2141,7 +2175,7 @@ document wins, so an edit Markdown can hold is written as it always was. When
 none does, a way whose document equals the proposal after one small
 normalization, applied to both, is taken (`markdownForm`,
 `src/features/rendered/nearestForm.ts`): spaces and tabs at the start of a
-paragraph or heading are dropped, and spaces and tabs at the start or end of
+paragraph, a heading or a line in one are dropped, and spaces and tabs at the start or end of
 bold, italics or strikethrough move just outside them. Everything else must
 match: every other character, including a space between words or at the end
 of a paragraph and a line break, the formatting on it, a link's text, and
@@ -2151,6 +2185,14 @@ space typed at the start of a paragraph, changes nothing. Enter right before
 a space writes the new paragraph without it (`One.\n\nTwo.`), and a delete
 or a format change that leaves italics or bold ending in a space before a
 letter writes the space just outside them (`*a* b`).
+
+Some text has no plain form but an exact one with a character reference. Where
+bold or italics end in punctuation right against a letter, the letter is one
+(`**bold?**&#104;ere`), and the formatted text around the edit is written again
+(`formattedPatch`). A space at the end of a line the source wraps is `&#32;`,
+and a line break with no text left before it `&#10;`; both are plain again as
+soon as text is typed beside them. Ways to write an edit like these come after
+the plain ones, so they change nothing that could already be written.
 
 The editor then takes the document the source makes in place of its own. The
 app's acknowledgement of that edit carries the document and `nearest`; the
@@ -2201,7 +2243,13 @@ rule keeps each item's number. Two lists of one kind side by side, which
 Markdown would read as one, are written with different bullets (`-` then `*`)
 or delimiters (`.` then `)`): Enter on an empty middle item of a top-level
 list splits it that way around an empty paragraph, and joining the two again
-writes one list with the first one's marker. A nested list whose first item
+writes one list with the first one's marker. In a nested list that item moves
+out a level instead. Enter at the start of an item's later paragraph makes it
+the next item. In a quote, Enter at the start of a paragraph or heading puts
+the empty line outside the quote, and Enter on an empty line at its end leaves
+it. Where Markdown has no place for the line, as in a quote in a quote, Enter
+there does nothing. A list typed in an item right under one of its kind goes on
+in that one, as does a numbered list typed between two others. A nested list whose first item
 is empty is written after a blank line, since Markdown would read a bare
 marker under the parent's text as a heading underline or as more text; the
 blank line goes once the item has text.
@@ -2213,6 +2261,12 @@ makes one extra Enter in Source visible in Rendered, where that paragraph
 can be typed into, removed and undone. Ordinary prose keeps its existing
 four-newline convention. Rendered edits keep their existing canonical
 source spacing, and the object's exact source and identity stay unchanged.
+Enter on an empty line shows one more, held until text is typed on it, and
+Backspace or Delete takes an empty line out. A change among empty lines writes
+again only the white space between the two blocks around them
+(`blankLinesPatch`), whatever the number of line breaks there; one that adds
+blocks only inserts (`insertedBlocksPatch`). A divider at the start of a note
+is `***`, since `---` there would open frontmatter.
 
 **Decision: an island moves with the blocks around it, unchanged.** Enter,
 Tab, Shift+Tab and joins may move islands, and the serializer writes each from
@@ -2226,7 +2280,9 @@ crosses a protected object"). A multi-line island in a quote, or in an item
 indented with a tab, has no such copy: the list around it may change while it
 stays, but an edit that moves it is refused. Text typed or deleted beside an
 inline island at a line's edge, such as an image, is written at the island's
-source edge, inside its formatting.
+source edge, inside its formatting. Backspace or Delete in text right beside a
+block island selects it. Up on a selected first block, or Down on a selected
+last one, opens a line above or below it.
 
 **Decision: Tab and Shift+Tab keep the keyboard in the text.** While the
 rendered text has focus they move a list item in or out a level where they
@@ -2248,9 +2304,12 @@ heading the key does nothing. A break at the end of a paragraph has no
 Markdown form, so the frame shows it but sends nothing until text is typed
 after it, then sends the break and the text as one step. Backspace, undo, a
 key that moves the caret or splits, a click elsewhere or leaving the editor
-takes it out again, locally. An edit that leaves a sent break at the end of
+takes it out again, locally. An edit that leaves a break at the end of
 its paragraph, such as deleting the text after it, goes without the break,
-which the frame keeps showing while the caret is just after it.
+which the frame keeps showing while the caret is just after it. That holds for
+a line break the source wraps its text with too. Enter right before either
+kind of break, or right after a hard one, takes it out and makes two paragraphs
+of the two lines (`lineBreakEnter`).
 
 **Decision: Backspace, Delete and Shift+Tab join and lift list items, and a
 lift goes as one step.** Delete at the end of an item's text joins the text
@@ -2261,7 +2320,8 @@ empty first line that Enter leaves at the end of an item with a nested list or
 code block joins it back into the item above when that item ends in a
 paragraph, and otherwise lifts it out of the list. Every key the base keymap
 binds to Backspace or Delete (with Shift or Mod, and Ctrl+H or Ctrl+D on
-macOS) does the same. A lifted item's nested list joins the items after it,
+macOS) does the same. Backspace in an empty heading, or at the start of a
+heading that is the first block, makes it a paragraph. A lifted item's nested list joins the items after it,
 which would otherwise be two lists of one kind side by side. The app checks
 each step of an edit on its own, and a lift's first steps can pass through
 documents it cannot write, so a lift of more than one step goes as one step
@@ -2360,7 +2420,10 @@ for the new text. The app refuses a line break in text that is one line of
 the source, so a cell edit can never add rows. When an edit a text sent
 itself changes nothing or is refused, the app answers with `edit-settled`,
 naming its revision and its range or block, so the text can send again; a
-refused one shows the note's own text again unless more was typed.
+refused one shows the note's own text again unless more was typed. An empty
+cell takes text like any other: it has an empty place where Format would start
+its text (`emptyCells` in `src/features/rendered/instrumentation.ts`), and
+typing there changes nothing else in the row.
 
 **Decision: typing in a note renders and stores only that note's session.**
 Each change the file store reports says what it touched (`fileStore.ts`):
