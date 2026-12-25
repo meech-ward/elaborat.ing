@@ -5,7 +5,7 @@ import { useEffect, useState } from "react"
  * (the code editor, the rendered note, the compare view). It loads once; a
  * failed load (a file missing after a deploy, or no connection before the
  * service worker has cached it) is let go, so the next use tries again. Only
- * Firefox then asks for the file again (`loadPageAgain`).
+ * Firefox then asks for a script again (`loadPageAgain`).
  */
 export type ModuleLoader<T> = {
   load(): Promise<T>
@@ -19,7 +19,7 @@ export function moduleLoader<T extends object>(load: () => Promise<T>): ModuleLo
   let loading: Promise<T> | null = null
   let module: T | null = null
   const start = () => {
-    loading ??= load().then(
+    loading ??= (failedStyles.size ? loadStylesAgain().then(load) : load()).then(
       (value) => {
         module = value
         return value
@@ -40,6 +40,27 @@ export function moduleLoader<T extends object>(load: () => Promise<T>): ModuleLo
   }
 }
 
+/**
+ * Stylesheets that did not load. Vite asks for each only once, and then shows
+ * the part that needs it without it, so the next part to load asks again first.
+ */
+const failedStyles = new Set<HTMLLinkElement>()
+if (typeof window !== "undefined") {
+  window.addEventListener("error", ({ target }) => {
+    if (target instanceof HTMLLinkElement && target.rel === "stylesheet") failedStyles.add(target)
+  }, true)
+}
+
+function loadStylesAgain(): Promise<unknown> {
+  return Promise.all([...failedStyles].map((link) => new Promise<void>((resolve, reject) => {
+    const again = link.cloneNode() as HTMLLinkElement
+    again.onload = () => resolve()
+    again.onerror = () => reject(new Error(`Unable to preload CSS for ${link.href}`))
+    failedStyles.delete(link)
+    link.replaceWith(again)
+  })))
+}
+
 // As the page starts to leave for another document (a reload, another
 // address, a link to another site), Firefox stops its downloads, and a module
 // still loading fails while the page is on screen. That failure is not shown:
@@ -50,8 +71,8 @@ export function moduleLoader<T extends object>(load: () => Promise<T>): ModuleLo
 // asks again for what failed as it left.
 let leaving = false
 const onReturn = new Set<() => void>()
-/** How Firefox, Chromium and Safari say a module did not load. */
-const MODULE_NOT_LOADED = /dynamically imported module|Importing a module script failed/
+/** How Firefox, Chromium and Safari say a module did not load, and Vite that its stylesheet did not. */
+const MODULE_NOT_LOADED = /dynamically imported module|Importing a module script failed|Unable to preload CSS/
 if (typeof window !== "undefined") {
   window.addEventListener("beforeunload", () => {
     leaving = true
@@ -72,17 +93,26 @@ if (typeof window !== "undefined") {
   })
 }
 
+/** Whether the app answers within a few seconds, asked once for everyone who wants to know. */
+let reaching: Promise<boolean> | null = null
+function reached(): Promise<boolean> {
+  reaching ??= fetch(import.meta.env.BASE_URL, { method: "HEAD", cache: "no-store", signal: AbortSignal.timeout(5_000) })
+    .then((answer) => answer.ok, () => false)
+    .finally(() => { reaching = null })
+  return reaching
+}
+
 /**
  * Chromium and Safari remember until the page loads again that a module did
  * not load, and answer from that. So once Try again has failed too, the page
- * loads again, if the app can be reached. What was typed is kept on this
- * device, and the browser asks first when it is not stored yet.
+ * loads again, if the app can be reached and the person still wants the part.
+ * What was typed in a file is kept on this device, and the browser asks first
+ * when something is not stored yet, as with a comment being written.
  */
-async function loadPageAgain() {
+async function loadPageAgain(wanted: AbortSignal) {
   // Not in a frame: a note's is replaced by the app, a chat's belongs to the chat.
   if (window !== window.top) return
-  const reached = await fetch(import.meta.env.BASE_URL, { method: "HEAD", cache: "no-store" }).then((answer) => answer.ok, () => false)
-  if (reached) window.location.reload()
+  if (await reached() && !wanted.aborted) window.location.reload()
 }
 
 /**
@@ -96,25 +126,26 @@ export function useModule<T extends object>(loader: ModuleLoader<T>, wanted: boo
   const pressed = state.pressed === attempt
   useEffect(() => {
     if (!wanted || module) return
-    let alive = true
+    /** Aborted once this attempt is no longer the one on screen. */
+    const control = new AbortController()
     const again = () => setState((current) => ({ ...current, attempt: current.attempt + 1 }))
     loader.load().then(
       (loaded) => {
-        if (alive) setState((current) => ({ ...current, module: loaded, error: null }))
+        if (!control.signal.aborted) setState((current) => ({ ...current, module: loaded, error: null }))
       },
       (error: unknown) => {
-        if (!alive) return
+        if (control.signal.aborted) return
         if (leaving) {
           onReturn.add(again)
           return
         }
         const message = error instanceof Error ? error.message : String(error)
         setState((current) => ({ ...current, error: message }))
-        if (pressed && MODULE_NOT_LOADED.test(message)) void loadPageAgain()
+        if (pressed && MODULE_NOT_LOADED.test(message)) void loadPageAgain(control.signal)
       },
     )
     return () => {
-      alive = false
+      control.abort()
       onReturn.delete(again)
     }
   }, [attempt, loader, module, pressed, wanted])

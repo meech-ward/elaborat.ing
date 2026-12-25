@@ -78,6 +78,9 @@ export class ProjectSync {
   private listeners = new Set<(event: SyncEvent) => void>()
   private readonly imageTransfers = new Map<string, import("./cacheRemoteImages").ImageTransfer>()
 
+  /** The newest revision each project's title, role and archived state were taken from: a list on its way can be from before what the person just changed. */
+  private readonly described = new Map<string, number>()
+
   constructor(
     private readonly db: ProjectDatabase,
     private readonly remote: ProjectRemote,
@@ -184,6 +187,10 @@ export class ProjectSync {
    * removes it while a refresh is on its way.
    */
   private async updateDetails(projectId: string, entry: RemoteProject | null, deleted = false): Promise<void> {
+    if (entry) {
+      if (entry.revision < (this.described.get(projectId) ?? 0)) return
+      this.described.set(projectId, entry.revision)
+    }
     const updated = await this.updateProject(projectId, (current) => {
       if (!entry) return { ...current, syncError: deleted || current.syncError === "deleted" ? "deleted" : "access-lost", syncErrorDetail: null }
       const resumed = (current.syncError === "archived" && !entry.archived_at) || (current.syncError === "access-lost" && canEdit(entry.role))
@@ -348,6 +355,7 @@ export class ProjectSync {
           })
         } else if (step.kind === "rename") {
           const summary = await this.remote.renameProject(projectId, step.title)
+          this.described.set(projectId, summary.revision)
           await this.updateProject(projectId, (project) => ({
             ...project,
             title: summary.title,

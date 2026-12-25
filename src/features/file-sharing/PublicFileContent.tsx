@@ -2,6 +2,7 @@ import { useCallback, useRef, useState } from 'react'
 import { Link, useRouterState } from '@tanstack/react-router'
 import {LazyComponentTargetNotice} from '../component-links/LazyComponentTargetNotice'
 import { Download, MessageSquare, MessageSquarePlus } from 'lucide-react'
+import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { ReadingScope } from '@/features/appearance'
@@ -98,8 +99,10 @@ export function PublicFileContent({token, bundle, view, onUnavailable, onRequest
         <SharedFileRenderer onReadFile={onReadFile} onRequestImages={onRequestImages} onPress={() => setDisplaying(false)} bundle={bundle} file={root} comments={discussion.comments} apiRef={discussion.apiRef} onOpenEmbedded={setSeparate} bottomInset={72}
           place={discussion.readingPlace} onPlaceShown={discussion.readingPlaceShown} registerSnapshot={registerSnapshot} />
       </section>
-      <div className="pointer-events-none absolute inset-x-3 bottom-[max(12px,env(safe-area-inset-bottom))] z-20 flex items-end justify-between gap-3 sm:inset-x-4">
-        <div className="pointer-events-auto flex h-11 min-w-0 max-w-[calc(100%_-_7rem)] items-center gap-3 rounded-panel border border-border bg-panel/95 px-3 text-xs shadow-panel backdrop-blur-sm">
+      <div className="pointer-events-none @container absolute inset-x-3 bottom-[max(12px,env(safe-area-inset-bottom))] z-20 flex items-end justify-between gap-3 sm:inset-x-4">
+        <div className={cn("pointer-events-auto flex h-11 min-w-0 max-w-[calc(100%_-_7rem)] items-center gap-3 rounded-panel border border-border bg-panel/95 px-3 text-xs shadow-panel backdrop-blur-sm",
+          // Between the two ends of this bar are a picture's zoom controls (ZoomablePicture), 246px wide.
+          !note && "@min-[820px]:max-w-[calc(50%_-_8.75rem)]")}>
           <Link to="/" className="shrink-0 font-semibold text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">elaborat.ing</Link>
           <span className="hidden min-w-0 truncate text-muted-foreground sm:block" title={root.path}>{root.path.split('/').pop()}</span>
           <span className="sr-only">Shared file, read only{bundle.share.archived ? '. This project is archived. Comments are read only.' : ''}</span>

@@ -4,7 +4,6 @@ import {
   useContext,
   useEffect,
   useMemo,
-  useRef,
   useState,
 } from "react";
 import type { ReactNode } from "react";
@@ -17,9 +16,11 @@ import type { Appearance, AppearanceSetting, ColorMode, ColorScheme, ThemeName }
 import "./themes.css";
 import "./palettes.css";
 import {
+  parseReadingChoices,
   readReading,
   resetReading,
   READING_STORAGE_KEY,
+  type ReadingChoices,
   type ReadingPreferences,
 } from "./reading";
 
@@ -58,6 +59,16 @@ function readStoredReading(): ReadingPreferences {
   }
 }
 
+/** The settings the stored record has (an older version of the app leaves out ones it does not know), or null without one. */
+function readStoredChoices(): ReadingChoices | null {
+  try {
+    const raw = window.localStorage.getItem(READING_STORAGE_KEY);
+    return raw == null ? null : parseReadingChoices(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
 const DARK_QUERY = "(prefers-color-scheme: dark)";
 
 function deviceScheme(): ColorScheme {
@@ -83,9 +94,12 @@ export function AppearanceProvider({
   mode?: ColorMode;
   persist?: boolean;
 }) {
-  const [setting, setSetting] = useState<AppearanceSetting>(() => {
+  // `changed`: by the person, in this tab. Only that is saved. A tab that has
+  // just opened, or one with another version of the app, would write its own
+  // form of the settings over what was chosen elsewhere.
+  const [{ setting, changed: settingChanged }, setSettingState] = useState<{ setting: AppearanceSetting; changed?: boolean }>(() => {
     const stored = readStoredSetting();
-    return startMode ? { ...stored, mode: startMode } : stored;
+    return { setting: startMode ? { ...stored, mode: startMode } : stored };
   });
   const [device, setDevice] = useState<ColorScheme>(deviceScheme);
   // Follow the device while the page is open, for the System mode.
@@ -100,47 +114,46 @@ export function AppearanceProvider({
     () => ({ theme: setting.theme, scheme: setting.mode === "system" ? device : setting.mode }),
     [setting, device],
   );
-  const [reading, setStoredReading] = useState<ReadingPreferences>(readStoredReading);
+  const [{ reading, changed: readingChanged }, setReadingState] = useState<{ reading: ReadingPreferences; changed?: boolean }>(() => ({ reading: readStoredReading() }));
   const setReading = useCallback(
-    (next: ReadingPreferences) => setStoredReading((current) => ({ ...current, ...next })),
+    (next: ReadingPreferences) => setReadingState((current) => ({ reading: { ...current.reading, ...next }, changed: true })),
     [],
   );
   const resetReadingPreferences = useCallback(
-    () => setStoredReading(resetReading()),
+    () => setReadingState({ reading: resetReading(), changed: true }),
     [],
   );
 
-  // Settings changed in another tab show here too. They are not saved again:
-  // two versions of the app, open side by side, would each write their own
-  // form of them in answer to the other's, without end.
-  const elsewhere = useRef<{ setting: AppearanceSetting | null; reading: ReadingPreferences | null }>({ setting: null, reading: null });
+  // Settings changed in another tab show here too.
   const follows = persist && startMode === undefined;
   useEffect(() => {
     if (!follows) return;
-    const follow = ({ key, storageArea }: StorageEvent) => {
-      if (storageArea !== window.localStorage) return;
-      if (key === null || key === APPEARANCE_STORAGE_KEY) setSetting((elsewhere.current.setting = readStoredSetting()));
-      if (key === null || key === READING_STORAGE_KEY) setStoredReading((elsewhere.current.reading = readStoredReading()));
+    const follow = ({ key }: StorageEvent) => {
+      if (key === null || key === APPEARANCE_STORAGE_KEY) setSettingState({ setting: readStoredSetting() });
+      if (key === null || key === READING_STORAGE_KEY) {
+        const stored = readStoredChoices();
+        setReadingState((current) => ({ reading: stored ? { ...current.reading, ...stored } : resetReading() }));
+      }
     };
     window.addEventListener("storage", follow);
     return () => window.removeEventListener("storage", follow);
   }, [follows]);
 
   useEffect(() => {
-    if (!persist || reading === elsewhere.current.reading) return;
+    if (!persist || !readingChanged) return;
     try {
       window.localStorage.setItem(READING_STORAGE_KEY, JSON.stringify(reading));
     } catch {
       /* Keep in-memory preferences when storage is unavailable. */
     }
-  }, [persist, reading]);
+  }, [persist, reading, readingChanged]);
 
   const setTheme = useCallback((theme: ThemeName) => {
-    setSetting((prev) => (prev.theme === theme ? prev : { ...prev, theme }));
+    setSettingState((prev) => (prev.setting.theme === theme ? prev : { setting: { ...prev.setting, theme }, changed: true }));
   }, []);
 
   const setMode = useCallback((mode: ColorMode) => {
-    setSetting((prev) => (prev.mode === mode ? prev : { ...prev, mode }));
+    setSettingState((prev) => (prev.setting.mode === mode ? prev : { setting: { ...prev.setting, mode }, changed: true }));
   }, []);
 
   /** An explicit light or dark, leaving System. */
@@ -152,7 +165,7 @@ export function AppearanceProvider({
   );
 
   useEffect(() => {
-    if (!persist || setting === elsewhere.current.setting) return;
+    if (!persist || !settingChanged) return;
     try {
       window.localStorage.setItem(
         APPEARANCE_STORAGE_KEY,
@@ -161,7 +174,7 @@ export function AppearanceProvider({
     } catch {
       // Storage unavailable (private mode, quota, disabled): keep in-memory state.
     }
-  }, [persist, setting]);
+  }, [persist, setting, settingChanged]);
 
   // The palette's colours are CSS variables selected by these attributes
   // (palettes.css); the dark class drives Tailwind's dark: variant.

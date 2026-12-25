@@ -533,6 +533,72 @@ test.describe('with two fingers', () => {
   })
 })
 
+test.describe('on a computer', () => {
+  const NORMAL = scene(box('a0', 0, 300), { ...box('a1', 500, 300), x: 700 })
+  async function openDrawing(page: Page, path = 'normal.excalidraw') {
+    await setup(page, { path, content: NORMAL })
+    await page.goto(link())
+    const image = page.getByRole('img', { name: `Shared drawing ${path}` })
+    await expect(image).toBeVisible({ timeout: 20_000 })
+    return { image, area: page.getByRole('group', { name: 'Shared drawing', exact: true }), zoom: page.getByRole('group', { name: 'Zoom', exact: true }) }
+  }
+
+  test('a drawing zoomed as far as it goes stays where it is scrolled to, and the keys go on working on its buttons', async ({ page }) => {
+    await page.emulateMedia({ colorScheme: 'light' })
+    const { image, area, zoom } = await openDrawing(page)
+    const largest = zoom.getByRole('button', { name: 'Zoom in' })
+    await largest.focus()
+    for (let press = 0; press < 14; press++) await page.keyboard.press('Enter')
+    await expect(largest).toBeDisabled()
+    await expect(largest).toBeFocused()
+    await page.keyboard.press('+')
+    await area.evaluate(element => element.scrollTo(0, 0))
+    const source = await image.getAttribute('src')
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await expect(image).not.toHaveAttribute('src', source!)
+    expect(await area.evaluate(element => [element.scrollLeft, element.scrollTop])).toEqual([0, 0])
+    await page.keyboard.press('0')
+    await expect.poll(() => area.evaluate(element => element.scrollHeight <= element.clientHeight)).toBe(true)
+  })
+
+  test('a drawing zoomed all the way out still fits after the window gets smaller, and can be seen in a very low one', async ({ page }) => {
+    await page.setViewportSize({ width: 800, height: 1000 })
+    const { image, area, zoom } = await openDrawing(page)
+    await zoom.getByRole('button', { name: 'Zoom in' }).click()
+    await zoom.getByRole('button', { name: 'Zoom out' }).click()
+    await expect(zoom.getByRole('button', { name: 'Zoom out' })).toBeDisabled()
+    await page.setViewportSize({ width: 500, height: 600 })
+    await expect.poll(() => area.evaluate(element => [element.scrollWidth <= element.clientWidth, element.scrollHeight <= element.clientHeight])).toEqual([true, true])
+    // A small screen at 400% zoom.
+    await page.setViewportSize({ width: 320, height: 150 })
+    await expect.poll(async () => (await image.boundingBox())!.height).toBeGreaterThan(100)
+  })
+
+  for (const width of [860, 1000, 1280])
+    test(`a long file name leaves the zoom buttons free at ${width} px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 })
+      const { zoom } = await openDrawing(page, 'plans/Customer onboarding and billing with every error path, second revision after the review.excalidraw')
+      await zoom.getByRole('button', { name: 'Zoom in' }).click()
+      await expect(zoom.getByRole('button', { name: 'Zoom out' })).toBeEnabled()
+      expect(await zoom.evaluate(group => [...group.querySelectorAll('button')].map(button => {
+        const { x, y, width, height } = button.getBoundingClientRect()
+        return button.contains(document.elementFromPoint(x + 2, y + height / 2)) && button.contains(document.elementFromPoint(x + width - 2, y + height / 2))
+      }))).toEqual([true, true, true, true])
+    })
+
+  test('a pinch on a trackpad in Safari zooms a drawing', async ({ page }) => {
+    const { image, area } = await openDrawing(page)
+    const before = await width(image)
+    // Only Safari sends these events, so the test makes them.
+    await area.evaluate(element => {
+      const { x, y } = element.querySelector('img')!.getBoundingClientRect()
+      for (const [type, scale] of [['gesturestart', 1], ['gesturechange', 1.5], ['gesturechange', 2]] as const)
+        element.dispatchEvent(Object.assign(new Event(type, { bubbles: true, cancelable: true }), { scale, clientX: x + 10, clientY: y + 10 }))
+    })
+    await expect.poll(async () => Math.abs(await width(image) - before * 2)).toBeLessThan(3)
+  })
+})
+
 test('a shared drawing is dark in dark mode, as its canvas is', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'light' })
   await setup(page, { path: 'tall.excalidraw', content: TALL, view: {} })

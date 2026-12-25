@@ -277,16 +277,20 @@ export class ProjectLibrary {
     await this.load()
   }
 
-  /** Take in the server's list. Its answer can be from before what the person changed meanwhile, which stands. */
-  private async list(ask: () => Promise<RemoteProject[]>): Promise<void> {
+  /** Ask the server for a list, with what the person changed meanwhile: the answer can be from before that, and what they did stands. */
+  private async listed<T>(ask: () => Promise<T[]>): Promise<{ list: T[]; since: ReadonlyMap<string, RemoteProject | null> }> {
     const since = new Map<string, RemoteProject | null>()
     this.listings.add(since)
     try {
-      const listed = await ask()
-      this.catalog = [...listed.filter((entry) => !since.has(entry.id)), ...[...since.values()].filter((entry) => entry !== null)]
+      return { list: await ask(), since }
     } finally {
       this.listings.delete(since)
     }
+  }
+
+  private async listProjects(ask: () => Promise<RemoteProject[]>): Promise<void> {
+    const { list, since } = await this.listed(ask)
+    this.catalog = [...list.filter((entry) => !since.has(entry.id)), ...[...since.values()].filter((entry) => entry !== null)]
   }
 
   /** A project as the server just changed it for the person, or null when it is no longer theirs. */
@@ -298,7 +302,7 @@ export class ProjectLibrary {
   /** Ask the server for the account's projects and pull changes into those on this device. */
   async refresh(): Promise<void> {
     try {
-      await this.list(() => this.sync.refresh())
+      await this.listProjects(() => this.sync.refresh())
       this.set({ offline: false })
     } catch (error) {
       if (!(error instanceof RemoteError) || error.kind !== "network") throw error
@@ -347,7 +351,7 @@ export class ProjectLibrary {
     if (!entry) {
       try {
         // Opening a requested project must not await pulls of unrelated projects.
-        await this.list(() => this.remote.listProjects(signal))
+        await this.listProjects(() => this.remote.listProjects(signal))
         this.set({ offline: false })
       } catch (error) {
         if (!(error instanceof RemoteError) || error.kind !== "network") throw error
@@ -422,8 +426,9 @@ export class ProjectLibrary {
   /** Ask the server for the invitations waiting for this account. Offline, the last ones stay. */
   async refreshInvitations(): Promise<void> {
     try {
-      const listed = await this.remote.listInvitations()
-      this.set({ invitations: listed.map((entry) => ({ projectId: entry.project_id, title: entry.title, role: entry.role })), offline: false })
+      const { list, since } = await this.listed(() => this.remote.listInvitations())
+      const open = list.filter((entry) => !since.has(entry.project_id))
+      this.set({ invitations: open.map((entry) => ({ projectId: entry.project_id, title: entry.title, role: entry.role })), offline: false })
     } catch (error) {
       if (!(error instanceof RemoteError) || error.kind !== "network") throw error
       this.set({ offline: true })
