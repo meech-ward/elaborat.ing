@@ -73,8 +73,9 @@ Reading settings. Where the browser stores nothing, they last until the page
 closes. **Reset to how it was shared** removes them. A drawing's or diagram's
 own page offers only the full-height setting. Scrolling the note leaves the
 panel open, and pressing the note closes it. What is being read stays in place
-as the settings change, inside tables, components and drawings too. A drawing
-in a component's own dialog never takes its full height, so the dialog fits.
+as the settings change, inside tables, components and drawings too, but not
+yet inside an embedded document. A drawing in a component's own dialog never
+takes its full height, so the dialog fits.
 
 The link stores only these settings, checked by name and value in the database,
 and they travel beside the file's identity, before any file. They are not part

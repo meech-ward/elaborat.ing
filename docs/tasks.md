@@ -745,6 +745,10 @@ See the scope for exact evidence and remaining host-specific checks.
   own. It needs a mark on those paragraphs from the renderer, not CSS alone.
 - A drawing's or diagram's own link page has no zoom, so a very wide one is hard
   to read on a phone.
+- A reader inside an embedded document loses their place when a reading
+  setting changes: its frame is as tall as its content, so it cannot tell what
+  is in the window. The outer note would have to scroll by what the embedded
+  frame says its text moved (`holdReadingPlace`, `src/preview/readingPosition.ts`).
 - After a part of the app fails to download, Try again asks again only in
   Firefox. Chromium and WebKit remember the failure until the page reloads
   (`src/lib/moduleLoader.ts`). Seen with the shared file viewer.

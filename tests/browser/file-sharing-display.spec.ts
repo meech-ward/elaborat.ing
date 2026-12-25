@@ -221,7 +221,9 @@ const PLACES = `# Shared guide\n\nBefore.\n\n| Step | What happens | Notes |\n|-
 for (const [name, label, find, at] of [
   ['a row of a long table', 'Wide tables', (note: Locator) => note.locator('tr', { hasText: 'Row 25,' }), 5],
   ['a paragraph inside Tabs, below a drawing', 'Full-height drawings and diagrams', (note: Locator) => note.getByText('Inside 5,', { exact: false }), 5],
-  ['the lower half of a drawing that is cut off', 'Full-height drawings and diagrams', (note: Locator) => note.locator('[data-resource-pixels="last.excalidraw"]'), -300],
+  ['a drawing that is cut off, with its top out of sight', 'Full-height drawings and diagrams', (note: Locator) => note.locator('[data-resource-pixels="last.excalidraw"]'), -60],
+  ['a paragraph with the end of a drawing above it', 'Full-height drawings and diagrams', (note: Locator) => note.getByText('Inside 1,', { exact: false }), 60],
+  ['a paragraph with the lower half of a drawing above it', 'Full-height drawings and diagrams', (note: Locator) => note.getByText('Inside 1,', { exact: false }), 240],
 ] as const) {
   test(`${name} stays in place when the view changes`, async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 })

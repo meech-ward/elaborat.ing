@@ -149,8 +149,10 @@ export function holdReadingPlace(view: EditorView): () => void {
   const block = objectBlockAt(view, reading.position, Math.max(0, view.dom.getBoundingClientRect().top) + 1);
   if (!block) return () => restoreReadingPosition(view, reading);
   const { top, bottom, height } = block.getBoundingClientRect();
-  // With most of a row or paragraph above the window, what follows it is being read.
-  const past = top < 0 && bottom < height / 2 && !block.hasAttribute('data-resource-pixels');
+  // With most of a row or paragraph above the window, what follows it is being
+  // read. So it is when a drawing, however tall, no longer fills half the window.
+  const all = block.hasAttribute('data-resource-pixels') ? view.dom.ownerDocument.documentElement.clientHeight : height;
+  const past = top < 0 && bottom < all / 2;
   return () => {
     const box = block.getBoundingClientRect();
     const scroller = view.dom.ownerDocument.scrollingElement;
