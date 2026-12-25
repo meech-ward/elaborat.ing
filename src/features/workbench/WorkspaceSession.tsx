@@ -1,9 +1,10 @@
 import {LazyComponentTargetNotice} from '../component-links/LazyComponentTargetNotice';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type ComponentProps } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type ComponentProps } from "react";
 import type { OperationSession } from "./operationSession";
 import type { DocumentEmbedSessions, EmbeddedDocumentView } from "./documentEmbeds";
 import { Banner, BannerAction, EDITOR_VIEWS, SplitPanes, commandShortcut, confirmAction, isApplePlatform, type EditorView, type MenuEntry } from "@/features/design-system";
 import { FileHeader } from "./FileHeader";
+import { FileStatusContext } from "./fileStatus";
 import { isStaleCleanDraft } from "./draftPersistence";
 import { useMobileSource } from "./useMobileSource";
 import { useCompactWorkbench } from "./compactWorkbench";
@@ -20,7 +21,7 @@ import type { WriteIn } from "@/features/document/writeIn";
 import { LazyRenderedEditor, preloadRenderedEditor } from "./LazyRenderedEditor";
 import type { NotePlace, RenderedPatchOptions } from "../source/renderedHistory";
 import { LocalConflictError } from "@/features/project-storage/fileStore";
-import type { ConflictChoice } from "@/features/project-storage/sync";
+import type { ConflictChoice, ConflictResolution } from "@/features/project-storage/sync";
 import { ConflictBanner } from "./ConflictBanner";
 import type { WorkspaceStore } from "./workspaceStore";
 import { createDocumentStore, type StoreState } from "@/lib/documentStore";
@@ -159,7 +160,7 @@ export function WorkspaceSession(props: ComponentProps<typeof OrdinaryWorkspaceS
 }
 
 type Mode = EditorView;
-const NO_REVIEW: LocalReviewSnapshot = { review: null, document: null, baseRevision: null, busy: false, keeping: false, kept: true, error: null, durability: "browser", ready: true, loading: false, completedReview: null, sharedReview: null };
+const NO_REVIEW: LocalReviewSnapshot = { review: null, document: null, baseRevision: null, busy: false, keeping: false, kept: true, error: null, readUnavailable: false, durability: "browser", ready: true, loading: false, completedReview: null, sharedReview: null };
 const noReview = () => NO_REVIEW;
 const noReviewSubscription = () => () => {};
 
@@ -241,7 +242,7 @@ export function OrdinaryWorkspaceSession({
   server?: { id: string; version: number } | null;
   /** Sync found this file changed in two places. */
   conflicted?: boolean;
-  onResolveConflict?: (choice: ConflictChoice) => Promise<void>;
+  onResolveConflict?: (choice: ConflictChoice) => Promise<ConflictResolution | void>;
   /** Copies the file, as it is on screen, next to itself and opens the copy. Absent when read-only. */
   onDuplicate?: () => void;
   /** Why the project cannot be changed (a viewer, or an archived project), or null. The file is then shown, never edited or kept as a draft. */
@@ -309,7 +310,8 @@ export function OrdinaryWorkspaceSession({
     localReview?.fileKey !== reviewFileIdentity || review.base !== store.snapshot().text || conflicted || openFile.serverChanged || blocked ||
     (reviewSnapshot.sharedReview && (reviewSnapshot.sharedReview.path !== initial.path || reviewSnapshot.sharedReview.file_id !== server?.id || reviewSnapshot.sharedReview.base_version !== server?.version))));
   const commenter = Boolean(client.sharedReviews?.commenter);
-  const canPropose = !readOnly || commenter;
+  const accessNotice = useContext(FileStatusContext).sync?.accessNotice;
+  const canPropose = !accessNotice && (!readOnly || commenter);
   const editorReadOnly = (review && commenter ? null : readOnly) ?? (reviewSnapshot.busy ? "Finishing the suggestion decision." : null);
   const reviewing = Boolean(review);
   const savedReviewTarget = Boolean(savedRevision && savedRevision !== ARRIVING_REVISION);
@@ -419,6 +421,8 @@ export function OrdinaryWorkspaceSession({
   const shownSourceError = useSettledError(sourceError?.message ?? null, typing, sourceError?.text === viewDocument.text);
   const [patchError, setPatchError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [draftFailure, setDraftFailure] = useState<string | null>(null);
+  const [saveFailure, setSaveFailure] = useState<string | null>(null);
   const [documentExportFormat, setDocumentExportFormat] = useState<DocumentExportFormat | null>(null);
   const previewActive = (active && view !== "source") || embeddedViews.some(embed => embed.active !== false) || documentExportFormat !== null;
   const [componentGeneration, setComponentGeneration] = useState(0);
@@ -649,8 +653,10 @@ export function OrdinaryWorkspaceSession({
   useEffect(() => {
     if (frozen.current || readOnly || notAnEdit(snapshot.dirty)) return;
     let alive = true;
-    void client.persistDrafts([{ path: initial.path, content: snapshot.text, baseRevision: openFile.baseRevision }]).catch((error: unknown) => {
-      if (alive) setNotice(`Local draft could not be saved: ${error instanceof Error ? error.message : String(error)}`);
+    void client.persistDrafts([{ path: initial.path, content: snapshot.text, baseRevision: openFile.baseRevision }]).then(() => {
+      if (alive) setDraftFailure(null);
+    }, (error: unknown) => {
+      if (alive) setDraftFailure(error instanceof Error ? error.message : String(error));
     });
     return () => { alive = false; };
   }, [client, initial.path, notAnEdit, openFile.baseRevision, readOnly, snapshot.dirty, snapshot.text]);
@@ -1338,6 +1344,8 @@ export function OrdinaryWorkspaceSession({
           ? (await client.saveImages(imagePaths, [{ path: target, content: captured.text, expectedRevision }])).find(file => file.path === target)!
           : await client.write(target, { content: captured.text, expectedRevision });
         await refreshList();
+        setSaveFailure(null);
+        setDraftFailure(null);
         const completion = resolveSaveCompletion(captured, store.snapshot());
         if (completion.outcome === "saved-other-file") {
           // Another document is open now: report the save truthfully and
@@ -1371,6 +1379,7 @@ export function OrdinaryWorkspaceSession({
           );
         } else {
           setOpenFile((f) => clearSave(f));
+          setSaveFailure(error instanceof Error ? error.message : String(error));
           setNotice(
             `Save failed: ${error instanceof Error ? error.message : String(error)}`,
           );
@@ -1493,6 +1502,14 @@ export function OrdinaryWorkspaceSession({
     [client, editLanded, resetEditorMessages, store],
   );
 
+  /** Show a saved version in place of the text here. */
+  const takeSaved = useCallback((content: string, revision: string) => {
+    const target = openFile.path ?? openFile.pendingName ?? "notes/untitled.md";
+    setSnapshot(store.replaceDocument(content, formatForFilename(target)));
+    setOpenFile((f) => markSaved(f, target, revision));
+    resetEditorMessages();
+  }, [openFile.path, openFile.pendingName, resetEditorMessages, store]);
+
   const adoptServerText = useCallback(
     async (content: string, revision: string, label: string) => {
       const identity = store.snapshot().docId;
@@ -1503,14 +1520,10 @@ export function OrdinaryWorkspaceSession({
       )
         return;
       if (frozen.current || store.snapshot().docId !== identity) return;
-      const target =
-        openFile.path ?? openFile.pendingName ?? "notes/untitled.md";
-      setSnapshot(store.replaceDocument(content, formatForFilename(target)));
-      setOpenFile((f) => markSaved(f, target, revision));
-      resetEditorMessages();
+      takeSaved(content, revision);
       setNotice(label);
     },
-    [openFile.path, openFile.pendingName, resetEditorMessages, store],
+    [store, takeSaved],
   );
 
   // In a chat's panel a note takes a newer saved version (an agent's, say)
@@ -1590,6 +1603,20 @@ export function OrdinaryWorkspaceSession({
         checkingSaved.current = false;
       });
   }, [client, holdBack, openFile, savedRevision, store]);
+
+  // Keep theirs and Keep both leave this device's version, unsaved edits
+  // included, in the copy, so the editor then shows the version taken.
+  const settleConflict = async (choice: ConflictChoice) => {
+    checkingSaved.current = true;
+    try {
+      const resolution = await onResolveConflict?.(choice);
+      const read = choice === "mine" ? null : await client.read(initial.path).catch(() => null);
+      if (read?.revision && read.savedContent !== null) takeSaved(read.savedContent, read.revision);
+      return resolution;
+    } finally {
+      checkingSaved.current = false;
+    }
+  };
 
   const handleExport = useCallback(async () => {
     settle();
@@ -1709,13 +1736,17 @@ export function OrdinaryWorkspaceSession({
   // blink at each keystroke; a save pressed then waits for the edit (doWrite).
   const headerSaveDisabled = !hasFile || openFile.save.stage === "saving";
   const duplicateKey = commandShortcut("D", apple);
+  // Background reads also run for ordinary notes with no review. Keep
+  // transient failures out of the document and retry the read from its menu.
+  const retrySuggestions = !review && !accessNotice && reviewSnapshot.readUnavailable;
   // The file's actions: its tab's menu on a desktop, "..." on a phone.
   // A menu opened in an edit's first moments shows them on: each action that
   // needs the edit waits for it when chosen (editLanded, doWrite).
   const fileActions: MenuEntry[] = [
     ...(liveAction ? [liveAction] : []),
     ...(editorReadOnly ? [] : [{ label: review ? (client.sharedReviews ? "Save suggestions" : "Keep review locally") : "Save", disabled: saveDisabled || reviewSnapshot.busy, onSelect: save }]),
-    ...(localReview && isNote && canPropose && !review ? [{ label: !reviewSnapshot.ready && reviewSnapshot.loading ? "Loading suggestions…" : client.sharedReviews ? "Suggest changes" : "Suggest changes locally", disabled: !reviewSnapshot.ready || reviewSnapshot.loading || pendingShown || !hasFile, onSelect: startReview }] : []),
+    ...(retrySuggestions ? [{ label: "Retry loading suggestions", disabled: reviewSnapshot.loading, onSelect: () => void localReview?.refresh() }] : []),
+    ...(localReview && isNote && canPropose && !review && !retrySuggestions ? [{ label: !reviewSnapshot.ready && reviewSnapshot.loading ? "Loading suggestions…" : client.sharedReviews ? "Suggest changes" : "Suggest changes locally", disabled: !reviewSnapshot.ready || reviewSnapshot.loading || pendingShown || !hasFile, onSelect: startReview }] : []),
     ...(localReview && isNote && !readOnly && !review ? [{ label: "Import suggestions", disabled: !reviewSnapshot.ready || reviewSnapshot.loading || pendingShown || !hasFile || snapshot.dirty || conflicted || blocked, onSelect: () => reviewImportInput.current?.click() }] : []),
     ...(!review && reviewSnapshot.completedReview ? [{ label: "Previous review", onSelect: () => setShowCompletedReview(true) }, { label: "Export previous review", onSelect: () => void exportPreviousReview() }] : []),
     ...(review ? [{ label: "Export proposed source", disabled: pendingShown, onSelect: () => void exportProposedSource() }] : []),
@@ -1757,8 +1788,16 @@ export function OrdinaryWorkspaceSession({
         view={isNote ? { value: view, views, names: "note", label: "Editor mode", onChange: switchMode, preload: preloadViews } : undefined}
         save={!readOnly && !review && overallDirty ? { disabled: headerSaveDisabled, onSave: save } : null}
         actions={fileActions}
+        status={readOnly ? (commenter ? undefined : "View only") : draftFailure || saveFailure ? "Not saved" : conflicted || conflict || openFile.serverChanged ? "Conflict" : openFile.save.stage === "saving" ? "Saving" : undefined}
       />
       {liveControl}
+      {(draftFailure || saveFailure) && <Banner role="alert" tone="danger" action={<BannerAction disabled={Boolean(readOnly)} onClick={() => {
+        if (saveFailure) { void save(); return; }
+        void client.persistDrafts([{ path: initial.path, content: store.snapshot().text, baseRevision: openFile.baseRevision }])
+          .then(() => setDraftFailure(null), error => setDraftFailure(error instanceof Error ? error.message : String(error)));
+      }}>Retry local save</BannerAction>}>
+        Your latest edits are still open, but could not be saved on this device. {draftFailure ?? saveFailure}
+      </Banner>}
       {transferred && <section className="local-suggestions" aria-label="Transferred suggestions">
         <h2>Suggestions from your local project</h2>
         <p>Your proposed changes moved with this note. Restore them to a shared review or export a copy from this device.</p>
@@ -1769,10 +1808,10 @@ export function OrdinaryWorkspaceSession({
       {review && <LocalSuggestionsPanel snapshot={reviewSnapshot} stale={reviewStale}
         disabled={pendingShown || blocked || openFile.save.stage === "saving"} readOnly={Boolean(readOnly)} canPropose={canPropose}
         onAccept={id => void acceptSuggestion(id)} onReject={id => void rejectSuggestion(id)} onStop={() => void stopReview()}
-        onKeep={() => void keepReview()} onReload={() => void reloadReview()} onReveal={revealSuggestion} />}
+        onKeep={() => void keepReview()} onRefresh={() => void localReview?.refresh()} onReload={() => void reloadReview()} onReveal={revealSuggestion} />}
       {!review && !reviewSnapshot.ready && reviewSnapshot.loading && <p role="status" className="sr-only">Loading suggestions…</p>}
-      {!review && reviewSnapshot.error && <Banner role={client.sharedReviews ? "status" : "alert"}
-        action={<BannerAction onClick={() => void keepReview()}>Try loading suggestions again</BannerAction>}>{reviewSnapshot.error}</Banner>}
+      {!review && !accessNotice && !retrySuggestions && reviewSnapshot.error && <Banner role={client.sharedReviews ? "status" : "alert"}
+        action={<BannerAction disabled={reviewSnapshot.loading} onClick={() => void localReview?.restore()}>Try loading suggestions again</BannerAction>}>{reviewSnapshot.error}</Banner>}
       {!review && showCompletedReview && reviewSnapshot.completedReview && <section aria-label="Previous review" className="local-suggestions">
         <div className="local-suggestion-heading"><h2>Previous review</h2><BannerAction onClick={() => setShowCompletedReview(false)}>Close previous review</BannerAction></div>
         <p>This completed review and its original details are retained with the project.</p>
@@ -1887,7 +1926,7 @@ export function OrdinaryWorkspaceSession({
           compareAs={{ kind: "text", language: editorLanguageForPath(openFile.path ?? initial.path) }}
           noun="file"
           hasUnsavedEdits={() => store.snapshot().dirty}
-          onResolveConflict={onResolveConflict}
+          onResolveConflict={settleConflict}
           onNotice={setNotice}
         />
       )}

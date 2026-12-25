@@ -19,6 +19,7 @@ import {
 import { CommentsToggle } from "@/features/comments";
 import { AssistantToggle } from "@/features/assistant";
 import { TablineActions, useDesktopFrame, useFileActions } from "./tabline";
+import { useFileStatus } from "./fileStatus";
 import { useFileHistory } from "../file-history/context";
 
 export type FileHeaderView = {
@@ -40,7 +41,9 @@ export type FileHeaderView = {
  * over the file, as C5 draws them: Back at the top left; the comments, "..."
  * and Save at the top right, with the views (Source and Rendered, or Code
  * and Canvas) as a choice at the top of "..." above the actions. Save shows
- * only while there is something to save.
+ * only while there is something to save. Between them are the file's name and
+ * where its latest version is, as nothing else on a phone says; not over a
+ * canvas or an image, which fill the screen.
  */
 export function FileHeader({
   path,
@@ -49,6 +52,8 @@ export function FileHeader({
   view,
   save,
   actions,
+  status: ownStatus,
+  fillsScreen = false,
 }: {
   path: string;
   active: boolean;
@@ -58,7 +63,12 @@ export function FileHeader({
   /** Save, while there are unsaved edits (null otherwise). */
   save: { disabled: boolean; onSave: () => void } | null;
   actions: readonly MenuEntry[];
+  /** What only the open editor knows, such as a save that failed; otherwise the project's own record is shown. */
+  status?: string;
+  /** Whether the file runs under the phone's controls, leaving no room for its name. */
+  fillsScreen?: boolean;
 }) {
+  const { storedStatus } = useFileStatus(path);
   const showHistory = useFileHistory();
   const fileActions = showHistory ? [...actions, { label: "Version history", onSelect: () => showHistory(path) }] : actions;
   useFileActions(path, fileActions);
@@ -91,7 +101,15 @@ export function FileHeader({
     onValueChange: (next) => view.onChange(next as EditorView),
   };
   return (
-    <PhoneHeader back={navigation}>
+    <PhoneHeader
+      back={navigation}
+      title={!fillsScreen && (
+        <div className="min-w-0 flex-1 text-center">
+          <p className="truncate text-xs leading-tight font-medium" title={path}>{path.split("/").at(-1)}</p>
+          <p role="status" className="truncate text-[11px] leading-tight text-muted-foreground">{ownStatus ?? (save ? "Unsaved" : storedStatus)}</p>
+        </div>
+      )}
+    >
       <CommentsToggle size="touch" />
       {import.meta.env.VITE_CHATGPT_PLAN && <AssistantToggle size="touch" />}
       <ActionMenu

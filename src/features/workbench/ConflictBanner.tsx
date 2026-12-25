@@ -1,16 +1,17 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog";
-import { Banner, BannerAction, DiffBlock, confirmAction } from "@/features/design-system";
+import { Banner, BannerAction, DiffBlock } from "@/features/design-system";
 import { countElementChanges } from "@/features/drawings/serialize.ts";
 import { parseDrawingFile } from "@/features/drawings/parse.ts";
 import { darkPicture } from "@/features/drawings/presentation.ts";
 import { useAppearance } from "@/features/appearance";
 import type { ConflictCopies } from "@/features/project-storage/fileStore";
-import type { ConflictChoice } from "@/features/project-storage/sync";
+import type { ConflictChoice, ConflictResolution } from "@/features/project-storage/sync";
 import { drawingSvgForContent } from "./resources";
 import type { WorkspaceStore } from "./workspaceStore";
 import { dialogError } from "./dialogMessages";
+import "./conflict.css";
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -22,37 +23,39 @@ export type CompareAs = { kind: "text"; language: string } | { kind: "drawing" }
  * banner offers the three choices, and Compare, which shows what differs
  * first, with the same choices beside it.
  */
-export function ConflictBanner({ name, path, client, compareAs, noun, hasUnsavedEdits, onResolveConflict, onNotice }: {
+export function ConflictBanner({ name, path, client, compareAs, orCompare, noun, hasUnsavedEdits, onResolveConflict, onNotice }: {
   /** The file as the message names it. */
   name: string;
   path: string;
   client: Pick<WorkspaceStore, "readConflict">;
   compareAs: CompareAs;
-  /** What the unsaved-edits confirmation calls the file: "file", "drawing" or "diagram". */
+  /** What to compare when the file itself is the same on both sides: a diagram's canvas. */
+  orCompare?: { path: string; compareAs: CompareAs };
+  /** What the message calls the file: "file", "image", "drawing" or "diagram". */
   noun: string;
-  /** The editor holds unsaved edits, which Keep theirs and Keep both replace. */
+  /** The editor holds unsaved edits, which Keep theirs and Keep both move to the copy. */
   hasUnsavedEdits: () => boolean;
-  onResolveConflict: (choice: ConflictChoice) => Promise<void>;
+  onResolveConflict: (choice: ConflictChoice) => Promise<ConflictResolution | void>;
   /** Say what happened in the editor's status line, or clear it. */
   onNotice: (text: string | null) => void;
 }) {
   const [resolving, setResolving] = useState(false);
-  // Both copies while Compare is open.
-  const [copies, setCopies] = useState<ConflictCopies | null>(null);
+  // What Compare shows while it is open.
+  const [comparing, setComparing] = useState<{ path: string; compareAs: CompareAs; copies: ConflictCopies } | null>(null);
   const [compareError, setCompareError] = useState<string | null>(null);
 
-  /** True once resolved, false if the person chose to keep their unsaved edits after all. Throws when the choice fails. */
-  const settle = async (choice: ConflictChoice): Promise<boolean> => {
-    if (hasUnsavedEdits() && choice !== "mine" && !(await confirmAction(`Your unsaved edits to this ${noun} will be replaced. Continue?`, { confirmLabel: "Replace them" }))) return false;
+  /** Resolves once the choice is stored. Throws when it fails, with nothing changed. */
+  const settle = async (choice: ConflictChoice) => {
     setResolving(true);
     onNotice(null);
     try {
-      await onResolveConflict(choice);
+      const copy = (await onResolveConflict(choice))?.retainedPaths[0];
+      onNotice(choice === "mine"
+        ? `Keeping your version.${copy ? ` The other version is in ${copy}.` : ""}`
+        : `Took the other version.${copy ? ` Your version is in ${copy}.` : ""}`);
     } finally {
       setResolving(false);
     }
-    onNotice(choice === "mine" ? "Keeping your version." : choice === "theirs" ? "Took the other version." : "Kept both: your version is saved as a copy.");
-    return true;
   };
 
   const resolve = async (choice: ConflictChoice) => {
@@ -64,10 +67,16 @@ export function ConflictBanner({ name, path, client, compareAs, noun, hasUnsaved
   };
 
   const compare = async () => {
+    setCompareError(null);
     try {
-      const found = await client.readConflict(path);
-      setCompareError(null);
-      setCopies(found);
+      for (const part of orCompare ? [{ path, compareAs }, orCompare] : [{ path, compareAs }]) {
+        const copies = await client.readConflict(part.path);
+        if (copies) {
+          setComparing({ ...part, copies });
+          return;
+        }
+      }
+      onNotice(`Both versions of this ${noun} look the same.`);
     } catch (error) {
       onNotice(`Could not compare: ${message(error)}`);
     }
@@ -76,7 +85,8 @@ export function ConflictBanner({ name, path, client, compareAs, noun, hasUnsaved
   const choose = async (choice: ConflictChoice) => {
     setCompareError(null);
     try {
-      if (await settle(choice)) setCopies(null);
+      await settle(choice);
+      setComparing(null);
     } catch (error) {
       setCompareError(`Could not resolve: ${message(error)}`);
     }
@@ -87,7 +97,7 @@ export function ConflictBanner({ name, path, client, compareAs, noun, hasUnsaved
       role="alert"
       className="mt-2"
       action={
-        <span className="inline-flex flex-wrap gap-x-3">
+        <span className="wb-conflict-actions inline-flex flex-wrap gap-x-3">
           <BannerAction disabled={resolving} onClick={() => void compare()}>Compare</BannerAction>
           <BannerAction disabled={resolving} onClick={() => void resolve("mine")}>Keep mine</BannerAction>
           <BannerAction disabled={resolving} onClick={() => void resolve("theirs")}>Keep theirs</BannerAction>
@@ -95,18 +105,19 @@ export function ConflictBanner({ name, path, client, compareAs, noun, hasUnsaved
         </span>
       }
     >
-      {name} was changed on another device too, so its sync stopped. Choose which version to keep.
-      {copies ? (
+      {name} was changed on another device too, so its sync stopped. Choose which version to keep. The other one stays in the project as a copy of this {noun}.
+      {comparing ? (
         <CompareDialog
           name={name}
-          path={path}
-          copies={copies}
-          compareAs={compareAs}
+          path={comparing.path}
+          copies={comparing.copies}
+          compareAs={comparing.compareAs}
+          noun={noun}
           unsaved={hasUnsavedEdits()}
           resolving={resolving}
           error={compareError}
           onChoose={(choice) => void choose(choice)}
-          onClose={() => setCopies(null)}
+          onClose={() => setComparing(null)}
         />
       ) : null}
     </Banner>
@@ -114,11 +125,12 @@ export function ConflictBanner({ name, path, client, compareAs, noun, hasUnsaved
 }
 
 /** The server's copy and this device's side by side, with the choices. */
-function CompareDialog({ name, path, copies, compareAs, unsaved, resolving, error, onChoose, onClose }: {
+function CompareDialog({ name, path, copies, compareAs, noun, unsaved, resolving, error, onChoose, onClose }: {
   name: string;
   path: string;
   copies: ConflictCopies;
   compareAs: CompareAs;
+  noun: string;
   unsaved: boolean;
   resolving: boolean;
   error: string | null;
@@ -145,7 +157,7 @@ function CompareDialog({ name, path, copies, compareAs, unsaved, resolving, erro
                 ? "What changed on the server and on this device. Choose which version to keep."
                 : compareAs.kind === "custom"
                   ? compareAs.description
-                  : "The drawing on the server and on this device. Choose which version to keep."}
+                  : `The ${noun} on the server and on this device. Choose which version to keep.`}
         </DialogDescription>
         {compareAs.kind === "custom" ? compareAs.render(copies) : theirs !== null && mine !== null ? (
           compareAs.kind === "text" ? (
@@ -154,7 +166,7 @@ function CompareDialog({ name, path, copies, compareAs, unsaved, resolving, erro
             <DrawingComparison theirs={theirs} mine={mine} path={path} />
           )
         ) : null}
-        {unsaved ? <p className="wb-compare-note">Your unsaved edits are not shown here. Keep mine keeps them; the other choices replace them.</p> : null}
+        {unsaved ? <p className="wb-compare-note">Your unsaved edits are not shown here. Keep mine leaves them in this file. The other choices keep them in your copy.</p> : null}
         {error ? (
           <p role="alert" className={dialogError}>
             {error}

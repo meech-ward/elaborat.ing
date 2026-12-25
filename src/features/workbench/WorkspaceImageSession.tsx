@@ -4,12 +4,12 @@ import { LazyImageView } from '../images/LazyImages'
 import { ImageConflictBanner } from './ImageConflictBanner'
 import { FileHeader } from './FileHeader'
 import type { WorkspaceFileRef, WorkspaceStore } from './workspaceStore'
-import type { ConflictChoice } from '../project-storage/sync'
+import type { ConflictChoice, ConflictResolution } from '../project-storage/sync'
 
 /** Image bytes are durable already. A standalone draft can be saved here too. */
 export function WorkspaceImageSession({ path, file, client, active, navigation, readOnly, onResolveConflict, refreshList, onState }: {
   path: string; file?: WorkspaceFileRef; client: WorkspaceStore; active: boolean; navigation?: ReactNode; readOnly: string | null;
-  onResolveConflict?: (choice: ConflictChoice) => Promise<void>; refreshList: () => Promise<void>;
+  onResolveConflict?: (choice: ConflictChoice) => Promise<ConflictResolution | void>; refreshList: () => Promise<void>;
   onState: (path: string, dirty: boolean, notice: string | null) => void;
 }) {
   const [saving, setSaving] = useState(false)
@@ -33,7 +33,7 @@ export function WorkspaceImageSession({ path, file, client, active, navigation, 
     finally { setSaving(false) }
   }
   return <div className="flex h-full min-h-0 flex-col">
-    <FileHeader path={path} active={active} navigation={navigation}
+    <FileHeader path={path} active={active} navigation={navigation} fillsScreen
       save={!readOnly && file?.draft && client.saveImages ? { disabled: saving || file.conflict, onSave: () => void save() } : null}
       actions={!readOnly && file?.draft && client.saveImages ? [{ label: 'Save', disabled: saving || file.conflict, onSelect: () => void save() }] : []} />
     {notice && <Banner tone="warn">{notice}</Banner>}

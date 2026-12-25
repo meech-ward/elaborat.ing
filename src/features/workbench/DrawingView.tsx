@@ -18,7 +18,7 @@ import {
 } from "@/features/drawings/index.ts";
 import { useCanvasComments } from "@/features/comments";
 import { LocalConflictError } from "@/features/project-storage/fileStore";
-import type { ConflictChoice } from "@/features/project-storage/sync";
+import type { ConflictChoice, ConflictResolution } from "@/features/project-storage/sync";
 import { SourceEditor, type SourceEditorApi } from "@/features/source";
 import type { SourcePatch } from "@/features/document";
 import { ConflictBanner } from "./ConflictBanner";
@@ -109,7 +109,7 @@ export function DrawingView({
   savedRevision?: string | null;
   /** Sync found this file changed in two places. */
   conflicted?: boolean;
-  onResolveConflict?: (choice: ConflictChoice) => Promise<void>;
+  onResolveConflict?: (choice: ConflictChoice) => Promise<ConflictResolution | void>;
   /** Copies the file, as it is on screen, next to itself and opens the copy. Absent when read-only. */
   onDuplicate?: () => void;
   /** Why the project cannot be changed, or null. The drawing is then shown in view mode, never edited or kept as a draft. */
@@ -147,6 +147,7 @@ export function DrawingView({
   const { typing, typed, settle } = useTyping();
   const shownError = useSettledError(sourceError, typing);
   const [notice, setNotice] = useState<string | null>(null);
+  const [persistenceFailure, setPersistenceFailure] = useState<{ message: string; retry: "draft" | "save" } | null>(null);
   const [saving, setSaving] = useState(false);
   const [conflict, setConflict] = useState<{ revision: string; content: string | null } | null>(null);
   const [changedElsewhere, setChangedElsewhere] = useState<{ revision: string; content: string } | null>(null);
@@ -180,7 +181,7 @@ export function DrawingView({
     await client.persistDrafts([{ path, content: currentText(), baseRevision }]);
   }, [client, path, currentText, baseRevision, readOnly, dirty, savedRevision]);
   useEffect(() => {
-    void persistDraft().catch((error: unknown) => setNotice(`Could not keep unsaved edits on this device: ${message(error)}`));
+    void persistDraft().then(() => setPersistenceFailure(failure => failure?.retry === "draft" ? null : failure), (error: unknown) => setPersistenceFailure({ message: message(error), retry: "draft" }));
   }, [persistDraft]);
 
   useEffect(() => {
@@ -342,12 +343,14 @@ export function DrawingView({
       setBaseRevision(saved.revision);
       setConflict(null);
       setChangedElsewhere(null);
+      setPersistenceFailure(null);
       setNotice(`Saved ${path}.`);
     } catch (error) {
       if (error instanceof LocalConflictError) {
         setConflict({ revision: error.currentRevision, content: error.currentContent });
         setNotice(null);
       } else {
+        setPersistenceFailure({ message: message(error), retry: "save" });
         setNotice(`Save failed: ${message(error)}`);
       }
     } finally {
@@ -407,6 +410,20 @@ export function DrawingView({
         checking.current = false;
       });
   }, [savedRevision, baseRevision, saving, changedElsewhere, client, path, dirty, adopt, holdBack]);
+
+  // Keep theirs and Keep both leave this device's version, unsaved edits
+  // included, in the copy, so the editor then shows the version taken.
+  const settleConflict = async (choice: ConflictChoice) => {
+    checking.current = true;
+    try {
+      const resolution = await onResolveConflict?.(choice);
+      const read = choice === "mine" ? null : await client.read(path).catch(() => null);
+      if (read?.revision && read.savedContent !== null) adopt(read.savedContent, read.revision);
+      return resolution;
+    } finally {
+      checking.current = false;
+    }
+  };
 
   const baseName = path.split("/").pop()?.replace(/\.md$/, "") ?? "drawing";
   const exportSvg = useCallback(async () => {
@@ -549,6 +566,8 @@ export function DrawingView({
         active={active}
         navigation={navigation}
         view={viewHeader}
+        fillsScreen={view !== "source"}
+        status={readOnly ? "View only" : persistenceFailure ? "Not saved" : saving ? "Saving" : undefined}
         save={!readOnly && dirty ? { disabled: saving, onSave: () => void save() } : null}
         actions={[
           ...(readOnly ? [] : [{ label: "Save", disabled: saving, onSelect: () => void save() }]),
@@ -584,6 +603,11 @@ export function DrawingView({
         {notice && <span>{notice}</span>}
       </div>
 
+      {persistenceFailure && <Banner role="alert" tone="danger" className="mt-2" action={<BannerAction onClick={() => {
+        if (persistenceFailure.retry === "save") void save();
+        else void persistDraft().then(() => setPersistenceFailure(null), error => setPersistenceFailure({ message: message(error), retry: "draft" }));
+      }}>Retry local save</BannerAction>}>Your edits are still open. {persistenceFailure.message}</Banner>}
+
       {shownError && (
         <Banner tone="danger" className="mt-2">
           {original
@@ -600,7 +624,7 @@ export function DrawingView({
           compareAs={{ kind: "drawing" }}
           noun="drawing"
           hasUnsavedEdits={() => dirty}
-          onResolveConflict={onResolveConflict}
+          onResolveConflict={settleConflict}
           onNotice={setNotice}
         />
       )}

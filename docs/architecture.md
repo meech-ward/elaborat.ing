@@ -523,8 +523,15 @@ retried without saving twice. A project's local revision is the highest server
 revision this device has fully taken in: a pull reads files changed and
 deleted after it, leaves files with local changes alone, and holds the
 revision below anything it left, so the next pull looks again. A save that
-conflicts marks the file with the server's copy, and the person keeps theirs,
-keeps mine, or keeps both. Two known gaps: swapping two files' paths offline
+conflicts marks the file with the server's copy, and the person chooses whose
+version the file keeps. The version not chosen, with any unsaved edits, is
+copied beside it in the same transaction ("a (my copy).md" or
+"a (other copy).md") and then syncs like any other file. A D2 diagram's
+source, canvas and layout are one choice and one copy, because the explorer
+shows only the source: a conflict in any of the three shows on the diagram. A
+file deleted here and edited elsewhere comes back with that edit, and one
+deleted on both devices goes: this device has no version of its own to choose.
+Two known gaps: swapping two files' paths offline
 cannot sync (the server takes each path once per save), and a pulled file can
 briefly sit under a local file of the same name until the push marks the path
 as taken.
