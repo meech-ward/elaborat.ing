@@ -548,8 +548,8 @@ final class Editor: UIViewController {
       }
       items.append(insert)
     }
-    let showKeyboardButton = keyboard && state.sourceInput != true
-    if !showKeyboardButton, !state.dirty, state.surface == "document",
+    let editingRendered = keyboard && state.sourceInput != true
+    if !editingRendered, !state.dirty, state.surface == "document",
       let export = state.actions.first(where: { $0.role == "export-document" })
     {
       let share = UIBarButtonItem(
@@ -568,7 +568,9 @@ final class Editor: UIViewController {
       }
       items.insert(save, at: 0)
     }
-    if showKeyboardButton {
+    // WebKit provides Done above the phone keyboard. On iPad dismiss the
+    // editor too, since the system key alone leaves the shortcut row up.
+    if editingRendered && traitCollection.userInterfaceIdiom == .pad {
       let dismiss = UIBarButtonItem(label: "Hide keyboard", symbol: "keyboard.chevron.compact.down") { [weak self] _ in
         self?.view.endEditing(true)
       }

@@ -42,7 +42,9 @@ final class Journeys: XCTestCase {
   private func open(_ name: String) {
     let row = file(name)
     XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription)
-    row.tap()
+    // The primary column extends offscreen for the system's slide gesture.
+    // Aim at the visible title even when the cell starts outside the window.
+    row.staticTexts[name].tap()
     XCTAssertTrue(app.buttons["Full screen"].waitForExistence(timeout: 25), app.debugDescription)
   }
 
@@ -109,6 +111,15 @@ final class Journeys: XCTestCase {
     XCTAssertTrue(first.isHittable)
     XCTAssertFalse(app.buttons["Back"].exists)
     capture("account-inline-search")
+    if UIDevice.current.userInterfaceIdiom == .pad, app.windows.firstMatch.frame.width < 820 {
+      for orientation in [UIDeviceOrientation.landscapeLeft, .portrait] {
+        rotateWindow(to: orientation)
+        XCTAssertTrue(first.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertEqual(field.value as? String, "Field")
+        XCTAssertFalse(other.exists)
+      }
+      capture("account-rotated")
+    }
     let cancel = app.buttons["close"].exists ? app.buttons["close"] : app.buttons["Cancel"]
     cancel.tap()
     XCTAssertTrue(other.waitForExistence(timeout: 6))
@@ -650,6 +661,20 @@ final class Journeys: XCTestCase {
   }
 
   #if targetEnvironment(simulator) && GUEST_FIXTURE
+    func testExternalArticle() throws {
+      try fixture("provider")
+      let article = app.webViews.links["Read article"].firstMatch
+      XCTAssertTrue(article.wait(for: \.isHittable, toEqual: true, timeout: 15))
+      article.tap()
+      let done = app.buttons["Done"].firstMatch
+      XCTAssertTrue(done.waitForExistence(timeout: 15), app.debugDescription)
+      XCTAssertEqual(app.state, .runningForeground)
+      capture("external-article")
+      done.tap()
+      XCTAssertTrue(article.wait(for: \.isHittable, toEqual: true, timeout: 8))
+      XCTAssertTrue(app.webViews.buttons["Start test sign-in"].firstMatch.exists)
+    }
+
     // This guest has no associated domain for localhost. The system rejects
     // an HTTPS callback before contacting the reserved test provider.
     func testProviderUnavailableAndRetry() throws {
@@ -787,16 +812,19 @@ final class Journeys: XCTestCase {
     choose("New Window")
     let guest = target("Start writing")
     XCTAssertTrue(guest.wait(for: \.isHittable, toEqual: true, timeout: 30), app.debugDescription)
-    let beside = text.exists && !source.frame.intersects(guest.frame)
+    // A full-screen window can leave the prior scene in the accessibility
+    // tree. Only treat the windows as a pair if both accept input.
+    let beside = save.isHittable && !source.frame.intersects(guest.frame)
     capture("window-projects")
+    XCTAssertFalse(app.navigationBars["Projects"].buttons["Back"].exists)
     guest.tap()
     XCTAssertTrue(save.wait(for: \.isHittable, toEqual: true, timeout: 20), app.debugDescription)
     XCTAssertTrue(text.waitForExistence(timeout: 10), app.debugDescription)
+    XCTAssertEqual(app.buttons.matching(identifier: "File actions").count, 1)
     if beside {
       XCTAssertTrue(guest.isHittable)
       XCTAssertLessThanOrEqual(source.frame.width, originalWidth)
       XCTAssertFalse(source.frame.intersects(guest.frame))
-      XCTAssertEqual(app.buttons.matching(identifier: "File actions").count, 1)
     }
     let bar = app.navigationBars.containing(.button, identifier: "File actions").firstMatch
     // Back, Save and File actions. A Back override can cause UIKit to
@@ -824,6 +852,46 @@ final class Journeys: XCTestCase {
     XCTAssertTrue(text.waitForExistence(timeout: 12), app.debugDescription)
     XCTAssertFalse(save.exists)
   }
+
+  #if targetEnvironment(simulator) && GUEST_FIXTURE && SCENE_RECOVERY
+    // QA/test-scenes.sh terminates this disposable guest after the Home press.
+    func testWindowRestoration() throws {
+      try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+      enter()
+      createItem("New folder", name: "Scenes")
+      let folder = file("Scenes")
+      XCTAssertTrue(folder.waitForExistence(timeout: 12))
+      folder.staticTexts["Scenes"].tap()
+      XCTAssertTrue(app.navigationBars["Scenes"].waitForExistence(timeout: 8))
+      createItem("New note", name: "Inside")
+      let note = app.navigationBars["Inside.mdx"].firstMatch
+      XCTAssertTrue(note.waitForExistence(timeout: 15))
+      choose("New Window")
+      let guest = target("Start writing")
+      XCTAssertTrue(guest.waitForExistence(timeout: 20))
+      XCTAssertTrue(note.exists, "Run in iPad Split View with both windows visible.")
+      XCTAssertFalse(app.navigationBars["Projects"].buttons["Back"].exists)
+      capture("pair-before")
+      guest.tap()
+      XCTAssertTrue(note.wait(for: \.isHittable, toEqual: true, timeout: 10))
+      XCTAssertTrue(guest.isHittable)
+      XCTAssertEqual(app.buttons.matching(identifier: "File actions").count, 1)
+      XCUIDevice.shared.press(.home)
+      XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5) || app.state == .runningBackgroundSuspended)
+      capture("interrupt-scenes")
+      XCTAssertTrue(app.wait(for: .notRunning, timeout: 30))
+      app.activate()
+      XCTAssertTrue(app.wait(for: .runningForeground, timeout: 20))
+      XCTAssertTrue(note.waitForExistence(timeout: 35), app.debugDescription)
+      XCTAssertTrue(guest.waitForExistence(timeout: 15), app.debugDescription)
+      XCTAssertEqual(app.buttons.matching(identifier: "File actions").count, 1)
+      capture("pair-restored")
+      backFromEditor()
+      XCTAssertTrue(file("Inside.mdx").waitForExistence(timeout: 12))
+      XCTAssertTrue(app.navigationBars["Scenes"].exists)
+      capture("restored-folder")
+    }
+  #endif
 
   #if targetEnvironment(simulator) && STAGE_MANAGER
     // Run separately on an 11-inch iPad in Stage Manager. A rotation alone
@@ -917,6 +985,103 @@ final class Journeys: XCTestCase {
     }
   #endif
 
+  func testTabletBrowser() throws {
+    try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad && !usesAccessibilityText)
+    enter()
+    XCUIDevice.shared.orientation = .landscapeLeft
+    let files = app.tables.matching(identifier: "Project files and folders")
+    let detail = app.staticTexts["Select a file"]
+    XCTAssertTrue(detail.waitForExistence(timeout: 8))
+    XCTAssertEqual(files.count, 1)
+    let window = app.windows.firstMatch.frame
+    let sidebar = window.intersection(files.firstMatch.frame)
+    XCTAssertLessThan(sidebar.width, window.width / 2)
+    let center = sidebar.midX < window.midX ? (sidebar.maxX + window.maxX) / 2 : (window.minX + sidebar.minX) / 2
+    XCTAssertEqual(detail.frame.midX, center, accuracy: 12)
+    capture("browser-empty")
+    app.buttons["Search"].firstMatch.tap()
+    let search = app.searchFields["Search project files"]
+    XCTAssertTrue(search.waitForExistence(timeout: 8))
+    search.typeText("welcome")
+    XCTAssertTrue(file("sketch.excalidraw").waitForNonExistence(timeout: 8))
+    open("welcome.mdx")
+    let row = file("welcome.mdx")
+    XCTAssertTrue(row.wait(for: \.isSelected, toEqual: true, timeout: 10))
+    XCTAssertEqual(files.count, 1)
+    XCTAssertEqual(search.value as? String, "welcome")
+    capture("browser-selected")
+    backFromEditor()
+    XCTAssertTrue(detail.waitForExistence(timeout: 8))
+    XCTAssertTrue(row.wait(for: \.isSelected, toEqual: false, timeout: 8))
+    XCTAssertEqual(files.count, 1)
+    XCTAssertEqual(search.value as? String, "welcome")
+    XCTAssertFalse(file("sketch.excalidraw").exists)
+    capture("browser-return")
+    if window.height < 820 {
+      rotateWindow(to: .portrait)
+      XCTAssertTrue(detail.waitForNonExistence(timeout: 8))
+      capture("browser-narrow")
+      XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 10), app.debugDescription)
+      XCTAssertFalse(file("sketch.excalidraw").exists)
+      XCTAssertEqual(search.value as? String, "welcome")
+      rotateWindow(to: .landscapeLeft)
+      XCTAssertTrue(detail.waitForExistence(timeout: 8))
+      XCTAssertEqual(search.value as? String, "welcome")
+      XCTAssertFalse(file("sketch.excalidraw").exists)
+      capture("browser-rotated")
+      let cancel = app.buttons["close"].exists ? app.buttons["close"] : app.buttons["Cancel"]
+      cancel.firstMatch.tap()
+      XCTAssertTrue(file("sketch.excalidraw").waitForExistence(timeout: 8))
+    }
+  }
+
+  // A full-screen mini can exercise both layouts without Stage Manager.
+  func testTabletDraftRotation() throws {
+    try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad && !usesAccessibilityText)
+    enter()
+    let window = app.windows.firstMatch
+    try XCTSkipUnless(window.frame.width < 820 && window.frame.height >= 820)
+    let name = "Rotation " + UUID().uuidString.prefix(5)
+    createItem("New note", name: name)
+    let actions = app.buttons["File actions"]
+    XCTAssertTrue(actions.waitForExistence(timeout: 18))
+    choose("Source")
+    let source = target("Source text")
+    XCTAssertTrue(source.waitForExistence(timeout: 12))
+    source.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
+    _ = softwareKeyboard()
+    app.typeText("Apricot")
+    let text = source.staticTexts["Apricot"].firstMatch
+    XCTAssertTrue(text.waitForExistence(timeout: 10))
+    app.webViews.buttons["Hide keyboard"].firstMatch.tap()
+    XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 8))
+    let save = app.buttons["Save"]
+    XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+    let row = file(name + ".mdx")
+    rotateWindow(to: .landscapeLeft)
+    XCTAssertTrue(row.waitForExistence(timeout: 8))
+    XCTAssertTrue(row.isSelected)
+    XCTAssertTrue(save.isHittable && text.exists)
+    capture("rotation-draft-wide")
+    rotateWindow(to: .portrait)
+    XCTAssertTrue(row.waitForNonExistence(timeout: 8))
+    XCTAssertTrue(save.isHittable && text.exists)
+    capture("rotation-draft-narrow")
+    save.tap()
+    XCTAssertTrue(save.waitForNonExistence(timeout: 10))
+    backFromEditor()
+    XCTAssertTrue(row.waitForExistence(timeout: 8))
+    XCTAssertFalse(row.isSelected)
+    back(in: app.navigationBars.firstMatch)
+    XCTAssertTrue(target("Start writing").waitForExistence(timeout: 10))
+    rotateWindow(to: .landscapeLeft)
+    XCTAssertTrue(app.staticTexts["Select a project"].waitForExistence(timeout: 8))
+    target("Start writing").tap()
+    XCTAssertTrue(app.staticTexts["Select a file"].waitForExistence(timeout: 10))
+    open(name + ".mdx")
+    XCTAssertTrue(text.waitForExistence(timeout: 10))
+  }
+
   func testTabletSidebar() throws {
     try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
     enter()
@@ -987,17 +1152,44 @@ final class Journeys: XCTestCase {
     capture("sidebar-return")
   }
 
+  func testTabletNestedSearch() throws {
+    try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad && !usesAccessibilityText)
+    enter()
+    try XCTSkipUnless(file("Research").exists, "Requires the large guest fixture.")
+    rotateWindow(to: .landscapeLeft)
+    let search = app.searchFields["Search project files"]
+    app.buttons["Search"].firstMatch.tap()
+    XCTAssertTrue(search.waitForExistence(timeout: 8))
+    search.typeText("note-00")
+    let first = file("note-000.mdx")
+    let second = file("note-001.mdx")
+    XCTAssertTrue(second.waitForExistence(timeout: 10))
+    XCTAssertEqual(second.value as? String, "Research")
+    open("note-000.mdx")
+    XCTAssertTrue(first.wait(for: \.isSelected, toEqual: true, timeout: 10))
+    second.staticTexts["note-001.mdx"].tap()
+    XCTAssertTrue(second.wait(for: \.isSelected, toEqual: true, timeout: 10))
+    XCTAssertFalse(first.isSelected)
+    XCTAssertEqual(search.value as? String, "note-00")
+    XCTAssertEqual(second.value as? String, "Research")
+    backFromEditor()
+    XCTAssertTrue(app.staticTexts["Select a file"].waitForExistence(timeout: 10))
+    XCTAssertEqual(search.value as? String, "note-00")
+    XCTAssertTrue(second.isHittable)
+    capture("nested-search-return")
+  }
+
   func testSecondPageInFolder() throws {
     enter()
     let research = file("Research")
     try XCTSkipUnless(research.exists, "The large guest fixture adds 150 notes in Research.")
-    research.tap()
+    research.staticTexts["Research"].tap()
     let table = app.tables["Project files and folders"].firstMatch
     let more = file("Load more files")
     XCTAssertTrue(file("note-000.mdx").waitForExistence(timeout: 8))
     for _ in 0..<12 where !more.isHittable { table.swipeUp(velocity: .slow) }
     XCTAssertTrue(more.isHittable)
-    more.tap()
+    more.staticTexts["Load more files"].tap()
     let target = file("note-100.mdx")
     XCTAssertTrue(target.waitForExistence(timeout: 12))
     for _ in 0..<18 where !target.isHittable {
@@ -1492,8 +1684,14 @@ final class Journeys: XCTestCase {
     let keyboard = softwareKeyboard()
     // iPad also has a system key with the same label that leaves the accessory row open.
     let side = app.toolbars.containing(.button, identifier: "File actions").buttons["Hide keyboard"].firstMatch
-    let dismiss = side.exists ? side : app.navigationBars.buttons["Hide keyboard"].firstMatch
+    let tablet = UIDevice.current.userInterfaceIdiom == .pad
+    let hide = app.navigationBars.buttons["Hide keyboard"].firstMatch
+    let dismiss = tablet ? (side.exists ? side : hide) : accessory.buttons["Done"].firstMatch
     XCTAssertTrue(dismiss.waitForExistence(timeout: 5), app.debugDescription)
+    if !tablet {
+      XCTAssertFalse(hide.exists)
+      XCTAssertFalse(side.exists)
+    }
     defer { XCUIDevice.shared.orientation = .portrait }
     for orientation in [UIDeviceOrientation.portrait, .landscapeLeft, .landscapeRight, .portrait] {
       XCUIDevice.shared.orientation = orientation
@@ -1550,13 +1748,14 @@ final class Journeys: XCTestCase {
   func testInsertInCurrentPose() {
     let heading = editWelcomeHeading()
     let keyboard = softwareKeyboard()
-    // A short side toolbar can put both navigation actions in More.
-    // WebKit's Done button must remain usable without opening that menu.
-    let done = app.toolbars.buttons["Done"].firstMatch
+    // A short phone toolbar can put both navigation actions in More.
+    // iPad has a keyboard shortcut row in place of WebKit's Done button.
+    let tablet = UIDevice.current.userInterfaceIdiom == .pad
+    let done = tablet ? app.navigationBars.buttons["Hide keyboard"].firstMatch : app.toolbars.buttons["Done"].firstMatch
     XCTAssertTrue(done.wait(for: \.isHittable, toEqual: true, timeout: 8))
     let insert = app.buttons["Insert block"]
     XCTAssertTrue(insert.isHittable)
-    XCTAssertLessThanOrEqual(insert.frame.maxY, done.frame.minY)
+    XCTAssertLessThanOrEqual(insert.frame.maxY, tablet ? keyboard.frame.minY : done.frame.minY)
     XCTAssertFalse(insert.frame.intersects(heading.frame))
     capture("insert-keyboard")
     done.tap()
@@ -1575,7 +1774,7 @@ final class Journeys: XCTestCase {
     XCTAssertTrue(cancel.waitForExistence(timeout: 10), app.debugDescription)
     XCTAssertTrue(keyboard.waitForNonExistence(timeout: 8))
     XCTAssertTrue(app.navigationBars["Insert block"].exists, app.debugDescription)
-    XCTAssertEqual(app.buttons["Position"].value as? String, "After block 1")
+    XCTAssertEqual(app.buttons["Position"].value as? String, "After “Welcome to elaborat.ing”")
     capture(name)
     XCTAssertTrue(cancel.isHittable)
     cancel.tap()
@@ -1680,7 +1879,14 @@ final class Journeys: XCTestCase {
       let rendered = mode == "Rendered"
       let surface = rendered ? app.buttons["Insert block"] : target("Source text")
       XCTAssertTrue(surface.waitForExistence(timeout: 15))
-      if app.keyboards.firstMatch.exists { app.buttons["Hide keyboard"].firstMatch.tap() }
+      if app.keyboards.firstMatch.exists {
+        if rendered && UIDevice.current.userInterfaceIdiom == .phone {
+          app.toolbars.buttons["Done"].firstMatch.tap()
+        }
+        else {
+          app.buttons["Hide keyboard"].firstMatch.tap()
+        }
+      }
       let buttons = ["Document view", "Full screen"] + (rendered ? ["Insert block"] : [])
       let frames = buttons.map { app.buttons[$0].frame }
       let actions = app.buttons["File actions"]
