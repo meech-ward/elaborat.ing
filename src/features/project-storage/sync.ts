@@ -46,7 +46,15 @@ export type Lock = <T>(name: string, work: () => Promise<T>) => Promise<T>
 export function defaultLock(): Lock {
   const local = new Map<string, Promise<unknown>>()
   return async <T>(name: string, work: () => Promise<T>): Promise<T> => {
-    if (typeof navigator !== "undefined" && navigator.locks) return navigator.locks.request(name, work) as Promise<T>
+    if (typeof navigator !== "undefined" && navigator.locks) {
+      return navigator.locks.request(name, () => {
+        const running = work()
+        // The caller gets a failure from the request. Firefox, leaving the
+        // page while the work stops, can also report this promise as uncaught.
+        running.catch(() => {})
+        return running
+      }) as Promise<T>
+    }
     const previous = local.get(name) ?? Promise.resolve()
     const next = previous.then(work, work)
     local.set(name, next.catch(() => {}))

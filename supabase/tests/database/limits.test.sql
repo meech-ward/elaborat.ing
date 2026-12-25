@@ -26,6 +26,7 @@ select results_eq(
       ('comment_writes_per_minute', 120, interval '1 minute'), ('image_uploads_per_minute', 30, interval '1 minute'),
       ('invitations_per_day', 50, interval '1 day'),
       ('project_categories', 1000, null::interval),
+      ('project_category_levels', 5, null::interval),
       ('projects', 1000, null::interval), ('projects_per_category', 10000, null::interval),
       ('projects_per_day', 100, interval '1 day'),
       ('saves_per_minute', 300, interval '1 minute'), ('searches_per_minute', 120, interval '1 minute'),

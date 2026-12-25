@@ -1094,6 +1094,11 @@ matters.
   own device from Display. Drawings in notes are the same size on every screen;
   they were twice as large on high-density ones. See
   [file sharing](file-sharing.md).
+- Project categories can be inside each other, up to five levels. A category's
+  page shows the categories in it and links back up, and New category, Move
+  category, archive and restore work on whole groups. Apps from before this
+  keep working with a flat list, and agents have `move_project_category`. See
+  [project categories](project-categories.md).
 
 - Library status and catalog refreshes no longer report unchanged workspace
   files. Open projects observe their durable saved copies, server versions,
