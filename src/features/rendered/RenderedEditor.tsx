@@ -57,6 +57,7 @@ import { SANDBOX_ORIGIN, sandboxFrameUrl } from "./sandboxFrame";
 import { handleCodeCopyRequest } from '../../preview/codeClipboard';
 import {
   codeFenceFromParagraph,
+  componentFromParagraph,
   prepareFluidTransaction,
   fluidBlockPositionFrom,
   fluidPositionForSourceOffset,
@@ -103,7 +104,7 @@ import {
   encodeInlineInput,
   splitRichLeaf,
 } from "../document/structural";
-import { insertBlock, insertImages } from "./insertBlock";
+import { componentMarkup, insertBlock, insertImages } from "./insertBlock";
 import { imageFilesFromPayloads, type ImagePreview } from '../images/transport';
 import { MAX_IMAGE_PIXELS } from '../images/types';
 import type { ComponentEnvironment } from '../document/componentModules';
@@ -182,6 +183,8 @@ export type RenderedEditorProps = {
   allowedResourcePaths?: readonly string[];
   /** Listing metadata for insertion, not authority to open/edit a resource. */
   availableResourcePaths?: readonly string[];
+  /** More of the project's files are still to come. */
+  resourcePathsLoading?: boolean;
   onEditResource?: (path: string) => void;
   /** A link in the note was clicked (its href as written), while the click is still active. */
   onOpenLink?: (href: string) => void;
@@ -375,6 +378,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     onInsertImage,
     allowedResourcePaths,
     availableResourcePaths: availableResourcePathsProp,
+    resourcePathsLoading = false,
     onEditResource,
     onOpenLink,
     sandboxOrigin = SANDBOX_ORIGIN,
@@ -1018,8 +1022,9 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         kind: "authoring-paths",
         session,
         paths: availableResourcePaths ?? [],
+        loading: resourcePathsLoading || undefined,
       });
-  }, [availableResourcePaths, hasExposed, readyTick, session]);
+  }, [availableResourcePaths, resourcePathsLoading, hasExposed, readyTick, session]);
 
   // Resources follow the render (and every repost): the child keeps the
   // latest pixels for the current session/revision. The parent passes a
@@ -1707,7 +1712,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         }
         return;
       }
-      if (message.kind === "fluid-code-fence") {
+      if (message.kind === "fluid-code-fence" || message.kind === "fluid-component") {
         const before = authority.current;
         const snapshot = latestDocument.current;
         if (
@@ -1718,13 +1723,22 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           snapshot.revision !== before.revision
         )
           return;
-        const made = codeFenceFromParagraph(before, message.pos);
+        let made: (NonNullable<ReturnType<typeof codeFenceFromParagraph>> & { typed?: number }) | null = null;
+        try {
+          made = message.kind === "fluid-code-fence"
+            ? codeFenceFromParagraph(before, message.pos)
+            : componentFromParagraph(before, message.pos,
+                componentMarkup(snapshot.format, message, availableResourcePaths ?? [], before.components.catalog));
+        } catch (error) {
+          setEditNotice(notApplied(error instanceof Error ? error.message : String(error)));
+        }
         if (made) {
-          // The caret goes inside the new block. The source's own caret stays
-          // after the fence, so undo brings the typed opening back with the
-          // caret after it.
+          // The caret goes inside a new code block, or on the line after a
+          // new component. The source's own caret stays after what was typed,
+          // so undo brings that back with the caret after it.
           pendingFocus.current = { revision: snapshot.revision + 1, offset: made.focus };
-          const typed = { anchor: made.patch.to, head: made.patch.to };
+          const end = made.typed ?? made.patch.to;
+          const typed = { anchor: end, head: end };
           if (onPatch(snapshot.revision, [made.patch], { before: typed }) !== false) return;
           pendingFocus.current = null;
         }

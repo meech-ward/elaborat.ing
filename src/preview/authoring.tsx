@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { COMPONENT_CATALOG } from "../features/document/componentCatalog";
-import { isDocumentPath } from '../features/document/documentPaths';
+import { blockFiles, ordinary } from "../features/rendered/blockOptions";
 import type { ParentMessage, RenderMessage } from "../features/rendered/protocol";
 import { EditableCodeFence } from '../features/rendered/codeFence';
 import { captureSourceDraft, getSourceDraft, queueRangeEdit, restoreSourceDraft, startSourceDraft } from './sourceDrafts';
@@ -22,6 +22,7 @@ let context: {
   metadata: RenderMessage["authoring"];
 } = { session: "", revision: 0, metadata: undefined };
 let resourcePaths: readonly string[] = [];
+let pathsLoading = false;
 let pendingDraft: {
   element: HTMLElement;
   value: string;
@@ -35,8 +36,13 @@ const subscribe = (listener: () => void) => {
     listeners.delete(listener);
   };
 };
-const getPaths = () => resourcePaths;
+export const getPaths = () => resourcePaths;
+/** Whether more of the project's files are still to come. */
+export const arePathsLoading = () => pathsLoading;
 const getAuthoringContext = () => context;
+/** The components this note can hold, as Insert block lists them: none in plain Markdown. */
+export const insertableComponents = () =>
+  context.metadata?.format === "mdx" ? (context.metadata.components ?? COMPONENT_CATALOG) : [];
 /**
  * What the rendered editor gives a code block made from a typed fence: the
  * text typed while it was being made, and undo in the note's history.
@@ -55,8 +61,9 @@ export function settleDirectEdit(settled: DirectEditSettled) {
 }
 const sameTarget = (a: DirectEditTarget, b: DirectEditTarget) =>
   "block" in a ? "block" in b && a.block === b.block : "from" in b && a.from === b.from && a.to === b.to;
-export function setAuthoringPaths(paths: readonly string[]) {
+export function setAuthoringPaths(paths: readonly string[], loading = false) {
   resourcePaths = paths;
+  pathsLoading = loading;
   for (const listener of listeners) listener();
 }
 export function setAuthoringContext(
@@ -408,7 +415,6 @@ function EditableText(props: {
   );
 }
 
-const ordinary = ["Paragraph", "Heading", "Bullet list", "Quote", "Divider", "Image"];
 export function BlockPicker({ blockPositionAt, insertionPosition }: {
   /** The clicked top-level editor block, or -1 for space before the note. */
   blockPositionAt?: (event: MouseEvent | ClipboardEvent | DragEvent) => number | null;
@@ -511,12 +517,9 @@ export function BlockPicker({ blockPositionAt, insertionPosition }: {
   if (readOnly) return null;
   const components = metadata?.components ?? COMPONENT_CATALOG;
   const names = [...ordinary, ...(metadata?.format === "mdx" ? components.map(entry => entry.name) : [])];
-  const resource = element === "Drawing" || element === "Diagram" || element === 'Document';
-  const choices = paths.filter((entry) =>
-    element === "Drawing"
-      ? /\.excalidraw(?:\.md)?$/.test(entry)
-      : element === 'Document' ? isDocumentPath(entry) : /\.d2$/.test(entry),
-  );
+  const files = blockFiles(element, paths);
+  const resource = files !== undefined;
+  const choices = files ?? [];
   const insert = (name: string, at: string, resourcePath?: string) => name === 'Image' ? post({kind:'insert-image',session,revision,boundary:at}) : post({
     kind: "insert-block",
     session,
@@ -575,7 +578,7 @@ export function BlockPicker({ blockPositionAt, insertionPosition }: {
             onPointerMove={event => event.currentTarget.focus({ preventScroll: true })}
             onClick={() => {
               menu.current?.hidePopover();
-              if (name === "Drawing" || name === "Diagram" || name === 'Document') {
+              if (blockFiles(name, paths)) {
                 setElement(name);
                 setPath("");
                 setBoundary(menuBoundary.current);

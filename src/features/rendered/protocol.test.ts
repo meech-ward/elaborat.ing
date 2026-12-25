@@ -46,8 +46,9 @@ describe('provisional presentation boundary', () => {
       expect(checkChildMessage({...context,data}).ok).toBe(true);
       expect(checkChildMessage({...context,data,source:OTHER}).ok).toBe(false);
       expect(checkChildMessage({...context,data,session:'other-session'}).ok).toBe(false);
-      expect(checkChildMessage({...context,data,presentationRevision:8}).ok).toBe(false);
-      expect(checkChildMessage({...context,data,presentationRevision:undefined}).ok).toBe(false);
+      // A height is the page's, whatever its text: one sent while an edit is on its way counts.
+      expect(checkChildMessage({...context,data,presentationRevision:8}).ok).toBe(data === height);
+      expect(checkChildMessage({...context,data,presentationRevision:undefined}).ok).toBe(data === height);
     }
     for (const data of [
       {kind:'fluid-history',session:context.session,revision:7,epoch:1,direction:'undo'},
@@ -384,6 +385,7 @@ describe('staleChildMessage', () => {
       'fluid-transaction': 'lost-edit',
       'fluid-history': 'lost-edit',
       'fluid-code-fence': 'lost-edit',
+      'fluid-component': 'lost-edit',
       'prose-enter': 'lost-edit',
       'block-edit': 'lost-edit',
       'insert-block': 'lost-edit',

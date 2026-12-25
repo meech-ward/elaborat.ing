@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "./fixtures.ts"
 import { fakeSupabase, person, quiet, signedIn, type FakeSupabase } from "./fake-supabase.ts"
-import { press } from "./rendered-support.ts"
+import { clickAt, press } from "./rendered-support.ts"
 import { APP_URL } from "./urls.ts"
 import { showView } from "./views.ts"
 
@@ -182,6 +182,21 @@ test("with the code editor loaded and hidden, Ctrl+Z in the rendered prose puts 
   await page.keyboard.type(" AGAIN")
   await expect(first(page)).toHaveText(`${FIRST} AGAIN`)
   await expect(second(page)).toHaveText(SECOND)
+})
+
+test("with the code editor loaded and hidden, undo takes away a new last line it still has its cursor on", async ({ page }) => {
+  await openNote(page)
+  const blocks = frameOf(page).locator(".ProseMirror > *"), before = await blocks.allTextContents()
+  await clickAt(page, "The last paragraph", 4)
+  await press(page, "End")
+  await page.keyboard.press("Enter")
+  await page.keyboard.type("abc")
+  await expect(blocks).toHaveText([...before, "abc"])
+  // An error in the hidden editor fails the test (fixtures.ts).
+  await page.keyboard.press("ControlOrMeta+z")
+  await expect(blocks).toHaveText([...before, ""])
+  await page.keyboard.press("ControlOrMeta+z")
+  await expect(blocks).toHaveText(before)
 })
 
 test("a note opened in Rendered edits and undoes without loading the code editor, and Source takes its history over", async ({ page }) => {

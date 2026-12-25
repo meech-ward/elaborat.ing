@@ -38,6 +38,7 @@ import { createPortal, flushSync } from "react-dom";
 import { captureDraftsBeforeRender, setSourceDraftContext, finishSourceDraftRender, queueRangeEdit, queueComponentValueEdit, settleSourceDraft } from './sourceDrafts';
 import { FluidEditor } from "./fluidEditor";
 import { typeIn, typeInPlugin, type TypeIn } from "./typeIn";
+import { componentPopup } from "./componentPopup";
 import { TextSelection } from "prosemirror-state";
 import { mapThroughDoc } from "../features/document/writeIn";
 import { Note, Warning, Important, Instruction, SideBySide, SideBySideBlock, ExampleCard, Tabs, Tab, type SideBySideProps } from '../features/rendered/documentBlocks';
@@ -96,6 +97,9 @@ import {
   BlockPicker,
   RestoreAuthoringFocus,
   setAuthoringContext,
+  arePathsLoading,
+  getPaths,
+  insertableComponents,
   setAuthoringPaths,
   setCodeBlockHooks,
   settleDirectEdit,
@@ -986,7 +990,18 @@ async function renderDocument(pending: PendingRender): Promise<void> {
           },
           message => postToParent((message as {kind?: unknown}).kind === 'rendered'
             ? {...message, epoch:shownEpoch} : message),
-          { codeFences: true, plugins: [typeInPlugin] },
+          {
+            codeFences: true,
+            plugins: [
+              typeInPlugin,
+              componentPopup({
+                components: insertableComponents,
+                paths: getPaths,
+                loading: arePathsLoading,
+                insert: (pos, element, path) => fluidEditor?.insertComponent(pos, element, path),
+              }),
+            ],
+          },
         ));
         setCodeBlockHooks({
           typed: () => editor.typedForCodeBlock,
@@ -1343,7 +1358,9 @@ function onParentMessage(event: MessageEvent): void {
     return;
   }
   if (message.kind === "authoring-paths") {
-    setAuthoringPaths(message.paths);
+    setAuthoringPaths(message.paths, message.loading);
+    // An open list of files shows them (componentPopup.ts).
+    fluidEditor?.view.updateState(fluidEditor.view.state);
     return;
   }
   if (message.kind === "resource-focus") {

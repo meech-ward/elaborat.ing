@@ -146,6 +146,7 @@ export function WorkspaceWorkbench({
   searchFiles = null,
   onResolveConflict,
   readOnly = null,
+  filesLoading = false,
   local = false,
   follow = null,
 }: {
@@ -176,6 +177,8 @@ export function WorkspaceWorkbench({
    * create, import, rename, move or delete them; the project header says why.
    */
   readOnly?: string | null;
+  /** More of the project's files are still to come, on its first download. */
+  filesLoading?: boolean;
   /** The local project of someone without an account: what needs one is shown locked, linking to sign-up. */
   local?: boolean;
   /** In a chat's panel: the agent's saves to follow (see the effect that follows them). */
@@ -349,13 +352,20 @@ export function WorkspaceWorkbench({
   // actual file change, never reopening a folder the user just collapsed.
   const revealedFor = useRef<string | null>(null);
   const [listed, setListed] = useState(false);
+  // Whether the files listed so far are only some of the project's: those
+  // that came last are listed a moment after the project says it has them.
+  const stillLoading = useRef(filesLoading);
+  useLayoutEffect(() => { stillLoading.current = filesLoading; });
+  const [partlyListed, setPartlyListed] = useState(filesLoading);
   const [persistReady, setPersistReady] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const shell = useRef<HTMLDivElement>(null);
   const refreshList = useCallback(async () => {
     try {
+      const partly = stillLoading.current;
       const entries = await client.listEntries();
       setFiles(entries.files);
+      setPartlyListed(partly);
       documentEmbeds.reconcilePaths(entries.files.map(file => file.path));
       setDirectories(entries.directories);
       setListed(true);
@@ -383,6 +393,7 @@ export function WorkspaceWorkbench({
   // Saves on this device and changes sync brings in both refresh the list.
   // Typing into a file that already has a draft changes nothing it shows.
   useEffect(() => client.subscribe((change) => { if (change !== "drafts") void refreshList(); }), [client, refreshList]);
+  useEffect(() => { if (partlyListed && !filesLoading) queueMicrotask(() => void refreshList()); }, [filesLoading, partlyListed, refreshList]);
   useEffect(() => {
     try {
       if (typeof window === "undefined") return;
@@ -1487,6 +1498,7 @@ export function WorkspaceWorkbench({
                             initial={embedSnapshot.files.find(file => file.path === tab.path) ?? tab}
                             replacementEpoch={documentEmbeds.replacementEpoch(tab.path)}
                             workspacePaths={workspacePaths}
+                            filesLoading={partlyListed}
                             active={!hideSessions && state.active === tab.path}
                             onOpen={openPath}
                             refreshList={refreshFiles}

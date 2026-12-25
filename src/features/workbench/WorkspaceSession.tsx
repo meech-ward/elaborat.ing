@@ -16,6 +16,7 @@ import type { ImagePreview } from "../images/transport";
 import type { RenderedEditorApi } from "@/features/rendered";
 import type { SourcePatch } from "@/features/document";
 import { isDocumentPath } from "../document/documentPaths";
+import { hideGeneratedFiles } from "./folderTree";
 import type { WriteIn } from "@/features/document/writeIn";
 import { LazyRenderedEditor, preloadRenderedEditor } from "./LazyRenderedEditor";
 import type { NotePlace, RenderedPatchOptions } from "../source/renderedHistory";
@@ -110,6 +111,7 @@ export function WorkspaceSession({
   componentHash,
   active,
   workspacePaths,
+  filesLoading = false,
   onOpen,
   refreshList,
   onState,
@@ -133,6 +135,8 @@ export function WorkspaceSession({
   componentHash?: string;
   active: boolean;
   workspacePaths: readonly string[];
+  /** More of the project's files are still to come. */
+  filesLoading?: boolean;
   onOpen: (path: string) => void;
   refreshList: () => Promise<void>;
   onState: (path: string, dirty: boolean, notice: string | null) => void;
@@ -691,7 +695,8 @@ export function WorkspaceSession({
   const allowedPathsKey = JSON.stringify(refs.map((ref) => ref.path));
   const allowedResourcePaths = useMemo<readonly string[]>(() => JSON.parse(allowedPathsKey), [allowedPathsKey]);
   const availableResourcePaths = useMemo(
-    () => workspacePaths.filter((path) => /\.(?:excalidraw(?:\.md)?|d2)$/.test(path) || (path !== initial.path && isDocumentPath(path))),
+    // As the file tree shows them: a diagram's generated drawing belongs to the diagram.
+    () => hideGeneratedFiles(workspacePaths).filter((path) => /\.(?:excalidraw(?:\.md)?|d2)$/.test(path) || (path !== initial.path && isDocumentPath(path))),
     [initial.path, workspacePaths],
   );
   const otherPaths = useMemo(() => workspacePaths.filter((path) => path !== initial.path), [initial.path, workspacePaths]);
@@ -1854,6 +1859,7 @@ export function WorkspaceSession({
                 resources={resourcePixels}
                 allowedResourcePaths={allowedResourcePaths}
                 availableResourcePaths={review ? [] : availableResourcePaths}
+                resourcePathsLoading={!review && filesLoading}
                 onEditResource={handleEditResource}
                 onOpenLink={handleOpenLink}
                 readOnly={Boolean(editorReadOnly)}
@@ -1909,6 +1915,7 @@ export function WorkspaceSession({
       resources={resourcePixels}
       allowedResourcePaths={allowedResourcePaths}
       availableResourcePaths={availableResourcePaths}
+      resourcePathsLoading={filesLoading}
       onEditResource={handleEditResource}
       onOpenLink={handleOpenLink}
       readOnly={Boolean(readOnly) || blocked || Boolean(review)}
