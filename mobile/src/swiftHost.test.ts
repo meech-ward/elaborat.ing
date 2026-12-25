@@ -7,7 +7,7 @@ const source = readFileSync(new URL("../../apple/App/Workspace.js", import.meta.
   .replace("__WORKSPACE_ORIGIN__", origin)
 
 function page(topLevel = true, host = origin, version: string | null = "1", blockPicker?: { postMessage(value: unknown): Promise<unknown> }, timer = setTimeout) {
-  const reports: { event: string; data: unknown; path: string }[] = []
+  const reports: { event: string; data: unknown; path: string; from?: string | null }[] = []
   const events = new EventTarget()
   const window: { workspaceHost?: { run(operation: string, input: unknown): Promise<unknown> } } = {}
   const location = new URL("/sign-in?code=private-code#private-fragment", host)

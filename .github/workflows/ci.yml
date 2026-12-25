@@ -61,6 +61,31 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+  swift-apple:
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+      - run: bun install --frozen-lockfile
+      - name: Check Swift style, web compatibility and package behaviour
+        working-directory: apple
+        run: |
+          swift format lint -s -r --configuration .swift-format App UITests/Journeys.swift QA/BridgeSample.swift \
+            WorkspaceKit/Sources WorkspaceKit/Tests \
+            ../mobile/modules/workspace-navigation/ios/Workspace{ProjectController,EdgeControls}.swift
+          bash QA/test-bridge.sh
+          swift test --package-path WorkspaceKit -Xswiftc -warnings-as-errors
+          swift test --package-path WorkspaceKit -c release -Xswiftc -warnings-as-errors
+      - name: Build the Swift app without signing
+        working-directory: apple
+        run: |
+          xcodebuild -quiet -project Elaborating.xcodeproj -scheme Elaborating \
+            -configuration Debug -destination 'generic/platform=iOS Simulator' build
+          xcodebuild -quiet -project Elaborating.xcodeproj -scheme Elaborating \
+            -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+
   mobile-ios:
     needs: mobile-changes
     if: needs.mobile-changes.outputs.build == 'true'
