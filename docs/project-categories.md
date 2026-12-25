@@ -1,15 +1,24 @@
 # Project categories
 
-Design and implementation of flat, personal organization of projects.
+Design and implementation of personal organization of projects. Categories
+can be inside each other.
 
 ## Behavior
 
-- Home shows category cards such as **Video scripts**, with project counts,
-  plus **All projects** and **Uncategorized**. With no categories yet, the
-  existing project grid remains available beside **New category**.
-- Opening a category shows one filtered project grid. Its selection is in
-  the URL so reload and browser Back preserve the view. Invitations remain
-  independent; archived projects have their own subsection in the filter.
+- Home shows the top-level categories as cards, such as **Videos**, plus
+  **All projects** and **Uncategorized**. With no categories yet, the project
+  grid remains available beside **New category**.
+- A category can hold other categories, up to five levels: Videos, Shorts,
+  Supabase, then a project. Its page shows the categories directly inside it,
+  then its own projects, with links back up above its name. The address holds
+  only the category's id, so reload, browser Back and a later move keep it
+  working. Invitations remain independent; archived projects have their own
+  subsection.
+- A card counts the categories directly inside and the different projects at
+  every level. A project is listed only where it was placed. Uncategorized
+  holds projects in no active category at any level.
+- **New category** on a category's page creates inside it. **Move category**
+  puts one, with everything in it, inside another or at the top level.
 - A project may belong to several categories. **Categories…** on its menu
   changes those choices; **Add projects** inside a category selects readable
   projects without downloading their files.
@@ -22,10 +31,15 @@ Design and implementation of flat, personal organization of projects.
   under Uncategorized and the page says why. Projects created anywhere else
   start Uncategorized and can then be added to categories. Importing remains a
   global action outside a specific category.
-- Categories can be created, renamed, archived and restored. Archiving keeps
-  the assignments and every project. An assignment to an archived category
-  does not exclude a project from Uncategorized. Restoring brings those
-  assignments back.
+- Categories can be created, renamed, moved, archived and restored. Archiving
+  keeps the assignments and every project. An assignment to an archived
+  category does not exclude a project from Uncategorized. Restoring brings
+  those assignments back.
+- Archiving a category archives the active ones inside it at the same moment,
+  and restoring it brings back exactly those. One archived by itself before
+  stays archived. Until the outermost archived category is restored, what is
+  inside it cannot be renamed, moved, restored or assigned, so a restore never
+  finds a name taken inside.
 - The chat panel can browse the same categories; management remains on the
   full site, following the existing project-menu policy.
 - Changes require a connection. The last successful account-scoped category
@@ -38,9 +52,16 @@ Design and implementation of flat, personal organization of projects.
 
 Two new tables hold categories and their project associations. Category ids
 are stable, client-chosen UUIDs. Names are trimmed and normalized, at most
-160 characters, and unique among the account's active categories ignoring
-case. Limits allow 128 active categories, 1,000 including archived ones, and
-10,000 included project assignments in each category.
+160 characters, and unique ignoring case among the active categories in the
+same place. Limits allow 128 active categories, 1,000 including archived ones,
+at most five levels, archived ones included, and 10,000 included project
+assignments in each category.
+
+`parent_id` is null at the top. Its foreign key includes the owner, so a
+category is only ever inside one of the same person's. Category writes by one
+person run one after another, because each first locks that person's change
+counter. Two crossing moves therefore cannot make a loop: the second checks
+the tree the first one left.
 
 Only the owning account can read a category or change it. Association reads
 also check current project access, so pending invitations and revoked access
@@ -50,11 +71,16 @@ RLS and pgTAP coverage. No category operation raises a project content
 revision, changes its timestamps, moves its files or grants membership.
 
 `list_project_categories` returns categories, including archived ones, with
-their readable `project_ids`. Separate RPCs create, rename, archive/restore
-and change membership. `set_project_categories` replaces a project's active
-category assignments in one transaction after validating the whole request.
-Archived assignments remain. Repeating an unchanged mutation does not raise
-the category revision. There is no permanent category deletion API.
+their `parent_id` and readable `project_ids`. Separate RPCs create, rename,
+move, archive/restore and change membership. `set_project_categories` replaces
+a project's active category assignments in one transaction after validating the
+whole request. Archived assignments remain. Repeating an unchanged mutation
+does not raise the category revision. There is no permanent category deletion
+API.
+
+`project_ids` holds direct assignments only, and clients add up what is inside.
+An app from before nesting sends back every category it sees a project in, so a
+list that repeated projects upwards would turn into real assignments.
 
 The browser keeps this metadata outside the legacy project IndexedDB rows.
 Those rows are validated strictly by already-open older clients; organization
@@ -63,6 +89,16 @@ category RPC binds its session to the intended account with the SDK's
 [request header modifier](https://supabase.com/docs/reference/javascript/using-modifiers-setheader),
 so a queued request cannot use a later account's session. Tokens stay in memory. Cache keys
 include both the backend and account, and account deletion removes the cache.
+
+An app from before nesting shows one flat list and can change neither the
+place of a category nor what it does not show. A restore from one brings back
+only the category it names, because it never learns what else came back, and
+saving a project's categories without those would take the project out of
+them. This app and the agent tool ask for the rest with `with_contents`.
+
+The saved browser copy has a version in its key. The version from before
+nesting is read when there is nothing newer and is never written, because two
+versions sharing one key answer each other's changes without end.
 
 Agents receive matching category tools. Existing project read/save responses
 and portable project exports retain their current contracts; personal
@@ -102,3 +138,11 @@ journeys across Chromium and Firefox, including the 24 category journeys.
 All 188 MCP tests passed. Production builds, typecheck, lint, card freshness
 and first-paint bundle budgets passed. Hosted verification follows the
 automatic deployment gate.
+
+Categories inside categories passed 1,515 database tests on a clean throwaway
+stack, with no schema regeneration drift or new advisor findings. Two
+connections moving two categories into each other at the same time ran 200
+rounds: one move won every time and the other was refused. Without the lock on
+the change counter the same script fails. The 29 category journeys passed in
+Chromium and Firefox, two of them also as an iPhone and an Android phone, with
+219 MCP tests.
