@@ -110,7 +110,16 @@ final class WorkspaceEdgeControls: UIView {
     }
     setNeedsLayout()
   }
-  private var controlArea: CGRect { bounds.intersection(pane ?? bounds) }
+  private var controlArea: CGRect {
+    let area = bounds.intersection(pane ?? bounds)
+    // A tiled iPad detail can extend behind the translucent sidebar. Inset
+    // and centre controls in the visible pane, using the same gutter on both sides.
+    guard traitCollection.userInterfaceIdiom == .pad, !canvas else { return area }
+    let safe = safeAreaInsets
+    let visible = bounds.inset(by: UIEdgeInsets(top: 0, left: safe.left, bottom: 0, right: safe.right))
+    let detail = area.intersection(visible)
+    return detail.isEmpty ? area : detail
+  }
   private var buttonBottom: CGFloat {
     min(controlArea.maxY - 16, bounds.maxY - safeAreaInsets.bottom)
   }
@@ -118,7 +127,7 @@ final class WorkspaceEdgeControls: UIView {
   // A docked keyboard shortens the controls without changing the reading column.
   private var wideColumn: Bool {
     let column = pane ?? bounds
-    return column.width > column.height
+    return controlArea.width > column.height
   }
 
   var needsInsertInBar: Bool {

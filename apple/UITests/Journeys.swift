@@ -931,6 +931,15 @@ final class Journeys: XCTestCase {
     else {
       XCTAssertTrue(files.waitForExistence(timeout: 10))
       XCTAssertTrue(file("sketch.excalidraw").isHittable)
+      let mode = app.buttons["Document view"]
+      XCTAssertTrue(mode.wait(for: \.isHittable, toEqual: true, timeout: 8))
+      let sidebar = files.frame
+      let detailOnRight = sidebar.midX < app.windows.firstMatch.frame.midX
+      let gutter =
+        detailOnRight
+        ? mode.frame.minX - sidebar.maxX
+        : sidebar.minX - app.buttons["Full screen"].frame.maxX
+      XCTAssertGreaterThanOrEqual(gutter, 14, "Keep a visible gap between the sidebar and editor controls.")
     }
     capture("tablet-files")
     app.buttons["Full screen"].tap()
