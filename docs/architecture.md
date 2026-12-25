@@ -1947,7 +1947,9 @@ message, so Safari blocked the new tab the app opened. The app takes those
 posts only from the frame's window and with the editor's session, which only
 the frame's first document was sent. Document actions and Save additionally
 require the current source revision and active user activation; port messages
-cannot authorize them. The frame is given nothing a component
+cannot authorize them. Save's key also goes over the port, and the app saves
+once both have arrived: the two ways have no common order, and only the port's
+comes after everything typed before it. The frame is given nothing a component
 in it could not already see. A frame that loads a second time has navigated
 itself (a note's code, or a link): the app closes its port and puts a new
 frame in its place, or stops the preview, with a notice, when it happens

@@ -94,17 +94,18 @@ test("Enter inserts a newline after a fully typed automatic word suggestion", as
   await expect.poll(() => serverContent(fake, id, "a.md")).toBe(initial + "Pastelwood\nNext.")
 })
 
-/** Open a.md's rendered view and type at the end of its paragraph, with the edit held back from the source until `releaseTransactions`. */
-async function typeHeldInRendered(page: Page) {
+/** Open a.md's rendered view and type at the end of its paragraph, with the edit (or `everything` the frame says of it) held back from the source until `releaseTransactions`. */
+async function typeHeldInRendered(page: Page, everything = false) {
   await recordFrameMessages(page)
   const project = await openProject(page, { "a.md": "# Title\n\nFirst paragraph.\n" }, "a.md")
   await page.getByRole("button", { name: "Rendered" }).click()
   const frame = page.frameLocator('iframe[title="Isolated document preview"]')
   await frame.locator("p").filter({ hasText: /^First paragraph\.$/ }).click()
   await page.keyboard.press("End")
-  await page.evaluate(() => {
+  await page.evaluate((everything) => {
     window.transactionGate.enabled = true
-  })
+    window.transactionGate.everything = everything
+  }, everything)
   await page.keyboard.type(" More.")
   await page.waitForFunction(() => window.transactionGate.held.length > 0)
   await expect(frame.locator("p").filter({ hasText: /^First paragraph\. More\.$/ })).toBeVisible()
@@ -136,6 +137,21 @@ test("Save pressed while a rendered edit is finishing saves it once the edit has
   await expect.poll(() => serverContent(fake, id, "a.md")).toBe("# Title\n\nFirst paragraph. More.\n")
   await expect(page.getByRole("tab", { name: "a.md", exact: true })).toBeVisible()
   await expect(page.getByText("Finishing edit…")).toHaveCount(0)
+})
+
+test("Save pressed right after typing saves what was typed, also when its key arrives first", async ({ page }) => {
+  const { fake, id } = await typeHeldInRendered(page, true)
+  await page.keyboard.press("ControlOrMeta+s")
+  // The key is here, and nothing the frame said about the typing is.
+  await page.waitForFunction(() => window.frameMessages.some((message) => message.kind === "shortcut"))
+  await page.waitForTimeout(300)
+  await releaseTransactions(page)
+  await expect.poll(() => serverContent(fake, id, "a.md")).toBe("# Title\n\nFirst paragraph. More.\n")
+  await expect(page.getByRole("tab", { name: "a.md", exact: true })).toBeVisible()
+  // Each press saves once, and the next one works too.
+  await page.keyboard.type(" Again.")
+  await page.keyboard.press("ControlOrMeta+s")
+  await expect.poll(() => serverContent(fake, id, "a.md")).toBe("# Title\n\nFirst paragraph. More. Again.\n")
 })
 
 /** Duplicate was asked for while the edit is held back: no copy until the edit has finished, then a copy that has it. */
