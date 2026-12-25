@@ -349,6 +349,8 @@ settings live in each browser, so there is no single current value for a link
 to follow, and a copy survives a change of owner. The link's settings are
 changed by an operation of their own (`set_file_share_view`), which can never
 turn a link on. A reader's own changes stay on their device and are never sent.
+A drawing, diagram or image shared on its own opens whole, or at full height,
+and zooms from there: the page itself does not zoom on phones.
 
 **Decision (T63, T64): owner review and private agent handoffs.** The current
 owner and agents acting for that owner can also read link threads through the

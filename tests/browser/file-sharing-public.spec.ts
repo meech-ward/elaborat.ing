@@ -597,7 +597,13 @@ test('an image file can be shared directly and still has its own comment discuss
   shared.images.push({path: 'photo.png', dataURL: PNG, width: 1, height: 1, preview: {dataURL: PNG, width: 1, height: 1}})
   await setup(page, {bundle: shared})
   await page.goto(href)
-  await expect(page.getByRole('img', {name: 'photo.png', exact: true})).toBeVisible()
+  const image = page.getByRole('img', {name: 'photo.png', exact: true})
+  await expect(image).toBeVisible()
+  // All of it, as large as the window lets it be; the zoom goes from there.
+  const height = async () => (await image.boundingBox())!.height
+  const whole = await height()
+  await page.getByRole('group', {name: 'Zoom', exact: true}).getByRole('button', {name: 'Zoom in'}).click()
+  await expect.poll(height).toBeGreaterThan(whole * 1.2)
   await expect(page.locator(FRAME)).toHaveCount(0)
   await expect(page.getByRole('button', {name: 'Export', exact: true})).toHaveCount(0)
   await page.getByRole('button', {name: 'Add comment', exact: true}).click()

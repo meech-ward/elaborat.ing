@@ -30,12 +30,15 @@ async function choosePalette(page: Page, name: string) {
   await page.getByRole("option", { name, exact: true }).click()
 }
 
-async function openProject(page: Page) {
+async function openProject(page: Page, files: Record<string, string> = {}, path = "") {
   const fake = await fakeSupabase(page)
   const id = crypto.randomUUID()
-  await fake.server.remote(person.id).createProject(id, "Notes")
+  const remote = fake.server.remote(person.id)
+  await remote.createProject(id, "Notes")
+  const changes = Object.entries(files).map(([path, content]) => ({ op: "put" as const, path, content }))
+  if (changes.length) await remote.saveFiles(id, crypto.randomUUID(), changes)
   await signedIn(page)
-  await page.goto(new URL(`projects/${id}`, APP_URL).href)
+  await page.goto(new URL(`projects/${id}${path && `/${path}`}`, APP_URL).href)
   await expect(page.getByRole("status").filter({ hasText: "Synced" })).toBeVisible({ timeout: 15_000 })
 }
 
@@ -65,6 +68,50 @@ test("System follows the device while the page is open", async ({ page }) => {
   await expect.poll(() => background(page)).toBe(rgb(supabase.dark.panel))
 })
 
+test("another open tab follows the palette, dark mode and reading settings", async ({ page, context }) => {
+  await fakeSupabase(page)
+  await page.goto(APP_URL)
+  const other = await context.newPage()
+  await fakeSupabase(other)
+  await other.goto(APP_URL)
+  await expect(other.locator("html")).toHaveAttribute("data-theme", "supabase-green")
+  await page.getByRole("button", { name: "Settings" }).click()
+  const dialog = page.getByRole("dialog", { name: "Settings" })
+  await choosePalette(page, "Glacier Cyan")
+  await dialog.getByRole("button", { name: "Dark", exact: true }).click()
+  await dialog.getByRole("combobox", { name: "Text size" }).click()
+  await page.getByRole("option", { name: "Large", exact: true }).click()
+  await expect(other.locator("html")).toHaveAttribute("data-theme", "glacier-cyan")
+  await expect(other.locator("html")).toHaveClass(/dark/)
+  // A change made there starts from what was chosen here, and comes back.
+  await other.getByRole("button", { name: "Settings" }).click()
+  const there = other.getByRole("dialog", { name: "Settings" })
+  await expect(there.getByRole("combobox", { name: "Text size" })).toContainText("Large")
+  await there.getByRole("button", { name: "Light", exact: true }).click()
+  await expect(page.locator("html")).not.toHaveClass(/dark/)
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "glacier-cyan")
+  await expect(dialog.getByRole("combobox", { name: "Text size" })).toContainText("Large")
+})
+
+test("a tab with an older version of the app leaves the settings it does not know alone", async ({ page, context }) => {
+  await fakeSupabase(page)
+  await page.goto(APP_URL)
+  await page.getByRole("button", { name: "Settings" }).click()
+  const dialog = page.getByRole("dialog", { name: "Settings" })
+  await dialog.getByRole("switch", { name: "Wide code blocks" }).click()
+  await expect(dialog.getByRole("switch", { name: "Wide code blocks" })).toBeChecked()
+  const other = await context.newPage()
+  await fakeSupabase(other)
+  await other.goto(APP_URL)
+  await expect(other.getByRole("button", { name: "Settings" })).toBeVisible()
+  // Opening a tab saves nothing, so what was just chosen stays.
+  await expect(dialog.getByRole("switch", { name: "Wide code blocks" })).toBeChecked()
+  await other.evaluate(() => localStorage.setItem("elaborating.reading.v1", JSON.stringify({ width: "wide", textSize: "default", wideMedia: false, wideTables: true })))
+  await expect(dialog.getByRole("switch", { name: "Wide tables" })).toBeChecked()
+  await expect(dialog.getByRole("combobox", { name: "Document width" })).toContainText("Wide")
+  await expect(dialog.getByRole("switch", { name: "Wide code blocks" })).toBeChecked()
+})
+
 test("a first visit is Supabase Green, following the device", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "light" })
   await openProject(page)
@@ -77,6 +124,94 @@ test("Settings opens from the home page", { tag: "@mobile-parity" }, async ({ pa
   await page.goto(APP_URL)
   await page.getByRole("button", { name: "Settings" }).click()
   await expect(page.getByRole("dialog", { name: "Settings" }).getByRole("combobox", { name: "Palette" })).toContainText("Supabase Green")
+})
+
+test("Try again loads a part of the app that did not download, also where the browser remembers the failure", async ({ page, browserName, appErrors }) => {
+  appErrors.expect("Settings could not load.")
+  await fakeSupabase(page)
+  let connected = false
+  await page.route((url) => url.href === APP_URL || url.pathname.includes("/assets/SettingsSections-"), (route) =>
+    connected || route.request().isNavigationRequest() ? route.continue() : route.abort())
+  await page.goto(APP_URL)
+  const open = page.getByRole("button", { name: "Settings" })
+  const dialog = page.getByRole("dialog", { name: "Settings" })
+  await open.click()
+  await expect(dialog.getByText("Settings could not load.")).toBeVisible()
+  // Still no connection: it says so again.
+  await dialog.getByRole("button", { name: "Try again" }).click()
+  await expect(dialog.getByText("Settings could not load.")).toBeVisible()
+  connected = true
+  await dialog.getByRole("button", { name: "Try again" }).click()
+  // Chromium answers from the failure it remembers until the page loads again, so the page does.
+  if (browserName === "chromium") {
+    await expect(dialog).toHaveCount(0)
+    await open.click()
+  }
+  await expect(dialog.getByRole("combobox", { name: "Palette" })).toContainText("Supabase Green")
+})
+
+test("Try again never takes a comment being written, or a page the person went on using", async ({ page, browserName, appErrors }) => {
+  test.skip(browserName !== "chromium", "Firefox asks for the file again, so the page does not load again")
+  appErrors.expect("Settings could not load.")
+  await openProject(page, { "plan.md": "# Plan\n" }, "plan.md")
+  let answer = () => {}
+  let asked = 0
+  await page.route((url) => url.pathname.includes("/assets/SettingsSections-"), (route) => route.abort())
+  await page.route((url) => url.href === APP_URL, async (route) => {
+    if (route.request().method() !== "HEAD") return route.continue()
+    asked++
+    await new Promise<void>((resolve) => { answer = resolve })
+    await route.continue().catch(() => {})
+  })
+  const questions: string[] = []
+  page.on("dialog", (dialog) => {
+    questions.push(dialog.type())
+    void dialog.dismiss()
+  })
+  let loads = 0
+  page.on("load", () => { loads++ })
+  const settings = page.getByRole("dialog", { name: "Settings" })
+  const again = async () => {
+    await page.getByRole("button", { name: "Look and theme" }).click()
+    await settings.getByRole("button", { name: "Try again" }).click()
+  }
+
+  // Closed before the app answered: the page stays.
+  await again()
+  await expect.poll(() => asked).toBe(1)
+  await page.keyboard.press("Escape")
+  await expect(settings).toHaveCount(0)
+  const answered = page.waitForResponse((response) => response.request().method() === "HEAD")
+  answer()
+  await answered
+
+  await page.getByRole("button", { name: /^Comments/ }).click()
+  const panel = page.getByRole("complementary", { name: "Comments" })
+  await panel.getByRole("button", { name: "Comment on the whole note" }).first().click()
+  await panel.getByRole("textbox", { name: "New comment" }).pressSequentially("Not sent yet")
+  // Pressed three times while it looks: one question, and the comment is still there.
+  await again()
+  for (let press = 0; press < 2; press++) await settings.getByRole("button", { name: "Try again" }).click()
+  await expect.poll(() => asked).toBe(2)
+  answer()
+  await expect.poll(() => questions).toEqual(["beforeunload"])
+  await page.keyboard.press("Escape")
+  await expect(panel.getByRole("textbox", { name: "New comment" })).toHaveValue("Not sent yet")
+  expect(loads).toBe(0)
+})
+
+test("Try again brings a drawing's canvas with its styles when those did not download", async ({ page, appErrors }) => {
+  appErrors.expect(/could not (load|open)/)
+  let connected = false
+  await page.route((url) => /\/assets\/canvasViews-.*\.css$/.test(url.pathname), (route) => connected ? route.continue() : route.abort())
+  await openProject(page, { "flow.excalidraw": JSON.stringify({ type: "excalidraw", version: 2, elements: [], appState: {}, files: {} }) }, "flow.excalidraw")
+  const again = page.getByRole("button", { name: "Try again" })
+  await expect(again).toBeVisible({ timeout: 20_000 })
+  connected = true
+  await again.click()
+  const canvas = page.locator(".excalidraw").first()
+  await expect(canvas).toBeVisible({ timeout: 20_000 })
+  await expect(canvas).toHaveCSS("position", "relative")
 })
 
 test("Settings signs the person out on their other devices, and this one stays signed in", async ({ page, appErrors }) => {
