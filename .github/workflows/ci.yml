@@ -234,8 +234,8 @@ jobs:
             exit 1
           fi
 
-  # Replay the previously deployed histories with rows of older migrations
-  # missing on each branch, then run all policy and contract tests.
+  # Replay the deployed histories, whose releases applied some migrations after
+  # newer ones, then run all policy and contract tests.
   migration-upgrade:
     runs-on: ubuntu-24.04
     strategy:
