@@ -1,5 +1,35 @@
 import UIKit
 
+/// Moving a navigation item to a different bar dismisses its search controller.
+/// Preserve the filter without treating that UIKit dismissal as the user tapping Cancel.
+@MainActor
+final class SearchTransfer {
+  private var text: String?
+  private var editing = false
+  var pending: Bool { text != nil }
+
+  func capture(_ search: UISearchController) {
+    guard !pending, search.isActive else { return }
+    text = search.searchBar.text ?? ""
+    editing = search.searchBar.searchTextField.isFirstResponder
+  }
+
+  func reset() {
+    text = nil
+    editing = false
+  }
+
+  // UIKit can finish dismissal either before or after viewDidAppear.
+  // Wait for both events so a late dismissal cannot clear the restored filter.
+  func restoreIfReady(_ search: UISearchController) {
+    guard let text, !search.isBeingDismissed else { return }
+    search.searchBar.text = text
+    UIView.performWithoutAnimation { search.isActive = true }
+    if editing { search.searchBar.becomeFirstResponder() }
+    reset()
+  }
+}
+
 /// A real project destination, independent of the persistent editor view.
 final class WorkspaceProjectController: UITableViewController, UISearchResultsUpdating, UISearchControllerDelegate {
   struct Row: Equatable {
@@ -74,6 +104,11 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
   private var unfilteredScroll = Position(distance: 0)
   private var pendingScroll: Position? = Position(distance: 0)
   private let search = UISearchController(searchResultsController: nil)
+  private let transfer = SearchTransfer()
+
+  func prepareForColumnChange() {
+    transfer.capture(search)
+  }
 
   init() { super.init(style: .plain) }
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -103,6 +138,7 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
         guard let self else { return }
         self.navigationItem.hidesSearchBarWhenScrolling = false
         self.navigationItem.searchController = self.search
+        self.updateButtons()
         self.navigationController?.navigationBar.layoutIfNeeded()
         self.search.searchBar.becomeFirstResponder()
       }
@@ -111,13 +147,27 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
     return button
   }()
 
+  private func updateButtons() {
+    var items = createKey.isEmpty ? [] : [addButton]
+    if #unavailable(iOS 26.0), navigationItem.searchController == nil { items.append(searchButton) }
+    navigationItem.rightBarButtonItems = items
+    addButton.isEnabled = !busy
+  }
+
   func didPresentSearchController(_ searchController: UISearchController) {
-    searchController.searchBar.becomeFirstResponder()
+    if !transfer.pending { searchController.searchBar.becomeFirstResponder() }
   }
 
   func didDismissSearchController(_ searchController: UISearchController) {
     guard visible else { return }
-    if #unavailable(iOS 26.0) { navigationItem.searchController = nil }
+    if transfer.pending {
+      transfer.restoreIfReady(search)
+      return
+    }
+    if #unavailable(iOS 26.0) {
+      navigationItem.searchController = nil
+      updateButtons()
+    }
     if hasQuery { action?(.search("")) }
   }
 
@@ -191,10 +241,7 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
       canManage = nextManage
       addButton = makeAddButton()
     }
-    var items = createKey.isEmpty ? [] : [addButton]
-    if #unavailable(iOS 26.0) { items.append(searchButton) }
-    navigationItem.rightBarButtonItems = items
-    addButton.isEnabled = !busy
+    updateButtons()
     error = data.error
     navigationItem.prompt = rows.isEmpty ? nil : error
     hasMore = rows.count < data.total
@@ -255,6 +302,7 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
     visible = true
+    transfer.restoreIfReady(search)
     restoreScroll()
   }
   override func viewWillDisappear(_ animated: Bool) {
@@ -263,7 +311,7 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
     super.viewWillDisappear(animated)
   }
   func updateSearchResults(for searchController: UISearchController) {
-    guard !applyingState, searchController.isActive else { return }
+    guard !applyingState, !transfer.pending, searchController.isActive else { return }
     action?(.search(searchController.searchBar.text ?? ""))
   }
   // UITableView's unavailable background can be visible yet absent from

@@ -68,6 +68,10 @@ final class Folder: UIViewController {
     files.showSelection(path, inSidebar: inSidebar)
   }
 
+  func prepareForColumnChange() {
+    files.prepareForColumnChange()
+  }
+
   func lists(_ file: String) -> Bool {
     listing.rows.contains { $0.path == file }
   }

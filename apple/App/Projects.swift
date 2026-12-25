@@ -15,6 +15,7 @@ final class Projects: UITableViewController, UISearchResultsUpdating, UISearchCo
 
   private let workspace: Workbench
   private let search = UISearchController(searchResultsController: nil)
+  private let transfer = SearchTransfer()
   private var page: LibraryPage?
   private var items: [Item] = []
   private var request: Task<Void, Never>?
@@ -49,7 +50,17 @@ final class Projects: UITableViewController, UISearchResultsUpdating, UISearchCo
     if #available(iOS 26, *) { navigationItem.preferredSearchBarPlacement = .integratedButton }
   }
 
+  func prepareForColumnChange() {
+    transfer.capture(search)
+  }
+
+  override func viewDidAppear(_ animated: Bool) {
+    super.viewDidAppear(animated)
+    transfer.restoreIfReady(search)
+  }
+
   func reset() {
+    transfer.reset()
     title = "Projects"
     request?.cancel()
     request = nil
@@ -153,11 +164,12 @@ final class Projects: UITableViewController, UISearchResultsUpdating, UISearchCo
       if #available(iOS 26, *) {
         navigationItem.searchController = search
       }
-      else {
+      else if navigationItem.searchController == nil {
         let item = UIBarButtonItem(label: "Search projects", symbol: "magnifyingglass") { [weak self] _ in
           guard let self else { return }
           navigationItem.hidesSearchBarWhenScrolling = false
           navigationItem.searchController = search
+          refreshActions()
           navigationController?.navigationBar.layoutIfNeeded()
           search.searchBar.becomeFirstResponder()
         }
@@ -213,12 +225,20 @@ final class Projects: UITableViewController, UISearchResultsUpdating, UISearchCo
   }
 
   func updateSearchResults(for searchController: UISearchController) {
+    guard !transfer.pending else { return }
     guard searchController.isActive, let page, page.query != (searchController.searchBar.text ?? "") else { return }
     filter(category: page.category)
   }
 
   func didDismissSearchController(_ searchController: UISearchController) {
-    if #unavailable(iOS 26) { navigationItem.searchController = nil }
+    if transfer.pending {
+      if viewIfLoaded?.window != nil { transfer.restoreIfReady(search) }
+      return
+    }
+    if #unavailable(iOS 26) {
+      navigationItem.searchController = nil
+      refreshActions()
+    }
     if let page, navigationController?.topViewController === self, !page.query.isEmpty {
       filter(category: page.category, query: "")
     }

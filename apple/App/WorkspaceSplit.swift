@@ -74,6 +74,9 @@ final class WorkspaceSplit: UISplitViewController, UISplitViewControllerDelegate
     guard !movingBrowser, toPrimary != (browser != nil) else { return }
     movingBrowser = true
     defer { movingBrowser = false }
+    let source = toPrimary ? navigation : primary
+    (source.topViewController as? Projects)?.prepareForColumnChange()
+    (source.topViewController as? Folder)?.prepareForColumnChange()
     if toPrimary {
       let levels = navigation.viewControllers.prefix { $0 is Projects || $0 is Folder }
       guard levels.first is Projects else { return }
