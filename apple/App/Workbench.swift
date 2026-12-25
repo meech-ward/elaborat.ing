@@ -35,6 +35,8 @@ final class Workbench: NSObject, WKScriptMessageHandler {
   // WKWebView.url can be nil after a failed first request. Keep the validated
   // destination in this window only, until WebKit commits the document.
   private var pendingStart: (url: URL, request: WKNavigation?)?
+  private var retryOnForeground = false
+  private var restart = EditorRestart()
   private var insertRequest: UUID?
   private var lastGeometry = NSDictionary()
   private let exports = Exports()
@@ -43,10 +45,12 @@ final class Workbench: NSObject, WKScriptMessageHandler {
 
   init(bundle: Bundle) throws {
     guard let host = bundle.object(forInfoDictionaryKey: "WorkspaceHost") as? String,
+      let publicHost = bundle.object(forInfoDictionaryKey: "PublicWorkspaceHost") as? String,
       let port = bundle.object(forInfoDictionaryKey: "WorkspacePort") as? String,
       let types = bundle.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]],
       let schemes = types.first?["CFBundleURLSchemes"] as? [String], let appScheme = schemes.first,
-      let number = Int(port), let site = WorkspaceSite(host: host, port: number, appScheme: appScheme),
+      let number = Int(port),
+      let site = WorkspaceSite(host: host, port: number, appScheme: appScheme, publicHost: publicHost),
       let auth = bundle.object(forInfoDictionaryKey: "AuthHost") as? String,
       let scriptURL = bundle.url(forResource: "Workspace", withExtension: "js")
     else { throw WorkspaceFailure.configuration }
@@ -160,6 +164,7 @@ final class Workbench: NSObject, WKScriptMessageHandler {
   }
 
   func start(at url: URL?) {
+    retryOnForeground = false
     let target = url.flatMap(site.incoming) ?? site.home
     pendingStart = (target, web.load(URLRequest(url: target)))
   }
@@ -171,6 +176,20 @@ final class Workbench: NSObject, WKScriptMessageHandler {
 
   func retryStart() {
     start(at: pendingStart?.url ?? web.url)
+  }
+
+  func enterForeground() {
+    if retryOnForeground {
+      retryStoppedEditor()
+    }
+    else {
+      run("lifecycle", ["active": true])
+    }
+  }
+
+  private func retryStoppedEditor() {
+    restart.didResume()
+    navigation?.retryStart()
   }
 
   func navigate(to url: URL) {
@@ -228,6 +247,22 @@ final class Workbench: NSObject, WKScriptMessageHandler {
     else { throw WorkspaceFailure.unavailable }
     try Task.checkCancellation()
     return try JSONDecoder().decode(type, from: Data(raw.utf8))
+  }
+
+  func openFile(_ path: String, key: UUID) async throws {
+    let id = UUID().wire
+    try await withTaskCancellationHandler {
+      let reply = try await request(
+        "files",
+        ["action": "open", "key": key.wire, "path": path, "request": id],
+        as: CommandResult.self
+      )
+      guard reply.ok else { throw WorkspaceFailure.message(reply.error ?? "This file couldn’t be opened.") }
+    } onCancel: {
+      Task { @MainActor [weak self] in
+        self?.run("files", ["action": "cancel-open", "key": key.wire, "request": id])
+      }
+    }
   }
 
   func command(_ operation: String, scope: UUID, _ input: [String: Any]) async throws -> CommandResult {
@@ -442,8 +477,22 @@ extension Workbench: WKNavigationDelegate {
     // WebKit can clear its URL on termination. The last route contains the
     // encoded document path but no account callback parameters.
     let destination = pendingStart?.url ?? site.recoveryDestination(path: path)
+    // A clean reader can resume silently. Never hide possible loss of live
+    // edits, repeat an account callback or loop on a crashing document.
+    let background = web.window?.windowScene?.activationState == .background
+    let resume = restart.canResume(
+      committedContent: pendingStart == nil && destination != site.home,
+      dirty: state?.dirty
+    )
     pendingStart = (destination, nil)
+    retryOnForeground = false
     resetDocument()
-    navigation?.editorStopped()
+    guard navigation?.editorStopped(canResume: resume) == true else { return }
+    if background {
+      retryOnForeground = true
+    }
+    else {
+      retryStoppedEditor()
+    }
   }
 }

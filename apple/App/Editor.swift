@@ -16,7 +16,10 @@ final class Editor: UIViewController {
   private var opened = false
   private var preview: UIView?
   private weak var closePrompt: UIAlertController?
+  private var keepingDraft: Task<Void, Never>?
   private var savingToLeave: Task<Void, Never>?
+  private var openingFile: Task<Void, Never>?
+  private weak var delayAlert: UIAlertController?
   private var openingTimeout: Task<Void, Never>?
   private var keyboardFrame: CGRect = .null
   private var keyboardOverlap: CGRect {
@@ -167,6 +170,7 @@ final class Editor: UIViewController {
   private func attach(opening: UUID?) {
     opened = false
     previous = nil
+    navigationItem.hidesBackButton = false
     navigationItem.leftBarButtonItem = nil
     navigationItem.rightBarButtonItems = nil
     controls.isHidden = true
@@ -178,29 +182,52 @@ final class Editor: UIViewController {
     setContentScrollView(web.scrollView, for: .top)
     if #available(iOS 26, *) { web.scrollView.topEdgeEffect.style = .soft }
     session.presentationChanged = { [weak self] in self?.update() }
-    openingTimeout = Task { [weak self] in
-      try? await Task.sleep(for: .seconds(20))
-      guard !Task.isCancelled, let self, !opened else { return }
-      showError("The document is taking too long to open.")
-    }
+    watchOpen()
     guard let opening else {
       update()
       return
     }
-    Task {
+    let path = requestedPath
+    openingFile = Task { [weak self, session] in
       do {
-        guard
-          try await session.request(
-            "files",
-            ["action": "open", "path": requestedPath, "key": opening.wire],
-            as: Bool.self
-          )
-        else { throw WorkspaceFailure.unavailable }
-        update()
+        try await session.openFile(path, key: opening)
+        self?.update()
       }
       catch {
+        guard !Task.isCancelled, let self, requestedPath == path, !opened else { return }
         showError(error.localizedDescription)
       }
+    }
+  }
+
+  func cancelOpening() {
+    openingFile?.cancel()
+    openingFile = nil
+    openingTimeout?.cancel()
+    delayAlert?.dismiss(animated: false)
+  }
+
+  private func watchOpen() {
+    openingTimeout?.cancel()
+    openingTimeout = Task { [weak self] in
+      do { try await Task.sleep(for: .seconds(20)) }
+      catch { return }
+      guard let self, !opened, navigationController?.topViewController === self else { return }
+      let alert = UIAlertController(
+        title: "Still opening this file",
+        message: "This is taking longer than usual.",
+        preferredStyle: .alert
+      )
+      alert.addAction(
+        UIAlertAction(title: "Keep waiting", style: .cancel) { [weak self] _ in self?.watchOpen() }
+      )
+      alert.addAction(
+        UIAlertAction(title: "Return to files", style: .default) { [weak self] _ in
+          self?.navigationController?.popViewController(animated: true)
+        }
+      )
+      delayAlert = alert
+      present(alert, animated: true)
     }
   }
 
@@ -209,6 +236,11 @@ final class Editor: UIViewController {
     openingTimeout?.cancel()
     spinner.stopAnimating()
     clearPreview()
+    if let delayAlert {
+      self.delayAlert = nil
+      delayAlert.dismiss(animated: false) { [weak self] in self?.showError(text) }
+      return
+    }
     let alert = UIAlertController(title: "Can’t open this file", message: text, preferredStyle: .alert)
     alert.addAction(
       UIAlertAction(title: "Return to files", style: .default) { [weak self] _ in
@@ -321,13 +353,15 @@ final class Editor: UIViewController {
   func cancelClose() {
     closePrompt?.dismiss(animated: false)
     closePrompt = nil
+    keepingDraft?.cancel()
+    keepingDraft = nil
     savingToLeave?.cancel()
     savingToLeave = nil
   }
 
   private func close() {
     // A modal web editor can temporarily withdraw the document commands.
-    guard !opened || state != nil else { return }
+    guard keepingDraft == nil, savingToLeave == nil, !opened || state != nil else { return }
     guard let state, state.dirty else {
       navigationController?.popViewController(animated: true)
       return
@@ -344,14 +378,57 @@ final class Editor: UIViewController {
         try? await Task.sleep(for: .seconds(8))
         // A later successful retry must never unexpectedly close the editor.
         guard !Task.isCancelled else { return }
-        self?.savingToLeave = nil
+        guard let self, self.state?.scope == state.scope, navigationController?.topViewController === self else {
+          return
+        }
+        savingToLeave = nil
+        (navigationController as? Navigation)?.showProblem(
+          "The save hasn’t finished. Your file is still open. Check its status before leaving."
+        )
       }
       session.send("save", scope: state.scope)
     }
     save.isEnabled = state.saveEnabled
     dialog.addAction(save)
+    if let catalog = session.catalog, catalog.canKeepDraft == true {
+      dialog.addAction(
+        UIAlertAction(title: "Leave and keep draft", style: .default) { [weak self] _ in
+          self?.keepDraftAndLeave(state, key: catalog.key)
+        }
+      )
+    }
     closePrompt = dialog
     present(dialog, animated: true)
+  }
+
+  /// Keep the file open until the editor confirms this exact local write.
+  /// A route change cancels the request's authority to pop any controller.
+  private func keepDraftAndLeave(_ document: DocumentState, key: UUID) {
+    guard let navigation = navigationController as? Navigation, navigation.topViewController === self,
+      state?.scope == document.scope, session.catalog?.key == key
+    else { return }
+    closePrompt = nil
+    session.web.endEditing(true)
+    keepingDraft = Task { [weak self, weak navigation, session] in
+      let problem: String?
+      do {
+        let result = try await session.request(
+          "files",
+          ["action": "keep-draft", "key": key.wire, "path": document.path],
+          as: CommandResult.self
+        )
+        problem = result.ok ? nil : result.error ?? "Check available storage and try again."
+      }
+      catch { problem = error.localizedDescription }
+      guard !Task.isCancelled, let self else { return }
+      keepingDraft = nil
+      guard let navigation, navigation.topViewController === self, state?.scope == document.scope else { return }
+      if let problem {
+        navigation.showProblem(problem, title: "Couldn’t keep the draft")
+        return
+      }
+      navigation.popViewController(animated: true)
+    }
   }
 
   private func update() {
@@ -361,6 +438,8 @@ final class Editor: UIViewController {
     if let announced = session.state, announced.path != requestedPath { return }
     if !opened, session.state?.path == requestedPath {
       openingTimeout?.cancel()
+      delayAlert?.dismiss(animated: false)
+      openingFile = nil
       opened = true
       spinner.stopAnimating()
       session.web.alpha = 1
@@ -399,7 +478,10 @@ final class Editor: UIViewController {
     previousKeyboard = keyboard
     if state != previous || (keyboardChanged && state?.sourceInput != true) {
       previous = state
-      navigationItem.leftBarButtonItem = state?.dirty == false ? nil : guardedBack
+      // When a web panel owns dismissal, its own close action must be
+      // the only way out. Do not leave an inert chevron behind the panel.
+      navigationItem.hidesBackButton = state == nil
+      navigationItem.leftBarButtonItem = state?.dirty == true ? guardedBack : nil
       if let state {
         configure(state)
       }
@@ -427,7 +509,7 @@ final class Editor: UIViewController {
     documentTitle.apply(state)
     navigationItem.titleView = documentTitle
     let choices = state.actions.filter { $0.id.hasPrefix("view:") }
-    controls.actions = choices.map { ["id": $0.id, "label": $0.label, "checked": $0.checked ?? false] }
+    controls.views = choices.map { .init(id: $0.id, label: $0.label, selected: $0.checked == true) }
     controls.canInsert = state.canInsert == true && !insertInBar
     controls.showSave = state.dirty
     controls.saveEnabled = state.saveEnabled
@@ -457,7 +539,7 @@ final class Editor: UIViewController {
       )
     }
     if let newWindow = (navigationController as? Navigation)?.newWindowAction { commands.append(newWindow) }
-    let menu = UIMenu(children: commands)
+    let menu = UIMenu(title: state.status ?? "", children: commands)
     controls.fileMenu = menu
     var items = [UIBarButtonItem(label: "File actions", symbol: "ellipsis.circle", menu: menu)]
     if insertInBar, state.canInsert == true {

@@ -68,6 +68,11 @@ private final class Database {
       sqlite3_close(opened)
       throw .inaccessible
     }
+    // Another scene may briefly own the write lock during acknowledgement.
+    guard sqlite3_busy_timeout(opened, 1_500) == SQLITE_OK else {
+      sqlite3_close(opened)
+      throw .inaccessible
+    }
     handle = opened
   }
 

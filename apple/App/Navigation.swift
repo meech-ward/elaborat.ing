@@ -90,13 +90,7 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
       sidebarRequest = Task { [weak self, weak current, workspace] in
         defer { self?.sidebarRequest = nil }
         do {
-          guard
-            try await workspace.request(
-              "files",
-              ["action": "open", "path": file, "key": catalog.key.wire],
-              as: Bool.self
-            )
-          else { throw WorkspaceFailure.unavailable }
+          try await workspace.openFile(file, key: catalog.key)
         }
         catch {
           guard let self, let current, topViewController === current else { return }
@@ -171,6 +165,11 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
       // A link inside a note is a visit. Back must return to that note,
       // including its draft and the original folder or search underneath it.
       if followsLink, let file, let editor, case .project(id, editor.requestedPath) = last {
+        // Only the immediate predecessor can appear under the back gesture.
+        // Keep the rest of the navigation stack without screen-sized bitmaps.
+        for case let earlier as Editor in viewControllers where earlier !== editor {
+          earlier.clearPreview()
+        }
         editor.showLinkPreview()
         pushViewController(Editor(workspace, path: file), animated: animated)
         return
@@ -258,6 +257,18 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
     defer {
       if controller is Editor, controller === topViewController { sourceChanged(workspace.source) }
     }
+    if let editor = departed as? Editor, !viewControllers.contains(editor) {
+      sidebarRequest?.cancel()
+      editor.cancelOpening()
+      // A route that arrived mid-pop belongs to the screen we just left.
+      if let folder = controller as? Folder,
+        pendingRoute?.destination == .project(folder.project, file: editor.requestedPath)
+      {
+        pendingRoute = nil
+        workspace.navigate(to: workspace.site.home.appending(path: "projects/" + folder.project.wire))
+        return
+      }
+    }
     if let pendingRoute {
       self.pendingRoute = nil
       display(pendingRoute.destination, followsLink: pendingRoute.followsLink)
@@ -295,7 +306,8 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
     for case let editor as Editor in viewControllers { editor.clearPreview() }
   }
 
-  func editorStopped() {
+  /// Return true only when the disconnected editor needs no manual recovery.
+  func editorStopped(canResume: Bool) -> Bool {
     fallback?.cancel()
     sidebarRequest?.cancel()
     sidebarRequest = nil
@@ -306,12 +318,14 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
     projects.reset()
     if presentedViewController != nil { dismiss(animated: false) }
     if topViewController !== projects { setViewControllers([projects], animated: false) }
+    if canResume && draft == nil { return true }
     projects.title = "Recovery"
     let message =
       workspace.canReturnToProjects
       ? "The editor stopped. Reopen from the last local save. Recent changes may be missing."
       : "The workspace stopped. Try again to reopen Projects."
     projects.showLoadingProblem(message, comment: draft)
+    return false
   }
 
   func retryStart(fromHome: Bool = false) {

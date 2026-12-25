@@ -50,7 +50,10 @@ final class Comments: NSObject, ObservableObject, UISheetPresentationControllerD
   func edit(_ value: String, selection: NSRange, in scope: UUID) {
     guard let discussion, discussion.scope == scope, discussion.canWrite, !busy, !retry else { return }
     drafts[discussion.key] = Draft(value, selection: selection)
-    if !text.utf8.elementsEqual(value.utf8) { text = value }
+    if !text.utf8.elementsEqual(value.utf8) {
+      text = value
+      failure = nil
+    }
   }
 
   init(workspace: Workbench) { self.workspace = workspace }
@@ -159,20 +162,26 @@ final class Comments: NSObject, ObservableObject, UISheetPresentationControllerD
 
   func post() {
     guard let discussion, !busy, discussion.canWrite, CommentInput(text).canPost else { return }
-    let submission = submissions[discussion.key] ?? Submission(text: text)
+    let previous = submissions[discussion.key]
+    let submission = previous ?? Submission(text: text)
     submissions[discussion.key] = submission
     failure = nil
     busy = true
     Task {
       do {
-        _ = try await workspace.command(
+        let reply = try await workspace.request(
           "comment",
-          scope: discussion.scope,
           [
-            "action": "send", "id": submission.id.wire, "body": submission.text,
-          ]
+            "action": "send", "scope": discussion.scope.wire, "id": submission.id.wire, "body": submission.text,
+          ],
+          as: CommandResult.self
         )
         guard submissions[discussion.key]?.id == submission.id else { return }
+        if !reply.ok {
+          // An offline retry says nothing about the original submission.
+          if previous == nil, reply.notSubmitted == true { submissions.removeValue(forKey: discussion.key) }
+          throw WorkspaceFailure.message(reply.error ?? "Couldn’t post this comment.")
+        }
         submissions.removeValue(forKey: discussion.key)
         if drafts[discussion.key]?.text == submission.text { drafts.removeValue(forKey: discussion.key) }
         guard self.discussion?.key == discussion.key else { return }
@@ -183,7 +192,7 @@ final class Comments: NSObject, ObservableObject, UISheetPresentationControllerD
       catch {
         guard self.discussion?.key == discussion.key else { return }
         busy = false
-        retry = true
+        retry = submissions[discussion.key] != nil
         failure = error.localizedDescription
       }
     }
@@ -312,14 +321,14 @@ private struct CommentSheet: View {
         .navigationTitle(thread.mode == "compose" ? "New comment" : "Discussion")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-          ToolbarItem(placement: .confirmationAction) {
+          ToolbarItem(placement: .cancellationAction) {
             Button {
               comments.leave("close")
             } label: {
-              Label("Done", systemImage: "checkmark").labelStyle(.iconOnly)
+              Label("Close discussion", systemImage: "xmark").labelStyle(.iconOnly)
             }.disabled(comments.busy)
           }
-          ToolbarItem(placement: .navigationBarLeading) {
+          ToolbarItem(placement: .topBarTrailing) {
             Menu {
               if thread.canReveal { Button("Show passage") { comments.leave("reveal") } }
               Button("More actions") { comments.leave("web") }

@@ -2,17 +2,39 @@ import UIKit
 
 /// A real project destination, independent of the persistent editor view.
 final class WorkspaceProjectController: UITableViewController, UISearchResultsUpdating, UISearchControllerDelegate {
-  var action: (([String: Any]) -> Void)?
+  struct Row: Equatable {
+    let path: String
+    let kind: String
+  }
+
+  struct Listing {
+    let title, folder, query: String
+    let rows: [Row]
+    let total: Int
+    let createKey: String
+    let canManage, busy: Bool
+    let error: String?
+  }
+
+  enum Action {
+    case open(String)
+    case search(String)
+    case more
+    case reload
+    case create(key: String, folder: String, kind: String, name: String)
+  }
+
+  var action: ((Action) -> Void)?
   var itemMenu: ((String, Bool) -> UIMenu?)?
   var importDocument: (() -> Void)?
   private var canManage = false
-  private var rows: [[String: Any]] = []
+  private var rows: [Row] = []
   var openPath: String? {
     didSet {
       guard openPath != oldValue, isViewLoaded else { return }
       for index in tableView.indexPathsForVisibleRows ?? [] where rows.indices.contains(index.row) {
-        if let cell = tableView.cellForRow(at: index), let path = rows[index.row]["path"] as? String {
-          mark(cell, path: path)
+        if let cell = tableView.cellForRow(at: index) {
+          mark(cell, path: rows[index.row].path)
         }
       }
     }
@@ -21,8 +43,12 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
   private func mark(_ cell: UITableViewCell, path: String) {
     let current = openPath == path
     cell.accessoryType = current ? .checkmark : .disclosureIndicator
-    if current { cell.accessibilityTraits.insert(.selected) }
-    else { cell.accessibilityTraits.remove(.selected) }
+    if current {
+      cell.accessibilityTraits.insert(.selected)
+    }
+    else {
+      cell.accessibilityTraits.remove(.selected)
+    }
   }
   private var folder = ""
   private var createKey = ""
@@ -66,13 +92,16 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
     definesPresentationContext = true
   }
   private lazy var searchButton: UIBarButtonItem = {
-    let button = UIBarButtonItem(image: UIImage(systemName: "magnifyingglass"), primaryAction: UIAction { [weak self] _ in
-      guard let self else { return }
-      self.navigationItem.hidesSearchBarWhenScrolling = false
-      self.navigationItem.searchController = self.search
-      self.navigationController?.navigationBar.layoutIfNeeded()
-      self.search.searchBar.becomeFirstResponder()
-    })
+    let button = UIBarButtonItem(
+      image: UIImage(systemName: "magnifyingglass"),
+      primaryAction: UIAction { [weak self] _ in
+        guard let self else { return }
+        self.navigationItem.hidesSearchBarWhenScrolling = false
+        self.navigationItem.searchController = self.search
+        self.navigationController?.navigationBar.layoutIfNeeded()
+        self.search.searchBar.becomeFirstResponder()
+      }
+    )
     button.accessibilityLabel = "Search"
     return button
   }()
@@ -84,12 +113,13 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
   func didDismissSearchController(_ searchController: UISearchController) {
     guard visible else { return }
     if #unavailable(iOS 26.0) { navigationItem.searchController = nil }
-    if hasQuery { action?(["action": "projectSearch", "id": ""]) }
+    if hasQuery { action?(.search("")) }
   }
 
   private func prompt(_ kind: String, title: String) {
     guard !busy, !createKey.isEmpty else { return }
-    let key = createKey, directory = folder
+    let key = createKey
+    let directory = folder
     let alert = UIAlertController(title: title, message: nil, preferredStyle: .alert)
     alert.addTextField { field in
       field.placeholder = "Name"
@@ -99,7 +129,7 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
     alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
     let create = UIAlertAction(title: "Create", style: .default) { [weak self, weak alert] _ in
       guard let self, let name = alert?.textFields?.first?.text else { return }
-      self.action?(["action": "createEntry", "key": key, "folder": directory, "kind": kind, "name": name])
+      self.action?(.create(key: key, folder: directory, kind: kind, name: name))
     }
     alert.addAction(create)
     alert.preferredAction = create
@@ -109,43 +139,49 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
   private lazy var addButton = makeAddButton()
 
   private func makeAddButton() -> UIBarButtonItem {
-    let entries = [("mdx", "New note", "doc.text"), ("drawing", "New drawing", "pencil.tip.crop.circle"),
-                   ("diagram", "New diagram", "point.3.connected.trianglepath.dotted"), ("folder", "New folder", "folder.badge.plus")]
+    let entries = [
+      ("mdx", "New note", "doc.text"), ("drawing", "New drawing", "pencil.tip.crop.circle"),
+      ("diagram", "New diagram", "point.3.connected.trianglepath.dotted"),
+      ("folder", "New folder", "folder.badge.plus"),
+    ]
     var actions = entries.map { kind, title, image in
       UIAction(title: title, image: UIImage(systemName: image)) { [weak self] _ in self?.prompt(kind, title: title) }
     }
     if canManage, let importDocument {
-      actions.append(UIAction(title: "Import from Files", image: UIImage(systemName: "square.and.arrow.down")) { _ in
-        importDocument()
-      })
+      actions.append(
+        UIAction(title: "Import from Files", image: UIImage(systemName: "square.and.arrow.down")) { _ in
+          importDocument()
+        }
+      )
     }
     let button = UIBarButtonItem(image: UIImage(systemName: "plus"), menu: UIMenu(children: actions))
     button.accessibilityLabel = "Add to project"
     return button
   }
 
-  func update(_ data: [String: Any]) {
+  func update(_ data: Listing) {
     loadViewIfNeeded()
-    let nextFolder = data["folder"] as? String ?? ""
-    let nextQuery = data["query"] as? String ?? ""
-    let nextRows = data["rows"] as? [[String: Any]] ?? []
-    let rowsChanged = !(rows as NSArray).isEqual(to: nextRows)
-    let nextBusy = data["busy"] as? Bool ?? false
+    let nextFolder = data.folder
+    let nextQuery = data.query
+    let nextRows = data.rows
+    let rowsChanged = rows != nextRows
+    let nextBusy = data.busy
     let loadingChanged = nextBusy != busy
     if nextQuery != query {
       measuredHeights.removeAll(keepingCapacity: true)
       if !hasQuery { unfilteredScroll = position }
       query = nextQuery
       pendingScroll = hasQuery ? Position(distance: 0) : unfilteredScroll
-    } else if rowsChanged && visible && pendingScroll == nil && !tableView.isDragging {
+    }
+    else if rowsChanged && visible && pendingScroll == nil && !tableView.isDragging {
       pendingScroll = position
     }
     rows = nextRows
     folder = nextFolder
-    title = folder.isEmpty ? (data["title"] as? String ?? "Project") : folder.components(separatedBy: "/").last
+    title = folder.isEmpty ? data.title : folder.components(separatedBy: "/").last
     busy = nextBusy
-    createKey = data["createKey"] as? String ?? ""
-    let nextManage = data["canManage"] as? Bool == true
+    createKey = data.createKey
+    let nextManage = data.canManage
     if nextManage != canManage {
       canManage = nextManage
       addButton = makeAddButton()
@@ -154,9 +190,9 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
     if #unavailable(iOS 26.0) { items.append(searchButton) }
     navigationItem.rightBarButtonItems = items
     addButton.isEnabled = !busy
-    error = data["error"] as? String
+    error = data.error
     navigationItem.prompt = rows.isEmpty ? nil : error
-    hasMore = rows.count < (data["total"] as? Int ?? 0)
+    hasMore = rows.count < data.total
     if !search.isActive && search.searchBar.text != query {
       applyingState = true
       search.searchBar.text = query
@@ -164,7 +200,8 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
     }
     if rows.isEmpty || rowsChanged || tableView.numberOfRows(inSection: 0) != rowCount {
       tableView.reloadData()
-    } else if loadingChanged && hasMore {
+    }
+    else if loadingChanged && hasMore {
       // Rebuilding the whole list discards measured row heights on every route change.
       let last = IndexPath(row: rows.count, section: 0)
       if tableView.cellForRow(at: last) != nil {
@@ -179,11 +216,15 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
   private var position: Position {
     let distance = max(0, tableView.contentOffset.y + tableView.adjustedContentInset.top)
     guard distance > 0,
-          let index = tableView.indexPathsForVisibleRows?.first(where: {
-            rows.indices.contains($0.row) && tableView.rectForRow(at: $0).maxY > distance
-          }) else { return Position(distance: distance) }
-    return Position(distance: distance, path: rows[index.row]["path"] as? String,
-                    offset: distance - tableView.rectForRow(at: index).minY)
+      let index = tableView.indexPathsForVisibleRows?.first(where: {
+        rows.indices.contains($0.row) && tableView.rectForRow(at: $0).maxY > distance
+      })
+    else { return Position(distance: distance) }
+    return Position(
+      distance: distance,
+      path: rows[index.row].path,
+      offset: distance - tableView.rectForRow(at: index).minY
+    )
   }
 
   private func restoreScroll() {
@@ -191,7 +232,7 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
     pendingScroll = nil
     tableView.layoutIfNeeded()
     var distance = anchor.distance
-    if let path = anchor.path, let index = rows.firstIndex(where: { $0["path"] as? String == path }) {
+    if let path = anchor.path, let index = rows.firstIndex(where: { $0.path == path }) {
       // Offscreen automatic-height rows can still be estimates. Let UIKit
       // resolve this row before applying the partial offset inside it.
       let row = IndexPath(row: index, section: 0)
@@ -218,7 +259,7 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
   }
   func updateSearchResults(for searchController: UISearchController) {
     guard !applyingState, searchController.isActive else { return }
-    action?(["action": "projectSearch", "id": searchController.searchBar.text ?? ""])
+    action?(.search(searchController.searchBar.text ?? ""))
   }
   // UITableView's unavailable background can be visible yet absent from
   // the accessibility tree. Keep the primary action in the actual list.
@@ -236,7 +277,8 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
       let spinner = UIActivityIndicatorView(style: .medium)
       spinner.startAnimating()
       cell.accessoryView = spinner
-    } else if canStartNote || error != nil {
+    }
+    else if canStartNote || error != nil {
       let title = canStartNote ? "New note" : "Try again"
       content.text = title
       content.secondaryText = message
@@ -244,7 +286,8 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
       cell.accessibilityTraits = .button
       cell.accessibilityLabel = title
       cell.accessibilityHint = message
-    } else {
+    }
+    else {
       content.text = message
     }
     cell.contentConfiguration = content
@@ -256,22 +299,24 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
   // last measured height as the estimate when the split view changes width.
   // Otherwise unseen rows above the viewport compound into a large scroll jump.
   override func tableView(_ tableView: UITableView, estimatedHeightForRowAt indexPath: IndexPath) -> CGFloat {
-    let name = rows.indices.contains(indexPath.row) ? rows[indexPath.row]["path"] as? String : nil
+    let name = rows.indices.contains(indexPath.row) ? rows[indexPath.row].path : nil
     if let name, let measured = measuredHeights[name] { return measured }
     let line = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection).lineHeight
     return max(44, ceil(line) + 22) + 1 / max(1, traitCollection.displayScale)
   }
 
   override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
-    guard rows.indices.contains(indexPath.row), let name = rows[indexPath.row]["path"] as? String,
-          cell.bounds.height > 0 else { return }
-    measuredHeights[name] = cell.bounds.height
+    guard rows.indices.contains(indexPath.row), cell.bounds.height > 0
+    else { return }
+    measuredHeights[rows[indexPath.row].path] = cell.bounds.height
   }
 
   override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { rowCount }
   override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
     if rows.isEmpty { return emptyRow() }
-    let cell = tableView.dequeueReusableCell(withIdentifier: "file") ?? UITableViewCell(style: .subtitle, reuseIdentifier: "file")
+    let cell =
+      tableView.dequeueReusableCell(withIdentifier: "file")
+      ?? UITableViewCell(style: .subtitle, reuseIdentifier: "file")
     var content = cell.defaultContentConfiguration()
     content.textProperties.font = .preferredFont(forTextStyle: .body)
     content.textProperties.numberOfLines = 0
@@ -282,10 +327,11 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
       content.image = UIImage(systemName: "ellipsis")
       cell.accessoryType = .none
       cell.accessibilityTraits.remove(.selected)
-    } else {
+    }
+    else {
       let row = rows[indexPath.row]
-      let path = row["path"] as? String ?? ""
-      let kind = row["kind"] as? String ?? "text"
+      let path = row.path
+      let kind = row.kind
       let name = path.components(separatedBy: "/").last ?? path
       content.text = name
       // In search results show the containing folder only. Repeating a
@@ -311,26 +357,38 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
     cell.accessibilityValue = content.secondaryText
     return cell
   }
-  override func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath,
-                          point: CGPoint) -> UIContextMenuConfiguration? {
+  override func tableView(
+    _ tableView: UITableView,
+    contextMenuConfigurationForRowAt indexPath: IndexPath,
+    point: CGPoint
+  ) -> UIContextMenuConfiguration? {
     guard canManage, !busy, rows.indices.contains(indexPath.row),
-          let path = rows[indexPath.row]["path"] as? String,
-          let menu = itemMenu?(path, rows[indexPath.row]["kind"] as? String == "folder") else { return nil }
-    return UIContextMenuConfiguration(identifier: path as NSString, previewProvider: nil) { _ in menu }
+      let menu = itemMenu?(rows[indexPath.row].path, rows[indexPath.row].kind == "folder")
+    else { return nil }
+    return UIContextMenuConfiguration(identifier: rows[indexPath.row].path as NSString, previewProvider: nil) { _ in
+      menu
+    }
   }
 
   override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
     tableView.deselectRow(at: indexPath, animated: true)
     if rows.isEmpty {
-      if canStartNote { prompt("mdx", title: "New note") }
-      else if !busy && error != nil { action?(["action": "reload"]) }
+      if canStartNote {
+        prompt("mdx", title: "New note")
+      }
+      else if !busy && error != nil {
+        action?(.reload)
+      }
       return
     }
     guard indexPath.row <= rows.count else { return }
-    if indexPath.row == rows.count { action?(["action": "moreFiles"]); return }
-    guard let path = rows[indexPath.row]["path"] as? String else { return }
-    let isFolder = rows[indexPath.row]["kind"] as? String == "folder"
-    action?(["action": "openFile", "id": path])
+    if indexPath.row == rows.count {
+      action?(.more)
+      return
+    }
+    let path = rows[indexPath.row].path
+    let isFolder = rows[indexPath.row].kind == "folder"
+    action?(.open(path))
     // Dismissing a search can send an empty query synchronously. Commit
     // the selected row first so that query cannot replace the selection.
     if search.isActive {

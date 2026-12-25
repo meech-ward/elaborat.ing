@@ -15,6 +15,11 @@
   <array><dict><key>CFBundleURLSchemes</key><array><string>$(WORKSPACE_SCHEME)</string></array></dict></array>
   <key>LSRequiresIPhoneOS</key><true/>
   <key>ITSAppUsesNonExemptEncryption</key><false/>
+  <key>NSUserActivityTypes</key>
+  <array>
+    <string>ing.elaborat.mobile.document</string>
+    <string>ing.elaborat.mobile.window</string>
+  </array>
   <key>UIApplicationSceneManifest</key>
   <dict>
     <key>UIApplicationSupportsMultipleScenes</key><true/>
@@ -47,6 +52,7 @@
   <key>NSPhotoLibraryUsageDescription</key><string>Choose a photo to add it to your project.</string>
   <key>WKAppBoundDomains</key><array><string>$(WORKSPACE_HOST)</string></array>
   <key>WorkspaceHost</key><string>$(WORKSPACE_HOST)</string>
+  <key>PublicWorkspaceHost</key><string>$(PUBLIC_WORKSPACE_HOST)</string>
   <key>WorkspacePort</key><string>$(WORKSPACE_PORT)</string>
   <key>AuthHost</key><string>$(AUTH_HOST)</string>
 </dict>

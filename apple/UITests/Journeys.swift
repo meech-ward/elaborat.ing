@@ -207,7 +207,7 @@ final class Journeys: XCTestCase {
     XCTAssertEqual(input.label, "Reply")
     capture("discussion-accessibility")
     try app.performAccessibilityAudit()
-    app.buttons["Done"].tap()
+    app.buttons["Close discussion"].tap()
   }
 
   func testCommentCaret() throws {
@@ -224,7 +224,7 @@ final class Journeys: XCTestCase {
       XCTAssertEqual(input.value as? String, "Check the maps.")
       capture("comment-keyboard-hidden")
     }
-    app.buttons["Done"].tap()
+    app.buttons["Close discussion"].tap()
     XCTAssertTrue(input.waitForNonExistence(timeout: 6))
     passage.tap()
     XCTAssertTrue(input.waitForExistence(timeout: 8))
@@ -236,7 +236,7 @@ final class Journeys: XCTestCase {
 
     input.typeKey(.leftArrow, modifierFlags: [.shift])
     capture("comment-selection-before")
-    app.buttons["Done"].tap()
+    app.buttons["Close discussion"].tap()
     XCTAssertTrue(input.waitForNonExistence(timeout: 6))
     passage.tap()
     XCTAssertTrue(input.waitForExistence(timeout: 8))
@@ -250,7 +250,7 @@ final class Journeys: XCTestCase {
     XCTAssertTrue(input.waitForExistence(timeout: 8))
     XCTAssertTrue((input.value as? String ?? "").isEmpty)
     XCTAssertFalse(app.buttons["Post comment"].isEnabled)
-    app.buttons["Done"].tap()
+    app.buttons["Close discussion"].tap()
   }
 
   func testCommentRotation() throws {
@@ -266,7 +266,7 @@ final class Journeys: XCTestCase {
       XCTAssertTrue(post.wait(for: \.isHittable, toEqual: true, timeout: 5))
       XCTAssertEqual(input.value as? String, draft)
       XCTAssertTrue(input.isHittable)
-      XCTAssertTrue(app.buttons["Done"].isHittable)
+      XCTAssertTrue(app.buttons["Close discussion"].isHittable)
       let quote = target("Quoted passage")
       XCTAssertTrue(quote.isHittable)
       XCTAssertLessThanOrEqual(quote.frame.maxY, input.frame.minY + 1)
@@ -274,18 +274,35 @@ final class Journeys: XCTestCase {
       XCTAssertLessThanOrEqual(post.frame.maxY, keyboard.frame.minY + 1)
       capture("comment-keyboard-\(orientation.rawValue)")
     }
-    app.buttons["Done"].tap()
+    app.buttons["Close discussion"].tap()
     XCTAssertTrue(input.waitForNonExistence(timeout: 6))
     passage.tap()
     XCTAssertTrue(input.waitForExistence(timeout: 8))
     XCTAssertEqual(input.value as? String, draft)
   }
 
+  func testRefusedCommentStaysEditable() throws {
+    let (_, input) = try openComment()
+    input.tap()
+    input.typeText("Too long")
+    app.buttons["Post comment"].tap()
+    XCTAssertTrue(target("Shorten the comment.").waitForExistence(timeout: 6))
+    XCTAssertFalse(app.buttons["Retry"].exists)
+    XCTAssertTrue(input.isEnabled)
+    input.tap()
+    input.typeKey("a", modifierFlags: .command)
+    input.typeText("Short")
+    XCTAssertEqual(input.value as? String, "Short")
+    XCTAssertFalse(target("Shorten the comment.").exists)
+    app.buttons["Post comment"].tap()
+    XCTAssertTrue(app.staticTexts["Short"].waitForExistence(timeout: 8), app.debugDescription)
+  }
+
   func testCommentRetry() throws {
     let (passage, input) = try openComment()
     input.tap()
     input.typeText("A draft.")
-    app.buttons["Done"].tap()
+    app.buttons["Close discussion"].tap()
     XCTAssertTrue(input.waitForNonExistence(timeout: 6))
     passage.tap()
     XCTAssertTrue(input.waitForExistence(timeout: 8))
@@ -327,7 +344,7 @@ final class Journeys: XCTestCase {
     let value = input.value as? String ?? ""
     XCTAssertTrue(value.isEmpty || value == input.placeholderValue)
     XCTAssertFalse(app.buttons["Post comment"].isEnabled)
-    app.buttons["Done"].tap()
+    app.buttons["Close discussion"].tap()
   }
 
   private func back(in bar: XCUIElement) {
@@ -697,29 +714,43 @@ final class Journeys: XCTestCase {
     XCTAssertFalse(app.keyboards.firstMatch.exists)
   }
 
-  func testShareCancellation() {
+  private func shareWelcome() {
     enter()
     open("welcome.mdx")
-    choose("Rendered")
     let share = app.buttons["Share a copy"]
-    XCTAssertTrue(share.waitForExistence(timeout: 12), app.debugDescription)
+    XCTAssertTrue(share.wait(for: \.isHittable, toEqual: true, timeout: 20), app.debugDescription)
     share.tap()
     let sheet = app.otherElements["ActivityListView"].firstMatch
     let files = target("Save to Files")
     XCTAssertTrue(sheet.waitForExistence(timeout: 6) || files.waitForExistence(timeout: 8))
+  }
+
+  #if targetEnvironment(simulator) && GUEST_FIXTURE
+    func testStopWhileSharing() {
+      shareWelcome()
+      app.terminate()
+      enter()
+      open("welcome.mdx")
+      XCTAssertTrue(app.buttons["File actions"].waitForExistence(timeout: 10))
+    }
+  #endif
+
+  func testShareCancellation() {
+    shareWelcome()
+    let share = app.buttons["Share a copy"]
+    let sheet = app.otherElements["ActivityListView"].firstMatch
+    let files = target("Save to Files")
     // Do not capture the device's share contacts or activate a destination.
     let close = app.buttons["Close"].firstMatch
     if UIDevice.current.userInterfaceIdiom == .pad {
       // Swiping the activity list scrolls the popover instead of dismissing it.
       app.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.55)).tap()
     }
-    else if close.exists && close.isHittable {
+    else if close.wait(for: \.isHittable, toEqual: true, timeout: 4) {
       close.tap()
     }
-    else if sheet.isHittable {
-      sheet.swipeDown()
-    }
     else {
+      // ActivityListView can cover the whole window, including the dimmed area.
       app.coordinate(withNormalizedOffset: CGVector(dx: 0.07, dy: 0.10)).tap()
     }
     XCTAssertTrue(sheet.waitForNonExistence(timeout: 8))
@@ -1103,6 +1134,23 @@ final class Journeys: XCTestCase {
       capture("projects-reopened")
     }
 
+    func testStoppedReaderInBackground() {
+      enter()
+      open("welcome.mdx")
+      app.buttons["Full screen"].tap()
+      let exit = app.buttons["Exit full screen"]
+      XCTAssertTrue(exit.waitForExistence(timeout: 8))
+      XCUIDevice.shared.press(.home)
+      XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10))
+      capture("interrupt-background")
+      app.activate()
+      XCTAssertTrue(app.buttons["File actions"].waitForExistence(timeout: 35), app.debugDescription)
+      XCTAssertFalse(exit.exists)
+      XCTAssertFalse(target("Try again").exists)
+      XCTAssertTrue(app.buttons["Full screen"].isHittable)
+      capture("reader-restored")
+    }
+
     func testStoppedCanvas() {
       enter()
       open("sketch.excalidraw")
@@ -1112,12 +1160,12 @@ final class Journeys: XCTestCase {
       app.buttons["Full screen"].tap()
       let exit = app.buttons["Exit full screen"]
       XCTAssertTrue(exit.waitForExistence(timeout: 10))
-      interruptEditor("canvas")
-      XCTAssertFalse(exit.exists)
-      target("Try again").tap()
+      capture("interrupt-canvas")
+      XCTAssertTrue(exit.waitForNonExistence(timeout: 20))
       XCTAssertTrue(tools.waitForExistence(timeout: 35), app.debugDescription)
       XCTAssertTrue(app.buttons["Full screen"].isHittable)
       XCTAssertFalse(exit.exists)
+      XCTAssertFalse(target("Try again").exists)
       capture("canvas-recovered")
     }
   #endif
@@ -1150,6 +1198,36 @@ final class Journeys: XCTestCase {
     app.navigationBars.descendants(matching: .any).matching(
       NSPredicate(format: "label ENDSWITH %@", ", " + status)
     ).firstMatch
+  }
+
+  func testOneTapViewSwitch() {
+    enter()
+    open("welcome.mdx")
+    let mode = app.buttons["Document view"]
+    XCTAssertTrue(mode.wait(for: \.isHittable, toEqual: true, timeout: 15))
+    XCTAssertEqual(mode.label, "Show Source")
+    mode.tap()
+    XCTAssertTrue(target("Source text").waitForExistence(timeout: 12))
+    XCTAssertEqual(mode.label, "Show Rendered")
+    mode.tap()
+    XCTAssertTrue(target("Source text").waitForNonExistence(timeout: 12))
+    backFromEditor()
+    XCTAssertTrue(file("welcome.mdx").waitForExistence(timeout: 10))
+  }
+
+  func testLeaveAndKeepDraft() {
+    let name = typeLinkedDraft()
+    backFromEditor()
+    let keep = app.alerts.buttons["Leave and keep draft"]
+    XCTAssertTrue(keep.waitForExistence(timeout: 8), app.debugDescription)
+    keep.tap()
+    XCTAssertTrue(file(name).waitForExistence(timeout: 12), app.debugDescription)
+    app.terminate()
+    enter()
+    open(name)
+    choose("Rendered")
+    XCTAssertTrue(target("Itinerary").waitForExistence(timeout: 12), app.debugDescription)
+    XCTAssertTrue(app.buttons["Save"].wait(for: \.isEnabled, toEqual: true, timeout: 8))
   }
 
   func testSaveWithSourceKeyboard() {

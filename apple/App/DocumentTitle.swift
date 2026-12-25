@@ -3,6 +3,7 @@ import UIKit
 /// VoiceOver reads the save status with the filename, even when only one
 /// line fits in a compact navigation bar.
 final class DocumentTitle: UIStackView {
+  private var title = ""
   private let name = UILabel()
   private let status = UILabel()
 
@@ -28,7 +29,7 @@ final class DocumentTitle: UIStackView {
   required init(coder: NSCoder) { fatalError() }
 
   func apply(_ document: DocumentState) {
-    name.text = document.title
+    title = document.title
     status.text = document.status
     accessibilityLabel = [document.title, document.status].compactMap(\.self).filter { !$0.isEmpty }.joined(
       separator: ", "
@@ -47,5 +48,14 @@ final class DocumentTitle: UIStackView {
       || traitCollection.preferredContentSizeCategory.isAccessibilityCategory
       || status.text?.isEmpty != false || name.font.lineHeight + status.font.lineHeight > 44
     if status.isHidden != hide { status.isHidden = hide }
+    // Put the warning first so a long filename cannot crowd it off the bar.
+    let text: String
+    if hide, let value = status.text, !value.isEmpty, value != "Synced", value != "Saved locally" {
+      text = value + " · " + title
+    }
+    else {
+      text = title
+    }
+    if name.text != text { name.text = text }
   }
 }

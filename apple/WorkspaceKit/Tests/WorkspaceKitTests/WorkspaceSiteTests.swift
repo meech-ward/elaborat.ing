@@ -5,6 +5,46 @@ import WorkspaceKit
 struct WorkspaceSiteTests {
   let site = WorkspaceSite(host: "mobile-preview.elaborat.ing")
 
+  @Test func publicLinksRoundTripWithoutChangingTheAccountOrStorageOrigin() throws {
+    let app = try #require(WorkspaceSite(host: "mobile-preview.elaborat.ing", publicHost: "elaborat.ing"))
+    for path in ["/projects/\(UUID())/Docs/June%20%231%25.mdx", "/s/shared"] {
+      let url = try #require(URL(string: app.origin + path + "?view=source#heading"))
+      let shared = try #require(app.shareable(url))
+      #expect(shared.absoluteString == "https://elaborat.ing" + path)
+      #expect(!app.owns(shared))
+      #expect(app.incoming(shared)?.absoluteString == app.origin + path)
+      let pasted = try #require(URL(string: shared.absoluteString + "?view=source#heading"))
+      #expect(app.incoming(pasted)?.absoluteString == app.origin + path)
+    }
+    for path in ["/sign-in", "/update-password", "/projects/\(WorkspaceSite.localProject.uppercased())/note.mdx"] {
+      #expect(app.incoming(try #require(URL(string: "https://elaborat.ing" + path))) == nil)
+      #expect(app.shareable(try #require(URL(string: app.origin + path))) == nil)
+    }
+    #expect(app.incoming(try #require(URL(string: "https://elaborat.ing:8443/s/link"))) == nil)
+    #expect(app.incoming(try #require(URL(string: "https://example.org/s/link"))) == nil)
+    #expect(WorkspaceSite(host: app.host, publicHost: "elaborat.ing/path") == nil)
+  }
+
+  @Test
+  func windowRestoresOnlyItsOwnProjectAndFolderChain() throws {
+    let site = try #require(site)
+    let project = "/projects/" + WorkspaceSite.localProject
+    let document = project + "/Notes/June/Day%201.mdx"
+    for path in [project, document] {
+      let url = try #require(site.restoredProject(path: path, origin: site.origin))
+      #expect(site.incoming(url) == url)
+      #expect(url.path(percentEncoded: true) == path)
+    }
+    #expect(WorkspaceRoute(path: document).ancestors == ["Notes", "Notes/June"])
+    #expect(site.restoredProject(path: document, origin: "https://elaborat.ing") == nil)
+    for path in [
+      "/sign-in", "/s/link", "/projects/invalid", document + "?code=one", project + "#fragment",
+      project + "/../../sign-in",
+    ] {
+      #expect(site.restoredProject(path: path, origin: site.origin) == nil)
+    }
+  }
+
   @Test(arguments: ["/sign-in?code=once#step", "/update-password#token", "/projects/p/note%201.mdx", "/s/link"])
   func keepsCallbackAndDocumentURLsIntact(path: String) throws {
     let site = try #require(site)

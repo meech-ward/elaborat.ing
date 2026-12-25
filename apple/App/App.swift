@@ -1,10 +1,23 @@
+import OSLog
 import UIKit
 import WorkspaceKit
 
 @main
-final class App: UIResponder, UIApplicationDelegate {}
+final class App: UIResponder, UIApplicationDelegate {
+  func application(
+    _ application: UIApplication,
+    didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil
+  ) -> Bool {
+    Task {
+      do { try await ExportFiles.shared.removeAbandonedShares() }
+      catch { Logger().error("Could not remove interrupted exports. Cleanup will retry at launch.") }
+    }
+    return true
+  }
+}
 
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
+  private static let restorationType = "ing.elaborat.mobile.window"
   var window: UIWindow?
   #if DEBUG && GUEST_FIXTURE
     private var assets: GuestAssets?
@@ -26,7 +39,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window.rootViewController = navigation
       }
       window.makeKeyAndVisible()
-      let link = options.userActivities.compactMap(\.webpageURL).first ?? options.urlContexts.first?.url
+      let link =
+        options.userActivities.compactMap(\.webpageURL).first ?? options.urlContexts.first?.url
+        ?? restoredProject(session.stateRestorationActivity, site: workspace.site)
       #if DEBUG && GUEST_FIXTURE
         guard let root = Bundle.main.url(forResource: "Guest", withExtension: "bundle") else {
           throw WorkspaceFailure.configuration
@@ -60,6 +75,27 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
   }
 
+  func stateRestorationActivity(for scene: UIScene) -> NSUserActivity? {
+    guard let workspace = navigation?.workspace,
+      workspace.site.restoredProject(path: workspace.path, origin: workspace.site.origin) != nil
+    else { return nil }
+    let activity = NSUserActivity(activityType: Self.restorationType)
+    activity.isEligibleForHandoff = false
+    activity.isEligibleForSearch = false
+    activity.isEligibleForPrediction = false
+    activity.addUserInfoEntries(from: ["path": workspace.path, "origin": workspace.site.origin])
+    activity.requiredUserInfoKeys = ["path", "origin"]
+    return activity
+  }
+
+  private func restoredProject(_ activity: NSUserActivity?, site: WorkspaceSite) -> URL? {
+    guard let activity, activity.activityType == Self.restorationType,
+      let path = activity.userInfo?["path"] as? String,
+      let origin = activity.userInfo?["origin"] as? String
+    else { return nil }
+    return site.restoredProject(path: path, origin: origin)
+  }
+
   func scene(_ scene: UIScene, continue activity: NSUserActivity) {
     if let url = activity.webpageURL { navigation?.open(url) }
   }
@@ -69,5 +105,5 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   }
 
   func sceneDidEnterBackground(_ scene: UIScene) { navigation?.workspace.run("lifecycle", ["active": false]) }
-  func sceneWillEnterForeground(_ scene: UIScene) { navigation?.workspace.run("lifecycle", ["active": true]) }
+  func sceneWillEnterForeground(_ scene: UIScene) { navigation?.workspace.enterForeground() }
 }

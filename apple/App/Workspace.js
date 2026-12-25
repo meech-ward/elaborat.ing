@@ -99,8 +99,10 @@
   } catch { /* The workbench will retry when the account store is available. */ }
 
   function command(kind, command) {
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("Request timed out")), 30000)
+    return new Promise(resolve => {
+      const timer = setTimeout(() => resolve({
+        ok: false, error: "No response from the workspace. Check the result before trying again.",
+      }), 30000)
       dispatch(kind + "-command", {command, reply: result => {clearTimeout(timer); resolve(result)}})
     })
   }
@@ -116,7 +118,11 @@
           const scope = files({action:"probe"})
           if (!scope || input.key !== scope.key) return null
           const result = await files(input)
-          if (input.action === "open") dispatch("chrome-probe")
+          if (input.action === "open") {
+            dispatch("chrome-probe")
+            // A cached workbench acknowledges the tap before its read finishes.
+            if (input.request && typeof result === "boolean") return {ok: result}
+          }
           return result
         }
         case "editor": {

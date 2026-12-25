@@ -46,6 +46,7 @@ struct Catalog: Decodable, Equatable {
   let title: String?
   let canCreate: Bool?
   let canManage: Bool?
+  let canKeepDraft: Bool?
 }
 
 struct DocumentState: Decodable, Equatable {
@@ -72,6 +73,7 @@ struct Source: Decodable {
 struct CommandResult: Decodable {
   let ok: Bool
   let error: String?
+  let notSubmitted: Bool?
   let revision: Int?
   let text: String?
 }

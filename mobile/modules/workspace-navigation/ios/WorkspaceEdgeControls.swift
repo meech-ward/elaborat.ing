@@ -17,7 +17,16 @@ final class WorkspaceEdgeControls: UIView {
   var saveEnabled = false
   var fileMenu: UIMenu? { didSet { more.menu = fileMenu } }
   var fullScreen = false
-  var actions: [[String: Any]] = []
+  struct Choice {
+    let id: String
+    let label: String
+    let selected: Bool
+  }
+  var views: [Choice] = []
+  private var shortcut: Choice? {
+    guard views.count == 2, views.filter(\.selected).count == 1 else { return nil }
+    return views.first { !$0.selected }
+  }
   var available = false
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -28,7 +37,8 @@ final class WorkspaceEdgeControls: UIView {
       var configuration: UIButton.Configuration
       if #available(iOS 26.0, *) {
         configuration = .glass()
-      } else {
+      }
+      else {
         configuration = .tinted()
         configuration.background.visualEffect = UIBlurEffect(style: .systemMaterial)
       }
@@ -42,7 +52,13 @@ final class WorkspaceEdgeControls: UIView {
     insert.configuration?.image = UIImage(systemName: "plus")
     insert.accessibilityLabel = "Insert block"
     insert.addAction(UIAction { [weak self] _ in self?.action?("insert") }, for: .touchUpInside)
-    mode.showsMenuAsPrimaryAction = true
+    mode.addAction(
+      UIAction { [weak self] _ in
+        guard let self, let shortcut else { return }
+        action?(shortcut.id)
+      },
+      for: .touchUpInside
+    )
     back.configuration?.image = UIImage(systemName: "chevron.backward")
     back.accessibilityLabel = "Back"
     back.addAction(UIAction { [weak self] _ in self?.action?("back") }, for: .touchUpInside)
@@ -66,30 +82,32 @@ final class WorkspaceEdgeControls: UIView {
     more.isHidden = fullScreen || !canvas
     save.isHidden = fullScreen || !canvas || !showSave
     save.isEnabled = saveEnabled
-    let views = actions.filter { ($0["id"] as? String)?.hasPrefix("view:") == true }
-    mode.isHidden = fullScreen || views.isEmpty
-    let current = views.first { $0["checked"] as? Bool == true }
-    let icon = canvas ? "pencil.tip.crop.circle" : "doc.richtext"
-    mode.configuration?.image = UIImage(
-      systemName: current?["id"] as? String == "view:source"
-        ? "chevron.left.forwardslash.chevron.right" : icon
-    )
-    mode.accessibilityLabel = canvas ? "Drawing view" : "Document view"
-    mode.accessibilityValue = current?["label"] as? String
+    mode.isHidden = fullScreen || views.count < 2
+    let identifier = canvas ? "Drawing view" : "Document view"
+    mode.accessibilityIdentifier = identifier
+    mode.accessibilityValue = views.first(where: \.selected)?.label
+    if let shortcut {
+      mode.menu = nil
+      mode.showsMenuAsPrimaryAction = false
+      mode.accessibilityLabel = "Show " + shortcut.label
+      let symbol = shortcut.id == "view:source" ? "chevron.left.forwardslash.chevron.right" : "eye"
+      mode.configuration?.image = UIImage(systemName: symbol)
+    }
+    else {
+      mode.accessibilityLabel = identifier
+      mode.configuration?.image = UIImage(systemName: "rectangle.split.2x1")
+      mode.menu = UIMenu(
+        children: views.map { choice in
+          UIAction(title: choice.label, state: choice.selected ? .on : .off) { [weak self] _ in
+            self?.action?(choice.id)
+          }
+        }
+      )
+      mode.showsMenuAsPrimaryAction = true
+    }
     for button in [focus, mode, insert, back, more, save] {
       button.largeContentTitle = button.accessibilityLabel
     }
-    mode.menu = UIMenu(
-      children: views.compactMap { value in
-        guard let id = value["id"] as? String, let title = value["label"] as? String else {
-          return nil
-        }
-        return UIAction(title: title, state: value["checked"] as? Bool == true ? .on : .off) {
-          [weak self] _ in
-          self?.action?(id)
-        }
-      }
-    )
     setNeedsLayout()
   }
   private var controlArea: CGRect { bounds.intersection(pane ?? bounds) }
@@ -140,7 +158,8 @@ final class WorkspaceEdgeControls: UIView {
     // actions in the side gutter so Insert cannot cover the middle of a line.
     if wideColumn && !needsInsertInBar {
       insert.frame = place(x: left, y: mode.frame.minY - 56, edge: .bottom)
-    } else {
+    }
+    else {
       insert.frame = place(x: area.midX - 24, y: bottom - 48, edge: .bottom)
     }
     // The canvas hides system bars; keep floating circles clear of rounded

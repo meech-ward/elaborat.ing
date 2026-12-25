@@ -24,6 +24,7 @@ window.addEventListener('elaborating:comment-command:v1', event => {
  const {command, reply} = event.detail;
  if (command.scope !== scope) return reply({ok:false,error:'Discussion changed.'});
  if (command.action === 'send') {
+  if (command.body === 'Too long') return reply({ok:false,notSubmitted:true,error:'Shorten the comment.'});
   if (messages.length && !failedReply) { failedReply = true; reply({ok:false,error:'Synthetic interrupted reply. Retry the same post.'}); return; }
   if (!sent.has(command.id)) { sent.set(command.id,command.body); messages.push({id:command.id,author:'Test reader',body:command.body}); }
   reply({ok:true}); draft='';

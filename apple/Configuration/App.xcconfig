@@ -15,6 +15,8 @@ SWIFT_APPROACHABLE_CONCURRENCY = YES
 SWIFT_TREAT_WARNINGS_AS_ERRORS = YES
 // Keep build 4's origin for in-place TestFlight upgrades.
 WORKSPACE_HOST = mobile-preview.elaborat.ing
+// Collaborators open the desktop site. This never selects the app's data store.
+PUBLIC_WORKSPACE_HOST = elaborat.ing
 WORKSPACE_PORT = 443
 AUTH_HOST = njxjkmtvconypwujbiur.supabase.co
 WORKSPACE_SCHEME = elaborating

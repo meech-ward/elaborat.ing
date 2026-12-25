@@ -4,15 +4,19 @@ import Foundation
 public struct WorkspaceSite: Sendable {
   public let home: URL
   public let host: String
+  public let publicHost: String
   public let origin: String
   public let port: Int
   private let appScheme: String
   public static let localProject = "6c0ca1a0-0000-4000-8000-000000000001"
 
-  public init?(host: String, port: Int = 443, appScheme: String = "elaborating") {
+  public init?(host: String, port: Int = 443, appScheme: String = "elaborating", publicHost: String? = nil) {
+    let publicHost = publicHost ?? host
     guard appScheme == "elaborating" || appScheme == "elaborating-qa",
-      !host.isEmpty,
-      host.utf8.allSatisfy({ (97...122).contains($0) || (48...57).contains($0) || $0 == 46 || $0 == 45 }),
+      [host, publicHost].allSatisfy({ name in
+        !name.isEmpty
+          && name.utf8.allSatisfy { (97...122).contains($0) || (48...57).contains($0) || $0 == 46 || $0 == 45 }
+      }),
       (1...65535).contains(port)
     else { return nil }
     let origin = "https://" + host + (port == 443 ? "" : ":\(port)")
@@ -20,6 +24,7 @@ public struct WorkspaceSite: Sendable {
     self.appScheme = appScheme
     self.home = home
     self.host = host
+    self.publicHost = publicHost
     self.port = port
     self.origin = origin
   }
@@ -34,6 +39,7 @@ public struct WorkspaceSite: Sendable {
       appScheme = "elaborating-qa"
       home = loopback
       host = "localhost"
+      publicHost = host
       port = 48475
       origin = String(loopback.absoluteString.dropLast())
     }
@@ -55,7 +61,14 @@ public struct WorkspaceSite: Sendable {
       else { return nil }
       return resolved
     }
-    guard owns(url) else { return nil }
+    // A pasted public content link opens the matching path in this app's
+    // existing store. Never import a website callback, query, or fragment.
+    if !owns(url) {
+      guard publicHost != host, url.scheme?.lowercased() == "https", url.host?.lowercased() == publicHost,
+        (url.port ?? 443) == 443, contentLink(url), !isLocalProject(url)
+      else { return nil }
+      return URL(string: origin + url.path(percentEncoded: true))
+    }
     switch url.path(percentEncoded: true) {
     case "/sign-in", "/update-password": return url
     default: return contentLink(url) ? url : nil
@@ -71,6 +84,15 @@ public struct WorkspaceSite: Sendable {
     return url
   }
 
+  /// Only restore a committed project in this window's original website store.
+  /// Shared invitations and account pages are one-time launch destinations.
+  public func restoredProject(path: String, origin: String) -> URL? {
+    guard origin == self.origin, WorkspaceRoute(path: path).projectId != nil else { return nil }
+    let target = recoveryDestination(path: path)
+    guard target != home, target.path(percentEncoded: true) == path else { return nil }
+    return target
+  }
+
   /// A scene can reopen a local document. Keep account responses and
   /// parameters out of the activity that UIKit may retain for the window.
   public func documentLink(_ url: URL, in project: UUID) -> URL? {
@@ -80,11 +102,19 @@ public struct WorkspaceSite: Sendable {
     return URL(string: origin + path)
   }
 
+  private func isLocalProject(_ url: URL) -> Bool {
+    url.pathComponents.dropFirst().prefix(2).map { $0.lowercased() } == ["projects", Self.localProject]
+  }
+
   public func shareable(_ url: URL) -> URL? {
     guard owns(url), url.path == "/" || contentLink(url),
-      url.pathComponents.dropFirst().prefix(2) != ["projects", Self.localProject],
+      !isLocalProject(url),
       var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
     else { return nil }
+    if publicHost != host {
+      parts.host = publicHost
+      parts.port = nil
+    }
     parts.query = nil
     parts.fragment = nil
     return parts.url

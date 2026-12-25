@@ -264,7 +264,7 @@ final class Projects: UITableViewController, UISearchResultsUpdating, UISearchCo
           navigation?.open(url)
         }
         else {
-          navigation?.showProblem("Enter a link to a project or a shared file on \(workspace.site.host).")
+          navigation?.showProblem("Enter a link to a project or a shared file on \(workspace.site.publicHost).")
         }
       }
     )

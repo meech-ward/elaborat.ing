@@ -37,7 +37,7 @@ test("an unsigned QA origin or missing passkey domain prevents an archive passin
   const info = {
     CFBundleIdentifier: "ing.elaborat.mobile", CFBundleShortVersionString: "0.3.0", CFBundleVersion: "5",
     CFBundleURLTypes: [{ CFBundleURLSchemes: ["elaborating"] }],
-    WorkspaceHost: host, WorkspacePort: "443", WKAppBoundDomains: [host], AuthHost: "njxjkmtvconypwujbiur.supabase.co",
+    WorkspaceHost: host, PublicWorkspaceHost: "elaborat.ing", WorkspacePort: "443", WKAppBoundDomains: [host], AuthHost: "njxjkmtvconypwujbiur.supabase.co",
   }
   const signed = {
     "application-identifier": team + ".ing.elaborat.mobile",
@@ -48,6 +48,7 @@ test("an unsigned QA origin or missing passkey domain prevents an archive passin
   }
   expect(() => checkSignature(info, signed)).not.toThrow()
   expect(() => checkSignature({ ...info, WorkspaceHost: "localhost" }, signed)).toThrow("origin")
+  expect(() => checkSignature({ ...info, PublicWorkspaceHost: host }, signed)).toThrow("sharing host")
   expect(() => checkSignature({ ...info, CFBundleIdentifier: "ing.elaborat.mobile.SwiftQA" }, signed)).toThrow("application ID")
   const qa = { ...info, CFBundleURLTypes: [{ CFBundleURLSchemes: ["elaborating-qa"] }] }
   expect(() => checkSignature(qa, signed)).toThrow("link scheme")

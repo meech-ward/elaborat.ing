@@ -26,6 +26,32 @@ async function openNotebook(page: Page) {
   return { fake, id, url, note }
 }
 
+test("cancelling a native file read leaves the original document active and a later open still works", async ({ page }) => {
+  const { url, note } = await openNotebook(page)
+  // Send the same synchronous requests as the native host. Cancel before
+  // IndexedDB can deliver the new file, then wait for its actual completion.
+  const open = (cancel: boolean) => page.evaluate(async cancel => {
+    function files(input: Record<string, unknown>) {
+      let result: unknown
+      window.dispatchEvent(new CustomEvent("elaborating:file-request:v1", {
+        detail: { ...input, reply: (value: unknown) => { result = value } },
+      }))
+      return result
+    }
+    const scope = files({ action: "probe" }) as { key: string } | null
+    if (!scope) throw new Error("Missing file inventory")
+    const request = crypto.randomUUID()
+    const read = files({ action: "open", key: scope.key, path: "index.md", request })
+    const cancelled = files({ action: "cancel-open", key: scope.key, request: cancel ? request : crypto.randomUUID() })
+    return { cancelled, result: await read }
+  }, cancel)
+  expect(await open(true)).toEqual({ cancelled: true, result: { ok: false } })
+  await expect(page).toHaveURL(url)
+  await expect(note.getByRole("heading", { name: "Field log" })).toBeVisible()
+  expect(await open(false)).toEqual({ cancelled: true, result: { ok: true } })
+  await expect(page).toHaveURL(/\/index\.md$/)
+})
+
 test("the phone workbench saves a rendered edit and reopens it from the file list", async ({ page }) => {
   const { fake, id, note } = await openNotebook(page)
   const back = page.getByRole("button", { name: "Back to files and projects" })

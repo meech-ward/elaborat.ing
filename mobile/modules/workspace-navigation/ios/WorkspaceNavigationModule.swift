@@ -141,7 +141,7 @@ public final class WorkspaceNavigationView: ExpoView, UINavigationControllerDele
     documentLabel.isAccessibilityElement = false
     statusLabel.isAccessibilityElement = false
     workspaceController.navigationItem.titleView = title
-    projectController.action = { [weak self] event in self?.onAction(event) }
+    projectController.action = { [weak self] event in self?.onAction(event.payload) }
     libraryControls.action = { [weak self] event in self?.onAction(event) }
     navigation.delegate = self
     navigation.view.backgroundColor = .systemBackground
@@ -239,7 +239,7 @@ public final class WorkspaceNavigationView: ExpoView, UINavigationControllerDele
       projectIdentity = identity
       folderControllers.removeAll()
       projectController = WorkspaceProjectController()
-      projectController.action = { [weak self] event in self?.onAction(event) }
+      projectController.action = { [weak self] event in self?.onAction(event.payload) }
     }
     projectFolder = data["folder"] as? String ?? ""
     var path = ""
@@ -247,13 +247,13 @@ public final class WorkspaceNavigationView: ExpoView, UINavigationControllerDele
       path = path.isEmpty ? String(segment) : path + "/" + segment
       if folderControllers[path] == nil {
         let controller = WorkspaceProjectController()
-        controller.action = { [weak self] event in self?.onAction(event) }
+        controller.action = { [weak self] event in self?.onAction(event.payload) }
         controller.title = String(segment)
         folderControllers[path] = controller
       }
     }
-    if projectFolder.isEmpty { projectController.update(data) }
-    else { folderControllers[projectFolder]?.update(data) }
+    if projectFolder.isEmpty { projectController.update(.init(data)) }
+    else { folderControllers[projectFolder]?.update(.init(data)) }
     // Only the ancestors of the current folder belong on the Back stack.
     folderControllers = folderControllers.filter { key, _ in
       projectFolder == key || projectFolder.hasPrefix(key + "/")
@@ -344,7 +344,12 @@ public final class WorkspaceNavigationView: ExpoView, UINavigationControllerDele
     edgeControls.canvas = canvas
     edgeControls.showSave = showSave
     edgeControls.saveEnabled = saveEnabled
-    edgeControls.actions = actions
+    edgeControls.views = actions.compactMap { item in
+      guard let id = item["id"] as? String, id.hasPrefix("view:"), let label = item["label"] as? String else {
+        return nil
+      }
+      return .init(id: id, label: label, selected: item["checked"] as? Bool == true)
+    }
     edgeControls.update()
     let hidden = (focusMode || immersive || barHidden) && workspaceVisible && navigation.topViewController === workspaceController
     if navigation.isNavigationBarHidden != hidden {
@@ -394,5 +399,35 @@ public final class WorkspaceNavigationView: ExpoView, UINavigationControllerDele
     }
     workspaceController.navigationItem.rightBarButtonItems = right
     setNeedsLayout()
+  }
+}
+
+/// Dictionary conversion belongs to the Expo boundary. The UIKit file list
+/// uses the same typed actions and values in both hosts.
+private extension WorkspaceProjectController.Listing {
+  init(_ data: [String: Any]) {
+    let rows = (data["rows"] as? [[String: Any]] ?? []).compactMap { row -> WorkspaceProjectController.Row? in
+      guard let path = row["path"] as? String else { return nil }
+      return .init(path: path, kind: row["kind"] as? String ?? "text")
+    }
+    self.init(
+      title: data["title"] as? String ?? "Project", folder: data["folder"] as? String ?? "",
+      query: data["query"] as? String ?? "", rows: rows, total: data["total"] as? Int ?? 0,
+      createKey: data["createKey"] as? String ?? "", canManage: data["canManage"] as? Bool == true,
+      busy: data["busy"] as? Bool == true, error: data["error"] as? String
+    )
+  }
+}
+
+private extension WorkspaceProjectController.Action {
+  var payload: [String: Any] {
+    switch self {
+    case .open(let path): ["action": "openFile", "id": path]
+    case .search(let query): ["action": "projectSearch", "id": query]
+    case .more: ["action": "moreFiles"]
+    case .reload: ["action": "reload"]
+    case .create(let key, let folder, let kind, let name):
+      ["action": "createEntry", "key": key, "folder": folder, "kind": kind, "name": name]
+    }
   }
 }

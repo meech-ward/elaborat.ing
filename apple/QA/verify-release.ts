@@ -38,6 +38,7 @@ export function checkScenes(info: Record<string, unknown>) {
 export function checkSignature(info: Record<string, unknown>, signature: Record<string, unknown>) {
   if (info.CFBundleIdentifier !== bundle || signature["application-identifier"] !== appID ||
     signature["com.apple.developer.team-identifier"] !== team) throw new Error("Check the application ID and team.")
+  if (info.PublicWorkspaceHost !== "elaborat.ing") throw new Error("Check the public sharing host.")
   if (info.WorkspaceHost !== domain || info.WorkspacePort !== "443" || info.AuthHost !== new URL(hostedAuthOrigin).hostname ||
     JSON.stringify(info.WKAppBoundDomains) !== JSON.stringify([domain])) throw new Error("The upgrade would change the workspace or account origin.")
   const schemes = (info.CFBundleURLTypes as {CFBundleURLSchemes?: string[]}[] | undefined)?.flatMap(type => type.CFBundleURLSchemes ?? [])

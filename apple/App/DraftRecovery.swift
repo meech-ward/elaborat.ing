@@ -49,6 +49,7 @@ final class DraftRecovery {
           source: source,
           revision: revision,
           length: text.utf16.count,
+          matchesCurrentText: comparison == .alreadyApplied,
           canRestore: comparison == .restorable && source.editable,
           presenter: presenter
         )
@@ -77,13 +78,20 @@ final class DraftRecovery {
     source: Source,
     revision: Int,
     length: Int,
+    matchesCurrentText: Bool,
     canRestore: Bool,
     presenter: Editor
   ) {
-    let message =
-      canRestore
-      ? "An earlier version of the app saved an unfinished edit to this file."
-      : "The file has changed or is read-only. You can save a separate copy of the earlier draft."
+    let message: String
+    if matchesCurrentText {
+      message = "The earlier draft matches your unsaved text. Save the file to keep these changes."
+    }
+    else if canRestore {
+      message = "An earlier version of the app saved an unfinished edit to this file."
+    }
+    else {
+      message = "The file has changed or is read-only. You can save a separate copy of the earlier draft."
+    }
     let alert = UIAlertController(title: "Unfinished edit", message: message, preferredStyle: .alert)
     prompt = alert
     if canRestore {

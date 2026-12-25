@@ -6,7 +6,7 @@ const origin = "https://mobile-preview.elaborat.ing"
 const source = readFileSync(new URL("../../apple/App/Workspace.js", import.meta.url), "utf8")
   .replace("__WORKSPACE_ORIGIN__", origin)
 
-function page(topLevel = true, host = origin, version: string | null = "1", blockPicker?: { postMessage(value: unknown): Promise<unknown> }) {
+function page(topLevel = true, host = origin, version: string | null = "1", blockPicker?: { postMessage(value: unknown): Promise<unknown> }, timer = setTimeout) {
   const reports: { event: string; data: unknown; path: string }[] = []
   const events = new EventTarget()
   const window: { workspaceHost?: { run(operation: string, input: unknown): Promise<unknown> } } = {}
@@ -25,12 +25,20 @@ function page(topLevel = true, host = origin, version: string | null = "1", bloc
   runInNewContext(source, {
     window, top: topLevel ? window : {}, location, history, document: { documentElement: { dataset }, querySelector: () => version ? { content: version } : null },
     addEventListener: events.addEventListener.bind(events), dispatchEvent: events.dispatchEvent.bind(events),
-    CustomEvent, URLSearchParams, setTimeout, clearTimeout, localStorage: { length: 0 },
+    CustomEvent, URLSearchParams, setTimeout: timer, clearTimeout, localStorage: { length: 0 },
     MutationObserver: class { observe() {} },
     webkit: { messageHandlers: { blockPicker, workspace: { postMessage: (message: typeof reports[number]) => reports.push(message) } } },
   })
   return { bridge: window.workspaceHost, dataset, history, reports, events }
 }
+
+test("a timeout reports an uncertain result without unlocking an outstanding comment", async () => {
+  const immediate = ((callback: () => void) => setTimeout(callback, 0)) as typeof setTimeout
+  const { bridge } = page(true, origin, "1", undefined, immediate)
+  expect(await bridge!.run("comment", { action: "send", scope: "note" })).toEqual({
+    ok: false, error: "No response from the workspace. Check the result before trying again.",
+  })
+})
 
 test("the Swift bridge is absent in preview frames and other origins", () => {
   expect(page(false).bridge).toBeUndefined()
@@ -39,7 +47,7 @@ test("the Swift bridge is absent in preview frames and other origins", () => {
   expect(dataset.nativeEditorLayout).toBe("1")
   history.pushState(null, "", "/projects/p/note.mdx?name=private-search")
   expect(reports.slice(-2)).toEqual([
-    { event: "route", path: "/projects/p/note.mdx", data: false },
+    { event: "route", path: "/projects/p/note.mdx", data: false, from: null },
     { event: "catalog", path: "/projects/p/note.mdx", data: null },
   ])
   expect(JSON.stringify(reports)).not.toContain("private-")
@@ -102,7 +110,8 @@ test("commands for stale project inventories never reach a new file controller",
   })
   expect(await bridge!.run("files", { key: "old", action: "open", path: "first.mdx" })).toBeNull()
   expect(await bridge!.run("files", { key: "current", action: "open", path: "second.mdx" })).toBe(true)
-  expect(opens).toEqual(["second.mdx"])
+  expect(await bridge!.run("files", { key: "current", action: "open", path: "third.mdx", request: "r" })).toEqual({ ok: true })
+  expect(opens).toEqual(["second.mdx", "third.mdx"])
 })
 
 test("typing does not send a stream of source revisions, recovery sees the latest one", async () => {

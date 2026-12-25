@@ -76,14 +76,19 @@ final class Folder: UIViewController {
     // Refreshing this list only clears errors from the list itself.
     let message = problem ?? status?.error
     let key = catalog.flatMap { $0.canCreate == true ? $0.key.wire : nil } ?? ""
-    var data: [String: Any] = [
-      "canManage": catalog?.canManage == true, "folder": path, "query": query, "title": projectTitle,
-      "total": listing.total,
-      "rows": listing.rows.map { ["path": $0.path, "kind": $0.kind] }, "createKey": key,
-      "busy": creating || organizing || loading != nil || (catalog == nil && message == nil),
-    ]
-    data["error"] = message
-    files.update(data)
+    files.update(
+      .init(
+        title: projectTitle,
+        folder: path,
+        query: query,
+        rows: listing.rows.map { .init(path: $0.path, kind: $0.kind) },
+        total: listing.total,
+        createKey: key,
+        canManage: catalog?.canManage == true,
+        busy: creating || organizing || loading != nil || (catalog == nil && message == nil),
+        error: message
+      )
+    )
   }
 
   func refresh(more: Bool = false, force: Bool = false) {
@@ -134,11 +139,10 @@ final class Folder: UIViewController {
     render()
   }
 
-  private func handle(_ event: [String: Any]) {
-    guard let action = event["action"] as? String, navigationController?.topViewController === self else { return }
-    let id = event["id"] as? String ?? ""
+  private func handle(_ action: WorkspaceProjectController.Action) {
+    guard navigationController?.topViewController === self else { return }
     switch action {
-    case "openFile":
+    case .open(let id):
       guard let catalog, listing.isCurrent(catalog.version) || catalog.version == nil,
         let row = listing.rows.first(where: { $0.path == id })
       else { return }
@@ -151,30 +155,27 @@ final class Folder: UIViewController {
       else {
         workspace.navigation?.openFile(row.path, project: project)
       }
-    case "projectSearch":
+    case .search(let id):
       guard id != query, id.utf16.count <= 200 else { return }
       query = id
       listing = FileListing()
       loadingMore = false
       refresh(force: true)
-    case "moreFiles": refresh(more: true)
-    case "reload":
+    case .more: refresh(more: true)
+    case .reload:
       if catalog == nil {
         workspace.run("navigate", ["action": "reload"])
       }
       else {
         refresh(force: true)
       }
-    case "createEntry":
+    case .create(let key, let folder, let kind, let name):
       if let editor = workspace.navigation?.topViewController as? Editor, !editor.canLeave {
         workspace.navigation?.showProblem("Finish the open edit before creating a file.")
         return
       }
-      guard !creating, event["folder"] as? String == path, let catalog, event["key"] as? String == catalog.key.wire,
-        let name = event["name"] as? String, let kind = event["kind"] as? String
-      else { return }
+      guard !creating, folder == path, let catalog, key == catalog.key.wire else { return }
       create(name: name, kind: kind, catalog: catalog)
-    default: break
     }
   }
 
@@ -194,10 +195,14 @@ final class Folder: UIViewController {
           ],
           as: Created.self
         )
+        guard self.catalog?.key == catalog.key else { return }
         problem = result.error
         if problem == nil { refresh(force: true) }
       }
-      catch { problem = error.localizedDescription }
+      catch {
+        guard self.catalog?.key == catalog.key else { return }
+        problem = error.localizedDescription
+      }
     }
   }
 }
