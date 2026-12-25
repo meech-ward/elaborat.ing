@@ -4,6 +4,7 @@ import { loadClient } from '@/lib/supabase/client'
 import { RemoteThread } from '@/features/comments/remote'
 import { ProjectPath } from '@/features/project-storage/model'
 import { MAX_IMAGE_PIXELS } from '@/features/images/types'
+import { parseReadingChoices, type ReadingChoices } from '@/features/appearance/reading'
 
 export const ShareToken = z.string().check(z.regex(/^[a-f0-9]{64}$/))
 const Version = z.int().check(z.nonnegative())
@@ -43,7 +44,7 @@ export class SharedFileUnavailable extends Error {
 }
 
 /** Anonymous reads never carry the viewer's account session or create membership. */
-async function shareRequest(token: string, fields: Record<string, unknown>, signal?: AbortSignal, onProgress?: (bundle: SharedBundle) => void): Promise<unknown> {
+async function shareRequest(token: string, fields: Record<string, unknown>, signal?: AbortSignal, onProgress?: (bundle: SharedBundle) => void, onView?: (view: ReadingChoices) => void): Promise<unknown> {
   ShareToken.parse(token)
   const config = parseConfig(import.meta.env)
   const response = await fetch(`${config.supabaseUrl}/functions/v1/file-share`, {
@@ -55,7 +56,7 @@ async function shareRequest(token: string, fields: Record<string, unknown>, sign
   if (!response.ok) throw new Error(response.status === 413 ? 'This file and its embeds are too large to share in one page.'
     : response.status === 409 ? 'The file changed while loading, or an embedded file is unavailable. Try again or ask the owner to check its embeds.'
     : 'The shared file could not load. Check your connection and try again.')
-  if (response.headers.get('Content-Type')?.split(';')[0] === 'application/x-ndjson') return readSharedStream(response, onProgress)
+  if (response.headers.get('Content-Type')?.split(';')[0] === 'application/x-ndjson') return readSharedStream(response, onProgress, onView)
   const limit = 20 * 1024 * 1024
   if (Number(response.headers.get('Content-Length')) > limit) throw new Error('The shared file response is too large.')
   const reader = response.body?.getReader()
@@ -83,8 +84,12 @@ export function sameSharedRevision(a: SharedBundle['share'], b: SharedBundle['sh
   return a.id === b.id && a.file_id === b.file_id && a.version === b.version && a.revision === b.revision && a.path === b.path && a.archived === b.archived
 }
 
-export async function readSharedManifest(token: string, known?: SharedBundle['share'], signal?: AbortSignal, onProgress?: (bundle: SharedBundle) => void): Promise<SharedBundle | null> {
-  const result = await shareRequest(token, {mode: 'manifest', stream: true, ...(known ? {known} : {})}, signal, onProgress)
+/** `onView` gets how the link opens, before any file and with every unchanged
+ * reply: its owner can change that without a new revision. */
+export async function readSharedManifest(token: string, known?: SharedBundle['share'], signal?: AbortSignal, onProgress?: (bundle: SharedBundle) => void, onView?: (view: ReadingChoices) => void): Promise<SharedBundle | null> {
+  let streamed = false
+  const result = await shareRequest(token, {mode: 'manifest', stream: true, ...(known ? {known} : {})}, signal, onProgress, view => {streamed = true; onView?.(view)})
+  if (!streamed) onView?.(parseReadingChoices(z.object({view: z.optional(z.unknown())}).safeParse(result).data?.view))
   const unchanged = z.object({unchanged: z.literal(true), share: SharedBundle.shape.share}).safeParse(result)
   if (unchanged.success) {
     if (!known || !sameSharedRevision(known, unchanged.data.share)) throw new Error('The shared file revision is invalid.')
@@ -126,7 +131,7 @@ export async function completeSharedBundle(token: string, bundle: SharedBundle, 
 
 
 const SharedStreamEvent = z.union([
-  z.object({type: z.literal('start'), share: SharedBundle.shape.share}),
+  z.object({type: z.literal('start'), share: SharedBundle.shape.share, view: z.optional(z.unknown())}),
   z.object({type: z.literal('file'), file: SharedFileSchema, pendingPaths: z.array(ProjectPath).check(z.maxLength(128)), pendingImages: z.array(ImageDescriptor).check(z.maxLength(128))}),
   z.object({type: z.literal('image'), image: SharedImageSchema}),
   z.object({type: z.literal('image-error'), path: ProjectPath}),
@@ -138,7 +143,7 @@ const SharedStreamEvent = z.union([
 
 /** A line is parsed only after its complete UTF-8 JSON record arrives. No
  * source prefix or unchecked projection ever reaches a document renderer. */
-export async function readSharedStream(response: Response, onProgress?: (bundle: SharedBundle) => void): Promise<SharedBundle> {
+export async function readSharedStream(response: Response, onProgress?: (bundle: SharedBundle) => void, onView?: (view: ReadingChoices) => void): Promise<SharedBundle> {
   const reader = response.body?.getReader()
   if (!reader) throw new Error('The shared file response is empty.')
   const decoder = new TextDecoder('utf-8', {fatal: true})
@@ -168,6 +173,7 @@ export async function readSharedStream(response: Response, onProgress?: (bundle:
     if (event.type === 'start') {
       if (share) throw new Error('The shared file response is invalid.')
       share = event.share
+      onView?.(parseReadingChoices(event.view))
       return
     }
     if (!share) throw new Error('The shared file response is invalid.')

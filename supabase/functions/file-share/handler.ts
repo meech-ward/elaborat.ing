@@ -1,6 +1,7 @@
 import { z } from 'npm:zod@4.5.4'
 import { ImageAssetSchema, imageDataURL, imageDigest } from '../../../src/features/images/types.ts'
 import { inspectImage } from '../../../src/features/images/format.ts'
+import { parseReadingChoices } from '../../../src/features/appearance/reading.ts'
 import { renderingReferences, safePath, type Reference } from './references.ts'
 
 const identity = z.string().uuid()
@@ -9,6 +10,7 @@ const fileSchema = z.object({ id: identity, path: z.string().refine(safePath), c
   kind: z.enum(['text', 'image']), asset: z.unknown().optional() })
 const contextSchema = fileSchema.omit({ id: true }).extend({
   id: identity, file_id: identity, project_id: identity, revision: positive, archived: z.boolean(),
+  view: z.unknown().optional(),
 })
 export type ShareContext = z.infer<typeof contextSchema>
 export type FileRecord = z.infer<typeof fileSchema>
@@ -37,6 +39,10 @@ const unavailable = () => new Refusal(404, 'Shared file unavailable')
 const tooLarge = () => new Refusal(413, 'This shared file and its embeds exceed the sharing size limit.')
 const invalidEmbed = () => new Refusal(409, 'A file needed to render this shared file is missing or invalid.')
 const bytes = (text: string) => new TextEncoder().encode(text).byteLength
+
+/** How the link opens, sent beside its identity: `share` says whether the content
+ * changed, and this can change without that. A link with nothing set sends nothing. */
+const linkView = ({ view }: ShareContext) => view == null ? {} : { view: parseReadingChoices(view) }
 
 async function context(token: string, deps: FileShareDeps): Promise<ShareContext> {
   const answer = await deps.context(token)
@@ -81,7 +87,7 @@ export async function handleFileShare(body: unknown, deps: FileShareDeps): Promi
     if (request.data.mode === 'image' && !matches(request.data.known!)) throw new Refusal(409, 'This shared file changed while loading.')
     // This context read revalidates the active capability even on unchanged refresh.
     if (request.data.mode === 'manifest' && request.data.known && matches(request.data.known))
-      return Response.json({ unchanged: true, share }, { headers: shareHeaders })
+      return Response.json({ unchanged: true, share, ...linkView(initial) }, { headers: shareHeaders })
     if (request.data.mode === 'manifest' && request.data.stream) return streamManifest(request.data.token, initial, deps)
     const files = new Map<string, FileRecord>()
     const images: SharedImage[] = []
@@ -171,7 +177,7 @@ export async function handleFileShare(body: unknown, deps: FileShareDeps): Promi
     if (latest.revision !== initial.revision || latest.version !== initial.version || latest.path !== initial.path || latest.archived !== initial.archived)
       throw new Refusal(409, 'This shared file changed while loading. Reload to see its latest saved version.')
     const payload = {
-      share,
+      share, ...linkView(initial),
       files: [...files.values()].map(({ id, path, content, version, kind }) => ({ id, path, content: kind === 'image' ? '' : content, version })), images, ...(request.data.mode === 'manifest' ? {pendingImages} : {}),
     }
     const serialized = JSON.stringify(request.data.mode === 'image' ? {share, image: images[0]} : payload)
@@ -211,7 +217,7 @@ function streamManifest(token: string, initial: ShareContext, deps: FileShareDep
           throw new Refusal(409, 'This shared file changed while loading. Reload to see its latest saved version.')
       }
       void (async () => {
-        emit({type: 'start', share})
+        emit({type: 'start', share, ...linkView(initial)})
         const files = new Map<string, FileRecord>()
         const reads = new Map<string, Promise<FileRecord | null>>()
         // Missing and optional identities consume the same bounded graph budget

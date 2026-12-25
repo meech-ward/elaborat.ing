@@ -75,7 +75,10 @@
 }
 :root[data-wide-tables="true"]
   .reading-document
-  > [data-fluid-object]:has(> .reading-table) {
+  > [data-fluid-object]:has(> .reading-table),
+:root[data-wide-code="true"]
+  .reading-document
+  > [data-fluid-object]:has(> .document-code) {
   grid-column: 1 / -1;
 }
 /* Source-backed custom component controls use semantic inputs inside the sandbox. */

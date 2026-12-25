@@ -14,7 +14,8 @@ body {
   > :is(figure[data-resource], img, p:has(> img:only-child)) {
   grid-column: 1 / -1;
 }
-:root[data-wide-tables="true"] .reading-document > .reading-table {
+:root[data-wide-tables="true"] .reading-document > .reading-table,
+:root[data-wide-code="true"] .reading-document > .document-code {
   grid-column: 1 / -1;
 }
 #root > .authoring-insert {
@@ -379,6 +380,16 @@ figure[data-resource] {
   );
   height: auto;
   margin-inline: auto;
+}
+/* Full-height drawings: a tall one is neither shrunk nor cut off. It shows at
+   its own size, narrowed only to the box's width, and the note scrolls. Not
+   in a component's dialog, which must fit the window and does not scroll with
+   the note. */
+:root[data-full-height-drawings="true"] [data-resource-pixels]:not(:is(dialog, [role="dialog"], [role="alertdialog"]) *) {
+  max-height: none;
+}
+:root[data-full-height-drawings="true"] [data-resource-pixels]:not(:is(dialog, [role="dialog"], [role="alertdialog"]) *) > svg {
+  width: min(var(--picture-width, 100%), 100%);
 }
 [data-resource-pixels] > svg > rect:first-of-type {
   fill: transparent;

@@ -741,6 +741,20 @@ See the scope for exact evidence and remaining host-specific checks.
 
 ## Small things
 
+- "Wide drawings and diagrams" does not widen a project image on a line of its
+  own. It needs a mark on those paragraphs from the renderer, not CSS alone.
+- A drawing's or diagram's own link page has no zoom, so a very wide one is hard
+  to read on a phone.
+- A reader inside an embedded document loses their place when a reading
+  setting changes: its frame is as tall as its content, so it cannot tell what
+  is in the window. The outer note would have to scroll by what the embedded
+  frame says its text moved (`holdReadingPlace`, `src/preview/readingPosition.ts`).
+- After a part of the app fails to download, Try again asks again only in
+  Firefox. Chromium and WebKit remember the failure until the page reloads
+  (`src/lib/moduleLoader.ts`). Seen with the shared file viewer.
+- The phone apps' own Display sheet does not offer full-height drawings or wide
+  code blocks, and calls the wide setting "Wide images and diagrams".
+- Two open tabs do not follow each other's appearance and reading settings.
 - Measure hosted supersession/disconnect-to-browser-cleanup timing with
   `enable_request_signal`. Keep the distinction between two database leases
   and actual provider browser overlap explicit.
@@ -1059,6 +1073,13 @@ matters.
   files pass 2 MiB.
 
 ## Done
+
+- Notes have two more reading settings: full-height drawings and diagrams, and
+  wide code blocks. A shared file opens with the settings its owner chose, which
+  Share file shows and changes, and anyone reading it can change them for their
+  own device from Display. Drawings in notes are the same size on every screen;
+  they were twice as large on high-density ones. See
+  [file sharing](file-sharing.md).
 
 - Sign out signs out this device only, and Settings > Account signs out the
   others. A page that stays open looks for a new version about once an hour, and

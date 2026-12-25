@@ -3,6 +3,7 @@ import { expect, test, type Page } from "./fixtures.ts"
 import { palettes } from "../../src/features/appearance/palettes.ts"
 import { fakeSupabase, person, signedIn } from "./fake-supabase.ts"
 import { APP_URL } from "./urls.ts"
+import { showView } from "./views.ts"
 
 // Settings > Appearance: the colour palette and light, dark or the device's
 // setting, kept on this device.
@@ -134,6 +135,60 @@ test("Settings handles a failed plan check and cancels pending checks on close o
   await expect.poll(() => page.evaluate(() => sessionStorage.getItem("plan-requests"))).toBe("3")
   await page.goto(new URL("sign-up", APP_URL).href)
   expect(await page.evaluate(() => sessionStorage.getItem("cancelled-plan-request"))).toBe("3")
+})
+
+test("Reading settings reach an open note at once, survive a reload and reset together", async ({ page }) => {
+  const box = (id: string, y: number) => ({
+    id, type: "rectangle", x: 0, y, width: 500, height: 200, angle: 0, strokeColor: "#1e1e1e", backgroundColor: "transparent", fillStyle: "solid",
+    strokeWidth: 2, strokeStyle: "solid", roughness: 1, opacity: 100, groupIds: [], frameId: null, index: id, roundness: null,
+    seed: 1, version: 1, versionNonce: 1, isDeleted: false, boundElements: [], updated: 1, link: null, locked: false,
+  })
+  const code = "const line = " + JSON.stringify("wider than the column ".repeat(8))
+  const fake = await fakeSupabase(page)
+  const id = crypto.randomUUID()
+  const remote = fake.server.remote(person.id)
+  await remote.createProject(id, "Notes")
+  await remote.saveFiles(id, crypto.randomUUID(), [
+    { op: "put", path: "note.mdx", content: `# Reading\n\nA paragraph that fills the reading column at every width, so that its box is as wide as the column is.\n\n<Drawing src="tall.excalidraw" />\n\n| A | B |\n| - | - |\n| 1 | 2 |\n\n\`\`\`js\n${code}\n\`\`\`\n` },
+    { op: "put", path: "tall.excalidraw", content: JSON.stringify({ type: "excalidraw", version: 2, appState: {}, files: {}, elements: [box("a0", 0), box("a1", 1900)] }) },
+  ])
+  await signedIn(page)
+  await page.setViewportSize({ width: 1600, height: 900 })
+  await page.goto(new URL(`projects/${id}/note.mdx`, APP_URL).href)
+  await showView(page, "Rendered")
+  const note = page.frameLocator('iframe[title="Isolated document preview"]').first()
+  await expect(note.locator('[data-resource-pixels="tall.excalidraw"] > svg')).toBeAttached({ timeout: 20_000 })
+  const widths = () => note.locator("html").evaluate((root) => {
+    const size = (selector: string) => root.querySelector(selector)!.getBoundingClientRect()
+    return {
+      column: Math.round(size(".reading-document > p").width), text: getComputedStyle(root.querySelector(".reading-document > p")!).fontSize,
+      drawing: Math.round(size('figure[data-src="tall.excalidraw"]').width), height: Math.round(size('[data-resource-pixels="tall.excalidraw"]').height),
+      code: Math.round(size(".document-code").width), table: Math.round(size(".reading-table").width),
+    }
+  })
+  const standard = { column: 680, text: "15.5px", drawing: 680, height: 480, code: 680, table: 680 }
+  await expect.poll(widths).toEqual(standard)
+  const settings = async () => {
+    await page.getByRole("button", { name: "Look and theme" }).click()
+    return page.getByRole("dialog", { name: "Settings" })
+  }
+  let dialog = await settings()
+  for (const name of ["Full-height drawings and diagrams", "Wide drawings and diagrams", "Wide tables", "Wide code blocks"]) await dialog.getByRole("switch", { name, exact: true }).click()
+  await dialog.getByRole("combobox", { name: "Text size" }).click()
+  await page.getByRole("option", { name: "Large", exact: true }).click()
+  const chosen = await widths()
+  expect(chosen).toMatchObject({ column: 680, text: "17px", height: 2120 })
+  for (const wide of [chosen.drawing, chosen.code, chosen.table]) expect(wide).toBeGreaterThan(900)
+  expect(await new AxeBuilder({ page }).include('[role="dialog"]').analyze().then((result) => result.violations)).toEqual([])
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("elaborating.reading.v1")!) as unknown)).toEqual({ width: "standard", textSize: "large", wideMedia: true, wideTables: true, wideCode: true, fullHeightDrawings: true })
+
+  await page.reload()
+  await showView(page, "Rendered")
+  await expect(note.locator('[data-resource-pixels="tall.excalidraw"] > svg')).toBeAttached({ timeout: 20_000 })
+  await expect.poll(widths).toEqual(chosen)
+  dialog = await settings()
+  await dialog.getByRole("button", { name: "Reset reading defaults" }).click()
+  await expect.poll(widths).toEqual(standard)
 })
 
 test("the code editor and the drawing canvas take the chosen palette's colours, and the drawing stays unchanged", async ({ page }) => {
