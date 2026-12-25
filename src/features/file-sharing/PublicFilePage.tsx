@@ -3,6 +3,7 @@ import { Link } from '@tanstack/react-router'
 import { Button } from '@/components/ui/button'
 import { Banner, LoadingLine } from '@/features/design-system'
 import { moduleLoader, useModule } from '@/lib/moduleLoader'
+import { sameReading, type ReadingChoices } from '@/features/appearance/reading'
 import { readSharedManifest, readSharedImage, sameSharedRevision, SharedFileUnavailable, ShareToken, type SharedBundle, type SharedFile } from './publicRemote'
 
 const contentModule = moduleLoader(() => import('./PublicFileContent'))
@@ -10,6 +11,8 @@ const contentModule = moduleLoader(() => import('./PublicFileContent'))
 export function PublicFilePage({token}: {token: string}) {
   const [state, setState] = useState<{token: string; bundle: SharedBundle} | null>(null)
   const bundle = state?.token === token ? state.bundle : null
+  // How the link opens. Apart from the bundle: it is not part of a revision or an export.
+  const [view, setView] = useState<ReadingChoices>({})
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const current = useRef<{token: string; bundle: SharedBundle} | null>(null)
@@ -66,7 +69,7 @@ export function PublicFilePage({token}: {token: string}) {
             else reader.reject(new Error('This embedded file is unavailable.'))
           }
         }
-      })
+      }, next => {if (valid()) setView(shown => sameReading(shown, next) ? shown : next)})
       if (!valid() || streamed) return
       // A cheap check may finish after the stream it checked has failed.
       // It carries no source with which to restore that discarded snapshot.
@@ -177,7 +180,7 @@ export function PublicFilePage({token}: {token: string}) {
     {error ? <main className="mx-auto h-full max-w-3xl overflow-y-auto p-8"><Link to="/" className="mb-8 inline-block font-semibold">elaborat.ing</Link><h1 className="mb-4 text-xl font-semibold">Shared file unavailable</h1>
       <Banner tone="danger">{error}</Banner><Button className="mt-4" variant="secondary" onClick={() => {setLoading(true); void refresh()}}>Try again</Button>
     </main> : null}
-    {bundle && module ? <module.PublicFileContent token={token} bundle={bundle} onReadFile={readFile} onRequestImages={requestImages} onUnavailable={() => void refresh()} /> : null}
+    {bundle && module ? <module.PublicFileContent token={token} bundle={bundle} view={view} onReadFile={readFile} onRequestImages={requestImages} onUnavailable={() => void refresh()} /> : null}
     {bundle && !module ? <main className="flex h-full flex-col items-center justify-center gap-4 p-8">{moduleError
       ? <><Banner tone="danger">The file viewer could not load.</Banner><Button onClick={retry}>Try again</Button></>
       : <LoadingLine label="Loading file viewer" />}</main> : null}
