@@ -1,10 +1,10 @@
 [
   {
-    "name": "Live sync, manual drafts and collaboration",
+    "name": "Live notes client library, not in the app yet",
     "delivery": "shared",
     "surfaces": ["src/features/collaboration"],
-    "checks": ["tests/browser/collaboration.spec.ts", "src/features/collaboration/document.test.ts", "src/features/collaboration/session.test.ts"],
-    "deviceCheck": "Exercise all three sync presets while an agent edits another passage. Verify private manual drafts, explicit review and pull, presence, marked text, dictation, Undo, reconnect, app backgrounding and recovery after relaunch on signed installations."
+    "checks": ["tests/browser/live-notes.spec.ts", "src/features/project-storage/liveNotes.test.ts", "src/features/collaboration/document.test.ts", "src/features/collaboration/session.test.ts"],
+    "deviceCheck": "Nothing to check until the note editor uses it. Then: marked text, dictation, Undo, reconnect, app backgrounding and recovery after relaunch while someone else edits another passage, on signed installations."
   },
   {
     "name": "Projects, membership and personal categories",
