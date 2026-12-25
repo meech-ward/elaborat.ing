@@ -260,8 +260,9 @@ After the backend, app, config and MCP jobs succeed, the workflow records the
 exact deployed SHA and a link to the run. A retry of that SHA reuses the receipt.
 
 - **No `supabase link`.** Linking reads the project's API keys, which needs a
-  token that can see every secret key. Each command takes `--project-ref`
-  instead, which also makes `db push` connect through the IPv4 pooler.
+  token that can see every secret key. Each command names its target with
+  `--remote` instead, which also makes `db push` connect through the IPv4
+  pooler.
 - **Two scoped access tokens.** The deploy token, which the `supabase` and
   `mcp-server` jobs use, has Edge Functions Read-write and Connection Pooling
   Read. The config token has Project Settings and Auth Config Read-write,

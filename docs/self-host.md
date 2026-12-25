@@ -23,8 +23,8 @@ Placeholders used below:
   deploy from your machine).
 - A Supabase account. The free plan allows two active projects.
 - [Bun](https://bun.sh) 1.4 (CI uses 1.4.2). The Supabase CLI runs through
-  `bunx` at the version this repository pins, 2.118.0, so there is nothing to
-  install. Every command below spells it `bunx supabase@2.118.0`.
+  `bunx` at the version this repository pins, 3.6.0, so there is nothing to
+  install. Every command below spells it `bunx supabase@3.6.0`.
 - To host on Cloudflare: a Cloudflare account. Wrangler is a dev dependency of
   this repository and runs on Node.js.
 - Optional: an email provider with SMTP and a verified sending domain (see
@@ -119,7 +119,7 @@ providers.
    in with it:
 
    ```sh
-   bunx supabase@2.118.0 login
+   bunx supabase@3.6.0 login
    ```
 
 ## 2. Make the repository yours
@@ -212,13 +212,13 @@ site. Each `read -rs` line waits for you to paste a value without showing it.
 export SUPABASE_PROJECT_ID=<ref>
 
 # Edge Functions first, so `embed` exists before the database gets its key.
-bunx supabase@2.118.0 functions deploy --use-api --yes --project-ref "$SUPABASE_PROJECT_ID"
+bunx supabase@3.6.0 functions deploy --use-api --yes --remote="$SUPABASE_PROJECT_ID"
 
 # The database, and the Vault secrets for search.
 read -rs SUPABASE_DB_PASSWORD && export SUPABASE_DB_PASSWORD
 read -rs ELABORATING_EMBED_SECRET_KEY && export ELABORATING_EMBED_SECRET_KEY
 export ELABORATING_PROJECT_URL="https://$SUPABASE_PROJECT_ID.supabase.co"
-bunx supabase@2.118.0 db push --yes --project-ref "$SUPABASE_PROJECT_ID"
+bunx supabase@3.6.0 db push --yes --remote="$SUPABASE_PROJECT_ID"
 
 # Private image bucket, declared in config.toml. config push does not create it.
 bun scripts/provision-image-bucket.ts
@@ -226,8 +226,8 @@ bun scripts/provision-image-bucket.ts
 # Auth, email, API and storage settings. Read the diff before pushing.
 read -rs SES_SMTP_USER && export SES_SMTP_USER          # skip both without SMTP
 read -rs SES_SMTP_PASSWORD && export SES_SMTP_PASSWORD
-bunx supabase@2.118.0 config diff --project-ref "$SUPABASE_PROJECT_ID"
-bunx supabase@2.118.0 config push --yes --project-ref "$SUPABASE_PROJECT_ID"
+bunx supabase@3.6.0 config diff --remote="$SUPABASE_PROJECT_ID"
+bunx supabase@3.6.0 config push --yes --remote="$SUPABASE_PROJECT_ID"
 ```
 
 **Edge Functions.** `functions deploy` deploys every function in
@@ -239,7 +239,7 @@ your own name and description, edit them in
 
 ```sh
 cp supabase/functions/mcp-server/.env.example supabase/functions/.env
-bunx supabase@2.118.0 secrets set --project-ref "$SUPABASE_PROJECT_ID" --env-file supabase/functions/.env
+bunx supabase@3.6.0 secrets set --yes --remote="$SUPABASE_PROJECT_ID" --env-file supabase/functions/.env
 ```
 
 `supabase/functions/.env` is ignored by git.
@@ -524,7 +524,7 @@ Edit `supabase/schemas/`, then generate a migration (this step needs Docker)
 and commit both:
 
 ```sh
-bunx supabase@2.118.0 db schema declarative sync
+bunx supabase@3.6.0 db schema declarative sync
 ```
 
 CI's `migrations` job fails when the committed migrations are out of date with
