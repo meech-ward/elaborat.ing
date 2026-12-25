@@ -1456,7 +1456,8 @@ The production server's tools are unchanged.
   task, so on a busy page a frame can show no step while it still goes on),
   and the sketch starts once the view holds still. It stays put while the
   person draws a shape or line or edits text, and for 3 s after they last
-  pressed, scrolled or typed on the canvas.
+  pressed, scrolled or typed on the canvas. The first elements on a canvas
+  that was blank show whole instead, as a drawing does when it opens.
 - **Decision: writes take draw's short form.** A drawing written whole is
   mostly what `draw` works out: a 15-shape flow with its labels and arrows
   is about 13,100 characters as full elements, which a model takes about a

@@ -26,6 +26,12 @@ function kindForPath(path: string): "Drawing" | "Diagram" {
   return path.endsWith(".d2") ? "Diagram" : "Drawing";
 }
 
+/** The middle of the picture's place, in the window: what its pan and zoom are measured from. */
+function pictureCentre(viewport: HTMLElement, image: HTMLElement) {
+  const box = viewport.getBoundingClientRect();
+  return { x: box.x + image.offsetLeft + image.offsetWidth / 2, y: box.y + image.offsetTop + image.offsetHeight / 2 };
+}
+
 export function ResourceViewer(props: { path: string; svg: string }): React.ReactNode {
   const { path, svg } = props;
   const [choice, setChoice] = useState<ViewChoice>("fit");
@@ -43,9 +49,10 @@ export function ResourceViewer(props: { path: string; svg: string }): React.Reac
     const viewport = viewportRef.current;
     const image = imageRef.current;
     if (!viewport || !image) return;
+    // Its place in the viewport, whatever it is panned and zoomed to.
     const measure = () => setSize({
-      width: Math.max(0, viewport.clientWidth - 32),
-      height: Math.max(0, viewport.clientHeight - 32),
+      width: image.offsetWidth,
+      height: image.offsetHeight,
       aspect: image.naturalWidth / image.naturalHeight || 1,
     });
     const observer = new ResizeObserver(measure);
@@ -76,7 +83,8 @@ export function ResourceViewer(props: { path: string; svg: string }): React.Reac
 
   useEffect(() => {
     const viewport = viewportRef.current;
-    if (!viewport) return;
+    const image = imageRef.current;
+    if (!viewport || !image) return;
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
       const deltaUnit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.clientHeight : 1;
@@ -87,8 +95,8 @@ export function ResourceViewer(props: { path: string; svg: string }): React.Reac
         });
         return;
       }
-      const box = viewport.getBoundingClientRect();
-      const anchor = { x: event.clientX - box.x - box.width / 2, y: event.clientY - box.y - box.height / 2 };
+      const centre = pictureCentre(viewport, image);
+      const anchor = { x: event.clientX - centre.x, y: event.clientY - centre.y };
       setChoice((current) => {
         const base = viewFor(current, widthView);
         return scaleViewAt(base, base.scale * Math.exp(-event.deltaY * deltaUnit * 0.01), anchor, anchor, maximumScale);
@@ -137,11 +145,11 @@ export function ResourceViewer(props: { path: string; svg: string }): React.Reac
       const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
       const before = pinch.current;
       pinch.current = { distance, ...mid };
-      if (before && before.distance > 0 && distance > 0) {
-        const box = event.currentTarget.getBoundingClientRect();
-        const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
-        const from = { x: before.x - cx, y: before.y - cy };
-        const to = { x: mid.x - cx, y: mid.y - cy };
+      const image = imageRef.current;
+      if (image && before && before.distance > 0 && distance > 0) {
+        const centre = pictureCentre(event.currentTarget, image);
+        const from = { x: before.x - centre.x, y: before.y - centre.y };
+        const to = { x: mid.x - centre.x, y: mid.y - centre.y };
         setChoice((current) => {
           const base = viewFor(current, widthView);
           return scaleViewAt(base, base.scale * (distance / before.distance), from, to, maximumScale);

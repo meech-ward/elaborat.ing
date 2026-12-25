@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "./fixtures.ts"
+import { FakeProjectServer } from "../../src/features/project-storage/fakeServer.ts"
 import AxeBuilder from "./axe.ts"
 import { fakeSupabase, person, signedIn } from "./fake-supabase.ts"
 import { APP_URL } from "./urls.ts"
@@ -6,29 +7,43 @@ import { showView } from "./views.ts"
 
 // A drawing or a diagram opens with all of it showing, however big it is: on
 // its canvas, and in the viewer a note opens it in. Zooming in from there is
-// up to the person, and stays theirs until they ask for Fit.
+// up to the person, and stays theirs until they ask for Fit. What the canvas
+// does by itself, such as going to what an agent drew, is not theirs.
 
 test.describe.configure({ timeout: 90_000 })
 
 const RED = "#e03131"
 const BLUE = "#1971c2"
+const GREEN = "#2f9e44"
+const SOMEONE_ELSE = "5d6e7f80-9a1b-4c2d-8e3f-4a5b6c7d8e9f"
 const box = (id: string, index: string, x: number, y: number, color: string) => ({
   id, type: "rectangle", x, y, width: 240, height: 160, angle: 0, strokeColor: color, backgroundColor: color, fillStyle: "solid",
   strokeWidth: 2, strokeStyle: "solid", roughness: 0, opacity: 100, groupIds: [], frameId: null, index, roundness: null, seed: 7,
   version: 1, versionNonce: 7, isDeleted: false, boundElements: [], updated: 1, link: null, locked: false,
 })
+const scene = (...elements: ReturnType<typeof box>[]) =>
+  `${JSON.stringify({ type: "excalidraw", version: 2, source: "https://excalidraw.com", elements, appState: { viewBackgroundColor: "#ffffff" }, files: {} }, null, 2)}\n`
 /** A drawing with a red box at its top left corner and a blue one at its bottom right, this far apart. */
-const drawing = (width: number, height: number) =>
-  `${JSON.stringify({ type: "excalidraw", version: 2, source: "https://excalidraw.com", elements: [box("red", "a0", 0, 0, RED), box("blue", "a1", width - 240, height - 160, BLUE)], appState: { viewBackgroundColor: "#ffffff" }, files: {} }, null, 2)}\n`
+const drawing = (width: number, height: number) => scene(box("red", "a0", 0, 0, RED), box("blue", "a1", width - 240, height - 160, BLUE))
 
-async function openFile(page: Page, files: Record<string, string>, path: string) {
-  const fake = await fakeSupabase(page)
-  const remote = fake.server.remote(person.id)
+/** Opens a file in the person's own project, or in one shared with them as this role. */
+async function openFile(page: Page, files: Record<string, string>, path: string, role?: "viewer" | "commenter") {
+  const server = new FakeProjectServer()
+  const remote = server.remote(role ? SOMEONE_ELSE : person.id)
   const id = crypto.randomUUID()
   await remote.createProject(id, "Notes")
   await remote.saveFiles(id, crypto.randomUUID(), Object.entries(files).map(([name, content]) => ({ op: "put" as const, path: name, content })))
+  if (role) server.share(id, person.id, role)
+  const fake = await fakeSupabase(page, { server })
   await signedIn(page)
   await page.goto(new URL(`projects/${id}/${path}`, APP_URL).href)
+  return {
+    /** An agent saves the file, and the page hears of it. */
+    async agentSaves(content: string) {
+      await fake.agentChanges.save(person.id, id, path, content)
+      fake.signal(id, server.projects.get(id)!.revision)
+    },
+  }
 }
 
 type Box = { left: number; top: number; right: number; bottom: number }
@@ -59,17 +74,32 @@ const drawn = (page: Page, color: string) =>
     return { left: place.left + left / scale, top: place.top + top / scale, right: place.left + right / scale, bottom: place.top + bottom / scale }
   }, color)
 
-/** Whether both corner boxes show whole, in the part of the canvas a person can see: their own shape, not cut off at an edge. */
-async function wholeDrawingShows(page: Page) {
+/** Whether the boxes in these colours (the two corners) show whole, in the part of the canvas a person can see: their own shape, not cut off at an edge. */
+async function wholeDrawingShows(page: Page, colors = [RED, BLUE]) {
   const area = await page.locator("[data-slot='canvas-controls']").boundingBox()
-  const [red, blue] = [await drawn(page, RED), await drawn(page, BLUE)]
-  if (!area || !red || !blue) return false
-  const whole = (shape: Box) => Math.abs((shape.right - shape.left) / (shape.bottom - shape.top) - 1.5) < 0.15
-  return whole(red) && whole(blue) && red.left >= area.x && red.top >= area.y && blue.right <= area.x + area.width && blue.bottom <= area.y + area.height
+  if (!area) return false
+  for (const color of colors) {
+    const shape = await drawn(page, color)
+    if (!shape || Math.abs((shape.right - shape.left) / (shape.bottom - shape.top) - 1.5) > 0.15) return false
+    if (shape.left < area.x || shape.top < area.y || shape.right > area.x + area.width || shape.bottom > area.y + area.height) return false
+  }
+  return true
 }
 
 const zoomNow = async (page: Page) =>
   Number(/(\d+)%/.exec((await page.getByRole("button", { name: /^Reset zoom, now \d+%$/ }).getAttribute("aria-label")) ?? "")![1])
+const canvas = (page: Page) => page.locator("[data-testid='drawing-canvas']")
+/** A note in front of the drawing, then the drawing again. */
+async function lookAtNoteAndBack(page: Page, path: string) {
+  await page.getByRole("navigation", { name: "Workspace files" }).getByRole("button", { name: "note.md", exact: true }).click()
+  await expect(canvas(page)).toBeHidden()
+  await page.getByRole("tab", { name: path }).click()
+  await expect(canvas(page)).toBeVisible()
+}
+/** The pinch a trackpad sends, straight to the canvas: mobile WebKit has no wheel to turn. */
+async function pinchIn(page: Page, clientX: number, clientY: number) {
+  for (let step = 0; step < 5; step++) await page.locator(".excalidraw canvas.interactive").dispatchEvent("wheel", { deltaY: -120, ctrlKey: true, clientX, clientY })
+}
 
 test("a drawing far bigger than the canvas opens with all of it showing, and Fit brings that back after zooming", async ({ page }) => {
   await openFile(page, { "big.excalidraw": drawing(5000, 3000), "note.md": "Hello\n" }, "big.excalidraw")
@@ -91,10 +121,7 @@ test("a drawing far bigger than the canvas opens with all of it showing, and Fit
   for (let step = 0; step < 4; step++) await zoomIsland.getByRole("button", { name: "Zoom in", exact: true }).click()
   await expect.poll(() => zoomNow(page)).toBe(opened + 40)
   await expect.poll(() => wholeDrawingShows(page)).toBe(false)
-  await page.getByRole("navigation", { name: "Workspace files" }).getByRole("button", { name: "note.md", exact: true }).click()
-  await expect(page.locator("[data-testid='drawing-canvas']")).toBeHidden()
-  await page.getByRole("tab", { name: "big.excalidraw" }).click()
-  await expect(page.locator("[data-testid='drawing-canvas']")).toBeVisible()
+  await lookAtNoteAndBack(page, "big.excalidraw")
   await expect.poll(() => zoomNow(page)).toBe(opened + 40)
 
   await zoomIsland.getByRole("button", { name: "Fit drawing", exact: true }).click()
@@ -119,18 +146,91 @@ test("a view with nothing left in it fits the drawing again when the canvas come
   await expect.poll(() => zoomNow(page)).toBe(100)
   // At 100% the middle of this drawing is empty, but it is still inside it: that view stays.
   await showView(page, "Code")
-  await expect(page.locator("[data-testid='drawing-canvas']")).toBeHidden()
+  await expect(canvas(page)).toBeHidden()
   await showView(page, "Canvas")
   await expect.poll(() => zoomNow(page)).toBe(100)
   // Panned right off it, there is nothing to come back to.
-  const canvas = (await page.locator("[data-slot='canvas-controls']").boundingBox())!
-  await page.mouse.move(canvas.x + canvas.width / 2, canvas.y + canvas.height / 2)
+  const area = (await page.locator("[data-slot='canvas-controls']").boundingBox())!
+  await page.mouse.move(area.x + area.width / 2, area.y + area.height / 2)
   await page.mouse.wheel(9000, 9000)
   await showView(page, "Code")
-  await expect(page.locator("[data-testid='drawing-canvas']")).toBeHidden()
+  await expect(canvas(page)).toBeHidden()
   await showView(page, "Canvas")
   await expect.poll(() => zoomNow(page)).toBe(opened)
   await expect.poll(() => wholeDrawingShows(page)).toBe(true)
+})
+
+test("a drawing that was blank when it opened shows all of what is written into it", async ({ page }) => {
+  await openFile(page, { "new.excalidraw": scene() }, "new.excalidraw")
+  await expect(page.getByRole("button", { name: "Reset zoom, now 100%" })).toBeVisible({ timeout: 30_000 })
+  // Its source is replaced, out of the canvas's sight.
+  await showView(page, "Code")
+  await expect(canvas(page)).toBeHidden()
+  await page.locator(".monaco-editor:visible .view-lines").first().click({ timeout: 45_000 })
+  await page.keyboard.press("ControlOrMeta+a")
+  await page.keyboard.press("Delete")
+  // On one line: the editor indents each line of what is typed.
+  await page.keyboard.insertText(JSON.stringify(JSON.parse(drawing(1500, 900))))
+  await showView(page, "Canvas")
+  await expect.poll(() => wholeDrawingShows(page)).toBe(true)
+  expect(await zoomNow(page)).toBeLessThan(70)
+})
+
+test("an agent's drawing on a blank canvas shows all of itself", async ({ page }) => {
+  const { agentSaves } = await openFile(page, { "new.excalidraw": scene() }, "new.excalidraw")
+  await expect(page.getByRole("button", { name: "Reset zoom, now 100%" })).toBeVisible({ timeout: 30_000 })
+  await agentSaves(drawing(3000, 1800))
+  await expect.poll(() => wholeDrawingShows(page), { timeout: 20_000 }).toBe(true)
+  expect(await zoomNow(page)).toBeLessThan(40)
+})
+
+test("going to what an agent adds is not the person's own zoom", async ({ page }) => {
+  const { agentSaves } = await openFile(page, { "plan.excalidraw": drawing(1200, 700), "note.md": "Hello\n" }, "plan.excalidraw")
+  await expect.poll(() => wholeDrawingShows(page), { timeout: 30_000 }).toBe(true)
+  const more = scene(box("red", "a0", 0, 0, RED), box("blue", "a1", 960, 540, BLUE), box("green", "a2", 2600, 540, GREEN))
+  await agentSaves(more)
+  // The view goes to the new box, away from the first one.
+  await expect.poll(() => wholeDrawingShows(page, [GREEN]), { timeout: 20_000 }).toBe(true)
+  expect(await wholeDrawingShows(page, [RED])).toBe(false)
+  await lookAtNoteAndBack(page, "plan.excalidraw")
+  await expect.poll(() => wholeDrawingShows(page, [RED, BLUE, GREEN])).toBe(true)
+})
+
+test("Fit holds when it is pressed while the view goes to what an agent adds", async ({ page }) => {
+  const { agentSaves } = await openFile(page, { "plan.excalidraw": drawing(1200, 700) }, "plan.excalidraw")
+  await expect.poll(() => wholeDrawingShows(page), { timeout: 30_000 }).toBe(true)
+  // Presses Fit halfway there: a quarter of a second after the new box's sketch begins.
+  const pressed = page.evaluate(() => new Promise<void>((resolve) => {
+    new MutationObserver((_records, observer) => {
+      if (!document.querySelector("[data-sketch]")) return
+      observer.disconnect()
+      setTimeout(() => {
+        document.querySelector<HTMLButtonElement>('button[aria-label="Fit drawing"]')!.click()
+        resolve()
+      }, 250)
+    }).observe(document.querySelector("[data-slot='canvas-sketch']")!, { childList: true, subtree: true })
+  }))
+  await agentSaves(scene(box("red", "a0", 0, 0, RED), box("blue", "a1", 960, 540, BLUE), box("green", "a2", 2600, 540, GREEN)))
+  await pressed
+  await expect(page.locator("[data-sketch]")).toHaveCount(0)
+  await expect.poll(() => wholeDrawingShows(page, [RED, BLUE, GREEN])).toBe(true)
+})
+
+test("the colour picker keeps its own keys", async ({ page }) => {
+  await openFile(page, { "a.excalidraw": drawing(2400, 1400) }, "a.excalidraw")
+  await expect.poll(() => wholeDrawingShows(page), { timeout: 30_000 }).toBe(true)
+  await page.getByRole("group", { name: "Zoom", exact: true }).getByRole("button", { name: "Zoom in", exact: true }).click()
+  const zoom = await zoomNow(page)
+  await expect.poll(async () => (await drawn(page, BLUE)) !== null).toBe(true)
+  const blue = (await drawn(page, BLUE))!
+  await page.mouse.click((blue.left + blue.right) / 2, (blue.top + blue.bottom) / 2)
+  await page.locator(".excalidraw .active-color").first().click()
+  const shade = page.locator(".color-picker-input").first()
+  await expect(shade).toHaveValue("1971c2")
+  // Its first shade, by the key printed on it.
+  await page.keyboard.press("Shift+Digit1")
+  await expect(shade).toHaveValue("e7f5ff")
+  expect(await zoomNow(page)).toBe(zoom)
 })
 
 test("a diagram taller than the canvas opens with all of it showing", async ({ page }) => {
@@ -168,10 +268,10 @@ test("a tall drawing opened from a note shows all of it, and Fit width fills the
   const viewer = page.getByRole("dialog", { name: "Drawing: tall.excalidraw", exact: true })
   const percent = viewer.getByLabel(/Zoom \d+ percent/)
   const picture = viewer.getByRole("img", { name: "Drawing preview of tall.excalidraw" })
-  const canvas = viewer.getByRole("region", { name: "Drawing canvas" })
+  // All of it, between the title and the controls.
   const inside = async () => {
-    const [shown, room] = [(await picture.boundingBox())!, (await canvas.boundingBox())!]
-    return shown.height > 100 && shown.y >= room.y && shown.y + shown.height <= room.y + room.height
+    const [shown, room, controls] = [(await picture.boundingBox())!, (await viewer.getByRole("region", { name: "Drawing canvas" }).boundingBox())!, (await viewer.getByRole("group", { name: "Drawing viewer controls" }).boundingBox())!]
+    return shown.height > 100 && shown.y >= room.y && shown.y + shown.height <= controls.y
   }
   await expect(percent).toHaveText("100%")
   await expect.poll(inside).toBe(true)
@@ -189,12 +289,39 @@ test.describe("on a phone", () => {
   test("a wide drawing opens with all of it showing, and Fit is in More tools", { tag: "@mobile-parity" }, async ({ page }) => {
     await openFile(page, { "wide.excalidraw": drawing(2400, 900) }, "wide.excalidraw")
     await expect.poll(() => wholeDrawingShows(page), { timeout: 30_000 }).toBe(true)
-    // Zoom in with the wheel event a pinch on a trackpad sends. It is sent straight to the canvas: mobile WebKit has no wheel to turn.
-    const canvas = page.locator(".excalidraw canvas.interactive")
-    for (let step = 0; step < 5; step++) await canvas.dispatchEvent("wheel", { deltaY: -120, ctrlKey: true, clientX: 195, clientY: 420 })
+    await pinchIn(page, 195, 420)
     await expect.poll(() => wholeDrawingShows(page)).toBe(false)
     await page.getByRole("button", { name: "More tools", exact: true }).click()
     await page.getByRole("menuitem", { name: "Fit drawing", exact: true }).click()
+    await expect.poll(() => wholeDrawingShows(page)).toBe(true)
+  })
+
+  test("someone who can only look has the zoom controls, with Fit", async ({ page }) => {
+    await openFile(page, { "wide.excalidraw": drawing(2400, 900) }, "wide.excalidraw", "viewer")
+    await expect.poll(() => wholeDrawingShows(page), { timeout: 30_000 }).toBe(true)
+    await pinchIn(page, 60, 200)
+    await expect.poll(() => wholeDrawingShows(page)).toBe(false)
+    await page.getByRole("button", { name: "Fit drawing", exact: true }).tap()
+    await expect.poll(() => wholeDrawingShows(page)).toBe(true)
+    expect((await new AxeBuilder({ page }).include('[data-slot="canvas-controls"]').analyze()).violations).toEqual([])
+  })
+
+  test("commenting on an element keeps its size, and all of the drawing shows again after", async ({ page }) => {
+    await openFile(page, { "tall.excalidraw": drawing(900, 2000) }, "tall.excalidraw", "commenter")
+    await expect.poll(() => wholeDrawingShows(page), { timeout: 30_000 }).toBe(true)
+    const red = (await drawn(page, RED))!
+    await page.mouse.click((red.left + red.right) / 2, (red.top + red.bottom) / 2)
+    await page.locator('[data-slot="selected-element-comment"]').click()
+    const sheet = page.getByRole("dialog", { name: "Comments" })
+    await expect(sheet.getByRole("textbox", { name: "New comment" })).toBeFocused()
+    // In what is left of the canvas above the sheet, as big as it was.
+    await expect.poll(() => wholeDrawingShows(page, [RED])).toBe(true)
+    const writing = (await drawn(page, RED))!
+    expect(Math.abs(writing.right - writing.left - (red.right - red.left))).toBeLessThanOrEqual(2)
+    await sheet.getByRole("textbox", { name: "New comment" }).fill("Looks good")
+    await sheet.getByRole("button", { name: "Comment", exact: true }).click()
+    await sheet.getByRole("button", { name: /close/i }).first().click()
+    await expect(sheet).toBeHidden()
     await expect.poll(() => wholeDrawingShows(page)).toBe(true)
   })
 })

@@ -67,7 +67,7 @@ export function stepViewScale(
 }
 
 /** Keep the same image point under a moving zoom/pinch anchor.
- * Points are CSS pixels relative to the viewport centre, like the pan offset.
+ * Points are CSS pixels relative to the middle of the picture's place, like the pan offset.
  */
 export function scaleViewAt(
   view: ResourceView,
