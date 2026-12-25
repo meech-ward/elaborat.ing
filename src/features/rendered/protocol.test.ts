@@ -287,6 +287,8 @@ describe('checkChildMessage', () => {
     expect(checkChildMessage({ ...valid, source: OTHER }).ok).toBe(false);
     expect(checkChildMessage({ ...valid, session: 'another-session' }).ok).toBe(false);
     expect(checkChildMessage({ ...valid, data: { ...valid.data, revision: 7 } }).ok).toBe(false);
+    expect(checkChildMessage({ ...valid, data: { ...valid.data, press: true } }).ok).toBe(true);
+    expect(checkChildMessage({ ...valid, data: { ...valid.data, press: { x: 1, y: 2 } } }).ok).toBe(false);
   });
 });
 

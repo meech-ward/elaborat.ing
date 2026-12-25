@@ -344,6 +344,12 @@ further reads and comment writes, without granting or removing project
 membership. Already delivered content cannot be taken back. See
 [unlisted file sharing](file-sharing.md) for release scope and verification.
 
+**Decision: a file link keeps a copy of its owner's Reading settings.** Reading
+settings live in each browser, so there is no single current value for a link
+to follow, and a copy survives a change of owner. The link's settings are
+changed by an operation of their own (`set_file_share_view`), which can never
+turn a link on. A reader's own changes stay on their device and are never sent.
+
 **Decision (T63, T64): owner review and private agent handoffs.** The current
 owner and agents acting for that owner can also read link threads through the
 workbench and `list_comments`, without a token. Members get no additional
@@ -2638,7 +2644,8 @@ purpose in the editor app (`maximum-scale=1`, `touch-action: manipulation`,
 16px text controls on touch screens and iOS pinch gestures cancelled, in the
 app and the preview frame), so the browser specs turn off axe's
 `meta-viewport` rule; the drawing and diagram canvases keep their own pinch
-zoom, and text size is adjustable in Settings > Reading.
+zoom, and text size is adjustable in Settings > Reading, and in Display on a
+shared file's page.
 
 ## Offline start
 
