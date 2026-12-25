@@ -69,7 +69,7 @@ try {
     assert.equal(uploads.length, before + 1, `${name} must upload one source artifact`)
     const assets = uploads.at(-1)!.assets
     if (name === "live-notes") {
-      for (const path of ["supabase/functions/_shared/liveNotes.ts", "shared/live-note.ts", "supabase/functions/_shared/readBoundedBody.ts"])
+      for (const path of ["supabase/functions/_shared/liveNotes.ts", "shared/live-note.ts", "shared/text-merge.ts", "supabase/functions/_shared/readBoundedBody.ts"])
         assert(assets.has(path), `${name} deployment must contain ${path}`)
     } else if (name === "file-share") {
       for (const path of [
@@ -96,7 +96,7 @@ try {
     } else {
       assert.equal(assets.get(fontPath), font, `${name} deployment must contain the exact generated SVG font module`)
       if (name === "mcp-server") {
-        for (const path of ["src/agent-preview/protocol.ts", "supabase/functions/mcp-server/tools/filePreview.ts", "supabase/functions/_shared/drawingPreview.ts"])
+        for (const path of ["src/agent-preview/protocol.ts", "supabase/functions/mcp-server/tools/filePreview.ts", "supabase/functions/_shared/drawingPreview.ts", "shared/text-merge.ts"])
           assert(assets.has(path), `${name} deployment must contain ${path}`)
       }
     }

@@ -26,7 +26,16 @@ const MEMBERS = [
   { user_id: ME, email: 'me@example.com', name: null, role: 'editor' },
 ]
 
-type Row = { path: string; content: string; version: number; updated_at: string; updated_by?: string | null }
+type Row = {
+  path: string
+  content: string
+  version: number
+  updated_at: string
+  updated_by?: string | null
+  /** People are typing in it, and what earlier versions of it held. */
+  live?: boolean
+  versions?: Record<number, string>
+}
 
 const file = (path: string, content: string): Row => ({ path, content, version: 1, updated_at: UPDATED })
 
@@ -45,7 +54,7 @@ async function withClient<T>(files: Row[], use: (client: Client, queries: unknow
       const [change] = args.changes
       const row = files.find((entry) => entry.path === change.path)
       if (change.op !== 'put' || (row?.version ?? undefined) !== change.base_version) {
-        const current = row ? { version: row.version, content: row.content } : null
+        const current = row ? { version: row.version, content: row.content, ...(row.live ? { id: row.path, live: true } : {}) } : null
         return Promise.resolve({ data: { status: 'conflict', conflicts: [{ path: change.path, base_version: change.base_version ?? null, current }] }, error: null })
       }
       revision++
@@ -63,7 +72,12 @@ async function withClient<T>(files: Row[], use: (client: Client, queries: unknow
         in: (...args: unknown[]) => (query.push(['in', ...args]), builder),
         maybeSingle: () =>
           Promise.resolve({
-            data: table === 'projects' ? { owner_id: owner } : (files.find((row) => row.path === arg('eq', 'path')) ?? null),
+            data:
+              table === 'projects'
+                ? { owner_id: owner }
+                : table === 'file_versions'
+                  ? { content: files.find((row) => row.path === arg('eq', 'file_id'))?.versions?.[arg('eq', 'version') as number] ?? null }
+                  : (files.find((row) => row.path === arg('eq', 'path')) ?? null),
             error: null,
           }),
         then: (resolve: (value: unknown) => void) => {
@@ -354,6 +368,17 @@ Deno.test("update_and_show on a file changed since it was read saves nothing and
     assertEquals(result._meta, undefined)
     assertEquals(files[0].content, '# Changed by Ana')
   })
+})
+
+Deno.test('update_and_show in a note people type in keeps their changes beside the new content, and says so', async () => {
+  const read = '# Plan\n\nOne.\n\nTwo.\n'
+  const files: Row[] = [{ ...file('notes/plan.mdx', read.replace('One.', 'One, typed.')), version: 6, live: true, versions: { 4: read } }]
+  const { result } = await updateAndShow('notes/plan.mdx', 4, `${read}\nMore.\n`, files)
+  assertEquals(files[0].content, '# Plan\n\nOne, typed.\n\nTwo.\n\nMore.\n')
+  assertEquals(files[0].version, 7)
+  const { version, merged } = result.structuredContent as { version: number; merged: boolean }
+  assertEquals([version, merged], [7, true])
+  assertStringIncludes((result.content[0] as { text: string }).text, 'their changes were kept beside the new ones. Read it again before changing it.')
 })
 
 Deno.test('update_and_show refuses a file that is not there, and changes only notes, drawings and diagrams', async () => {

@@ -189,7 +189,7 @@ Deno.test('with a base_version the note no longer has, append_to_note saves noth
   assertEquals(raced.files[PATH].content, `${NOTE}\nTheirs.\n`)
 })
 
-Deno.test('append_to_note adds once more to a note someone saved in between, and returns the conflict when it happens again', async () => {
+Deno.test('append_to_note adds once more to a note someone saved in between, and returns the conflict when it keeps happening', async () => {
   const theirs = (content: string) => `${content.trimEnd()}\n\nTheirs.\n`
 
   // Once: the person saves first; the text goes after their change.
@@ -203,13 +203,13 @@ Deno.test('append_to_note adds once more to a note someone saved in between, and
   assertEquals(once.saves.map((save) => save.changes[0].base_version), [7, 8])
   assertEquals(once.files[PATH].content, '# Launch plan\n\nWhat ships on day one.\n\nTheirs.\n\n## Next\n')
 
-  // Twice: nothing is saved, and it says the note changed.
-  const twice = project({ [PATH]: { content: NOTE, version: 7 } }, ({ save }) => save(PATH, theirs(twice.files[PATH].content)))
-  const conflict = await append(twice.supabase, { text: '## Next' })
+  // Every time: nothing is saved, and it says the note changed.
+  const always = project({ [PATH]: { content: NOTE, version: 7 } }, ({ save }) => save(PATH, theirs(always.files[PATH].content)))
+  const conflict = await append(always.supabase, { text: '## Next' })
   assert(conflict.isError)
-  assertEquals(text(conflict), `${PATH} changed while the text was being added: it is now version 9. Nothing was saved. Call append_to_note again.`)
-  assertEquals(twice.saves.length, 2)
-  assert(!twice.files[PATH].content.includes('## Next'))
+  assertEquals(text(conflict), `${PATH} changed while the text was being added: it is now version 12. Nothing was saved. Call append_to_note again.`)
+  assertEquals(always.saves.length, 5)
+  assert(!always.files[PATH].content.includes('## Next'))
 })
 
 Deno.test('a call repeated with its mutation_id gets the save it made, so the text is added once', async () => {

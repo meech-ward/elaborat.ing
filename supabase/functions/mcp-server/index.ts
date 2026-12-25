@@ -50,7 +50,8 @@ const SERVER_INSTRUCTIONS =
   "Tools use the signed-in user's project access. " +
   'Find project ids with list_projects and paths with list_files. Before replacing, moving or deleting a file, read_file and pass its current version as base_version. ' +
   'On a conflict or after a user saves in a chat card, re-read before changing the file. Merge conflicts against the latest version. ' +
-  'For simultaneous human and agent editing, start_live_note at the saved version, read_live_note for current text, then edit_live_note with exact unique passages and a reusable mutation id. Checkpoint once per completed change with checkpoint_live_note. While live, do not use whole-file replacement or append tools. Hosted notes open in Live by default. People may keep private drafts with manual save and independently pause incoming updates. Only shared edits are visible to tools. Use set_live_note_presence to announce document activity while working; edit_live_note also announces its operation. ' +
+  'People may be typing in a note at any time, and both sides keep their changes. To change part of an existing note, prefer edit_note with exact passages over write_file. ' +
+  'When a result lists a note under merged, others changed it meanwhile and their changes were kept: read_file again before changing it once more. ' +
   'Before set_project_categories, read list_project_categories and preserve assignments the user did not ask to remove. ' +
   // How elaborat.ing files are written, so what agents create renders in the
   // app; the in-app assistant's instructions use the same text.
@@ -63,7 +64,7 @@ const SERVER_INSTRUCTIONS =
   // the app sketches a drawing's new elements in turn, so a draw call adds
   // several shapes.
   'For live writing in elaborat.ing or its panel, use draw in groups of about 4 to 10 related elements, or append_to_note one section per call, keeping blocks whole. ' +
-  'These tools only append; use write_file with base_version to change or remove existing content. ' +
+  'These tools only append; to change or remove existing content, use edit_note for passages of a note and write_file with base_version for anything else. ' +
   'For live creation in chat, use create_and_show; for changes, update_and_show with base_version. ' +
   'Use write_file for quiet replacements and save_files for related atomic changes. ' +
   'For requested comment work, list_comments with ask_agent true. Use reply_comment for project threads and answer_link_comment for owner-requested link threads; include the saved version after changes. Leave resolution to the user unless asked.'

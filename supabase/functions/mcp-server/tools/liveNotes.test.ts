@@ -1,45 +1,150 @@
-import { assertEquals } from 'jsr:@std/assert@1.0.19'
+import { assert, assertEquals, assertStringIncludes } from 'jsr:@std/assert@1.0.19'
 import { Client } from 'npm:@modelcontextprotocol/client@2.0.0'
-import { InMemoryTransport, McpServer } from 'npm:@modelcontextprotocol/server@2.0.0'
-import type { ToolContext } from './types.ts'
-import { registerLiveNotes } from './liveNotes.ts'
+import { type CallToolResult, InMemoryTransport, McpServer } from 'npm:@modelcontextprotocol/server@2.0.0'
 
-const project_id = '71000000-0000-4000-8000-000000000001'
-const file_id = '71000000-0000-4000-8000-000000000002'
-const session_id = '71000000-0000-4000-8000-000000000003'
-const mutation_id = '71000000-0000-4000-8000-000000000004'
-const keys = { project_id, file_id, session_id }
-for (const [name, args, actions] of [
-  ['read_live_note', { project_id, path: 'note.md' }, ['read_text']],
-  ['start_live_note', { project_id, path: 'note.md', base_version: 1 }, ['start', 'read_text']],
-  ['edit_live_note', { ...keys, mutation_id, base_sequence: 7, edits: [{ expected: 'old passage', insert: 'new passage' }] }, ['edit']],
-  ['checkpoint_live_note', keys, ['checkpoint']],
-] as const) Deno.test(`${name} uses the authenticated validator and preserves mutation identity`, async () => {
-  const requests: Record<string, unknown>[] = []
-  const presence: Record<string, unknown>[] = []
-  const query = { select: () => query, eq: () => query, maybeSingle: () => Promise.resolve({ data: { id: file_id }, error: null }) }
-  const context = { supabase: {
-    from: () => query,
-    rpc: (name: string, args: Record<string, unknown>) => { assertEquals(name, 'touch_live_note_presence'); presence.push(args); return Promise.resolve({ data: [], error: null }) },
-    functions: { invoke: (name: string, { body }: { body: Record<string, unknown> }) => {
-      assertEquals(name, 'live-notes'); requests.push(body)
-      return Promise.resolve({ data: { ok: true }, error: null })
-    } },
-  } } as unknown as ToolContext
-  const server = new McpServer({ name: 'test', version: '1' })
-  registerLiveNotes(server, context)
-  const client = new Client({ name: 'test', version: '1' })
-  const [left, right] = InMemoryTransport.createLinkedPair()
-  await server.connect(right); await client.connect(left)
-  try {
-    const result = await client.callTool({ name, arguments: args })
-    assertEquals(result.isError, undefined)
-    assertEquals(requests.map(request => request.action), [...actions])
-    assertEquals(requests.every(request => request.project_id === project_id && request.file_id === file_id), true)
-    if (name === 'edit_live_note') {
-      assertEquals(requests[0], { action: 'edit', ...args })
-      assertEquals(presence.map(request => request.activity), ['editing', 'viewing'])
-      assertEquals(presence.every(request => request.peer_id === mutation_id && request.file_id === file_id), true)
+import { registerLiveNotes } from './liveNotes.ts'
+import { idFor } from './saveMerging.ts'
+import type { ToolContext } from './types.ts'
+
+// edit_note on a real McpServer through a real MCP client. The live-notes
+// function is a stand-in here; live-notes/liveNotes.test.ts tests what it does
+// with the passages.
+
+const PROJECT = '71000000-0000-4000-8000-000000000001'
+const FILE = '71000000-0000-4000-8000-000000000002'
+const MUTATION = '71000000-0000-4000-8000-000000000004'
+const EDITS = [{ expected: 'One.', insert: 'One. Agent.' }]
+/** What MUTATION with these edits is known by. */
+const SENT = await idFor(MUTATION, { path: 'note.md', edits: EDITS })
+
+type Failure = { error: string; code: string; status: number }
+type Save = { mutation_id: string; changes: { op: string; path: string; content: string; base_version: number }[] }
+
+/** Calls edit_note where the live-notes function answers with `answer`, and records what it was sent and what was saved. */
+async function editNote(
+  args: Record<string, unknown>,
+  answer: { version: number } | Failure,
+  saved: { version: number; mutation_id: string }[] = [],
+  /** What someone else saves just before each of the first saves here. */
+  between: string[] = []
+) {
+  const requests: unknown[] = []
+  const saves: Save[] = []
+  const supabase = {
+    from(table: string) {
+      const eq: Record<string, unknown> = {}
+      const builder = {
+        select: () => builder,
+        eq: (key: string, value: unknown) => ((eq[key] = value), builder),
+        maybeSingle: () => {
+          assertEquals([table, eq.project_id], ['project_files', PROJECT])
+          return Promise.resolve({ data: eq.path === 'note.md' ? { id: FILE, content: 'One.\n\nTwo.\n', version: 3 } : null, error: null })
+        },
+        then: (resolve: (value: unknown) => void) => {
+          assertEquals([table, eq.project_id], ['file_versions', PROJECT])
+          resolve({ data: saved.filter((version) => version.mutation_id === eq.mutation_id), error: null })
+        }
+      }
+      return builder
+    },
+    rpc(name: string, save: Save) {
+      assertEquals(name, 'save_files')
+      saves.push(save)
+      const content = between[saves.length - 1]
+      if (content !== undefined) {
+        const conflicts = [{ path: 'note.md', base_version: save.changes[0].base_version, current: { id: FILE, version: 3 + saves.length, content } }]
+        return Promise.resolve({ data: { status: 'conflict', project: { id: PROJECT, revision: 4 }, conflicts }, error: null })
+      }
+      return Promise.resolve({
+        data: { status: 'saved', project: { id: PROJECT, revision: 4 }, changes: [{ op: 'put', path: 'note.md', id: FILE, version: 4 }] },
+        error: null
+      })
+    },
+    functions: {
+      invoke(name: string, { body }: { body: unknown }) {
+        assertEquals(name, 'live-notes')
+        requests.push(body)
+        if ('version' in answer) return Promise.resolve({ data: { status: 'applied', sequence: 9, ...answer }, error: null })
+        const { status, ...failure } = answer
+        const context = Response.json(failure, { status })
+        return Promise.resolve({ data: null, error: Object.assign(new Error('Edge Function returned a non-2xx status code'), { context }) })
+      }
     }
-  } finally { await client.close(); await server.close() }
+  }
+  const server = new McpServer({ name: 'test', version: '1.0.0' })
+  registerLiveNotes(server, { supabase } as unknown as ToolContext)
+  const client = new Client({ name: 'test', version: '1.0.0' })
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+  await server.connect(serverTransport)
+  await client.connect(clientTransport)
+  try {
+    const called = await client.callTool({ name: 'edit_note', arguments: { project_id: PROJECT, path: 'note.md', edits: EDITS, ...args } })
+    return { result: called as CallToolResult, requests, saves }
+  } finally {
+    await client.close()
+    await server.close()
+  }
+}
+const said = ({ content: [first] }: CallToolResult) => (first.type === 'text' ? first.text : '')
+const OFF = { error: 'Live editing is off for this project.', code: 'off', status: 409 }
+
+Deno.test('edit_note sends its passages under one mutation id and returns the version they became', async () => {
+  const { result, requests, saves } = await editNote({ mutation_id: MUTATION, label: 'Add a sentence' }, { version: 7 })
+  assertEquals(requests, [{ action: 'edit', project_id: PROJECT, file_id: FILE, edits: EDITS, mutation_id: SENT, label: 'Add a sentence' }])
+  assertEquals(result.structuredContent, { path: 'note.md', version: 7 })
+  assertEquals(saves, [])
+})
+
+Deno.test('edit_note where live editing is off changes the saved file at the version it read, once', async () => {
+  const { result, saves } = await editNote({ mutation_id: MUTATION }, OFF)
+  assertEquals(saves, [
+    {
+      project_id: PROJECT,
+      mutation_id: SENT,
+      changes: [{ op: 'put', path: 'note.md', content: 'One. Agent.\n\nTwo.\n', base_version: 3 }]
+    } as Save
+  ])
+  assertEquals(result.structuredContent, { path: 'note.md', version: 4 })
+  for (const expected of ['Missing', '.']) {
+    const refused = await editNote({ edits: [{ expected, insert: 'x' }] }, OFF)
+    assertEquals([refused.result.isError, refused.saves], [true, []])
+  }
+})
+
+Deno.test('edit_note sent again answers with the version it made, whether live editing is on or off now', async () => {
+  for (const answer of [OFF, { version: 9 }]) {
+    const retry = await editNote({ mutation_id: MUTATION }, answer, [{ version: 4, mutation_id: SENT }])
+    assertEquals([retry.requests, retry.saves], [[], []])
+    assertEquals(retry.result.structuredContent, { path: 'note.md', version: 4 })
+  }
+  // The same id with other edits is another change, not an answer about the first.
+  const other = await editNote({ mutation_id: MUTATION, edits: [{ expected: 'Two.', insert: 'Three.' }] }, OFF, [{ version: 4, mutation_id: SENT }])
+  assertEquals(other.saves[0].changes[0].content, 'One.\n\nThree.\n')
+})
+
+Deno.test('edit_note works on a server without the live-notes function, and beside others who save the note', async () => {
+  const missing = { code: 'NOT_FOUND', message: 'Requested function was not found', status: 404 } as unknown as Failure
+  const { result, saves } = await editNote({}, missing, [], ['Zero.\n\nOne.\n'])
+  assertEquals(result.structuredContent, { path: 'note.md', version: 4 })
+  assertEquals(saves.map((save) => save.changes[0].content), ['One. Agent.\n\nTwo.\n', 'Zero.\n\nOne. Agent.\n'])
+  const gone = await editNote({}, OFF, [], ['Someone rewrote it.\n'])
+  assert(gone.result.isError)
+  assertEquals(gone.saves.length, 1)
+})
+
+Deno.test('edit_note passes on why an edit was refused, and saves nothing', async () => {
+  const message = 'The passage changed or appears more than once. Read again and include more context.'
+  const { result, saves } = await editNote({}, { error: message, code: 'passage', status: 409 })
+  assert(result.isError)
+  assertEquals([said(result), saves], [message, []])
+})
+
+Deno.test('edit_note changes notes only, and says so before asking anything', async () => {
+  for (const path of ['drawing.excalidraw', 'drawing.excalidraw.md', 'flow.d2']) {
+    const { result, requests } = await editNote({ path }, { version: 7 })
+    assert(result.isError)
+    assertStringIncludes(said(result), 'edit_note changes notes')
+    assertEquals(requests, [])
+  }
+  assertStringIncludes(said((await editNote({ path: 'missing.md' }, { version: 7 })).result), 'No file at missing.md')
 })

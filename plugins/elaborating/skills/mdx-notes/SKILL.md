@@ -13,11 +13,15 @@ description: Create or edit elaborat.ing notes with MDX, built-in components, pr
   or put them in code spans.
 - Before replacing a file, `read_file` and pass its `version` as `base_version`.
   On conflict, re-read and merge. Use `save_files` for related atomic changes.
+- People may be typing in the same note. To change part of an existing note, use
+  `edit_note` with exact passages: the rest, and what others type, stays as it
+  is. When a save lists a note under `merged`, it kept others' changes too, so
+  `read_file` again before changing that note once more.
 - Use `write_file` for quiet replacements and `show_file` to display a saved
   note. For live writing in chat, use `create_and_show` or `update_and_show`.
 - For live writing in the app or its panel, use `append_to_note`, one section
   per call (up to 4,000 characters). Keep lists, tables, code fences and
-  component blocks whole. It only appends; use `write_file` for existing text.
+  component blocks whole. It only appends; use `edit_note` for existing text.
 
 ## Images
 
