@@ -152,8 +152,12 @@ describe("independent file tabs", () => {
     expect(moved.tabs[0]).toBe(state.tabs[0]);
     expect(moved.tabs[1].generation).toBe(1);
     // Deleted: one with unsaved edits stays as a file not saved yet, one without closes and its neighbour comes forward.
-    const kept = tabTransition(state, { type: "followed", moved: [], kept: [{ path: "b.md", content: "mine", revision: null, savedContent: null }], closed: ["a.md"] });
+    const kept = tabTransition(state, { type: "followed", moved: [], kept: [{ path: "b.md", reopen: { path: "b.md", content: "mine", revision: null, savedContent: null } }], closed: ["a.md"] });
     expect([kept.tabs.map(({ path, revision, dirty }) => [path, revision, dirty]), kept.active]).toEqual([[["b.md", null, true], ["c.md", "r", false]], "b.md"]);
+    expect(kept.tabs[0]).toMatchObject({ content: "mine", generation: 1 });
+    // Or its editor goes on in place.
+    const same = tabTransition(state, { type: "followed", moved: [], kept: [{ path: "b.md", reopen: null }], closed: [] });
+    expect(same.tabs[1]).toEqual({ ...state.tabs[1], revision: null, savedContent: null });
     expect(tabTransition({ ...state, active: "c.md" }, { type: "followed", moved: [], kept: [], closed: ["c.md"] }).active).toBe("b.md");
     expect(tabTransition({ ...state, tabs: [tab("a.md")], active: "a.md" }, { type: "followed", moved: [], kept: [], closed: ["a.md"] })).toMatchObject({ tabs: [], active: null });
     // Two files that changed places.
