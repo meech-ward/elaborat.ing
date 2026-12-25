@@ -7,11 +7,11 @@ import { fileURLToPath } from "node:url"
 // Exercise the pinned CLI's real --use-api source collector. The local API
 // deliberately refuses deployment after receiving its multipart source files.
 const cli = Bun.argv.slice(2)
-if (cli.length === 0) cli.push("supabase")
+if (cli.length === 0) cli.push("bunx", "supabase@3.6.0")
 const version = Bun.spawn([...cli, "--version"], { stdout: "pipe", stderr: "pipe" })
 const [versionCode, versionText] = await Promise.all([version.exited, new Response(version.stdout).text()])
 assert.equal(versionCode, 0, "The pinned Supabase CLI must be available")
-assert.equal(versionText.trim(), "2.118.0", "Run this source check with Supabase CLI 2.118.0")
+assert.equal(versionText.trim(), "3.6.0", "Run this source check with Supabase CLI 3.6.0")
 
 const project = "aaaaaaaaaaaaaaaaaaaa"
 const sentinel = "LOCAL_SOURCE_ASSET_CHECK_REFUSED"
@@ -47,7 +47,7 @@ try {
   await Bun.write(profile, `name: source-assets-test\napi_url: http://127.0.0.1:${server.port}\ndashboard_url: http://127.0.0.1:${server.port}\nproject_host: localhost\n`)
   for (const name of ["images", "mcp-server", "drawing-previews", "file-share"]) {
     const before = uploads.length
-    const child = Bun.spawn([...cli, "functions", "deploy", name, "--use-api", "--project-ref", project, "--yes", "--profile", profile, "--workdir", sourceRoot], {
+    const child = Bun.spawn([...cli, "functions", "deploy", name, "--use-api", `--remote=${project}`, "--yes", "--profile", profile, "--workdir", sourceRoot], {
       cwd: sourceRoot,
       env: {
         ...process.env,

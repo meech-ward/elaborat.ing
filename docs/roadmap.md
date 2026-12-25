@@ -40,7 +40,7 @@ user's files through MCP, on the hosted Supabase project.
    70 pgTAP tests, passing on the hosted project.
 2. **Deploys from GitHub.** Done: `.github/workflows/deploy.yml` runs
    `supabase functions deploy --use-api`, `supabase db push`, then
-   `supabase config diff` and `supabase config push` with Supabase CLI 2.118.0,
+   `supabase config diff` and `supabase config push` with Supabase CLI 3.6.0,
    two scoped tokens and no `supabase link`, on merge to `main` (see Deploys
    in `architecture.md`). (The pull request check that fails when committed
    migrations are out of date with `supabase/schemas/` is done: the
