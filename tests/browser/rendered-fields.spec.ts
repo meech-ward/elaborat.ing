@@ -407,6 +407,47 @@ for (const [field, was] of [["title", "Heading"], ["body", "Body"], ["number", "
   })
 }
 
+test("redo brings code back when undo was pressed while the note was still taking it in", async ({ page }) => {
+  const held = await holdNote(page)
+  const { stored } = await open(page)
+  await write(page, "Middle", " part")
+  await edit(page, "code")
+  await page.keyboard.insertText("5")
+  // Longer than the pause after which the note gets the code.
+  await page.waitForTimeout(900)
+  await held.close()
+  await undo(page)
+  await held.waiting()
+  await undo(page)
+  await held.release()
+  await expect(line(page, /^Middle$/)).toBeVisible()
+  await redo(page)
+  await expect(line(page, "Middle part")).toBeVisible()
+  await redo(page)
+  await expect(note(page).locator(".document-code")).toContainText("const a = 15")
+  await save(page)
+  await expect.poll(stored).toBe(NOTE.replace("Middle", "Middle part").replace("a = 1", "a = 15"))
+})
+
+test("a task ticked in the moment the note is prepared after an edit is ticked", async ({ page }) => {
+  const source = NOTE.replace("Second", "- [ ] task\n- [x] done")
+  const { stored } = await open(page, source)
+  await edit(page, "code")
+  await note(page).locator(".ProseMirror").evaluate((root) => {
+    new MutationObserver((_changes, observer) => {
+      if (root.getAttribute("contenteditable") !== "false") return
+      observer.disconnect()
+      for (const box of root.querySelectorAll<HTMLInputElement>(".task-list-check")) box.click()
+    }).observe(root, { attributes: true })
+  })
+  await page.keyboard.type("5")
+  await expect(note(page).getByRole("checkbox", { name: "task" })).toBeChecked()
+  await expect(note(page).getByRole("checkbox", { name: "done" })).not.toBeChecked()
+  await page.keyboard.type("6")
+  await save(page)
+  await expect.poll(stored).toBe(source.replace("[ ] task", "[x] task").replace("[x] done", "[ ] done").replace("a = 1", "a = 156"))
+})
+
 test("a second paragraph typed in a component's text is there once, and each is written on in its own place", async ({ page }) => {
   const source = 'Top\n\n<Note title="Nt">\n\nNote body\n\n</Note>\n\nEnd\n'
   const { stored } = await open(page, source)
