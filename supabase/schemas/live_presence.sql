@@ -105,11 +105,16 @@ begin
     delete from private.live_note_presence l
     where l.file_id = touch_live_note_presence.file_id and l.actor_id = uid and l.peer_id = touch_live_note_presence.peer_id;
   else
-    insert into private.live_note_presence (file_id, actor_id, peer_id, editing_until, expires_at)
-    values (touch_live_note_presence.file_id, uid, touch_live_note_presence.peer_id,
-      case when editing then now() + interval '8 seconds' else now() end, now() + interval '45 seconds')
-    on conflict on constraint live_note_presence_pkey do update
-      set agent_client_id = null, editing_until = excluded.editing_until, expires_at = excluded.expires_at;
+    begin
+      insert into private.live_note_presence (file_id, actor_id, peer_id, editing_until, expires_at)
+      values (touch_live_note_presence.file_id, uid, touch_live_note_presence.peer_id,
+        case when editing then now() + interval '8 seconds' else now() end, now() + interval '45 seconds')
+      on conflict on constraint live_note_presence_pkey do update
+        set agent_client_id = null, editing_until = excluded.editing_until, expires_at = excluded.expires_at;
+    exception when foreign_key_violation then
+      -- Someone deleted the note since the check above.
+      raise exception 'File unavailable' using errcode = '42501';
+    end;
     -- A person's 20 newest open copies of a note count; older ones make room.
     delete from private.live_note_presence l
     where l.file_id = touch_live_note_presence.file_id and l.actor_id = uid and l.peer_id in (

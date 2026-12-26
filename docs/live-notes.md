@@ -31,6 +31,17 @@ project is archived, and at the latest about two minutes later by a job
 (`sweep-live-notes`, once a minute). A save made outside the room waits until the
 room has taken it in.
 
+Several people can type before one version is made. Its `author_id` is whoever
+typed last, and the others are in `file_version_coauthors`, so the version
+history names everyone. It names people for the whole version, not for each
+passage. `list_file_authors`, which an agent's `list_files` shows, still names
+only whoever typed last.
+
+A version counts towards the 300 saves a minute of the person whose app or agent
+asked for it. Every edit of an agent makes one, so each counts for the person it
+acts for. Versions the job makes, and those made just before someone else's
+change, count for nobody.
+
 ### Turning it on and off
 
 One row in the database, no deployment. Without a row it is off.
@@ -85,7 +96,12 @@ select file_id, mutation_id from private.live_note_updates group by 1, 2 having 
 
 ### Two things at once
 
-Every function locks the project's row and then the room's. Checked on December
+Every function locks in one order: the person's counters, the project's row, the
+accounts of the people whose text is saved, then the room.
+`supabase/tests/database/two_at_once.test.sql` checks with real second
+connections that a person's save beside their own review decision, an agent's edit
+beside a save, and deleting an account while its text is being saved all wait for
+each other and do not deadlock. Checked on December
 25, 2026 with two connections on a local database, each pair in the order given,
 and then with everything at once for 60 seconds:
 
@@ -100,6 +116,7 @@ and then with everything at once for 60 seconds:
 | A start | A start | `false`: join the room that is there |
 | The job | A save, Save or an edit | Waits for the job, then as usual |
 | A save or an edit | The job | The job passes that project by until the next minute |
+| Deleting an account | The job | The job passes that person's projects by until the next minute |
 | Delete, folding or starting again | An edit | `PT409`, `live_changed` |
 
 There was no deadlock, every word that was answered as typed or saved was in the
@@ -118,6 +135,10 @@ actions:
 | `update` | Editors, not agents | Adds one tab's typing |
 | `edit` | Editors and their agents | Changes exact passages where they stand now, and saves one version for an agent |
 
+In an archived project `open` shows what was saved last and takes nothing in.
+When others keep changing the note first, a request tries six times with a short
+random wait between, and then answers `busy`.
+
 It calls the database with the person's own token. Only the functions that store
 a checked document use the service role, and those check the person's current
 access again. Each change carries an id: sent again after a lost answer, it is
@@ -126,6 +147,24 @@ first person, or agent acting for a person, who writes with it.
 
 A room holds up to 2 MiB of text. When its history is full, the next editor
 starts a new document from the same text.
+
+### People who were removed
+
+A removed member can read, save and send nothing from that moment. Someone who
+had the note open still hears its Realtime signal until their token is refreshed,
+at most an hour with the configured token life, because Realtime checks access
+when a channel is joined and when it gets a new token. A signal holds a message
+id, the room's id and a number, never text. It does show that someone is typing,
+and when. The editor must leave the channel when the person's role changes.
+
+## Suggestions
+
+A suggestion belongs to the version it was made for, so accepting it over text
+that others typed since is a conflict, as it is after any save. The refusal also
+undoes the version it had just made of that text, so the app then asks for the
+version by itself, and a reload shows what changed. Whether a suggestion should
+survive typing elsewhere in the note has to be settled before live editing is
+switched on for people who use suggestions.
 
 ## Agents
 
@@ -177,6 +216,17 @@ plays each of
 the three kinds for two minutes.
 
 ## Deploying
+
+On a database that ran the first build, first count the notes whose live text
+nobody has read. This works before and after the migration:
+
+```sql
+select count(*) from private.live_notes where prepared_source is null and sequence > 0;
+```
+
+While it is not 0, those notes cannot be deleted as long as live editing is off,
+and the conflict does not say why. That is on purpose, because their text is in
+no version. Plan to switch live editing on there and have an editor open them.
 
 Functions first, then migrations, then the app, then `mcp-server`, as the deploy
 workflow does. Every step in between is safe to stay in. Without the `live-notes`

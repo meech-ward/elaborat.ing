@@ -14,7 +14,9 @@
 --   file.version > saved_version: a save made outside the room waits to be taken
 --     in. Nothing else can be added until it is, and nothing is unsaved then.
 --   projects.content_bytes counts text typed live as soon as it is typed.
--- Every function locks the project's row first and the room's row after it.
+-- Every function that changes a room takes its locks in one order: the
+-- person's counter when it counts (limits.sql), the project's row, the rows of
+-- the people it names as authors (hold_live_authors), and the room's row.
 --
 -- Rooms from an earlier build of live editing, which only test projects ever
 -- had, have no seed_version. Nobody edits in them. Their text becomes a version
@@ -172,11 +174,48 @@ end;
 $$;
 revoke all on function private.lock_project_for_live(uuid, uuid, boolean) from public, anon, authenticated;
 
+-- Keep the accounts of everyone whose unsaved typing is in these notes, or in
+-- every note of the project, until the transaction ends. Deleting an account
+-- takes its row first and then every row that names it, rooms among them. So
+-- whoever saves someone else's typing takes that person's row before any room,
+-- and the two cannot wait for each other. `also` is one more person the caller
+-- names. Without `wait` it fails when an account is being deleted.
+create function private.hold_live_authors(project_id uuid, file_ids uuid[] default null, also uuid default null, wait boolean default true)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  authors uuid[] := array(
+    select u.actor_id
+    from private.live_notes n
+    join private.live_note_updates u on u.file_id = n.file_id and u.session_id = n.session_id and u.sequence > n.saved_sequence
+    where n.project_id = hold_live_authors.project_id and (hold_live_authors.file_ids is null or n.file_id = any (hold_live_authors.file_ids))
+    union
+    select n.last_actor_id
+    from private.live_notes n
+    where n.project_id = hold_live_authors.project_id and n.sequence > n.saved_sequence
+      and (hold_live_authors.file_ids is null or n.file_id = any (hold_live_authors.file_ids))
+    union
+    select hold_live_authors.also
+  );
+begin
+  if hold_live_authors.wait then
+    perform 1 from auth.users u where u.id = any (authors) order by u.id for key share;
+  else
+    perform 1 from auth.users u where u.id = any (authors) order by u.id for key share nowait;
+  end if;
+end;
+$$;
+revoke all on function private.hold_live_authors(uuid, uuid[], uuid, boolean) from public, anon, authenticated;
+
 -- Save what was typed live in these notes, or in every note of the project when
 -- `file_ids` is null, as one project revision. Returns the newest revision, or
--- null when nothing changed. The caller has locked the project's row. It does
--- not ask who is calling: it adds nothing, and credits each version to whoever
--- typed last.
+-- null when nothing changed. The caller has locked the project's row, and no
+-- room before hold_live_authors. It does not ask who is calling: it adds
+-- nothing, credits each version to whoever typed last, and names everyone else
+-- whose typing is in it as a coauthor.
 create function private.save_live_text(project_id uuid, file_ids uuid[] default null)
 returns bigint
 language plpgsql
@@ -192,6 +231,7 @@ declare
   room_version bigint;
   growth bigint;
 begin
+  perform private.hold_live_authors(save_live_text.project_id, save_live_text.file_ids);
   for room in
     select n.* from private.live_notes n
     where n.project_id = save_live_text.project_id
@@ -223,6 +263,12 @@ begin
       insert into public.file_versions (file_id, version, project_id, path, content, author_id, agent_client_id, mutation_id)
       values (room.file_id, new_revision, room.project_id, file.path, room.prepared_source,
         coalesce(room.last_actor_id, last_change.actor_id), room.last_agent_client_id, coalesce(last_change.mutation_id, gen_random_uuid()));
+      insert into public.file_version_coauthors (file_id, version, place, project_id, user_id)
+      select room.file_id, new_revision, row_number() over (order by max(u.sequence) desc), room.project_id, u.actor_id
+      from private.live_note_updates u
+      where u.file_id = room.file_id and u.session_id = room.session_id and u.sequence > room.saved_sequence and u.sequence <= room.sequence
+        and u.actor_id is not null and u.actor_id is distinct from coalesce(room.last_actor_id, last_change.actor_id)
+      group by u.actor_id;
       if file.version = room.saved_version then
         room_version := new_revision;
         growth := growth + octet_length(room.prepared_source) - octet_length(file.content);
@@ -469,6 +515,7 @@ begin
   if not private.is_live_note(file.path, file.kind) then
     raise exception 'Live editing needs a Markdown or MDX note' using errcode = '22023';
   end if;
+  perform private.hold_live_authors(p.id, array[file.id]);
   select * into room from private.live_notes n where n.file_id = file.id for update;
   if start_live_note.replace_session is null then
     if room.file_id is not null and room.seed_version is null then
@@ -515,7 +562,8 @@ grant execute on function public.start_live_note(uuid, uuid, uuid, uuid, text, t
 
 -- Add one change the service has checked, with the text the document then
 -- holds. With `take_in_version`, the change is what a save made outside the
--- room did to the text, credited to whoever saved it.
+-- room did to the text, credited to whoever saved it. An agent's edit becomes a
+-- version at once, so it counts as a save of the person it acts for.
 --   applied  it is in; `version` is the file version an agent's edit became
 --   retry    the room moved on: read it again and work the change out again
 --   behind   take in the save made outside first
@@ -529,8 +577,8 @@ set search_path = ''
 as $$
 declare
   taking_in boolean := append_live_note.take_in_version is not null;
-  -- Anyone in the project may take a save in: it adds nothing of theirs.
-  p public.projects := private.lock_project_for_live(append_live_note.project_id, append_live_note.user_id, append_live_note.take_in_version is not null);
+  saves boolean := append_live_note.agent_client_id is not null and append_live_note.take_in_version is null;
+  p public.projects;
   receipt private.live_note_updates;
   room private.live_notes;
   file public.project_files;
@@ -540,6 +588,11 @@ declare
   growth bigint;
   new_version bigint;
 begin
+  if saves then
+    perform private.count_limit(author, 'saves_per_minute', 0);
+  end if;
+  -- Anyone in the project may take a save in: it adds nothing of theirs.
+  p := private.lock_project_for_live(append_live_note.project_id, author, taking_in);
   select * into receipt from private.live_note_updates u
   where u.file_id = append_live_note.file_id and u.mutation_id = append_live_note.mutation_id;
   if receipt.mutation_id is not null then
@@ -549,6 +602,10 @@ begin
     return jsonb_build_object('status', 'applied', 'sequence', receipt.sequence);
   end if;
 
+  perform private.hold_live_authors(p.id, array[append_live_note.file_id], case when taking_in then (
+    select v.author_id from public.file_versions v
+    where v.file_id = append_live_note.file_id and v.version = append_live_note.take_in_version and v.project_id = p.id
+  ) else author end);
   select * into room from private.live_notes n
   where n.file_id = append_live_note.file_id and n.project_id = p.id and n.seed_version is not null
   for update;
@@ -592,7 +649,8 @@ begin
     raise exception 'These edits use another writer''s id' using errcode = 'PT409', detail = 'live_writer';
   end if;
 
-  if agent is not null and not taking_in then
+  if saves then
+    perform private.count_limit(author, 'saves_per_minute', 1);
     -- What people typed is a version of its own before an agent changes it, so
     -- undoing the agent keeps it.
     perform private.save_live_text(p.id, array[room.file_id]);
@@ -622,7 +680,7 @@ begin
     update public.projects set content_bytes = content_bytes + growth where id = p.id;
   end if;
 
-  if agent is not null and not taking_in then
+  if saves then
     perform private.save_live_text(p.id, array[room.file_id]);
     select n.saved_version into new_version from private.live_notes n where n.file_id = room.file_id;
     perform private.show_agent_activity(array[room.file_id], author, agent);
@@ -709,6 +767,7 @@ begin
   if save_earlier_live_note.source is null then
     raise exception 'The note''s text is required' using errcode = '22023';
   end if;
+  perform private.hold_live_authors(p.id, array[save_earlier_live_note.file_id]);
   update private.live_notes n set prepared_source = save_earlier_live_note.source
   where n.file_id = save_earlier_live_note.file_id and n.project_id = p.id and n.session_id = save_earlier_live_note.session_id
     and n.seed_version is null and n.prepared_source is null and n.sequence > 0;
@@ -749,7 +808,8 @@ grant execute on function public.count_live_request(integer) to authenticated;
 
 -- Once a minute: saves text whose devices went away before saving it, removes
 -- presence that ended and receipts older than 30 days, and folds away rooms
--- unused for two weeks. A project being changed right now waits a minute.
+-- unused for two weeks. A project being changed right now waits a minute, and so
+-- does one with typing of someone whose account is being deleted.
 create function private.sweep_live_notes()
 returns void
 language plpgsql
@@ -771,8 +831,11 @@ begin
     perform 1 from public.projects p where p.id = due.project_id for update skip locked;
     if found then
       begin
+        perform private.hold_live_authors(due.project_id, due.file_ids, wait => false);
         perform private.save_live_text(due.project_id, due.file_ids);
-      exception when others then
+      exception when lock_not_available then
+        null;
+      when others then
         raise warning 'Saving live notes in project % failed: %', due.project_id, sqlerrm;
       end;
     end if;

@@ -84,7 +84,7 @@ create function pg_temp.callable_by(who text) returns text[] language sql as $$
 select coalesce(array_agg((n.nspname || '.' || p.proname) collate "C" order by (n.nspname || '.' || p.proname) collate "C"), '{}')
 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
 where n.nspname in ('public', 'private')
-  and (p.proname ~ 'live' or p.proname in ('show_agent_activity', 'check_limit', 'count_use'))
+  and (p.proname ~ 'live' or p.proname in ('show_agent_activity', 'check_limit', 'count_limit', 'count_use'))
   and has_function_privilege(who, p.oid, 'execute')
 $$;
 select is(pg_temp.callable_by('anon'), array[]::text[], 'Anonymous callers can run nothing');
@@ -227,15 +227,36 @@ select results_eq($$select version, author_id, agent_client_id from public.file_
   format($$values (7::bigint, %L::uuid, 'agent-1'), (6::bigint, %L::uuid, null)$$, pg_temp.person('owner'), pg_temp.person('editor')),
   'What people typed before it is a version of its own');
 
+-- An agent's edit is a save of the person it acts for, and counts as one.
+create function pg_temp.saves(who text) returns integer language sql security definer as $$
+  select coalesce((select c.uses from private.limit_counters c where c.user_id = pg_temp.person(who) and c.name = 'saves_per_minute'), 0)
+$$;
+select set_config('test.saves', pg_temp.saves('owner')::text, true);
+set local role service_role;
+select is(pg_temp.typed('owner', 7, E'Agent, once more.\nOne.\nTwo.\nThree.\n', agent => 'agent-1') ->> 'version', '8', 'An agent edits again');
+select is(pg_temp.typed('owner', 7, 'Late', agent => 'agent-1') ->> 'status', 'retry', 'Or is too late, and tries again');
+select is(pg_temp.saves('owner'), current_setting('test.saves')::integer + 1, 'Only what was saved is counted');
+select is(pg_temp.typed('owner', 8, E'Agent.\nOne.\nTwo.\nThree.\n') ->> 'status', 'applied', 'Typing is not a save');
+select is(pg_temp.saves('owner'), current_setting('test.saves')::integer + 1, 'And counts when it becomes a version');
+reset role;
+update private.limit_counters set uses = 300 where user_id = pg_temp.person('owner') and name = 'saves_per_minute';
+set local role service_role;
+select throws_ok($$select pg_temp.typed('owner', 9, 'More', agent => 'agent-1')$$, 'PT429', null, 'Past the limit an agent''s edit is refused');
+reset role;
+select is_empty($$select 1 from private.live_note_updates where file_id = pg_temp.file_id() and sequence = 10$$, 'And nothing of it is kept');
+delete from private.limit_counters;
+set local role authenticated;
+select is(public.save_live_note(pg_temp.project(), pg_temp.file_id()) ->> 'version', '9', 'What was typed is a version');
+
 -- Deleting.
 set local role service_role;
-select is(pg_temp.typed('owner', 7, E'Agent.\nOne.\nTwo.\nThree.\nLate.\n') ->> 'status', 'applied', 'Someone types once more');
+select is(pg_temp.typed('owner', 9, E'Agent.\nOne.\nTwo.\nThree.\nLate.\n') ->> 'status', 'applied', 'Someone types once more');
 set local role authenticated;
-select is(pg_temp.save('[{"op":"delete","path":"plans/note.md","base_version":7}]') #>> '{conflicts,0,current,version}', '8', 'A delete that would drop unseen text asks first');
-select is(pg_temp.save('[{"op":"delete","path":"plans/note.md","base_version":8}]') ->> 'status', 'saved', 'Then it deletes');
+select is(pg_temp.save('[{"op":"delete","path":"plans/note.md","base_version":9}]') #>> '{conflicts,0,current,version}', '10', 'A delete that would drop unseen text asks first');
+select is(pg_temp.save('[{"op":"delete","path":"plans/note.md","base_version":10}]') ->> 'status', 'saved', 'Then it deletes');
 reset role;
 select results_eq($$select version, deleted, content from public.file_versions where file_id = pg_temp.file_id() order by version desc limit 2$$,
-  $$values (9::bigint, true, null), (8::bigint, false, E'Agent.\nOne.\nTwo.\nThree.\nLate.\n')$$, 'Everything typed stays in its history');
+  $$values (11::bigint, true, null), (10::bigint, false, E'Agent.\nOne.\nTwo.\nThree.\nLate.\n')$$, 'Everything typed stays in its history');
 select is_empty($$select 1 from private.live_notes where file_id = pg_temp.file_id()$$, 'Its room is gone');
 select is(pg_temp.size_drift(), 0::bigint, 'The size is right after deleting');
 
@@ -493,6 +514,54 @@ select is_empty($$select 1 from private.live_notes where seed_version is null$$,
 select is(pg_temp.size_drift(), 0::bigint, 'The size is right');
 delete from private.live_notes;
 delete from private.live_note_presence;
+
+-- Several people in one version. The one who typed last is its author, and the others are named beside them.
+set local role authenticated;
+select is(pg_temp.new_note('together.md', E'Start\n'), 'saved', 'A note for several people');
+set local role service_role;
+select is(pg_temp.start('editor', E'Start\n', 'together.md'), true, 'With a room');
+select is(pg_temp.typed('editor', 0, E'Start, editor\n', 'together.md') ->> 'status', 'applied', 'One types');
+select is(pg_temp.typed('owner', 1, E'Start, editor, owner\n', 'together.md') ->> 'status', 'applied', 'Then another');
+select is(pg_temp.typed('editor', 2, E'Start, editor, owner, editor\n', 'together.md') ->> 'status', 'applied', 'Then the first again');
+set local role authenticated;
+select set_config('test.together', public.save_live_note(pg_temp.project(), pg_temp.file_id('together.md')) ->> 'version', true);
+create function pg_temp.writers(who text, version bigint) returns uuid[] language plpgsql as $$
+begin
+  perform pg_temp.act(who);
+  return (select array_agg(c.user_id order by c.place) from public.file_version_coauthors c where c.file_id = pg_temp.file_id('together.md') and c.version = writers.version);
+end;
+$$;
+select is((select v.author_id from public.file_versions v where v.file_id = pg_temp.file_id('together.md') and v.version = current_setting('test.together')::bigint),
+  pg_temp.person('editor'), 'The version is by whoever typed last');
+select is(pg_temp.writers('viewer', current_setting('test.together')::bigint), array[pg_temp.person('owner')], 'And names the other one');
+select is(pg_temp.writers(who, current_setting('test.together')::bigint), null, who || ' does not learn who wrote it') from unnest(array['invited', 'other']) who;
+select table_privs_are('public', 'file_version_coauthors', 'authenticated', array['SELECT'], 'Members can only read who wrote a version');
+select table_privs_are('public', 'file_version_coauthors', 'anon', array[]::text[], 'Anonymous callers cannot');
+select ok((select relrowsecurity from pg_class where oid = 'public.file_version_coauthors'::regclass), 'Row-level security is enabled on coauthors');
+set local role service_role;
+select is(pg_temp.typed('owner', 3, E'Alone\n', 'together.md') ->> 'status', 'applied', 'One person types alone');
+select is(pg_temp.typed('editor', 4, E'Agent\nAlone\n', 'together.md', agent => 'agent-1') ->> 'status', 'applied', 'Then an agent edits');
+set local role authenticated;
+select is(pg_temp.writers('viewer', v.version), null, 'A version by one, person or agent, names nobody else')
+from public.file_versions v where v.file_id = pg_temp.file_id('together.md') and v.version > current_setting('test.together')::bigint;
+
+-- Accepting a suggestion over typed text. The refusal takes the version of that
+-- text back with it, so the app saves the text before anyone looks again.
+select pg_temp.act('owner');
+select is(pg_temp.new_note('review.md', E'Start\n'), 'saved', 'A note with a suggestion');
+select lives_ok($$select public.save_note_review(pg_temp.project(), pg_temp.file_id('review.md'), '77000000-0000-4000-8000-000000000001', null, pg_temp.version('review.md'), gen_random_uuid(),
+  '{"base":"Start\n","suggestions":[{"id":"s","from":0,"to":0,"expected":"","insert":"x"}]}')$$, 'Someone suggests a change');
+set local role service_role;
+select is(pg_temp.start('editor', E'Start\n', 'review.md'), true, 'It has a room');
+select is(pg_temp.typed('editor', 0, E'Start, typed\n', 'review.md') ->> 'status', 'applied', 'Someone types');
+set local role authenticated;
+create function pg_temp.accept() returns jsonb language sql as $$
+  select public.decide_note_review(pg_temp.project(), '77000000-0000-4000-8000-000000000001', 1, gen_random_uuid(), 'accept')
+$$;
+select throws_ok('select pg_temp.accept()', '40001', 'The saved note changed before acceptance', 'Accepting is refused');
+select is(pg_temp.content('review.md'), E'Start\n', 'And the file still looks unchanged');
+select lives_ok($$select public.save_live_note(pg_temp.project(), pg_temp.file_id('review.md'))$$, 'The app saves the text');
+select is(pg_temp.content('review.md'), E'Start, typed\n', 'Now everyone sees why');
 
 -- Limits.
 set local role service_role;

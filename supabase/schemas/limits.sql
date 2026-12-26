@@ -108,26 +108,42 @@ $$;
 
 revoke all on function private.count_use(uuid, text, integer, interval, text, integer) from public, anon, authenticated;
 
--- Count one use, or `amount`, of a limit from private.limits() by the signed-in
--- caller.
-create function private.check_limit(name text, amount integer default 1)
+-- Count `amount` uses of a limit from private.limits() by `user_id`, for the
+-- functions the service calls for a person. An amount of 0 counts nothing and
+-- only takes the person's counter: a function that counts after it has locked a
+-- project does that first. Everyone takes the counter before the project, so
+-- two requests of one person cannot wait for each other.
+create function private.count_limit(user_id uuid, name text, amount integer)
 returns void
 language plpgsql
 security definer
 set search_path = ''
 as $$
 declare
-  uid uuid := private.require_user();
   found_limit record;
 begin
   select * into found_limit
   from private.limits() l
-  where l.name = check_limit.name and l.window_length is not null;
+  where l.name = count_limit.name and l.window_length is not null;
   if not found then
-    raise exception 'Unknown limit: %', check_limit.name using errcode = '22023';
+    raise exception 'Unknown limit: %', count_limit.name using errcode = '22023';
   end if;
-  perform private.count_use(uid, found_limit.name, found_limit.max_count, found_limit.window_length, found_limit.what,
-    greatest(check_limit.amount, 1));
+  perform private.count_use(count_limit.user_id, found_limit.name, found_limit.max_count, found_limit.window_length, found_limit.what,
+    greatest(count_limit.amount, 0));
+end;
+$$;
+
+revoke all on function private.count_limit(uuid, text, integer) from public, anon, authenticated;
+
+-- Count one use, or `amount`, of a limit by the signed-in caller.
+create function private.check_limit(name text, amount integer default 1)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  perform private.count_limit(private.require_user(), check_limit.name, check_limit.amount);
 end;
 $$;
 

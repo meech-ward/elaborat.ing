@@ -677,6 +677,9 @@ makes edits to different files conflict. It is not carried forward.)
 token, null for the app, and, as for comments, readers cannot select it.
 `list_file_authors` returns who saved each file's current version and the
 agent's name, and the MCP `list_files` tool shows it ("Claude for Ada").
+A version made from live typing can have several authors: `author_id` is whoever
+typed last and `file_version_coauthors` holds the others, who are named in the
+version history.
 
 **Decision: Agent changes, per project and per person.** `list_agent_changes`
 returns the versions agents saved, newest first and a page of whole saves at
@@ -1129,7 +1132,7 @@ files panel's search shows it; the MCP server returns it to the agent as is.
 | --- | --- | --- |
 | New projects | 100 a day | `create_project`, only when it creates one (a repeated call does not count) |
 | Projects owned, archived included | 1,000 | `create_project`; permanently deleting one makes room |
-| Saves | 300 a minute | `save_files` (every call, retries included; the app's save, every MCP write tool) |
+| Saves | 300 a minute | `save_files` (every call, retries included; the app's save, every MCP write tool), `save_live_note` when it has something to save, each agent edit of a live note, and every change to a review of suggestions |
 | Live editing requests | 900 a minute, by weight | `count_live_request`, which the `live-notes` function calls before it reads a document; large updates and documents count for more |
 | Live presence | 360 a minute | `touch_live_note_presence` |
 | Searches | 120 a minute | `hybrid_search` (the `search` function, which answers 429, and the MCP `search` tool) |
