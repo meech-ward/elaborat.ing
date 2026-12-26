@@ -223,12 +223,12 @@ for (const format of ["md", "mdx"] satisfies DocumentFormat[]) {
     // Mid-line, the break takes the spaces after it, which a line cannot start with.
     expect((await written("alpha bravo", "alpha", hardBreak, options)).text).toBe("alpha\\\nbravo");
     expect((await written("alpha bravo", "alpha ", hardBreak, options)).text).toBe("alpha \\\nbravo");
-    expect((await written("- alpha bravo\n- b", "alpha", hardBreak, options)).text).toBe("- alpha\\\nbravo\n- b");
+    expect((await written("- alpha bravo\n- b", "alpha", hardBreak, options)).text).toBe("- alpha\\\n  bravo\n- b");
     // The caret goes on the new line, after the break, also when the break
     // takes spaces or a selection; what is typed next goes there.
     for (const [text, word, offset, selected, typed] of [
       ["alpha bravo", "alpha", 5, 0, "alpha\\\nxbravo"],
-      ["- one two\n- b", "one", 3, 0, "- one\\\nxtwo\n- b"],
+      ["- one two\n- b", "one", 3, 0, "- one\\\n  xtwo\n- b"],
       ["alpha bravo charlie", "bravo", 0, 5, "alpha \\\nxcharlie"],
     ] as const) {
       const { projection, state } = await at(text, word, offset, format);
@@ -247,8 +247,8 @@ for (const format of ["md", "mdx"] satisfies DocumentFormat[]) {
     // becomes a break too, and the caret goes between the two, on the new line.
     for (const [text, word, shown, typed] of [
       ["Dear team,\nthanks for the notes.", "Dear team,", "Dear team,\\\n\\\nthanks for the notes.", "Dear team,\\\nx\\\nthanks for the notes."],
-      ["- item one\n  continued\n- b", "item one", "- item one\\\n\\\ncontinued\n- b", "- item one\\\n  x\\\n  continued\n- b"],
-      ["> quoted one\n> quoted two", "quoted one", "> quoted one\\\n\\\nquoted two", "> quoted one\\\n> x\\\n> quoted two"],
+      ["- item one\n  continued\n- b", "item one", "- item one\\\n  \\\n  continued\n- b", "- item one\\\n  x\\\n  continued\n- b"],
+      ["> quoted one\n> quoted two", "quoted one", "> quoted one\\\n> \\\n> quoted two", "> quoted one\\\n> x\\\n> quoted two"],
     ]) {
       const { projection, state } = await at(text, word, word.length, format);
       let made: Transaction | undefined;
@@ -281,11 +281,11 @@ for (const format of ["md", "mdx"] satisfies DocumentFormat[]) {
 
   test(`${format}: a line break at the end of a paragraph waits for the text typed after it, then goes with it as one step`, async () => {
     for (const [text, word, typed, expected] of [
-      ["- a\n- b", "a", "x", "- a\\\nx\n- b"],
-      ["- a\n- b", "b", "x", "- a\n- b\\\nx"],
+      ["- a\n- b", "a", "x", "- a\\\n  x\n- b"],
+      ["- a\n- b", "b", "x", "- a\n- b\\\n  x"],
       ["alpha bravo", "bravo", "next", "alpha bravo\\\nnext"],
-      ["> quoted", "quoted", "x", "> quoted\\\nx"],
-      ["- [ ] a\n- [ ] b", "a", "x", "- [ ] a\\\nx\n- [ ] b"],
+      ["> quoted", "quoted", "x", "> quoted\\\n> x"],
+      ["- [ ] a\n- [ ] b", "a", "x", "- [ ] a\\\n      x\n- [ ] b"],
     ]) {
       const { projection, state } = await at(text, word, word.length, format);
       let made: Transaction | undefined;
@@ -329,10 +329,10 @@ for (const format of ["md", "mdx"] satisfies DocumentFormat[]) {
   test(`${format}: taking out the text after a line break holds the break and sends the rest, and text typed after it goes with the break`, async () => {
     for (const [text, word, edit, sent, typed] of [
       // Backspace over the one letter typed after Shift+Enter.
-      ["- a\\\nx\n- b", "x", (s: EditorState) => s.tr.delete(s.selection.from - 1, s.selection.from), "- a\n- b", "- a\\\ny\n- b"],
+      ["- a\\\nx\n- b", "x", (s: EditorState) => s.tr.delete(s.selection.from - 1, s.selection.from), "- a\n- b", "- a\\\n  y\n- b"],
       ["alpha\\\nxy", "xy", (s: EditorState) => s.tr.delete(s.selection.from - 2, s.selection.from), "alpha", "alpha\\\ny"],
       // A word cut, and another typed over the line after the break.
-      ["> quoted\\\nmore", "more", (s: EditorState) => s.tr.delete(s.selection.from - 4, s.selection.from), "> quoted", "> quoted\\\ny"],
+      ["> quoted\\\nmore", "more", (s: EditorState) => s.tr.delete(s.selection.from - 4, s.selection.from), "> quoted", "> quoted\\\n> y"],
     ] as const) {
       const { projection, state } = await at(text, word, word.length, format);
       const tr = edit(state);
@@ -365,9 +365,11 @@ for (const format of ["md", "mdx"] satisfies DocumentFormat[]) {
       ["Start **bold** end.\n\nSecond.", "Second", " and more words, typed fast."],
       ["- First item\n- Second item", "First item", " with *stars* and _marks_"],
       ["A paragraph to finish", "finish", ". Then 1. 2. 3. # not a heading"],
-      // A heading's closing "#" is written escaped only when sent alone.
+      // A "#" after a space at a heading's end would close it, so it is escaped.
       ["# Head", "Head", " more #"],
       ["## Head", "Head", " issue ## a #"],
+      ["## **Head**", "Head", " C # ##"],
+      ["> # Head\n>\n> after", "Head", " #"],
     ]) {
       const { projection, state } = await at(text, word, word.length, format);
       let current = state;
@@ -384,11 +386,7 @@ for (const format of ["md", "mdx"] satisfies DocumentFormat[]) {
         sequential = { text: next.text, projection: next.projection };
         current = current.apply(tr);
       }
-      // Each "#" goes alone, and the rest in as few steps as that leaves.
-      const typed = sends.map((step) => (step as ReplaceStep).slice.content.textBetween(0, (step as ReplaceStep).slice.content.size));
-      expect(typed.join("")).toBe(burst);
-      expect(typed.filter((part) => part.includes("#") && part !== "#")).toEqual([]);
-      expect(typed.length).toBe(burst.split(/#/).filter(Boolean).length + [...burst].filter((character) => character === "#").length);
+      expect(sends.map((step) => (step as ReplaceStep).slice.content.textBetween(0, (step as ReplaceStep).slice.content.size))).toEqual([burst]);
       // The same document, every character in order; the source may escape less.
       let once = { text, projection, nearest: null as unknown };
       for (const step of sends) once = await prepareFluidTransaction({ text: once.text, revision: 1, format }, once.projection, [step.toJSON()]);

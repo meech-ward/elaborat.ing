@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "./fixtures.ts"
 import { fakeSupabase, person, signedIn } from "./fake-supabase.ts"
-import { accepted, clickAt, frameOf, load, openHarness, paragraph, pasteText, pointIn, press, releaseTransactions, revision, selection, source } from "./rendered-support.ts"
+import { accepted, clickAt, frameOf, holdSelection, load, openHarness, paragraph, pasteText, pointIn, press, releaseTransactions, revision, selection, source } from "./rendered-support.ts"
 import { APP_URL } from "./urls.ts"
 import { showView } from "./views.ts"
 
@@ -353,6 +353,146 @@ test.describe("in a note", () => {
     await expect(refused(page)).toHaveCount(0)
   })
 
+  test("taking out the last word of a line that ends in a space leaves the line to type on, and a selected picture there goes too", async ({ page }) => {
+    await show(page, "Words.\n")
+    await clickAt(page, "Words.", 5)
+    await press(page, "End")
+    await press(page, "Shift+Enter")
+    await page.keyboard.type("b ")
+    await expect.poll(() => source(page)).toContain("b")
+    await press(page, "ArrowLeft")
+    await press(page, "Backspace")
+    await expect.poll(() => source(page)).not.toContain("b")
+    await page.keyboard.type("new")
+    await expect.poll(() => source(page)).toBe("Words.\\\nnew\n")
+    await expect(refused(page)).toHaveCount(0)
+
+    await show(page, "Words\n![A](a.png)\nand more.\n\nOne\n![B](b.png)\n")
+    for (const left of ["![B]", "and more."]) {
+      const picture = frameOf(page).locator(".ProseMirror [data-fluid-object]").first()
+      await picture.click()
+      await expect(picture).toHaveClass(/ProseMirror-selectednode/)
+      await press(page, "Delete")
+      await expect(frameOf(page).locator(".ProseMirror [data-fluid-object]")).toHaveCount(left === "![B]" ? 1 : 0)
+      await expect.poll(() => source(page)).not.toContain(left === "![B]" ? "![A]" : "![B]")
+      expect(await source(page)).toContain(left)
+    }
+    await expect(refused(page)).toHaveCount(0)
+  })
+
+  test("Select All, then a letter, a paste or Backspace, takes the whole note, with its drawings, tables and code", async ({ page }) => {
+    const note = `${DRAWING}\n\n# Plan\n\n${TABLE}\n\n- one\n\n  \`\`\`js\n  a\n  \`\`\`\n\nWords.\n\n${DRAWING}\n`
+    const body = frameOf(page).locator(".ProseMirror")
+    for (const [how, written] of [["letter", "New note\n"], ["paste", "Pasted\n"], ["Backspace", "Typed after\n"]] as const) {
+      await show(page, note)
+      await clickAt(page, "Words.", 1)
+      await press(page, "ControlOrMeta+a")
+      if (how === "letter") await page.keyboard.type("New note")
+      else if (how === "paste") await pasteText(body, "Pasted")
+      else {
+        await press(page, "Backspace")
+        await expect.poll(async () => (await source(page)).trim()).toBe("")
+        await page.keyboard.type("Typed after")
+      }
+      await expect.poll(async () => (await source(page)).trim(), { message: how }).toBe(written.trim())
+      await expect(refused(page)).toHaveCount(0)
+    }
+  })
+
+  test("after Select All and a click, only the place clicked gets what is typed, even when the click is reported late", async ({ page }) => {
+    const note = `First.\n\n${DRAWING}\n\n${TABLE}\n\nLast.\n`
+    for (const [key, left] of [["x", "Laxst."], ["Backspace", "Lst."], ["Enter", "La\n\nst."]] as const) {
+      await show(page, note)
+      await clickAt(page, "First.", 1)
+      await press(page, "ControlOrMeta+a")
+      const release = await holdSelection(page)
+      await clickAt(page, "Last.", 2)
+      await press(page, key)
+      await release()
+      await expect.poll(() => source(page), { message: key }).toBe(note.replace("Last.", left))
+      await expect(refused(page)).toHaveCount(0)
+    }
+  })
+
+  test("a selection over a table and a drawing is deleted, and typing goes on there", async ({ page }) => {
+    await show(page, `First line.\n\n${TABLE}\n\n${DRAWING}\n\nLast line.\n`)
+    await clickAt(page, "First line.", 1)
+    await press(page, "End")
+    await press(page, "ArrowLeft", " line.".length)
+    // With Shift, a click selects from the caret to where it is.
+    await page.keyboard.down("Shift")
+    await clickAt(page, "Last line.", 4)
+    await page.keyboard.up("Shift")
+    await press(page, "Backspace")
+    await expect.poll(() => source(page)).toBe("First line.\n")
+    await page.keyboard.type("+last")
+    await expect.poll(() => source(page)).toBe("First+last line.\n")
+    await expect(refused(page)).toHaveCount(0)
+  })
+
+  test("of two drawings alike, one goes with the text around it, and the other can be deleted after it", async ({ page }) => {
+    await show(page, `First\n\n${DRAWING}\n\nMiddle\n\n${DRAWING}\n\nLast\n`)
+    await clickAt(page, "First", 2)
+    await page.keyboard.down("Shift")
+    await clickAt(page, "Middle", 3)
+    await page.keyboard.up("Shift")
+    await press(page, "Delete")
+    await expect.poll(() => source(page)).toBe(`Fidle\n\n${DRAWING}\n\nLast\n`)
+    await clickAt(page, "Last", 2)
+    await press(page, "Home")
+    await press(page, "Backspace", 2)
+    await expect.poll(() => source(page)).toBe("Fidle\n\nLast\n")
+    await expect(refused(page)).toHaveCount(0)
+  })
+
+  test("a code block in a list or a quote is deleted when selected, with a line to write on in its place", async ({ page }) => {
+    for (const [note, below, left, typed] of [
+      ["- one\n\n  ```js\n  a\n  ```\n\n  more\n- two\n", "more", "- one\n\n  more\n- two\n", "- one\n\n  New\n\n  more\n- two\n"],
+      ["> before\n>\n> ```js\n> a\n> ```\n>\n> after\n", "after", "> before\n> \n> after\n", "> before\n> \n> New\n> \n> after\n"],
+    ]) {
+      await show(page, note)
+      await clickAt(page, below, 1)
+      await press(page, "Home")
+      await press(page, "Backspace", 2)
+      await expect.poll(() => source(page)).toBe(left)
+      await page.keyboard.type("New")
+      await expect.poll(() => source(page)).toBe(typed)
+      await expect(refused(page)).toHaveCount(0)
+    }
+  })
+
+  test("a cut of a drawing or a table is refused, as the clipboard cannot hold it", async ({ page }) => {
+    const note = `First line.\n\n${TABLE}\n\nLast line.\n`
+    await show(page, note)
+    await clickAt(page, "Last line.", 1)
+    await press(page, "ControlOrMeta+a")
+    await press(page, "ControlOrMeta+x")
+    await expect(refused(page)).toContainText("This selection includes a drawing, table or component. Change it in Source.")
+    expect(await source(page)).toBe(note)
+  })
+
+  test("ticking a task while writing leaves the caret where it was, and the keyboard with it", async ({ page }) => {
+    await show(page, "- [ ] one\n- [ ] two\n\nWords.\n")
+    const box = (name: string) => frameOf(page).getByRole("checkbox", { name })
+    await clickAt(page, "Words.", 1)
+    await press(page, "End")
+    await page.keyboard.type(" A")
+    await box("one").click()
+    await page.keyboard.type("B")
+    await expect.poll(() => source(page)).toBe("- [x] one\n- [ ] two\n\nWords. AB\n")
+    // Beside the box, where its label takes the click.
+    const place = (await box("two").locator("xpath=..").boundingBox())!
+    await page.mouse.click(place.x + 1, place.y + 1)
+    await page.keyboard.type("C")
+    await expect.poll(() => source(page)).toBe("- [x] one\n- [x] two\n\nWords. ABC\n")
+    // From the keyboard, the box has it, and undo works there.
+    await box("one").focus()
+    await page.keyboard.press("Space")
+    await expect.poll(() => source(page)).toBe("- [ ] one\n- [x] two\n\nWords. ABC\n")
+    await expect(box("one")).toBeFocused()
+    await expect(refused(page)).toHaveCount(0)
+  })
+
   test("text pasted, or put in without a key, goes on a line after a selected table, drawing or divider", async ({ page }) => {
     for (const object of [TABLE, DRAWING, "***"])
       for (const how of ["paste", "insert"]) {
@@ -510,6 +650,19 @@ test.describe("in the app", () => {
     await press(page, "ControlOrMeta+z")
     await expect.poll(saved).toBe(note)
     await expect(blocks(page)).toHaveCount(3)
+    await expect(refused(page)).toHaveCount(0)
+  })
+
+  test("a whole note typed over, with a table and two drawings alike in it, comes back with one undo", async ({ page }) => {
+    const note = `Top\n\n${DRAWING}\n\n${TABLE}\n\n${DRAWING}\n\nWords.\n`
+    const { saved } = await open(page, note)
+    await clickAt(page, "Words.", 1)
+    await press(page, "ControlOrMeta+a")
+    await page.keyboard.type("New")
+    await expect.poll(async () => (await saved())?.trim()).toBe("New")
+    await press(page, "ControlOrMeta+z")
+    await expect.poll(saved).toBe(note)
+    await expect(blocks(page)).toHaveCount(5)
     await expect(refused(page)).toHaveCount(0)
   })
 

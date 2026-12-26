@@ -307,6 +307,24 @@ test('text refused while its field is open is no longer on its way, until more i
   expect(store.recovery).toEqual([{ value: 'Body {', reason: 'Refused.' }]);
 });
 
+test('text the note took but reads otherwise is no longer on its way, until more is typed', () => {
+  const sent: unknown[] = [], pending: boolean[] = [];
+  const store = new SourceDraftStore(message => sent.push(message), value => pending.push(value));
+  store.beginRender('session-test', 1); store.finishRender([{ ...region, baseline: 'Body' }]);
+  const type = (from: typeof region, value: string, baseline: string) => store.capture(from, { value, start: value.length, end: value.length, focused: true }, baseline);
+  type(region, 'Body\n more', 'Body');
+  store.queue({ ...body(), value: 'Body\n more' });
+  store.beginRender('session-test', 2, { fromRevision: 1, draftId: 1, patches: [{ from: 20, to: 24, insertLength: 10 }] });
+  const next = { from: 20, to: 30, expected: 'Body\n more' };
+  // Markdown leaves out the space that starts the line; the field still shows it.
+  type(next, 'Body\n more', 'Body\nmore');
+  store.finishRender([{ ...next, baseline: 'Body\nmore' }]);
+  expect(pending.at(-1)).toBe(false);
+  type(next, 'Body\n more!', 'Body\nmore');
+  expect(pending.at(-1)).toBe(true);
+  expect(sent).toHaveLength(1);
+});
+
 test('while the note is only being prepared nothing is sent, and it goes with the next version', () => {
   const { store, sent, pending, type, queue, at } = open();
   store.setTakes('later');
@@ -361,5 +379,72 @@ test('a title typed where there was none goes on in the property made for it', (
   store.finishRender([{ ...title, baseline: 'My' }]);
   expect(store.get(title)).toMatchObject({ value: 'My title', focused: true });
   expect(pending).toEqual([true]);
+  expect(store.recovery).toEqual([]);
+});
+
+test('a component\'s first text is found between its tags, on the line made for it', () => {
+  const { store, sent } = open([]);
+  const place = { from: 30, to: 32, expected: '\n\n' }, text = { from: 31, to: 36, expected: 'First' };
+  store.beginRender('session-test', 1); store.finishRender([{ ...place, baseline: '' }]);
+  store.capture(place, { value: 'First', start: 5, end: 5, focused: true }, '');
+  store.queue({ ...body(), ...place, value: 'First' }, 'First');
+  store.capture(place, { value: 'First!', start: 6, end: 6, focused: true }, '');
+  expect(store.beginRender('session-test', 2, { fromRevision: 1, draftId: 1, patches: [{ from: 30, to: 32, insertLength: 7, around: [1, 1] }] })).toBe('text');
+  expect(store.get(text, 'First')).toMatchObject({ value: 'First!', focused: true });
+  store.finishRender([{ ...text, baseline: 'First' }]);
+  // Cleared, nothing stands there: its place is all of the space between the tags.
+  store.capture(text, { value: '', start: 0, end: 0, focused: true }, 'First');
+  store.queue({ ...body(2), ...text, value: '' }, '');
+  store.beginRender('session-test', 3, { fromRevision: 2, draftId: 2, patches: [{ from: 31, to: 36, insertLength: 0 }] });
+  expect(store.get(place, '')).toMatchObject({ value: '', focused: true });
+  store.finishRender([{ ...place, baseline: '' }]);
+  expect(sent).toHaveLength(2);
+  expect(store.recovery).toEqual([]);
+});
+
+test('text the note took is not called interrupted by a change made elsewhere, and text it refused is', () => {
+  for (const outcome of ['noop', 'rejected'] as const) {
+    const { store, type, queue, change } = open();
+    type(20, 'Body', 'one \n two');
+    queue(20, 'Body', 'one \n two');
+    store.settle(1, outcome);
+    change([]);
+    expect(store.recovery.map(item => item.value)).toEqual(outcome === 'noop' ? [] : ['one \n two']);
+  }
+});
+
+test('each of the paragraphs typed in a component\'s text is known as a part of it, until they are shown', () => {
+  const { store, type, queue, at } = open();
+  type(20, 'Body', 'One\n\nTwo');
+  queue(20, 'Body', 'One\n\nTwo');
+  store.beginRender('session-test', 2, { fromRevision: 1, draftId: 1, patches: [{ from: 20, to: 24, insertLength: 8 }] });
+  expect([at([20, 'One']), at([25, 'Two']), at([40, 'End'])].map(region => store.splits(region))).toEqual([true, true, false]);
+  store.takeSplit([at([20, 'One']), at([25, 'Two'])]);
+  expect(store.splits(at([20, 'One']))).toBe(false);
+});
+
+test('an edit of the note\'s prose leaves what is typed in a cell where it is', () => {
+  const { store, at } = open();
+  store.capture(at([20, 'Body']), { value: 'Body 5', start: 6, end: 6, focused: true }, 'Body', true);
+  store.beginRender('session-test', 2, { fromRevision: 1, patches: [{ from: 3, to: 4, insertLength: 3 }] });
+  expect(store.cell(at([22, 'Body']), 'Body')).toMatchObject({ value: 'Body 5', focused: true });
+  store.finishRender([at([22, 'Body'])]);
+  expect(store.recovery).toEqual([]);
+});
+
+test('text of a field waits while an edit of the note itself is on its way, and goes for the version made with that', () => {
+  const sent: unknown[] = [], pending: boolean[] = [], note = { sending: true };
+  const store = new SourceDraftStore(message => sent.push(message), value => pending.push(value), () => note.sending);
+  store.beginRender('session-test', 1); store.finishRender([region]);
+  store.capture(region, { value: 'Body edited', start: 11, end: 11, focused: true }, 'Body');
+  store.queue(body());
+  expect(sent).toEqual([]);
+  expect(store.busy).toBe(true);
+  expect(pending).toEqual([true]);
+  // The answer to the note's own edit.
+  store.beginRender('session-test', 2, { fromRevision: 1, patches: [{ from: 3, to: 4, insertLength: 3 }] });
+  note.sending = false;
+  store.finishRender([{ ...region, from: 22, to: 26 }]);
+  expect(sent).toEqual([{ ...body(2), from: 22, to: 26, draftId: 1, open: true }]);
   expect(store.recovery).toEqual([]);
 });

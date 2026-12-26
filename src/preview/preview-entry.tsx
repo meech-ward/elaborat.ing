@@ -35,8 +35,8 @@ import {
 } from "react";
 import { createRoot } from "react-dom/client";
 import { createPortal, flushSync } from "react-dom";
-import { captureSourceDrafts, finishSourceDraftRender, onSourceDraftsIdle, queueComponentValueEdit, queueRangeEdit, sendOpenField, setSourceDraftContext, settleSourceDraft, sourceDraftsBusy, type DraftRegion } from './sourceDrafts';
-import { leaveFieldForHistory, returnToField } from './fieldHistory';
+import { captureSourceDrafts, finishSourceDraftRender, queueComponentValueEdit, queueRangeEdit, sendOpenField, setSourceDraftContext, settleSourceDraft, sourceDraftsBusy, takeTurnsWith, takenText, type DraftRegion } from './sourceDrafts';
+import { historyKey, holdKeyboard, leaveForHistory, returnFromHistory } from './fieldHistory';
 import { FluidEditor } from "./fluidEditor";
 import { clickToWrite } from "./blankClick";
 import { typeIn, typeInPlugin, type TypeIn } from "./typeIn";
@@ -303,6 +303,17 @@ window.addEventListener(
   },
   true,
 );
+// Undo and redo are the note's wherever in it the keyboard is, but for a text
+// field with typing of its own to take back: on a button or shown code, the
+// browser's would take back typing somewhere else on the page.
+window.addEventListener("keydown", (event) => {
+  const step = historyKey(event), { target } = event;
+  if (!step || event.defaultPrevented || !fluidEditor || isShownOnly() || !(target instanceof HTMLElement)) return;
+  if (target.isContentEditable || target.matches("textarea,input:not([type=checkbox],[type=radio],[type=button])")) return;
+  event.preventDefault();
+  leaveForHistory(target);
+  fluidEditor[step]();
+});
 // An Escape no control in the note used is passed up too: outside the frame
 // it stops attaching a comment to text. The note's text (ProseMirror) marks
 // every Escape as handled, so only a control's use counts, such as a field
@@ -990,6 +1001,7 @@ async function renderDocument(pending: PendingRender): Promise<void> {
           {
             codeFences: true,
             busy: sourceDraftsBusy,
+            sendField: sendOpenField,
             plugins: [
               typeInPlugin,
               componentPopup({
@@ -1003,13 +1015,14 @@ async function renderDocument(pending: PendingRender): Promise<void> {
         ));
         setObjectHooks({
           typed: () => editor.takeTypedCode(),
-          history: (direction, field) => {
-            if (field) leaveFieldForHistory(field);
-            editor[direction]();
+          history: (direction, field, steps) => {
+            const taken = direction === "undo" ? steps.leave() : null;
+            leaveForHistory(field);
+            editor[direction](taken === null ? undefined : () => takenText(field, taken));
           },
           leave: (element, where) => editor.leaveObject(element, where),
         });
-        onSourceDraftsIdle(() => editor.resume());
+        takeTurnsWith(editor);
       }
       if (!fluidContent || runtimeKey !== pending.fluid.runtimeKey) {
         const modules = pending.modules ?? [];
@@ -1062,6 +1075,7 @@ async function renderDocument(pending: PendingRender): Promise<void> {
       // parent sends marks again only when they change.
       const marksKept = !(whole && (whole.reset || whole.epoch !== shownEpoch)) && commentMarks !== null && commentMarks.revision === editor.shownRevision;
       shownEpoch = projection.epoch;
+      const giveKeyboardBack = holdKeyboard();
       flushSync(() => {
       captureSourceDrafts();
       const own = setSourceDraftContext(pending.session, pending.revision, takes, pending.authoring?.editAck, pending.slots);
@@ -1093,7 +1107,8 @@ async function renderDocument(pending: PendingRender): Promise<void> {
           editor.view.focus();
       } else if (!pending.focusHandoff?.capture) savedFocusLease.cancel();
       finishSourceDraftRender(props);
-      if (whole?.selection) returnToField(!editor.view.state.doc.eq(shown.doc));
+      if (whole?.selection || whole?.reset) returnFromHistory(!editor.view.state.doc.eq(shown.doc));
+      giveKeyboardBack();
       restoreReadingPosition(editor.view, reading);
       // Writing in stops with the document it was writing into.
       if (editor.view.state.doc !== shown.doc) {

@@ -190,6 +190,39 @@ function journeys() {
 
 journeys()
 
+// Split keeps the pane the person was in and adds the other one.
+test.describe("the pane Split adds shows the text the other one is at", () => {
+  test.use({ viewport: { width: 1400, height: 800 } })
+
+  test("from Rendered, at its top or at its caret", async ({ page }) => {
+    await openNote(page)
+    await page.locator(FRAME).hover()
+    await page.mouse.wheel(0, 1500)
+    await expect.poll(() => firstParagraphInFrame(page)).toBeGreaterThan(10)
+    await page.waitForTimeout(300)
+    const top = await firstParagraphInFrame(page)
+    await showView(page, "Split")
+    await expect.poll(() => sourceShows(page, `Paragraph ${top} of`)).toBe(true)
+
+    await showView(page, "Rendered")
+    await caretInRendered(page, 45, 0)
+    await showView(page, "Split")
+    await expect.poll(() => sourceShows(page, "Paragraph 45 of")).toBe(true)
+    // The added pane does not take the keyboard.
+    await expect(sourceEditor(page).locator("textarea, .native-edit-context").first()).not.toBeFocused()
+  })
+
+  test("from Source, at its top", async ({ page }) => {
+    await openNote(page)
+    await showView(page, "Source")
+    await scrollSource(page, async () => (await firstParagraphInSource(page)) > 30)
+    const top = await firstParagraphInSource(page)
+    await showView(page, "Split")
+    await expect.poll(() => inFrameView(paragraph(page, top))).toBe(true)
+    await expect(frameOf(page).getByRole("textbox", { name: "Rendered document" })).not.toBeFocused()
+  })
+})
+
 test.describe("on a phone", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
   journeys()

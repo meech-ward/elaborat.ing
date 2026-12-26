@@ -57,7 +57,7 @@ test("a drawing is chosen from the project's drawings, then typing goes on after
   expect(await save()).toBe('# Plan\n\n<Drawing src="drawings/plan.excalidraw" />after')
 })
 
-test("a note is embedded from the project's notes, and its title is next", async ({ page, appErrors }) => {
+test("a note is embedded from the project's notes, with no made-up title", async ({ page, appErrors }) => {
   const { save } = await openNote(page, appErrors, { "notes/details.mdx": "Details\n", "notes/risks.md": "Risks\n" })
   await page.keyboard.type("<Docum")
   await expect(suggestion(page, "Document")).toBeVisible()
@@ -68,8 +68,8 @@ test("a note is embedded from the project's notes, and its title is next", async
   await page.keyboard.press("ArrowDown")
   await page.keyboard.press("Enter")
   await expect(suggestions(page)).toHaveCount(0)
-  await page.keyboard.type("Risks")
-  expect(await save()).toBe('# Plan\n\n<Document src="notes/risks.md" title="Risks" defaultCollapsed />')
+  await page.keyboard.type("after")
+  expect(await save()).toBe('# Plan\n\n<Document src="notes/risks.md" defaultCollapsed />after')
 })
 
 test("with no drawings in the project, the example path is selected to type over", async ({ page, appErrors }) => {

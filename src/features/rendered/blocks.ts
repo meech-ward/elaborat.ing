@@ -17,6 +17,16 @@ export type BlockMap = {
 export const gapOffset = (source: string, offset: number) =>
   offset + (source.startsWith("\r\n\r\n", offset) ? 4 : 2);
 
+/**
+ * Where the empty paragraph is that the blank lines ending `source` make. An
+ * empty line takes two line breaks, and one more is the note's last, which
+ * stays its last when text is typed there.
+ */
+export const lastGap = (source: string) => {
+  const breaks = /(?:\r?\n[ \t]*)*$/.exec(source)![0].match(/\r?\n[ \t]*/g) ?? [];
+  return source.length - (breaks.length > 2 && breaks.length % 2 ? breaks.at(-1)!.length : 0);
+};
+
 /** Only parser-proven, ordinary text blocks get structural authority. */
 export function collectBlocks(tree: unknown, source: string): BlockMap {
   const root = tree as Node;
@@ -147,7 +157,7 @@ export function collectBlocks(tree: unknown, source: string): BlockMap {
     /^\s*$/.test(source.slice(previousEnd)) &&
     source.slice(previousEnd).includes("\n\n")
   )
-    gap(source.length);
+    gap(lastGap(source));
   function gap(offset: number) {
     blocks.push({
       id: `gap:${offset}`,

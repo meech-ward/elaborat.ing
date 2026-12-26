@@ -314,7 +314,8 @@ const fluidSelection = z.object({
 });
 export const fluidSyntaxHintSchema = z.union([
   z.strictObject({ delimiter: z.enum(["*", "_", "**", "__"]) }),
-  z.strictObject({ marker: z.enum(["-", "*", "+"]) }),
+  // A bullet, or what follows a list's numbers.
+  z.strictObject({ marker: z.enum(["-", "*", "+", ")"]) }),
 ]);
 export type FluidSyntaxHint = z.infer<typeof fluidSyntaxHintSchema>;
 export const fluidRenderSchema = z.object({
@@ -340,6 +341,11 @@ export const fluidRenderSchema = z.object({
    * place of its own and redoes on it the edits made since.
    */
   nearest: z.optional(z.boolean()),
+  /**
+   * The note is the one the frame has, and only its components were prepared
+   * again. An edit sent meanwhile was left as it was: the frame sends it again.
+   */
+  again: z.optional(z.boolean()),
   /**
    * The document is a newer saved version that added to the end of the one
    * on screen (such as an agent's section): the position where the added
@@ -380,7 +386,7 @@ const authoringFields = {
   }))),
   availableResourcePaths: z.array(z.string().check(z.maxLength(512))),
   focus: z.optional(whole),
-  /** Rebase permission for this exact accepted local rendered edit only. */
+  /** Rebase permission for this exact accepted local rendered edit only. Without a draft's id it was made in the note's prose. */
   editAck: z.optional(z.strictObject({
     fromRevision: whole,
     draftId: z.optional(whole),
@@ -388,6 +394,8 @@ const authoringFields = {
       from: whole,
       to: whole,
       insertLength: whole,
+      /** How much of what was inserted stands before and after the text itself: the lines a component's first text takes. */
+      around: z.optional(z.tuple([whole, whole])),
     })).check(z.maxLength(256)),
   })),
 };
@@ -700,6 +708,10 @@ const frameRectSchema = z.strictObject({
 });
 export type FrameRect = z.infer<typeof frameRectSchema>;
 
+/** A text of the note, by its range in the source, with what a field held in its place. */
+const takenTextSchema = z.strictObject({ from: whole, to: whole, expected: z.string(), value: z.string() });
+export type TakenText = z.infer<typeof takenTextSchema>;
+
 /** Child -> parent: result or edit messages. */
 /** The edit's field is still open: one that came too late for its version of the note is sent again for the next. */
 const stillOpenField = z.optional(z.boolean());
@@ -762,6 +774,8 @@ export const childMessageSchema = z.discriminatedUnion("kind", [
     revision: whole,
     epoch: whole,
     direction: z.enum(["undo", "redo"]),
+    /** Undo went on from a field: what was typed there and taken back, for redo to bring back (takenText.ts). */
+    taken: z.optional(takenTextSchema),
   }),
   // Enter after a typed code fence opening (```js): make the paragraph at
   // `pos` a code block. The parent checks the paragraph in its own projection.
@@ -1039,10 +1053,14 @@ export type ChildMessage = z.infer<typeof childMessageSchema>;
  * - `drop`: an acknowledgement or render error, which the newer render
  *   replaces, or one that is never stale (`ANY_REVISION`);
  * - `refusal`: the frame refused a command, and its message still says why;
+ * - `history`: undo or redo, which steps through the note's own history and
+ *   says nothing about the revision the frame has, so it is done;
  * - `lost-edit`: an edit made against the older revision, which is lost.
  */
-export function staleChildMessage(kind: ChildMessage["kind"]): "status" | "drop" | "refusal" | "lost-edit" {
+export function staleChildMessage(kind: ChildMessage["kind"]): "status" | "drop" | "refusal" | "history" | "lost-edit" {
   switch (kind) {
+    case "fluid-history":
+      return "history";
     case "source-draft-pending":
     case "fluid-pending":
       return "status";

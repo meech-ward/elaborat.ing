@@ -1,5 +1,6 @@
 import { useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
-import { undoInNote } from './authoring';
+import { historyInNote } from './authoring';
+import { FieldSteps, historyKey } from './fieldHistory';
 import { captureSourceDraft, drawingSourceDrafts, getSourceDraft, goingSourceDraft, onSendField, restoreSourceDraft, typedNumber, type DraftRegion } from './sourceDrafts';
 
 /**
@@ -21,13 +22,21 @@ export function LiteralField({ value, label, region, number = false, onCommit, o
   const kept = region && getSourceDraft(region, value);
   const [text, setText] = useState(kept?.value ?? value);
   const input = useRef<HTMLInputElement>(null);
-  const typed = useRef(false);
+  const [steps] = useState(() => new FieldSteps(text));
+  /** A word is being composed (an IME): not text yet. `send`: the text is asked for, and goes once the word is done. */
+  const composing = useRef<'no' | 'yes' | 'send'>('no');
   const written = (now: string) => number ? String(typedNumber(now) ?? value) : now;
   /** The text the note has, or gets from here next. */
   const noted = () => (region && goingSourceDraft(region)) ?? value;
   const send = (now: string) => {
+    if (composing.current !== 'no') {
+      composing.current = 'send';
+      return;
+    }
     const next = written(now);
-    if (next !== noted()) onCommit(next);
+    if (next === noted()) return;
+    onCommit(next);
+    steps.sent();
   };
   const restore = useEffectEvent(() => { if (input.current && region) restoreSourceDraft(input.current); });
   useLayoutEffect(() => restore(), []);
@@ -49,12 +58,21 @@ export function LiteralField({ value, label, region, number = false, onCommit, o
     autoFocus={onClose && !kept}
     value={text}
     onChange={event => {
-      typed.current = true;
+      steps.heard(event.nativeEvent, event.currentTarget.value);
       setText(event.currentTarget.value);
       captureSourceDraft(event.currentTarget);
     }}
+    onCompositionStart={() => { composing.current = 'yes'; }}
+    onCompositionEnd={event => {
+      const asked = composing.current === 'send';
+      composing.current = 'no';
+      if (!asked) return;
+      captureSourceDraft(event.currentTarget);
+      send(event.currentTarget.value);
+    }}
     onBlur={event => {
       if (drawingSourceDrafts()) return;
+      composing.current = 'no';
       const now = event.currentTarget.value;
       captureSourceDraft(event.currentTarget);
       send(now);
@@ -75,10 +93,11 @@ export function LiteralField({ value, label, region, number = false, onCommit, o
         field.value = noted();
         field.blur();
       }
-      // With nothing typed here since it opened or was saved, undo is the note's.
-      if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'z' && !typed.current) {
+      const step = historyKey(event), whose = step && steps.next(step);
+      if (step && whose !== 'browser') {
         event.preventDefault();
-        undoInNote();
+        if (whose === 'send') send(field.value);
+        historyInNote(step, field, steps);
       }
     }}
   />;

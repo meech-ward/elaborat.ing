@@ -866,16 +866,10 @@ matters.
   elsewhere could still be lost before the browser reports that click:
   `adoptDOMCaret` in `src/preview/fluidEditor.ts` leaves node selections
   alone. Not reproduced.
-- If the first click into a note is reported more than 20 ms late,
-  ProseMirror's check after focus writes the old selection back over it; the
-  workaround catches up only when keys were pressed since focus.
 - A code fence typed at the end of a note whose source ends in a line break
   leaves an empty line above the new code block in Rendered.
   `codeFenceFromParagraph` in `src/features/rendered/fluidProjection.ts` could
   drop the extra line break as `componentFromParagraph` does.
-- Every Document inserted in a note is titled "Details", because the catalog's
-  template says so. Without a title its header shows the file's path
-  (`src/preview/DocumentEmbed.tsx`), which says more.
 - A delete or a format change in a note's Rendered view that leaves italics
   or bold ending in a quote or other punctuation right before a letter writes
   that letter as a numeric reference (`*"*&#116;hese`, `**(two)**&#116;hree`):
@@ -884,10 +878,6 @@ matters.
 - A delete in a note's Rendered view from plain text into italics that leaves
   them starting with a space writes it as a reference (`*&#32;italic*`), which
   holds it exactly; ` *italic*` would read better.
-- Enter at the start of a later paragraph of a quote whose earlier paragraph
-  spans several lines now writes the empty paragraph between the two quotes
-  (`> one\n> two\n\n\n\n> three`), but no test covers it. Add one through
-  `prepareFluidTransaction`, in md and mdx.
 - In a note's Rendered view, Enter right before a space inside italics or
   bold writes the space as a reference (`*&#32;two*`), which holds it exactly;
   `*two*` would read better, but the editor would then take a document
@@ -898,9 +888,6 @@ matters.
   "Rejected stale view request; source has changed." (`onError` in
   `src/features/rendered/RenderedEditor.tsx`); the plain "Edit not applied:"
   notice is for edits.
-- Switching a note from Source or Rendered to Split doesn't carry the caret
-  or the text at the top to the pane that appears, as switching between
-  Source and Rendered does (WorkspaceSession's `showMode`).
 - An edit that would move a multi-line island (a code block, a component) in
   a quoted list, or in a list item indented with a tab, is refused:
   `islandCopy` (`src/features/rendered/fluidProjection.ts`) has no exact copy
@@ -921,17 +908,6 @@ matters.
   `- alpha\n\n  - beta\n\n- gamma` becomes `alpha\n\n- beta\n- gamma`, since
   the style comes from the one-item nested list. Keep it loose when the
   original list was.
-- A line break inside bold or italics is written by closing the formatting
-  around it (`**alpha**\\\n**bravo**`, `inlineSource` in
-  `fluidProjection.ts`), where `**alpha\\\nbravo**` reads back the same. A
-  line break has no formatting either, so Shift+Enter inside a link that
-  spans a soft line break makes two links.
-- **Done.** Typing in Rendered preserves soft line breaks entered in Source,
-  including inside bold text. Chromium and Firefox saved and reopened the
-  original newline. Browser checks also cover CRLF, explicit hard breaks,
-  multiline plain-text paste and formatted HTML paste.
-- Typing right after a soft line break that has a space before it can make
-  it a hard break, and the edit is refused.
 - After a held line break (Shift+Enter at the end of a line), Home, PageUp
   and the arrow keys with Alt, Ctrl or Meta take the break out, then move from
   the end of the line above.
@@ -939,21 +915,6 @@ matters.
   quote (HTML, a table, JSX, math) beside a paragraph in a list item writes a
   blank line between them, which makes the list loose (`followsTightly` in
   `fluidProjection.ts`).
-- Bold, italics or strikethrough over a selection that includes an inline
-  island (an image, a component) is refused by the range check on format
-  steps. Decide whether formatting may be written around islands; if so,
-  allow it in `prepareFluidTransaction`, with tests.
-- Pasting text that ends in a space and a `#` at the end of an ATX heading
-  (`x #`) is refused: `encodeProseText` (`src/features/document/index.ts`)
-  escapes a block marker only at the start of an inserted string, so the `#`
-  reads as the heading's closing sequence. Escape a trailing `#` run after a
-  space when an insert ends a heading; the frame's `#` exception in
-  `typedTogether` can then go.
-- Two Ctrl+Z presses with no wait between them in Rendered can drop the
-  second undo (about 1 run in 4): `FluidEditor` posts the second
-  `fluid-history` before the first one's reset render arrives, with the old
-  epoch, and the app ignores it. Hold history requests in the frame until the
-  reset arrives, or let the app take one from the epoch it just replaced.
 - In Chromium, Home or ArrowLeft before an image at the start of a line puts
   the caret inside the image island's hidden controls, so typing there does
   nothing. Keep the caret out of an island's inactive controls in the frame.
@@ -973,15 +934,9 @@ matters.
   the regions in a registry in the frame, and give the controls of Counter,
   Callout and custom components a slot selector that ignores offsets, which
   they need only to commit.
-- In a note's Rendered view, a selection of text that includes a drawing, table
-  or component cannot be deleted or typed over, and one inside a list or a quote
-  cannot be deleted. The notice says to change it in Source. Decide whether a
-  whole selection should go, as one undo step.
-- In a note's Rendered view, Enter at the end of a second paragraph of a list
-  item that has a nested list under it is refused.
-- Letters typed right after a click on a task's checkbox in a note's Rendered
-  view go nowhere: the checkbox has the keyboard. Put the caret in the task's
-  text.
+- In a note's Rendered view, a drawing, table, component or code block cannot be
+  cut, alone or in a selection: a copy holds only its place. Put its source on
+  the clipboard, so that it can be copied, cut and pasted.
 - In a note's Rendered view, Escape in a component's text takes back what was
   typed there since it was last saved or left. A table cell and a code block
   keep it.
@@ -993,16 +948,10 @@ matters.
   pasted web table loses its cells, `<pre>` becomes one line of inline code,
   and in Chromium plain text that starts with blank lines, or has several in a
   row, is refused whole. Fix the refusal first.
-- In a note's Rendered view, `## ` typed in front of a heading's words, `[ ] `
-  in a plain paragraph, `1) ` and `# ` in a list item stay as typed. They could
-  be shortcuts too.
 - In a note's Rendered view, bold beside italics that end in punctuation, with
   no space between (`**a?***b*`), refuses some edits at the place they touch.
-- Enter at the end of a note whose source ends in a line break drops that line
-  break, and a line added above the first block leaves blank lines at the top.
-  Only Source shows it.
-- Pasting text with line breaks into a table cell is refused, as a cell is
-  one line of the note; the frame could turn the line breaks into spaces.
+- A line added above a note's first block leaves blank lines at the top of its
+  source. Only Source shows it.
 - After an image is inserted, and after a reload straight into Rendered, the
   workbench reads the pixels after the note's first render, so the picture
   still pushes the note down when they come: a whole render carries sizes
@@ -1010,11 +959,6 @@ matters.
   preview over with the edit, keep previews across a reload, or give sizes
   from the image file's metadata (`WorkspaceSession.tsx`,
   `RenderedEditor.tsx`).
-- When `WorkspaceSession`'s image effect fails (for example
-  `parseImageReferences` throws on MDX that does not parse while Source is
-  typed in), it gives the rendered view an empty image set, and the frame's
-  pictures go, keeping their boxes, until the note parses again. Keep the
-  last pixels instead.
 - An embedded document's header gets its Open separately and Save document
   buttons only at the first expansion, which reflows the header row
   (`src/preview/DocumentEmbed.tsx`).
@@ -1103,6 +1047,30 @@ matters.
 
 ## Done
 
+- What is typed or pasted in Rendered is in the source as it is, without
+  backslashes, where Markdown reads it as text. Fewer edits are refused: bold,
+  italics, strikethrough and Heading go over a line break, formatting goes over
+  an image in a line, Code goes on a web address and on wrapped text, an emoji
+  goes beside bold text that ends in "!", and the empty line under a table takes
+  a heading or a list. Shift+Enter and formatting keep a list's indentation and a
+  quote's markers on the next line. What is written at a note's end leaves no
+  blank line and keeps the last line break. The first click into a note places the
+  caret also when the browser is late to report it; the caret went back to the top.
+  `fluidProjection.test.ts` covers the edits in md and mdx,
+  `rendered-editing.spec.ts` the typing and the click.
+
+- Rendered takes Enter at either end of a line the source wraps, and over text
+  beside one, and a space at the end of a line that already ended in one. A
+  quote or list written again keeps the lines of its other text as they are:
+  Enter in a wrapped quote with bold text was refused, and each letter typed at
+  the end of bold text in a wrapped list item indented its next line further.
+  Undo and redo pressed faster than a long note is checked each take a step.
+  Text pasted into a table cell goes in as one line. The pane Split adds shows
+  the text the other one is at, and a note's pictures stay while its source does
+  not parse for a moment. `fluidLists.test.ts` covers the edits in md and mdx;
+  the rendered editing, undo, place and smoothness browser tests and
+  `images.spec.ts` cover the rest.
+
 - Save in Rendered stores the code, component text, titles, strings and numbers
   still being typed, and typing goes on in the same place. Code goes in the note
   at each pause. Undo selects the drawing or table it brings back, and leaves the
@@ -1111,6 +1079,16 @@ matters.
   clicked first takes what is typed. `rendered-save-typed.spec.ts`,
   `rendered-every-key.spec.ts`, `rendered-undo.spec.ts` and
   `sourceDrafts.test.ts` cover it.
+
+- Undo and redo in a component's fields and code change nothing elsewhere in the
+  note, and work with the keyboard on a button or shown code. They take back
+  Tab, a line break and a paste there. A second Save while the first is on its
+  way counts, in drawings and diagrams too, and so does one right after Enter
+  makes a code block. A word composed in a title is stored once. The keyboard
+  stays on the next control when a component is made anew, and in a field whose
+  text someone else changes. "Load the saved version" asks about text still being
+  typed. `rendered-fields.spec.ts` covers it, with a second Save in
+  `drawing-editing.spec.ts` and `diagram-editing.spec.ts`.
 
 - A note opens in Rendered when a list or a quote wraps inline code onto another
   line, or a quote's wrapped line starts with an escaped ">". Before, it showed

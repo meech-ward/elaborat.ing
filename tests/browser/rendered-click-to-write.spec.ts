@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "./fixtures.ts"
 import { fakeSupabase, person, signedIn } from "./fake-supabase.ts"
-import { accepted, clickAt, frameOf, load, openHarness, press, revision, selection, source } from "./rendered-support.ts"
+import { accepted, clickAt, frameOf, load, openHarness, point, press, revision, selection, source } from "./rendered-support.ts"
 import { APP_URL } from "./urls.ts"
 import { showView } from "./views.ts"
 
@@ -142,12 +142,43 @@ test.describe("in a note", () => {
     expect(await source(page)).toBe(note)
   })
 
+  test("a drag into a table keeps its selection when the browser is slow to report it", async ({ page }) => {
+    await load(page, `Intro words.\n\n${TABLE}\n`, "mdx", "Intro words.")
+    const under = await underNote(page)
+    const words = (await blocks(page).nth(0).boundingBox())!
+    // A busy browser: the check ProseMirror makes 20 ms after the press runs
+    // once the drag is over the table, and only then is the selection reported.
+    await frameOf(page).locator("body").evaluate(() => {
+      const timer = window.setTimeout
+      window.setTimeout = ((run: () => void, ms?: number) => timer(run, ms === 20 ? 500 : ms)) as typeof window.setTimeout
+      const hold = (event: Event) => event.stopImmediatePropagation()
+      window.addEventListener("selectionchange", hold, true)
+      window.addEventListener("pointerdown", () => timer(() => {
+        window.removeEventListener("selectionchange", hold, true)
+        document.dispatchEvent(new Event("selectionchange"))
+      }, 700), { once: true })
+    })
+    await page.mouse.move(words.x + 5, words.y + 10)
+    await page.mouse.down()
+    await page.mouse.move(under.x, under.y, { steps: 25 })
+    await page.waitForTimeout(900)
+    await page.mouse.up()
+    await page.waitForTimeout(200)
+    expect((await selection(page)).collapsed).toBe(false)
+    await expect(blocks(page)).toHaveCount(2)
+  })
+
   for (const [typed, written] of [
     ["## Plan", "## Plan"],
     ["- one", "- one"],
     ["1. one", "1. one"],
+    ["1) one", "1) one"],
     ["> said", "> said"],
     ["- [ ] do", "- [ ] do"],
+    ["[ ] do", "- [ ] do"],
+    ["[] do", "- [ ] do"],
+    ["[x] done", "- [x] done"],
+    ["> [ ] do", "> - [ ] do"],
   ] as const) {
     test(`"${typed}" typed on the new line is Markdown`, async ({ page }) => {
       await show(page, `${TABLE}\n`)
@@ -157,6 +188,26 @@ test.describe("in a note", () => {
       await expect(refused(page)).toHaveCount(0)
     })
   }
+
+  test("marks typed in front of a heading's words, or on a heading with none, set its level", async ({ page }) => {
+    const heading = (level: number) => frameOf(page).getByRole("heading", { level })
+    await load(page, "# Plan *now* or not\n\nBody.\n", "mdx", "Body.")
+    await heading(1).click()
+    await press(page, "Home")
+    await page.keyboard.type("### ")
+    await expect(heading(3)).toHaveText("Plan now or not")
+    await page.keyboard.type("The ")
+    await expect.poll(() => source(page)).toBe("### The Plan *now* or not\n\nBody.\n")
+    // Marks further on are text.
+    await press(page, "End")
+    await page.keyboard.type(" # 1")
+    await expect.poll(() => source(page)).toMatch(/^### The Plan \*now\* or not \\?# 1\n/)
+    await show(page, `${TABLE}\n`)
+    await clickUnder(page)
+    await page.keyboard.type("# ## Later")
+    await expect.poll(() => source(page)).toBe(`${TABLE}\n\n## Later\n`)
+    await expect(refused(page)).toHaveCount(0)
+  })
 
   test("Enter after a heading goes to the empty line under it", async ({ page }) => {
     const note = "# Title\n\n\n\nBody.\n"
@@ -264,6 +315,26 @@ test.describe("in a note", () => {
     await expect.poll(() => source(page)).not.toContain("Words.")
     await page.keyboard.type("New.")
     await expect.poll(() => source(page)).toBe(`${DRAWING}\n\nNew.\n\n\n\nMore.\n`)
+    await expect(refused(page)).toHaveCount(0)
+  })
+
+  test("three slow clicks, or four quick ones, select one line's text and nothing of the next", async ({ page }) => {
+    await load(page, "One.\n\nTwo words.\n\nThree.\n", "md", "Two words.")
+    const at = await point(page, "Two words.", 1)
+    await page.mouse.move(at.x, at.y)
+    // As where the system waits longer than ProseMirror does for the next click.
+    for (const clickCount of [1, 2, 3]) {
+      if (clickCount > 1) await page.waitForTimeout(600)
+      await page.mouse.down({ clickCount })
+      await page.mouse.up({ clickCount })
+    }
+    await page.keyboard.type("Slow.")
+    await expect.poll(() => source(page)).toBe("One.\n\nSlow.\n\nThree.\n")
+    await page.mouse.click(at.x, at.y, { clickCount: 4 })
+    await press(page, "Backspace")
+    await expect.poll(() => source(page)).not.toContain("Slow.")
+    await page.keyboard.type("Quick.")
+    await expect.poll(() => source(page)).toBe("One.\n\nQuick.\n\nThree.\n")
     await expect(refused(page)).toHaveCount(0)
   })
 

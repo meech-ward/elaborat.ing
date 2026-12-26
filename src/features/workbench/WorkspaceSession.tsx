@@ -352,9 +352,13 @@ export function WorkspaceSession({
   // A module saved in another tab, or brought in by sync, rebuilds the components.
   // Unsaved edits (a draft's text, or a draft that starts or ends) never change a saved module.
   const subscribeToStore = useCallback((listener: () => void) => client.subscribe((change) => { if (change === "files") listener(); }), [client]);
-  // Typing in the rendered view compiles the note's components once it
-  // pauses. An embedded copy of the note would wait for them to show the edit.
-  const shownByRendered = renderedEdit === (reviewSnapshot.document ?? snapshot) && !embeddedViews.some(embed => embed.active !== false);
+  // Typing in the rendered view, here or where the note is embedded, compiles
+  // its components once it pauses, whether or not a save came between: a save
+  // leaves the text as it is. Another copy on screen would wait for them to
+  // show the edit.
+  const renderedViews = (active && view !== "source" ? 1 : 0) + embeddedViews.filter(embed => embed.active !== false).length;
+  const shownByRendered = renderedEdit !== null && renderedEdit.docId === viewDocument.docId && renderedEdit.revision === viewDocument.revision &&
+    renderedEdit.text === viewDocument.text && renderedViews < 2;
   const componentState = useComponentEnvironment(viewDocument.text, viewDocument.format === 'mdx' && (active || previewActive), loadComponentSource, componentGeneration, subscribeToStore, viewDocument.docId, shownByRendered);
   // In a project shared with the person, custom components run only once they choose to.
   const customCode = useCustomCodePolicy();
@@ -488,7 +492,9 @@ export function WorkspaceSession({
     })().catch(() => {
       if (!live) return;
       imagesRead.current = null;
-      show(NO_IMAGES);
+      // Source that does not parse yet says nothing about its pictures: the
+      // note's last ones stay, and only another note's go.
+      if (imageOwner.current.client !== client || imageOwner.current.identity !== viewDocument.docId) show(NO_IMAGES);
     });
     return () => { live = false; controller.abort(); };
   }, [previewActive, client, initial.path, viewDocument.docId, viewDocument.text, viewDocument.format, imageModuleSources, imageGeneration]);
@@ -612,7 +618,8 @@ export function WorkspaceSession({
   const pendingMode = useRef<Mode | null>(null);
   // Switching between Source and Rendered keeps the person's place: the view
   // shown takes the caret or selection from the other, or the text at its top
-  // (NotePlace). Source shows once Rendered has said where it is; Rendered
+  // (NotePlace). The view Split adds only comes to the same text: the keyboard
+  // stays in the one already there. Source shows once Rendered has said where it is; Rendered
   // shows Source's place once it has the note's current text.
   // A note that followed a move made elsewhere opens where they were.
   const [renderedPlace, setRenderedPlace] = useState<NotePlace | null>(() => placeIn(opening, "rendered"));
@@ -626,13 +633,15 @@ export function WorkspaceSession({
   const showMode = useCallback((next: Mode) => {
     const asked = ++placeAsked.current;
     const from = shownView.current;
-    setRenderedPlace(from === "source" && next === "rendered" ? (editorApi.current?.place() ?? null) : null);
+    const beside = (place: NotePlace | null): NotePlace | null =>
+      next === "split" && place && "selection" in place ? { top: Math.min(place.selection.anchor, place.selection.head) } : place;
+    setRenderedPlace(from === "source" && next !== "source" ? beside(editorApi.current?.place() ?? null) : null);
     const show = (place: NotePlace | null) => {
-      sourcePlace.current = place;
+      sourcePlace.current = beside(place);
       setMode(next);
     };
     const rendered = renderedApi.current;
-    if (from !== "rendered" || next !== "source" || !rendered) {
+    if (from !== "rendered" || next === "rendered" || !rendered) {
       show(null);
       return;
     }
@@ -686,7 +695,11 @@ export function WorkspaceSession({
     }
   }, [holdUnload, showMode]);
   const handleRenderedPending = useCallback((pending: boolean) => handleViewPending("standalone", pending), [handleViewPending]);
-  const savingRef = useRef(false);
+  /** The save on its way, which tells whether it stored the file. */
+  const savingRef = useRef<Promise<boolean> | null>(null);
+  /** The open file as of the latest render or save: a save that waited for another goes on from the version that one made. */
+  const fileNow = useRef(openFile);
+  useLayoutEffect(() => { fileNow.current = openFile; }, [openFile]);
   const pendingOperation = useRef(0);
   const locked = blocked || Boolean(readOnly && !(review && commenter));
   useLayoutEffect(() => { frozen.current = locked; }, [locked]);
@@ -700,7 +713,7 @@ export function WorkspaceSession({
   useLayoutEffect(() => {
     onOperationSession?.(initial.path, {
       state: () => ({dirty:store.snapshot().dirty || heldSuggestions(localReview?.snapshot()), suggesting:heldSuggestions(localReview?.snapshot()), pending:renderedPendingRef.current || pendingOperation.current > 0 || Boolean(localReview?.snapshot().busy),
-          choosing:choosing.current, editing:performance.now() - editedAt.current < EDITING_PAUSE_MS, saving:savingRef.current || openFile.save.stage === "saving",
+          choosing:choosing.current, editing:performance.now() - editedAt.current < EDITING_PAUSE_MS, saving:savingRef.current !== null || openFile.save.stage === "saving",
           reconciled:openFile.baseRevision !== null && openFile.save.stage !== "conflict" && openFile.serverChanged === null}),
       freeze: () => { frozen.current = true; },
       release: () => { frozen.current = locked; },
@@ -1234,8 +1247,9 @@ export function WorkspaceSession({
     }
   }, [localReview, switchMode]);
 
+  /** Save the open file as its next version, or over the version `overwrite` someone else saved. */
   const doWrite = useCallback(
-    async (target: string, expectedRevision: string | null, verb: string): Promise<boolean> => {
+    async (overwrite?: string): Promise<boolean> => {
       settle();
       const identity = store.snapshot().docId;
       if (frozen.current) return false;
@@ -1245,8 +1259,18 @@ export function WorkspaceSession({
         if (frozen.current || store.snapshot().docId !== identity) return false;
       }
       if (localReview?.snapshot().review) return keepReview();
-      if (savingRef.current) return false;
-      savingRef.current = true;
+      // Pressed while a save is on its way: what that one left out goes next.
+      while (savingRef.current) {
+        if (!(await savingRef.current) || frozen.current || store.snapshot().docId !== identity) return false;
+        if (!store.snapshot().dirty) return true;
+      }
+      const target = saveTarget(fileNow.current);
+      if (target === null) return false;
+      const expectedRevision = overwrite ?? fileNow.current.baseRevision;
+      const verb = overwrite !== undefined ? "Overwrote" : fileNow.current.path ? "Saved" : "Created";
+      let stored = false;
+      let settled: (stored: boolean) => void = () => {};
+      savingRef.current = new Promise((resolve) => { settled = resolve; });
       // Capture the document identity with the text: completion below must
       // settle against THIS document, not whatever is open when the write
       // lands (the user may have opened a different file mid-save).
@@ -1303,7 +1327,9 @@ export function WorkspaceSession({
           setSnapshot(store.markSaved(captured.text));
           setNotice(`${verb} ${ok.path}, but newer edits are still unsaved.`);
         }
+        fileNow.current = markSaved(fileNow.current, ok.path, ok.revision);
         setOpenFile((f) => markSaved(f, ok.path, ok.revision));
+        stored = true;
         return !store.snapshot().dirty;
       } catch (error) {
         if (store.snapshot().docId !== captured.docId) return false;
@@ -1332,7 +1358,8 @@ export function WorkspaceSession({
         }
         return false;
       } finally {
-        savingRef.current = false;
+        savingRef.current = null;
+        settled(stored);
       }
     },
     [client, keepReview, localReview, refreshList, settle, store],
@@ -1351,23 +1378,18 @@ export function WorkspaceSession({
     if (store.snapshot().docId !== identity) return false;
     const failures = await documentEmbeds?.saveTree(initial.path, false) ?? [];
     if (store.snapshot().docId !== identity) return false;
-    const target = saveTarget(openFile);
-    const ownSaved = !store.snapshot().dirty && openFile.baseRevision !== null ? true
-      : target ? await doWrite(target, openFile.baseRevision, openFile.path ? "Saved" : "Created") : false;
+    const ownSaved = (!store.snapshot().dirty && !savingRef.current && fileNow.current.baseRevision !== null) || await doWrite();
     if (failures.length) setNotice(failures.join(" "));
     return ownSaved && failures.length === 0;
-  }, [commenter, documentEmbeds, initial.path, keepReview, localReview, openFile, doWrite, readOnly, store]);
+  }, [commenter, documentEmbeds, initial.path, keepReview, localReview, doWrite, readOnly, store]);
   // A registry save calls this file's own writer. Descendants are traversed
   // once by the registry, so repeated embeds never write the same file twice.
   useLayoutEffect(() => documentEmbeds?.register(initial.path, {
-    save: async () => {
-      const target = saveTarget(openFile);
-      return !readOnly && target !== null && await doWrite(target, openFile.baseRevision, openFile.path ? "Saved" : "Created");
-    },
+    save: async () => !readOnly && await doWrite(),
     run: () => { if (componentGate.kind === "ask") componentGate.run(); },
     sourceSnapshot: () => ({text: store.snapshot().text, pending: renderedPendingRef.current}),
     exportSnapshot: signal => localReview?.snapshot().review ? null : renderedApi.current?.exportSnapshot(signal) ?? null,
-  }), [documentEmbeds, initial.path, localReview, openFile, readOnly, doWrite, componentGate, store]);
+  }), [documentEmbeds, initial.path, localReview, readOnly, doWrite, componentGate, store]);
   // What embedded copies show. A save of the tree also asks each session
   // whether an edit has just begun (sourceSnapshot), so none is skipped.
   useEffect(() => {
@@ -1459,7 +1481,7 @@ export function WorkspaceSession({
   const adoptServerText = useCallback(
     async (content: string, revision: string, label: string) => {
       const identity = store.snapshot().docId;
-      if (frozen.current) return;
+      if (frozen.current || !(await editLanded(identity)) || frozen.current) return;
       if (
         store.snapshot().dirty &&
         !(await confirmAction("Load the saved version and discard your unsaved changes?", { confirmLabel: "Load it" }))
@@ -1469,7 +1491,7 @@ export function WorkspaceSession({
       takeSaved(content, revision);
       setNotice(label);
     },
-    [store, takeSaved],
+    [editLanded, store, takeSaved],
   );
 
   // In a chat's panel a note takes a newer saved version (an agent's, say)
@@ -1847,12 +1869,7 @@ export function WorkspaceSession({
               >
                 Load the saved version
               </BannerAction>
-              <BannerAction
-                onClick={() => {
-                  const t = saveTarget(openFile);
-                  if (t) void doWrite(t, conflict.currentRevision, "Overwrote");
-                }}
-              >
+              <BannerAction onClick={() => void doWrite(conflict.currentRevision)}>
                 Overwrite with my version
               </BannerAction>
               <BannerAction onClick={() => setOpenFile((f) => clearSave(f))}>Keep editing</BannerAction>
