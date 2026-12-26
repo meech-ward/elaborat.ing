@@ -1074,6 +1074,17 @@ matters.
 
 ## Done
 
+- Drawings, diagrams and images shared on their own open whole, and can be
+  zoomed and moved around. Open tabs share the appearance and reading settings.
+  Try again loads a part of the app that did not download, with its styles, and
+  a part that stays missing stops no other. The browser asks before a half-typed
+  comment or message to the assistant is lost with the page. What a person does
+  to a project stands when a list from before it arrives late, and someone
+  invited to a project again has the copy on their device back. Deleting an
+  account clears every setting its device kept. `file-sharing-display.spec.ts`,
+  `settings.spec.ts`, `library.test.ts` and `account-deletion.spec.ts` cover
+  them.
+
 - Open files follow moves and deletes made by other people, agents and other
   devices. A moved file's tab goes to the new path with its view and unsaved
   edits; a deleted file's tab closes, or stays as a file not saved yet when it

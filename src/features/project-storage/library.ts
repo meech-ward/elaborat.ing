@@ -90,6 +90,9 @@ export class ProjectLibrary {
   private catalog: RemoteProject[] = []
   /** For each list on its way from the server, what the person changed since it was asked for (null: gone). */
   private readonly listings = new Set<Map<string, RemoteProject | null>>()
+  /** How many lists were asked for, and which of them the catalog is from. */
+  private asked = 0
+  private answered = 0
   private readonly preparationErrors = new Map<string, string>()
   private readonly downloads = new Map<string, { ready: Promise<boolean>; complete: Promise<LocalProject> }>()
   /** Deleted projects removed from this device since this page opened, still to tell the person about. */
@@ -289,8 +292,18 @@ export class ProjectLibrary {
   }
 
   private async listProjects(ask: () => Promise<RemoteProject[]>): Promise<void> {
+    const asked = ++this.asked
     const { list, since } = await this.listed(ask)
-    this.catalog = [...list.filter((entry) => !since.has(entry.id)), ...[...since.values()].filter((entry) => entry !== null)]
+    // A later question was answered first: this answer is from before that one.
+    if (asked < this.answered) return
+    this.answered = asked
+    const catalog = new Map(list.map((entry) => [entry.id, entry]))
+    for (const [id, entry] of since) {
+      if (!entry) catalog.delete(id)
+      // Unless the list is from later, with what someone else changed after that.
+      else if ((catalog.get(id)?.revision ?? 0) <= entry.revision) catalog.set(id, entry)
+    }
+    this.catalog = [...catalog.values()]
   }
 
   /** A project as the server just changed it for the person, or null when it is no longer theirs. */
@@ -440,6 +453,8 @@ export class ProjectLibrary {
     const project = await this.remote.acceptInvitation(projectId)
     this.put(project.id, project)
     this.set({ invitations: this.state.invitations.filter((entry) => entry.projectId !== project.id) })
+    // A copy from before their access ended may still be here.
+    await this.sync.adopt(project)
     await this.sync.download(project)
     await this.load()
   }

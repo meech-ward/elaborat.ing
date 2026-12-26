@@ -354,6 +354,80 @@ for (const downloaded of [true, false]) {
   })
 }
 
+for (const role of ["viewer", "commenter", "editor"] as const) {
+  test(`someone invited again as ${role} has the copy on this device back, also when a list from before arrives late`, async () => {
+    const server = new FakeProjectServer()
+    const { remote, start } = heldLists(server)
+    const id = await othersProject(server, "Their notes")
+    server.share(id, OWNER, role)
+    const here = new ProjectLibrary(new MemoryProjectDatabase(), remote, partition)
+    await here.refresh()
+    await here.openComplete(id)
+    const shown = () => here.getState().entries.map((entry) => [entry.role, entry.status])
+    await server.remote(OTHER).shareProject(id, OWNER, null)
+    await here.refresh()
+    expect(shown()).toEqual([[role, "stopped"]])
+
+    await server.remote(OTHER).shareProject(id, OWNER, role)
+    const arrive = await start(() => here.refresh())
+    await here.accept(id)
+    expect(shown()).toEqual([[role, "synced"]])
+    await arrive()
+    expect(shown()).toEqual([[role, "synced"]])
+    await here.refresh()
+    expect(shown()).toEqual([[role, "synced"]])
+  })
+}
+
+test("a list from after the person's change shows what someone else changed since", async () => {
+  const server = new FakeProjectServer()
+  const [mine, theirs] = [server.remote(OWNER), server.remote(OTHER)]
+  const id = await othersProject(server, "Old name")
+  server.share(id, OWNER, "editor")
+  const [archived, listed] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+  let held = false
+  const here = new ProjectLibrary(new MemoryProjectDatabase(), {
+    ...mine,
+    archiveProject: async (projectId) => {
+      const project = await mine.archiveProject(projectId)
+      held = true
+      await archived.promise
+      return project
+    },
+    listProjects: async (signal) => {
+      const list = await mine.listProjects(signal)
+      if (held) await listed.promise
+      return list
+    },
+  }, partition)
+  await here.refresh()
+
+  const archiving = here.archive(id)
+  while (!held) await new Promise((resolve) => setTimeout(resolve))
+  await theirs.unarchiveProject(id)
+  await theirs.renameProject(id, "New name")
+  const refreshing = here.refresh()
+  archived.resolve()
+  await archiving
+  listed.resolve()
+  await refreshing
+  expect(here.getState().entries).toMatchObject([{ title: "New name", archived: false }])
+})
+
+test("a list that arrives after a later one changes nothing", async () => {
+  const server = new FakeProjectServer()
+  const { remote, start } = heldLists(server)
+  server.share(await othersProject(server, "First"), OWNER, "editor")
+  const here = new ProjectLibrary(new MemoryProjectDatabase(), remote, partition)
+  const arrive = await start(() => here.refresh())
+  server.share(await othersProject(server, "Second"), OWNER, "editor")
+  await here.refresh()
+  const titles = () => here.getState().entries.map((entry) => entry.title)
+  expect(titles()).toEqual(["First", "Second"])
+  await arrive()
+  expect(titles()).toEqual(["First", "Second"])
+})
+
 test("an invitation accepted while the list of them is on its way stays accepted", async () => {
   const server = new FakeProjectServer()
   const { remote, start } = heldLists(server)

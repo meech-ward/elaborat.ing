@@ -159,12 +159,18 @@ export class ProjectSync {
   async refresh(): Promise<RemoteProject[]> {
     // Read before asking for the list: a project the server creates while the list is on its way is not in it.
     const local = (await this.db.listProjects(this.partition)).filter((project) => project.created)
+    const described = new Map(this.described)
     const remote = await this.remote.listProjects()
     const byId = new Map(remote.map((entry) => [entry.id, entry]))
     // A project no longer listed was deleted by its owner, or the person's access ended.
     const gone = local.filter((project) => !byId.has(project.id) && project.syncError !== "deleted").map((project) => project.id)
     const deleted = new Set(gone.length > 0 ? await this.remote.deletedProjects(gone) : [])
-    for (const project of local) await this.takeDetails(project, byId.get(project.id) ?? null, deleted.has(project.id))
+    for (const project of local) {
+      const entry = byId.get(project.id) ?? null
+      // Nor is one the person was invited to again and accepted meanwhile.
+      if (!entry && this.described.get(project.id) !== described.get(project.id)) continue
+      await this.takeDetails(project, entry, deleted.has(project.id))
+    }
     return remote
   }
 
@@ -193,7 +199,9 @@ export class ProjectSync {
     }
     const updated = await this.updateProject(projectId, (current) => {
       if (!entry) return { ...current, syncError: deleted || current.syncError === "deleted" ? "deleted" : "access-lost", syncErrorDetail: null }
-      const resumed = (current.syncError === "archived" && !entry.archived_at) || (current.syncError === "access-lost" && canEdit(entry.role))
+      // Someone who can only read it again has access too, unless a change of theirs still waits: the server would refuse it.
+      const resumed = (current.syncError === "archived" && !entry.archived_at)
+        || (current.syncError === "access-lost" && (canEdit(entry.role) || (current.pending === null && current.pendingTitle === null)))
       return {
         ...current,
         title: entry.title,

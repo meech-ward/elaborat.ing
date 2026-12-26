@@ -150,7 +150,9 @@ describe('palettes.css', () => {
   test('has a block for every palette in light and dark, selected by data-theme and data-scheme', () => {
     for (const { id } of palettes) {
       for (const scheme of ['light', 'dark'] as const) {
-        expect(declarations(`:root[data-theme="${id}"][data-scheme="${scheme}"]`)).toEqual(expected(id, scheme));
+        // The default palette's light one takes any other name too: a palette saved long ago that is gone.
+        const theme = id === DEFAULT_THEME && scheme === 'light' ? '' : `[data-theme="${id}"]`;
+        expect(declarations(`:root${theme}[data-scheme="${scheme}"]`)).toEqual(expected(id, scheme));
       }
     }
   });

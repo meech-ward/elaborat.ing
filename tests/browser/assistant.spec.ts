@@ -129,6 +129,23 @@ test("the assistant writes a note live, and its version waits as unsaved changes
   expect(bodies[1].input.map((item) => item.type ?? item.role)).toEqual(["user", "reasoning", "function_call", "function_call_output"])
 })
 
+test("the browser asks before a half-typed message is lost with the page", async ({ page }) => {
+  await setUp(page, WRITE_ROUNDS)
+  await page.getByRole("button", { name: "Assistant", exact: true }).click()
+  await page.getByRole("dialog", { name: "You're using your ChatGPT plan" }).getByRole("button", { name: "Got it" }).click()
+  const message = page.getByRole("complementary", { name: "Assistant" }).getByRole("textbox", { name: "Message the assistant" })
+  const asks = () => page.evaluate(() => {
+    const event = new Event("beforeunload", { cancelable: true })
+    window.dispatchEvent(event)
+    return event.defaultPrevented
+  })
+  expect(await asks()).toBe(false)
+  await message.fill("Rewrite the")
+  await expect.poll(asks).toBe(true)
+  await message.fill("")
+  await expect.poll(asks).toBe(false)
+})
+
 test("at the usage limit the panel says so, with Manage usage as its action", async ({ page }) => {
   await setUp(page, ["LIMIT"])
   await page.getByRole("button", { name: "Assistant", exact: true }).click()
