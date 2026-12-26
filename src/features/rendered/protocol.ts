@@ -417,6 +417,8 @@ export const renderMessageSchema = z.object({
   fluid: z.optional(fluidRenderSchema),
   /** The person can read the document but not change it (a viewer, or an archived project). */
   readOnly: z.optional(z.boolean()),
+  /** It is read-only just until a newer version of it shows: what is typed in its fields waits for that one. */
+  preparing: z.optional(z.boolean()),
   /** Presentation-only focus continuity for an exact preparation handoff. */
   focusHandoff: z.optional(savedFocusHandoffSchema),
   /**
@@ -463,6 +465,7 @@ export const renderAckMessageSchema = z.strictObject({
     ),
   }),
   readOnly: z.optional(z.boolean()),
+  preparing: z.optional(z.boolean()),
   focusHandoff: z.optional(savedFocusHandoffSchema),
   authoring: z.optional(z.strictObject(authoringFields)),
 });
@@ -650,6 +653,12 @@ export const parentMessageSchema = z.union([
     kind: z.literal("place-request"),
     session: z.string().check(z.minLength(8)),
   }),
+  // The note's text is about to be read: send what is typed in an open code
+  // block, table cell or component text, then `edits-finished`.
+  z.strictObject({
+    kind: z.literal("finish-edits"),
+    session: z.string().check(z.minLength(8)),
+  }),
   // Where the person was in Source, as document positions of this revision:
   // select `selection` and take the keyboard, or bring the text at `top` to
   // the top of the frame.
@@ -703,6 +712,9 @@ const frameRectSchema = z.strictObject({
 export type FrameRect = z.infer<typeof frameRectSchema>;
 
 /** Child -> parent: result or edit messages. */
+/** The edit's field is still open: one that came too late for its version of the note is sent again for the next. */
+const stillOpenField = z.optional(z.boolean());
+
 export const childMessageSchema = z.discriminatedUnion("kind", [
   z.strictObject({kind: z.literal('component-reveal-result'), session: z.string().check(z.minLength(8)),
     revision: whole, epoch: whole, request: snapshotRequestId, visible: z.boolean(), pendingLayout: z.optional(z.literal(true)), child: z.optional(snapshotId), top: whole}),
@@ -945,6 +957,14 @@ export const childMessageSchema = z.discriminatedUnion("kind", [
     selection: z.nullable(z.strictObject({ anchor: whole, head: whole })),
     top: z.nullable(whole),
   }),
+  // The answer to `finish-edits`. It comes after the edits it sent, or after
+  // `source-draft-pending` or `fluid-pending` for those still waiting.
+  // `closed`: a text was being typed in, and lost the keyboard to it.
+  z.strictObject({
+    kind: z.literal("edits-finished"),
+    session: z.string().check(z.minLength(1)),
+    closed: z.optional(z.boolean()),
+  }),
   z.object({
     kind: z.literal("render-error"),
     session: z.string().check(z.minLength(1)),
@@ -973,6 +993,9 @@ export const childMessageSchema = z.discriminatedUnion("kind", [
     value: z.string(),
     shortcut: z.optional(z.boolean()),
     caret: z.optional(whole),
+    /** Edits with the same number are one stay in a code block's editor: one step to undo. */
+    stay: z.optional(whole),
+    open: stillOpenField,
   }),
   z.object({
     kind: z.literal("prop-edit"),
@@ -986,6 +1009,7 @@ export const childMessageSchema = z.discriminatedUnion("kind", [
     from: whole,
     to: whole,
     expected: z.string(),
+    open: stillOpenField,
   }),
   z.strictObject({
     kind: z.literal('component-value-edit'),
@@ -995,6 +1019,7 @@ export const childMessageSchema = z.discriminatedUnion("kind", [
     slot: whole,
     prop: z.enum(['title', 'ratio']),
     value: z.string().check(z.maxLength(32_000)),
+    open: stillOpenField,
   }),
   z.object({
     kind: z.literal("edit-resource"),
@@ -1074,6 +1099,7 @@ export function staleChildMessage(kind: ChildMessage["kind"]): "status" | "drop"
     case 'document-embed-action':
     case 'document-height':
     case "place":
+    case "edits-finished":
     case 'component-reveal-result':
     case 'export-snapshot-result':
       return "drop";
@@ -1083,6 +1109,9 @@ export function staleChildMessage(kind: ChildMessage["kind"]): "status" | "drop"
       return "lost-edit";
   }
 }
+
+/** The edit comes again by itself, for the version of the note on its way. */
+export const comesAgain = (message: ChildMessage): boolean => "open" in message && message.open === true;
 
 export type CheckResult =
   { ok: true; message: ChildMessage } | { ok: false; error: string };
@@ -1120,12 +1149,13 @@ export function checkChildMessage(args: {
     return { ok: false, error: "Rejected frame message for a stale session." };
   }
   // A shortcut is a key press, not an edit, a module request asks for the
-  // frame's own code, and activity is only input: none has a revision to be
-  // stale. A height is how tall the frame's page is, whatever its text: one
-  // sent while an edit is on its way still counts, and is not sent again.
+  // frame's own code, activity is only input, and `edits-finished` follows
+  // edits that are checked themselves: none has a revision to be stale. A
+  // height is how tall the frame's page is, whatever its text: one sent while
+  // an edit is on its way still counts, and is not sent again.
   const revision = message.kind === 'view-image'
     ? args.presentationRevision ?? args.revision : args.revision;
-  if (message.kind !== "ready" && message.kind !== "shortcut" && message.kind !== "load-module" && message.kind !== "activity" && message.kind !== 'document-height' && message.revision !== revision) {
+  if (message.kind !== "ready" && message.kind !== "shortcut" && message.kind !== "load-module" && message.kind !== "activity" && message.kind !== "edits-finished" && message.kind !== 'document-height' && message.revision !== revision) {
     return {
       ok: false,
       error: `Rejected stale frame message (revision ${message.revision}, current ${revision}).`,

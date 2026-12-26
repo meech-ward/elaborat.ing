@@ -95,8 +95,8 @@ function writeIn({ field, x, y }: { field: HTMLElement; x: number; y: number }) 
 const STILL = 5;
 const TAP_MS = 500;
 
-/** Listen for clicks and taps on blank space in the frame's page, for `editor`'s document. */
-export function clickToWrite(page: Document, editor: () => FluidEditor | null) {
+/** Listen for clicks and taps on blank space in the page, for `editor`'s document, until `signal` aborts. */
+export function clickToWrite(page: Document, editor: () => FluidEditor | null, signal?: AbortSignal) {
   /** A press that may become a click on blank space. */
   let press: { x: number; y: number; at: number } | null = null;
 
@@ -158,11 +158,11 @@ export function clickToWrite(page: Document, editor: () => FluidEditor | null) {
       const plain = event.isPrimary && event.button === 0 && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey;
       press = dom && plain && !closes && (blank(event.target, dom) || textBeside(event.target, event.clientX, event.clientY)) ? { x: event.clientX, y: event.clientY, at: event.timeStamp } : null;
     },
-    true,
+    { capture: true, signal },
   );
   // The finger scrolled the page.
-  page.addEventListener("pointercancel", () => { press = null; }, true);
-  page.addEventListener("click", (event) => { write(event, event.clientX, event.clientY, false); });
+  page.addEventListener("pointercancel", () => { press = null; }, { capture: true, signal });
+  page.addEventListener("click", (event) => { write(event, event.clientX, event.clientY, false); }, { signal });
   // A tap is taken before its click: Safari on a phone sends none for the page
   // itself, and elsewhere the mouse press that comes with it takes the keyboard back.
   page.addEventListener(
@@ -171,6 +171,6 @@ export function clickToWrite(page: Document, editor: () => FluidEditor | null) {
       const [touch] = event.changedTouches;
       if (!event.touches.length && write(event, touch.clientX, touch.clientY, true)) event.preventDefault();
     },
-    { passive: false },
+    { passive: false, signal },
   );
 }

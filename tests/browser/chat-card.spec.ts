@@ -325,6 +325,27 @@ test("Markdown pasted in the chat card comes in as blocks, is one step to undo, 
   await expect.poll(async () => (await calls(page))[0]?.arguments.content).toBe(SOURCE.replace("+ second item", `+ second item\n\n${pasted}.`))
 })
 
+test("a click under a table that ends the note opens a line to write on, and undo takes that back to the table", async ({ page }) => {
+  const note = "# Kid\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n"
+  const card = await openHost(page, { tools: true, theme: "light", result: shown(4, note) })
+  await card.getByRole("button", { name: "Edit" }).click()
+  const table = card.locator(".ProseMirror [data-fluid-object] table"), lines = card.locator(".ProseMirror > p")
+  await expect(table).toBeVisible()
+  const box = (await table.boundingBox())!
+  await page.mouse.click(box.x + 40, box.y + box.height + 14)
+  await page.keyboard.type("Below")
+  await expect(lines).toHaveText(["Below"])
+  await page.keyboard.press("ControlOrMeta+z")
+  await expect(lines).toHaveCount(0)
+  await page.keyboard.type("Under")
+  await expect(lines).toHaveText(["Under"])
+  await answer(page, "write_file", { content: [{ type: "text", text: "{}" }], structuredContent: { status: "saved", changes: [{ op: "put", path: PATH, version: 5 }] } })
+  await answer(page, "show_file", shown(5, `${note}\nUnder\n`))
+  await card.getByRole("button", { name: "Save" }).click()
+  await expect(card.getByText("Saved as v5.")).toBeVisible()
+  expect((await calls(page))[0].arguments.content).toBe(`${note}\nUnder\n`)
+})
+
 test("where the host leaves _meta out of the card's calls, a saved note goes on from what was saved, never the text the card first showed", async ({ page }) => {
   const card = await openHost(page, { tools: true, theme: "light", result: shown(4, SOURCE), chatgpt: true, dropsCallMeta: true })
   // As in ChatGPT, its globals keep the _meta of the result that showed the card.

@@ -6,7 +6,9 @@ import { codeFenceFromParagraph, projectFluidSource, prepareFluidTransaction } f
 import { applySourcePatches } from "../document";
 import {
   fluidPositionForSourceOffset,
+  fluidSelectionForSourceOffset,
   fluidSourceOffsetForPosition,
+  fluidSourceSelection,
 } from "./fluidProjection";
 import {
   EditorState,
@@ -1391,4 +1393,19 @@ test("a note's first text takes the place of the blank lines above it", async ()
       expect(await put(new Transform(projection.doc).insert(1, fluidSchema.text("New")))).toBe(words);
       expect(await put(new Transform(projection.doc).replaceWith(0, 2, heading.create({ level: 1 }, fluidSchema.text("New"))))).toBe(title);
     }
+});
+
+test("undo of an edit in or beside a table selects the table, and of one in text puts the caret there", async () => {
+  const table = "| a |\n| - |\n| 1 |";
+  const text = `# Kid\n\n${table}\n\nEnd\n`;
+  const projection = await projectFluidSource(text, "mdx");
+  const from = text.indexOf("|"), to = from + table.length, whole = { anchor: 5, head: 6 };
+  expect(projection.doc.nodeAt(5)!.type).toBe(fluidSchema.nodes.object);
+  for (const offset of [from, from + 4, to]) expect(fluidSelectionForSourceOffset(projection, offset)).toEqual(whole);
+  expect(fluidSelectionForSourceOffset(projection, 2)).toEqual({ anchor: 1, head: 1 });
+  expect(fluidSelectionForSourceOffset(projection, text.indexOf("End") + 3)).toEqual({ anchor: 10, head: 10 });
+  // The table selected is its source, and text its own.
+  expect(fluidSourceSelection(projection, whole)).toEqual({ anchor: from, head: to });
+  expect(fluidSourceSelection(projection, { anchor: 4, head: 1 })).toEqual({ anchor: 5, head: 2 });
+  expect(fluidSourceSelection(projection, { anchor: 5, head: 5 })).toBeNull();
 });

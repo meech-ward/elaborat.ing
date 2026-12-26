@@ -120,7 +120,8 @@ this repository once the steps before them have landed.
 10. **Notes open in tabs, edit in source and rendered views, and save (done)**
     with drafts and conflict recovery (keep mine, keep theirs, keep both, after
     comparing the two versions: a diff for text and D2 code, pictures and
-    element counts for drawings), and leaving a project or signing out keeps
+    element counts for drawings; the version not chosen stays in the project
+    as a copy), and leaving a project or signing out keeps
     unsaved edits first. Drawings and
     diagrams got their views in steps 13 and 14, and renaming and moving came
     with step 12. The rendered view keeps its place and focus across a Source

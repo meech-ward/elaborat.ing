@@ -535,3 +535,97 @@ test("recovering expired staging preserves the base token of a newer replacement
   expect(server.projects.get(id)!.files.get("photo.png")!.asset?.id).toBe(replacement.asset.id)
   expect(new Uint8Array(await (await store.readImage("photo.png")).arrayBuffer())).toEqual(new Uint8Array(await replacement.bytes.arrayBuffer()))
 })
+
+/** A second device whose downloads fail while `drop.now`. */
+async function beside(server: FakeProjectServer, id: string, drop = { now: false }) {
+  const b = device(server)
+  const remote = server.remote(OWNER)
+  const sync = new ProjectSync(b.db, new Proxy(remote, {
+    get: (target, key) => key === "downloadImage"
+      ? (...args: Parameters<typeof remote.downloadImage>) => drop.now ? Promise.reject(new RemoteError("network", "Failed to fetch")) : target.downloadImage(...args)
+      : Reflect.get(target, key),
+  }), b.partition)
+  await sync.download((await sync.refresh()).find((project) => project.id === id)!)
+  return { ...b, sync }
+}
+
+for (const choice of ["mine", "theirs", "both"] as const) {
+  test(`a choice on a picture that never finished downloading does not stop the project's sync: ${choice}`, async () => {
+    const { a, server, id, store } = await ready()
+    await store.write("z.md", "Z", null)
+    await a.sync.sync(id)
+    const drop = { now: false }, b = await beside(server, id, drop)
+    const add = async (changed: boolean) => {
+      const { bytes, asset } = await image(id, changed)
+      await store.stageImage("p.png", bytes, asset, [], bytes)
+      await store.saveImages(["p.png"])
+      expect((await a.sync.sync(id)).status).toBe("synced")
+    }
+    await add(false)
+    drop.now = true
+    expect((await b.sync.sync(id)).status).toBe("offline")
+    await b.files(id).move("p.png", "q.png", (await b.files(id).read("p.png")).revision)
+    await add(true)
+    drop.now = false
+    await b.sync.sync(id)
+    await b.sync.resolve(id, "q.png", choice)
+    await b.files(id).write("z.md", "later work", (await b.files(id).read("z.md")).revision)
+    expect(await b.sync.sync(id)).toEqual({ status: "synced", projectId: id })
+    expect(server.content(id, "z.md")).toBe("later work")
+    // The picture that was missing is in the copy, with its bytes.
+    const copy = choice === "mine" ? "q.png" : "q (my copy).png"
+    expect(new Uint8Array(await (await b.files(id).readImage(copy)).arrayBuffer())).toEqual(PNG)
+  })
+}
+
+test("an unsaved picture stays when another device saves one with its name, and then is a choice", async () => {
+  const { a, server, id, store } = await ready()
+  await store.write("note.md", "Note", null)
+  await a.sync.sync(id)
+  const b = await beside(server, id)
+  const mine = await image(id), theirs = await image(id, true)
+  const note = "![Mine](image.png)"
+  await b.files(id).stageImage("image.png", mine.bytes, mine.asset, [{ path: "note.md", content: note, baseRevision: (await b.files(id).read("note.md")).revision }], mine.bytes)
+  await store.stageImage("image.png", theirs.bytes, theirs.asset, [], theirs.bytes)
+  await store.saveImages(["image.png"])
+  await a.sync.sync(id)
+
+  const shown = async (path: string) => new Uint8Array(await (await b.files(id).readImage(path)).arrayBuffer())
+  expect((await b.sync.sync(id)).status).toBe("synced")
+  expect(await shown("image.png")).toEqual(PNG)
+  await b.files(id).saveImages(["image.png"], [{ path: "note.md", content: note, expectedRevision: (await b.files(id).read("note.md")).revision }])
+  await b.sync.sync(id)
+  expect((await b.files(id).listEntries()).files.find((file) => file.path === "image.png")).toMatchObject({ conflictWith: "created" })
+  await b.sync.resolve(id, "image.png", "both")
+  expect((await b.sync.sync(id)).status).toBe("synced")
+  expect(await shown("image (my copy).png")).toEqual(PNG)
+  expect((await b.files(id).read("image.png")).asset?.sha256).toBe(theirs.asset.sha256)
+})
+
+test("an unsaved replacement of a picture stays when another device replaces or deletes it", async () => {
+  for (const then of ["replaced", "deleted"] as const) {
+    const { a, server, id, store } = await ready()
+    const first = await image(id)
+    await store.stageImage("image.png", first.bytes, first.asset, [], first.bytes)
+    await store.saveImages(["image.png"])
+    await a.sync.sync(id)
+    const b = await beside(server, id)
+    const mine = await image(id, true)
+    await b.files(id).stageImage("image.png", mine.bytes, mine.asset, [], mine.bytes)
+    if (then === "deleted") await store.delete("image.png", (await store.read("image.png")).revision)
+    else {
+      const second = await image(id)
+      await store.stageImage("image.png", second.bytes, second.asset, [], second.bytes)
+      await store.saveImages(["image.png"])
+    }
+    await a.sync.sync(id)
+    expect((await b.sync.sync(id)).status).toBe("synced")
+    expect((await b.files(id).read("image.png")).asset?.sha256).toBe(mine.asset.sha256)
+    await b.files(id).saveImages(["image.png"])
+    await b.sync.sync(id)
+    expect((await b.files(id).listEntries()).files.find((file) => file.path === "image.png")).toMatchObject({ conflictWith: then === "deleted" ? "nothing" : "version" })
+    await b.sync.resolve(id, "image.png", "both")
+    expect((await b.sync.sync(id)).status).toBe("synced")
+    expect((await b.files(id).read("image (my copy).png")).asset?.sha256).toBe(mine.asset.sha256)
+  }
+})

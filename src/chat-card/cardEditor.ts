@@ -16,8 +16,8 @@
  */
 import { COMPONENT_CATALOG } from '../features/document/componentCatalog'
 import {
-  fluidPositionForSourceOffset,
-  fluidSourceOffsetForPosition,
+  fluidSelectionForSourceOffset,
+  fluidSourceSelection,
   prepareFluidTransaction,
   islandSources,
   projectFluidSource,
@@ -26,6 +26,7 @@ import {
 import { pasteClip, rememberCode } from '../features/rendered/paste'
 import type { Clip } from '../features/rendered/protocol'
 import type { DocumentFormat } from '../features/document'
+import { clickToWrite } from '../preview/blankClick'
 import { FluidEditor, SELECTION_REFUSED } from '../preview/fluidEditor'
 import { readingTable } from './readingMarkup'
 import { parseImageReferences, type ImageReference } from '../features/images/referenceParser.ts';
@@ -169,7 +170,15 @@ type Message =
   | { kind: 'edit-rejected'; message: string }
   | { kind: 'rendered' }
 
-type Point = { text: string; offset: number | null }
+/** A step to undo or redo: the note's text, and where the person was in it when the source has that place. */
+type Point = { text: string; offset?: number }
+
+/** The end of what is not the same in `now` as in `was`. */
+const changedTo = (was: string, now: string): number => {
+  let same = 0
+  while (same < Math.min(was.length, now.length) && was.at(-1 - same) === now.at(-1 - same)) same++
+  return now.length - same
+}
 
 const SESSION = 'chat-card'
 
@@ -187,6 +196,8 @@ export async function startCardEditor(options: CardEditorOptions): Promise<CardE
     return projectFluidSource(text, format, { ...environment, source: text });
   }
   let projection: FluidProjection = await project(original)
+  /** The one the editor was last given. */
+  let shown = projection
   let epoch = 0
   let operation = 0
   let revision = 0
@@ -223,6 +234,7 @@ export async function startCardEditor(options: CardEditorOptions): Promise<CardE
   const render = (reset: boolean, selection?: Selection, answer: { nearest?: boolean; answersPaste?: boolean } = {}) => {
     const sources = islandSources(projection)
     rememberCode(ownCode, projection)
+    shown = projection
     editor.receive({
       kind: 'render',
       session: SESSION,
@@ -252,8 +264,11 @@ export async function startCardEditor(options: CardEditorOptions): Promise<CardE
   // Undo and redo step through the note's source, like the app's Source history.
   const restore = async (from: Point[], to: Point[]) => {
     const point = from.pop()
+    const was = projection.text
     if (point) {
-      to.push({ text: projection.text, offset: fluidSourceOffsetForPosition(projection, editor.view.state.selection.head) })
+      // Only the first of several steps starts from what the editor shows.
+      const at = shown === projection ? fluidSourceSelection(projection, editor.view.state.selection)?.head : undefined
+      to.push({ text: was, offset: at })
       projection = await project(point.text)
       revision++
     }
@@ -263,13 +278,12 @@ export async function startCardEditor(options: CardEditorOptions): Promise<CardE
     epoch++
     operation = 0
     group = ''
-    const position = point?.offset == null ? null : fluidPositionForSourceOffset(projection, point.offset)
-    render(true, position == null ? undefined : { anchor: position, head: position })
+    render(true, point && (fluidSelectionForSourceOffset(projection, point.offset ?? changedTo(was, point.text)) ?? undefined))
     change(projection.text !== original)
   }
 
-  const remember = (before: FluidProjection, { head }: Selection) => {
-    undo.push({ text: before.text, offset: fluidSourceOffsetForPosition(before, head) })
+  const remember = (before: FluidProjection, selection: Selection) => {
+    undo.push({ text: before.text, offset: fluidSourceSelection(before, selection)?.head })
     redo.length = 0
   }
 
@@ -355,6 +369,8 @@ export async function startCardEditor(options: CardEditorOptions): Promise<CardE
   }
 
   const editor = new FluidEditor(mount, () => queueMicrotask(fillIslands), receive, { format: () => format })
+  const closed = new AbortController()
+  clickToWrite(document, () => editor, closed.signal)
   render(true)
 
   return {
@@ -369,6 +385,7 @@ export async function startCardEditor(options: CardEditorOptions): Promise<CardE
       }
     },
     destroy() {
+      closed.abort()
       editor.destroy()
     },
   }
