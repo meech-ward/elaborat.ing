@@ -17,6 +17,17 @@ const refused = (page: Page) => page.getByText(/^Edit not applied:/)
 /** The line under a note that says text typed in a table, a component or code has nowhere to go. */
 const interrupted = (page: Page) => frameOf(page).locator("#source-draft-recovery")
 const unsaved = (page: Page) => page.getByText("Unsaved changes", { exact: true })
+/** The note's unsaved text as the device keeps it, for the next time the page is opened. */
+const draft = (page: Page) => page.evaluate(() => new Promise<string>((resolve) => {
+  const opening = indexedDB.open("elaborating")
+  opening.onsuccess = () => {
+    const files = opening.result.transaction("files").objectStore("files").getAll()
+    files.onsuccess = () => {
+      opening.result.close()
+      resolve((files.result as { path: string; draft: { content: string } | null }[]).find(({ path }) => path === "a.mdx")?.draft?.content ?? "")
+    }
+  }
+}))
 /** Longer than a code block waits after a key to send its text to the note. */
 const pause = (page: Page) => page.waitForTimeout(900)
 
@@ -111,6 +122,8 @@ test.describe("in the app", () => {
     await page.keyboard.type(" // kept")
     await expect(unsaved(page).first()).toBeAttached()
     await expect(codeEditor(page)).toBeFocused()
+    // Before that the browser asks whether to leave, and a test's reload says yes.
+    await expect.poll(() => draft(page)).toContain("// kept")
     await page.reload()
     await showView(page, "Rendered")
     await expect(frameOf(page).locator(".document-code")).toContainText("const a = 1 // kept")

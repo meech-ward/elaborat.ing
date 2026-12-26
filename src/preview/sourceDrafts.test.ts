@@ -431,3 +431,20 @@ test('an edit of the note\'s prose leaves what is typed in a cell where it is', 
   store.finishRender([at([22, 'Body'])]);
   expect(store.recovery).toEqual([]);
 });
+
+test('text of a field waits while an edit of the note itself is on its way, and goes for the version made with that', () => {
+  const sent: unknown[] = [], pending: boolean[] = [], note = { sending: true };
+  const store = new SourceDraftStore(message => sent.push(message), value => pending.push(value), () => note.sending);
+  store.beginRender('session-test', 1); store.finishRender([region]);
+  store.capture(region, { value: 'Body edited', start: 11, end: 11, focused: true }, 'Body');
+  store.queue(body());
+  expect(sent).toEqual([]);
+  expect(store.busy).toBe(true);
+  expect(pending).toEqual([true]);
+  // The answer to the note's own edit.
+  store.beginRender('session-test', 2, { fromRevision: 1, patches: [{ from: 3, to: 4, insertLength: 3 }] });
+  note.sending = false;
+  store.finishRender([{ ...region, from: 22, to: 26 }]);
+  expect(sent).toEqual([{ ...body(2), from: 22, to: 26, draftId: 1, open: true }]);
+  expect(store.recovery).toEqual([]);
+});

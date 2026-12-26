@@ -1676,6 +1676,9 @@ export class FluidEditor {
     view.focus();
   }
 
+  /** An edit is on its way to the page, or something the page was asked for. */
+  get sending(): boolean { return this.inFlight || !!this.asked?.sent; }
+
   /** What `busy` waited for is over: the edits held back go. */
   resume() {
     if (this.queue.length || this.asked) this.flush();
