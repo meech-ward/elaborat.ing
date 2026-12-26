@@ -375,6 +375,9 @@ function keepsObjects(tr: Transaction, { doc, selection }: EditorState): boolean
   return kept.length === before.length || (tr.getMeta("uiEvent") !== "cut" && before.every(({ id, pos }) => left.has(id) || (pos >= selection.from && pos < selection.to)));
 }
 
+/** What in the note takes a press itself, and the keys typed after it, rather than the text around it. */
+const OWN_PRESS = "button,input,select,textarea,[data-authoring-from],.task-list-box,.document-code";
+
 /** One persistent source-derived view. No history plugin, serializer, or IO. */
 export class FluidEditor {
   readonly view: EditorView;
@@ -404,6 +407,8 @@ export class FluidEditor {
   private pressed = false;
   /** When the pointer last went up. */
   private released = -Infinity;
+  /** What the pointer was pressed on, until its click. */
+  private pressedOn: Element | null = null;
   private flashTimer = 0;
   /**
    * A typed code fence opening, or a typed `component`, the parent is making
@@ -676,28 +681,24 @@ export class FluidEditor {
           // A click after Escape puts Tab back to moving items.
           this.tabLeaves = 0;
           this.press();
-          if (event.pointerType === "touch") return false;
-          if (
-            !(event.target instanceof Element) ||
-            !event.target.closest(
-              "button,input,select,textarea,[data-authoring-from],.task-list-box,.document-code",
-            )
-          )
-            view.focus();
+          this.pressedOn = event.target instanceof Element ? event.target : null;
+          if (event.pointerType !== "touch" && !this.pressedOn?.closest(OWN_PRESS)) view.focus();
           return false;
         },
         click: (view, event) => {
           // Firefox can place the tapped caret in an opaque frame while
           // leaving BODY active. Focus the DOM host only: view.focus()
           // would overwrite that caret with the previous PM selection.
-          // A scroll does not produce this completed click.
-          const target = event.target instanceof Element ? event.target : null;
+          // A scroll does not produce this completed click. One of a drag, to
+          // select words, is on what holds both its ends: what counts is
+          // where it began.
+          const target = this.pressedOn ?? (event.target instanceof Element ? event.target : null);
+          this.pressedOn = null;
           // A field in an object, and code shown, take the keys typed there themselves.
           const own = target?.closest<HTMLElement>("[data-authoring-from],.document-code pre[tabindex]");
           if (own) {
             if (document.activeElement === document.body) own.focus({ preventScroll: true });
-          } else if (!view.hasFocus() && !target?.closest("button,input,select,textarea,.task-list-box,.document-code"))
-            view.dom.focus({ preventScroll: true });
+          } else if (!view.hasFocus() && !target?.closest(OWN_PRESS)) view.dom.focus({ preventScroll: true });
           return false;
         },
         // Text that comes without a key (an emoji, dictated words) goes where

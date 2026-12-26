@@ -1063,6 +1063,15 @@ matters.
   the rendered editing, undo, place and smoothness browser tests and
   `images.spec.ts` cover the rest.
 
+- Save in Rendered stores the code, component text, titles, strings and numbers
+  still being typed, and typing goes on in the same place. Code goes in the note
+  at each pause. Undo selects the drawing or table it brings back, and leaves the
+  caret where it is when nothing is left to undo. Words selected with a drag that
+  ends outside their cell or code stay selected, and in Firefox code or a field
+  clicked first takes what is typed. `rendered-save-typed.spec.ts`,
+  `rendered-every-key.spec.ts`, `rendered-undo.spec.ts` and
+  `sourceDrafts.test.ts` cover it.
+
 - A note opens in Rendered when a list or a quote wraps inline code onto another
   line, or a quote's wrapped line starts with an escaped ">". Before, it showed
   only an error. The reader finds where each wrapped line's text starts from what
