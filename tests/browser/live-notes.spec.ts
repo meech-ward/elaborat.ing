@@ -5,9 +5,10 @@ import { expect, test, type Page } from "./fixtures.ts"
 import { APP_URL } from "./urls.ts"
 import { showView } from "./views.ts"
 
-// The note editor does not use live text yet: a note opens and saves as
-// always, whether live editing is switched on or not. What it must do is save
-// beside people who type in the same note live.
+// What a project where live editing is off sees of it, which is one question,
+// and what an ordinary save does beside people who type in the same note live:
+// an app that does not know yet that live editing is on, or an older one.
+// The editor on live text is in live-editor.spec.ts.
 
 test.describe.configure({ timeout: 60_000 })
 
@@ -17,6 +18,8 @@ const source = (page: Page) => page.locator(".monaco-editor:visible .view-lines,
 
 async function openNote(page: Page, live: boolean) {
   const fake = await fakeSupabase(page, { live })
+  // This page asked before live editing was switched on.
+  if (live) await page.route("**/rpc/read_live_note", (route) => route.fulfill({ json: { enabled: false }, headers: { "access-control-allow-origin": "*" } }))
   const id = crypto.randomUUID()
   await fake.server.remote(person.id).createProject(id, "Live notes")
   await fake.server.remote(person.id).saveFiles(id, crypto.randomUUID(), [{ op: "put", path: "note.md", content: NOTE }])
@@ -49,18 +52,16 @@ async function addAndSave(page: Page, words: string) {
   await expect(source(page)).toContainText(words)
   await page.keyboard.press("ControlOrMeta+s")
 }
-const liveCalls = (fake: FakeSupabase) => fake.requests.filter((request) => /live/.test(new URL(request.url()).pathname)).length
+const liveCalls = (fake: FakeSupabase) => fake.requests.map((request) => new URL(request.url()).pathname.split("/").pop()!).filter((name) => /live/.test(name))
 
-for (const live of [false, true]) {
-  test(`a note opens, saves and closes without a live request while live editing is ${live ? "on" : "off"}`, async ({ page }) => {
-    const { fake, id } = await openNote(page, live)
-    await addAndSave(page, "Added here.")
-    await expect.poll(() => fake.server.content(id, "note.md")).toBe(`${NOTE}Added here.`)
-    await expect(page.getByRole("status").filter({ hasText: "Synced" })).toBeVisible()
-    expect(liveCalls(fake)).toBe(0)
-    expect(fake.live.note(id, "note.md").room).toBeNull()
-  })
-}
+test("a note opens, saves and closes with one question about live editing while it is off", async ({ page }) => {
+  const { fake, id } = await openNote(page, false)
+  await addAndSave(page, "Added here.")
+  await expect.poll(() => fake.server.content(id, "note.md")).toBe(`${NOTE}Added here.`)
+  await expect(page.getByRole("status").filter({ hasText: "Synced" })).toBeVisible()
+  expect(liveCalls(fake)).toEqual(["read_live_note"])
+  expect(fake.live.note(id, "note.md").room).toBeNull()
+})
 
 test("a save beside someone who types live keeps both, in the file and in the editor", { tag: "@mobile-parity" }, async ({ page }) => {
   const { fake, id } = await openNote(page, true)

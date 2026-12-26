@@ -1,7 +1,7 @@
 import type { Browser } from "@playwright/test"
 import * as Y from "yjs"
 import { encodeBytes, hydrateLiveRoom, type LiveRead } from "../../shared/live-note.ts"
-import type { FakeProjectServer } from "../../src/features/project-storage/fakeServer.ts"
+import type { SaveChange } from "../../src/features/project-storage/remote.ts"
 import { fakeSupabase, person, session, signedIn, somebodyElse, type FakeSupabase } from "./fake-supabase.ts"
 import { expect, test, type Page } from "./fixtures.ts"
 import { APP_URL } from "./urls.ts"
@@ -50,7 +50,7 @@ async function open(page: Page, note: Note, view = "Source") {
 async function join(browser: Browser, note: Note, view = "Source", as = somebodyElse) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
   const page = await context.newPage()
-  const fake = await fakeSupabase(page, { server: note.fake.server as FakeProjectServer, live: true, as })
+  const fake = await fakeSupabase(page, { server: note.fake.server, live: true, as })
   await signedIn(page, session(as))
   await open(page, { ...note, fake }, view)
   await isLive(note, as.id)
@@ -141,3 +141,323 @@ for (const [mine, theirs] of [["Source", "Rendered"], ["Rendered", "Rendered"], 
     }
     await other.close()
   })
+
+/** Hold the server's answers to `path` until the returned function is called. */
+async function hold(page: Page, path: string) {
+  let release = () => {}
+  const held = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await page.route(`**/${path}`, async (route) => {
+    await held
+    await route.fallback()
+  })
+  return release
+}
+const save = async (page: Page) => page.keyboard.press((await page.evaluate(() => navigator.userAgent.includes("iPhone"))) ? "Meta+s" : "ControlOrMeta+s")
+async function menu(page: Page, path: string, item: string) {
+  await page.getByRole("navigation", { name: "Workspace files" }).first().getByRole("button", { name: `Actions for ${path}`, exact: true }).click()
+  await page.getByRole("menuitem", { name: item }).click()
+}
+
+test("a note goes live under the hands of someone who types, with what they typed and what others did", { tag: "@mobile-parity" }, async ({ page }) => {
+  const note = await project(page)
+  const release = await hold(page, "rpc/read_live_note")
+  await open(page, note)
+  await theyType(note, "Third", "Live. ")
+  await caretAfter(page, "First paragraph.")
+  await page.keyboard.type(" Typed before")
+  await expect(source(page)).toContainText("Typed before")
+  expect(note.fake.live.note(note.id, note.path).updates).toBe(1)
+  release()
+  await page.keyboard.type(" and while it opened, and after that too.", { delay: 40 })
+  await expect(source(page)).toContainText("Live. Third paragraph.", { timeout: 20_000 })
+  const all = NOTE.replace("First paragraph.", "First paragraph. Typed before and while it opened, and after that too.").replace("Third", "Live. Third")
+  await expect.poll(() => shared(note), { timeout: 20_000 }).toBe(all)
+  await expect.poll(() => file(note), { timeout: 30_000 }).toBe(all)
+})
+
+/** Someone else changes the file itself, as a restore, an agent's write_file, a move or an older app does. */
+async function changeFile({ fake, id, path }: Note, change: (file: { content: string; base_version: number }) => SaveChange) {
+  for (;;) {
+    const known = fake.server.projects.get(id)!.files.get(path)!
+    const saved = await fake.server.remote(somebodyElse.id).saveFiles(id, crypto.randomUUID(), [change({ content: known.content, base_version: known.version })])
+    // What was typed live becomes a version first, and then this one is made from that.
+    if (saved.status === "conflict") continue
+    for (const page of fake.live.pages) page.signal(id, saved.project.revision)
+    return
+  }
+}
+
+test("an old draft waits for Save, and then the note is live", { tag: "@mobile-parity" }, async ({ page }) => {
+  const note = await project(page, { live: false })
+  await open(page, note)
+  await caretAfter(page, "First paragraph.")
+  await page.keyboard.type(" An old draft.")
+  await expect(source(page)).toContainText("An old draft.")
+  await page.waitForTimeout(1500)
+  note.fake.live.enabled = true
+  await page.evaluate(() => {
+    for (const key of Object.keys(localStorage)) if (key.startsWith("live-on:")) localStorage.removeItem(key)
+  })
+  page.on("dialog", (dialog) => void dialog.accept())
+  await page.reload()
+  await isLive(note)
+  await expect(page.getByText("Unsaved changes from before are only on this device.")).toBeVisible({ timeout: 20_000 })
+  await expect(source(page)).toContainText("An old draft.")
+  await theyType(note, "Third", "Theirs. ")
+  await expect(source(page)).toContainText("Theirs. Third paragraph.")
+  await caretAfter(page, "Second paragraph.")
+  await page.keyboard.type(" And more.")
+  await page.waitForTimeout(3000)
+  expect(shared(note)).not.toContain("An old draft.")
+  expect(shared(note)).not.toContain("And more.")
+  await save(page)
+  await expect.poll(() => shared(note)).toBe(NOTE.replace("First paragraph.", "First paragraph. An old draft.").replace("Second paragraph.", "Second paragraph. And more.").replace("Third", "Theirs. Third"))
+  await expect(page.getByText("Unsaved changes from before are only on this device.")).toHaveCount(0)
+  // From now on it is live, as this person chose for every note.
+  await page.keyboard.type(" Live now.")
+  await expect.poll(() => shared(note)).toContain("And more. Live now.")
+})
+
+test("Save makes a version at once, and closing asks nothing", async ({ page }) => {
+  const note = await project(page)
+  await open(page, note)
+  await isLive(note)
+  await caretAfter(page, "First paragraph.")
+  await page.keyboard.type(" Saved.")
+  await save(page)
+  await expect.poll(() => file(note), { timeout: 5_000 }).toBe(NOTE.replace("First paragraph.", "First paragraph. Saved."))
+  await page.keyboard.type(" Then closed.")
+  let asked = 0
+  page.on("dialog", (dialog) => (asked++, void dialog.accept()))
+  await page.getByRole("tab", { name: "note.md" }).press("Delete")
+  await expect(page.getByRole("tab", { name: "note.md" })).toHaveCount(0)
+  await expect.poll(() => shared(note), { timeout: 15_000 }).toContain("Saved. Then closed.")
+  expect(asked).toBe(0)
+  await page.goto(address(note))
+  await showView(page, "Source")
+  await expect(source(page)).toContainText("Saved. Then closed.", { timeout: 30_000 })
+})
+
+test("what is typed offline is kept, and sent when the network is back", { tag: "@mobile-parity" }, async ({ page }) => {
+  const note = await project(page)
+  await open(page, note)
+  await isLive(note)
+  note.fake.offline = true
+  await caretAfter(page, "First paragraph.")
+  await page.keyboard.type(" Offline words.")
+  await expect(page.getByText("You are offline. Your changes are kept on this device")).toBeVisible({ timeout: 20_000 })
+  await theyType(note, "Third", "Meanwhile. ")
+  note.fake.offline = false
+  await page.evaluate(() => window.dispatchEvent(new Event("online")))
+  const all = NOTE.replace("First paragraph.", "First paragraph. Offline words.").replace("Third", "Meanwhile. Third")
+  await expect.poll(() => shared(note), { timeout: 20_000 }).toBe(all)
+  await expect(source(page)).toContainText("Meanwhile. Third paragraph.")
+  await expect(page.getByText("You are offline. Your changes are kept on this device")).toHaveCount(0)
+})
+
+test("a page that closes in the middle of a word loses nothing", async ({ page, context }) => {
+  const note = await project(page)
+  await open(page, note)
+  await isLive(note)
+  // Nothing typed here reaches the server from this page.
+  await page.route("**/functions/v1/live-notes", (route) => route.abort("failed"))
+  await caretAfter(page, "First paragraph.")
+  await page.keyboard.type(" Typed and gon")
+  await expect(source(page)).toContainText("Typed and gon")
+  await page.waitForTimeout(600)
+  await page.close({ runBeforeUnload: false })
+  expect(shared(note)).toBe(NOTE)
+  const again = await context.newPage()
+  const fake = await fakeSupabase(again, { server: note.fake.server, live: true })
+  await signedIn(again)
+  await open(again, { ...note, fake })
+  await expect(source(again)).toContainText("Typed and gon")
+  await expect.poll(() => shared(note), { timeout: 30_000 }).toBe(NOTE.replace("First paragraph.", "First paragraph. Typed and gon"))
+})
+
+test("two tabs of one person hold the same note, and each has what the other typed", async ({ page, context }) => {
+  const note = await project(page)
+  await open(page, note)
+  await isLive(note)
+  const second = await context.newPage()
+  const fake = await fakeSupabase(second, { server: note.fake.server, live: true })
+  await signedIn(second)
+  await open(second, { ...note, fake })
+  await expect.poll(async () => ((await note.fake.live.rpc(person.id, "read_live_note_presence", keys(note))) as unknown[]).length, { timeout: 30_000 }).toBe(2)
+  await caretAfter(second, "Second paragraph.")
+  await second.keyboard.type(" From the second.")
+  await expect(source(page)).toContainText("From the second.")
+  await page.bringToFront()
+  await caretAfter(page, "First paragraph.")
+  await page.keyboard.type(" From the first.")
+  await expect(source(second)).toContainText("From the first.")
+  await expect.poll(() => shared(note)).toBe(NOTE.replace("First paragraph.", "First paragraph. From the first.").replace("Second paragraph.", "Second paragraph. From the second."))
+})
+
+for (const view of ["Source", "Rendered"])
+  test(`live editing is switched off while someone types in ${view}: the text stays, and is saved by hand`, async ({ page }) => {
+    const note = await project(page)
+    await open(page, note, view)
+    await isLive(note)
+    await caretAfter(page, "First paragraph.")
+    await page.keyboard.type(" Before.")
+    await expect.poll(() => shared(note)).toContain("Before.")
+    note.fake.live.enabled = false
+    await page.keyboard.type(" While it was switched off, typing goes on without a pause until the very end.", { delay: 60 })
+    const text = view === "Source" ? source(page) : rendered(page)
+    const all = NOTE.replace("First paragraph.", "First paragraph. Before. While it was switched off, typing goes on without a pause until the very end.")
+    await expect(text).toContainText("goes on without a pause until the very end.")
+    await expect(page.getByText("Live editing was turned off.")).toBeAttached({ timeout: 20_000 })
+    await expect(page.getByRole("tab", { name: "note.md, unsaved changes" })).toBeVisible()
+    // Undo is of what is typed from here, and typing goes on where the caret is.
+    await page.keyboard.type(" More.")
+    await expect(text).toContainText("until the very end. More.")
+    await save(page)
+    await expect.poll(() => file(note), { timeout: 20_000 }).toBe(all.replace("very end.", "very end. More."))
+    await expect(page.getByRole("tab", { name: "note.md", exact: true })).toBeVisible()
+    // Switched on again, the next opening is live.
+    note.fake.live.enabled = true
+    await page.evaluate(() => {
+      for (const key of Object.keys(localStorage)) if (key.startsWith("live-on:")) localStorage.removeItem(key)
+    })
+    await page.reload()
+    await isLive(note)
+    await expect(view === "Source" ? source(page) : rendered(page)).toContainText("until the very end. More.", { timeout: 30_000 })
+  })
+
+test("a role that is lost makes the note read only with what was typed, and a role given back sends it", async ({ page }) => {
+  const note = await project(page, { role: "editor" })
+  await open(page, note)
+  await isLive(note)
+  note.fake.server.share(note.id, person.id, "viewer")
+  const release = await hold(page, "functions/v1/live-notes")
+  await caretAfter(page, "First paragraph.")
+  await page.keyboard.type(" Too late.")
+  release()
+  await expect(page.getByText("You cannot change this note any more.")).toBeVisible({ timeout: 20_000 })
+  await expect(source(page)).toContainText("Too late.")
+  expect(shared(note)).not.toContain("Too late.")
+  await page.keyboard.type("Not taken")
+  await expect(source(page)).not.toContainText("Not taken")
+  note.fake.server.share(note.id, person.id, "editor")
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+  await expect.poll(() => shared(note), { timeout: 20_000 }).toBe(NOTE.replace("First paragraph.", "First paragraph. Too late."))
+  await page.keyboard.press("End")
+  await page.keyboard.type(" Again.")
+  await expect.poll(() => shared(note), { timeout: 20_000 }).toContain("Too late. Again.")
+})
+
+test("a viewer follows what others type and writes nothing, and never makes a note live", async ({ page }) => {
+  const note = await project(page, { role: "viewer" })
+  await open(page, note, "Rendered")
+  await page.waitForTimeout(1500)
+  expect(note.fake.live.note(note.id, note.path).room).toBeNull()
+  await theyType(note, "Third", "Live. ")
+  await page.reload()
+  await expect(rendered(page)).toContainText("Live. Third paragraph.", { timeout: 30_000 })
+  await theyType(note, "Second", "More. ")
+  await expect(rendered(page)).toContainText("More. Second paragraph.", { timeout: 10_000 })
+  expect(note.fake.requests.some((request) => /save_files|save_live_note$/.test(request.url()))).toBe(false)
+})
+
+test("a version saved outside comes in place, beside what is typed", async ({ page }) => {
+  const note = await project(page)
+  await open(page, note, "Split")
+  await isLive(note)
+  await caretAfter(page, "First paragraph.")
+  await page.keyboard.type(" Mine.")
+  await expect.poll(() => file(note), { timeout: 30_000 }).toContain("Mine.")
+  await changeFile(note, ({ content, base_version }) => ({ op: "put", path: "note.md", content: content.replace("Third paragraph.", "Third paragraph, restored."), base_version }))
+  await expect(source(page)).toContainText("Third paragraph, restored.", { timeout: 15_000 })
+  await expect(rendered(page)).toContainText("Third paragraph, restored.")
+  await page.keyboard.type(" And on.")
+  await expect.poll(() => shared(note), { timeout: 15_000 }).toBe(NOTE.replace("First paragraph.", "First paragraph. Mine. And on.").replace("Third paragraph.", "Third paragraph, restored."))
+})
+
+test("a note renamed elsewhere and here while someone types keeps its text and its Undo", async ({ page }) => {
+  const note = await project(page)
+  await open(page, note)
+  await isLive(note)
+  await caretAfter(page, "First paragraph.")
+  await page.keyboard.type(" Before the move.")
+  await changeFile(note, ({ base_version }) => ({ op: "move", path: "note.md", to: "plans.md", base_version }))
+  await expect(page.getByRole("tab", { name: "plans.md" })).toBeVisible({ timeout: 20_000 })
+  const moved = { ...note, path: "plans.md" }
+  await expect(source(page)).toContainText("Before the move.")
+  await caretAfter(page, "Second paragraph.")
+  await page.keyboard.type(" After it.")
+  await expect.poll(() => shared(moved), { timeout: 15_000 }).toBe(NOTE.replace("First paragraph.", "First paragraph. Before the move.").replace("Second paragraph.", "Second paragraph. After it."))
+  // And here, with a word that is not a version yet.
+  await page.keyboard.type(" Then renamed here.")
+  await menu(page, "plans.md", "Rename")
+  const name = page.getByRole("dialog").getByLabel("New file name")
+  await name.fill("final.md")
+  await name.press("Enter")
+  await expect(page.getByRole("tab", { name: "final.md" })).toBeVisible({ timeout: 20_000 })
+  await expect(source(page)).toContainText("Then renamed here.")
+  await expect.poll(() => file({ ...note, path: "final.md" }), { timeout: 30_000 }).toContain("After it. Then renamed here.")
+  await caretAfter(page, "Third paragraph.")
+  await page.keyboard.type(" End.")
+  await expect.poll(() => shared({ ...note, path: "final.md" }), { timeout: 15_000 }).toContain("Third paragraph. End.")
+})
+
+test("a note deleted elsewhere stays on screen, read only, to copy or export", async ({ page }) => {
+  const note = await project(page)
+  await open(page, note)
+  await isLive(note)
+  await caretAfter(page, "First paragraph.")
+  await page.keyboard.type(" Kept.")
+  await expect.poll(() => file(note), { timeout: 30_000 }).toContain("Kept.")
+  await changeFile(note, ({ base_version }) => ({ op: "delete", path: "note.md", base_version }))
+  await expect(page.getByText("This note was deleted, or you no longer have access to it.").first()).toBeVisible({ timeout: 20_000 })
+  await expect(source(page)).toContainText("Kept.")
+  await expect(page.getByRole("button", { name: "Copy text" })).toBeVisible()
+  await page.waitForTimeout(3000)
+  expect(note.fake.server.paths(note.id)).toEqual([])
+  await expect(source(page)).toContainText("Kept.")
+})
+
+test("a note that could not go live is tried again, and is in the ordinary editor until then", async ({ page }) => {
+  const note = await project(page)
+  let refuse = true
+  await page.route("**/rpc/read_live_note", (route) => (refuse ? route.fulfill({ status: 503, body: "{}" }) : route.fallback()))
+  await open(page, note)
+  await caretAfter(page, "First paragraph.")
+  await page.keyboard.type(" By hand.")
+  await save(page)
+  await expect.poll(() => file(note), { timeout: 15_000 }).toContain("By hand.")
+  expect(note.fake.live.note(note.id, note.path).room).toBeNull()
+  refuse = false
+  // Nobody has to leave the window and come back.
+  await isLive(note)
+  await page.keyboard.type(" Live.")
+  await expect.poll(() => shared(note), { timeout: 15_000 }).toContain("By hand. Live.")
+})
+
+test("an embedded note is live too, beside a tab that has it open and in two places at once", async ({ page, browser }) => {
+  const note = await project(page, { path: "child.md" })
+  await note.fake.server.remote(person.id).saveFiles(note.id, crypto.randomUUID(), [{ op: "put", path: "parent.mdx", content: '# Parent\n\n<Document src="child.md" />\n\n<Document src="child.md" />\n' }])
+  await page.goto(address(note, "parent.mdx"))
+  await showView(page, "Rendered")
+  const embedded = (index: number) => frame(page).locator('[data-document-embed="child.md"]').nth(index).frameLocator("iframe").locator(".ProseMirror")
+  await expect(embedded(0)).toContainText("First paragraph.", { timeout: 30_000 })
+  await isLive(note)
+  const other = await join(browser, note)
+  await caretAfter(other.page, "Second paragraph.")
+  await other.page.keyboard.type(" From a tab.")
+  for (const index of [0, 1]) await expect(embedded(index)).toContainText("Second paragraph. From a tab.", { timeout: 15_000 })
+  await embedded(0).getByText("First paragraph.").click()
+  await page.keyboard.press("End")
+  await page.keyboard.type(" From an embed.")
+  await expect(source(other.page)).toContainText("From an embed.", { timeout: 15_000 })
+  await expect(embedded(1)).toContainText("First paragraph. From an embed.")
+  const all = NOTE.replace("First paragraph.", "First paragraph. From an embed.").replace("Second paragraph.", "Second paragraph. From a tab.")
+  await expect.poll(() => shared(note)).toBe(all)
+  // The parent's Save makes a version of what is embedded in it.
+  await save(page)
+  await expect.poll(() => file(note), { timeout: 5_000 }).toBe(all)
+  expect(file({ ...note, path: "parent.mdx" })).toBe('# Parent\n\n<Document src="child.md" />\n\n<Document src="child.md" />\n')
+  await other.close()
+})
