@@ -1676,8 +1676,8 @@ export class FluidEditor {
     view.focus();
   }
 
-  /** An edit is on its way to the page, or something the page was asked for. */
-  get sending(): boolean { return this.inFlight || !!this.asked?.sent; }
+  /** An edit is on its way to the page, or one the page was asked for: not undo, which in a live note waits for the texts in the note's objects. */
+  get sending(): boolean { return this.inFlight || (!!this.asked?.sent && !this.asked.history); }
 
   /** What `busy` waited for is over: the edits held back go. */
   resume() {
