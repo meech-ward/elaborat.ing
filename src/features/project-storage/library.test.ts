@@ -140,6 +140,22 @@ test("a second tab's already-synced files and folders are discovered without ano
   stop()
 })
 
+test("an open project hears that a file in conflict was renamed on another device", async () => {
+  const server = new FakeProjectServer()
+  const { db, library: here } = library(server)
+  const id = await here.create("Renamed there")
+  const store = new ProjectFileStore(db, partition, id)
+  await put(store, "a.md", "original")
+  await here.syncProject(id)
+  await put(store, "a.md", "changed here")
+  await server.remote(OWNER).saveFiles(id, crypto.randomUUID(), [{ op: "move", path: "a.md", to: "plans.md", base_version: server.projects.get(id)!.files.get("a.md")!.version }])
+  let listed: Promise<unknown> = Promise.resolve()
+  const stop = here.subscribeFiles(id, () => { listed = store.listEntries().then(({ files }) => files.map((file) => [file.conflictWith, file.movedTo])) })
+  await here.syncProject(id)
+  expect(await listed).toEqual([["moved", "plans.md"]])
+  stop()
+})
+
 test("the first update to a prepared empty project stays a background preparation", async () => {
   const server = new FakeProjectServer()
   const remote = server.remote(OWNER)

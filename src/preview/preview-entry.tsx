@@ -1431,6 +1431,23 @@ function onParentMessage(event: MessageEvent): void {
     answerPlace();
     return;
   }
+  if (message.kind === "finish-edits") {
+    // An open text sends itself when it loses the keyboard. The note's prose
+    // sends as it is typed, and keeps the caret.
+    const open = document.activeElement;
+    let closed = false;
+    if (open instanceof HTMLElement && open !== fluidEditor?.view.dom) {
+      closed = document.hasFocus() && (open.isContentEditable || open instanceof HTMLInputElement || open instanceof HTMLTextAreaElement);
+      open.blur();
+      // WebKit leaves the caret in the prose around it, where the next letters typed would land.
+      if (closed) {
+        window.getSelection()?.removeAllRanges();
+        fluidEditor?.view.dom.blur();
+      }
+    }
+    if (activeSession) postToParent({ kind: "edits-finished", session: activeSession, ...(closed ? { closed } : {}) });
+    return;
+  }
   if (message.kind === "place-show") {
     placeToShow = message;
     showPlace();

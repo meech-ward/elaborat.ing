@@ -509,11 +509,49 @@ retried without saving twice. A project's local revision is the highest server
 revision this device has fully taken in: a pull reads files changed and
 deleted after it, leaves files with local changes alone, and holds the
 revision below anything it left, so the next pull looks again. A save that
-conflicts marks the file with the server's copy, and the person keeps theirs,
-keeps mine, or keeps both. Two known gaps: swapping two files' paths offline
-cannot sync (the server takes each path once per save), and a pulled file can
-briefly sit under a local file of the same name until the push marks the path
-as taken.
+conflicts marks the file with the server's copy, and the person chooses whose
+version the file keeps. The version not chosen, with any unsaved edits, is
+copied beside it in the same transaction ("a (my copy).md" or
+"a (other copy).md") and then syncs like any other file. A D2 diagram's
+source, canvas and layout are one choice and one copy, because the explorer
+shows only the source: a conflict in any of the three shows on the diagram. A
+file deleted here and edited elsewhere comes back with that edit, and one
+deleted on both devices goes: this device has no version of its own to choose.
+When the server has nothing under a changed file's name, the pull after it
+finds out whether the file was deleted or has another name there, and the
+choice says which. Taking the version of a file renamed elsewhere brings it
+here at once under its new name, as this device last had it, and opens it
+there; the next pull brings anything newer. A diagram deleted elsewhere stays
+whole on the device while a part of it that changed here waits for the choice. An unsaved picture stays
+when another device saves one with its name, and is a choice once it is saved.
+
+Making a choice is one short transaction on the device, without the sync lock
+and without waiting for the server: the next sync sends it, and an answer to a
+save made before the choice cannot undo it. For a choice that copies this
+device's version, the editor first finishes edits still on their way (an open
+code block, table cell or canvas label), and says so when that closed a field
+of a note. It stores its text, and goes on taking edits. What is typed after that is not in the
+copy: it stays in the editor as unsaved edits over the version taken, or as a
+new file when the version taken is a deletion.
+
+A copy never stops sync. Its name leaves a folder whose name is now a file,
+and is cut to fit the longest path the server takes. When the project has no
+room for it, a copy of the other version is not made, since the server's
+version history has it, and the person is told; a copy of this device's
+version stays on the device and is sent once there is room. A file whose name
+is taken on the server by another file or folder can only be kept under
+another name, so Keep both is the one choice. One server file is one file on
+the device: an older record of it goes when nothing changed in it, and any
+unsaved edits it has stay as a new file.
+
+The server takes each path once per save. When files saved together use a name
+twice (one leaves it and another gets it), the first save sends those that
+wait for nothing, and the rest follows. Files that swapped names have no first:
+one of them goes by a temporary name on the server for a save.
+
+Two known gaps: files that swapped names in separate local saves can still
+meet a choice, and a pulled file can briefly sit under a local file of the same
+name until the push marks the path as taken.
 
 **Progressive first open (T56):** a targeted authenticated read publishes the
 requested file before the full metadata and image pull completes. A durable
@@ -571,7 +609,9 @@ the saved copy they started from. A file deleted elsewhere closes its tab, or
 stays as a file not saved yet when it has unsaved edits, so Save creates it
 again; a note's editor goes on as it is. One line says which. A note with
 suggestions the project does not have yet stays where it is until they are
-saved or settled, since opening it again would lose them. A moved file opens
+saved or settled, since opening it again would lose them. So does a file whose
+conflict choice is being stored, and a diagram whose canvas or layout changed
+here and is not synced yet: those are still under the old name. A moved file opens
 again at its new path, so its undo history starts over, as after a rename made
 here. The one on screen first waits for a pause of a second in the person's
 typing, and a note then puts them back where they were. One move, delete or

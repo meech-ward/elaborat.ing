@@ -130,6 +130,9 @@ const NativeCanvas = lazy(() =>
   }),
 );
 
+/** Excalidraw's own Save writes a file outside the project (a file dialog, or a download), on the key that saves the drawing here. */
+const UI_OPTIONS: NonNullable<NativeProps['UIOptions']> = { canvasActions: { saveToActiveFile: false } };
+
 class CanvasErrorBoundary extends Component<
   { onError?: (message: string) => void; children: ReactNode },
   { failed: string | null }
@@ -951,6 +954,7 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
             initialData={initialData}
             theme={theme ?? 'light'}
             handleKeyboardGlobally={false}
+            UIOptions={UI_OPTIONS}
             detectScroll={props.active !== false}
             viewModeEnabled={viewOnly ?? false}
             zenModeEnabled={embedded ?? false}

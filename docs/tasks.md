@@ -768,6 +768,31 @@ See the scope for exact evidence and remaining host-specific checks.
 Found while doing other tasks; each is small or rare. Make one a task when it
 matters.
 
+- Show in the files panel which files changed in two places. The project says
+  so, and the choice shows once the file is open.
+- A file only renamed on one device and only changed on another still asks whose
+  version to keep. Both changes could be kept without asking: the text changed
+  here, under the name it has there.
+- A copy of this device's version that found no room in a full project waits on
+  the device. The project says so once each time it is opened, and the files
+  panel does not mark the file.
+- A key pressed in Rendered in the few milliseconds between the end of a
+  conflict choice and the frame showing the version taken is refused, with a
+  notice. The frame would have to hold its input until the new version is in.
+- In Rendered, Keep theirs and Keep both close a code block, table cell, callout
+  text or component field that is being typed in, and say so: the text goes into
+  the copy, and the keyboard is not given back. Opening the same place in the
+  version taken would let typing go on.
+- Text in an open code block, callout or component field is stored once the
+  field is left, not while it is typed, so closing the page before that loses
+  it. Table cells and prose are stored as they are typed.
+- Under Playwright's Android profile, Enter in Source followed at once by Ctrl+S
+  can lose the new line (19 of 40 runs): the key seems to reach the text after
+  Save has begun. Check it on a phone with a keyboard, and take keys still on
+  their way before a save.
+- Keep theirs and Keep both now do the same: both keep the other version in
+  the file and leave a copy of this device's. Remove one when no supported
+  app's tests use it.
 - On a computer, a day's combined comparison in a file's version history still
   moves the saves below it as it loads. On a phone it comes after them.
 - Investigate multiline composition insertion in Firefox's Source editor.

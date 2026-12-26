@@ -134,7 +134,6 @@ test("Cancel keeps the note unchanged and a saved project image can be reused wi
 test("the image picker is accessible on a phone and Decorative produces an empty alt", async ({ page }) => {
   await openNote(page)
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.getByRole("navigation", { name: "Workspace files" }).getByRole("button", { name: "pictures.mdx", exact: true }).click()
   const dialog = await picker(page)
   await dialog.getByLabel("Upload images", { exact: true }).setInputFiles(file)
   const decorative = dialog.getByRole("checkbox", { name: "Decorative image", exact: true })

@@ -639,6 +639,12 @@ export const parentMessageSchema = z.union([
     kind: z.literal("place-request"),
     session: z.string().check(z.minLength(8)),
   }),
+  // The note's text is about to be read: send what is typed in an open code
+  // block, table cell or component text, then `edits-finished`.
+  z.strictObject({
+    kind: z.literal("finish-edits"),
+    session: z.string().check(z.minLength(8)),
+  }),
   // Where the person was in Source, as document positions of this revision:
   // select `selection` and take the keyboard, or bring the text at `top` to
   // the top of the frame.
@@ -919,6 +925,14 @@ export const childMessageSchema = z.discriminatedUnion("kind", [
     selection: z.nullable(z.strictObject({ anchor: whole, head: whole })),
     top: z.nullable(whole),
   }),
+  // The answer to `finish-edits`. It comes after the edits it sent, or after
+  // `source-draft-pending` or `fluid-pending` for those still waiting.
+  // `closed`: a text was being typed in, and lost the keyboard to it.
+  z.strictObject({
+    kind: z.literal("edits-finished"),
+    session: z.string().check(z.minLength(1)),
+    closed: z.optional(z.boolean()),
+  }),
   z.object({
     kind: z.literal("render-error"),
     session: z.string().check(z.minLength(1)),
@@ -1044,6 +1058,7 @@ export function staleChildMessage(kind: ChildMessage["kind"]): "status" | "drop"
     case 'document-embed-action':
     case 'document-height':
     case "place":
+    case "edits-finished":
     case 'component-reveal-result':
     case 'export-snapshot-result':
       return "drop";
@@ -1090,12 +1105,13 @@ export function checkChildMessage(args: {
     return { ok: false, error: "Rejected frame message for a stale session." };
   }
   // A shortcut is a key press, not an edit, a module request asks for the
-  // frame's own code, and activity is only input: none has a revision to be
-  // stale. A height is how tall the frame's page is, whatever its text: one
-  // sent while an edit is on its way still counts, and is not sent again.
+  // frame's own code, activity is only input, and `edits-finished` follows
+  // edits that are checked themselves: none has a revision to be stale. A
+  // height is how tall the frame's page is, whatever its text: one sent while
+  // an edit is on its way still counts, and is not sent again.
   const revision = message.kind === 'view-image'
     ? args.presentationRevision ?? args.revision : args.revision;
-  if (message.kind !== "ready" && message.kind !== "shortcut" && message.kind !== "load-module" && message.kind !== "activity" && message.kind !== 'document-height' && message.revision !== revision) {
+  if (message.kind !== "ready" && message.kind !== "shortcut" && message.kind !== "load-module" && message.kind !== "activity" && message.kind !== "edits-finished" && message.kind !== 'document-height' && message.revision !== revision) {
     return {
       ok: false,
       error: `Rejected stale frame message (revision ${message.revision}, current ${revision}).`,
