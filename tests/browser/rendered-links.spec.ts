@@ -176,7 +176,7 @@ test.describe("writing in and around a link", () => {
     await expect.poll(() => source(page)).toBe(note("you@example.org"))
     await expect(harnessFrame(page).getByRole("link", { name: "you@example.org" })).toHaveAttribute("href", "mailto:you@example.org")
     await change("you@example.org", "notes/plan.md")
-    await expect.poll(() => source(page)).toBe(note("[notes/plan.md](<notes/plan.md>)"))
+    await expect.poll(() => source(page)).toBe(note("[notes/plan.md](notes/plan.md)"))
   })
 
   test("a link in a table or a component opens at once, as it did, and its words keep the caret", async ({ page }) => {
