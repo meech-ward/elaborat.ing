@@ -2194,7 +2194,8 @@ on a key.** The frame edits prose with ProseMirror. In Chromium, a caret moved
 by a native key (an arrow, Home, End) reaches ProseMirror through a
 `selectionchange` event that can arrive after the next key. So a key command,
 such as Enter's split, could act where the caret was before. And ProseMirror's
-check 20 ms after the editor gains focus could put that old caret back.
+check 20 ms after the editor gains focus could put that old caret back, also
+over the click that gave the focus, whose report can be late too.
 `src/preview/fluidEditor.ts` reads the DOM caret into ProseMirror on every
 keydown, through its public `handleKeyDown` and `posAtDOM`. It also does this
 at the start of that focus check, by wrapping the one timer the check sets.

@@ -177,9 +177,10 @@ function adoptDOMCaret(view: EditorView) {
 /**
  * ProseMirror's own focus handler runs straight after `handleDOMEvents.focus`
  * and sets a 20 ms timer that writes ProseMirror's selection back to the DOM
- * if the DOM caret moved without ProseMirror seeing it. A key pressed in those
- * 20 ms has moved the caret without ProseMirror seeing it yet (see
- * `adoptDOMCaret`), so the timer would undo the move. ProseMirror has no
+ * if the DOM caret moved without ProseMirror seeing it. The click that gave the
+ * focus, or a key pressed in those 20 ms, can have moved the caret without
+ * ProseMirror seeing it yet (see `adoptDOMCaret`), so the timer would undo the
+ * move, and typing would go where the caret was before. ProseMirror has no
  * option for this, so wrap the next timer set during this focus event and run
  * `first` at the start of its callback, in the same task: key events can run
  * between two separate timers.
@@ -354,6 +355,8 @@ export class FluidEditor {
   private line: HeldLine | null = null;
   /** The pointer is down: nothing on screen moves under it until it is up. */
   private pressed = false;
+  /** When the pointer last went up. */
+  private released = -Infinity;
   private flashTimer = 0;
   /**
    * A typed code fence opening, or a typed `component`, the parent is making
@@ -590,8 +593,10 @@ export class FluidEditor {
       handleDOMEvents: {
         focus: (view) => {
           this.keysSinceFocus = false;
+          // A click or a tap gives the focus: the caret it places is the one to keep.
+          const clicked = this.pressed || performance.now() - this.released < 500;
           beforeFocusCheck(() => {
-            if (this.keysSinceFocus) adoptDOMCaret(view);
+            if (clicked || this.keysSinceFocus) adoptDOMCaret(view);
           });
           return false;
         },
@@ -1110,6 +1115,7 @@ export class FluidEditor {
     const up = () => {
       page.removeEventListener("pointerup", up, true);
       page.removeEventListener("pointercancel", up, true);
+      this.released = performance.now();
       // After the click, which may use the line.
       window.setTimeout(() => {
         this.pressed = false;

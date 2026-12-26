@@ -830,9 +830,6 @@ matters.
   elsewhere could still be lost before the browser reports that click:
   `adoptDOMCaret` in `src/preview/fluidEditor.ts` leaves node selections
   alone. Not reproduced.
-- If the first click into a note is reported more than 20 ms late,
-  ProseMirror's check after focus writes the old selection back over it; the
-  workaround catches up only when keys were pressed since focus.
 - A code fence typed at the end of a note whose source ends in a line break
   leaves an empty line above the new code block in Rendered.
   `codeFenceFromParagraph` in `src/features/rendered/fluidProjection.ts` could
@@ -1030,8 +1027,10 @@ matters.
   an image in a line, Code goes on a web address and on wrapped text, an emoji
   goes beside bold text that ends in "!", and the empty line under a table takes
   a heading or a list. Shift+Enter and formatting keep a list's indentation and a
-  quote's markers on the next line. `fluidProjection.test.ts` covers the edits in
-  md and mdx, `rendered-editing.spec.ts` the typing.
+  quote's markers on the next line. The first click into a note places the caret
+  also when the browser is late to report it; the caret went back to the top.
+  `fluidProjection.test.ts` covers the edits in md and mdx,
+  `rendered-editing.spec.ts` the typing and the click.
 
 - Rendered takes Enter at either end of a line the source wraps, and over text
   beside one, and a space at the end of a line that already ended in one. A

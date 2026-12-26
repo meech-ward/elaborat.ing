@@ -162,6 +162,23 @@ test.describe("prose", () => {
     await commit(page, mark, original.replace(`${first}\n\n${second}`, `${first}${second}`))
   })
 
+  test("the first click into a note places the caret, also when the browser reports it late", async ({ page }) => {
+    const note = "# Title\n\nFirst paragraph.\n\nSecond paragraph.\n"
+    await load(page, note, "mdx", "Second paragraph.")
+    // As on a busy computer: the editor hears where the click went only after its own check of the new focus.
+    await frameOf(page).locator("body").evaluate(() => {
+      let until = 0
+      window.addEventListener("pointerdown", () => (until = performance.now() + 100), true)
+      window.addEventListener("selectionchange", (event) => {
+        if (performance.now() < until) event.stopImmediatePropagation()
+      }, true)
+    })
+    await clickAt(page, "Second paragraph.", "Second".length)
+    await page.waitForTimeout(150)
+    await page.keyboard.type(" short")
+    await expect.poll(() => source(page)).toBe(note.replace("Second", "Second short"))
+  })
+
   test("Enter straight after arrow keys splits at the caret, every time", async ({ page }) => {
     // Chromium can tell the editor about an arrow key's caret move only after
     // the next key, which once made Enter split where the caret had been
