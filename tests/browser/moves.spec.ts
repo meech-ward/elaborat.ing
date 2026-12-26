@@ -2,6 +2,7 @@ import AxeBuilder from "./axe.ts"
 import { expect, test, type Locator, type Page } from "./fixtures.ts"
 import { fakeSupabase, person, signedIn, type FakeSupabase } from "./fake-supabase.ts"
 import { APP_URL } from "./urls.ts"
+import { showView } from "./views.ts"
 
 /** Wait for the explorer (a desktop opens with it shown). */
 async function showExplorer(page: Page) {
@@ -177,6 +178,67 @@ test("renaming a note rewrites the links to it, in one save that reaches the ser
       expect.objectContaining({ op: "put", path: "index.mdx", content: "See [the plan](notes/roadmap.md).\n" }),
     ]),
   )
+})
+
+test("a link from a note's own folder opens its file after a rename and a move, and the dialogs name the note", async ({ page }) => {
+  const index = (path: string) => `Read [the plan](${path}#goals "Ours") first.\n`
+  const { fake, id } = await openProject(
+    page,
+    // The plan at the top level is another file, which the link never meant.
+    { "notes/plan.md": "# The plan in notes\n", "plan.md": "# The plan at the top\n", "notes/index.mdx": index("./plan.md") },
+    ["archive"],
+    "notes/index.mdx",
+  )
+  await showView(page, "Rendered")
+  const frame = page.locator('iframe[title="Isolated document preview"]:visible').contentFrame()
+  const openPlan = async (path: string) => {
+    await (await explorer(page)).getByRole("button", { name: "notes/index.mdx", exact: true }).click()
+    await expect(page.getByRole("tab", { name: "notes/index.mdx" })).toHaveAttribute("aria-selected", "true")
+    // In a note the person can edit, one click offers to open the link.
+    await frame.getByRole("link", { name: "the plan" }).click()
+    await frame.getByRole("group", { name: "Link actions" }).getByRole("button", { name: "Open link" }).click()
+    await expect(page.getByRole("tab", { name: path, exact: true })).toHaveAttribute("aria-selected", "true")
+    await expect(page).toHaveURL(projectUrl(id, path))
+  }
+
+  await fileAction(page, "notes/plan.md", "Rename")
+  const rename = page.getByRole("dialog", { name: "Rename in notes" })
+  // The dialog selects the name without its extension as it takes the focus.
+  await expect(rename.getByLabel("New file name")).toBeFocused()
+  await rename.getByLabel("New file name").fill("goals.md")
+  await rename.getByLabel("New file name").press("Enter")
+  await expect(page.getByText("Renamed notes/plan.md to notes/goals.md. Updated references in 1 file.")).toBeVisible()
+  await expect.poll(() => fake.server.content(id, "notes/index.mdx")).toBe(index("./goals.md"))
+  await openPlan("notes/goals.md")
+
+  await fileAction(page, "notes/goals.md", "Move to folder")
+  const move = page.getByRole("dialog", { name: "Move to folder" })
+  await chooseFolder(move, "archive")
+  await move.getByRole("button", { name: "Preview move" }).click()
+  const preview = move.getByRole("region", { name: "Affected files" })
+  await expect(preview.getByText("notes/index.mdx")).toBeVisible()
+  await expect(preview.getByText("Line 1: notes/goals.md → archive/goals.md", { exact: true })).toBeVisible()
+  await move.getByRole("button", { name: "Move", exact: true }).click()
+  await expect(move).toBeHidden()
+  await expect.poll(() => fake.server.content(id, "notes/index.mdx")).toBe(index("../archive/goals.md"))
+  await openPlan("archive/goals.md")
+
+  // Deleting it lists the note, and deleting the other plan does not.
+  const deleting = async (path: string) => {
+    const files = await explorer(page)
+    await files.getByRole("button", { name: `Actions for ${path}`, exact: true }).click()
+    await page.getByRole("menuitem", { name: "Delete" }).click()
+    const dialog = page.getByRole("alertdialog", { name: `Delete ${path}` })
+    await expect(dialog.getByRole("heading", { name: "Files to delete" })).toBeVisible()
+    return dialog
+  }
+  const goes = await deleting("archive/goals.md")
+  await expect(goes.getByText("notes/index.mdx")).toBeVisible()
+  await expect(goes.getByText("Line 1: archive/goals.md", { exact: true })).toBeVisible()
+  await goes.getByRole("button", { name: "Cancel" }).click()
+  const other = await deleting("plan.md")
+  await expect(other.getByText("notes/index.mdx")).toHaveCount(0)
+  await other.getByRole("button", { name: "Cancel" }).click()
 })
 
 test("a D2 diagram moves with its generated files, after a preview that lists what changes", async ({ page }) => {
