@@ -673,6 +673,16 @@ test.describe("edits Markdown has to write with care", () => {
     expect(await page.evaluate(() => (window as unknown as { seen: { notice: boolean } }).seen.notice)).toBe(false)
   })
 
+  test("a note whose list or quote wraps code or an escaped mark onto another line opens, and is edited there", async ({ page }) => {
+    const mark = await load(page, "Intro.\n\n- Run `bun run\n  build` first\n\n> one\n> \\>two\n", "mdx", "Intro.")
+    await expect(frameOf(page).locator("li code")).toHaveText("bun run build")
+    await clickAt(page, "Run bun run build first", "Run ".length + 1)
+    await press(page, "End")
+    await page.keyboard.type(", then test")
+    await accepted(page, mark)
+    await expect.poll(() => source(page)).toBe("Intro.\n\n- Run `bun run\n  build` first, then test\n\n> one\n> \\>two\n")
+  })
+
   test("Enter at the start of a line in a quote puts an empty paragraph just outside the quote, and typing goes on in the quote", async ({ page }) => {
     const quote = "Intro.\n\n> A quoted line.\n\nMore text.\n"
     const lines = "> First line.\n>\n> Second line.\n\nMore text.\n"

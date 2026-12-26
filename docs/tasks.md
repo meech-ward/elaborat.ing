@@ -1074,6 +1074,12 @@ matters.
 
 ## Done
 
+- A note opens in Rendered when a list or a quote wraps inline code onto another
+  line, or a quote's wrapped line starts with an escaped ">". Before, it showed
+  only an error. The reader finds where each wrapped line's text starts from what
+  the parser read (`decodedBoundaries.ts`). `fluidProjection.test.ts` and
+  `rendered-editing.spec.ts` cover it.
+
 - Drawings, diagrams and images shared on their own open whole, and can be
   zoomed and moved around. Open tabs share the appearance and reading settings.
   Try again loads a part of the app that did not download, with its styles, and
