@@ -34,7 +34,7 @@ export function heldBreaks(doc: PMNode): Transform {
     block.forEach((child, offset, index) => {
       const at = pos + 1 + offset;
       if (child.isText) {
-        if (code.isInSet(child.marks))
+        if (code.isInSet(child.marks) || block.type === heading)
           for (const { 0: ended, index } of child.text!.matchAll(/\r\n?|\n/g)) spaces.push({ from: at + index, to: at + index + ended.length, marks: child.marks });
       } else if (child.type !== hard_break) tr.removeMark(at, at + child.nodeSize, code);
       else if (block.type === heading) {

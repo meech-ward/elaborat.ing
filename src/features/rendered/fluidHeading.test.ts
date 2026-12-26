@@ -41,3 +41,24 @@ test("a heading request cannot alter or reorder protected inline objects, and on
     expect(projection.text).toBe(source);
   }
 });
+
+test("text wrapped over more than one line goes into a heading on one line", async () => {
+  const note = "# Head line\n\nWrapped *text\nover* two\nlines\n\nTitle\non two\n====\n\nEnd\n";
+  const projection = await projectFluidSource(note, "mdx");
+  const { doc } = projection;
+  const snapshot = { text: note, format: "mdx" as const, revision: 0 };
+  const edit = async (tr: Transaction) => {
+    const { text, projection: next } = await prepareFluidTransaction(snapshot, projection, tr.steps.map((step) => step.toJSON()));
+    expect((await projectFluidSource(text, "mdx")).doc.eq(next.doc)).toBe(true);
+    return text;
+  };
+  const rest = "\n\nTitle\non two\n====\n\nEnd\n";
+  // Deleted, or typed over, from the heading to the middle of the text.
+  const state = EditorState.create({ doc, selection: TextSelection.create(doc, 1 + "Head".length, doc.child(0).nodeSize + 1 + "Wrapped".length) });
+  expect(await edit(state.tr.deleteSelection())).toBe(`# Head *text over* two lines${rest}`);
+  expect(await edit(state.tr.insertText("er"))).toBe(`# Header *text over* two lines${rest}`);
+  // And made a heading itself. One that is written over two lines stays as it is.
+  let made: Transaction | undefined;
+  setBlockType(fluidSchema.nodes.heading, { level: 2 })(state.apply(state.tr.setSelection(TextSelection.create(doc, doc.child(0).nodeSize + 1))), (tr) => { made = tr; });
+  expect(await edit(made!)).toBe(`# Head line\n\n## Wrapped *text over* two lines${rest}`);
+});
