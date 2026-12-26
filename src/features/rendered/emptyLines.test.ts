@@ -254,6 +254,21 @@ test("Enter at the end of an item's second paragraph makes an item of what is un
   }
 });
 
+test("what is written after the last line is a blank line below it, and the note's last line break stays its last", async () => {
+  for (const above of ["Top\n\nEnd", "# End", "- one\n- two\n\nEnd"])
+    for (const end of ["", "\n"]) {
+      let text = above + end, projection = await projectFluidSource(text, "mdx"), at = projection.doc.content.size - 1;
+      for (const key of ["Enter", "x", "Enter", "y"]) {
+        const state = caret(projection.doc, at);
+        const tr = key === "Enter" ? run(state, baseKeymap.Enter) : state.tr.insertText(key);
+        text = await write(text, projection, tr.steps, tr.doc);
+        projection = await projectFluidSource(text, "mdx");
+        at = tr.selection.from;
+      }
+      expect(text).toBe(`${above}\n\nx\n\ny${end}`);
+    }
+});
+
 test("the first block of a note that shows nothing keeps a blank line from the source above it", async () => {
   const { heading, bullet_list, list_item, paragraph } = nodes;
   const words = fluidSchema.text("x");

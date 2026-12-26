@@ -25,7 +25,7 @@ import {
   type ComponentSlot,
   type Instrumentation,
 } from "./instrumentation";
-import { gapOffset } from "./blocks";
+import { gapOffset, lastGap } from "./blocks";
 import { decodedBoundaries } from "./decodedBoundaries";
 import { fluidSchema } from "./fluidSchema";
 import { codeFenceOpener, typedComponent } from "./fluidCommands";
@@ -664,9 +664,9 @@ export async function projectFluidSource(
       }
       if (
         !content.length ||
-        (/(?:\r?\n){2}[ \t]*$/.test(text) && roots.at(-1)?.from !== text.length)
+        (/(?:\r?\n){2}[ \t]*$/.test(text) && roots.at(-1)?.from !== lastGap(text))
       ) {
-        const offset = text.length;
+        const offset = content.length ? lastGap(text) : text.length;
         const ast: Ast = {
           type: "paragraph",
           children: [],

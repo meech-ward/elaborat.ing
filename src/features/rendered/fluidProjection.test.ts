@@ -180,7 +180,8 @@ for (const format of ["md", "mdx"] as const) {
           command(state, (made) => { tr = made; });
           const next = await prepareFluidTransaction({ text, format, revision: 0 }, projection, tr.steps.map((step) => step.toJSON()));
           expect(next.projection.doc.eq(tr.doc)).toBe(true);
-          expect(next.text.endsWith(`\n\n${marker}`)).toBe(true);
+          // An empty line takes two line breaks, and one more is the note's last.
+          expect(next.text).toBe(`${block}${"\n".repeat(blank.length - (blank.length % 2))}${marker}${"\n".repeat(blank.length % 2)}`);
         }
   });
 
