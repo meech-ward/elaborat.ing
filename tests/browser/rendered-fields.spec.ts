@@ -264,6 +264,16 @@ test("Save right after Enter makes a code block stores the block with what was t
   await expect(codeEditor(page)).toHaveValue("let a")
 })
 
+test("Save stores a line that starts with a space in a component's text", async ({ page }) => {
+  const { stored } = await open(page)
+  await edit(page, "body")
+  await press(page, "Enter")
+  await page.keyboard.type(" more")
+  await save(page)
+  await expect.poll(stored).toBe(NOTE.replace("Body", "Body\n more"))
+  await expect(unsaved(page)).toHaveCount(0)
+})
+
 test("the keyboard stays on the next control when a component is made anew", async ({ page }) => {
   const { stored } = await open(page)
   await edit(page, "title")

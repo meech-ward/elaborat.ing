@@ -11,7 +11,7 @@ export type DraftSlot = { index: number; element: string; supported: boolean };
 type RangeEdit = Extract<ChildMessage, { kind: 'prose-edit' | 'prop-edit' }>;
 type ComponentEdit = Extract<ChildMessage, { kind: 'component-value-edit' }>;
 type Edit = RangeEdit | ComponentEdit;
-/** `settled`: its text as the page last answered it, refused or the same as the note's: nothing is on its way until it changes. */
+/** `settled`: its text as the page last answered it, taken, refused or the same as the note's: nothing is on its way until it changes. */
 type Draft = DraftRegion & DraftValue & { baseline: string; cell: boolean; settled?: string };
 /** A text as it was sent, `sent` with the caret at `caret`, and as it is now, until the note made with it shows: it is in `from` to `to` there. */
 type AcceptedDraft = Draft & { sent: string; caret: number };
@@ -61,9 +61,11 @@ export class SourceDraftStore {
   constructor(private readonly send: (message: Edit) => void, private readonly pendingChanged: (pending: boolean) => void = () => {}) {}
 
   capture(region: DraftRegion, { value, start, end, focused, saved }: DraftValue, baseline: string, cell = false) {
-    const id = key(region), { from, to, expected } = region;
+    const id = key(region), { from, to, expected } = region, { accepted } = this;
+    // The note can read a text just taken as another one, without the space that starts a line of it.
+    const { settled } = this.drafts.get(id) ?? (accepted && !cell && holds(region, accepted, baseline, accepted.baseline) ? accepted : {});
     if (value === baseline && !focused) this.drafts.delete(id);
-    else this.drafts.set(id, { from, to, expected, value, start, end, focused, saved, baseline, cell, settled: this.drafts.get(id)?.settled });
+    else this.drafts.set(id, { from, to, expected, value, start, end, focused, saved, baseline, cell, settled });
     if (!this.rendering) this.reportPending();
   }
 
@@ -196,7 +198,7 @@ export class SourceDraftStore {
           const sent = submitted.submittedValue ?? written;
           // A cell's text goes on in the new note, and so does that of a field that still has the keyboard, or was left with more to send.
           if (landed && (draft.cell ? submitted.message.kind === 'prose-edit' : draft.focused || (draft.value !== sent && this.going(draft) === draft.value))) {
-            this.accepted = { ...draft, ...landed, settled: undefined, baseline: written, sent, caret: (submitted.message.kind === 'prose-edit' ? submitted.message.caret : undefined) ?? sent.length };
+            this.accepted = { ...draft, ...landed, settled: draft.cell ? undefined : sent, baseline: written, sent, caret: (submitted.message.kind === 'prose-edit' ? submitted.message.caret : undefined) ?? sent.length };
             continue;
           }
           if (draft.value === submitted.submittedValue) continue;
@@ -237,13 +239,13 @@ export class SourceDraftStore {
 
   finishRender(regions: readonly FieldRegion[]) {
     const accepted = this.accepted;
-    this.accepted = null;
     if (accepted) {
       const region = accepted.cell ? undefined : landedRegion(regions, accepted, accepted.baseline);
       if (!region) this.lose(accepted);
       // What its field holds now, if that is on the page, was captured there.
       else if (!this.drafts.has(key(region))) this.capture(region, accepted, region.baseline ?? accepted.baseline);
     }
+    this.accepted = null;
     for (const { value, expected, reason } of this.interrupted.splice(0)) {
       // It is in the note, or still in its field, where the note is as it was, and goes again.
       const kept = regions.some(region => region.baseline === value) ||
