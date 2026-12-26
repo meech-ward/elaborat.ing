@@ -367,13 +367,16 @@ export const fluidRenderSchema = z.object({
    * person does is about the document on screen, and an edit makes the offer
    * out of date. `moved`: each change's range in the document on screen and in
    * this one, for the caret. `undone`: it holds what the frame's undo or redo
-   * did, and `selection` is for a frame that asked for one.
+   * did, and `selection` is for a frame that asked for one. `answers`: the
+   * edit `operation` is accepted with it, and the frame puts the edits it has
+   * waiting on top. Its `render-ack` follows, for a frame that cannot.
    */
   over: z.optional(z.strictObject({
     epoch: whole,
     operation: whole,
     moved: z.array(z.tuple([whole, whole, whole, whole])).check(z.maxLength(MAX_OFFER_CHANGES)),
     undone: z.optional(z.boolean()),
+    answers: z.optional(z.boolean()),
   })),
 });
 

@@ -457,9 +457,18 @@ function renderOf(
 }
 
 /** Newer text the frame was sent (`fluid.over`): what it is of, and the projection the frame shows if it takes it. */
-type Offer = { incoming: IncomingDocument; base: Exposed; projection: Exposed; port: MessagePort };
+type Offer = { incoming: IncomingDocument; base: Exposed; projection: Exposed; port: MessagePort; readOnly: boolean };
 /** How long newer text that cannot be shown waits before the view says so: most is put right by its next letters. */
 const NEWER_TEXT_WAITS_MS = 3000;
+/**
+ * How long newer text waits for a pause in the typing. In a long note the
+ * next letter comes before the text is ready to show, each time: after this,
+ * the answer to a letter waits for the text, and goes with it.
+ */
+const OFFER_WAITS_MS = 2000;
+/** A projection that takes longer is made in a pause, so it does not hold up the answers to what is typed. */
+const SLOW_PROJECTION_MS = 40;
+const PAUSE_MS = 250;
 
 export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   const { appearance, reading } = useAppearance();
@@ -1068,7 +1077,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   const offers = useRef(new Map<number, Offer>());
   const newestOffer = useRef<Pick<Offer, "incoming" | "base" | "port"> | null>(null);
   // The projection the frame took from an offer: it has it, so it is not sent.
-  const takenByFrame = useRef<Exposed | null>(null);
+  const takenByFrame = useRef<Offer | null>(null);
   // What took a projection's place, for a picture chosen for the text before it.
   const tookPlace = useRef(new WeakMap<Exposed, Offer>());
   // Newer text that does not compile or run waits, and after a while the view says so.
@@ -1099,7 +1108,20 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   // One offer is projected at a time, and only the newest waits its turn.
   const projecting = useRef<{ next: (() => Promise<void>) | null } | null>(null);
   const live = onIncoming !== undefined;
+  // Since when newer text waits, or since the last that was taken.
+  const waitingSince = useRef<number | null>(null);
+  const waitsTooLong = () => waitingSince.current !== null && performance.now() - waitingSince.current > OFFER_WAITS_MS;
+  /** The answer to an edit, held until the newer text it goes with is ready, or cannot be. */
+  const heldAck = useRef<(() => void) | null>(null);
+  const releaseAck = useCallback(() => {
+    heldAck.current?.();
+    heldAck.current = null;
+  }, []);
+  const projectionTook = useRef(0);
+  const baseSeen = useRef<{ base: Exposed; at: number } | null>(null);
   useEffect(() => {
+    if (incoming) waitingSince.current ??= performance.now();
+    else waitingSince.current = null;
     const port = portRef.current;
     const base = authority.current;
     if (!live || !incoming || !base || !port || !renderingNeeded || snapshotRequested || !currentProjectionReady ||
@@ -1113,6 +1135,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     const make = async () => {
       if (!current()) return;
       let projection: FluidProjection;
+      const began = performance.now();
       try {
         projection = await projectForEditor(text, format, checked ?? (componentEnvironment && { ...componentEnvironment, source: text }));
       } catch {
@@ -1120,6 +1143,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         if (current()) newerTextFails(true);
         return;
       }
+      projectionTook.current = performance.now() - began;
       if (!current()) return;
       newerTextFails(false);
       if (!mayRun) return;
@@ -1138,22 +1162,32 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
       };
       if (newestOffer.current?.base !== base) offers.current.clear();
       newestOffer.current = { incoming, base, port };
-      offers.current.set(next.epoch, { incoming, base, projection: next, port });
+      offers.current.set(next.epoch, { incoming, base, projection: next, port, readOnly });
       port.postMessage(renderOf(next, session, describe(next), {
         writeIn: added === null ? undefined : fluidBlockPositionFrom(projection, added) ?? undefined,
-        over: { epoch: base.epoch, operation: base.operation, moved: movedPlaces(base, projection, changes), undone: incoming.selection ? true : undefined },
+        over: { epoch: base.epoch, operation: base.operation, moved: movedPlaces(base, projection, changes), undone: incoming.selection ? true : undefined, answers: heldAck.current ? true : undefined },
       }, { readOnly: readOnly || undefined }));
+      releaseAck();
     };
     const start = (job: () => Promise<void>) => {
       const turn: NonNullable<typeof projecting.current> = projecting.current = { next: null };
       void job().finally(() => {
         projecting.current = null;
         if (turn.next) start(turn.next);
+        else releaseAck();
       });
     };
-    if (projecting.current) projecting.current.next = make;
-    else start(make);
-  }, [live, incoming, incomingEnvironment, document, exposed, readyTick, renderingNeeded, snapshotRequested, currentProjectionReady, componentEnvironment, documentId, documentPath, readOnly, newerTextFails, session]);
+    const go = () => {
+      if (projecting.current) projecting.current.next = make;
+      else start(make);
+    };
+    if (baseSeen.current?.base !== base) baseSeen.current = { base, at: performance.now() };
+    const pause = base.operation > 0 && projectionTook.current > SLOW_PROJECTION_MS && !waitsTooLong()
+      ? baseSeen.current.at + PAUSE_MS - performance.now() : 0;
+    if (pause <= 0) return go();
+    const timer = window.setTimeout(go, pause);
+    return () => window.clearTimeout(timer);
+  }, [releaseAck, live, incoming, incomingEnvironment, document, exposed, readyTick, renderingNeeded, snapshotRequested, currentProjectionReady, componentEnvironment, documentId, documentPath, readOnly, newerTextFails, session]);
   const preparationFocus = useRef<(PresentationScope & {port:MessagePort;id:number;kind:'saved' | 'module'}) | null>(null);
   const preparationFocusSequence = useRef(0);
   // The frame asked for the whole render again (`render-request`).
@@ -1177,10 +1211,21 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     const described = describe(exposed);
     const { slots, islands, authoring } = described;
     const has = frameHas.current;
-    if (takenByFrame.current === exposed) {
+    const taken = takenByFrame.current;
+    if (taken?.projection === exposed) {
       takenByFrame.current = null;
-      if (has?.exposed === exposed && has.port === port && has.readyTick === readyTick && !focusHandoff) return;
+      if (has?.exposed === exposed && has.port === port && has.readyTick === readyTick && !focusHandoff && taken.readOnly === displayReadOnly) return;
     }
+    // Only an edit's own answer waits, and only while newer text is made for it (above).
+    const waits = has !== null && has.exposed !== exposed && !exposed.reset && !exposed.nearest && has.port === port && has.readyTick === readyTick &&
+      has.epoch === exposed.epoch && !focusHandoff && projecting.current !== null && waitsTooLong();
+    const send = (answer: () => void) => {
+      heldAck.current = null;
+      if (!waits) return answer();
+      heldAck.current = () => {
+        if (portRef.current === port && authority.current === exposed) answer();
+      };
+    };
     if (
       (has?.exposed === exposed || (!exposed.reset && !exposed.nearest)) &&
       has?.port === port && has.readyTick === readyTick && has.epoch === exposed.epoch &&
@@ -1197,7 +1242,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         fluid: { epoch: exposed.epoch, operation: exposed.operation, runtimeKey: exposed.runtimeKey, islands },
         authoring,
       };
-      port.postMessage(ack);
+      send(() => port.postMessage(ack));
       return;
     }
     if (!readOnly) rememberCode(ownCode, exposed);
@@ -1218,8 +1263,10 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
       key.length > 0 && key.length <= 2048 && Number.isSafeInteger(image.width) && Number.isSafeInteger(image.height) &&
       image.width > 0 && image.height > 0 && image.width <= MAX_IMAGE_PIXELS && image.height <= MAX_IMAGE_PIXELS
         ? [{ key, width: image.width, height: image.height }] : []).slice(0, 1024);
-    port.postMessage(imageSizes.length ? { ...message, imageSizes } : message);
-    frameHas.current = { port, readyTick, epoch: exposed.epoch, runtimeKey: exposed.runtimeKey, components: exposed.components, exposed };
+    send(() => {
+      port.postMessage(imageSizes.length ? { ...message, imageSizes } : message);
+      frameHas.current = { port, readyTick, epoch: exposed.epoch, runtimeKey: exposed.runtimeKey, components: exposed.components, exposed };
+    });
   }, [exposed, readOnly, componentPending, componentFailure, approvedEnvironmentKey, readyTick, renderRequests, session, retainedSavedBuiltinPresentation, presentationScope, approvedPreparingPresentation, currentProjectionReady, displayReadOnly, preparing]);
 
   // The paths the note may embed, once the frame has a render (it takes
@@ -1648,12 +1695,13 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           return;
         }
         tookPlace.current.set(base, offer);
+        waitingSince.current = null;
         authority.current = projection;
         epoch.current = projection.epoch;
         latestDocument.current = incoming.document;
         snapshotAcknowledged.current = { port, projection };
         frameHas.current = { port, readyTick, epoch: projection.epoch, runtimeKey: projection.runtimeKey, components: projection.components, exposed: projection };
-        takenByFrame.current = projection;
+        takenByFrame.current = offer;
         if (!latest.current.viewOnly) rememberCode(ownCode, projection);
         flushSync(() => {
           setExposed(projection);

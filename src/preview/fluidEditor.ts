@@ -1797,6 +1797,7 @@ export class FluidEditor {
         this.later.unshift({ then: made.paste.clip, typed: made.typed });
         made = null;
       }
+      const carried = fluid.over && this.queue.length ? this.carry(fluid) : null;
       this.epoch = fluid.epoch;
       this.operation = fluid.operation;
       this.inFlight = false;
@@ -1808,7 +1809,12 @@ export class FluidEditor {
         this.group++;
         this.groupEpoch = fluid.epoch;
       }
-      const doc = fluidSchema.nodeFromJSON(fluid.doc);
+      const now = fluidSchema.nodeFromJSON(fluid.doc);
+      if (carried) {
+        this.queue = [carried.edit];
+        this.base = now;
+      }
+      const doc = carried?.shown ?? now;
       const line = fluid.selection ? null : this.heldLine();
       // A line break held at a paragraph's end goes on in someone else's version of it.
       const held = over && !fluid.selection ? this.heldBreak() : null;
@@ -1819,8 +1825,8 @@ export class FluidEditor {
       // An unchanged selected paragraph can sit between separate edits.
       // Mapping the whole changed stretch would collapse that selection to
       // one end even though its text still exists unchanged.
-      const map = (position: number) =>
-        (over && besideChange(previous.doc, doc, over.moved, position)) ?? mapReadingAnchor(readingAnchor(previous.doc, position), doc);
+      const map = carried?.place ?? ((position: number) =>
+        (over && besideChange(previous.doc, doc, over.moved, position)) ?? mapReadingAnchor(readingAnchor(previous.doc, position), doc));
       const selection = fluid.selection ?? (preserveSelection ? {
         anchor: map(previous.selection.anchor), head: map(previous.selection.head),
       } : undefined);
@@ -1906,11 +1912,43 @@ export class FluidEditor {
    * line or a line break it holds, which go on in the new document. While an
    * undo is asked for, only what it did (`undone`) answers it.
    */
-  takesOffer({ epoch, operation, undone }: { epoch: number; operation: number; undone?: boolean }): "now" | "later" | "never" {
+  takesOffer(fluid: NonNullable<RenderMessage["fluid"]>): "now" | "later" | "never" {
+    const { epoch, operation, undone, answers } = fluid.over!;
     if (this.epoch !== epoch || this.operation !== operation) return this.epoch === epoch && this.operation < operation ? "later" : "never";
     const { asked } = this;
     const waits = asked ? !(undone && asked.sent && asked.history) : this.kept !== null || this.codeTyped !== null;
-    return waits || this.inFlight || this.queue.length > 0 || this.pressed || this.view.composing ? "later" : "now";
+    if (waits || this.pressed || this.view.composing) return "later";
+    if (!this.inFlight && !this.queue.length) return "now";
+    // Typed without a pause: the offer answers the edit in flight, and the edits since go on in it.
+    return answers && !this.heldLine() && !this.heldBreak() && (!this.queue.length || this.carry(fluid)) ? "now" : "later";
+  }
+
+  /**
+   * The edits waiting here, made in the document offered instead: one change,
+   * as typing is, at the same place in its text. Null when that place changed.
+   */
+  private carry(fluid: NonNullable<RenderMessage["fluid"]>): { shown: PMNode; place: (position: number) => number; edit: Operation } | null {
+    const { base, queue } = this;
+    const first = queue[0], last = queue.at(-1);
+    if (!base || !fluid.over || !first || !last || queue.some((edit) => edit.syntax) || !this.view.state.doc.eq(last.doc)) return null;
+    const { moved } = fluid.over;
+    const doc = fluidSchema.nodeFromJSON(fluid.doc);
+    const inDoc = (position: number) => besideChange(base, doc, moved, position) ?? mapReadingAnchor(readingAnchor(base, position), doc);
+    const [step, ...more] = changeTo(base, last.doc).steps;
+    if (!(step instanceof ReplaceStep) || more.length) return null;
+    const from = inDoc(step.from), to = step.to === step.from ? from : inDoc(step.to);
+    const $was = base.resolve(step.from), $now = doc.resolve(from);
+    if (to < from || $was.depth !== $now.depth || $was.parent.type !== $now.parent.type || !base.slice(step.from, step.to).eq(doc.slice(from, to))) return null;
+    const made = new ReplaceStep(from, to, step.slice);
+    const shown = made.apply(doc).doc;
+    if (!shown) return null;
+    const place = (position: number) => position >= step.from && position <= step.from + step.slice.size
+      ? from + position - step.from : made.getMap().map(inDoc(step.getMap().invert().map(position)));
+    return { shown, place, edit: {
+      steps: [made.toJSON()], group: last.group, doc: shown,
+      before: { anchor: inDoc(first.before.anchor), head: inDoc(first.before.head) },
+      after: { anchor: place(last.after.anchor), head: place(last.after.head) },
+    } };
   }
 
   /** The caret goes where an undo asked for here put it: nothing else was done since. */

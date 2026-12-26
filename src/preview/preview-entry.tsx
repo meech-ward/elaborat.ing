@@ -1204,6 +1204,8 @@ let offeredSince: number | null = null;
 let offerTimer: number | undefined;
 /** The offer is being shown. */
 let takingOffer = false;
+/** The epoch the last one taken was offered for. */
+let offeredFor = -1;
 /** How often a frame that has something of its own under way looks again: what ends it does not always say so. */
 const OFFER_POLL_MS = 60;
 /** The longest a text typed in a field someone else changed goes to the note first, and a change the app was asked for is waited for. */
@@ -1261,7 +1263,7 @@ function takeOffer(): void {
   if (!offer?.ready || !editor) return;
   const { render, content } = offer;
   const over = render.fluid.over!;
-  const takes = editor.takesOffer(over);
+  const takes = editor.takesOffer(render.fluid);
   if (render.session !== activeSession || takes === "never") {
     // The page has the edit that made it out of date, and offers again.
     offer = null;
@@ -1277,6 +1279,7 @@ function takeOffer(): void {
   const writing = document.hasFocus() && now - typedAt < TYPING_MS;
   const { selection, writeIn, ...fluid } = render.fluid;
   takingOffer = true;
+  offeredFor = over.epoch;
   try {
     showRender({ ...render, fluid: {
       ...fluid,
@@ -1593,6 +1596,10 @@ function onParentMessage(event: MessageEvent): void {
     settleDirectEdit(message);
     return;
   }
+  // What was sent for the document an offer took the place of, such as the
+  // answer to an edit the offer answered (`over.answers`).
+  if ((message.kind === "render" || message.kind === "render-ack") && message.fluid && message.session === activeSession &&
+    message.fluid.epoch === offeredFor && offeredFor !== shownEpoch) return;
   if (message.kind === "render-ack") {
     // An ack moves on the render this frame has: from the same session, in
     // the epoch on screen, with the same code. Anything else (the frame was

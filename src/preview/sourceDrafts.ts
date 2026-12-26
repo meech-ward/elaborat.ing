@@ -24,7 +24,7 @@ type Interrupted = { value: string; expected?: string; reason: string; sent?: bo
 const key = (region: DraftRegion) => `${region.from}:${region.to}:${region.expected}`;
 const regionOf = (message: Edit): DraftRegion | undefined => 'from' in message ? message : undefined;
 const pendingRegion = (pending: Pending): DraftRegion | undefined => pending.region ?? regionOf(pending.message);
-const inside = (region: DraftRegion, outer: { from: number; to: number }) => region.from >= outer.from && region.to <= outer.to;
+const inside = (region: { from: number; to: number }, outer: { from: number; to: number }) => region.from >= outer.from && region.to <= outer.to;
 /** Whether `region` of the new note holds a text just written to `range` of it: the very range, or `written` in it (a title, with the name it was given). */
 const holds = (region: DraftRegion, range: { from: number; to: number }, baseline: string | undefined, written: string) =>
   (region.from === range.from && region.to === range.to) || (inside(region, range) && baseline === written);
@@ -619,7 +619,7 @@ export function finishSourceDraftRender(props: readonly FieldRegion[] = []) {
   })];
   for (const cell of [true, false]) {
     const fields = [...document.querySelectorAll<HTMLElement>(selector)].filter(element => element.hasAttribute('data-authoring-cell') === cell);
-    const texts = fields.map(element => ({ ...regionOfElement(element)!, baseline: element.dataset.authoringValue }));
+    const texts: FieldRegion[] = fields.map(element => ({ ...regionOfElement(element)!, baseline: element.dataset.authoringValue }));
     for (const region of store.placeByTyping(texts, cell)) {
       const field = fields[texts.indexOf(region)];
       // As if typed there: it is saved as what is typed there is.
