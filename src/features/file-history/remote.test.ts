@@ -24,6 +24,7 @@ function server(rows: FileVersionContent[], respond?: (url: URL) => Response | u
       const exact = url.searchParams.get("version")
       if (exact?.startsWith("eq.")) found = found.filter(row => row.version === Number(exact.slice(3)))
       if (exact?.startsWith("lt.")) found = found.filter(row => row.version < Number(exact.slice(3)))
+      if (exact?.startsWith("gte.")) found = found.filter(row => row.version >= Number(exact.slice(4))).sort((a, b) => a.version - b.version)
       const before = url.searchParams.get("created_at")
       if (before?.startsWith("lt.")) found = found.filter(row => Date.parse(row.created_at) < Date.parse(before.slice(3)))
       const keyset = url.searchParams.get("or")
@@ -34,7 +35,7 @@ function server(rows: FileVersionContent[], respond?: (url: URL) => Response | u
         found = found.filter(row => Date.parse(row.created_at) < time || (Date.parse(row.created_at) === time && row.version < Number(parts[2])))
       }
       const chronological = url.searchParams.get("order")?.startsWith("created_at")
-      found.sort((a, b) => chronological ? Date.parse(b.created_at) - Date.parse(a.created_at) || b.version - a.version : b.version - a.version)
+      found.sort((a, b) => chronological ? Date.parse(b.created_at) - Date.parse(a.created_at) || b.version - a.version : url.searchParams.get("order") === "version.asc" ? a.version - b.version : b.version - a.version)
       found = found.slice(0, Number(url.searchParams.get("limit") ?? found.length))
       const columns = url.searchParams.get("select")?.split(",").map(column => column.replace(":file_version_coauthors(user_id)", "")) ?? []
       const selected = found.map(row => Object.fromEntries(columns.map(column => [column, row[column as keyof FileVersionContent]])))
@@ -64,6 +65,12 @@ describe("existing immutable file version reads", () => {
     const { remote, requests } = server([row(1), row(2, undefined, { coauthors: [{ user_id: FILE }, { user_id: null }] })])
     expect((await remote.list(PROJECT, FILE)).versions.map(row => row.coauthors)).toEqual([[{ user_id: FILE }, { user_id: null }], undefined])
     expect(requests[0].searchParams.get("select")).toContain("coauthors:file_version_coauthors(user_id)")
+  })
+
+  test("reads which versions agents saved", async () => {
+    const { remote, requests } = server([], url => url.pathname.endsWith("/rpc/list_agent_versions") ? Response.json([7, 3]) : undefined)
+    expect(await remote.agentVersions(PROJECT, FILE)).toEqual([7, 3])
+    expect(requests).toHaveLength(1)
   })
 
   test("preserves every save across busy days, equal timestamps, moves, deletions, and multiple pages", async () => {
@@ -112,6 +119,15 @@ describe("existing immutable file version reads", () => {
     expect((await remote.content(PROJECT, FILE, 2)).content).toBeNull()
     expect(requests[0].searchParams.get("version")).toBe("eq.1")
     expect(requests[0].searchParams.get("select")).toContain(",content")
+  })
+
+  test("finds a version by a number it had before it took newer text, and no other one", async () => {
+    const { remote, requests } = server([row(1), row(6, undefined, { origin: "automatic", first_version: 3, started_at: "2026-11-12T09:55:00Z" }), row(7)])
+    expect((await remote.content(PROJECT, FILE, 6)).version).toBe(6)
+    expect(requests).toHaveLength(1)
+    expect(await remote.content(PROJECT, FILE, 3)).toMatchObject({ version: 6, content: "Save 6", origin: "automatic" })
+    await expect(remote.content(PROJECT, FILE, 2)).rejects.toThrow("did not load")
+    await expect(remote.content(PROJECT, FILE, 8)).rejects.toThrow("not available")
   })
 
   test("validates malformed rows, timezone-less timestamps, oversized contents, and mismatched file identities", async () => {

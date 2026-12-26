@@ -105,7 +105,14 @@ export async function handleDeleteAccount(caller: Caller, body: unknown, deps: D
     deleted++
   }
 
-  const removed = await deps.deleteUser(caller.id)
+  // Postgres ends the deletion when a save of the same person is waiting for
+  // it in turn (a deadlock). Auth only answers that the database failed. The
+  // save has gone through by then, so trying again works.
+  let removed = await deps.deleteUser(caller.id)
+  for (let attempt = 1; attempt < 3 && (removed.error?.status ?? 0) >= 500; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, attempt * 200))
+    removed = await deps.deleteUser(caller.id)
+  }
   if (removed.error && removed.error.status !== 404) {
     console.error('delete-account: account delete failed', removed.error.status, removed.error.message)
     return refuse(502, deleted === 0 ? 'Your account could not be deleted. Try again.' : 'Your projects were deleted, but your account could not be. Try again.')

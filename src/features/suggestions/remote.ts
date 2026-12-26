@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod/mini";
 import { ProjectPath } from "../project-storage/model";
 import type { ReviewState } from "./review";
+import type { Decided } from "./liveReview";
 import { checkedReview, ReviewSchema } from "./validation";
 
 const version = z.int().check(z.positive());
@@ -9,9 +10,16 @@ const ReviewRecord = z.object({
   id: z.uuid(), project_id: z.uuid(), file_id: z.uuid(), path: ProjectPath,
   base_version: version, version, status: z.enum(["open", "closed"]),
   payload: ReviewSchema, original_bundle: ReviewSchema,
+  /** Who made each suggestion of a review that several people changed, and those that lost their place in a live note. */
+  suggestion_authors: z.optional(z.record(z.string(), z.nullable(z.string()))),
+  displaced: z.optional(z.array(z.object({
+    id: z.string(), expected: z.string(), insert: z.string(), before: z.string(), after: z.string(),
+    sourceIds: z.optional(z.array(z.string())), edited: z.optional(z.literal(true)),
+  }))),
   created_by: z.nullable(z.uuid()), updated_by: z.nullable(z.uuid()), created_at: z.string(), updated_at: z.string(), closed_at: z.nullable(z.string()),
 });
 const AcceptedFile = z.object({ id: z.uuid(), path: ProjectPath, version, content: z.string() });
+const DecidedList = z.array(z.object({ id: z.string(), action: z.enum(["accept", "reject"]), expected: z.string(), insert: z.string() }));
 export type SharedReviewRecord = z.infer<typeof ReviewRecord>;
 export type SharedReviewFile = z.infer<typeof AcceptedFile>;
 export type SharedReviewDecision = { review: SharedReviewRecord; file: SharedReviewFile | null };
@@ -105,6 +113,27 @@ export class SupabaseReviewRemote implements SharedReviewPersistence {
     }, signal));
     return result.review === null ? null : this.checked(result.review);
   }
+
+  /** For live notes: the newest review, and what was decided about suggestions this device still holds. */
+  async loadDecided(ids: string[]): Promise<{ review: SharedReviewRecord | null; decided: Decided[] }> {
+    const result = z.object({ review: z.nullable(z.unknown()), decided: DecidedList }).parse(await this.rpc("get_note_review", {
+      project_id: this.context.projectId, file_id: this.context.fileId, suggestion_ids: ids.slice(0, 512),
+    }));
+    return { review: result.review === null ? null : this.checked(result.review), decided: result.decided };
+  }
+
+  /** For live notes: store the review as written for the saved version it names. A lost answer is found again by loading. */
+  async saveAs(id: string, expected: number | null, baseVersion: number, payload: ReviewState): Promise<SharedReviewRecord> {
+    const record = this.response(await this.rpc("save_note_review", {
+      project_id: this.context.projectId, file_id: this.context.fileId, review_id: id, expected_version: expected,
+      base_version: baseVersion, mutation_id: crypto.randomUUID(), payload: checkedReview(payload),
+    }));
+    if (record.id !== id || record.version !== (expected ?? 0) + 1) throw new SharedReviewError("invalid", "The saved shared review identity or version could not be verified.");
+    return record;
+  }
+
+  /** The review in an answer of the live-notes function. */
+  fromLive(value: unknown): SharedReviewRecord { return this.response(value); }
 
   async save(payload: ReviewState, current: SharedReviewRecord | null, mutationId: string): Promise<SharedReviewRecord> {
     const checked = checkedReview(payload);

@@ -278,3 +278,11 @@ test("deleted image recovery caches the original asset and preview before its cr
   })
   expect(calls).toEqual(["original", "preview", "cache", "save"])
 })
+
+test("a restore refused because the note changed says to open history again, which is the only way on", async () => {
+  const { a, id, store, workspace, file, version } = await ready()
+  await put(store, file.path, "typed since")
+  await a.sync.sync(id)
+  await expect(restoreVersion({ workspace, projectId: id, file, version, content: "original" })).rejects.toThrow("Close and reopen history")
+  expect((await store.read(file.path)).content).toBe("typed since")
+})

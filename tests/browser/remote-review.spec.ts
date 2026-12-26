@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs"
+import AxeBuilder from "./axe.ts"
 import { FakeProjectServer } from "../../src/features/project-storage/fakeServer.ts"
 import type { PortableReviewBundle } from "../../src/features/suggestions/portable.ts"
 import { proposedSource } from "../../src/features/suggestions/review.ts"
@@ -117,6 +118,37 @@ test("a fresh browser loads all pending changes and original records from the pr
   expect(fake.server.content(projectId, PATH)).toBe(value.base)
   expect(fake.reviews.calls.filter(call => call.rpc === "save_note_review")).toHaveLength(1)
   expect(fake.server.calls.filter(call => call.method === "saveFiles")).toHaveLength(1)
+})
+
+test("suggestions that lost their place in a live note are shown and can be rejected, so the review can be finished", async ({ page }) => {
+  const value = bundle(3)
+  const { fake, projectId, reviewId, url } = await seed(page, value)
+  // As a review that followed a live note: two of its suggestions had their text changed.
+  const record = fake.reviews.records.get(reviewId)!
+  record.displaced = value.suggestions.slice(0, 2).map(({ id, expected, insert }) => ({ id, expected, insert, before: "", after: "" }))
+  record.payload.suggestions = record.payload.suggestions.slice(2)
+  const review = await open(page, url, 1)
+  await expect(review).toContainText("2 suggestions have no place in the note any more, because their text was changed. They can only be rejected.")
+  const lost = review.getByRole("list", { name: "Suggestions without a place" }).getByRole("listitem")
+  await expect(lost).toHaveCount(2)
+  await expect(lost.first()).toContainText("Proposed paragraph 1.")
+  const finish = review.getByRole("button", { name: "Return to editing", exact: true })
+  await review.getByRole("button", { name: "Accept suggestion", exact: true }).click()
+  const accepted = value.base.replace("Accepted paragraph 3.", "Proposed paragraph 3.")
+  await expect.poll(() => fake.server.content(projectId, PATH)).toBe(accepted)
+  await expect(review.getByRole("button", { name: "Accept all", exact: true })).toBeDisabled()
+  await expect(finish).toBeDisabled()
+  const axe = await new AxeBuilder({ page }).include('section[aria-label="Suggestions"]').analyze()
+  expect(axe.violations.map(violation => ({ id: violation.id, targets: violation.nodes.map(node => node.target) }))).toEqual([])
+  await lost.first().getByRole("button", { name: "Reject suggestion", exact: true }).click()
+  await expect(lost).toHaveCount(1)
+  await expect(review).toContainText("1 suggestion has no place in the note any more, because its text was changed. It can only be rejected.")
+  await review.getByRole("button", { name: "Reject all", exact: true }).click()
+  await expect(lost).toHaveCount(0)
+  await finish.click()
+  await expect(review).toHaveCount(0)
+  expect(fake.reviews.records.get(reviewId)!.status).toBe("closed")
+  expect(fake.server.content(projectId, PATH)).toBe(accepted)
 })
 
 test("partial acceptance and rejection persist atomically, and finishing retains original comments in the database", async ({ page, browser }) => {

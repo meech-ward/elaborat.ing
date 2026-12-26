@@ -43,7 +43,7 @@ export const LiveRequest = z.discriminatedUnion('action', [
 ])
 type LiveRequest = z.infer<typeof LiveRequest>
 export type LiveCode =
-  'off' | 'changed' | 'writer' | 'busy' | 'passage' | 'access' | 'archived' | 'limit' | 'account-limit' | 'too-large' | 'invalid' | 'failed'
+  'off' | 'changed' | 'review' | 'writer' | 'busy' | 'passage' | 'access' | 'archived' | 'limit' | 'account-limit' | 'too-large' | 'invalid' | 'failed'
 export class LiveError extends Error {
   constructor(
     readonly code: LiveCode,
@@ -62,12 +62,12 @@ export type LiveDeps = {
   serviceRpc(name: string, args: Record<string, unknown>): Promise<unknown>
   file(projectId: string, fileId: string): Promise<{ content: string; version: number } | null>
 }
-type Keys = { project_id: string; file_id: string }
+export type Keys = { project_id: string; file_id: string }
 /** Without `version` when the change had arrived already. */
-type Applied = { status: 'applied'; sequence: number; version?: number | null }
-const ATTEMPTS = 6
+export type Applied = { status: 'applied'; sequence: number; version?: number | null }
+export const ATTEMPTS = 6
 /** Before trying again: up to 20 ms, then 40, up to 320. At random, so two who got in each other's way do not meet again. */
-const pause = (attempt: number) => new Promise<void>((resolve) => setTimeout(resolve, 10 * 2 ** (attempt - 1) * (1 + Math.random())))
+export const pause = (attempt: number) => new Promise<void>((resolve) => setTimeout(resolve, 10 * 2 ** (attempt - 1) * (1 + Math.random())))
 
 /** Shared code says what is wrong with an update in plain errors; here they refuse the request for good. */
 function checked<T>(work: () => T): T {
@@ -88,41 +88,56 @@ export function liveFailure(error: unknown): LiveError {
   if (code === 'PT429') return new LiveError('account-limit', message ?? 'Too many requests. Try again in a minute.', 429)
   if (code === '22023') return new LiveError('invalid', message ?? 'The live note request is malformed.', 400)
   if (code === 'PT409' && details === 'live_off') return new LiveError('off', 'Live editing is off for this project.')
+  if (code === 'PT409' && details === 'live_review') return new LiveError('review', 'These suggestions changed. Look at them again.')
   if (code === 'PT409' && details === 'live_writer') return new LiveError('writer', "These edits use another writer's id.")
   if (code === 'PT409') return new LiveError('changed', 'This note was started again since these edits were made.')
   return new LiveError('failed', 'The live edit could not be saved. Try again.', 500)
 }
 
-async function requestHash(input: LiveRequest): Promise<string> {
+export async function requestHash(input: unknown): Promise<string> {
   const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(input)))
   return [...new Uint8Array(bytes)].map((value) => value.toString(16).padStart(2, '0')).join('')
 }
 const stateSize = (room: LiveRoom | null) =>
   (room?.snapshot?.length ?? 0) + (room?.operations.reduce((size, { update }) => size + (update?.length ?? 0), 0) ?? 0)
 
+/** `removed` is how many characters were taken out. */
+type Change = { update: Uint8Array; vector: Uint8Array; removed: number }
+
 /** Change a room's document and return only what that added and removed: not the whole list of what was ever deleted. */
-function changed(doc: Y.Doc, work: () => void): { update: Uint8Array; vector: Uint8Array } {
+export function changed(doc: Y.Doc, work: () => void): Change {
   const vector = Y.encodeStateVector(doc),
     updates: Uint8Array[] = []
   const collect = (update: Uint8Array) => updates.push(update)
+  const source = doc.getText('source')
+  let removed = 0
+  const count = (event: Y.YTextEvent) => {
+    for (const part of event.delta) removed += part.delete ?? 0
+  }
   doc.on('update', collect)
+  source.observe(count)
   try {
     work()
   } finally {
     doc.off('update', collect)
+    source.unobserve(count)
   }
   // Two zero bytes are an update that changes nothing: what was sent is already here.
-  return { update: updates.length ? Y.mergeUpdates(updates) : new Uint8Array(2), vector }
+  return { update: updates.length ? Y.mergeUpdates(updates) : new Uint8Array(2), vector, removed }
 }
 
-/** Add a change to the room its document was read from, with the text the document now holds. */
-async function append(
+/**
+ * Add a change to the room its document was read from, with the text the
+ * document now holds. With `name` another database function adds it, one that
+ * decides something else in the same transaction, and `more` is what that needs.
+ */
+export async function append(
   deps: LiveDeps,
   keys: Keys,
   room: LiveRoom,
   doc: Y.Doc,
-  { update, vector }: { update: Uint8Array; vector: Uint8Array },
-  change: { mutationId: string; hash: string; label: string; takeIn?: number },
+  { update, vector, removed }: Change,
+  change: { mutationId: string; hash: string; label: string; takeIn?: number; name?: string; more?: Record<string, unknown> },
 ): Promise<Applied | { status: 'retry' | 'behind' }> {
   // Edits that build on something the room does not have cannot be added; the sender starts from the room's text.
   if (doc.store.pendingStructs || doc.store.pendingDs) throw new LiveError('changed', 'These edits build on text this note no longer has.')
@@ -133,7 +148,7 @@ async function append(
   const compact =
     room.sequence - room.snapshot_sequence >= 15 ||
     room.operations.reduce((size, { update }) => size + (update?.length ?? 0), update.length) > 1_048_576
-  return (await deps.serviceRpc('append_live_note', {
+  return (await deps.serviceRpc(change.name ?? 'append_live_note', {
     ...keys,
     session_id: room.session_id,
     user_id: deps.userId,
@@ -146,7 +161,9 @@ async function append(
     source,
     client_ids: writers,
     snapshot: compact ? encodeBytes(Y.encodeStateAsUpdate(doc)) : null,
-    take_in_version: change.takeIn ?? null,
+    ...(change.name ? {} : { take_in_version: change.takeIn ?? null }),
+    removed,
+    ...change.more,
   })) as Applied | { status: 'retry' | 'behind' }
 }
 
@@ -155,7 +172,7 @@ async function append(
  * when `start`, starts it again from the same text when its history is full,
  * and takes in what was saved outside it. The caller destroys `doc`.
  */
-async function enter(deps: LiveDeps, keys: Keys, start: boolean): Promise<{ read: LiveRead; doc: Y.Doc | null }> {
+export async function enter(deps: LiveDeps, keys: Keys, start: boolean): Promise<{ read: LiveRead; doc: Y.Doc | null }> {
   // Someone else changed the note first.
   let late = false
   for (let attempt = 0; attempt < ATTEMPTS; attempt++) {

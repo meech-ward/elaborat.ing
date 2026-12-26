@@ -26,6 +26,7 @@ class TypedLive implements LiveRoomRules {
     this.server.live.delete(this.id)
   }
   saved() {}
+  linked() {}
 }
 async function start() {
   const server = new FakeProjectServer(),

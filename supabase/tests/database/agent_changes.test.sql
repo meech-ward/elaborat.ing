@@ -7,7 +7,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(60);
+select plan(66);
 
 -- Alice owns the project; Bob is an editor and Dave a viewer, both accepted.
 -- Erin was a member until Alice removed her. Frank has nothing to do with it.
@@ -341,6 +341,26 @@ select is(
   '[null, 600000]'::jsonb,
   'but Revert still gets the previous version'
 );
+
+-- The version history says which versions of one file an agent saved.
+select pg_temp.act('alice');
+select lives_ok(
+  $$ select pg_temp.save(format('[{"op":"put","path":"big.md","content":"By hand","base_version":%s}]', pg_temp.version('big.md'))) $$,
+  'Alice changes the note herself'
+);
+select set_config('test.big', pg_temp.file_id('big.md')::text, true);
+select pg_temp.act('dave');
+select is(
+  (select array_agg(v.version = any (public.list_agent_versions(pg_temp.project(), current_setting('test.big')::uuid)) order by v.version) from public.file_versions v where v.file_id = current_setting('test.big')::uuid),
+  array[true, true, false],
+  'A viewer sees which versions an agent saved'
+);
+select is(public.list_agent_versions(pg_temp.project(), gen_random_uuid()), '{}'::bigint[], 'and none for a file that is not there');
+select pg_temp.act('frank');
+select throws_ok($$ select public.list_agent_versions(pg_temp.project(), current_setting('test.big')::uuid) $$, '42501', 'Project unavailable', 'A stranger learns nothing');
+select pg_temp.act('erin');
+select throws_ok($$ select public.list_agent_versions(pg_temp.project(), current_setting('test.big')::uuid) $$, '42501', 'Project unavailable', 'nor someone who was removed');
+select is(has_function_privilege('anon', 'public.list_agent_versions(uuid, uuid)', 'execute') or has_function_privilege('anon', 'private.list_agent_versions(uuid, uuid)', 'execute'), false, 'nor someone who is signed out');
 
 select * from finish();
 rollback;

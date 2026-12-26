@@ -335,9 +335,10 @@ left. Nothing is refused because a note is live. One Edge Function checks each
 update, the database checks current access and accepts changes one after another,
 and private Broadcast signals cause authorized reads. This needs no server
 besides Supabase. Live editing is behind one row in the database and is off
-without it. The database, the function, the agent tools and the project sync are
-built. The app's note editor does not use it yet: it keeps drafts on the device
-until Save. See [Live notes](live-notes.md).
+without it. The database, the function, the agent tools, the project sync and the
+client library, with suggestions that follow the text, are built. The app's note
+editor does not use live text or live suggestions yet: it keeps drafts on the
+device until Save. See [Live notes](live-notes.md).
 
 Rejected:
 
@@ -454,7 +455,10 @@ path.
 **Decision: file history groups existing saves by UTC calendar day.** File
 actions opens Version history for a synced file, following its stable file id
 through moves. Grouping is presentation only: every `file_versions` row stays
-intact, including identical saves and deletions. Metadata loads in pages of
+intact, including identical saves and deletions. The one exception is made when a
+version is written, not when it is shown: while people type in a live note, its
+newest version takes the newer text and number until the stretch of typing ends
+([Live notes](live-notes.md#versions-of-typing)). Metadata loads in pages of
 whole days under the existing table grants and RLS, without contents or OAuth
 client ids. Comparisons load only when expanded. A day's combined comparison
 uses the revision immediately before that day's earliest revision and that
@@ -462,7 +466,10 @@ day's final revision; timestamps determine the UTC day, revisions determine
 the before and after states. A chronological keyset keeps days complete even
 when transaction times and revision order differ. Individual saves show the
 author's current member name, else account id, or Deleted account, and a full
-UTC timestamp. History needs a connection and does not enter the offline cache.
+UTC timestamp, and in a live note whether the version was typed live, restores or
+undoes another one, or is an accepted suggestion. An agent's edit is a version of
+its own, under the name of the person it acts for, and in a live note marked as an
+agent's: `list_agent_versions` gives the numbers, never which agent. History needs a connection and does not enter the offline cache.
 
 Restore copies an individual save's content to the current file path through
 the normal local save and background sync, with both local revision and server
@@ -1102,7 +1109,8 @@ service key), then, as
 the person, calls `begin_account_deletion` (which refuses OAuth sessions too
 and counts the daily limit) and `delete_project` for each project they own,
 so those go for everyone through the same path as the project page. Only then
-does it delete the account with Auth's admin API, which ends its sessions and
+does it delete the account with Auth's admin API (tried up to three times, because
+Postgres ends it when a save of the same person waits for it), which ends its sessions and
 agent connections; the foreign keys remove its memberships and counters and
 leave its comments, file versions and threads with no author ("Deleted
 account"). A failure part way keeps the account, and trying again carries on.

@@ -14,6 +14,8 @@
 --   file.version > saved_version: a save made outside the room waits to be taken
 --     in. Nothing else can be added until it is, and nothing is unsaved then.
 --   projects.content_bytes counts text typed live as soon as it is typed.
+--   stretch_version is null, or a version of nothing but typing. While it is the
+--     newest one, newer typing may still go into it (save_live_text).
 -- Every function that changes a room takes its locks in one order: the
 -- person's counter when it counts (limits.sql), the project's row, the rows of
 -- the people it names as authors (hold_live_authors), and the room's row.
@@ -75,6 +77,9 @@ create table private.live_notes (
   last_actor_id uuid references auth.users(id) on delete set null,
   last_agent_client_id text check (char_length(last_agent_client_id) <= 255),
   updated_at timestamptz not null default now(),
+  stretch_version bigint,
+  -- Characters taken out since that version began. It stops counting at 100, which ends the stretch.
+  stretch_removed integer not null default 0 check (stretch_removed between 0 and 100),
   constraint live_notes_text_known check (prepared_source is not null or seed_version is null)
 );
 create index live_notes_project_idx on private.live_notes(project_id);
@@ -125,6 +130,20 @@ alter table private.live_note_updates enable row level security;
 revoke all on private.live_note_updates from public, anon, authenticated, service_role;
 create policy "Live changes are available only through checked functions"
   on private.live_note_updates for all to anon, authenticated using (false) with check (false);
+
+-- Whether people may be editing a note live right now: live editing is on for
+-- its project, and the note has a room.
+create function private.is_live(project_id uuid, file_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select private.live_enabled(is_live.project_id) and exists (
+    select 1 from private.live_notes n where n.file_id = is_live.file_id and n.project_id = is_live.project_id and n.seed_version is not null)
+$$;
+revoke all on function private.is_live(uuid, uuid) from public, anon, authenticated;
 
 create function private.is_live_note(path text, kind text)
 returns boolean
@@ -198,6 +217,17 @@ declare
     where n.project_id = hold_live_authors.project_id and n.sequence > n.saved_sequence
       and (hold_live_authors.file_ids is null or n.file_id = any (hold_live_authors.file_ids))
     union
+    -- A version that takes newer text, or is kept as it is, and everyone who typed in it before.
+    select w.user_id
+    from private.live_notes n
+    cross join lateral (
+      select v.author_id as user_id from public.file_versions v where v.file_id = n.file_id and v.version = n.stretch_version
+      union all
+      select c.user_id from public.file_version_coauthors c where c.file_id = n.file_id and c.version = n.stretch_version
+    ) w
+    where n.project_id = hold_live_authors.project_id
+      and (hold_live_authors.file_ids is null or n.file_id = any (hold_live_authors.file_ids))
+    union
     select hold_live_authors.also
   );
 begin
@@ -210,13 +240,36 @@ end;
 $$;
 revoke all on function private.hold_live_authors(uuid, uuid[], uuid, boolean) from public, anon, authenticated;
 
+-- Whether typing saved now still belongs to the version that began at
+-- `started_at` and was saved last at `saved_at`: up to ten minutes, without a
+-- pause of five. It never crosses midnight UTC, because the version history
+-- compares whole UTC days.
+create function private.continues_stretch(started_at timestamptz, saved_at timestamptz, moment timestamptz)
+returns boolean
+language sql
+stable
+set search_path = ''
+as $$
+  select continues_stretch.started_at > continues_stretch.moment - interval '10 minutes'
+    and continues_stretch.saved_at > continues_stretch.moment - interval '5 minutes'
+    and (continues_stretch.started_at at time zone 'UTC')::date = (continues_stretch.moment at time zone 'UTC')::date
+$$;
+revoke all on function private.continues_stretch(timestamptz, timestamptz, timestamptz) from public, anon, authenticated;
+
 -- Save what was typed live in these notes, or in every note of the project when
 -- `file_ids` is null, as one project revision. Returns the newest revision, or
 -- null when nothing changed. The caller has locked the project's row, and no
 -- room before hold_live_authors. It does not ask who is calling: it adds
 -- nothing, credits each version to whoever typed last, and names everyone else
 -- whose typing is in it as a coauthor.
-create function private.save_live_text(project_id uuid, file_ids uuid[] default null)
+--
+-- One stretch of typing is one version. Each save of it gives that version the
+-- newer text and the newer number, until it has lasted too long
+-- (continues_stretch), 100 characters were taken out, or something needs the
+-- version to stay as it is: an agent read it, someone linked to it or pressed
+-- Save, or another version came after it. `origin` other than `automatic` and
+-- `save` is a change with a version of its own (append_live_note).
+create function private.save_live_text(project_id uuid, file_ids uuid[] default null, origin text default 'automatic', origin_version bigint default null)
 returns bigint
 language plpgsql
 security definer
@@ -230,6 +283,14 @@ declare
   new_revision bigint;
   room_version bigint;
   growth bigint;
+  newest public.file_versions;
+  author uuid;
+  -- What people typed, not an agent's edit, a restore or an accepted suggestion.
+  typed boolean;
+  -- It goes into the newest version, whose writers so far are these.
+  continues boolean;
+  writers uuid[];
+  saved boolean;
 begin
   perform private.hold_live_authors(save_live_text.project_id, save_live_text.file_ids);
   for room in
@@ -251,29 +312,68 @@ begin
     growth := case when room.seed_version is null then 0
       else octet_length(coalesce(base, '')) - octet_length(room.prepared_source) end;
     room_version := case when room.prepared_source = file.content then file.version else room.saved_version end;
+    saved := room.prepared_source <> file.content and room.prepared_source is distinct from base;
+    typed := save_live_text.origin in ('automatic', 'save') and room.last_agent_client_id is null;
+    continues := false;
 
-    if room.prepared_source <> file.content and room.prepared_source is distinct from base then
+    if saved then
       if new_revision is null then
+        -- Heard by the project's change signal (change_signals.sql).
+        perform set_config('app.quiet_save', case when typed then 'on' else '' end, true);
         update public.projects p set revision = p.revision + 1, updated_at = now()
         where p.id = room.project_id
         returning p.revision into new_revision;
+        perform set_config('app.quiet_save', '', true);
       end if;
       select * into last_change from private.live_note_updates u
       where u.file_id = room.file_id and u.session_id = room.session_id and u.sequence = room.sequence;
-      insert into public.file_versions (file_id, version, project_id, path, content, author_id, agent_client_id, mutation_id)
-      values (room.file_id, new_revision, room.project_id, file.path, room.prepared_source,
-        coalesce(room.last_actor_id, last_change.actor_id), room.last_agent_client_id, coalesce(last_change.mutation_id, gen_random_uuid()));
+      author := coalesce(room.last_actor_id, last_change.actor_id);
+      writers := '{}';
+      if typed and room.stretch_version = file.version and room.stretch_removed < 100 then
+        select * into newest from public.file_versions v where v.file_id = room.file_id and v.version = file.version;
+        continues := private.continues_stretch(newest.started_at, newest.created_at, greatest(now(), newest.created_at));
+      end if;
+      if continues then
+        writers := newest.author_id || array(
+          select c.user_id from public.file_version_coauthors c where c.file_id = room.file_id and c.version = newest.version order by c.place);
+        delete from public.file_version_coauthors c where c.file_id = room.file_id and c.version = newest.version;
+        update public.file_versions v
+        set version = new_revision, first_version = coalesce(v.first_version, v.version), content = room.prepared_source,
+            author_id = author, mutation_id = coalesce(last_change.mutation_id, gen_random_uuid()), origin = save_live_text.origin,
+            -- A transaction that waited for the project began before the one it waited for.
+            created_at = greatest(now(), v.created_at)
+        where v.file_id = room.file_id and v.version = newest.version;
+      else
+        insert into public.file_versions (file_id, version, project_id, path, content, author_id, agent_client_id, mutation_id, origin, origin_version, started_at)
+        values (room.file_id, new_revision, room.project_id, file.path, room.prepared_source, author, room.last_agent_client_id,
+          coalesce(last_change.mutation_id, gen_random_uuid()),
+          case when save_live_text.origin = 'automatic' and not typed then 'save' else save_live_text.origin end, save_live_text.origin_version,
+          case when typed then least(now(), (
+            select min(u.created_at) from private.live_note_updates u
+            where u.file_id = room.file_id and u.session_id = room.session_id and u.sequence > room.saved_sequence and u.sequence <= room.sequence)) end);
+      end if;
       insert into public.file_version_coauthors (file_id, version, place, project_id, user_id)
-      select room.file_id, new_revision, row_number() over (order by max(u.sequence) desc), room.project_id, u.actor_id
-      from private.live_note_updates u
-      where u.file_id = room.file_id and u.session_id = room.session_id and u.sequence > room.saved_sequence and u.sequence <= room.sequence
-        and u.actor_id is not null and u.actor_id is distinct from coalesce(room.last_actor_id, last_change.actor_id)
-      group by u.actor_id;
+      select room.file_id, new_revision, row_number() over (order by w.before, w.place), room.project_id, w.user_id
+      from (
+        select false as before, -max(u.sequence) as place, u.actor_id as user_id
+        from private.live_note_updates u
+        where u.file_id = room.file_id and u.session_id = room.session_id and u.sequence > room.saved_sequence and u.sequence <= room.sequence
+          and u.actor_id is not null
+        group by u.actor_id
+        union all
+        select true, e.place, e.user_id
+        from unnest(writers) with ordinality as e(user_id, place)
+        where not exists (
+          select 1 from private.live_note_updates u
+          where u.file_id = room.file_id and u.session_id = room.session_id and u.sequence > room.saved_sequence and u.sequence <= room.sequence
+            and u.actor_id = e.user_id)
+      ) w
+      where w.user_id is distinct from author;
       if file.version = room.saved_version then
         room_version := new_revision;
         growth := growth + octet_length(room.prepared_source) - octet_length(file.content);
         update public.project_files f
-        set content = room.prepared_source, version = new_revision, updated_by = coalesce(room.last_actor_id, last_change.actor_id), updated_at = now()
+        set content = room.prepared_source, version = new_revision, updated_by = author, updated_at = now()
         where f.id = room.file_id;
       else
         -- The file moved on without this text. Only an earlier build's room can
@@ -294,14 +394,47 @@ begin
       delete from private.live_notes n where n.file_id = room.file_id;
     else
       update private.live_notes n
-      set saved_version = room_version, saved_sequence = n.sequence, unsaved_since = null
+      set saved_version = room_version, saved_sequence = n.sequence, unsaved_since = null,
+          stretch_version = case when not saved then n.stretch_version when typed and save_live_text.origin = 'automatic' then new_revision end,
+          stretch_removed = case when saved and not continues then 0 else n.stretch_removed end
       where n.file_id = room.file_id;
     end if;
   end loop;
   return new_revision;
 end;
 $$;
-revoke all on function private.save_live_text(uuid, uuid[]) from public, anon, authenticated;
+revoke all on function private.save_live_text(uuid, uuid[], text, bigint) from public, anon, authenticated;
+
+-- The version of a file that `version` means now, for a link that is about to
+-- be kept: that number, or the version that took newer typing since and had it
+-- before. It stays as it is from then on. The caller has checked access and
+-- locked the project's row.
+create function private.link_version(project_id uuid, file_id uuid, version bigint)
+returns bigint
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  found_version bigint;
+begin
+  select v.version into found_version
+  from public.file_versions v
+  where v.project_id = link_version.project_id and v.file_id = link_version.file_id
+    and v.version >= link_version.version and coalesce(v.first_version, v.version) <= link_version.version
+  order by v.version
+  limit 1;
+  if found_version is null then
+    raise exception 'No such version of this file' using errcode = '22023';
+  end if;
+  if exists (select 1 from private.live_notes n where n.file_id = link_version.file_id and n.stretch_version = found_version) then
+    perform private.hold_live_authors(link_version.project_id, array[link_version.file_id], (select auth.uid()));
+    update private.live_notes n set stretch_version = null where n.file_id = link_version.file_id;
+  end if;
+  return found_version;
+end;
+$$;
+revoke all on function private.link_version(uuid, uuid, bigint) from public, anon, authenticated;
 
 -- A person's name as the people in their projects see it, never their address.
 create function private.live_actor_name(user_id uuid)
@@ -563,13 +696,15 @@ grant execute on function public.start_live_note(uuid, uuid, uuid, uuid, text, t
 -- Add one change the service has checked, with the text the document then
 -- holds. With `take_in_version`, the change is what a save made outside the
 -- room did to the text, credited to whoever saved it. An agent's edit becomes a
--- version at once, so it counts as a save of the person it acts for.
---   applied  it is in; `version` is the file version an agent's edit became
+-- version at once, so it counts as a save of the person it acts for. So does a
+-- change with an `origin` (`restore`, `revert` or `review`, see files.sql).
+-- `removed` is how many characters the change took out.
+--   applied  it is in; `version` is the file version it became by itself
 --   retry    the room moved on: read it again and work the change out again
 --   behind   take in the save made outside first
 create function private.append_live_note(project_id uuid, file_id uuid, session_id uuid, user_id uuid, agent_client_id text,
   expected_sequence bigint, mutation_id uuid, request_hash text, label text, update_data text, source text, client_ids bigint[],
-  snapshot text default null, take_in_version bigint default null)
+  snapshot text default null, take_in_version bigint default null, removed integer default 0, origin text default null, origin_version bigint default null)
 returns jsonb
 language plpgsql
 security definer
@@ -577,7 +712,8 @@ set search_path = ''
 as $$
 declare
   taking_in boolean := append_live_note.take_in_version is not null;
-  saves boolean := append_live_note.agent_client_id is not null and append_live_note.take_in_version is null;
+  -- It becomes a version of its own, with only this change in it.
+  saves boolean := (append_live_note.agent_client_id is not null or append_live_note.origin is not null) and append_live_note.take_in_version is null;
   p public.projects;
   receipt private.live_note_updates;
   room private.live_notes;
@@ -650,9 +786,21 @@ begin
   end if;
 
   if saves then
-    perform private.count_limit(author, 'saves_per_minute', 1);
     -- What people typed is a version of its own before an agent changes it, so
     -- undoing the agent keeps it.
+    perform private.save_live_text(p.id, array[room.file_id]);
+    -- That can be the very version being brought back, which then has other text and another number.
+    if append_live_note.origin_version is not null and not exists (
+      select 1 from public.file_versions v where v.file_id = room.file_id and v.version = append_live_note.origin_version
+    ) then
+      return jsonb_build_object('status', 'retry');
+    end if;
+    perform private.count_limit(author, 'saves_per_minute', 1);
+  elsif not taking_in and append_live_note.removed >= 100 and not exists (
+    select 1 from public.file_versions v
+    where v.file_id = file.id and v.version = file.version and v.created_at > now() - interval '2 seconds'
+  ) then
+    -- So is what was there before a large deletion. Many of those in a row save once in two seconds.
     perform private.save_live_text(p.id, array[room.file_id]);
   end if;
 
@@ -670,6 +818,8 @@ begin
       unsaved_since = case when taking_in then null else coalesce(n.unsaved_since, now()) end,
       last_actor_id = author,
       last_agent_client_id = agent,
+      stretch_removed = case when taking_in then n.stretch_removed
+        else least(n.stretch_removed + least(greatest(append_live_note.removed, 0), 100), 100) end,
       updated_at = now()
   where n.file_id = room.file_id;
   if append_live_note.snapshot is not null then
@@ -681,35 +831,39 @@ begin
   end if;
 
   if saves then
-    perform private.save_live_text(p.id, array[room.file_id]);
+    perform private.save_live_text(p.id, array[room.file_id], coalesce(append_live_note.origin, 'save'), append_live_note.origin_version);
     select n.saved_version into new_version from private.live_notes n where n.file_id = room.file_id;
-    perform private.show_agent_activity(array[room.file_id], author, agent);
+    if agent is not null then
+      perform private.show_agent_activity(array[room.file_id], author, agent);
+    end if;
   end if;
   perform realtime.send(jsonb_build_object('session_id', room.session_id, 'sequence', next_sequence), 'changed', 'live:' || room.file_id::text, true);
   return jsonb_build_object('status', 'applied', 'sequence', next_sequence, 'version', new_version);
 end;
 $$;
-revoke all on function private.append_live_note(uuid, uuid, uuid, uuid, text, bigint, uuid, text, text, text, text, bigint[], text, bigint) from public, anon, authenticated;
-grant execute on function private.append_live_note(uuid, uuid, uuid, uuid, text, bigint, uuid, text, text, text, text, bigint[], text, bigint) to service_role;
+revoke all on function private.append_live_note(uuid, uuid, uuid, uuid, text, bigint, uuid, text, text, text, text, bigint[], text, bigint, integer, text, bigint) from public, anon, authenticated;
+grant execute on function private.append_live_note(uuid, uuid, uuid, uuid, text, bigint, uuid, text, text, text, text, bigint[], text, bigint, integer, text, bigint) to service_role;
 
 create function public.append_live_note(project_id uuid, file_id uuid, session_id uuid, user_id uuid, agent_client_id text,
   expected_sequence bigint, mutation_id uuid, request_hash text, label text, update_data text, source text, client_ids bigint[],
-  snapshot text default null, take_in_version bigint default null)
+  snapshot text default null, take_in_version bigint default null, removed integer default 0, origin text default null, origin_version bigint default null)
 returns jsonb
 language sql
 security invoker
 set search_path = ''
 as $$
   select private.append_live_note(project_id, file_id, session_id, user_id, agent_client_id, expected_sequence, mutation_id,
-    request_hash, label, update_data, source, client_ids, snapshot, take_in_version)
+    request_hash, label, update_data, source, client_ids, snapshot, take_in_version, removed, origin, origin_version)
 $$;
-revoke all on function public.append_live_note(uuid, uuid, uuid, uuid, text, bigint, uuid, text, text, text, text, bigint[], text, bigint) from public, anon, authenticated;
-grant execute on function public.append_live_note(uuid, uuid, uuid, uuid, text, bigint, uuid, text, text, text, text, bigint[], text, bigint) to service_role;
+revoke all on function public.append_live_note(uuid, uuid, uuid, uuid, text, bigint, uuid, text, text, text, text, bigint[], text, bigint, integer, text, bigint) from public, anon, authenticated;
+grant execute on function public.append_live_note(uuid, uuid, uuid, uuid, text, bigint, uuid, text, text, text, text, bigint[], text, bigint, integer, text, bigint) to service_role;
 
 -- Save what is typed live in a note so far, and return its version. The app
--- calls it when typing pauses and for Save; agents before they read. For
--- someone who cannot edit, it only returns the version.
-create function private.save_live_note(project_id uuid, file_id uuid)
+-- calls it when typing pauses, and with `chosen` when a person presses Save;
+-- agents before they read. The version a person chose or an agent read stays as
+-- it is: an agent's answer names it, and its next change is compared with that
+-- text. Someone who cannot edit saves nothing, but what their agent read stays too.
+create function private.save_live_note(project_id uuid, file_id uuid, chosen boolean default false)
 returns jsonb
 language plpgsql
 security definer
@@ -718,17 +872,39 @@ as $$
 declare
   caller_role text;
   current_version bigint;
+  stays boolean := save_live_note.chosen or private.is_oauth_client();
 begin
   perform private.require_user();
   caller_role := private.project_role(save_live_note.project_id);
   if caller_role in ('owner', 'editor') and exists (
     select 1 from private.live_notes n
     where n.file_id = save_live_note.file_id and n.project_id = save_live_note.project_id
-      and n.sequence > n.saved_sequence and n.prepared_source is not null
+      and (n.sequence > n.saved_sequence and n.prepared_source is not null or stays and n.stretch_version is not null)
   ) then
     perform private.check_limit('saves_per_minute');
-    perform private.lock_project_for_edit(save_live_note.project_id);
-    perform private.save_live_text(save_live_note.project_id, array[save_live_note.file_id]);
+    -- An archived project has nothing left to save, but a version of it can still be read.
+    perform private.lock_project_for_edit(save_live_note.project_id, true);
+    perform private.save_live_text(save_live_note.project_id, array[save_live_note.file_id], case when save_live_note.chosen then 'save' else 'automatic' end);
+    if save_live_note.chosen then
+      -- The text can have saved itself just before.
+      update public.file_versions v set origin = 'save'
+      from private.live_notes n
+      join public.project_files f on f.id = n.file_id
+      where n.file_id = save_live_note.file_id and v.file_id = n.file_id and v.version = n.stretch_version and v.version = f.version;
+    end if;
+    if stays then
+      update private.live_notes n set stretch_version = null
+      where n.file_id = save_live_note.file_id and n.project_id = save_live_note.project_id;
+    end if;
+  elsif caller_role in ('commenter', 'viewer') and private.is_oauth_client() and exists (
+    select 1 from private.live_notes n
+    where n.file_id = save_live_note.file_id and n.project_id = save_live_note.project_id and n.stretch_version is not null
+  ) then
+    perform private.check_limit('saves_per_minute');
+    perform 1 from public.projects p where p.id = save_live_note.project_id for update;
+    perform private.hold_live_authors(save_live_note.project_id, array[save_live_note.file_id], (select auth.uid()));
+    update private.live_notes n set stretch_version = null
+    where n.file_id = save_live_note.file_id and n.project_id = save_live_note.project_id;
   end if;
   select f.version into current_version from public.project_files f
   where f.id = save_live_note.file_id and f.project_id = save_live_note.project_id and caller_role is not null;
@@ -738,19 +914,19 @@ begin
   return jsonb_build_object('status', 'saved', 'version', current_version);
 end;
 $$;
-revoke all on function private.save_live_note(uuid, uuid) from public, anon;
-grant execute on function private.save_live_note(uuid, uuid) to authenticated;
+revoke all on function private.save_live_note(uuid, uuid, boolean) from public, anon;
+grant execute on function private.save_live_note(uuid, uuid, boolean) to authenticated;
 
-create function public.save_live_note(project_id uuid, file_id uuid)
+create function public.save_live_note(project_id uuid, file_id uuid, chosen boolean default false)
 returns jsonb
 language sql
 security invoker
 set search_path = ''
 as $$
-  select private.save_live_note(project_id, file_id)
+  select private.save_live_note(project_id, file_id, chosen)
 $$;
-revoke all on function public.save_live_note(uuid, uuid) from public, anon;
-grant execute on function public.save_live_note(uuid, uuid) to authenticated;
+revoke all on function public.save_live_note(uuid, uuid, boolean) from public, anon;
+grant execute on function public.save_live_note(uuid, uuid, boolean) to authenticated;
 
 -- The text of an earlier build's room, read from its document by the live-notes
 -- function. It becomes a version and the room goes. False when someone else was

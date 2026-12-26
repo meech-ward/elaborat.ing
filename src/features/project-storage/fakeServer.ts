@@ -1,3 +1,4 @@
+import { addVersion, type Saved, type Version } from "../../../supabase/functions/_shared/fakeLiveNotes.ts"
 import { isValidProjectPath, MAX_ENTRIES, MAX_PROJECT_BYTES, byteLength, type Role, type SaveChange, type ImageAsset } from "./model"
 import {
   RemoteError,
@@ -19,6 +20,8 @@ import {
  */
 
 type ServerFile = RemoteFile
+/** A row of `file_versions`. One without text is a deletion. */
+export type ServerVersion = Version & { kind?: "text" | "image"; asset?: ImageAsset | null }
 type ServerProject = {
   id: string
   owner: string
@@ -45,6 +48,8 @@ export interface LiveRoomRules {
   end(): void
   /** The file has a new version: tell everyone who has the note open. */
   saved(version: number): void
+  /** Something links to this version, so it takes no newer text any more. */
+  linked(version: number): void
 }
 
 const ancestors = (path: string) => {
@@ -69,6 +74,8 @@ export class FakeProjectServer {
   readonly names = new Map<string, string>()
   /** Who last changed each file, by file id, as `project_files.updated_by` holds it. */
   readonly editors = new Map<string, string>()
+  /** Every version of each file, by file id, oldest first. `history` in its project has their numbers. */
+  private readonly versions = new Map<string, ServerVersion[]>()
   /** The rooms of live notes, by file id. Tests add them. */
   readonly live = new Map<string, LiveRoomRules>()
   /** Projects deleted while each person was in them, by person, as `deleted_projects` holds them. */
@@ -390,6 +397,49 @@ export class FakeProjectServer {
     return this.summary(project, user)
   }
 
+  /** A file's versions, with a row for one that a test made by hand. */
+  versionsOf(projectId: string, fileId: string): ServerVersion[] {
+    let rows = this.versions.get(fileId)
+    if (!rows) this.versions.set(fileId, (rows = []))
+    const file = [...this.projects.get(projectId)!.files.values()].find(({ id }) => id === fileId)
+    if (file && rows.at(-1)?.version !== file.version)
+      addVersion(rows, file.version, file.path, {
+        content: file.content, author: this.editors.get(fileId) ?? null, agent: null, mutation: crypto.randomUUID(), created: Date.now(), kind: file.kind, asset: file.asset,
+      })
+    return rows
+  }
+
+  /** private.link_version: what `version` means now, for a link that is kept. */
+  linkVersion(projectId: string, fileId: string, version: number): number {
+    const found = this.versionsOf(projectId, fileId).find((row) => row.version >= version && (row.first ?? row.version) <= version)
+    if (!found) throw new RemoteError("invalid", "No such version of this file")
+    this.live.get(fileId)?.linked(found.version)
+    return found.version
+  }
+
+  /** The text of a live note becomes a version of its own, or goes into the newest one, which gets a newer number then. */
+  saveLiveText(projectId: string, fileId: string, saved: Saved, grows: boolean): number {
+    const project = this.projects.get(projectId)!,
+      file = [...project.files.values()].find(({ id }) => id === fileId)
+    if (!file || saved.content === null) throw new Error("Only the text of a note that exists is saved here")
+    const rows = this.versionsOf(projectId, fileId),
+      last = project.history.findLast((entry) => entry.fileId === fileId),
+      version = ++project.revision
+    project.files.set(file.path, { ...file, content: saved.content, version })
+    if (grows && last) last.version = version
+    else project.history.push({ fileId, version, deleted: false })
+    addVersion(rows, version, file.path, saved, grows)
+    if (saved.author) this.editors.set(fileId, saved.author)
+    return version
+  }
+
+  /** save_files, called by another database function in its own transaction. */
+  saveFor(user: string, projectId: string, mutationId: string, changes: SaveChange[]): SaveResult {
+    this.calls.push({ user, method: "saveFiles", args: structuredClone([projectId, mutationId, changes]) })
+    if (this.limited) throw new RemoteError("account-limit", this.limited)
+    return this.save(user, projectId, mutationId, changes)
+  }
+
   private save(user: string, projectId: string, mutationId: string, changes: SaveChange[]): SaveResult {
     const project = this.editable(user, projectId)
     const payload = JSON.stringify(changes)
@@ -490,11 +540,23 @@ export class FakeProjectServer {
       throw new RemoteError("limit", "A project can hold at most 64 MiB of files")
     }
 
+    // From the state before, so that each file has the row it was changed from.
+    for (const { id } of applied) if (id && [...project.files.values()].some((file) => file.id === id)) this.versionsOf(projectId, id)
+    const before = new Map([...project.files.values()].map((file) => [file.id, file]))
     project.files = files
     project.folders = folders
     project.history.push(...history)
     for (const change of applied) if (change.id && change.op !== "delete") this.editors.set(change.id, user)
     project.revision = revision
+    for (const { id, op } of applied) {
+      if (!id) continue
+      const file = op === "delete" ? before.get(id)! : [...files.values()].find((entry) => entry.id === id)!,
+        rows = this.versions.get(id) ?? []
+      this.versions.set(id, rows)
+      addVersion(rows, revision, file.path, {
+        content: op === "delete" ? null : file.content, author: user, agent: null, mutation: mutationId, created: Date.now(), kind: file.kind, asset: file.asset,
+      })
+    }
     for (const [index, change] of changes.entries()) {
       const id = applied[index].id
       const room = id && this.live.get(id)

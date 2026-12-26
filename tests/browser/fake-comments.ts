@@ -79,6 +79,7 @@ export class FakeComments {
   answerLinkComment(threadId: string, body: string, fileVersion: number | null = null) {
     const thread = this.threads.find(thread => thread.id === threadId)!
     const owner = this.project(thread.projectId)!.owner
+    if (fileVersion !== null) fileVersion = this.server.linkVersion(thread.projectId, thread.fileId, fileVersion)
     const answers = this.linkAnswers.get(threadId) ?? []
     answers.push({ id: crypto.randomUUID(), threadId, authorId: owner, viaAgent: true, agent: "Claude", fileVersion,
       body, createdAt: this.tick(), editedAt: null, deletedAt: null })
@@ -346,7 +347,7 @@ export class FakeComments {
       createdAt: this.tick(),
       editedAt: null,
       deletedAt: null,
-      fileVersion,
+      fileVersion: fileVersion === null ? null : this.server.linkVersion(thread.projectId, thread.fileId, fileVersion),
     }
     this.comments.push(comment)
     return { revision: this.bump(thread.projectId), comment: this.commentJson(comment) }

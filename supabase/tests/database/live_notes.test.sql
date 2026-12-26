@@ -95,8 +95,8 @@ select is(pg_temp.callable_by('authenticated'), array[
   'public.save_live_note', 'public.touch_live_note_presence'
 ], 'People and their agents can run only what checks who they are');
 select is(pg_temp.callable_by('service_role'), array[
-  'private.append_live_note', 'private.save_earlier_live_note', 'private.start_live_note',
-  'public.append_live_note', 'public.save_earlier_live_note', 'public.start_live_note'
+  'private.accept_live_suggestions', 'private.append_live_note', 'private.save_earlier_live_note', 'private.start_live_note',
+  'public.accept_live_suggestions', 'public.append_live_note', 'public.save_earlier_live_note', 'public.start_live_note'
 ], 'The service passes on checked changes, and nothing else');
 select is_empty($$select p.proname from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname ~ 'live' and p.prosecdef$$,
   'No function the Data API exposes runs with its owner''s rights');

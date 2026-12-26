@@ -662,11 +662,8 @@ begin
   if p.archived_at is not null then
     raise exception 'Project is archived' using errcode = '55000';
   end if;
-  if reply_comment.file_version is not null and not exists (
-    select 1 from public.file_versions v
-    where v.project_id = p.id and v.file_id = t.file_id and v.version = reply_comment.file_version
-  ) then
-    raise exception 'No such version of this file' using errcode = '22023';
+  if reply_comment.file_version is not null then
+    reply_comment.file_version := private.link_version(p.id, t.file_id, reply_comment.file_version);
   end if;
   if (select count(*) from public.comments cm where cm.project_id = p.id) >= 10000 then
     raise exception 'A project can hold at most 10000 comments' using errcode = '54000';

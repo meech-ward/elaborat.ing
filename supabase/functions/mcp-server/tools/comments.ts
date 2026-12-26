@@ -12,6 +12,7 @@ import { parseDrawing } from '../../_shared/drawing.ts'
 import { type NoteHeading, noteHeadings } from '../../_shared/passages.ts'
 import { path, projectId } from './projects.ts'
 import { errorResult, jsonResult, runtimeErrorResult } from './result.ts'
+import { readSaved } from './saveMerging.ts'
 import type { ToolContext } from './types.ts'
 
 // Comments, as the user: list them, start a thread, reply, and resolve or
@@ -177,7 +178,7 @@ const threadId = z.uuid().describe('The comment thread id.')
 const body = z.string().min(1).max(100_000).describe('The comment, 1 to 100,000 characters.')
 
 export function registerCommentTools(server: McpServer, { supabase }: ToolContext): void {
-  const readFile = async (project: string, file: string): Promise<SavedFile | null> => {
+  const readNow = async (project: string, file: string): Promise<SavedFile | null> => {
     const { data, error } = await supabase
       .from('project_files')
       .select('id, path, content, version')
@@ -187,6 +188,9 @@ export function registerCommentTools(server: McpServer, { supabase }: ToolContex
     if (error) throw error
     return data as SavedFile | null
   }
+  // Threads and quotes are looked for in the text people see, with what they typed in a note a moment ago.
+  const readFile = (project: string, path: string): Promise<SavedFile | null> =>
+    readSaved(supabase, project, path, 'path, content, version', () => readNow(project, path))
 
   const listComments = async (project: string, filter: { fileId?: string; askAgent?: boolean; since?: number } = {}): Promise<RemoteList> => {
     const { data, error } = await supabase.rpc('list_comments', {

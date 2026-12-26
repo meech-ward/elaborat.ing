@@ -27,10 +27,12 @@ type Call = { rpc: string; args?: unknown } | { table: string; query: unknown[][
  * Records calls and answers each rpc or table with `answers[name]`, or throws
  * `failure`. Unanswered queries get what supabase-js gives for no rows.
  */
-function fakeSupabase(answers: Record<string, Answer>, failure?: Error) {
+function fakeSupabase(answers: Record<string, Answer | Answer[]>, failure?: Error) {
   const calls: Call[] = []
+  // Of a list, each call takes the next one.
+  const next = (name: string) => [answers[name]].flat().at(calls.filter((call) => name === ('rpc' in call ? call.rpc : call.table)).length - 1)
   const answer = (name: string, empty: unknown = null) =>
-    failure ? Promise.reject(failure) : Promise.resolve(answers[name] ?? { data: empty, error: null })
+    failure ? Promise.reject(failure) : Promise.resolve((Array.isArray(answers[name]) ? next(name) : answers[name] as Answer) ?? { data: empty, error: null })
   const supabase = {
     rpc(name: string, args?: Record<string, unknown>) {
       // What goes over the wire: JSON drops keys whose value is undefined.
@@ -58,7 +60,7 @@ function fakeSupabase(answers: Record<string, Answer>, failure?: Error) {
 async function callTool(
   name: string,
   args: Record<string, unknown> = {},
-  answers: Record<string, Answer> = {},
+  answers: Record<string, Answer | Answer[]> = {},
   failure?: Error,
 ): Promise<{ result: CallToolResult; calls: Call[] }> {
   const { supabase, calls } = fakeSupabase(answers, failure)
@@ -329,6 +331,21 @@ Deno.test('read_file reads a note again when what people typed became a new vers
   assertEquals(refused.result.structuredContent, { path: 'notes/plan.md', content: '# Plan', version: 3 })
   const drawing = await callTool('read_file', { ...args, path: 'a.excalidraw' }, { project_files: read })
   assertEquals(names(drawing.calls), ['project_files'])
+})
+
+Deno.test('read_file gives the very text its version number stays with, when someone types on while it reads', async () => {
+  const file = (version: number, content: string): Answer => ({ data: { id: FILE, path: 'notes/plan.md', content, kind: 'text', asset: null, version, updated_at: '2026-01-05T12:00:00Z' }, error: null })
+  const { result, calls } = await callTool('read_file', { project_id: PROJECT, path: 'notes/plan.md' }, {
+    project_files: [file(3, '# Plan'), file(5, '# Plan, typed on, and on')],
+    save_live_note: { data: { status: 'saved', version: 4 }, error: null },
+    file_versions: { data: { path: 'notes/plan.md', content: '# Plan, typed on', kind: 'text', asset: null, version: 4, updated_at: '2026-01-05T11:59:00Z' }, error: null },
+  })
+  // Version 5 is still being typed in, and soon has another number.
+  assertEquals(result.structuredContent, { path: 'notes/plan.md', content: '# Plan, typed on', kind: 'text', asset: null, version: 4, updated_at: '2026-01-05T11:59:00Z' })
+  assertEquals(calls.at(-1), {
+    table: 'file_versions',
+    query: [['select', 'path, content, kind, asset, version, updated_at:created_at'], ['eq', 'project_id', PROJECT], ['eq', 'file_id', FILE], ['eq', 'version', 4], ['maybeSingle']],
+  })
 })
 
 Deno.test('write_file without base_version sends a create', async () => {

@@ -32,7 +32,7 @@ select table_privs_are('public','note_reviews','authenticated',array['SELECT'],'
 select table_privs_are('public','note_review_decisions','authenticated',array['SELECT'],'Decision history is append-only to clients');
 select table_privs_are('public','note_reviews','anon',array[]::text[],'Anonymous callers have no review grants');
 select table_privs_are('public','note_review_decisions','anon',array[]::text[],'Anonymous callers have no decision grants');
-select function_privs_are('public','get_note_review',array['uuid','uuid'],'anon',array[]::text[],'Anonymous callers cannot use the read RPC');
+select function_privs_are('public','get_note_review',array['uuid','uuid','text[]'],'anon',array[]::text[],'Anonymous callers cannot use the read RPC');
 select function_privs_are('public','save_note_review',array['uuid','uuid','uuid','bigint','bigint','uuid','jsonb'],'anon',array[]::text[],'Anonymous callers cannot save reviews');
 select function_privs_are('public','decide_note_review',array['uuid','uuid','bigint','uuid','text','text'],'anon',array[]::text[],'Anonymous callers cannot decide reviews');
 select function_privs_are('private','note_review_replay',array['uuid','uuid','bytea'],'authenticated',array[]::text[],'Receipts cannot bypass project authorization');

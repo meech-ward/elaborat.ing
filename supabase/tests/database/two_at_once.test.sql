@@ -80,9 +80,9 @@ select dblink_exec('setup', format($q$
   insert into auth.users (id, email) select id, id || '@example.test' from unnest(%L::uuid[]) id;
   insert into public.projects (id, owner_id, title) values (%L, %L, 'Two at once');
   insert into private.live_settings (enabled) values (true)
-$q$, array(select pg_temp.person(who) from unnest(array['owner', 'editor', 'leaver1', 'leaver2', 'leaver3']) who), pg_temp.project(), pg_temp.person('owner')));
+$q$, array(select pg_temp.person(who) from unnest(array['owner', 'editor', 'leaver1', 'leaver2', 'leaver3', 'leaver4']) who), pg_temp.project(), pg_temp.person('owner')));
 select dblink_exec('setup', format('insert into public.project_members (project_id, user_id, role, accepted_at) values (%L, %L, ''editor'', now())', pg_temp.project(), pg_temp.person(who)))
-from unnest(array['editor', 'leaver1', 'leaver2', 'leaver3']) who;
+from unnest(array['editor', 'leaver1', 'leaver2', 'leaver3', 'leaver4']) who;
 select pg_temp.request('first', 'owner', pg_temp.save('[{"op":"put","path":"a.md","content":"A\n"},{"op":"put","path":"b.md","content":"B\n"},
   {"op":"put","path":"c.md","content":"C\n"},{"op":"put","path":"d.md","content":"D\n"}]'));
 select is(pg_temp.answer('first'), 'OK', 'A project with four notes');
@@ -125,9 +125,9 @@ select pg_temp.crossed(format('select public.append_live_note(%L, %L, %L, %L, ''
 -- An account is deleted while someone else's request saves what that person
 -- typed. The deletion has the person's row and is held just before it comes to
 -- the note, at another file they saved last.
-create function pg_temp.leaves(who text, note text, act text, query text, what text) returns setof text language plpgsql as $$
+create function pg_temp.leaves(who text, note text, act text, query text, what text, typist text default null) returns setof text language plpgsql as $$
 begin
-  perform pg_temp.typed(who, note);
+  perform pg_temp.typed(coalesce(typist, who), note);
   -- Long enough ago for the job.
   perform dblink_exec('setup', 'update private.live_notes set updated_at = now() - interval ''1 minute''');
   perform pg_temp.setup(format('update public.project_files set updated_by = %L where id = %L returning ''''', pg_temp.person(who), pg_temp.file_id('d.md')));
@@ -153,6 +153,149 @@ select is((select f.content from public.project_files f where f.id = pg_temp.fil
 select pg_temp.request('first', 'owner', format('select public.unarchive_project(%L)::text', pg_temp.project()));
 select is(pg_temp.answer('first'), 'OK', 'And back');
 
+-- The person who leaves typed in the version that someone else's typing goes into.
+select pg_temp.request('first', 'owner', pg_temp.save('[{"op":"put","path":"e.md","content":"E\n"}]'));
+select is(pg_temp.answer('first'), 'OK', 'A fifth note');
+select pg_temp.typed('leaver4', 'e.md');
+select pg_temp.request('first', 'owner', format('select public.save_live_note(%L, %L)::text', pg_temp.project(), pg_temp.file_id('e.md')));
+select is(pg_temp.answer('first'), 'OK', 'Someone typed');
+select set_config('test.count', (select count(*) from public.file_versions v where v.file_id = pg_temp.file_id('e.md'))::text, true);
+select pg_temp.leaves('leaver4', 'e.md', 'owner', format('select public.save_live_note(%L, %L)::text', pg_temp.project(), pg_temp.file_id('e.md')), 'The stretch goes on', 'editor');
+select is((select count(*) from public.file_versions v where v.file_id = pg_temp.file_id('e.md')), current_setting('test.count')::bigint, 'It is still one version');
+select is((select array_agg(coalesce(c.user_id::text, 'gone') order by c.place) from public.project_files f join public.file_version_coauthors c on c.file_id = f.id and c.version = f.version
+  where f.id = pg_temp.file_id('e.md')), array['gone'], 'With an empty place for them');
+
+-- What the live-notes function sends about one note, and what comes of it. The
+-- first request is done and not committed when the second arrives, so the
+-- second always meets what the first did.
+create function pg_temp.room(note text) returns private.live_notes language sql as $$ select n from private.live_notes n where n.file_id = pg_temp.file_id(note) $$;
+create function pg_temp.file(note text) returns public.project_files language sql as $$ select f from public.project_files f where f.id = pg_temp.file_id(note) $$;
+create function pg_temp.stored(n int) returns public.note_reviews language sql as $$ select r from public.note_reviews r where r.id = pg_temp.review(n) $$;
+create function pg_temp.type(who text, note text, source text) returns text language sql as $$
+  select format('select public.append_live_note(%L, %L, %L, %L, null, %s, gen_random_uuid(), repeat(''c'', 64), ''Typing'', ''AQ=='', %L, ''{}''::bigint[])::text',
+    pg_temp.project(), pg_temp.file_id(note), (pg_temp.room(note)).session_id, pg_temp.person(who), (pg_temp.room(note)).sequence, source)
+$$;
+create function pg_temp.pause(note text) returns text language sql as $$ select format('select public.save_live_note(%L, %L)::text', pg_temp.project(), pg_temp.file_id(note)) $$;
+-- The review of a note that says "one two" has "one" to "ONE" and "two" to "TWO"; "one" is accepted.
+create function pg_temp.accepting(n int, note text, mutation uuid default gen_random_uuid()) returns text language sql as $$
+  select format('select (public.accept_live_suggestions(%L, %L, %L, %L, null, %s, %L, repeat(''d'', 64), ''Accepted'', ''AQ=='', ''ONE two'', ''{}''::bigint[], %L, %s, array[''s''], %L, ''[]'') - ''review'')::text',
+    pg_temp.project(), pg_temp.file_id(note), (pg_temp.room(note)).session_id, pg_temp.person('owner'), (pg_temp.room(note)).sequence, mutation, pg_temp.review(n), (pg_temp.stored(n)).version,
+    '[{"id":"t","from":4,"to":7,"expected":"two","insert":"TWO"}]')
+$$;
+create function pg_temp.moving(n int, note text) returns text language sql as $$
+  select format('select public.rebase_note_review(%L, %L, %L, %s, %s, %L, ''[]'') ->> ''status''', pg_temp.project(), pg_temp.review(n), pg_temp.person('editor'), (pg_temp.stored(n)).version, (pg_temp.file(note)).version,
+    '[{"id":"s","from":0,"to":3,"expected":"one","insert":"ONE"},{"id":"t","from":4,"to":7,"expected":"two","insert":"TWO"}]')
+$$;
+-- The answer itself, or the message the request failed with.
+create function pg_temp.outcome(connection text) returns text language plpgsql as $$
+declare
+  value text;
+  message text;
+begin
+  select x into value from dblink_get_result(connection, false) as t(x text);
+  message := split_part(regexp_replace(dblink_error_message(connection), '^ERROR:\s+', ''), E'\n', 1);
+  perform * from dblink_get_result(connection, false) as t(x text);
+  perform dblink_exec(connection, case when message = 'OK' then 'commit' else 'rollback' end);
+  return case when message = 'OK' then value else message end;
+end;
+$$;
+create function pg_temp.meets(first_who text, first_query text, second_who text, second_query text, out first text, out second text, out waited boolean) language plpgsql as $$
+begin
+  perform pg_temp.request('first', first_who, first_query);
+  if pg_temp.waits('first') then raise exception 'The first request should not wait'; end if;
+  perform pg_temp.request('second', second_who, second_query);
+  waited := pg_temp.waits('second');
+  first := pg_temp.outcome('first');
+  second := pg_temp.outcome('second');
+end;
+$$;
+-- A note of its own for each pair: "one two", typed live and saved, with an open review on it.
+create function pg_temp.reviewed(n int) returns text language plpgsql as $$
+declare
+  note text := 'review' || n || '.md';
+begin
+  perform pg_temp.request('first', 'owner', pg_temp.save(jsonb_build_array(jsonb_build_object('op', 'put', 'path', note, 'content', 'one two'))));
+  if pg_temp.answer('first') <> 'OK' then raise exception 'No note'; end if;
+  perform dblink_exec('setup', format('insert into private.live_notes (file_id, project_id, session_id, seed_version, snapshot, prepared_source, saved_version)
+    select f.id, f.project_id, gen_random_uuid(), f.version, ''AA=='', f.content, f.version from public.project_files f where f.id = %L', pg_temp.file_id(note)));
+  perform pg_temp.request('first', 'editor', format('select public.save_note_review(%L, %L, %L, null, %s, gen_random_uuid(), %L)::text', pg_temp.project(), pg_temp.file_id(note), pg_temp.review(n), (pg_temp.file(note)).version,
+    '{"base":"one two","suggestions":[{"id":"s","from":0,"to":3,"expected":"one","insert":"ONE"},{"id":"t","from":4,"to":7,"expected":"two","insert":"TWO"}]}'));
+  if pg_temp.answer('first') <> 'OK' then raise exception 'No review'; end if;
+  return note;
+end;
+$$;
+create function pg_temp.decisions(n int) returns text[] language sql as $$
+  select coalesce(array_agg(d.action || ' ' || (s ->> 'id') order by d.id), '{}') from public.note_review_decisions d cross join lateral jsonb_array_elements(d.selected) s
+  where d.review_id = pg_temp.review(n) and d.action <> 'save'
+$$;
+
+select pg_temp.reviewed(n) from generate_series(11, 18) n;
+select results_eq($$select waited, first::jsonb ->> 'status', second from pg_temp.meets(null, pg_temp.type('editor', 'review11.md', 'one two three'), null, pg_temp.accepting(11, 'review11.md'))$$,
+  $$values (true, 'applied', '{"status": "retry"}')$$, 'Accepting waits for typing, then reads the note again');
+select is(pg_temp.decisions(11), array[]::text[], 'Nothing is decided');
+select results_eq($$select waited, first::jsonb ->> 'status', second from pg_temp.meets(null, pg_temp.accepting(12, 'review12.md'), null, pg_temp.type('editor', 'review12.md', 'one two three'))$$,
+  $$values (true, 'applied', '{"status": "retry"}')$$, 'Typing waits for accepting, and then for its text');
+select is((pg_temp.file('review12.md')).content, 'ONE two', 'The accepted suggestion is in the note');
+select results_eq($$select waited, first::jsonb ->> 'status', second from pg_temp.meets(null, pg_temp.accepting(13, 'review13.md'), null, pg_temp.accepting(13, 'review13.md'))$$,
+  $$values (true, 'applied', 'These suggestions changed. Look at them again.')$$, 'Of two people who accept one suggestion, one does');
+select is(pg_temp.decisions(13), array['accept s'], 'It is decided once');
+select results_eq($$select waited, first = second from pg_temp.meets(null, pg_temp.accepting(14, 'review14.md', '94000000-0000-4000-8000-000000000001'), null, pg_temp.accepting(14, 'review14.md', '94000000-0000-4000-8000-000000000001'))$$,
+  $$values (true, true)$$, 'One request that arrives twice gets one answer');
+select is(pg_temp.decisions(14), array['accept s'], 'And decides once');
+select results_eq($$select waited, first::jsonb ->> 'status', second from pg_temp.meets(null, pg_temp.accepting(15, 'review15.md'), 'editor', pg_temp.decide(15, 1, 'reject', 's'))$$,
+  $$values (true, 'applied', 'This shared review changed. Reload it before deciding.')$$, 'Whoever declines what was just accepted is told');
+select is(pg_temp.decisions(15), array['accept s'], 'The first decision is final');
+select results_eq($$select waited, second from pg_temp.meets('editor', pg_temp.decide(16, 1, 'reject', 's'), null, pg_temp.accepting(16, 'review16.md'))$$,
+  $$values (true, 'These suggestions changed. Look at them again.')$$, 'And so is whoever accepts what was just declined');
+select is((pg_temp.file('review16.md')).content || (pg_temp.room('review16.md')).prepared_source, 'one twoone two', 'A declined suggestion is not in the note');
+select results_eq($$select waited, first::jsonb ->> 'status', second from pg_temp.meets(null, pg_temp.accepting(17, 'review17.md'), null, pg_temp.moving(17, 'review17.md'))$$,
+  $$values (true, 'applied', 'applied')$$, 'Moving a review that accepting has moved is done already');
+select is((pg_temp.stored(17)).payload #>> '{base}', 'ONE two', 'And keeps what accepting did');
+-- Saved outside the room, so there is something to move to.
+select pg_temp.request('first', 'owner', pg_temp.save(jsonb_build_array(jsonb_build_object('op', 'put', 'path', 'review18.md', 'content', 'one two!', 'base_version', (pg_temp.file('review18.md')).version))));
+select is(pg_temp.answer('first'), 'OK', 'A note is saved again');
+select results_eq($$select waited, first, second from pg_temp.meets(null, pg_temp.moving(18, 'review18.md'), null, pg_temp.accepting(18, 'review18.md'))$$,
+  $$values (true, 'applied', 'These suggestions changed. Look at them again.')$$, 'Accepting looks again at a review that was just moved');
+
+-- A version of typing against someone who needs it to stay as it is.
+select pg_temp.request('first', 'owner', pg_temp.save('[{"op":"put","path":"typing.md","content":"Start"}]'));
+select is(pg_temp.answer('first'), 'OK', 'Another note');
+select dblink_exec('setup', format('insert into public.comment_threads (id, project_id, file_id, anchor, created_by, file_version) values (''95000000-0000-4000-8000-000000000001'', %L, %L, ''{"kind":"document"}'', %L, 1)',
+  pg_temp.project(), pg_temp.file_id('typing.md'), pg_temp.person('owner')));
+create function pg_temp.linking(version bigint) returns text language sql as $$
+  select format('select public.reply_comment(''95000000-0000-4000-8000-000000000001'', gen_random_uuid(), ''Done'', %s) -> ''comment'' ->> ''file_version''', version)
+$$;
+create function pg_temp.version_text(version bigint) returns text language sql as $$ select v.content from public.file_versions v where v.file_id = pg_temp.file_id('typing.md') and v.version = version_text.version $$;
+create function pg_temp.do(who text, query text) returns text language plpgsql as $$ begin perform pg_temp.request('first', who, query); return pg_temp.answer('first'); end; $$;
+select pg_temp.typed('editor', 'typing.md');
+select is(pg_temp.do('editor', pg_temp.pause('typing.md')), 'OK', 'A stretch begins');
+select is(pg_temp.do(null, pg_temp.type('editor', 'typing.md', 'Starttyped, and on')), 'OK', 'And goes on');
+create temp table seen as select (pg_temp.file('typing.md')).version as version;
+insert into seen select second::bigint from pg_temp.meets('editor', pg_temp.pause('typing.md'), 'owner', pg_temp.linking((select max(version) from seen)));
+select is((select max(version) from seen), (pg_temp.file('typing.md')).version, 'A link made while the version takes newer text goes to that version');
+select is(pg_temp.do(null, pg_temp.type('editor', 'typing.md', 'Starttyped, and on, and later')), 'OK', 'Typing goes on');
+select is(pg_temp.do('editor', pg_temp.pause('typing.md')), 'OK', 'And is saved');
+select is(pg_temp.version_text((select max(version) from seen)), 'Starttyped, and on', 'The version with the link stays');
+select is(pg_temp.do(null, pg_temp.type('editor', 'typing.md', 'Starttyped, once more')), 'OK', 'A link comes first now');
+insert into seen select first::bigint from pg_temp.meets('owner', pg_temp.linking((pg_temp.file('typing.md')).version), 'editor', pg_temp.pause('typing.md'));
+select is(pg_temp.version_text((select max(version) from seen)), 'Starttyped, and on, and later', 'It keeps the text it was made for');
+select is(pg_temp.version_text((pg_temp.file('typing.md')).version), 'Starttyped, once more', 'And the typing is a version after it');
+
+-- An agent of the editor reads, while the owner's app saves what was typed.
+create function pg_temp.reads() returns text language sql as $$
+  select format($q$select public.save_live_note(%L, %L) ->> 'version' from set_config('request.jwt.claims', %L, true)$q$, pg_temp.project(), pg_temp.file_id('typing.md'),
+    jsonb_build_object('sub', pg_temp.person('editor'), 'role', 'authenticated', 'client_id', '96000000-0000-4000-8000-000000000001'))
+$$;
+select is(pg_temp.do(null, pg_temp.type('editor', 'typing.md', 'Starttyped, once more, on')), 'OK', 'Someone types');
+insert into seen select second::bigint from pg_temp.meets('owner', pg_temp.pause('typing.md'), 'editor', pg_temp.reads());
+select is(pg_temp.version_text((select max(version) from seen)), 'Starttyped, once more, on', 'An agent that reads during a save gets the text and number it leaves');
+select is(pg_temp.do(null, pg_temp.type('editor', 'typing.md', 'Starttyped, as read')), 'OK', 'Typing goes on');
+select results_eq($$select waited, second::jsonb ->> 'status' from pg_temp.meets('editor', pg_temp.reads(), null, pg_temp.type('owner', 'typing.md', 'Starttyped, as read, and since'))$$,
+  $$values (true, 'applied')$$, 'Typing waits for an agent''s read');
+select is((select pg_temp.version_text(version) from (select max(version) as version from seen) s), 'Starttyped, once more, on', 'What it read before stays');
+select is(pg_temp.do('editor', pg_temp.pause('typing.md')), 'OK', 'The typing is saved');
+select is(array(select v.content from public.file_versions v where v.file_id = pg_temp.file_id('typing.md') order by v.version desc limit 2), array['Starttyped, as read, and since', 'Starttyped, as read'], 'And so does what it read this time');
+
 -- A note is deleted while someone opens it.
 select pg_temp.request('second', 'owner', pg_temp.save(format('[{"op":"delete","path":"d.md","base_version":%s}]', (select version from public.project_files where id = pg_temp.file_id('d.md')))::jsonb));
 select is(pg_temp.waits('second'), false, 'The delete is done, and not committed');
@@ -165,7 +308,7 @@ select dblink_exec('setup', format($q$
   delete from public.projects where id = %L;
   delete from auth.users where id = any (%L::uuid[]);
   delete from private.live_settings
-$q$, pg_temp.project(), array[pg_temp.person('owner'), pg_temp.person('editor'), pg_temp.person('leaver1'), pg_temp.person('leaver2'), pg_temp.person('leaver3')]));
+$q$, pg_temp.project(), array[pg_temp.person('owner'), pg_temp.person('editor'), pg_temp.person('leaver1'), pg_temp.person('leaver2'), pg_temp.person('leaver3'), pg_temp.person('leaver4')]));
 select dblink_disconnect(name) from unnest(array['setup', 'first', 'second', 'holder']) name;
 select * from finish();
 rollback;
