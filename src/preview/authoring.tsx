@@ -12,7 +12,7 @@ import { blockFiles, ordinary } from "../features/rendered/blockOptions";
 import type { ParentMessage, RenderMessage } from "../features/rendered/protocol";
 import { EditableCodeFence } from '../features/rendered/codeFence';
 import { hasFormatting } from '../features/document/formattingMarks';
-import { captureSourceDraft, getSourceDraft, queueRangeEdit, restoreSourceDraft, startSourceDraft, writtenText } from './sourceDrafts';
+import { addCodeRegion, captureSourceDraft, getSourceDraft, queueRangeEdit, restoreSourceDraft, startSourceDraft, writtenText } from './sourceDrafts';
 import { useReadOnly } from './readOnly';
 import { postToParent as post } from './parentPort';
 import { imageFilePayloads } from '../features/images/transport';
@@ -198,6 +198,8 @@ export function SourceCode(props: { from: number; to: number; expected: string; 
     element.setRangeText(typed, element.selectionStart, element.selectionEnd, "end");
     captureSourceDraft(element);
   };
+  const { from, to, expected } = props;
+  useLayoutEffect(() => addCodeRegion({ from, to, expected }), [from, to, expected]);
   return <EditableCodeFence value={props.value} language={props.language} sourceRegion={props} readOnly={readOnly}
     onUndo={made ? () => objectHooks.history("undo") : undefined}
     onLeave={(element, where) => objectHooks.leave(element, where)}

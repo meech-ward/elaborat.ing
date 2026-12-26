@@ -230,12 +230,17 @@ const store = new SourceDraftStore(
   },
 );
 const selector = '[data-authoring-from][data-authoring-to][data-authoring-expected][data-authoring-value]';
-/** A code block with its editor closed is still a text of the note: what was typed there may be on its way. */
-const closedCode = '[data-code-from]';
+/** The note's code blocks: also with its editor closed, code typed in one may be on its way. */
+const codeRegions = new Set<DraftRegion>();
+/** A code block is on the page, until what this returns is called. */
+export function addCodeRegion(region: DraftRegion): () => void {
+  codeRegions.add(region);
+  return () => codeRegions.delete(region);
+}
 
-function regionOfElement({ dataset }: HTMLElement): DraftRegion | null {
-  const from = Number(dataset.authoringFrom ?? dataset.codeFrom), to = Number(dataset.authoringTo ?? dataset.codeTo);
-  const expected = dataset.authoringExpected ?? dataset.codeExpected;
+function regionOfElement(element: HTMLElement): DraftRegion | null {
+  const from = Number(element.dataset.authoringFrom), to = Number(element.dataset.authoringTo);
+  const expected = element.dataset.authoringExpected;
   return expected !== undefined && Number.isInteger(from) && from >= 0 && Number.isInteger(to) && to >= from ? { from, to, expected } : null;
 }
 
@@ -357,7 +362,7 @@ export function settleSourceDraft(draftId: number, outcome: 'noop' | 'rejected',
 export function finishSourceDraftRender(extraRegions: readonly DraftRegion[] = []) {
   const cell = store.takeCell();
   if (cell && !restoreCell(cell)) store.lose(cell);
-  store.finishRender([...extraRegions, ...[...document.querySelectorAll<HTMLElement>(`${selector},${closedCode}`)].flatMap(element => {
+  store.finishRender([...extraRegions, ...codeRegions, ...[...document.querySelectorAll<HTMLElement>(selector)].flatMap(element => {
     const region = regionOfElement(element); return region ? [region] : [];
   })]);
   renderRecoveryNotice();
