@@ -71,7 +71,7 @@ const reviewSessions = moduleLoader(() => import("../suggestions/session"));
 const reviewRemotes = moduleLoader(() => import("../suggestions/remote"));
 
 type Mode = EditorView;
-const NO_REVIEW: LocalReviewSnapshot = { review: null, document: null, baseRevision: null, busy: false, keeping: false, kept: true, error: null, readUnavailable: false, durability: "browser", ready: true, loading: false, completedReview: null, sharedReview: null };
+const NO_REVIEW: LocalReviewSnapshot = { review: null, document: null, baseRevision: null, busy: false, keeping: false, kept: true, error: null, readUnavailable: false, durability: "browser", ready: true, loading: false, completedReview: null, sharedReview: null, displaced: [] };
 const noReview = () => NO_REVIEW;
 const noReviewSubscription = () => () => {};
 /** Where the person was in a note opened again (TabFile.place), if that was in this view. */
