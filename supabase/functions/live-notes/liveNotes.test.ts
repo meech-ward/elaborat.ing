@@ -186,7 +186,9 @@ Deno.test('viewers read and take saves in, but cannot start, type or edit; agent
   const eve = await join('eve')
   assertEquals(await refusal(eve.type('first paragraph', ' no').result), '42501')
   assertEquals(await refusal(ask('eve', edit('# Plan', '# No'))), '42501')
-  assertEquals(await refusal(ask('ada', { ...ada.type('first paragraph', ' no').body, mutation_id: crypto.randomUUID() }, 'agent-1')), 'access')
+  const typed = ada.type('first paragraph', ' no')
+  await typed.result
+  assertEquals(await refusal(ask('ada', { ...typed.body, mutation_id: crypto.randomUUID() }, 'agent-1')), 'access')
   db.saveLive()
   db.saveFile('ada', null, { op: 'put', path: 'note.md', base: db.version, content: 'Outside\n' })
   assertEquals(
