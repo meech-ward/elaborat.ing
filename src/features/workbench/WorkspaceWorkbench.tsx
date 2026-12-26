@@ -245,7 +245,7 @@ export function WorkspaceWorkbench({
   // Remembered tabs can be restored in the background. Entering a project
   // on a phone must still land on its file list, even after a previous visit.
   const [startInFiles] = useState(narrow && !embedded && initialTarget.kind === "workspace" && !initialTarget.path);
-  const { geometry, folds, style: geometryStyle } = useWorkbenchGeometry();
+  const { geometry, folds, style: geometryStyle, sideControls } = useWorkbenchGeometry();
   // A wide explorer and a compact Files destination are independent choices.
   // Folding a window must not turn the visible sidebar into a screen that
   // covers the document. Explicitly opened Files still survives a resize.
@@ -1502,6 +1502,7 @@ export function WorkspaceWorkbench({
     <div
       className="wb-app"
       data-compact={narrow}
+      data-side-controls={sideControls || undefined}
       data-focus={focus}
       data-rendered-keyboard={geometry?.renderedKeyboard || undefined}
       data-top-hidden={topHidden}

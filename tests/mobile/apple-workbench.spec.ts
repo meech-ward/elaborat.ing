@@ -620,6 +620,8 @@ test("document controls leave text clear in a narrow window and use side gutters
   await page.setViewportSize({ width: 956, height: 440 })
   await layout(956, 440, false)
   await expect.poll(() => source.evaluate(el => el.getBoundingClientRect().bottom)).toBeGreaterThan(420)
+  await expect.poll(() => source.evaluate(el => el.getBoundingClientRect().left)).toBeGreaterThanOrEqual(16 + 48)
+  await expect.poll(() => source.evaluate(el => el.getBoundingClientRect().right)).toBeLessThanOrEqual(956 - safe.right - 48)
 })
 
 test("Rendered keeps the active line above a docked keyboard after rotation", async ({ page }) => {
@@ -780,8 +782,9 @@ test("a short Source note keeps its line numbers aligned across insets and Dynam
 const poses = [
   { width: 951, height: 669, pane: { x: 0, y: 0, width: 475, height: 669 }, division: { x: 475, y: 0, width: 16, height: 669 } },
   { width: 951, height: 669, pane: { x: 476, y: 0, width: 475, height: 669 }, division: { x: 460, y: 0, width: 16, height: 669 } },
-  { width: 669, height: 951, pane: { x: 0, y: 0, width: 669, height: 475 }, division: { x: 0, y: 475, width: 669, height: 16 } },
-  { width: 669, height: 951, pane: { x: 0, y: 476, width: 669, height: 475 }, division: { x: 0, y: 460, width: 669, height: 16 } },
+  { width: 669, height: 951, gutter: 64, pane: { x: 0, y: 0, width: 669, height: 475 }, division: { x: 0, y: 475, width: 669, height: 16 } },
+  { width: 669, height: 951, gutter: 64, pane: { x: 0, y: 476, width: 669, height: 475 }, division: { x: 0, y: 460, width: 669, height: 16 } },
+  { width: 669, height: 951, pane: { x: 0, y: 0, width: 669, height: 951 } },
   { width: 951, height: 669, pane: { x: 0, y: 0, width: 951, height: 669 } },
 ]
 
@@ -817,6 +820,29 @@ test("Swift layout keeps drawing tools on the same side of a fold as their trigg
   }
 })
 
+test("Swift keeps document lines clear of the edge controls on a wide folded pane", async ({ page }) => {
+  await fakeSupabase(page, { origin: phoneBackend })
+  await install(page)
+  await page.goto(phoneOrigin + "/projects/6c0ca1a0-0000-4000-8000-000000000001/welcome.mdx")
+  const header = () => report(page, "chrome-state")
+  await expect.poll(header).toMatchObject({ path: "welcome.mdx", sourceInput: false })
+  const frame = page.locator('iframe[title="Isolated document preview"]')
+  const source = page.locator(".touch-source .cm-scroller:visible")
+  const { scope } = await header() as { scope: string }
+  for (const pose of poses) {
+    if (!pose.gutter) continue
+    await setPose(page, pose)
+    // The whole window is portrait, but the controls stack along the
+    // sides of a landscape pane. Each button is 48 points wide, inset 16.
+    for (const [mode, surface] of [["rendered", frame], ["source", source]] as const) {
+      await send(page, "editor", { scope, id: "view:" + mode })
+      await expect(surface).toBeVisible()
+      await expect.poll(() => surface.evaluate(el => el.getBoundingClientRect().left)).toBeGreaterThanOrEqual(pose.gutter)
+      await expect.poll(() => surface.evaluate(el => el.getBoundingClientRect().right)).toBeLessThanOrEqual(pose.width - pose.gutter)
+    }
+  }
+})
+
 test("Swift layout retains a dirty Source editor while folding and unfolding", async ({ page }) => {
   await fakeSupabase(page, { origin: phoneBackend })
   await install(page)
@@ -835,7 +861,9 @@ test("Swift layout retains a dirty Source editor while folding and unfolding", a
   await source.evaluate(node => node.setAttribute("data-before-fold", "true"))
   for (const pose of poses) {
     await setPose(page, pose)
-    await expect.poll(() => page.locator(".wb-session").boundingBox()).toEqual(pose.pane)
+    const gutter = pose.gutter ?? 0
+    const expected = { ...pose.pane, x: pose.pane.x + gutter, width: pose.pane.width - 2 * gutter }
+    await expect.poll(() => page.locator(".wb-session").boundingBox()).toEqual(expected)
     await expect(source).toHaveAttribute("data-before-fold", "true")
     await expect(source).toContainText("Trip notes")
     await expect.poll(header).toMatchObject({ scope, dirty: true, saveEnabled: true })

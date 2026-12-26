@@ -50,5 +50,10 @@ export function useWorkbenchGeometry() {
     ...Object.entries(corners ?? {}).map(([name, value]) => [`--control-${name.replace(/[A-Z]/g, c => "-" + c.toLowerCase())}`, `${value}px`]),
     ...Object.entries(geometry ? folds : {}).map(([name, value]) => [`--fold-${name}`, `${value}px`]),
   ]) as CSSProperties
-  return { geometry, folds, style }
+  // UIKit places the buttons in the active pane. During a partial fold
+  // that pane can be landscape even when the WebView is portrait.
+  const width = (geometry?.width ?? 0) - folds.left - folds.right
+  const height = (geometry?.height ?? 0) - folds.top - folds.bottom
+  const sideControls = width >= 620 && height > 0 && height <= 540
+  return { geometry, folds, style, sideControls }
 }
