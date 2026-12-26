@@ -6,6 +6,7 @@ import { LiveJournal, type LiveDatabase } from "../collaboration/journal"
 import { LiveRemoteError, LiveSession } from "../collaboration/session"
 import { testDatabase, testRemote } from "../collaboration/testing"
 import { withoutPlace, type Displaced, type Suggestion } from "../../../shared/suggestion-placement"
+import { textChanges } from "../../../shared/text-merge"
 import { items } from "./liveReview"
 import { liveReviewSource, SupabaseLiveReviewRemote } from "./liveRemote"
 import { LiveReviewError, LiveReviewSession } from "./liveSession"
@@ -291,7 +292,7 @@ async function game(speed: number) {
   for (const page of pages) {
     const { live, review: own } = page,
       now = own.snapshot()
-    if (live.text() !== text) problems.push(`${page.name} has another text`)
+    if (live.text() !== text) problems.push(`${page.name} has another text: ${JSON.stringify(textChanges(text, live.text()))}, at ${live.room.sequence} of ${db.room?.sequence}`)
     if (live.pending) problems.push(`${page.name} has text that was not sent`)
     if (now.base !== text) problems.push(`${page.name} reviews another text`)
     if (now.deciding.size) problems.push(`${page.name} still decides`)
