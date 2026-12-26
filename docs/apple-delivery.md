@@ -1955,12 +1955,19 @@ focus without a software keyboard on screen.
 In the loopback guest, all windows share one read-only asset server.
 Selecting an already open project from a second window returned to the
 first editor with its unsaved text. That run checked the leave alert,
-save, a file link and the saved text after reopening. In a separate
-Split View check the runner opened a new note in a nested folder and
-sent both windows to the background. After a controlled process termination
-the note and Projects reopened side by side, with one editor and a working
-Back to the containing folder. System eviction under memory pressure
-is still a separate release check.
+save, a file link and the saved text after reopening.
+
+In two fresh iPad mini Split View runs, the runner typed into
+`Scenes/Inside.mdx` without saving and opened Projects alongside it.
+After Home and a controlled termination, both windows returned. The
+original had the exact unsaved line and an enabled Save button. An
+incoming link to `welcome.mdx` reused the project window while Projects
+stayed interactive. There was only one editor. Returning to the nested
+note showed the same draft. Save and Back returned to the correct folder.
+The second run reopened the note after Save and checked the line and
+Saved locally status. Run [test-scenes.sh](../apple/QA/test-scenes.sh)
+to repeat the journey. Real memory pressure and changing accounts during
+restoration are separate release checks.
 
 The Insert sheet can use short text from the editor's parsed blocks to
 identify a position. It falls back to block numbers for older workbenches,

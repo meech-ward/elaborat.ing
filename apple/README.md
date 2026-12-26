@@ -253,9 +253,12 @@ to check nested Back, replacing a filtered detail and the visible row.
 With the simulator guest built above, run `bash QA/test-scenes.sh` from
 this directory. Keep `GUEST_DERIVED_DATA` set to the same directory.
 The script creates an iPad mini on iPadOS 18.6 and checks the browser
-and a two-window relaunch in Split View. Only after the runner presses
-Home does the script terminate its own guest. It checks that the note
-reopens beside Projects and that Back returns to the containing folder.
+and a two-window relaunch in Split View. It types a draft into a nested
+note and opens Projects beside it. Only after the runner presses Home
+does the script terminate its own guest. After relaunch, a link to
+another note must reuse the project window. The test checks the draft
+again, saves it, goes Back to the containing folder and verifies the
+saved text after reopening.
 The simulator is removed on exit. Screenshots and the test log remain
 in the printed results directory. Run this separately from other guest
 tests because the local server needs its port.
