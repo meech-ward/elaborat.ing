@@ -3,7 +3,7 @@ import { encodeProseText, type DocumentFormat } from "../document";
 import { fluidSchema } from "./fluidSchema";
 
 const { paragraph, heading, blockquote, bullet_list, ordered_list, horizontal_rule, hard_break } = fluidSchema.nodes;
-const { strong, em, strike, code, link } = fluidSchema.marks;
+const { strong, em, strike, code } = fluidSchema.marks;
 const isList = (node: PMNode) => node.type === bullet_list || node.type === ordered_list;
 const DELIMITERS = new Map([[strong, "**"], [em, "*"], [strike, "~~"]]);
 

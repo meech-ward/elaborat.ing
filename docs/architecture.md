@@ -2339,7 +2339,7 @@ crosses a protected object"). There are two exceptions. A step that deletes or
 replaces a range takes out the islands that are in it whole
 (`takesIslands`); the editor sends one only when each island it loses was in
 the selection (`keepsObjects`), so a change the browser makes by itself loses
-none. A cut is refused there, as the clipboard cannot hold an island.
+none.
 Formatting goes around islands: bold, italics, strikethrough or a link over text
 with an image or another inline island in it goes around both, and code, which
 can hold none, goes on the text beside it. A multi-line island in a quote, or in an item
@@ -2353,6 +2353,30 @@ too; a key held down stops at the selected island. Pasted and dictated text
 goes on a line after a selected island or divider, as typed text does. Up on a
 selected first block, or Down on a selected last one, opens a line above or
 below it.
+
+**Decision: the page reads a paste into the note, and a copy carries its
+Markdown.** The frame sends what was pasted (`fluid-paste`: the text, the HTML
+and a code editor's language) with the range it goes to, and keeps the keys
+typed meanwhile. The page reads it (`src/features/rendered/paste.ts`): as
+Markdown when the text says all that the HTML beside it does, otherwise the
+HTML's headings, lists, tables, code, links and formatting (`pasteHtml.ts`),
+and other text as its lines. With Shift held, or in inline code, only the text
+goes in. The note must read back as it was with the blocks of the paste in it
+(`pasteMarkdown.ts`). The paste is one undo step, and the frame gets the new
+note with the caret after it. When a newer version of the note comes first, the
+frame sends the paste again for that one. Pasted links are http, https or
+mailto, and a web page's pictures become links, since a note shows only
+pictures of its project.
+
+The text of a copy is Markdown (`copyMarkdown.ts`), or from inside one
+paragraph the words on screen. In its HTML each drawing, table, component or
+code block is what it shows, for other apps, with its source in `data-markdown`,
+for a note. Any page can write that, so what would run, such as a component,
+comes from it only when this tab has shown the same in a note the person can
+edit (`rememberCode`). Otherwise the paste has what the component showed, or its
+source as code. A copy names its note by its frame's session, not its path,
+which other apps could read. From a note in another folder, the paths of its
+pictures are written again as when a note moves.
 
 **Decision: Tab and Shift+Tab keep the keyboard in the text.** While the
 rendered text has focus they move a list item in or out a level where they

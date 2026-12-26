@@ -1,7 +1,7 @@
 import type { DocumentSnapshot } from "../document";
 import { islandSources, projectFluidSource, type FluidProjection } from "./fluidProjection";
 import { fluidSchema } from "./fluidSchema";
-import { fenced, readHtml } from "./pasteHtml";
+import { fenced, readHtml, type Rich } from "./pasteHtml";
 import { markdownIn, pasteMarkdown, readMarkdown, type Copied, type Pasted } from "./pasteMarkdown";
 import type { Clip } from "./protocol";
 
@@ -19,6 +19,20 @@ export function rememberCode(code: Set<string>, projection: FluidProjection) {
     if (code.size <= 1000) break;
     code.delete(oldest);
   }
+}
+
+/** Where the note is that a paste goes into, and where another was, by its session. */
+export type Place = { path: string; noteOf: (session: string) => string | undefined };
+const folderOf = (path: string) => path.slice(0, path.lastIndexOf("/") + 1);
+
+/** A copy from a note in another folder, with its pictures' paths as they are from this one, as when a note is moved. */
+async function fromFolder(copy: Rich, place?: Place): Promise<Copied> {
+  const from = copy.note && place?.noteOf(copy.note);
+  const pictured = (source: string) => /!\[|<img\b/i.test(source);
+  if (!from || !place || folderOf(from) === folderOf(place.path) || ![...copy.sources.values()].some(pictured)) return copy;
+  const { planMoveReferences } = await import("../workspace/moveRefs");
+  const moved = (content: string) => planMoveReferences([{ path: from, content }], [{ from, to: place.path }]).updates[0]?.content ?? content;
+  return { ...copy, sources: new Map([...copy.sources].map(([id, source]) => [id, pictured(source) ? moved(source) : source])) };
 }
 
 /**
@@ -41,6 +55,7 @@ export async function pasteClip(
   { text, html, language, plain }: Clip,
   code: ReadonlySet<string>,
   project: typeof projectFluidSource = projectFluidSource,
+  place?: Place,
 ): Promise<Pasted | null> {
   const put = (source: string | Copied, as?: "markdown" | "text" | "either") => pasteMarkdown(snapshot, projection, range, source, { as, project, copied: text });
   const $from = projection.doc.resolve(range.from);
@@ -51,7 +66,7 @@ export async function pasteClip(
     return copied.includes("\n") ? put(fenced(text.replace(/\r\n?/g, "\n").replace(/^\n+|\s+$/g, ""), language), "markdown") : put(text, "text");
   const rich = html && !language ? readHtml(html, await project("", projection.format, projection.components), projection, code) : null;
   if (!rich) return copied ? put(text, "either") : null;
-  if (rich.own) return put(rich).catch(() => put(text, copied ? "either" : "text"));
+  if (rich.own) return put(await fromFolder(rich, place)).catch(() => put(text, copied ? "either" : "text"));
 
   const shown = markdownIn(rich.doc, rich.sources);
   const typed = copied ? await readMarkdown(text, projection, project) : null;

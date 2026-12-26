@@ -1344,3 +1344,51 @@ test("an empty paragraph added before a heading, the note's first block or after
   const split = new Transform((await projectFluidSource(first, "mdx")).doc).split(1);
   expect((await edit(first, split.steps.map((step) => step.toJSON()))).text).toBe(`\n\n\n\n${first}`);
 });
+
+test("an empty line beside source the note does not show is taken out, and text typed on it goes there", async () => {
+  /** Enter at the start of block `index`, then `next` on the empty line it made. */
+  const over = async (text: string, index: number, next: (doc: PMNode, at: number) => Transform) => {
+    const { doc } = await projectFluidSource(text, "mdx");
+    let at = 0;
+    for (let i = 0; i < index; i++) at += doc.child(i).nodeSize;
+    const line = await edit(text, new Transform(doc).split(at + 1).steps.map((step) => step.toJSON()));
+    expect(line.projection.doc.child(index).content.size).toBe(0);
+    return (await edit(line.text, next(line.projection.doc, at).steps.map((step) => step.toJSON()))).text;
+  };
+  const remove = (doc: PMNode, at: number) => new Transform(doc).delete(at, at + 2);
+  const join = (doc: PMNode, at: number) => new Transform(doc).join(at + 2);
+  const type = (doc: PMNode, at: number) => new Transform(doc).insert(at + 1, fluidSchema.text("New"));
+  for (const hidden of ["---\ntitle: x\n---\n\n", "export const a = 1\n\n", "{/* note */}\n\n", "\ufeff---\ntitle: x\n---\n\n"]) {
+    for (const [text, index] of [[`${hidden}First.\n\nMore.\n`, 0], [`Top.\n\n${hidden.startsWith("\ufeff") || hidden.startsWith("---") ? "" : hidden}First.\n`, 1]] as const) {
+      expect(await over(text, index, remove)).toBe(text);
+      expect(await over(text, index, join)).toBe(text);
+      expect(await over(text, index, type)).toBe(text.replace("First.", "New\n\nFirst."));
+    }
+  }
+  // A byte order mark stays, also on its own.
+  const marked = "\ufeff\n\n\n\nA\n", line = await projectFluidSource(marked, "mdx");
+  expect((await edit(marked, remove(line.doc, 0).steps.map((step) => step.toJSON()))).text).toBe("\ufeffA\n");
+  // Hidden source under the empty line.
+  const text = "Top.\n\n\n\nexport const a = 1\n\nEnd.\n";
+  const { doc } = await projectFluidSource(text, "mdx");
+  expect(doc.childCount).toBe(3);
+  expect((await edit(text, new Transform(doc).delete(6, 8).steps.map((step) => step.toJSON()))).text).toBe("Top.\n\nexport const a = 1\n\nEnd.\n");
+});
+
+test("a note's first text takes the place of the blank lines above it", async () => {
+  const { heading } = fluidSchema.nodes;
+  for (const format of ["md", "mdx"] as const)
+    for (const [text, words, title] of [
+      ["\n\n\n\nA\n", "New\n\nA\n", "# New\n\nA\n"],
+      ["\ufeff\n\n\n\nA\n", "\ufeffNew\n\nA\n", "\ufeff# New\n\nA\n"],
+      ["\n\n\n\n", "New\n", "# New\n"],
+      ["", "New", "# New"],
+    ]) {
+      const projection = await projectFluidSource(text, format);
+      expect(projection.doc.firstChild!.content.size).toBe(0);
+      const put = async (change: Transform) =>
+        (await prepareFluidTransaction({ text, revision: 3, format }, projection, change.steps.map((step) => step.toJSON()))).text;
+      expect(await put(new Transform(projection.doc).insert(1, fluidSchema.text("New")))).toBe(words);
+      expect(await put(new Transform(projection.doc).replaceWith(0, 2, heading.create({ level: 1 }, fluidSchema.text("New"))))).toBe(title);
+    }
+});

@@ -1368,10 +1368,11 @@ function inlinePatch(
     insert += "\n\n";
   }
   const before = projection.text.slice(0, start.raw);
-  const blankNote = emptyRoot && insert ? blankLinesOnly(projection.text) : null;
-  if (blankNote) {
-    ({ from: sourceFrom, to: sourceTo } = blankNote);
-    insert += blankNote.end;
+  const top = emptyRoot && insert && !split ? blankTop(projection.text, start.raw) : null;
+  if (top) {
+    sourceFrom = top.from;
+    sourceTo = Math.max(sourceTo, top.to);
+    insert += top.end;
   } else if (emptyRoot && !/(?:\r?\n){2}[ \t]*$/.test(before)) {
     const space = before.replace("\ufeff", "") ? (/\n[ \t]*$/.test(before) ? "\n" : "\n\n") : "";
     insert = space + insert;
@@ -2371,10 +2372,9 @@ export function structuralPatch(
   assertRenderedBetween(projection, affected[0].pos, affected.at(-1)!.end);
   const chunks = blockSources(projection, next, content, prefix, oldEnd, style, hint);
   if (!projection.text.slice(0, affected[0].from).trim()) chunks[0] = opening(chunks[0]);
-  const blankNote = content.content.every(isBlank) ? null : blankLinesOnly(projection.text);
-  if (blankNote) return { from: blankNote.from, to: blankNote.to, insert: chunks.join("\n\n") + blankNote.end, expected: projection.text.slice(blankNote.from) };
-  const from = affected[0].from,
-    to = affected.at(-1)!.to;
+  const top = isBlank(affected[0].node) && content.firstChild && !isBlank(content.firstChild) ? blankTop(projection.text, affected[0].from) : null;
+  const from = top?.from ?? affected[0].from,
+    to = Math.max(affected.at(-1)!.to, top?.to ?? 0);
   // The space `plainStart` puts first is not put there again.
   if (/(?:^|\n) +$/.test(projection.text.slice(0, from))) chunks[0] = chunks[0].replace(/^ (?=(?:import|export) )/, "");
   let insert = chunks.join("\n\n");
@@ -2404,15 +2404,20 @@ export function structuralPatch(
   return {
     from,
     to,
-    insert,
+    insert: insert + (top?.end ?? ""),
     expected: projection.text.slice(from, to),
   };
 }
 
-/** What the first text of a note with nothing in it takes the place of: all its blank lines, but for the last line's end. */
-function blankLinesOnly(text: string): { from: number; to: number; end: string } | null {
+/**
+ * What a note's first text takes the place of when it goes in an empty line
+ * at `at` with nothing above: the blank lines there, and in a note with
+ * nothing else in it all of them, but for the last line's end (`end`).
+ */
+function blankTop(text: string, at: number): { from: number; to: number; end: string } | null {
   const from = text.startsWith("\ufeff") ? 1 : 0;
-  return text.slice(from).trim() ? null : { from, to: text.length, end: text.includes("\n") ? "\n" : "" };
+  if (text.slice(from, at).trim()) return null;
+  return text.slice(at).trim() ? { from, to: at, end: "" } : { from, to: text.length, end: text.includes("\n") ? "\n" : "" };
 }
 
 /**
@@ -2458,7 +2463,9 @@ function insertedBlocksPatch(projection: FluidProjection, index: number, sources
  * The note shows at most one empty paragraph between two blocks and two at
  * its end, however many blank lines the source has, so the change can leave
  * more of them than it shows. Only white space, and the source of blocks
- * taken out, is replaced: null when any other source would be.
+ * taken out, is replaced: null when any other source would be. What the note
+ * does not show above or below them (frontmatter, an export) is as a block
+ * there.
  */
 function blankLinesPatch(projection: FluidProjection, next: PMNode, hint?: Writing): SourcePatch | null {
   const { doc, text, mapping } = projection;
@@ -2479,9 +2486,14 @@ function blankLinesPatch(projection: FluidProjection, next: PMNode, hint?: Writi
   const before = doc.content.content.slice(first, oldEnd),
     after = next.content.content.slice(first, newEnd);
   if (!before.every(isBlank) && !after.every(isBlank)) return null;
-  const from = first ? mapping.roots[first - 1].to : 0,
-    following = oldEnd < doc.childCount,
-    to = following ? mapping.roots[oldEnd].from : text.length;
+  let from = first ? mapping.roots[first - 1].to : text.startsWith("\ufeff") ? 1 : 0,
+    to = oldEnd < doc.childCount ? mapping.roots[oldEnd].from : text.length;
+  const above = text.slice(from, first < oldEnd ? mapping.roots[first].from : from).trimEnd(),
+    under = text.slice(first < oldEnd ? mapping.roots[oldEnd - 1].to : to, to).trimStart();
+  from += above.length;
+  to -= under.length;
+  const preceding = first > 0 || above !== "",
+    following = oldEnd < doc.childCount || under !== "";
   let at = from;
   for (const root of [...mapping.roots.slice(first, oldEnd), { from: to, to }]) {
     if (text.slice(at, root.from).trim()) return null;
@@ -2489,10 +2501,10 @@ function blankLinesPatch(projection: FluidProjection, next: PMNode, hint?: Writi
   }
   const lines = blockSources(projection, next, Fragment.fromArray(after), first, oldEnd, TIGHT, hint);
   // Before the first block, an empty paragraph is four line breaks.
-  const lead = first || lines[0] === "" ? "\n\n" : "";
+  const lead = preceding || lines[0] === "" ? "\n\n" : "";
   const insert = lines.length
     ? lead + lines.join("\n\n") + (following ? "\n\n" : "")
-    : first && following
+    : preceding && following
       ? "\n\n"
       : !following && text.endsWith("\n")
         ? "\n"

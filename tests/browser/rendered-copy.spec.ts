@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "./fixtures.ts"
 import { fakeSupabase, person, signedIn } from "./fake-supabase.ts"
-import { clickAt, expectNoErrors, frameOf, load, openHarness, paste, press, settled, source, take } from "./rendered-support.ts"
+import { clickAt, expectNoErrors, frameOf, load, openHarness, paragraph, paste, press, settled, source, take } from "./rendered-support.ts"
 import { APP_URL } from "./urls.ts"
 import { showView } from "./views.ts"
 
@@ -64,15 +64,17 @@ test.describe("in a note", () => {
       await select(page, 1)
       const clip = await take(editor(page), "cut")
       await expect.poll(() => source(page)).toBe("Top\n\nMiddle\n\n- item\n- last\n")
-      await clickAt(page, "Middle", 2)
+      // This waits for the line to stand still: what is pasted or cut above it moves it as it draws.
+      await paragraph(page, "Middle").click()
       await press(page, "End")
       await paste(editor(page), clip)
       await expect.poll(() => source(page)).toBe(`Top\n\nMiddle\n\n${object}\n\n- item\n- last\n`)
       await settled(page)
-      await clickAt(page, "item", 2)
+      await paragraph(page, "item").click()
       await press(page, "End")
       await paste(editor(page), clip)
-      await expect.poll(() => source(page)).toBe(`Top\n\nMiddle\n\n${object}\n\n- item\n\n${object.replace(/^(?=.)/gm, "  ")}\n- last\n`)
+      // Code can be right under an item's text, where a table or a component would go on in it.
+      await expect.poll(() => source(page)).toBe(`Top\n\nMiddle\n\n${object}\n\n- item\n${object === CODE ? "" : "\n"}${object.replace(/^(?=.)/gm, "  ")}\n- last\n`)
       await settled(page)
     }
   })
@@ -80,7 +82,7 @@ test.describe("in a note", () => {
   test("a copy is Markdown for a text box, and tables, code and text for other apps", async ({ page }) => {
     await selectAll(page, ALL)
     const { "text/plain": text, "text/html": html } = await take(editor(page), "copy")
-    expect(text).toBe(ALL.trim())
+    expect(text).toBe(ALL.trim().replace("> \n> - a\n", ">\n> - a\n>\n"))
     const shown = await page.evaluate((html) => {
       const { body } = new DOMParser().parseFromString(html, "text/html")
       return {
@@ -177,5 +179,35 @@ test("in the app, a cut and a paste are each one step to undo", async ({ page })
   await expect.poll(() => fake.server.content(id, "a.mdx")).toBe(`Top\n\n${TABLE}\n\nEnd\n\nTop\n\n${TABLE}\n\nEnd\n`)
   await press(page, "ControlOrMeta+z")
   await expect(frameOf(page).locator(".ProseMirror table")).toHaveCount(1)
+  await expect(notice(page)).toHaveCount(0)
+})
+
+test("a picture copied into a note in another folder is the same picture", async ({ page }) => {
+  const fake = await fakeSupabase(page), id = crypto.randomUUID()
+  const remote = fake.server.remote(person.id)
+  await remote.createProject(id, "Notes")
+  await remote.saveFiles(id, crypto.randomUUID(), [
+    { op: "put", path: "trips/rome.mdx", content: "See ![a cat](images/cat.png) there.\n\n<Note>\n  ![A dog](../dog.png)\n</Note>\n" },
+    { op: "put", path: "plan.mdx", content: "Plan\n" },
+  ])
+  await signedIn(page)
+  await page.goto(new URL(`projects/${id}/trips/rome.mdx`, APP_URL).href)
+  await showView(page, "Rendered")
+  await expect(editor(page)).toHaveAttribute("contenteditable", "true", { timeout: 15_000 })
+  await frameOf(page).locator("p", { hasText: "there." }).click()
+  await press(page, "ControlOrMeta+a")
+  const clip = await take(editor(page), "copy")
+  expect(clip["text/html"]).not.toContain("trips/rome")
+  await page.getByRole("navigation", { name: "Workspace files" }).first().getByRole("button", { name: "plan.mdx", exact: true }).click()
+  await showView(page, "Rendered")
+  await expect(frameOf(page).locator("p", { hasText: "Plan" })).toBeVisible({ timeout: 15_000 })
+  await expect(editor(page)).toHaveAttribute("contenteditable", "true", { timeout: 15_000 })
+  await frameOf(page).locator("p", { hasText: "Plan" }).click()
+  await press(page, "End")
+  await press(page, "Enter")
+  await paste(editor(page), clip)
+  await expect(frameOf(page).locator("p", { hasText: "there." })).toBeVisible()
+  await press(page, "ControlOrMeta+s")
+  await expect.poll(() => fake.server.content(id, "plan.mdx")).toBe("Plan\n\nSee ![a cat](trips/images/cat.png) there.\n\n<Note>\n  ![A dog](dog.png)\n</Note>\n")
   await expect(notice(page)).toHaveCount(0)
 })

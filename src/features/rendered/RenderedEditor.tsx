@@ -257,6 +257,8 @@ export type RenderedEditorApi = {
 
 /** What may run in the notes the person has edited in this tab, for a paste of it (`rememberCode`). */
 const ownCode = new Set<string>();
+/** Where the notes shown in this tab are, by session, for the pictures in a copy from one of them (`Place`). */
+const notePaths = new Map<string, string>();
 
 /** How long `place` waits for the frame's answer. */
 const PLACE_WAIT_MS = 250;
@@ -1015,6 +1017,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     }
     const sources = islandSources(exposed);
     if (!readOnly) rememberCode(ownCode, exposed);
+    notePaths.set(session, exposed.path);
     const message: RenderMessage = {
       kind: "render",
       session,
@@ -1747,7 +1750,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           snapshot,
           epoch: before.epoch,
           current: () => ({ snapshot: latestDocument.current, epoch: epoch.current }),
-          prepare: () => pasteClip(snapshot, before, message, message, ownCode, projectForEditor),
+          prepare: () => pasteClip(snapshot, before, message, message, ownCode, projectForEditor, { path: before.path, noteOf: (copied) => notePaths.get(copied) }),
           commit: (made) => {
             if (!made) return refuse();
             const { patches, text, projection, selection } = made;

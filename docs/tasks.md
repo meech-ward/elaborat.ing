@@ -898,20 +898,10 @@ matters.
   the regions in a registry in the frame, and give the controls of Counter,
   Callout and custom components a slot selector that ignores offsets, which
   they need only to commit.
-- In a note's Rendered view, a drawing, table, component or code block cannot be
-  cut, alone or in a selection: a copy holds only its place. Put its source on
-  the clipboard, so that it can be copied, cut and pasted.
 - In a note's Rendered view, text typed in a component is saved when it is left,
   and Escape there takes it back. A table cell and a code block keep it.
-- Paste in a note's Rendered view: pasted Markdown shows as escaped text, a
-  pasted web table loses its cells, `<pre>` becomes one line of inline code,
-  and in Chromium plain text that starts with blank lines, or has several in a
-  row, is refused whole. Fix the refusal first.
 - In a note's Rendered view, bold beside italics that end in punctuation, with
   no space between (`**a?***b*`), refuses some edits at the place they touch.
-- Enter at the end of a note whose source ends in a line break drops that line
-  break, and a line added above the first block leaves blank lines at the top.
-  Only Source shows it.
 - After an image is inserted, and after a reload straight into Rendered, the
   workbench reads the pixels after the note's first render, so the picture
   still pushes the note down when they come: a whole render carries sizes
@@ -1006,6 +996,18 @@ matters.
   files pass 2 MiB.
 
 ## Done
+
+- What is pasted in Rendered comes in as headings, lists, tasks, tables, code
+  and links, from Markdown, web pages, Google Docs, Word, spreadsheets and code
+  editors, and a component's tag as the component. With Shift, only the text
+  does. It is one step to undo, the page scrolls to its end, and it goes in also
+  when the note changes meanwhile. Drawings, tables, components and code can be
+  copied, cut and pasted, in one note or another, and other apps get them as
+  tables, code, links and pictures. Text written above a note's first block or
+  below its last leaves no blank lines and keeps the last line break.
+  `rendered-paste.spec.ts` and `rendered-copy.spec.ts` cover the journeys, with
+  what those apps put on the clipboard in `clipboards.ts`; `pasteMarkdown.test.ts`
+  and `copyMarkdown.test.ts` cover the source.
 
 - What is typed or pasted in Rendered is in the source as it is, without
   backslashes, where Markdown reads it as text. Fewer edits are refused: bold,

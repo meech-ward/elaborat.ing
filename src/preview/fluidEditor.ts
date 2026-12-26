@@ -532,9 +532,18 @@ export class FluidEditor {
       return copy;
     };
     const { nodes: written, marks } = DOMSerializer.fromSchema(fluidSchema);
+    /** Says which note a copy is from, by its session: only the page knows the note's folder, which its pictures' paths start at. */
+    const sessionOf = () => this.session;
+    class CopySerializer extends DOMSerializer {
+      override serializeFragment(...[fragment, options, target]: Parameters<DOMSerializer["serializeFragment"]>) {
+        const copy = super.serializeFragment(fragment, options, target);
+        if (!target) copy.firstElementChild?.setAttribute("data-note", sessionOf());
+        return copy;
+      }
+    }
     this.view = new EditorView(mount, {
       domParser: editorDOMParser,
-      clipboardSerializer: new DOMSerializer({ ...written, object: copied("div"), inline_object: copied("span") }, marks),
+      clipboardSerializer: new CopySerializer({ ...written, object: copied("div"), inline_object: copied("span") }, marks),
       clipboardTextSerializer: ({ content }) => copiedText(content, format(), sourceOf),
       state: EditorState.create({
         schema: fluidSchema,

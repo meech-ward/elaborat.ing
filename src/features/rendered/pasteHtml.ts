@@ -227,8 +227,8 @@ function tidied(doc: PMNode, own: boolean): PMNode[] {
   return all.slice(all.findIndex((node) => !empty(node)), all.findLastIndex((node) => !empty(node)) + 1);
 }
 
-/** What a page or another app put on the clipboard, or a note (`own`): as a document, and as the Markdown for it, the likeliest way to write it first. */
-export type Rich = { doc: PMNode; sources: Sources; written: string[]; own: boolean };
+/** What a page or another app put on the clipboard, or a note (`own`, with its session): as a document, and as the Markdown for it, the likeliest way to write it first. */
+export type Rich = { doc: PMNode; sources: Sources; written: string[]; own: boolean; note?: string };
 
 /**
  * Reads the HTML of a paste: headings, lists and tasks, quotes, tables, code,
@@ -319,7 +319,7 @@ export function readHtml(html: string, empty: FluidProjection, into: FluidProjec
   if (!nodes.length) return null;
   const doc = fluidSchema.node("doc", null, nodes);
   const written: string[] = [];
-  if (own) return { doc, sources, written, own };
+  if (own) return { doc, sources, written, own, note: body.querySelector<HTMLElement>("[data-note]")?.dataset.note };
   // Without its formatting when Markdown cannot write that as it is.
   for (const attempt of [nodes, nodes.map(unmarked)])
     for (const hint of [{ plain: true }, {}, { afresh: true }])
