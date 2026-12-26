@@ -53,11 +53,11 @@ export async function withoutRoom(tx: StorageTransaction, projectId: string, pen
 const parentOf = (dir: string) => dir.slice(0, dir.lastIndexOf("/", dir.length - 2) + 1)
 
 /**
- * A free path for a kept copy, beside the file: "notes/a (my copy).md", then
+ * A free path for a kept copy (or a file on its way), beside the file: "notes/a (my copy).md", then
  * "(my copy 2)" and so on. In a folder above when the folder's name is a file
  * (here or on the server), and with a shorter name when it would be too long.
  */
-export async function copyPath(tx: StorageTransaction, projectId: string, path: string, label: CopyLabel): Promise<string> {
+export async function copyPath(tx: StorageTransaction, projectId: string, path: string, label: string): Promise<string> {
   const files = await tx.listFiles(projectId), folders = await tx.listFolders(projectId)
   const names = files.flatMap((file) => [file.path, ...(file.base ? [file.base.path] : [])])
   const occupied = new Set([...names, ...folders.map((folder) => folder.path)])

@@ -3,6 +3,7 @@ import {
   type DocumentSnapshot,
   type SourcePatch,
 } from "./index";
+import { formattingAt } from "./formattingMarks";
 
 /** Parent-owned parser positions. Never accepted from an iframe request. */
 export type AuthoringBlock = {
@@ -201,21 +202,14 @@ export function encodeInlineInput(
       index += 2;
       continue;
     }
-    const delimiter = ["`", "**", "__", "~~", "*", "_"].find((mark) =>
-      value.startsWith(mark, index),
-    );
-    if (delimiter) {
-      let end = value.indexOf(delimiter, index + delimiter.length);
-      while (end >= 0 && value[end - 1] === "\\")
-        end = value.indexOf(delimiter, end + delimiter.length);
-      const inner = end < 0 ? "" : value.slice(index + delimiter.length, end);
-      if (inner && !/\n/.test(inner) && !/^\s|\s$/.test(inner)) {
-        flush();
-        result +=
-          delimiter + (delimiter === "`" ? inner : encodeProseText(inner, format, "marks")) + delimiter;
-        index = end + delimiter.length;
-        continue;
-      }
+    const formatting = formattingAt(value, index);
+    if (formatting) {
+      const { mark, end } = formatting;
+      const inner = value.slice(index + mark.length, end);
+      flush();
+      result += mark + (mark === "`" ? inner : encodeProseText(inner, format, "marks")) + mark;
+      index = end + mark.length;
+      continue;
     }
     plain += value[index++];
   }

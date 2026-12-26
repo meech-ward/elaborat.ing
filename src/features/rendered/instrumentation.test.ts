@@ -56,6 +56,32 @@ describe('instrumentMdxSource', () => {
     expect(texts).toContain('Some prose');
   });
 
+  test('an empty table cell has a place for text, where the text would start', async () => {
+    const written = async (source: string, instrument: typeof instrumentMdxSource) =>
+      (await instrument(source)).leaves.filter((leaf) => leaf.from === leaf.to && leaf.expected === '')
+        .map((leaf) => source.slice(0, leaf.from) + 'Q' + source.slice(leaf.to));
+    for (const instrument of [instrumentMdxSource, instrumentMarkdownSource]) {
+      expect(await written('| a |  |\n| - | - |\n|| b |\n', instrument)).toEqual(['| a | Q |\n| - | - |\n|| b |\n', '| a |  |\n| - | - |\n|Q| b |\n']);
+      expect(await written('> | a |  |\n> | - | - |\n', instrument)).toEqual(['> | a | Q |\n> | - | - |\n']);
+      // Laid out by Format, right-aligned and centered: the place the deleted text had.
+      expect(await written('| a |   b |  c  |\n| - | --: | :-: |\n| d |     |     |\n', instrument)).toEqual(['| a |   b |  c  |\n| - | --: | :-: |\n| d |    Q |     |\n', '| a |   b |  c  |\n| - | --: | :-: |\n| d |     |  Q   |\n']);
+    }
+    const inCard = await instrumentMdxSource('<Card>\n\n| a |  |\n| - | - |\n\n</Card>\n');
+    expect(inCard.leaves.filter((leaf) => leaf.from === leaf.to)).toEqual([{ from: 14, to: 14, expected: '', literal: true }]);
+    const code = await compileForPreview('| a |  |\n| - | - |\n', [], 'mdx');
+    expect(code.match(/expected: ""/g)).toHaveLength(1);
+  });
+
+  test('a table cell that ends in formatted text has a place for text after it, but not after an address', async () => {
+    const source = '| **b** | `c` | [w](https://e.org) | https://e.org | a **b** c |\n| - | - | - | - | - |\n';
+    for (const instrument of [instrumentMdxSource, instrumentMarkdownSource]) {
+      const { leaves } = await instrument(source);
+      expect(leaves.filter((leaf) => leaf.from === leaf.to).map((leaf) => source.slice(0, leaf.from).split(/(?<!\\)\| /).at(-1))).toEqual(['**b**', '`c`', '[w](https://e.org)']);
+    }
+    const code = await compileForPreview(source, [], 'mdx');
+    expect(code.match(/expected: ""/g)).toHaveLength(3);
+  });
+
   test('instruments the Counter demo as supported literals', async () => {
     const { components } = await instrumentMdxSource(DEMO);
     const counter = components.find((slot) => slot.element === 'Counter');

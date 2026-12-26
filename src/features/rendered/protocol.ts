@@ -874,6 +874,8 @@ export const childMessageSchema = z.discriminatedUnion("kind", [
     revision: whole,
     range: z.nullable(z.strictObject({ from: whole, to: whole })),
     rect: z.nullable(frameRectSchema),
+    /** Where the text column ends at the right, by the selection. */
+    edge: z.nullable(z.number()),
   }),
   // The heading under the pointer (a position in it) and where its words are, or none.
   z.strictObject({
@@ -882,6 +884,7 @@ export const childMessageSchema = z.discriminatedUnion("kind", [
     revision: whole,
     pos: z.nullable(whole),
     rect: z.nullable(frameRectSchema),
+    edge: z.nullable(z.number()),
   }),
   // Where the commented text is: for each line where marked threads start,
   // their ids (ones the parent sent) and the line's middle in the frame's
@@ -924,9 +927,11 @@ export const childMessageSchema = z.discriminatedUnion("kind", [
   }),
   // The answer to `finish-edits`. It comes after the edits it sent, or after
   // `source-draft-pending` or `fluid-pending` for those still waiting.
+  // `closed`: a text was being typed in, and lost the keyboard to it.
   z.strictObject({
     kind: z.literal("edits-finished"),
     session: z.string().check(z.minLength(1)),
+    closed: z.optional(z.boolean()),
   }),
   z.object({
     kind: z.literal("render-error"),

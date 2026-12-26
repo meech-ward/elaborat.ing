@@ -286,7 +286,7 @@ export function DiagramView({
   }, [dirty, saving, booted, regenerating, pendingLabels.length, bootError, baseRevision, conflict, changedElsewhere, conflicted, conflicts.length]);
   useLayoutEffect(() => {
     onOperationSession?.(path, {
-      state: () => ({ ...operation.current, editing: performance.now() - editedAt.current < EDITING_PAUSE_MS }),
+      state: () => ({ ...operation.current, choosing: choosing.current, editing: performance.now() - editedAt.current < EDITING_PAUSE_MS }),
       freeze: () => {
         frozen.current = true;
       },

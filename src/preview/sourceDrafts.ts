@@ -2,17 +2,22 @@ import type { ChildMessage } from '../features/rendered/protocol';
 import { postToParent } from './parentPort';
 
 export type DraftRegion = { from: number; to: number; expected: string };
-export type DraftValue = { value: string; start: number; end: number; focused: boolean };
+/** `saved`: the text as it is written, when that is not `value` (a table cell's outer spaces are on screen only). */
+export type DraftValue = { value: string; start: number; end: number; focused: boolean; saved?: string };
 export type EditAck = { fromRevision: number; draftId?: number; patches: { from: number; to: number; insertLength: number }[] };
 export type DraftSlot = { index: number; element: string; supported: boolean };
 type RangeEdit = Extract<ChildMessage, { kind: 'prose-edit' | 'prop-edit' }>;
 type ComponentEdit = Extract<ChildMessage, { kind: 'component-value-edit' }>;
 type Edit = RangeEdit | ComponentEdit;
 type Draft = DraftRegion & DraftValue & { baseline: string; cell: boolean };
+/** A cell's text as it was sent, `sent` with the caret at `caret`, and as it is now, until the table made for it shows. */
+type AcceptedCell = Draft & { sent: string; caret: number };
 type Pending = { message: Edit & { draftId: number }; submittedValue?: string; componentElement?: string; region?: DraftRegion };
 const key = (region: DraftRegion) => `${region.from}:${region.to}:${region.expected}`;
 const regionOf = (message: Edit): DraftRegion | undefined => 'from' in message ? message : undefined;
 const pendingRegion = (pending: Pending): DraftRegion | undefined => pending.region ?? regionOf(pending.message);
+
+const unsaved = (draft: Draft) => (draft.saved ?? draft.value) !== draft.baseline;
 
 /** Coordinates are in the old source. Overlap never grants a new edit range. */
 export function rebaseDraftRegion(region: DraftRegion, patches: EditAck['patches']): DraftRegion | null {
@@ -30,7 +35,7 @@ export class SourceDraftStore {
   private revision = -1;
   private drafts = new Map<string, Draft>();
   private pending: Pending[] = [];
-  private acceptedCell: Draft | null = null;
+  private acceptedCell: AcceptedCell | null = null;
   private reportedPending = false;
   private flight: Pending | null = null;
   private rendering = false;
@@ -52,7 +57,8 @@ export class SourceDraftStore {
   cell(region: DraftRegion, baseline: string): DraftValue | undefined {
     const cell = this.acceptedCell;
     if (cell && cell.from === region.from && cell.to === region.to && cell.baseline === baseline) {
-      this.drafts.set(key(region), { ...cell, ...region });
+      const { value, start, end, focused, saved, baseline } = cell;
+      this.drafts.set(key(region), { ...region, value, start, end, focused, saved, baseline, cell: true });
       this.acceptedCell = null;
     }
     return this.get(region);
@@ -64,8 +70,25 @@ export class SourceDraftStore {
   }
 
   private retainDraft(draft: Draft, reason: string) {
-    if (draft.value !== draft.baseline) this.retain(draft.value, reason);
+    if (unsaved(draft)) this.retain(draft.value, reason);
   }
+
+  /**
+   * The accepted text of a cell no single text of the new table is: it was
+   * typed with formatting or an address in it, which are texts of their own.
+   * Given once, before `finishRender`.
+   */
+  takeCell(): AcceptedCell | null {
+    const cell = this.acceptedCell;
+    this.acceptedCell = null;
+    return cell;
+  }
+
+  /** The new table has no place for a cell's newer text. */
+  lose(cell: Draft) { this.retainDraft(cell, 'The updated document no longer exposes the same table text.'); }
+
+  /** An edit is on its way to the note, or waits to go. */
+  get busy(): boolean { return this.flight !== null || this.pending.length > 0; }
 
   /** The edit in flight changed nothing or was refused: the next goes. Returns that edit, or null when it was not in flight. */
   settle(draftId: number, outcome: 'noop' | 'rejected', reason?: string): Edit | null {
@@ -99,10 +122,11 @@ export class SourceDraftStore {
     this.flush();
   }
 
-  beginRender(session: string, revision: number, ack?: EditAck, slots: readonly DraftSlot[] = []) {
+  /** Whether the render is of the note as an edit from here left it, with nothing else changed. */
+  beginRender(session: string, revision: number, ack?: EditAck, slots: readonly DraftSlot[] = []): boolean {
     this.rendering = true;
     this.slots = slots;
-    if (session === this.session && revision === this.revision) return;
+    if (session === this.session && revision === this.revision) return false;
     const chained = session === this.session && revision === this.revision + 1 && ack?.fromRevision === this.revision;
     if (!chained || !ack) {
       for (const draft of this.drafts.values()) this.retainDraft(draft, 'A source update interrupted this draft.');
@@ -117,9 +141,10 @@ export class SourceDraftStore {
       for (const draft of this.drafts.values()) {
         if (submittedRegion && key(draft) === key(submittedRegion)) {
           const patch = ack.patches.length === 1 ? ack.patches[0] : undefined;
-          if (draft.cell && submitted?.message.kind === 'prose-edit' && !submitted.message.shortcut &&
+          if (draft.cell && submitted?.message.kind === 'prose-edit' &&
               patch?.from === draft.from && patch.to === draft.to) {
-            this.acceptedCell = { ...draft, to: patch.from + patch.insertLength, baseline: submitted.message.value };
+            const sent = submitted.submittedValue ?? submitted.message.value;
+            this.acceptedCell = { ...draft, to: patch.from + patch.insertLength, baseline: submitted.message.value, sent, caret: submitted.message.caret ?? sent.length };
             continue;
           }
           if (draft.value === submitted?.submittedValue) continue;
@@ -150,13 +175,12 @@ export class SourceDraftStore {
       this.flight = null;
     }
     this.session = session; this.revision = revision;
+    return chained && !!ack;
   }
 
   finishRender(regions: readonly DraftRegion[]) {
-    if (this.acceptedCell) {
-      this.retainDraft(this.acceptedCell, 'The updated document no longer exposes the same table text.');
-      this.acceptedCell = null;
-    }
+    const cell = this.takeCell();
+    if (cell) this.lose(cell);
     const available = new Set(regions.map(key));
     for (const [id, draft] of this.drafts) {
       if (available.has(id)) continue;
@@ -184,7 +208,7 @@ export class SourceDraftStore {
 
   private reportPending() {
     const pending = !!this.flight || !!this.pending.length ||
-      [...this.drafts.values()].some(draft => draft.cell && draft.value !== draft.baseline);
+      [...this.drafts.values()].some(draft => draft.cell && unsaved(draft));
     if (pending !== this.reportedPending) this.pendingChanged(pending);
     this.reportedPending = pending;
   }
@@ -198,6 +222,10 @@ export class SourceDraftStore {
 }
 
 let browserSession = '', browserRevision = -1;
+let onIdle = () => {};
+/** `idle` runs when no edit of a text inside a table or a component is on its way any more (`sourceDraftsBusy`). */
+export function onSourceDraftsIdle(idle: () => void) { onIdle = idle; }
+export const sourceDraftsBusy = () => store.busy;
 const store = new SourceDraftStore(
   message => postToParent(message),
   pending => {
@@ -205,6 +233,13 @@ const store = new SourceDraftStore(
   },
 );
 const selector = '[data-authoring-from][data-authoring-to][data-authoring-expected][data-authoring-value]';
+/** The note's code blocks: also with its editor closed, code typed in one may be on its way. */
+const codeRegions = new Set<DraftRegion>();
+/** A code block is on the page, until what this returns is called. */
+export function addCodeRegion(region: DraftRegion): () => void {
+  codeRegions.add(region);
+  return () => codeRegions.delete(region);
+}
 
 function regionOfElement(element: HTMLElement): DraftRegion | null {
   const from = Number(element.dataset.authoringFrom), to = Number(element.dataset.authoringTo);
@@ -224,11 +259,62 @@ function selectionOf(element: HTMLElement): Pick<DraftValue, 'start' | 'end'> {
   return { start: offset(selection?.anchorNode ?? null, selection?.anchorOffset ?? 0), end: offset(selection?.focusNode ?? null, selection?.focusOffset ?? 0) };
 }
 
+/**
+ * What the note gets of the text typed in `element`: all of it, but for the
+ * spaces at the outer ends of a table's cell, which Markdown does not keep.
+ * They stay on screen, for the words that follow them.
+ */
+export function writtenText(element: HTMLElement): string {
+  const text = element.textContent ?? '';
+  const cell = element.hasAttribute('data-authoring-cell') && element.closest('td,th');
+  if (!cell) return text;
+  const beside = document.createRange();
+  beside.selectNodeContents(cell);
+  beside.setEndBefore(element);
+  const first = !beside.toString().trim();
+  beside.selectNodeContents(cell);
+  beside.setStartAfter(element);
+  const last = !beside.toString().trim();
+  return text.replace(first ? /^[ \t\r\n]+/ : '', '').replace(last ? /[ \t\r\n]+$/ : '', '');
+}
+
 export function captureSourceDraft(element: HTMLElement) {
   const region = regionOfElement(element);
   if (!region) return;
-  const value = element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement ? element.value : element.textContent ?? '';
-  store.capture(region, { value, ...selectionOf(element), focused: document.hasFocus() && document.activeElement === element }, element.dataset.authoringValue ?? '', element.hasAttribute('data-authoring-cell'));
+  const cell = element.hasAttribute('data-authoring-cell');
+  const focused = document.hasFocus() && document.activeElement === element;
+  const saved = cell ? writtenText(element) : undefined;
+  const value = element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement ? element.value : saved !== undefined && !focused ? saved : element.textContent ?? '';
+  store.capture(region, { value, ...selectionOf(element), focused, saved }, element.dataset.authoringValue ?? '', cell);
+}
+
+/** Put a cell's caret, and what was typed since the cell was sent, in the text of the new table they belong to. False when there is none. */
+function restoreCell({ from, to, sent, caret, value, start, focused, baseline }: AcceptedCell): boolean {
+  const before = sent.slice(0, caret), after = sent.slice(caret);
+  if (value.length < sent.length || !value.startsWith(before) || !value.endsWith(after)) return false;
+  const typed = value.slice(caret, value.length - after.length);
+  if (!typed && !focused) return true;
+  const fields = [...document.querySelectorAll<HTMLElement>(selector)].filter(element => {
+    const region = regionOfElement(element);
+    return element.isContentEditable && region !== null && region.from >= from && region.to <= to;
+  });
+  if (!fields.length) return false;
+  const texts = fields.map(field => field.dataset.authoringValue ?? '');
+  texts[texts.length - 1] += sent.slice(sent.lastIndexOf(baseline) + baseline.length);
+  // The place as far from the end as it was: the marks of formatting before it are gone.
+  let index = texts.length - 1, left = after.length;
+  while (index > 0 && left > texts[index].length) left -= texts[index--].length;
+  const field = fields[index], at = Math.max(0, texts[index].length - left);
+  field.textContent = texts[index].slice(0, at) + typed + texts[index].slice(at);
+  if (focused) {
+    field.focus();
+    const node = field.firstChild ?? field.appendChild(document.createTextNode(''));
+    const place = Math.min(at + Math.max(0, Math.min(start - caret, typed.length)), node.textContent!.length);
+    window.getSelection()?.collapse(node, place);
+  }
+  // As if typed there: it is saved after a pause.
+  if (field.textContent !== field.dataset.authoringValue) field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' }));
+  return true;
 }
 
 export function captureDraftsBeforeRender() {
@@ -259,12 +345,12 @@ export function restoreSourceDraft(element: HTMLElement) {
       window.getSelection()?.setBaseAndExtent(node, Math.min(draft.start, draft.value.length), node, Math.min(draft.end, draft.value.length));
     }
   }
-  return draft.value !== baseline;
+  return (draft.saved ?? draft.value) !== baseline;
 }
 
-export function setSourceDraftContext(session: string, revision: number, ack?: EditAck, slots: readonly DraftSlot[] = []) {
+export function setSourceDraftContext(session: string, revision: number, ack?: EditAck, slots: readonly DraftSlot[] = []): boolean {
   browserSession = session; browserRevision = revision;
-  store.beginRender(session, revision, ack, slots);
+  return store.beginRender(session, revision, ack, slots);
 }
 export function queueRangeEdit(message: RangeEdit, submittedValue?: string) { store.queue(message, submittedValue); renderRecoveryNotice(); }
 export function queueComponentValueEdit(message: ComponentEdit, region?: DraftRegion) { store.queue(message, message.value, region); renderRecoveryNotice(); }
@@ -272,14 +358,18 @@ export function queueComponentValueEdit(message: ComponentEdit, region?: DraftRe
 export function settleSourceDraft(draftId: number, outcome: 'noop' | 'rejected', reason?: string) {
   const settled = store.settle(draftId, outcome, reason);
   renderRecoveryNotice();
+  if (!store.busy) onIdle();
   return settled;
 }
 
 export function finishSourceDraftRender(extraRegions: readonly DraftRegion[] = []) {
-  store.finishRender([...extraRegions, ...[...document.querySelectorAll<HTMLElement>(selector)].flatMap(element => {
+  const cell = store.takeCell();
+  if (cell && !restoreCell(cell)) store.lose(cell);
+  store.finishRender([...extraRegions, ...codeRegions, ...[...document.querySelectorAll<HTMLElement>(selector)].flatMap(element => {
     const region = regionOfElement(element); return region ? [region] : [];
   })]);
   renderRecoveryNotice();
+  if (!store.busy) onIdle();
 }
 
 function renderRecoveryNotice() {

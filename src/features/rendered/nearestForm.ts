@@ -22,19 +22,19 @@ const DELIMITED: readonly MarkType[] = [
 /**
  * `doc` as Markdown can hold it: spaces and tabs at the start or end of bold,
  * italics or strikethrough moved just outside them (`*a *b` holds as
- * `*a* b`), and none at the start of a paragraph or heading, where Markdown
- * drops them. Nothing else changes: the same blocks, every other character,
- * and the formatting on every other character. Its mapping says where each
- * position goes.
+ * `*a* b`), and none at the start of a paragraph, a heading or a line in one,
+ * where Markdown drops them. Nothing else changes: the same blocks, every
+ * other character, and the formatting on every other character. Its mapping
+ * says where each position goes.
  */
 export function markdownForm(doc: PMNode): Transform {
   const tr = new Transform(doc);
-  const leading: Array<[number, number]> = [];
+  const dropped: Array<[number, number]> = [];
   doc.descendants((block, pos) => {
     if (!block.isTextblock) return true;
     const start = pos + 1;
-    // One character per position: an atom or a line break is not whitespace.
-    const text = block.textBetween(0, block.content.size, undefined, "￼");
+    // One character per position: an atom or a hard line break is not whitespace.
+    const text = block.textBetween(0, block.content.size, undefined, (leaf) => (leaf.type === fluidSchema.nodes.hard_break ? "\v" : "￼"));
     for (const type of DELIMITED) {
       let from: number | null = null;
       const span = (to: number) => {
@@ -51,12 +51,12 @@ export function markdownForm(doc: PMNode): Transform {
       });
       if (from !== null) span(block.content.size);
     }
-    const lead = /^[ \t]*/.exec(text)![0].length;
-    if (lead) leading.push([start, start + lead]);
+    for (const match of text.matchAll(/(?<=^|[\n\v])[ \t]+/g))
+      dropped.push([start + match.index, start + match.index + match[0].length]);
     return false;
   });
   // Marks move no position; take the spaces out from the end, so each range still holds.
-  for (const [from, to] of leading.reverse()) tr.delete(from, to);
+  for (const [from, to] of dropped.reverse()) tr.delete(from, to);
   return tr;
 }
 

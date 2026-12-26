@@ -206,7 +206,7 @@ export function DrawingView({
   }, [dirty, saving, baseRevision, conflict, changedElsewhere, conflicted]);
   useLayoutEffect(() => {
     onOperationSession?.(path, {
-      state: () => ({ ...operation.current, pending: false, editing: performance.now() - editedAt.current < EDITING_PAUSE_MS }),
+      state: () => ({ ...operation.current, pending: false, choosing: choosing.current, editing: performance.now() - editedAt.current < EDITING_PAUSE_MS }),
       freeze: () => {
         frozen.current = true;
       },

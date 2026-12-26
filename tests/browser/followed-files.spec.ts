@@ -140,6 +140,7 @@ test("unsaved edits follow their own note, not another one that takes its name",
   await elsewhere(project, { op: "move", path: "draft.md", to: "plan.md" })
   await expect(page.getByText("plan.md was moved to old.md. Your unsaved edits moved with it.", { exact: true })).toBeVisible()
   expect(await tabs(page)).toEqual(["old.md, unsaved changes"])
+  await expect.poll(() => hasKeyboard(page, "Rendered")).toBe(true)
   await page.keyboard.press("ControlOrMeta+s")
   await expect.poll(() => saved(project)).toEqual({ "old.md": EDITED, "plan.md": "# New plan\n" })
 })

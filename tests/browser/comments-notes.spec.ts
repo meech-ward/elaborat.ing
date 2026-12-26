@@ -1,5 +1,5 @@
 import { press } from "./rendered-support.ts"
-import { expect, test, type Page } from "./fixtures.ts"
+import { expect, test, type Locator, type Page } from "./fixtures.ts"
 import { sectionAnchor, textAnchor } from "../../src/features/comments/placement.ts"
 import { FakeProjectServer } from "../../src/features/project-storage/fakeServer.ts"
 import { fakeSupabase, person, signedIn, type FakeSupabase } from "./fake-supabase.ts"
@@ -66,13 +66,13 @@ async function send(page: Page, body: string) {
  */
 async function seeded(
   page: Page,
-  { threads = true, view = "Split", role }: { threads?: boolean; view?: "Split" | "Source" | "Rendered"; role?: "commenter" | "viewer" } = {},
+  { threads = true, view = "Split", role, note = NOTE }: { threads?: boolean; view?: "Split" | "Source" | "Rendered"; role?: "commenter" | "viewer"; note?: string } = {},
 ): Promise<{ fake: FakeSupabase; id: string }> {
   const server = new FakeProjectServer()
   const remote = server.remote(role ? SOMEONE_ELSE : person.id)
   const id = crypto.randomUUID()
   await remote.createProject(id, "Product notes")
-  await remote.saveFiles(id, crypto.randomUUID(), [{ op: "put", path: PATH, content: NOTE }])
+  await remote.saveFiles(id, crypto.randomUUID(), [{ op: "put", path: PATH, content: note }])
   if (role) server.share(id, person.id, role)
   const fake = await fakeSupabase(page, { server })
   const fileId = [...fake.server.projects.get(id)!.files.values()].find((file) => file.path === PATH)!.id
@@ -183,6 +183,103 @@ test("the Comment button sits beside the selection, on its line, clear of the ot
   const source = (await commentButton(page).boundingBox())!
   expect(source.x).toBeGreaterThanOrEqual(line.x + line.width)
   expect(Math.abs(source.y + source.height / 2 - (line.y + line.height / 2))).toBeLessThan(6)
+})
+
+const sectionButton = (page: Page) => page.getByRole("button", { name: "Comment on section", exact: true })
+/** The right edge of the text of the block an element is in, in the page. */
+async function columnRight(page: Page, block: Locator) {
+  const box = (await block.boundingBox())!
+  return box.x + box.width
+}
+
+test("an empty heading pointed at offers no Comment, and a click there writes in it", async ({ page }) => {
+  await seeded(page, { threads: false, view: "Rendered", note: "# Customer model\n\nWords.\n\n##\n\n\n\nMore words.\n" })
+  const frame = frameOf(page)
+  const heading = frame.getByRole("heading", { level: 2 })
+  const box = (await heading.boundingBox())!, line = (await frame.locator(".ProseMirror > p").nth(1).boundingBox())!
+  // Up from the empty line below it.
+  await page.mouse.move(line.x + 120, line.y + line.height / 2)
+  await page.mouse.move(box.x + 120, box.y + box.height / 2, { steps: 6 })
+  await page.waitForTimeout(300)
+  await expect(sectionButton(page)).toHaveCount(0)
+  await page.mouse.click(box.x + 120, box.y + box.height / 2)
+  await page.keyboard.type("Plan")
+  await expect(heading).toHaveText("Plan")
+  // With words in it, it offers one, beside the text.
+  await page.mouse.move(line.x + 120, line.y + line.height * 2)
+  await heading.hover()
+  await expect(sectionButton(page)).toBeVisible()
+})
+
+test("Comment on section and Comment are beside the text column, never over it, and stay there as the window changes size", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await seeded(page, { threads: false, view: "Rendered" })
+  const heading = frameOf(page).getByRole("heading", { name: "Steps" })
+  await heading.hover()
+  await expect(sectionButton(page)).toBeVisible()
+  expect((await sectionButton(page).boundingBox())!.x).toBeGreaterThanOrEqual(await columnRight(page, heading))
+  // In Split there is no room for its words: an icon with the same name.
+  await page.getByRole("button", { name: "Split", exact: true }).click()
+  await expect(sourceLines(page)).toBeVisible()
+  await page.mouse.move(5, 5)
+  await expect(sectionButton(page)).toHaveCount(0)
+  await heading.hover()
+  await expect(sectionButton(page)).toBeVisible()
+  await expect(sectionButton(page)).toHaveText("")
+  expect((await sectionButton(page).boundingBox())!.width).toBeLessThanOrEqual(40)
+
+  // The selection's button follows the selection when the window changes size.
+  await page.getByRole("button", { name: "Rendered", exact: true }).click()
+  const words = frameOf(page).getByText("Create a project.")
+  await words.click({ position: { x: 1, y: 6 } })
+  await press(page, "Shift+End")
+  for (const width of [1280, 900, 700, 1280]) {
+    await page.setViewportSize({ width, height: 800 })
+    await expect.poll(async () => {
+      const button = await commentButton(page).boundingBox({ timeout: 500 }).catch(() => null), line = (await words.boundingBox())!
+      return button !== null && Math.abs(button.y + button.height / 2 - (line.y + line.height / 2)) < 8 && button.x > line.x + 60 && button.x + button.width <= width
+    }).toBe(true)
+  }
+})
+
+test("in a narrow window too, Comment on section leaves a heading's end to click and write on", async ({ page }) => {
+  // A heading of more than one line, whose first reaches the end of the column.
+  const words = "Every word of this rather long heading reaches the very end of the column it is in and goes on"
+  await seeded(page, { threads: false, view: "Rendered", note: `# Customer model\n\nWords.\n\n## ${words}\n\nMore words.\n` })
+  const heading = frameOf(page).getByRole("heading", { level: 2 })
+  for (const [view, width] of [["Rendered", 700], ["Rendered", 500], ["Rendered", 390], ["Split", 1000], ["Split", 1100]] as const) {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.getByRole("button", { name: view, exact: true }).click()
+    await page.setViewportSize({ width, height: 800 })
+    await page.mouse.move(5, 5)
+    await expect(sectionButton(page)).toHaveCount(0)
+    await expect(async () => {
+      await heading.hover({ position: { x: 40, y: 14 } })
+      await heading.hover({ position: { x: 60, y: 14 } })
+      await expect(sectionButton(page)).toBeVisible({ timeout: 1000 })
+      const button = (await sectionButton(page).boundingBox())!
+      expect(button.x).toBeGreaterThanOrEqual(await columnRight(page, heading))
+      expect(button.x + button.width).toBeLessThanOrEqual(width)
+      expect(button.width).toBeGreaterThanOrEqual(16)
+    }, `${view} ${width}`).toPass({ timeout: 8_000 })
+  }
+  const box = (await heading.boundingBox())!
+  await page.mouse.click(box.x + box.width - 3, box.y + box.height - 8)
+  await press(page, "End")
+  await page.keyboard.type(" here")
+  await expect(heading).toHaveText(`${words} here`)
+})
+
+test("a click right of a double-clicked word moves the caret and starts no comment", async ({ page }) => {
+  await seeded(page, { threads: false, view: "Rendered" })
+  const words = frameOf(page).getByText("Create a project.")
+  const box = (await words.boundingBox())!
+  await page.mouse.dblclick(box.x + 20, box.y + box.height / 2)
+  await expect(commentButton(page)).toBeVisible()
+  await page.mouse.click(box.x + 180, box.y + box.height / 2)
+  await expect(panel(page)).toBeHidden()
+  await page.keyboard.type(" Now.")
+  await expect(words).toHaveText("Create a project. Now.")
 })
 
 test("a thread whose text is deleted is no longer marked", async ({ page }) => {
