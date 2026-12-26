@@ -110,5 +110,7 @@ export function copiedText(content: Fragment, format: DocumentFormat, sourceOf: 
   while (only.childCount === 1 && !only.firstChild!.isTextblock && !only.firstChild!.isLeaf) only = only.firstChild!.content;
   const line = only.childCount === 1 ? only.firstChild! : null;
   if (line?.isTextblock && line.children.every((node) => node.isText || node.type === hard_break)) return line.textBetween(0, line.content.size, null, "\n");
-  return copiedMarkdown(content, format, sourceOf);
+  // A space before the first word keeps it apart from the one it is pasted after.
+  const apart = content.firstChild?.type === paragraph && /^\s/.test(content.firstChild.textContent) ? " " : "";
+  return apart + copiedMarkdown(content, format, sourceOf);
 }

@@ -33,6 +33,8 @@ async function drag(page: Page, from: { x: number; y: number }, to: { x: number;
   await over?.()
   await page.mouse.up()
   await settled(page)
+  // A press here within half a second would be this one's double click.
+  await page.waitForTimeout(500)
 }
 
 async function select(page: Page, target: Locator, position?: { x: number; y: number }) {

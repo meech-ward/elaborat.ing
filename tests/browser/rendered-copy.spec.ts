@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "./fixtures.ts"
 import { fakeSupabase, person, signedIn } from "./fake-supabase.ts"
-import { clickAt, expectNoErrors, frameOf, load, openHarness, paragraph, paste, press, settled, source, take } from "./rendered-support.ts"
+import { clickAt, expectNoErrors, frameOf, load, openHarness, paragraph, paste, pointIn, press, settled, source, take } from "./rendered-support.ts"
 import { APP_URL } from "./urls.ts"
 import { showView } from "./views.ts"
 
@@ -77,6 +77,63 @@ test.describe("in a note", () => {
       await expect.poll(() => source(page)).toBe(`Top\n\nMiddle\n\n${object}\n\n- item\n${object === CODE ? "" : "\n"}${object.replace(/^(?=.)/gm, "  ")}\n- last\n`)
       await settled(page)
     }
+  })
+
+  /** Click at `offset` in the line of text or heading `text`, after its last letter too. */
+  async function clickIn(page: Page, text: string, offset: number) {
+    const last = Math.min(offset, text.length - 1)
+    const at = await pointIn(page, editor(page).locator("p, h2").filter({ hasText: text }).first(), last)
+    await page.mouse.click(at.x + (offset > last ? 9 : 0), at.y)
+  }
+  /** Select from `offset` in the text `from` to `end` in the text `to`. */
+  async function across(page: Page, from: string, offset: number, to: string, end: number) {
+    await clickIn(page, from, offset)
+    await page.keyboard.down("Shift")
+    await clickIn(page, to, end)
+    await page.keyboard.up("Shift")
+  }
+
+  const LINES = "Intro words here\n\n## Budget review\n\nPlease read this now.\n\n- apple pie\n- banana split\n- cherry\n\n> Quoted text\n\nLast line\n"
+  for (const [what, from, offset, to, end] of [
+    ["from one item into the next", "apple pie", 3, "banana split", 6],
+    ["from a heading into the text under it", "Budget review", 6, "Please read this now.", 6],
+    ["from text into a list", "Please read this now.", 11, "banana split", 6],
+    ["from a list into a quote", "banana split", 6, "Quoted text", 6],
+    ["from the space after a word into a heading", "Intro words here", 5, "Budget review", 6],
+    ["with a few words of a heading", "Budget review", 0, "Budget review", 6],
+  ] as const)
+    test(`a cut ${what} goes back as it was`, async ({ page }) => {
+      await load(page, LINES, "mdx", "Intro words here")
+      await across(page, from, offset, to, end)
+      const clip = await take(editor(page), "cut")
+      await expect.poll(() => source(page)).not.toBe(LINES)
+      await settled(page)
+      await paste(editor(page), clip)
+      await expect.poll(async () => (await source(page)).replace(/> $/gm, ">")).toBe(LINES)
+    })
+
+  test("words copied from a heading or an item are words where they go, and all of a heading is one on an empty line", async ({ page }) => {
+    await load(page, LINES, "mdx", "Intro words here")
+    await across(page, "Budget review", 6, "Budget review", 0)
+    const words = await take(editor(page), "copy")
+    await across(page, "Budget review", 0, "Budget review", 13)
+    const heading = await take(editor(page), "copy")
+    await clickIn(page, "Please read this now.", 12)
+    await paste(editor(page), words)
+    await expect.poll(() => source(page)).toContain("\n\nPlease read Budgetthis now.\n\n")
+    await settled(page)
+    await clickIn(page, "cherry", 6)
+    await paste(editor(page), words)
+    await expect.poll(() => source(page)).toContain("\n- cherryBudget\n")
+    await settled(page)
+    await clickIn(page, "Last line", 9)
+    await press(page, "Enter")
+    await paste(editor(page), words)
+    await expect.poll(() => source(page)).toContain("\n\nLast line\n\nBudget\n")
+    await settled(page)
+    await press(page, "Enter")
+    await paste(editor(page), heading)
+    await expect.poll(() => source(page)).toContain("\n\nLast line\n\nBudget\n\n## Budget review\n")
   })
 
   test("a copy is Markdown for a text box, and tables, code and text for other apps", async ({ page }) => {
@@ -182,19 +239,41 @@ test("in the app, a cut and a paste are each one step to undo", async ({ page })
   await expect(notice(page)).toHaveCount(0)
 })
 
-test("a picture copied into a note in another folder is the same picture", async ({ page }) => {
+test("in the app, code in a line comes back as code, however soon it is copied", async ({ page }) => {
+  const fake = await fakeSupabase(page), id = crypto.randomUUID()
+  const remote = fake.server.remote(person.id)
+  await remote.createProject(id, "Notes")
+  await remote.saveFiles(id, crypto.randomUUID(), [{ op: "put", path: "a.mdx", content: "Intro here\n\nTotal {1 + 1} apples\n\nend words\n" }])
+  await signedIn(page)
+  await page.goto(new URL(`projects/${id}/a.mdx`, APP_URL).href)
+  await showView(page, "Rendered")
+  await expect(editor(page)).toHaveAttribute("contenteditable", "true", { timeout: 15_000 })
+  await frameOf(page).locator("p", { hasText: "Total" }).click({ position: { x: 4, y: 8 } })
+  await press(page, "Home")
+  await press(page, "Shift+End")
+  const clip = await take(editor(page), "cut")
+  await frameOf(page).locator("p", { hasText: "end words" }).click()
+  await press(page, "End")
+  await press(page, "Enter")
+  await paste(editor(page), clip)
+  await press(page, "ControlOrMeta+s")
+  await expect.poll(() => fake.server.content(id, "a.mdx")).toMatch(/^Intro here\n\n+end words\n\nTotal \{1 \+ 1\} apples\n$/)
+  await expect(notice(page)).toHaveCount(0)
+})
+
+test("a picture and a link copied into a note in another folder are the same picture and link", async ({ page }) => {
   const fake = await fakeSupabase(page), id = crypto.randomUUID()
   const remote = fake.server.remote(person.id)
   await remote.createProject(id, "Notes")
   await remote.saveFiles(id, crypto.randomUUID(), [
-    { op: "put", path: "trips/rome.mdx", content: "See ![a cat](images/cat.png) there.\n\n<Note>\n  ![A dog](../dog.png)\n</Note>\n" },
+    { op: "put", path: "trips/rome.mdx", content: "See ![a cat](images/cat.png) there, [as planned](days/one.mdx) and [below](#later).\n\n<Note>\n  ![A dog](../dog.png)\n</Note>\n" },
     { op: "put", path: "plan.mdx", content: "Plan\n" },
   ])
   await signedIn(page)
   await page.goto(new URL(`projects/${id}/trips/rome.mdx`, APP_URL).href)
   await showView(page, "Rendered")
   await expect(editor(page)).toHaveAttribute("contenteditable", "true", { timeout: 15_000 })
-  await frameOf(page).locator("p", { hasText: "there." }).click()
+  await frameOf(page).locator("p", { hasText: "there," }).click({ position: { x: 4, y: 8 } })
   await press(page, "ControlOrMeta+a")
   const clip = await take(editor(page), "copy")
   expect(clip["text/html"]).not.toContain("trips/rome")
@@ -209,8 +288,8 @@ test("a picture copied into a note in another folder is the same picture", async
   await press(page, "End")
   await press(page, "Enter")
   await paste(plan.locator(".ProseMirror"), clip)
-  await expect(plan.locator("p", { hasText: "there." })).toBeVisible()
+  await expect(plan.locator("p", { hasText: "there," })).toBeVisible()
   await press(page, "ControlOrMeta+s")
-  await expect.poll(() => fake.server.content(id, "plan.mdx")).toBe("Plan\n\nSee ![a cat](trips/images/cat.png) there.\n\n<Note>\n  ![A dog](dog.png)\n</Note>\n")
+  await expect.poll(() => fake.server.content(id, "plan.mdx")).toBe("Plan\n\nSee ![a cat](trips/images/cat.png) there, [as planned](trips/days/one.mdx) and [below](trips/rome.mdx#later).\n\n<Note>\n  ![A dog](dog.png)\n</Note>\n")
   await expect(notice(page)).toHaveCount(0)
 })

@@ -1,9 +1,9 @@
-import { DOMParser as SchemaParser, Fragment, type Node as PMNode } from "prosemirror-model";
+import { DOMParser as SchemaParser, Fragment, Slice, type Node as PMNode } from "prosemirror-model";
 import { structuralPatch, type FluidProjection } from "./fluidProjection";
 import { fluidSchema } from "./fluidSchema";
-import { objectSource } from "./pasteMarkdown";
+import { fenced, objectSource } from "./pasteMarkdown";
 
-const { paragraph, heading, list_item, hard_break, object } = fluidSchema.nodes;
+const { paragraph, heading, blockquote, bullet_list, ordered_list, list_item, hard_break, object } = fluidSchema.nodes;
 const { strong, link } = fluidSchema.marks;
 const HEADINGS = "h1,h2,h3,h4,h5,h6";
 
@@ -61,12 +61,6 @@ function languageOf(element: HTMLElement): string {
   const named = [element.querySelector("code"), element, element.parentElement, element.parentElement?.parentElement];
   const [, language = ""] = named.map((one) => /(?:^|\s)(?:lang(?:uage)?|highlight-source|highlight-text)-([\w+#.-]+)/.exec(one?.className ?? "")).find(Boolean) ?? [];
   return /^(?:text|txt|plain|plaintext|none)$/i.test(language) ? "" : language.toLowerCase();
-}
-
-/** `text` as a code block. */
-export function fenced(text: string, language = ""): string {
-  const fence = "`".repeat(Math.max(3, ...Array.from(text.matchAll(/`+/g), ([run]) => run.length + 1)));
-  return `${fence}${language}\n${text}\n${fence}`;
 }
 
 /** Word's lists, which are paragraphs that say their level and show their own marker, as lists. */
@@ -153,6 +147,29 @@ function spacedOutside(content: Fragment): Fragment {
   );
 }
 
+/** Slack's lists, one after the other with their level in an attribute, each in the item it is under. */
+function readSlackLists(body: HTMLElement) {
+  const levelOf = (list: Element | null) => Number((list as HTMLElement | null)?.dataset.indent ?? NaN);
+  for (const list of body.querySelectorAll<HTMLElement>("ul[data-indent],ol[data-indent]")) {
+    let above = list.previousElementSibling;
+    if (Number.isNaN(levelOf(above))) continue;
+    for (let level = levelOf(above); level < levelOf(list); level++) {
+      const item = above!.lastElementChild!, under = item.lastElementChild;
+      if (!under?.matches("ul,ol")) {
+        item.append(list);
+        break;
+      }
+      above = under;
+    }
+    if (list.parentElement !== above!.lastElementChild) {
+      if (above!.localName === list.localName) {
+        above!.append(...list.children);
+        list.remove();
+      } else above!.after(list);
+    }
+  }
+}
+
 /** Text that is bold all through, as a page's headings are, without that. */
 function plainWeight(content: Fragment): Fragment {
   const all = content.content.every((node) => strong.isInSet(node.marks) || (node.isText && !node.text!.trim()));
@@ -228,7 +245,29 @@ function tidied(doc: PMNode, own: boolean): PMNode[] {
 }
 
 /** What a page or another app put on the clipboard, or a note (`own`, with its session): as a document, and as the Markdown for it, the likeliest way to write it first. */
-export type Rich = { doc: PMNode; sources: Sources; written: string[]; own: boolean; note?: string };
+export type Rich = { doc: PMNode; sources: Sources; written: string[]; own: boolean; note?: string; slice?: Slice; words?: boolean };
+
+/**
+ * What was copied from a note as ProseMirror writes it: how many blocks go on
+ * at either end of it, in the text it was cut out of, and then the blocks that
+ * all of it was in.
+ */
+function sliceIn(body: HTMLElement, parser: SchemaParser, written: string): Slice {
+  const read = parser.parseSlice(body, { preserveWhitespace: true });
+  const [, start, end, around] = /^(\d+) (\d+)(?: -\d+)? (.*)/s.exec(written) ?? ["", "0", "0", "[]"];
+  let { content } = read, openStart = Math.min(read.openStart, Number(start)), openEnd = Math.min(read.openEnd, Number(end));
+  try {
+    const outer = JSON.parse(around) as Array<string | { order?: unknown; checked?: unknown } | null>;
+    for (let i = outer.length - 2; i >= 0; i -= 2, openStart++, openEnd++) {
+      const type = fluidSchema.nodes[outer[i] as string], attrs = (outer[i + 1] ?? {}) as { order?: unknown; checked?: unknown };
+      if (![blockquote, bullet_list, ordered_list, list_item].includes(type)) break;
+      content = Fragment.from(type.create({ order: Number(attrs.order) || 1, checked: typeof attrs.checked === "boolean" ? attrs.checked : null }, content));
+    }
+  } catch {
+    // From another editor.
+  }
+  return new Slice(content, openStart, openEnd);
+}
 
 /**
  * Reads the HTML of a paste: headings, lists and tasks, quotes, tables, code,
@@ -245,7 +284,9 @@ export function readHtml(html: string, empty: FluidProjection, into: FluidProjec
   // A document of its own: nothing in it loads or runs.
   const { body } = new DOMParser().parseFromString(html, "text/html");
   const all = (selector: string) => Array.from(body.querySelectorAll<HTMLElement>(selector));
-  const own = !!body.querySelector("[data-pm-slice]");
+  // What a note says of its copy, on the first element: one with a source of its own gives way to that below.
+  const first = body.querySelector<HTMLElement>("[data-pm-slice]"), own = !!first;
+  const { pmSlice = "", note, words } = { ...first?.dataset }, inLine = first?.localName === "span";
   const parser = parserFor(own);
   const read = (element: HTMLElement) => parser.parse(element);
   const sources: Sources = new Map();
@@ -272,11 +313,16 @@ export function readHtml(html: string, empty: FluidProjection, into: FluidProjec
   for (const item of all("li[role=checkbox]")) item.dataset.checked = String(item.getAttribute("aria-checked") === "true");
   for (const unseen of all("script,style,title,noscript,template,svg,annotation,button,input,select,textarea,[hidden],[aria-hidden=true]")) unseen.remove();
   readWordLists(body);
+  readSlackLists(body);
   // A note shows only pictures of its project: another's is a link to it.
   for (const image of all("img")) {
     const alt = (image.getAttribute("alt") ?? "").trim(), src = image.getAttribute("src") ?? "";
     const small = [image.getAttribute("width"), image.getAttribute("height")].some((size) => size !== null && parseInt(size) <= 32);
-    if (/^\p{Extended_Pictographic}/u.test(alt)) image.replaceWith(alt);
+    if (/^\p{Extended_Pictographic}|^:[\w+-]+:$/u.test(alt)) {
+      // Slack's have their characters in the picture's name.
+      const [, points] = /\/([\da-f]{2,6}(?:-[\da-f]{2,6})*)\.png$/i.exec(src) ?? [];
+      image.replaceWith(alt.startsWith(":") && points ? String.fromCodePoint(...points.split("-").map((point) => Math.min(parseInt(point, 16), 0x10ffff))) : alt);
+    }
     else if (!/^https?:/i.test(src) || (!alt && (small || image.closest("a")))) image.remove();
     else if (image.closest("a")) image.replaceWith(alt);
     else {
@@ -315,11 +361,13 @@ export function readHtml(html: string, empty: FluidProjection, into: FluidProjec
     first.replaceWith(line);
   }
 
+  // A picture selected by itself is in no paragraph.
+  const slice = !own ? undefined : inLine ? parser.parseSlice(body, { preserveWhitespace: true }) : sliceIn(body, parser, pmSlice);
   const nodes = tidied(read(body), own);
-  if (!nodes.length) return null;
-  const doc = fluidSchema.node("doc", null, nodes);
+  if (!nodes.length && !slice?.size) return null;
+  const doc = fluidSchema.node("doc", null, nodes.length ? nodes : [paragraph.create()]);
   const written: string[] = [];
-  if (own) return { doc, sources, written, own, note: body.querySelector<HTMLElement>("[data-note]")?.dataset.note };
+  if (slice) return { doc, sources, written, own, note, slice, words: words !== undefined };
   // Without its formatting when Markdown cannot write that as it is.
   for (const attempt of [nodes, nodes.map(unmarked)])
     for (const hint of [{ plain: true }, {}, { afresh: true }])

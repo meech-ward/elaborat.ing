@@ -23,7 +23,7 @@ import {
   wrapInList,
 } from "prosemirror-schema-list";
 import { DOMParser, DOMSerializer, Fragment, Mark, Slice, type Node as PMNode, type ParseOptions } from "prosemirror-model";
-import { dropPoint, ReplaceStep, Step, Transform, type Mapping } from "prosemirror-transform";
+import { dropPoint, Mapping, ReplaceStep, Step, Transform } from "prosemirror-transform";
 import { dropCursor } from "prosemirror-dropcursor";
 import { fluidSchema } from "../features/rendered/fluidSchema";
 import {
@@ -58,7 +58,7 @@ import { opensFormatting } from "../features/document/formattingMarks";
 import { textBeside } from "./blankClick";
 import { shownIn } from "./copyHtml";
 import { copiedText } from "../features/rendered/copyMarkdown";
-import { changeTo, rebaseSteps } from "../features/rendered/nearestForm";
+import { changeTo, openingSpaces, rebaseSteps, sameMarkdownForm } from "../features/rendered/nearestForm";
 import type { DocumentFormat } from "../features/document";
 import type {
   RenderAckMessage,
@@ -121,8 +121,10 @@ type HeldBreak = { step: ReplaceStep; base: PMNode; doc: PMNode; before: Selecti
  * undo takes back the edit before it.
  */
 type HeldLine = { step: ReplaceStep; base: PMNode; doc: PMNode; pos: number; before: Selection; clicked: boolean };
-/** A paste the parent puts in the note it has, in place of `from` to `to`, and takes out of `cut` when it was dragged from there. `before` is the selection undo goes back to. */
-type Paste = { clip: Clip; from: number; to: number; cut?: { from: number; to: number }; before: Selection };
+/** A paste the parent puts in the note it has, in place of `from` to `to`, and takes out of `cut` when it was dragged from there. `before` is the selection undo goes back to. `spaced`: a space was after it (`Dropped`). */
+type Paste = { clip: Clip; from: number; to: number; cut?: { from: number; to: number }; spaced?: true; before: Selection };
+/** The spaces an edit left at the start of a line, at `pos`, which Markdown dropped, while nothing else is edited (`spaced`). */
+type Dropped = { doc: PMNode; pos: number; spaces: Fragment };
 type Direction = "undo" | "redo";
 /**
  * What the parent is asked for and answers with a whole new document: a code
@@ -160,12 +162,12 @@ function clipOf(from: DataTransfer | null, plain: boolean): Clip | null {
     ...(plain ? { plain } : {}),
   };
 }
-/** Formatting a page says in styles, which the slice of a paste does not have. */
-const STYLED = /font-weight:\s*(?:bold|[6-9]\d\d)|font-style:\s*italic|line-through/i;
+/** What HTML says and the slice of a paste does not have: formatting in styles, and the source of code and pictures copied from a note. */
+const UNREAD = /font-weight:\s*(?:bold|[6-9]\d\d)|font-style:\s*italic|line-through|\sdata-markdown=/i;
 /** Whether a paste, read as `slice`, is one line of text with no formatting but what is `around` the caret, and nothing of Markdown's in it: it goes in as typed text does. */
 function isLineOfText({ content }: Slice, { text, html, plain }: Clip, around: readonly Mark[]): boolean {
   const line = text.trim();
-  if (!line || /[\r\n]/.test(line) || content.childCount > 1 || (html && STYLED.test(html))) return false;
+  if (!line || /[\r\n]/.test(line) || content.childCount > 1 || (html && (UNREAD.test(html) || (line.includes("\t") && /<t[dh]\b/i.test(html))))) return false;
   if (!plain && MARKDOWN.test(line) && !/^(?:https?:\/\/|www\.)\S+$/i.test(line)) return false;
   let only = true;
   content.descendants((node) => {
@@ -459,6 +461,9 @@ export class FluidEditor {
   private tabLeaves = 0;
   private held: HeldBreak | null = null;
   private line: HeldLine | null = null;
+  private dropped: Dropped | null = null;
+  /** Those spaces once they are back, as long as what is typed goes right before them, or after them when a space typed there was theirs (`over`). */
+  private returned: (Dropped & { over: boolean }) | null = null;
   /** Text just made italic or bold by an underscore typed after it, while that is the last thing typed (`handleTextInput`). */
   private underscored: { doc: PMNode; from: number; to: number; mark: string } | null = null;
   /** The document the parent has, from the first edit waiting on it: what the queue starts from. */
@@ -548,10 +553,17 @@ export class FluidEditor {
     const { nodes: written, marks } = DOMSerializer.fromSchema(fluidSchema);
     /** Says which note a copy is from, by its session: only the page knows the note's folder, which its pictures' paths start at. */
     const sessionOf = () => this.session;
+    /** Whether only a part of one block of text is selected. */
+    const ofLine = () => {
+      const { $from, $to } = this.view.state.selection;
+      return $from.sameParent($to) && $from.parent.isTextblock && ($from.parentOffset > 0 || $to.parentOffset < $to.parent.content.size);
+    };
     class CopySerializer extends DOMSerializer {
       override serializeFragment(...[fragment, options, target]: Parameters<DOMSerializer["serializeFragment"]>) {
         const copy = super.serializeFragment(fragment, options, target);
-        if (!target) copy.firstElementChild?.setAttribute("data-note", sessionOf());
+        if (target) return copy;
+        copy.firstElementChild?.setAttribute("data-note", sessionOf());
+        copy.firstElementChild?.toggleAttribute("data-words", ofLine());
         return copy;
       }
     }
@@ -836,6 +848,13 @@ export class FluidEditor {
         // The finite structural Markdown shortcuts work through ordinary PM
         // transactions and the same checked source adapter, not a serializer.
         if (view.composing || from !== to) return false;
+        const { returned } = this;
+        if (text === " " && returned?.doc === view.state.doc && !returned.over && returned.pos === from) {
+          const { tr, doc } = view.state, pos = from + returned.spaces.size;
+          view.updateState(view.state.apply(tr.setSelection(TextSelection.create(doc, pos)).scrollIntoView()));
+          this.returned = { ...returned, pos, over: true };
+          return true;
+        }
         const at = view.state.doc.resolve(from);
         if (at.marks().some((mark) => mark.type === fluidSchema.marks.code))
           return false;
@@ -1133,7 +1152,10 @@ export class FluidEditor {
 
   private dispatch(tr: Transaction) {
     if (!tr.docChanged) {
-      if (tr.selectionSet) this.group++;
+      if (tr.selectionSet) {
+        this.group++;
+        this.returned = null;
+      }
       this.view.updateState(this.view.state.apply(tr));
       // A caret moved away from a held break takes the break out.
       const held = this.heldBreak();
@@ -1170,6 +1192,7 @@ export class FluidEditor {
     }
     const spaces = loneSpaces(tr.before, tr.doc);
     if (spaces) tr.delete(spaces.from, spaces.to);
+    tr = this.spaced(tr);
     let before = selectionOf(this.view.state);
     let steps: readonly Step[] = tr.steps;
     let line = this.heldLine();
@@ -1500,6 +1523,30 @@ export class FluidEditor {
     return $at.nodeBefore ? $at.pos - $at.nodeBefore.nodeSize : -1;
   }
 
+  /**
+   * `tr`, with the spaces Markdown dropped at the start of a line (`Dropped`)
+   * back when it puts something before them there: a word, or by Backspace the
+   * line above. The caret stays before them. A space typed next is theirs, and
+   * a word typed after that has them after it again.
+   */
+  private spaced(tr: Transaction): Transaction {
+    const { returned } = this, dropped = returned?.over ? returned : this.dropped;
+    this.dropped = this.returned = null;
+    const grown = tr.doc.content.size > tr.before.content.size && tr.selection.empty ? tr.selection.head : null;
+    if (returned?.doc === tr.before && !returned.over && tr.mapping.map(returned.pos) === grown) this.returned = { ...returned, doc: tr.doc, pos: grown };
+    if (dropped?.doc !== tr.before || this.view.composing) return tr;
+    const at = tr.mapping.map(dropped.pos), $at = tr.doc.resolve(at);
+    const beside = (from: number) => from >= 0 && from < $at.parent.content.size && /\S/.test($at.parent.textBetween(from, from + 1, undefined, (leaf) => (leaf.type === fluidSchema.nodes.hard_break ? "\n" : "\ufffc")));
+    if (!$at.parent.isTextblock || !beside($at.parentOffset - 1) || !beside($at.parentOffset)) return tr;
+    const next = this.view.state.tr;
+    for (const step of changeTo(tr.before, new Transform(tr.doc).insert(at, dropped.spaces).doc).steps) next.step(step);
+    const { anchor, head } = tr.selection, place = (position: number) => (position > at ? position + dropped.spaces.size : position);
+    next.setSelection(TextSelection.create(next.doc, place(anchor), place(head))).setStoredMarks(tr.storedMarks);
+    for (const key of ["uiEvent", "fluidSyntax"]) if (tr.getMeta(key) !== undefined) next.setMeta(key, tr.getMeta(key));
+    if (grown === at) this.returned = { doc: next.doc, pos: at, spaces: dropped.spaces, over: false };
+    return tr.scrolledIntoView ? next.scrollIntoView() : next;
+  }
+
   /** The held line break, while the document on screen still shows it. */
   private heldBreak(): HeldBreak | null {
     if (this.held && this.held.doc !== this.view.state.doc) this.held = null;
@@ -1623,17 +1670,25 @@ export class FluidEditor {
     let next = doc;
     let mapping: Mapping;
     if (redone) {
-      let at = 0;
+      let at = 0, asShown = false;
       for (const op of this.queue) {
         const first = at;
         at += op.steps.length;
-        op.steps = redone.steps.slice(first, at).map((step) => step.toJSON());
+        if (asShown) continue;
         op.before = mapSelection(op.before, redone.mapping(first));
+        // A word typed before the spaces Markdown dropped at the start of a
+        // line: it can have them now, so what is on screen stays as it is.
+        if (!sameMarkdownForm(redone.docs[at], op.doc)) {
+          op.steps = changeTo(redone.docs[first], op.doc).steps.map((step) => step.toJSON());
+          asShown = true;
+          continue;
+        }
+        op.steps = redone.steps.slice(first, at).map((step) => step.toJSON());
         op.after = mapSelection(op.after, redone.mapping(at));
         op.doc = redone.docs[at];
       }
-      next = redone.docs[at];
-      mapping = redone.mapping(at);
+      next = asShown ? this.queue.at(-1)!.doc : redone.docs[at];
+      mapping = asShown ? new Mapping() : redone.mapping(at);
     } else {
       // An edit made since no longer applies there (rare): the document alone is taken.
       this.queue = [];
@@ -1641,13 +1696,16 @@ export class FluidEditor {
     }
     const tr = state.tr.setMeta("nearest", true);
     for (const step of changeTo(state.doc, next).steps) tr.step(step);
+    /** The spaces after `position` that the new document has not. */
+    const dropped = (position: number) => (openingSpaces(tr.doc, mapping.map(position)) ? null : openingSpaces(state.doc, position));
     if (this.asked) this.asked.pos = mapping.map(this.asked.pos);
     if (this.asked?.paste) {
-      const { clip, from, to, cut, before } = this.asked.paste;
+      const { clip, from, to, cut, spaced, before } = this.asked.paste;
       this.asked.paste = {
         clip,
         from: mapping.map(from),
         to: mapping.map(to),
+        ...(spaced || (from === to && dropped(to)) ? { spaced: true } : {}),
         ...(cut ? { cut: { from: mapping.map(cut.from), to: mapping.map(cut.to) } } : {}),
         before: mapSelection(before, mapping),
       };
@@ -1680,7 +1738,9 @@ export class FluidEditor {
       this.held = { ...held, step: kept, base: next, doc: this.view.state.doc, before: mapSelection(held.before, mapping) };
       return;
     }
+    const spaces = state.selection.empty ? dropped(state.selection.from) : null;
     this.view.updateState(state.apply(tr));
+    this.dropped = spaces && { doc: this.view.state.doc, pos: this.view.state.selection.from, spaces };
   }
 
   /**
@@ -1710,7 +1770,8 @@ export class FluidEditor {
     if (held) this.dropBreak();
     const { $from, from, to } = this.view.state.selection;
     const at = held ? $from.after() : line?.pos;
-    this.asked = { pos: at ?? from, sent: false, typed, paste: { clip, from: at ?? from, to: at ?? to, before } };
+    const spaced = from === to && this.dropped?.doc === this.view.state.doc && this.dropped.pos === from;
+    this.asked = { pos: at ?? from, sent: false, typed, paste: { clip, from: at ?? from, to: at ?? to, ...(spaced ? { spaced } : {}), before } };
     this.group++;
     this.flush();
   }

@@ -29,7 +29,7 @@ import { gapOffset, lastGap } from "./blocks";
 import { decodedBoundaries } from "./decodedBoundaries";
 import { fluidSchema } from "./fluidSchema";
 import { codeFenceOpener, typedComponent } from "./fluidCommands";
-import { changeTo, heldBreaks, markdownForm, rebaseSteps, sameMarkdownForm } from "./nearestForm";
+import { changeTo, heldBreaks, markdownForm, openingSpaces, rebaseSteps, sameMarkdownForm } from "./nearestForm";
 import { prepareComponentEnvironment, type ComponentEnvironment } from '../document/componentModules';
 import { COMPONENT_CATALOG } from '../document/componentCatalog';
 export interface FluidIsland {
@@ -2545,8 +2545,9 @@ function blankParagraphPatch(projection: FluidProjection, index: number): Source
 function insertedBlocksPatch(projection: FluidProjection, index: number, sources: readonly string[]): SourcePatch {
   const { text } = projection;
   const following = projection.mapping.roots[index];
-  // After the last block, and after source under it the note does not show.
-  const at = following ? following.from : text.trimEnd().length;
+  // After the last block, the spaces at its end too, and after source under it the note does not show.
+  const end = text.trimEnd().length;
+  const at = following ? following.from : end && end + /^[ \t]*/.exec(text.slice(end))![0].length;
   const before = text.slice(0, at);
   const breaks = /\s*$/.exec(before)![0].split("\n").length - 1;
   const lead = before.trim() ? "\n".repeat(Math.max(0, 2 - breaks)) : "";
@@ -2764,6 +2765,18 @@ export function changeOf(before: string, after: string): SourcePatch[] {
   return from === oldTo && from === newTo ? [] : [{ from, to: oldTo, insert: after.slice(from, newTo), expected: before.slice(from, oldTo) }];
 }
 
+/**
+ * `step`, and when it is a delete that leaves spaces at the start of a line,
+ * with those spaces: Markdown drops them there, or in formatting has them only
+ * as references (`&#32;`). Code keeps them.
+ */
+function withOpeningSpaces(doc: PMNode, step: Step): Step {
+  if (!(step instanceof ReplaceStep) || step.slice.size || step.from === step.to || step.to > doc.content.size || takesIslands(doc, step)) return step;
+  const left = step.apply(doc).doc, spaces = left && openingSpaces(left, step.from);
+  if (!spaces || spaces.content.some((node) => fluidSchema.marks.code.isInSet(node.marks))) return step;
+  return new ReplaceStep(step.from, step.to + spaces.size, step.slice);
+}
+
 const english = { error: en().localeError };
 /**
  * The editor's steps as one change of the note's source. Each step is written
@@ -2814,7 +2827,8 @@ export async function prepareFluidTransaction(
   let candidate = projection;
   let nearest = false;
   for (let index = 0, count = 1; index < queue.length; index += count) {
-    const step = queue[index];
+    const asked = queue[index];
+    const step = (queue[index] = withOpeningSpaces(candidate.doc, asked));
     // Each text this step's attempts wrote, projected once. The format and the
     // component environment stay the same through the transaction, so the text
     // decides it. Kept for one step only: a transaction can have hundreds of
@@ -2999,10 +3013,11 @@ export async function prepareFluidTransaction(
       accepted = sameMarkdownForm(candidate.doc, result.doc) ? candidate : near;
       if (!accepted) throw failure ?? new Error("Unsupported source transaction");
     }
-    if (!accepted.doc.eq(result.doc)) {
+    const shown = step === asked ? result.doc : asked.apply(candidate.doc).doc!;
+    if (!accepted.doc.eq(shown)) {
       nearest = true;
       // The editor made the steps after this one on its own document.
-      const rest = rebaseSteps(queue.slice(index + count), result.doc, accepted.doc);
+      const rest = rebaseSteps(queue.slice(index + count), shown, accepted.doc);
       if (!rest)
         throw new Error("Source projection differs from proposed editor transaction");
       queue = [...queue.slice(0, index + count), ...rest.steps];

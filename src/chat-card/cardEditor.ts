@@ -165,7 +165,7 @@ type Message =
       group: string
       syntax?: Parameters<typeof prepareFluidTransaction>[3]
     }
-  | ({ kind: 'fluid-paste'; epoch: number; from: number; to: number; cut?: { from: number; to: number }; before: Selection } & Clip)
+  | ({ kind: 'fluid-paste'; epoch: number; from: number; to: number; cut?: { from: number; to: number }; spaced?: true; before: Selection } & Clip)
   | { kind: 'fluid-history'; epoch: number; direction: 'undo' | 'redo' }
   | { kind: 'edit-rejected'; message: string }
   | { kind: 'rendered' }

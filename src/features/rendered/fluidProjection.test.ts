@@ -1395,6 +1395,33 @@ test("a note's first text takes the place of the blank lines above it", async ()
     }
 });
 
+test("a delete that leaves a space at the start of a line takes it from the source too", async () => {
+  for (const format of ["md", "mdx"] as const)
+    for (const [note, left] of [
+      ["|Budget| review\n", "review\n"],
+      ["## |Budget|  review\n", "## review\n"],
+      ["- |Budget| review\n  - x\n", "- review\n  - x\n"],
+      ["1. a\n2. |Budget| review\n   more\n", "1. a\n2. review\n   more\n"],
+      ["> a\n> |Budget| review\n", "> a\n> review\n"],
+      ["a\\\n|Budget| review\n", "a\\\nreview\n"],
+      ["**|Budget| review** it\n", "**review** it\n"],
+      ["[|Budget| review](https://a.com) it\n", "[review](https://a.com) it\n"],
+      ["|One two\n\n- three| four\n", "- four\n"],
+      // Code has it, and so has the middle of a line.
+      ["`|Budget| review` it\n", "` review` it\n"],
+      ["a |b| c\n", "a  c\n"],
+    ]) {
+      const [before, taken, after] = note.split("|"), text = before + taken + after;
+      const projection = await projectFluidSource(text, format);
+      const from = fluidPositionForSourceOffset(projection, before.length)!, to = fluidPositionForSourceOffset(projection, before.length + taken.length)!;
+      const change = new Transform(projection.doc).deleteRange(from, to);
+      const made = await prepareFluidTransaction({ text, revision: 3, format }, projection, change.steps.map((step) => step.toJSON()));
+      expect(made.text).toBe(left);
+      const caret = change.mapping.map(to);
+      expect(made.nearest?.(caret) ?? caret).toBe(fluidPositionForSourceOffset(made.projection, left.search(/four|review| c| review`/))!);
+    }
+});
+
 test("undo of an edit in or beside a table selects the table, and of one in text puts the caret there", async () => {
   const table = "| a |\n| - |\n| 1 |";
   const text = `# Kid\n\n${table}\n\nEnd\n`;

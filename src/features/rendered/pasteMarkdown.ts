@@ -1,5 +1,6 @@
 import { Fragment, Slice, type Mark, type Node as PMNode, type ResolvedPos } from "prosemirror-model";
-import { ReplaceStep, Transform } from "prosemirror-transform";
+import { Selection } from "prosemirror-state";
+import { ReplaceStep, Transform, type Step } from "prosemirror-transform";
 import remarkGfm from "remark-gfm";
 import remarkMdx from "remark-mdx";
 import remarkParse from "remark-parse";
@@ -8,7 +9,7 @@ import { applySourcePatches, encodeProseText, type DocumentFormat, type Document
 import type { ComponentEnvironment } from "../document/componentModules";
 import { detached, islandSources, plainStart, prepareFluidTransaction, projectFluidSource, structuralPatch, type FluidProjection, type Writing } from "./fluidProjection";
 import { fluidSchema } from "./fluidSchema";
-import { sameMarkdownForm } from "./nearestForm";
+import { changeTo, sameMarkdownForm } from "./nearestForm";
 
 type Ast = {
   type: string;
@@ -43,6 +44,59 @@ function tidy(text: string): string {
   const lines = text.replace(/^\ufeff/, "").replace(/\r\n?/g, "\n").replace(/^(?:[ \t]*\n)+|\s+$/g, "").split("\n");
   const shared = Math.min(...lines.filter((line) => line.trim()).map((line) => /^ */.exec(line)![0].length));
   return lines.map((line) => line.slice(Math.min(shared, /^ */.exec(line)![0].length))).join("\n");
+}
+
+/** `text` as a code block. */
+export function fenced(text: string, language = ""): string {
+  const fence = "`".repeat(Math.max(3, ...Array.from(text.matchAll(/`+/g), ([run]) => run.length + 1)));
+  return `${fence}${language}\n${text}\n${fence}`;
+}
+
+/**
+ * The text of a file as it stands inside a note: only the top of one can have
+ * properties (`---`), so here they are code. Lines between two dividers that
+ * are none stay as they are.
+ */
+function withoutProperties(source: string): string {
+  const [all, properties = ""] = /^---[ \t]*\n(?:([^]*?)\n)?---[ \t]*(?=\n|$)/.exec(source) ?? [];
+  if (all === undefined) return source;
+  const rest = source.slice(all.length).trimStart();
+  if (!properties.trim()) return rest;
+  if (!properties.split("\n").every((line) => /^(?:\s|#|- |["']?[\w$][^:]*:(?:\s|$))|^$/.test(line))) return `***${source.slice(3)}`;
+  return `${fenced(properties, "yaml")}\n\n${rest}`;
+}
+
+/** Names as code has them, which Markdown reads as bold: `__init__`. */
+const isName = (strong: string) => /^__[a-z][a-z\d_]*__$/.test(strong);
+/**
+ * Whether text of unknown kind has more of Markdown in it than code and what a
+ * terminal shows have too: names with underscores around them, stars in two
+ * lines, tags no page has. Where a line is set in under the one before it,
+ * which a paragraph of Markdown has no use for, dashes and spaces are none of it either.
+ */
+function isMarkdown(source: string, catalog: Catalog): boolean {
+  const tree = parse(source, "md"), own = ({ position }: Ast) => source.slice(position!.start.offset, position!.end.offset);
+  const laidOut = tree.children!.some((node) => node.type === "paragraph" && /\n(?: {2,}|\t)\S/.test(own(node)));
+  let sure = false;
+  walk(tree, (node) => {
+    const text = own(node);
+    if (/^(?:root|paragraph|text|break)$/.test(node.type)) return;
+    if (node.type === "html") sure ||= text.includes("\n") || Array.from(text.matchAll(/<\/?([\w-]+)/g), ([, name]) => name).some((name) => PLAIN_TAGS.has(name) || catalog.some((component) => component.name === name));
+    else if (node.type === "strong" && isName(text)) return false;
+    else if (/^(?:emphasis|strong|delete)$/.test(node.type)) sure ||= !laidOut && !text.includes("\n");
+    else if (/^(?:list|listItem|blockquote|thematicBreak)$/.test(node.type) || (node.type === "code" && !/^(?:`{3}|~{3})/.test(text))) sure ||= !laidOut;
+    else sure = true;
+  });
+  return sure;
+}
+/** `source` with two dashes under a line, as over the name at the end of a mail, still two dashes, and not a heading's. */
+function withDashes(source: string): string {
+  const changes: Change[] = [];
+  walk(parse(source, "md"), ({ type, position }) => {
+    const from = position!.start.offset!, [, before] = /^([^#][^]*\n[ \t>]*)(?:--?|==?)[ \t]*$/.exec(source.slice(from, position!.end.offset)) ?? [];
+    if (type === "heading" && before) changes.push({ from: from + before.length, to: from + before.length, insert: "\\" });
+  });
+  return changed(source, changes);
 }
 
 /** One line of text as a paragraph's source, with a backslash only where Markdown would read something else. */
@@ -158,7 +212,9 @@ function markdownAsMdx(source: string, tags: boolean): string {
       case "html": {
         const html = own.replace(/<!--[^]*?-->/g, "");
         const names = Array.from(html.matchAll(/<\/?([a-z][\w-]*)/gi), ([, name]) => name.toLowerCase());
-        return write(tags && names.length && names.every((name) => PLAIN_TAGS.has(name)) ? html.replace(/<br\s*\/?>/gi, "<br />") : escaped(html));
+        if (tags && names.length && names.every((name) => PLAIN_TAGS.has(name))) return write(html.replace(/<br\s*\/?>/gi, "<br />"));
+        const lines = node.value!.replace(/<!--[^]*?-->/g, "").trim();
+        return write(lines.includes("\n") && /^(?:root|blockquote|listItem)$/.test(parent!.type) ? htmlCode(lines, indentAt(source, from)) : escaped(html));
       }
       case "text":
         return write(escaped(own));
@@ -168,9 +224,7 @@ function markdownAsMdx(source: string, tags: boolean): string {
         return own.startsWith("<") ? write(`[${escaped(own.slice(1, -1))}](${node.url})`) : undefined;
       case "code": {
         if (/^(?:`{3}|~{3})/.test(own)) return;
-        const fence = "`".repeat(Math.max(3, ...Array.from(node.value!.matchAll(/`+/g), ([run]) => run.length + 1)));
-        const indent = source.slice(source.lastIndexOf("\n", from - 1) + 1, from).replace(/[^>]/g, " ").replace(/ {4}$/, "");
-        return write([fence, ...node.value!.split("\n"), fence].join(`\n${indent}`));
+        return write(fenced(node.value!).replaceAll("\n", `\n${indentAt(source, from).replace(/ {4}$/, "")}`));
       }
       case "paragraph":
         if (parent?.type === "root" && source[from - 1] !== " " && plainStart(own, "mdx") !== own) changes.push({ from, to: from, insert: " " });
@@ -179,9 +233,35 @@ function markdownAsMdx(source: string, tags: boolean): string {
   return changed(source, changes);
 }
 
+/** HTML with a line for each of its parts, which is somebody's code: as a code block. `indent` goes before its other lines. */
+const htmlCode = (html: string, indent: string) => fenced(html, "html").replaceAll("\n", `\n${indent}`);
+/** What stands before a block on its first line, as what stands before its other lines. */
+const indentAt = (source: string, at: number) => source.slice(source.lastIndexOf("\n", at - 1) + 1, at).replace(/[^>]/g, " ");
+
+/**
+ * Markdown `source` with its HTML as a plain Markdown note can show it, which
+ * shows none: a pair of tags around words stays, as they still show, and so
+ * does a comment. Any other tag is text (`git clone <repo>`), and more than a
+ * line of it code.
+ */
+function withHtmlShown(source: string): string {
+  const changes: Change[] = [];
+  walk(parse(source, "md"), (node, parent) => {
+    if (node.type !== "html") return;
+    const from = node.position!.start.offset!, to = node.position!.end.offset!, own = source.slice(from, to);
+    const html = node.value!.replace(/<!--[^]*?-->/g, "").trim();
+    if (!html || /^(?:<(?:br|hr|img|wbr)\b[^>]*>\s*)+$/.test(html)) return;
+    const [, close, name] = /^<(\/?)([a-z][a-z\d]*)\b[^>]*>$/.exec(html) ?? [];
+    const block = /^(?:root|blockquote|listItem)$/.test(parent!.type);
+    if (!block && name && parent!.children!.some(({ type, value }) => type === "html" && new RegExp(`^<${close ? "" : "/"}${name}\\b`).test(value!))) return;
+    changes.push({ from, to, insert: block && html.includes("\n") ? htmlCode(html, indentAt(source, from)) : own.replaceAll("<", "\\<") });
+  });
+  return changed(source, changes);
+}
+
 /** Pasted Markdown as a note of this format holds it, or null when it cannot be read there. */
 function noteSource(source: string, format: DocumentFormat, catalog: Catalog): string | null {
-  if (format === "md") return onItsOwn(withoutReferences(source), format);
+  if (format === "md") return onItsOwn(withHtmlShown(withoutReferences(source)), format);
   // With a component in it, it is MDX already.
   const isMdx = catalog.some(({ name }) => source.includes(`<${name}`));
   for (const write of [...(isMdx ? [(text: string) => text] : []), (text: string) => markdownAsMdx(text, true), (text: string) => markdownAsMdx(text, false)])
@@ -273,15 +353,15 @@ const same = (...nodes: PMNode[]): Blocks => ({ read: nodes, written: nodes });
 const joined = (...parts: Blocks[]): Blocks => ({ read: parts.flatMap(({ read }) => read), written: parts.flatMap(({ written }) => written) });
 const inside = (node: PMNode, { read, written }: Blocks): Blocks => ({ read: [node.copy(Fragment.from(read))], written: [node.copy(Fragment.from(written))] });
 
-/** What was copied from a note: its blocks, and the source of each of its objects by their names. */
-export type Copied = { doc: PMNode; sources: ReadonlyMap<string, string> };
+/** What was copied from a note: its blocks, the source of each of its objects by their names, and how it was there (`slice`), or only some `words` of a line. */
+export type Copied = { doc: PMNode; sources: ReadonlyMap<string, string>; slice?: Slice; words?: boolean };
 
 /** What was copied, read as a note's own, and which of it is written with its own source: the rest is as an edit in the note is. */
 class Paste {
   readonly sources: Map<string, string>;
   readonly blocks: readonly PMNode[];
-  /** `lead`, `trail`: the space between what was copied and the text it goes on in or before. */
-  constructor({ doc, sources }: Copied, private readonly projection: FluidProjection | null, readonly lines: boolean, readonly raw: "all" | "blocks" | "none", readonly lead: string, readonly trail: string) {
+  /** `lead`, `trail`: the space between what was copied and the text it goes on in or before. With `spaced`, writing goes on before the last. */
+  constructor({ doc, sources }: Copied, private readonly projection: FluidProjection | null, readonly lines: boolean, readonly raw: "all" | "blocks" | "none", readonly lead: string, readonly trail: string, readonly spaced: boolean) {
     this.blocks = doc.children;
     this.sources = new Map(sources);
   }
@@ -289,6 +369,10 @@ class Paste {
     const id = `pasted:${this.sources.size}`;
     this.sources.set(id, source);
     return type.create({ id });
+  }
+  /** The source of a block of text. A line of plain text that goes on in another needs nothing that only the start of one does. */
+  private words(block: PMNode, after: boolean): string {
+    return this.lines && after ? lineSource(`x${block.textContent}`, this.projection!.format).slice(1) : this.of(block);
   }
   private of(node: PMNode): string {
     const { text, mapping } = this.projection!;
@@ -308,7 +392,7 @@ class Paste {
   /** A block of text `into` with the text of the pasted `block` between `before` and `after`. */
   text(into: PMNode, before: Fragment, block: PMNode, after: Fragment): Blocks {
     const put = (content: Fragment) => into.copy(before.append(content).append(after));
-    return { read: [put(block.content)], written: [this.raw === "all" && block.content.size ? put(Fragment.from(this.source(this.of(block), inline_object))) : put(block.content)] };
+    return { read: [put(block.content)], written: [this.raw === "all" && block.content.size ? put(Fragment.from(this.source(this.words(block, before.size > 0), inline_object))) : put(block.content)] };
   }
   /** The items of the pasted lists, which go into a list as they are. */
   items(): Blocks {
@@ -349,7 +433,7 @@ function placed(doc: PMNode, position: number, paste: Paste): Proposal {
   const $at = doc.resolve(position);
   const own = $at.parent.isTextblock ? withoutAddresses($at.parent) : null;
   const { blocks } = paste;
-  const lead = blocks[0].type === paragraph ? paste.lead : "", trail = blocks.at(-1)!.type === paragraph ? paste.trail : "";
+  const lead = blocks[0].type === paragraph ? paste.lead : "", trail = blocks.at(-1)!.type === paragraph ? paste.trail : "", past = paste.spaced ? 0 : trail.length;
   const before = own ? own.content.cut(0, $at.parentOffset).append(spaces(lead)) : Fragment.empty,
     after = own ? spaces(trail).append(own.content.cut($at.parentOffset)) : Fragment.empty;
   const put = (from: number, to: number, { read, written }: Blocks, end: Proposal["end"]): Proposal => {
@@ -371,7 +455,7 @@ function placed(doc: PMNode, position: number, paste: Paste): Proposal {
         const attrs = i ? { checked: item.attrs.checked === null ? null : false } : item.attrs;
         return inside(list_item.create(attrs), i === last ? joined(text, same(...rest)) : text);
       });
-      const end = { node: items[last].read[0].firstChild!, offset: blocks[last].content.size + trail.length };
+      const end = { node: items[last].read[0].firstChild!, offset: blocks[last].content.size + past };
       return whole(inside(list, joined(same(...above), ...items, same(...below))), end);
     }
     if (blocks.every(isList)) {
@@ -395,16 +479,51 @@ function placed(doc: PMNode, position: number, paste: Paste): Proposal {
   const goesOn = after.size > 0 && blocks[last].type === paragraph;
   if (blocks[0].type === paragraph && (before.size > 0 || own.type !== paragraph || (goesOn && !last))) {
     parts.push(paste.text(own, before, blocks[first++], last ? Fragment.empty : after));
-    if (!last) end = { node: parts[0].read[0], offset: before.size + blocks[0].content.size + trail.length };
+    if (!last) end = { node: parts[0].read[0], offset: before.size + blocks[0].content.size + past };
   } else if (before.size) parts.push(same(own.copy(before)));
   const closing = goesOn && last > 0 ? paste.text(paragraph.create(), Fragment.empty, blocks[last--], after) : after.size && (last > 0 || !goesOn) ? same(own.copy(after)) : null;
   parts.push(paste.run(first, last, $at.node(depth).type === list_item));
   if (closing) {
     parts.push(closing);
-    if (goesOn) end = { node: closing.read[0], offset: blocks.at(-1)!.content.size + trail.length };
+    if (goesOn) end = { node: closing.read[0], offset: blocks.at(-1)!.content.size + past };
     else if (end.offset === null) end = { node: closing.read[0], offset: 0 };
   } else if (last === 0 && first === 1 && blocks.length > 1) end = endOf(parts[0].read[0]);
   return put($at.before(), $at.after(), joined(...parts), end);
+}
+
+/** What `slice` holds, when that is only from inside one block of text. */
+function lineIn({ content, openStart, openEnd }: Slice): Fragment | null {
+  let inside = content, depth = 0;
+  for (; inside.childCount === 1 && depth < openStart && depth < openEnd; depth++) {
+    const only = inside.firstChild!;
+    inside = only.content;
+    if (only.isTextblock) return inside;
+  }
+  return null;
+}
+/**
+ * What was cut or copied out of a note's text in place of what is between
+ * `from` and `to`, as the editor itself puts it there: at either end it goes on
+ * in the text there. From inside one line it is only text in another, but an
+ * empty line becomes what the whole of one was: a heading, or an item. `end`
+ * is where writing goes on, after it.
+ */
+function fitted(doc: PMNode, from: number, to: number, slice: Slice, words = false, spaced = false): { doc: PMNode; steps: readonly Step[]; end: number } | null {
+  const change = new Transform(doc), $from = doc.resolve(from), $to = doc.resolve(to), line = lineIn(slice);
+  const into = $from.parent.type !== paragraph || $from.parentOffset > 0 || $to.parentOffset < $to.parent.content.size;
+  change.replaceRange(from, to, line && $from.parent.isTextblock && (into || words) ? new Slice(line, 0, 0) : slice);
+  if (!change.steps.length) return null;
+  let end = 0;
+  change.mapping.maps.at(-1)!.forEach((_from, _to, _start, to) => (end ||= to));
+  end = Selection.near(change.doc.resolve(end), -1).head;
+  if (spaced && /\S/.test(beside(change.doc.resolve(end), 1))) change.insert(end, spaces(" "));
+  const $end = change.doc.resolve(end), list = $end.depth ? $end.node(1) : null;
+  // A list at the end of it goes on with the one that comes next there, as the two would be read.
+  if (!line && list && isList(list) && !($to.depth && isList($to.node(1))) && $end.index(1) === list.childCount - 1 && change.doc.nodeAt($end.after(1))?.type === list.type) {
+    const joined = new Transform(change.doc).join($end.after(1)).doc;
+    return { doc: joined, steps: changeTo(doc, joined).steps, end };
+  }
+  return { doc: change.doc, steps: change.steps, end };
 }
 
 /** The paste after the note's own block that `position` is in, where any Markdown can go. */
@@ -439,6 +558,9 @@ export async function readMarkdown(text: string, { format, components }: FluidPr
   }
 }
 
+/** The ways to write the changed blocks, the likeliest first: with punctuation as it is, escaped, with the text there escaped again, or set apart by a blank line. */
+const HINTS: Array<[Writing, boolean]> = [[{ plain: true }, false], [{}, false], [{ afresh: true }, false], [{}, true]];
+
 /** What a paste made of the note, and where writing goes on in it: at the end of what came in, or with its last block selected. */
 export type Pasted = { patches: SourcePatch[]; text: string; projection: FluidProjection; selection: { anchor: number; head: number } };
 
@@ -451,7 +573,8 @@ export type Pasted = { patches: SourcePatch[]; text: string; projection: FluidPr
  * text there.
  *
  * A space at either end of what was copied (`copied`) keeps the words there
- * apart. What was copied from a note comes as its blocks, and stays as it was.
+ * apart, and so does one that was after it (`spaced`), which it goes before.
+ * What was copied from a note comes as its blocks, and stays as it was.
  *
  * Each way to write it is read back, and the first in which the rest of the
  * note and all that was pasted read as they should is taken.
@@ -461,7 +584,7 @@ export async function pasteMarkdown(
   projection: FluidProjection,
   { from, to }: { from: number; to: number },
   text: string | Copied,
-  { as = "either", project = projectFluidSource, copied = typeof text === "string" ? text : "" }: { as?: "markdown" | "text" | "either"; project?: typeof projectFluidSource; copied?: string } = {},
+  { as = "either", project = projectFluidSource, copied = typeof text === "string" ? text : "", spaced = false }: { as?: "markdown" | "text" | "either"; project?: typeof projectFluidSource; copied?: string; spaced?: boolean } = {},
 ): Promise<Pasted> {
   if (snapshot.text !== projection.text || snapshot.format !== projection.format) throw new Error("Stale source projection");
   const { format, components, doc } = projection;
@@ -473,34 +596,36 @@ export async function pasteMarkdown(
   const $from = doc.resolve(from);
   const around = $from.parent.isTextblock ? $from.marks() : [];
   const lead = /^[ \t\xa0]+\S/.test(copied) && /\S/.test(beside($from, -1)) ? " " : "";
-  const next = beside(doc.resolve(to), 1), trail = /\S[ \t\xa0]+$/.test(copied) && !/\s/.test(next) ? " " : "";
+  const next = beside(doc.resolve(to), 1), trail = (spaced || /\S[ \t\xa0]+$/.test(copied)) && !/\s/.test(next) ? " " : "";
   let failure: unknown = new Error("Source projection differs from proposed editor transaction");
 
   /** Text in a line changes only that line, as typing does. */
   const inline = async (content: Fragment): Promise<Pasted> => {
     const step = new ReplaceStep(from, to, new Slice(content, 0, 0));
     const next = await prepareFluidTransaction(snapshot, projection, [step.toJSON()], undefined, project);
-    const end = from + content.size, at = next.nearest?.(end) ?? end;
+    const end = from + content.size - (spaced ? trail.length : 0), at = next.nearest?.(end) ?? end;
     return { patches: next.patches, text: next.text, projection: next.projection, selection: { anchor: at, head: at } };
+  };
+
+  /** The note as `patch` makes it, when it reads as what was proposed. */
+  const written = async (patch: SourcePatch, proposal: Pick<Proposal, "read" | "end">, exact: boolean, sources: Copied["sources"]): Promise<Pasted | null> => {
+    const next = applySourcePatches(snapshot, snapshot.revision, [patch]);
+    const made = await read(next.text);
+    const one = comparable(made.doc, islandSources(made)), two = comparable(proposal.read, islandSources(projection), sources);
+    if (exact ? !one.eq(two) : !sameBlocks(one, two)) return null;
+    const { node: last, offset } = proposal.end;
+    const { node, pos } = blocksIn(made.doc)[blocksIn(proposal.read).findIndex(({ node }) => node === last)];
+    const at = pos + 1 + Math.min(offset ?? 0, node.content.size);
+    return { patches: [patch], text: next.text, projection: made, selection: offset === null ? { anchor: pos, head: pos + node.nodeSize } : { anchor: at, head: at } };
   };
 
   /** `origin`: the source it was read from, as which it can be written too. */
   const put = async (pasted: Copied, lines: boolean, origin: FluidProjection | null): Promise<Pasted | null> => {
-    const written = async (patch: SourcePatch, proposal: Pick<Proposal, "read" | "end">, exact: boolean): Promise<Pasted | null> => {
-      const next = applySourcePatches(snapshot, snapshot.revision, [patch]);
-      const made = await read(next.text);
-      const one = comparable(made.doc, islandSources(made)), two = comparable(proposal.read, islandSources(projection), pasted.sources);
-      if (exact ? !one.eq(two) : !sameBlocks(one, two)) return null;
-      const { node: last, offset } = proposal.end;
-      const { node, pos } = blocksIn(made.doc)[blocksIn(proposal.read).findIndex(({ node }) => node === last)];
-      const at = pos + 1 + Math.min(offset ?? 0, node.content.size);
-      return { patches: [patch], text: next.text, projection: made, selection: offset === null ? { anchor: pos, head: pos + node.nodeSize } : { anchor: at, head: at } };
-    };
     // Into a note with nothing in it, all of it goes as it is, with what only Source shows.
     if (origin && !projection.text.replace("\ufeff", "").trim()) {
       const start = projection.text.startsWith("\ufeff") ? 1 : 0;
       const patch = { from: start, to: projection.text.length, insert: `${origin.text}\n`, expected: projection.text.slice(start) };
-      const result = await written(patch, { read: pasted.doc, end: endOf(pasted.doc) }, false);
+      const result = await written(patch, { read: pasted.doc, end: endOf(pasted.doc) }, false, pasted.sources);
       if (result) return result;
     }
     const only = pasted.doc.childCount === 1 && pasted.doc.firstChild!.type === paragraph ? withoutAddresses(pasted.doc.firstChild!) : null;
@@ -515,27 +640,51 @@ export async function pasteMarkdown(
     if (from < to) base.deleteRange(from, to);
     // With all of the note selected, what is left is the empty line to paste on.
     const position = from < to && base.doc.childCount === 1 && base.doc.firstChild!.type === paragraph && !base.doc.firstChild!.content.size ? 1 : base.mapping.map(from);
-    const hints: Array<[Writing, boolean]> = [[{ plain: true }, false], [{}, false], [{ afresh: true }, false], [{}, true]];
-    // Lines of text are written as typed text is: only what was copied as Markdown has its own source.
-    const sources = !origin ? (["none"] as const) : lines ? (["none", "all", "blocks"] as const) : (["all", "blocks", "none"] as const);
+    const sources = origin ? (["all", "blocks", "none"] as const) : (["none"] as const);
+    // Lines of text are written as typed text is, or each with only the escapes it needs.
+    const ways = lines
+      ? HINTS.flatMap((hint) => (["none", "all", "blocks"] as const).map((raw) => ({ raw, hint })))
+      : sources.flatMap((raw) => HINTS.map((hint) => ({ raw, hint })));
     for (const place of [placed, ...(base.doc.resolve(position).depth ? [following] : [])])
       for (const exact of [true, false])
-        for (const raw of sources)
-          for (const [hint, separate] of hints)
-            try {
-              const paste = new Paste(pasted, origin, lines, raw, lead, next && trail);
-              const proposal = place(base.doc, position, paste);
-              const patch = structuralPatch({ ...projection, pasted: paste.sources }, proposal.written, hint, separate);
-              const result = patch && (await written(patch, proposal, exact));
-              if (result) return result;
-            } catch (error) {
-              failure = error;
-            }
+        for (const { raw, hint: [hint, separate] } of ways)
+          try {
+            const paste = new Paste(pasted, origin, lines, raw, lead, next && trail, spaced);
+            const proposal = place(base.doc, position, paste);
+            const patch = structuralPatch({ ...projection, pasted: paste.sources }, proposal.written, hint, separate);
+            const result = patch && (await written(patch, proposal, exact, pasted.sources));
+            if (result) return result;
+          } catch (error) {
+            failure = error;
+          }
+    return null;
+  };
+
+  /** Text cut or copied out of a note, back in one. With nothing in it but text and formatting it is written as any edit is. */
+  const putBack = async ({ sources, words }: Copied, slice: Slice): Promise<Pasted | null> => {
+    const fit = fitted(doc, from, to, slice, words, spaced);
+    if (!fit) return null;
+    const $end = fit.doc.resolve(fit.end);
+    if (!sources.size) {
+      const next = await prepareFluidTransaction(snapshot, projection, fit.steps.map((step) => step.toJSON()), undefined, project);
+      const at = next.nearest?.(fit.end) ?? fit.end;
+      return { patches: next.patches, text: next.text, projection: next.projection, selection: { anchor: at, head: at } };
+    }
+    for (const exact of [true, false])
+      for (const [hint, separate] of HINTS)
+        try {
+          const patch = structuralPatch({ ...projection, pasted: sources }, fit.doc, hint, separate);
+          const result = patch && (await written(patch, { read: fit.doc, end: { node: $end.parent, offset: $end.parentOffset } }, exact, sources));
+          if (result) return result;
+        } catch (error) {
+          failure = error;
+        }
     return null;
   };
 
   if (typeof text !== "string") {
-    const made = await put(text, false, null);
+    const { slice } = text, inText = slice && slice.openStart > 0 && slice.openEnd > 0;
+    const made = (inText && (await putBack(text, slice).catch(() => null))) || (await put(text, false, null));
     if (made) return made;
     throw failure;
   }
@@ -548,7 +697,12 @@ export async function pasteMarkdown(
     return lines || as === "markdown" || !isPlain(pasted.doc) ? put({ doc: pasted.doc, sources: islandSources(pasted) }, lines, pasted) : null;
   };
   // As Markdown, or as lines of text when it has none, or no way to write it here.
-  const source = as === "text" ? null : noteSource(tidied, format, components.catalog);
+  let source: string | null = null;
+  if (as !== "text") {
+    source = projection.text.replace("\ufeff", "").trim() ? withoutProperties(tidied) : tidied;
+    if (as === "either") source = isMarkdown(source, components.catalog) ? withDashes(source) : null;
+    source &&= noteSource(source, format, components.catalog);
+  }
   const made = source === null ? null : await putSource(source, false).catch(() => null);
   const result = made ?? (await putSource(tidied.split(/\s*\n\s*/).map((line) => lineSource(line.trim(), format)).join("\n\n"), true));
   if (!result) throw failure;

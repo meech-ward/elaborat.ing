@@ -938,6 +938,8 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   // port. While that render's epoch, code and components hold, the answer to
   // an edit goes as a `render-ack`, without what the frame keeps from it.
   const frameHas = useRef<{ port: MessagePort; readyTick: number; epoch: number; runtimeKey: string; components: Exposed["components"]; exposed: Exposed } | null>(null);
+  /** The code of the note that was last kept for a copy of it (`rememberCode`). */
+  const rememberedCode = useRef<string | null>(null);
   const preparationFocus = useRef<(PresentationScope & {port:MessagePort;id:number;kind:'saved' | 'module'}) | null>(null);
   const preparationFocusSequence = useRef(0);
   // The frame asked for the whole render again (`render-request`).
@@ -985,6 +987,11 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
       focus: exposed.focus,
       editAck: exposed.editAck,
     };
+    // What this tab showed in a note the person can edit comes back from a copy of it.
+    if (!readOnly && rememberedCode.current !== exposed.runtimeKey) {
+      rememberCode(ownCode, exposed);
+      rememberedCode.current = exposed.runtimeKey;
+    }
     const has = frameHas.current;
     if (
       (has?.exposed === exposed || (!exposed.reset && !exposed.nearest)) &&
@@ -1006,7 +1013,6 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
       return;
     }
     const sources = islandSources(exposed);
-    if (!readOnly) rememberCode(ownCode, exposed);
     notePaths.set(session, exposed.path);
     const message: RenderMessage = {
       kind: "render",

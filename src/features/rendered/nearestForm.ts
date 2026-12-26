@@ -91,6 +91,15 @@ export function markdownForm(doc: PMNode): Transform {
   return tr;
 }
 
+/** The spaces at `pos` when they start a line of text, where Markdown drops them (`markdownForm`). */
+export function openingSpaces(doc: PMNode, pos: number): Fragment | null {
+  const { parent, parentOffset: at } = doc.resolve(pos);
+  if (!parent.isTextblock) return null;
+  const text = parent.textBetween(Math.max(0, at - 1), parent.content.size, undefined, (leaf) => (leaf.type === fluidSchema.nodes.hard_break ? "\n" : "\ufffc"));
+  const [, spaces] = (at ? /^\n([ \t]+)(?=\S)/ : /^([ \t]+)(?=\S)/).exec(text) ?? [];
+  return spaces ? parent.content.cut(at, at + spaces.length) : null;
+}
+
 /** Whether two documents differ only by whitespace and line breaks Markdown cannot hold. */
 export function sameMarkdownForm(a: PMNode, b: PMNode): boolean {
   return a.eq(b) || markdownForm(a).doc.eq(markdownForm(b).doc);

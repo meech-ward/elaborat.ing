@@ -805,6 +805,7 @@ export const childMessageSchema = z.discriminatedUnion("kind", [
     from: whole,
     to: whole,
     cut: z.optional(z.strictObject({ from: whole, to: whole })),
+    spaced: z.optional(z.literal(true)),
     before: fluidSelection,
     text: z.string().check(z.maxLength(MAX_PASTE_LENGTH)),
     html: z.optional(z.string().check(z.maxLength(MAX_PASTE_LENGTH))),
