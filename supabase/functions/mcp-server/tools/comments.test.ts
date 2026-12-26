@@ -129,7 +129,7 @@ async function callTool(
         maybeSingle: () => {
           query.push(['maybeSingle'])
           const wanted = query.find((part) => part[0] === 'eq' && part[1] === 'path')?.[2]
-          return Promise.resolve(answers.project_files?.({ path: wanted }) ?? { data: FILES.find((file) => file.path === wanted) ?? null, error: null })
+          return Promise.resolve(answers[table]?.({ path: wanted }) ?? { data: FILES.find((file) => file.path === wanted) ?? null, error: null })
         },
       }
       return builder
@@ -200,6 +200,25 @@ Deno.test('a comment can quote what someone typed a moment ago', async () => {
   )
   assert(!result.isError)
   assertEquals(calls.map((call) => ('rpc' in call ? call.rpc : call.table)), ['project_files', 'save_live_note', 'project_files', 'add_comment'])
+  const added = calls.at(-1)
+  assert(added && 'rpc' in added)
+  assertEquals(added.args?.file_version, 5)
+})
+
+Deno.test('a comment is about the text its version number stays with, when someone types on meanwhile', async () => {
+  let version = 4
+  const { result, calls } = await callTool(
+    'add_comment',
+    { project_id: PROJECT, path: 'notes/guide.md', body: 'Nice', quote: 'just typed' },
+    {
+      add_comment: addAnswer,
+      save_live_note: () => ({ data: { status: 'saved', version: 5 }, error: null }),
+      project_files: () => ({ data: { ...FILES[0], version: version++ === 4 ? 4 : 6, content: NOTE }, error: null }),
+      file_versions: () => ({ data: { path: FILES[0].path, version: 5, content: `${NOTE}\nAda just typed this.\n` }, error: null }),
+    },
+  )
+  assert(!result.isError)
+  assertEquals(calls.map((call) => ('rpc' in call ? call.rpc : call.table)), ['project_files', 'save_live_note', 'project_files', 'file_versions', 'add_comment'])
   const added = calls.at(-1)
   assert(added && 'rpc' in added)
   assertEquals(added.args?.file_version, 5)

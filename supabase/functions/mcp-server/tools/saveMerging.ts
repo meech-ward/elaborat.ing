@@ -19,6 +19,37 @@ const ATTEMPTS = 5
 /** Notes, which people can edit live. Obsidian's drawings end in .md too. The database has the same rule (is_live_note). */
 export const isNote = (path: string) => /\.mdx?$/i.test(path) && !/\.excalidraw\.md$/i.test(path)
 
+/**
+ * A file as an agent reads it. What people typed in a note a moment ago is
+ * saved as a version first, and the answer has that version's text: its number
+ * then always finds this text, also when they type on while it is read.
+ * Reading works without it: the text is then at most two minutes old.
+ * `columns` are those of a version that `read` gives too.
+ */
+export async function readSaved<File extends { id: string; version: number }>(
+  supabase: SupabaseClient,
+  project_id: string,
+  path: string,
+  columns: string,
+  read: () => Promise<File | null>,
+): Promise<File | null> {
+  const file = await read()
+  if (!file || !isNote(path)) return file
+  const { data: saved } = await supabase.rpc('save_live_note', { project_id, file_id: file.id })
+  if (!saved || saved.version === file.version) return file
+  const now = await read()
+  if (!now || now.id !== file.id || now.version <= saved.version) return now
+  const { data, error } = await supabase
+    .from('file_versions')
+    .select(columns)
+    .eq('project_id', project_id)
+    .eq('file_id', file.id)
+    .eq('version', saved.version)
+    .maybeSingle()
+  if (error) throw error
+  return data ? { ...now, ...(data as object) } : now
+}
+
 /** The database as the signed-in person: every read and save has their access, never more. */
 export function saveClient(supabase: SupabaseClient, project_id: string): SaveClient {
   const answer = <T>({ data, error }: { data: T; error: unknown }): T => {
