@@ -181,6 +181,33 @@ for (const [field, was] of [["title", "Heading"], ["body", "Body"], ["number", "
   })
 }
 
+for (const [field, was] of [["title", "Heading"], ["body", "Body"], ["number", "7"]] as const) {
+  test(`two quick presses of undo in a component's ${field} take back two edits of it, and the keyboard stays there`, async ({ page }) => {
+    const { stored } = await open(page)
+    const target = { title, body, number }[field](page)
+    const text = () => target.evaluate((element) => element instanceof HTMLElement && "value" in element ? String(element.value) : element.textContent)
+    for (const more of ["5", "6"]) {
+      await edit(page, field)
+      await page.keyboard.type(more)
+      await line(page, "Top").click()
+      // Longer than edits in a row are one step.
+      await page.waitForTimeout(900)
+    }
+    await edit(page, field)
+    const key = process.platform === "darwin" ? "Meta+z" : "Control+z"
+    await page.keyboard.press(key)
+    await page.keyboard.press(key)
+    await expect.poll(text).toBe(was)
+    await expect(target).toBeFocused()
+    // The note is prepared again after an edit of a component with a value: the keyboard stays then too.
+    await page.waitForTimeout(700)
+    await expect(target).toBeFocused()
+    await page.keyboard.type("4")
+    await save(page)
+    await expect.poll(stored).toBe(NOTE.replace(was, `${was}4`))
+  })
+}
+
 test("undo and redo with the keyboard on shown code or a button are the note's", async ({ page }) => {
   await open(page)
   await write(page, "End", " more")

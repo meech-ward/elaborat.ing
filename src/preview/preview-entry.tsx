@@ -310,7 +310,12 @@ window.addEventListener(
 // browser's would take back typing somewhere else on the page.
 window.addEventListener("keydown", (event) => {
   const step = historyKey(event), { target } = event;
-  if (!step || event.defaultPrevented || !fluidEditor || isShownOnly() || !(target instanceof HTMLElement)) return;
+  if (!step || !fluidEditor || isShownOnly() || !(target instanceof HTMLElement)) return;
+  if (event.defaultPrevented) {
+    // Asked for already. From the note's own text, no object gets the keyboard back.
+    if (!target.closest("[data-fluid-object]")) leaveForHistory(null);
+    return;
+  }
   if (target.isContentEditable || target.matches("textarea,input:not([type=checkbox],[type=radio],[type=button])")) return;
   event.preventDefault();
   leaveForHistory(target);
@@ -1111,7 +1116,7 @@ async function renderDocument(pending: PendingRender): Promise<void> {
           editor.view.focus();
       } else if (!pending.focusHandoff?.capture) savedFocusLease.cancel();
       finishSourceDraftRender(props);
-      const returned = (whole?.selection || whole?.reset) && returnFromHistory(!editor.view.state.doc.eq(shown.doc));
+      const returned = (whole?.selection || editor.answersHistory) && returnFromHistory(!editor.view.state.doc.eq(shown.doc));
       // What undo, a paste or a new component did is seen: the page scrolls to the caret it left.
       if (whole?.selection && !returned) editor.showCaret();
       giveKeyboardBack();
