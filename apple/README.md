@@ -11,7 +11,7 @@ CocoaPods.
 From this directory with Xcode selected, run
 
 ```sh
-swift format lint -s -r --configuration .swift-format App UITests/Journeys.swift QA/BridgeSample.swift \
+swift format lint -s -r --configuration .swift-format App UITests/Journeys.swift QA/BridgeSample.swift QA/GuestServer.swift \
   WorkspaceKit/Sources WorkspaceKit/Tests \
   ../mobile/modules/workspace-navigation/ios/Workspace{ProjectController,EdgeControls}.swift
 bash QA/test-bridge.sh
@@ -220,15 +220,38 @@ menu stays with the drawing, scroll to its last item and tap Fit drawing.
 Repeat with a Source draft. Verify the text after unfolding and saving.
 Use the actual app window size and hinge position to identify each pose.
 
-On a disposable iPad simulator with the hosted build, run
+On a disposable iPad simulator with the hosted or loopback guest build, run
 `testTabletProjectWindows` in isolation. It opens a second window from a
 note with unsaved text. Selecting that project should bring the original
-window forward with the edit intact. The local loopback fixture serves
-one window per process and is unsuitable for this test.
+window forward with the edit intact. The loopback fixture serves one
+read-only bundle per process. Each window owns its editor. Use only one
+loopback app at a time.
+
+Run `testTabletBrowser` to check that opening a filtered file and clearing
+the selection preserves the search. A full-screen iPad mini also checks
+the query and results through both changes of navigation bar. On that iPad,
+`testTabletDraftRotation` moves a Source draft between the two layouts,
+saves it and verifies the text on reopen. For the long list journeys, use
+a fresh synthetic guest seeded with `Research/note-000.mdx` through
+`Research/note-149.mdx` alongside the normal welcome files. Run
+`testSidebarSelection`, `testTabletNestedSearch` and `testSecondPageInFolder`
+to check nested Back, replacing a filtered detail and the visible row.
+
+With the simulator guest built above, run `bash QA/test-scenes.sh` from
+this directory. Keep `GUEST_DERIVED_DATA` set to the same directory.
+The script creates an iPad mini on iPadOS 18.6 and checks the browser
+and a two-window relaunch in Split View. Only after the runner presses
+Home does the script terminate its own guest. It checks that the note
+reopens beside Projects and that Back returns to the containing folder.
+The simulator is removed on exit. Screenshots and the test log remain
+in the printed results directory. Run this separately from other guest
+tests because the local server needs its port.
 
 For the resize regression, use a disposable 11-inch iPad simulator with
-Stage Manager selected in Settings. Use the mobile preview and the default
-text size. Run this journey alone. It drags the actual resize handle.
+Stage Manager selected in Settings. Use the default text size. Run this
+journey alone. It drags the actual resize handle. For the loopback guest,
+add `GUEST_FIXTURE` alongside `STAGE_MANAGER` in the command below. With the
+mobile preview, use the command as written.
 
 ```sh
 xcodebuild -project UITests/Journeys.xcodeproj -scheme Journeys \

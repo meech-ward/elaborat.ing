@@ -1918,6 +1918,112 @@ a supported device before claiming coverage. Also check window restoration
 after system eviction, real share destinations and keyboard clearance on
 short windows. See [local verification](../apple/README.md#local-verification).
 
+### Persistent iPad browsing
+
+On the iPad mini simulator running iPadOS 18.6, the portrait window is
+744 points wide. Landscape is 1,133 points wide. This exercises both
+layouts in one scene without requiring the user to enable Stage Manager.
+The same filtered list stayed in the primary column from selection to
+Back. A second journey entered a line of Source in portrait, verified the
+unsaved line and selected row in landscape, saved in portrait and read
+the line again after returning through Projects. The native Projects
+search, whole-workspace search and folder query have separate owners.
+
+Moving the search controller to another navigation bar can finish
+dismissing it after the list has appeared in the new column. The browser
+keeps the query and editing state through that dismissal. The mini checks
+rotated both the Projects filter and the filtered folder list in both
+directions. Cancel restored the unfiltered list. Switching accounts cleared
+the previous search.
+
+On the 11-inch iPad Pro with iPadOS 27 the new window opened full
+screen. The prior window remained in the accessibility tree. The test
+now checks which actions can actually receive taps before deciding
+whether both windows are visible. Selecting the same project brought
+back the unsaved editor. The leave confirmation, save, deep link and
+reopen all passed.
+
+In Stage Manager the real resize handle collapsed the sidebar and
+restored it. The note kept its unsaved line, the Focus exit stayed at
+the same coordinates and the saved text reopened. The narrow drawing
+kept one File actions button and a Back button clear of window controls.
+This run used Return for the alert's preferred action and checked that
+the editor received the typed line. A floating window can have keyboard
+focus without a software keyboard on screen.
+
+In the loopback guest, all windows share one read-only asset server.
+Selecting an already open project from a second window returned to the
+first editor with its unsaved text. That run checked the leave alert,
+save, a file link and the saved text after reopening. In a separate
+Split View check the runner opened a new note in a nested folder and
+sent both windows to the background. After a controlled process termination
+the note and Projects reopened side by side, with one editor and a working
+Back to the containing folder. System eviction under memory pressure
+is still a separate release check.
+
+The Insert sheet can use short text from the editor's parsed blocks to
+identify a position. It falls back to block numbers for older workbenches,
+nontext blocks and distant positions in very long files. The existing
+selection protocol still validates indices against the current revision.
+On the mini, the keyboard test uses the navigation bar's Hide keyboard
+action. On a short phone toolbar the test uses WebKit's Done button.
+The external article check uses a reserved test domain to verify that
+closing the in-app Safari sheet returns to the same workspace.
+
+For a narrow native window, Source stops above the floating controls
+when reading. Rendered keeps room for the controls above a docked
+keyboard. A short landscape phone uses the side margins instead. The
+Duo simulator passed Insert with the keyboard open, view switching and
+reading gestures. Excalidraw-specific styles load with drawings and
+diagrams so the project page stays within its existing CSS budget.
+
+The browser keeps the same fullscreen button mounted when a window
+crosses the compact threshold. Settings keeps its hit target at the
+right edge of a phone while the session resolves. In Source a keyboard
+resize can reveal the caret. Focus alone no longer scrolls the document
+between taps of a word selection.
+
+The drawing, diagram and image placeholders keep Back available. File
+actions wait for the editor to supply the actual menu. The optional
+loading field lets Swift disable the button during that interval. Older
+workbenches omit the field and keep their previous behavior. Native
+document menus keep their presenting button through save status changes,
+including when the button moves into the system overflow menu.
+
+### A callback during a background save
+
+The background event flushes drafts through the same project guard
+that protects navigation. A fast email return could arrive before that
+guard released the project. Both calls then tried to hold the guard and
+the second one was refused. This reproduced with a simulated account
+and an unsaved guest edit. The mobile navigation adapter now waits for
+the pending flush, then checks the current draft again before replacing
+the document. A fresh refusal keeps the current document open.
+
+The [navigation tests](../src/lib/mobileNavigation.test.ts) hold the first
+save open until after the callback is dispatched. They check both successful
+navigation and a second check that refuses to leave. The browser journey
+also checks the draft remains local until explicit Save. This verifies
+the callback inside the workbench. Delivery by the OS still needs the
+signed application.
+
+### Local verification after the browser changes
+
+The rebuilt browser fixture passed all 208 mobile cases in a single
+run, including the guest draft return in WebKit and Chromium. The 24
+repeated callback cases and nine navigation and guard tests also
+passed. TypeScript, lint and the existing first-paint budgets passed.
+The project page measured 346.0 kB JavaScript and 31.8 kB CSS compressed.
+
+During the same review, 22 targeted desktop cases and 104 compatibility
+checks against the controllers from shipped builds 1, 3 and 4 passed.
+The compatibility run preceded the final navigation change. The iPhone
+16 Pro Max simulator passed all six final control and accessibility
+journeys. A clean Duo simulator passed the short-window Insert and view
+switch journeys. The Swift package passed 24 tests in both configurations.
+Both the simulator build and the unsigned device archive passed the
+local checks. These results do not cover a new deployment or signing.
+
 ### Remaining release checks
 
 The Air QA app has its own identifier and no Associated Domains entitlement.

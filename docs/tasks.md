@@ -741,14 +741,12 @@ See the scope for exact evidence and remaining host-specific checks.
 
 ## Small things
 
-- iPad sidebar follow-up. Keep one Projects and folder browsing position
-  in regular width, including when the detail is empty. Verify selection,
-  live drafts, folder search, scroll anchors and Back through collapse,
-  rotation, foreground restoration, Focus and a second window.
-
-- Apple delivery follow-up. Exercise the two-window scene restore after
-  system eviction, including a nested note, a changed account and an incoming
-  link. Verify real share extensions on a device. The loopback cancellation
+- Apple delivery follow-up. After system eviction, verify two windows
+  with a nested note, a saved draft, a changed account and an incoming
+  link. Repeat the Stage Manager resize with a physical keyboard.
+  The [browser and restoration checks](apple-delivery.md#persistent-ipad-browsing)
+  include a controlled background termination on the simulator.
+  Verify real share extensions on a device. The loopback cancellation
   and interrupted-export checks live in `apple/QA/test-exports.sh`.
   Keep build 4's storage origin until a tested in-place upgrade preserves
   unsynced work. See the [remaining release checks](apple-delivery.md#remaining-release-checks).
