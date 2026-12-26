@@ -224,13 +224,17 @@ function inProse(view: EditorView, node: Node): boolean {
  * So take the browser's caret first. A click is reported the same way, and
  * after a select-all (Mod-a) the next keys would replace the whole document,
  * which a note with computed output refuses, losing them: so a select-all is
- * taken over too. Untouched, it reads back from the page as itself. Node
- * selections, and carets in object islands, stay as ProseMirror has them.
+ * taken over too. Untouched, it reads back from the page as itself. With an
+ * object selected, only the caret of a click just made (`clicked`), in text
+ * away from the object, is one the person put there. Carets in object islands
+ * stay as ProseMirror has them.
  */
-function adoptDOMCaret(view: EditorView) {
+function adoptDOMCaret(view: EditorView, clicked: boolean) {
   const current = view.state.selection;
   const dom = view.dom.ownerDocument.getSelection();
-  if (!(current instanceof TextSelection || current instanceof AllSelection) || !view.hasFocus() || !dom) return;
+  if (!view.hasFocus() || !dom) return;
+  const object = current instanceof NodeSelection;
+  if (object ? !clicked || !dom.isCollapsed : !(current instanceof TextSelection || current instanceof AllSelection)) return;
   const { anchorNode, focusNode } = dom;
   if (!anchorNode || !focusNode) return;
   if (!inProse(view, anchorNode) || !inProse(view, focusNode)) return;
@@ -238,6 +242,7 @@ function adoptDOMCaret(view: EditorView) {
   const head = view.posAtDOM(focusNode, dom.focusOffset);
   if (anchor === current.anchor && head === current.head) return;
   const { doc } = view.state;
+  if (object && (!doc.resolve(head).parent.isTextblock || (head >= current.from && head <= current.to))) return;
   view.dispatch(
     view.state.tr.setSelection(
       TextSelection.between(doc.resolve(anchor), doc.resolve(head)),
@@ -683,7 +688,7 @@ export class FluidEditor {
         this.keysSinceFocus = true;
         // On a phone ProseMirror sends its own Enter once the browser has
         // split the text: the caret is then in a block the document lacks.
-        if (event.isTrusted) adoptDOMCaret(view);
+        if (event.isTrusted) adoptDOMCaret(view, this.clicked);
         // A key held down too long selects a drawing or a table, and stops there.
         if (event.repeat && (event.key === "Backspace" || event.key === "Delete") && view.state.selection instanceof NodeSelection) return true;
         // An input method composes where the caret is before its first letter.
@@ -728,9 +733,9 @@ export class FluidEditor {
         focus: (view) => {
           this.keysSinceFocus = false;
           // A click or a tap gives the focus: the caret it places is the one to keep.
-          const clicked = this.pressed || performance.now() - this.released < 500;
+          const { clicked } = this;
           beforeFocusCheck(() => {
-            if (clicked || this.keysSinceFocus) adoptDOMCaret(view);
+            if (clicked || this.keysSinceFocus) adoptDOMCaret(view, clicked);
             // What a press selects is reported by a `selectionchange` that can
             // still be on its way: a drag that reaches into a table or a drawing,
             // which `adoptDOMCaret` leaves alone. The check would mark it as
@@ -1407,6 +1412,11 @@ export class FluidEditor {
     const line = this.heldLine();
     const { selection } = this.view.state;
     if (line && !this.pressed && !(selection.empty && selection.$from.depth && selection.$from.before() === line.pos)) this.closeLine();
+  }
+
+  /** The pointer is down, or was a moment ago: the browser's caret can be where it was, before ProseMirror hears of it. */
+  private get clicked() {
+    return this.pressed || performance.now() - this.released < 500;
   }
 
   private press() {

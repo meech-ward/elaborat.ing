@@ -414,6 +414,23 @@ test.describe("in a note", () => {
     }
   })
 
+  test("with a drawing selected, a click elsewhere takes the keys that follow, even when it is reported late", async ({ page }) => {
+    const note = `First.\n\n${DRAWING}\n\n- one\n- two\n`
+    for (const [key, left] of [["x", "- onxe"], ["Backspace", "- oe"], ["Enter", "- on\n- e"]] as const) {
+      await show(page, note)
+      await clickAt(page, "First.", 1)
+      await press(page, "End")
+      await press(page, "ArrowRight")
+      await expect(blocks(page).nth(1)).toHaveClass(/ProseMirror-selectednode/)
+      const release = await holdSelection(page)
+      await clickAt(page, "one", 2)
+      await press(page, key)
+      await release()
+      await expect.poll(() => source(page), { message: key }).toBe(note.replace("- one", left))
+      await expect(refused(page)).toHaveCount(0)
+    }
+  })
+
   test("a selection over a table and a drawing is deleted, and typing goes on there", async ({ page }) => {
     await show(page, `First line.\n\n${TABLE}\n\n${DRAWING}\n\nLast line.\n`)
     await clickAt(page, "First line.", 1)

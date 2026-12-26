@@ -76,6 +76,8 @@ export function LiteralField({ value, label, region, number = false, onCommit, o
       const now = event.currentTarget.value;
       captureSourceDraft(event.currentTarget);
       send(now);
+      // Still the field in use: the window lost the keyboard, and typing goes on here when it is back.
+      if (document.activeElement === event.currentTarget) return;
       if (onClose) onClose();
       else if (written(now) === value) setText(value);
     }}

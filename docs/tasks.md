@@ -853,11 +853,6 @@ matters.
   as "this chat does not let it run D2's engine".
 - A host that allows `blob:` workers but not WebAssembly takes the same path
   in the card as one that allows neither, with no test of its own.
-- In a note's Rendered view, after a click selects a computed value (a node
-  selection) and an edit is refused, keys typed straight after a click
-  elsewhere could still be lost before the browser reports that click:
-  `adoptDOMCaret` in `src/preview/fluidEditor.ts` leaves node selections
-  alone. Not reproduced.
 - A code fence typed at the end of a note whose source ends in a line break
   leaves an empty line above the new code block in Rendered.
   `codeFenceFromParagraph` in `src/features/rendered/fluidProjection.ts` could
@@ -926,11 +921,6 @@ matters.
   the regions in a registry in the frame, and give the controls of Counter,
   Callout and custom components a slot selector that ignores offsets, which
   they need only to commit.
-- In a note's Rendered view, Escape in a component's text takes back what was
-  typed there since it was last saved or left. A table cell and a code block
-  keep it.
-- A code block's editor closes when its browser window loses the keyboard. Its
-  code is kept, but typing does not go on there when the person comes back.
 - Lines added to a note with Windows line ends get plain ones, so the note has
   both kinds.
 - In a note's Rendered view, a link with inline code or a line break in its

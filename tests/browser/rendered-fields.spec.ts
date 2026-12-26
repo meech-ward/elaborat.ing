@@ -1,4 +1,4 @@
-import { expect, test, type Dialog, type Page } from "./fixtures.ts"
+import { expect, test, type Dialog, type Locator, type Page } from "./fixtures.ts"
 import { fakeSupabase, person, signedIn } from "./fake-supabase.ts"
 import { holdStorage } from "./held-storage.ts"
 import { frameOf, pasteText, press } from "./rendered-support.ts"
@@ -241,6 +241,49 @@ test("undo takes back Tab in code, and a line or a paste in a component's text",
   await undo(page)
   await expect(body(page)).not.toContainText("pasted")
   await expect(line(page, "Second")).toHaveText("Second")
+})
+
+test("code and a title stay open while another window has the keyboard, and typing goes on in them", async ({ page }) => {
+  const text = `Top\n\n${CODE}\n\n<Note title="Heading">\n  Body\n</Note>\n\nEnd\n`
+  const { stored } = await open(page, text)
+  /** What a browser tells the page when its window loses the keyboard. The field stays the one in use. */
+  const switchWindow = (field: Locator) =>
+    field.evaluate((element) => {
+      element.dispatchEvent(new FocusEvent("blur"))
+      element.dispatchEvent(new FocusEvent("focusout", { bubbles: true }))
+    })
+  await edit(page, "code")
+  await press(page, "ArrowLeft")
+  await page.keyboard.type("4")
+  await switchWindow(codeEditor(page))
+  await expect(unsaved(page).first()).toBeVisible()
+  await page.keyboard.type("2")
+  await expect(codeEditor(page)).toHaveValue("const a = 421")
+  await note(page).getByRole("button", { name: "Edit Note title" }).click()
+  const field = note(page).locator("input.source-literal-input")
+  await expect(field).toBeFocused()
+  await press(page, "End")
+  await page.keyboard.type(" and")
+  await switchWindow(field)
+  // The note has it, and the component is made anew.
+  await page.waitForTimeout(300)
+  await expect(field).toBeFocused()
+  await page.keyboard.type(" more")
+  await save(page)
+  await expect.poll(stored).toBe(text.replace("a = 1", "a = 421").replace("Heading", "Heading and more"))
+})
+
+test("Escape in a component's text keeps what was typed, and one undo takes it back", async ({ page }) => {
+  const { stored } = await open(page)
+  await edit(page, "body")
+  await page.keyboard.insertText(" and more")
+  await page.keyboard.press("Escape")
+  await expect(body(page)).not.toBeFocused()
+  await expect(body(page)).toHaveText("Body and more")
+  await save(page)
+  await expect.poll(stored).toBe(NOTE.replace("Body", "Body and more"))
+  await undo(page)
+  await expect(body(page)).toHaveText("Body")
 })
 
 test("Save right after Enter makes a code block stores the block with what was typed meanwhile", async ({ page }) => {
