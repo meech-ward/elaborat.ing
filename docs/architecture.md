@@ -2328,14 +2328,26 @@ Open link and Edit link.** Opening at once made a link's words impossible to
 click into. Command-click (Ctrl-click off Apple platforms) opens it at once. So
 does any click where the note's text cannot be edited, and any click on a link
 in a table, a component or another object, as before: its words already take the
-caret, and those texts are edited another way.
+caret, and those texts are edited another way. A link that names its address
+elsewhere in the note (`[words][name]`) is such an object, whose words take no
+caret. A press by assistive technology, which has no pointer, opens any link at
+once too: until the actions have a key and are announced, nothing would tell
+the person that they appeared.
 
 - The actions (`src/preview/linkActions.ts`) leave the caret and the keyboard in
   the text. They sit in the margin right of the text, or where that is too
   narrow in the nearest blank space at the right that covers no words, or a
-  line away from the link: never on the link, beside it or on the end of a line.
-  They follow the link as the note scrolls or changes, and leave on any key, on
-  a press elsewhere, and with the link.
+  line away from the link: never on the link, beside it or on the end of a line,
+  and there on a side that covers no other link where there is one. They follow
+  the link as the note scrolls or changes, and leave on any key, on a press
+  elsewhere, and with the link.
+- Open link on a heading of the same note (`#deep-part`) scrolls to it, by the
+  name GitHub gives a heading (`headingFor`), and the caret stays in the link.
+  Where the note has no such heading, the app says so, as for a missing file.
+- Edit link takes the keyboard from the text before it opens and gives it back
+  itself as it closes. Left to the browser, the text gets the keyboard before
+  the dialog's `close` event, in Firefox with the caret at the note's start,
+  where the next letters went.
 - Edit link changes only the destination in the source. The words, their
   formatting and the title stay as written (`linkDestinationPatch` in
   `fluidProjection.ts`). An agent's edit made meanwhile moves the link, and the
@@ -2344,6 +2356,9 @@ caret, and those texts are edited another way.
   new address as its text too, and the dialog says so. It stays a bare address
   where Markdown links all of the new one, and gets brackets where it does not,
   such as for a file's path (`linkAddressPatch`).
+- An email address typed there is one whatever the link was before, with or
+  without `mailto:`, also with a subject or with another address after a comma
+  (`typedDestination`). A file whose name looks like one is written `./name`.
 - A link with inline code or a line break in its words offers only Open link: the
   editor holds such a link in parts.
 

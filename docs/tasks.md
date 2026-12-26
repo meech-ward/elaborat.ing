@@ -942,7 +942,13 @@ matters.
 - A link in a table or a component opens on a click and cannot be edited there.
   Offer Open link and Edit link on it too, with a source edit of its own.
 - Open link and Edit link in a note's Rendered view need a click or a tap. Give
-  the link at the caret a key.
+  the link at the caret a key, and have a screen reader say that they appeared.
+  Until then a press by assistive technology opens the link at once.
+- In a note's Rendered view, a link that names its address elsewhere in the note
+  (`[words][name]`) opens on a click, and neither it nor its words can be edited
+  there: the editor holds it as an object.
+- A link to a heading in another file (`plan.md#goals`) opens the file at its
+  top. Go to the heading, as a link to one in the same note does.
 - Paste in a note's Rendered view: pasted Markdown shows as escaped text, a
   pasted web table loses its cells, `<pre>` becomes one line of inline code,
   and in Chromium plain text that starts with blank lines, or has several in a
