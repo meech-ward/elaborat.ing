@@ -49,7 +49,7 @@ because the version history compares whole UTC days. It ends early when:
 - 100 or more characters were taken out. What was there before a large deletion
   is saved first, at most once in two seconds.
 - a person presses Save (`save_live_note` with `chosen`).
-- an agent reads the note, or gets its text in a conflict.
+- an agent of any member reads the note, or gets its text in a conflict.
 - someone links to the version in a reply.
 - any other version comes after it.
 
@@ -65,10 +65,16 @@ A version that took newer text had every number from `first_version` to
 `version`. Only the last one is stored, so asking for an earlier number finds
 nothing, and never other text. `private.link_version` finds the version that has
 it now and keeps it as it is; replies use it. Agents do not need it: what an agent
-has read stays, so its `base_version` is always there. The version history looks a
+has read stays, so its `base_version` is always there. `read_file` and the comment
+tools answer with the text of the very version that `save_live_note` kept, also when
+someone typed on before they read it. A restore never names a version that has other text
+by then: `append_live_note` looks for that
+exact number in the same transaction. The version history looks a
 version up by the number it listed, and if that is gone, by the numbers the
 version had. It then says that the version took newer text, and does not restore
-it before the person has looked again.
+it before the person has looked again. Version numbers are the project's revisions,
+so in a live note many are missing. The history says so, and marks the versions an
+agent saved (`list_agent_versions`).
 
 The change signal of a save that holds only typing has `quiet: true`. Nobody
 reads it yet. An app that ignores it pulls the newer text, as after any save.
@@ -100,9 +106,16 @@ on conflict (id) do update set enabled = true, owners = null;
 update private.live_settings set enabled = false;
 ```
 
+Before switching it on, wait until most people have an app that knows live
+versions. An older one works, but its version history cannot open a version that
+took newer text after the list was loaded, until the list is loaded again.
+
 Switched off, no room starts and nothing is added to one. Text already typed is
 still saved, and saving, moving, deleting and archiving work as before. Rooms
-stay, so everyone goes on where they were when it is switched on again.
+stay, so everyone goes on where they were when it is switched on again. A review
+can then still have suggestions without a place (below). The app shows them, and
+they can be rejected. An app from before does not show them, so with live editing
+off finishing the review declines them. Their words stay in that decision.
 
 ### Watching it
 
@@ -233,8 +246,11 @@ The database has what the live editor needs instead. The rules are at the top of
 
 A suggestion whose own words changed is `displaced`: kept with its words and up to
 32 characters from each side, never applied by guess, and decided like any other
-before the review can be finished. A decision is final: in a live note a decided
-suggestion cannot be sent again. The person who accepts is the author of the
+before the review can be finished. A review holds at most 256 suggestions, with and
+without a place together, so it can always follow its note. An accepted suggestion
+is final: in a live note it cannot be sent again, also not in a later review. A
+declined one cannot be sent again in the same review. In a later one it can, because
+an exported review can be imported again. The person who accepts is the author of the
 version, as for an ordinary note. While live editing is off, and for a note
 without a room, every answer is what it was, plus an empty `displaced`.
 
@@ -298,6 +314,15 @@ suggestion has other words by then, or someone decided it the other way, the
 choice is dropped and the person is told. Restoring a version is not kept over a
 reload.
 
+When someone changes words beside or inside a suggestion that is then accepted,
+their suggestion becomes a change of the text with the accepted words in it. If it
+does not fit there any more, it is set aside for them to look at. That takes their
+own device. Two people can put one suggestion in their own words at the same moment,
+and if both are accepted before the second one's device has seen the first accept,
+the words they share are in the note twice. The version history has the text from
+before. Someone who may no longer suggest still sees what others suggest, with
+their own unsent words marked as waiting.
+
 `session.test.ts` plays random games: several people and an agent type, lose
 requests and answers, reload and save from outside, and everyone must end with
 the same text and every word. `LIVE_GAMES_MS=120000 bun test ./src/features/collaboration`
@@ -305,8 +330,9 @@ plays each of
 the three kinds for two minutes. `liveGames.test.ts` in the suggestions folder
 does the same with suggestions, Accept and Decline, in a long note and a short one
 by turns, and also checks that no suggestion disappears without a decision, that
-an accepted one is in the text once and that each version names exactly the people
-who typed in it.
+an accepted one is in the text once, that accepting glues no words together, and that
+each version names exactly the people who typed in it. The one exception is two people
+who each reworded one suggestion, both stored when the first was accepted.
 Two minutes are about 150 of those games. That is too few after a change to
 `liveSession.ts`, `liveReview.ts` or `unsent.ts`: the faults it found last showed
 in one game of a thousand or more. Play for ten minutes in several processes then.

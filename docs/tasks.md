@@ -741,13 +741,14 @@ See the scope for exact evidence and remaining host-specific checks.
 
 ## Small things
 
-- The version history shows an agent's edit under the person it acts for, not the
-  agent's name: readers cannot select `agent_client_id`, and `list_file_authors`
-  names the agent of the current version only.
-- If live editing is switched off while a review still has suggestions whose own
-  text changed, the ordinary review panel does not show those, and Finish is
-  refused until all suggestions are declined. Settle such reviews first, or show
-  them in the panel.
+- The version history says that an agent made an edit only in a note that was
+  edited live, and not which agent: readers cannot select `agent_client_id`, and
+  `list_file_authors` names the agent of the current version only.
+- "Accepted suggestions" in the version history names who accepted them, not who
+  wrote the words. `note_review_decisions` has the suggestions, and the review
+  their authors, so a version could name both.
+- On a phone the full UTC time in the version history puts what made a version on
+  a second line. A shorter time in the list, with the full one inside, would fit.
 - "Wide drawings and diagrams" does not widen a project image on a line of its
   own. It needs a mark on those paragraphs from the renderer, not CSS alone.
 - A reader inside an embedded document loses their place when a reading

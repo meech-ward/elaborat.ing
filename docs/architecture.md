@@ -468,7 +468,8 @@ when transaction times and revision order differ. Individual saves show the
 author's current member name, else account id, or Deleted account, and a full
 UTC timestamp, and in a live note whether the version was typed live, restores or
 undoes another one, or is an accepted suggestion. An agent's edit is a version of
-its own, under the name of the person it acts for. History needs a connection and does not enter the offline cache.
+its own, under the name of the person it acts for, and in a live note marked as an
+agent's: `list_agent_versions` gives the numbers, never which agent. History needs a connection and does not enter the offline cache.
 
 Restore copies an individual save's content to the current file path through
 the normal local save and background sync, with both local revision and server
@@ -1089,7 +1090,8 @@ service key), then, as
 the person, calls `begin_account_deletion` (which refuses OAuth sessions too
 and counts the daily limit) and `delete_project` for each project they own,
 so those go for everyone through the same path as the project page. Only then
-does it delete the account with Auth's admin API, which ends its sessions and
+does it delete the account with Auth's admin API (tried up to three times, because
+Postgres ends it when a save of the same person waits for it), which ends its sessions and
 agent connections; the foreign keys remove its memberships and counters and
 leave its comments, file versions and threads with no author ("Deleted
 account"). A failure part way keeps the account, and trying again carries on.
