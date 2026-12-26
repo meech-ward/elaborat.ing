@@ -355,7 +355,7 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
       if #available(iOS 26, *) { browser.interactiveContentPopGestureRecognizer?.isEnabled = allowPop }
     }
     let standalone = (topViewController as? WebPage)?.standalone == true
-    let allowed = viewControllers.count > 1 && !standalone && (editor?.canLeave ?? true)
+    let allowed = viewControllers.count > 1 && !standalone && (editor?.canSwipeBack ?? true)
     interactivePopGestureRecognizer?.isEnabled = allowed
     if #available(iOS 26, *) { interactiveContentPopGestureRecognizer?.isEnabled = allowed && editor == nil }
   }

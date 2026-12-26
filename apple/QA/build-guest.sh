@@ -42,6 +42,8 @@ fi
 mkdir -p "$guest/s"
 cp mobile/.maestro/fixtures/c5-{comments,library,library-change,slow-library}.html "$guest/s/"
 cp apple/QA/c5-provider.html "$guest/s/"
+cp apple/QA/c5-opening.js "$guest/s/"
+sed 's|<head>|<head><script src="/s/c5-opening.js"></script>|' "$guest/index.html" > "$guest/s/c5-opening.html"
 cp "$guest/s/c5-library.html" "$guest/s/c5-startup.html"
 plutil -replace CFBundleDisplayName -string 'elaborat.ing QA' "$stage/apple/Configuration/Info.plist"
 plutil -insert NSAppTransportSecurity -json '{"NSAllowsLocalNetworking":true}' "$stage/apple/Configuration/Info.plist"

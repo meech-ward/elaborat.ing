@@ -1378,6 +1378,49 @@ final class Journeys: XCTestCase {
     }
   #endif
 
+  #if targetEnvironment(simulator) && GUEST_FIXTURE
+    func testSwipeWhileOpening() throws {
+      try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
+      try fixture("opening")
+      let guest = target("Start writing")
+      XCTAssertTrue(guest.waitForExistence(timeout: 30), app.debugDescription)
+      guest.tap()
+      let row = file("sketch.excalidraw")
+      XCTAssertTrue(row.waitForExistence(timeout: 15), app.debugDescription)
+      row.tap()
+      XCTAssertTrue(app.activityIndicators.firstMatch.waitForExistence(timeout: 8), app.debugDescription)
+      dragBack(to: 0.16)
+      XCTAssertTrue(app.activityIndicators.firstMatch.exists)
+      capture("opening-cancelled-swipe")
+      let delay = app.alerts["Still opening this file"]
+      XCTAssertTrue(delay.waitForExistence(timeout: 26), app.debugDescription)
+      XCTAssertTrue(delay.buttons["Return to files"].isHittable)
+      capture("opening-delayed")
+      delay.buttons["Keep waiting"].tap()
+      XCTAssertTrue(delay.waitForNonExistence(timeout: 5))
+      XCTAssertTrue(app.activityIndicators.firstMatch.exists)
+      dragBack(to: 0.85)
+      XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 6), app.debugDescription)
+      // The fixture releases the delayed read on cancel. Only the matching
+      // cancellation enables this failure on the next attempt.
+      row.tap()
+      let failure = app.alerts["Can’t open this file"]
+      XCTAssertTrue(failure.waitForExistence(timeout: 6), app.debugDescription)
+      XCTAssertTrue(failure.staticTexts["The drawing is temporarily unavailable."].exists)
+      capture("opening-failed")
+      failure.buttons["Return to files"].tap()
+      open("sketch.excalidraw")
+      XCTAssertTrue(target("More tools").waitForExistence(timeout: 18))
+    }
+  #endif
+
+  private func dragBack(to fraction: CGFloat) {
+    let window = app.windows.firstMatch
+    let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.43))
+    let end = window.coordinate(withNormalizedOffset: CGVector(dx: fraction, dy: 0.43))
+    start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.4)
+  }
+
   func testBackFromRenderedLink() {
     followRenderedLink(swipe: false)
   }
@@ -1487,17 +1530,11 @@ final class Journeys: XCTestCase {
     XCTAssertTrue(save.waitForNonExistence(timeout: 8))
     capture("rendered-link-destination")
     if swipe {
-      let window = app.windows.firstMatch
-      func drag(to fraction: CGFloat) {
-        let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.43))
-        let end = window.coordinate(withNormalizedOffset: CGVector(dx: fraction, dy: 0.43))
-        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.4)
-      }
-      drag(to: 0.16)
+      dragBack(to: 0.16)
       XCTAssertTrue(welcome.exists)
       XCTAssertFalse(save.exists)
       capture("rendered-link-cancel")
-      drag(to: 0.85)
+      dragBack(to: 0.85)
     }
     else {
       backFromEditor()

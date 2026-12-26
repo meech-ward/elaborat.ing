@@ -47,6 +47,13 @@ final class Editor: UIViewController {
     immersive ? .bottom : []
   }
   var canLeave: Bool { !session.focused && !session.overlay && state?.dirty == false }
+  // While a file is loading UIKit already offers Back. A completed edge
+  // swipe cancels that read in didShow. Keep sidebar changes locked until
+  // the editor has reported its draft state.
+  var canSwipeBack: Bool {
+    if !opened && openingFile != nil { return !session.focused && !session.overlay }
+    return canLeave
+  }
 
   init(_ session: Workbench, path: String, opening: UUID? = nil) {
     self.opening = opening
@@ -209,6 +216,7 @@ final class Editor: UIViewController {
     openingFile?.cancel()
     openingFile = nil
     openingTimeout?.cancel()
+    spinner.stopAnimating()
     delayAlert?.dismiss(animated: false)
   }
 
@@ -237,13 +245,28 @@ final class Editor: UIViewController {
   }
 
   private func showError(_ text: String) {
-    guard navigationController?.topViewController === self else { return }
     openingTimeout?.cancel()
     spinner.stopAnimating()
     clearPreview()
+    // A fast failure can arrive during the push, or while the user is
+    // deciding whether to finish an edge swipe. Only the final visible
+    // controller can present the alert.
+    if let transitionCoordinator,
+      transitionCoordinator.animate(
+        alongsideTransition: nil,
+        completion: { [weak self] _ in self?.presentOpenFailure(text) }
+      )
+    {
+      return
+    }
+    presentOpenFailure(text)
+  }
+
+  private func presentOpenFailure(_ text: String) {
+    guard navigationController?.topViewController === self else { return }
     if let delayAlert {
       self.delayAlert = nil
-      delayAlert.dismiss(animated: false) { [weak self] in self?.showError(text) }
+      delayAlert.dismiss(animated: false) { [weak self] in self?.presentOpenFailure(text) }
       return
     }
     let alert = UIAlertController(title: "Can’t open this file", message: text, preferredStyle: .alert)

@@ -171,6 +171,14 @@ the note using the installed scheme after termination and again during
 editing, then checks the native parent lists. This tests content routing
 independently of HTTPS account callbacks.
 
+Run `testSwipeWhileOpening` on a fresh phone simulator guest before
+opening the starter drawing. The fixture holds completion of the actual
+IndexedDB read. A short edge swipe must leave the spinner and the 20-second
+prompt intact. After Keep waiting, a completed swipe cancels the read.
+Only that cancellation releases the delayed result and enables the
+one-time error on retry. The next attempt must open the drawing. A tab
+that is already open skips the read, so use a fresh disposable guest.
+
 Use `testDocumentLinkWithDraft` to interrupt an unsaved Source edit with
 a second note’s link. It verifies the original draft, saves it and checks
 the text after launch. The rotation tests check the actual app window.
