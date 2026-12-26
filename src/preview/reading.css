@@ -183,6 +183,10 @@ html[data-embedded-document] .component-popup { max-height: 320px; }
   font-size: 11px;
   line-height: 16px;
 }
+/* Not text of the note: three clicks on the last line of a note that cannot be
+   edited would otherwise select from its end to here. */
+.component-popup,
+.component-popup-status { user-select: none; }
 .component-popup-status {
   position: absolute;
   width: 1px;

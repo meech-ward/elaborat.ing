@@ -177,13 +177,15 @@ test("Compare says so when the server deleted the note, instead of a diff", asyn
   const { fake, id } = await openProject(page, { "a.md": NOTE }, "a.md")
   await saveMyLine(page, fake)
   await changeOnServer(fake, id, "a.md", null)
-  const says = "a.md was deleted on another device after it was changed here, so its sync stopped."
+  const says = "a.md was deleted on another device and changed here, so its sync stopped."
   appErrors.expect(says)
+  // Until the server's changes are in, right after the save was refused.
+  appErrors.expect("a.md was deleted, renamed or moved on another device and changed here, so its sync stopped.")
   await reconnect(page, fake, says)
 
   await page.getByRole("button", { name: "Compare" }).click()
   const dialog = page.getByRole("dialog", { name: "Compare a.md" })
-  await expect(dialog).toContainText("The server no longer has a.md: it was deleted there. Your copy is still on this device.")
+  await expect(dialog).toContainText("a.md was deleted on another device. Your version is still on this device.")
   await expect(dialog.locator('[data-slot="text-diff"]')).toHaveCount(0)
   await dialog.getByRole("button", { name: "Close" }).click()
   await expect(dialog).toBeHidden()

@@ -6,7 +6,7 @@ export type SavedVersion = WorkspaceFile & { revision: string; savedContent: str
 
 /** What a conflict choice asks of the editor the file is open in. Editing goes on all the while. */
 export interface ChoosingEditor<Held> {
-  /** Finish edits still on their way (an open code block, a label, a drawing beside its code), so the text has them. */
+  /** Finish edits still on their way (an open code block, a label, a drawing beside its code), so the text has them. Keep mine can leave out what would take the keyboard: no copy is made from the text then. */
   finishEdits: () => Promise<void>;
   /** From now, edits are not kept on the device by themselves: they would go into the version being taken. */
   hold: () => void;

@@ -3,6 +3,7 @@ import { encodeBytes, hydrateLiveRoom, type LiveRead } from "../../shared/live-n
 import { fakeSupabase, person, signedIn, type FakeSupabase } from "./fake-supabase.ts"
 import { expect, test, type Page } from "./fixtures.ts"
 import { APP_URL } from "./urls.ts"
+import { showView } from "./views.ts"
 
 // The note editor does not use live text yet: a note opens and saves as
 // always, whether live editing is switched on or not. What it must do is save
@@ -12,6 +13,7 @@ test.describe.configure({ timeout: 60_000 })
 
 const OTHER = "7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f"
 const NOTE = "# Plan\n\nFirst paragraph.\n\nSecond paragraph.\n"
+const source = (page: Page) => page.locator(".monaco-editor:visible .view-lines, .touch-source:visible .cm-content").first()
 
 async function openNote(page: Page, live: boolean) {
   const fake = await fakeSupabase(page, { live })
@@ -20,8 +22,9 @@ async function openNote(page: Page, live: boolean) {
   await fake.server.remote(person.id).saveFiles(id, crypto.randomUUID(), [{ op: "put", path: "note.md", content: NOTE }])
   fake.server.share(id, OTHER, "editor")
   await signedIn(page)
-  await page.goto(new URL(`projects/${id}/note.md?view=source`, APP_URL).href)
-  await expect(page.locator(".monaco-editor:visible .view-lines").first()).toContainText("First paragraph.", { timeout: 15_000 })
+  await page.goto(new URL(`projects/${id}/note.md`, APP_URL).href)
+  await showView(page, "Source")
+  await expect(source(page)).toContainText("First paragraph.", { timeout: 15_000 })
   await expect(page.getByRole("status").filter({ hasText: "Synced" })).toBeVisible({ timeout: 15_000 })
   return { fake, id }
 }
@@ -35,9 +38,15 @@ async function typeLive(fake: FakeSupabase, id: string, before: string, words: s
 }
 /** Type at the end of the note and save it. */
 async function addAndSave(page: Page, words: string) {
-  await page.locator(".monaco-editor:visible .view-lines").first().click()
-  await page.keyboard.press("ControlOrMeta+End")
+  const edit = page.getByRole("button", { name: "Edit source", exact: true })
+  if (await edit.isVisible()) await edit.click()
+  await source(page).click()
+  // On an iPhone the source editor takes Command, whatever the test runs on.
+  const iPhone = await page.evaluate(() => navigator.userAgent.includes("iPhone"))
+  await page.keyboard.press(iPhone ? "Meta+End" : "ControlOrMeta+End")
   await page.keyboard.type(words)
+  // On a phone Save can come before the last key is in the text (docs/tasks.md).
+  await expect(source(page)).toContainText(words)
   await page.keyboard.press("ControlOrMeta+s")
 }
 const liveCalls = (fake: FakeSupabase) => fake.requests.filter((request) => /live/.test(new URL(request.url()).pathname)).length
@@ -53,14 +62,14 @@ for (const live of [false, true]) {
   })
 }
 
-test("a save beside someone who types live keeps both, in the file and in the editor", async ({ page }) => {
+test("a save beside someone who types live keeps both, in the file and in the editor", { tag: "@mobile-parity" }, async ({ page }) => {
   const { fake, id } = await openNote(page, true)
   await typeLive(fake, id, "First", "Typed live. ")
   await addAndSave(page, "Added here.")
   const both = `${NOTE.replace("First", "Typed live. First")}Added here.`
   await expect.poll(() => fake.server.content(id, "note.md"), { timeout: 15_000 }).toBe(both)
-  await expect(page.locator(".monaco-editor:visible .view-lines").first()).toContainText("Typed live. First paragraph.")
-  await expect(page.locator(".monaco-editor:visible .view-lines").first()).toContainText("Added here.")
+  await expect(source(page)).toContainText("Typed live. First paragraph.")
+  await expect(source(page)).toContainText("Added here.")
   await expect(page.getByRole("alert").filter({ hasText: "was changed on another device too" })).toHaveCount(0)
 })
 
@@ -69,7 +78,7 @@ test("the same passage changed live and here asks which to keep, and what was ty
   appErrors.expect("Changed in two places: choose which version to keep")
   const { fake, id } = await openNote(page, true)
   await typeLive(fake, id, "\n\nSecond", " Theirs.")
-  await page.locator(".monaco-editor:visible .view-lines").first().click()
+  await source(page).click()
   await page.keyboard.press("ControlOrMeta+a")
   await page.keyboard.type("# Plan\n\nMine instead.")
   await page.keyboard.press("ControlOrMeta+s")

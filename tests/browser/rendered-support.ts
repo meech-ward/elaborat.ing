@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test"
+import { expect, type Locator, type Page } from "@playwright/test"
 import { HARNESS_URL } from "./urls.ts"
 
 // Helpers for journeys on the rendered-note harness page. They observe the
@@ -51,7 +51,8 @@ export async function recordFrameMessages(page: Page) {
         const port = this.port1
         port.addEventListener("message", (event) => {
           const data = event.data
-          if (window.transactionGate.enabled && (window.transactionGate.everything || data?.kind === "fluid-transaction")) {
+          // Only what a frame says: React's scheduler has a channel of its own.
+          if (window.transactionGate.enabled && (data?.kind === "fluid-transaction" || (window.transactionGate.everything && typeof data?.kind === "string"))) {
             event.stopImmediatePropagation()
             window.transactionGate.held.push({ port, data })
             return
@@ -91,6 +92,17 @@ export async function revision(page: Page): Promise<Revision> {
   return page.evaluate(() => window.frameMessages.filter((message) => message.kind === "rendered").at(-1) as Revision)
 }
 
+/** Paste plain text where the keyboard is in an element of the frame. */
+export const pasteText = (target: Locator, text: string) =>
+  target.evaluate((element, text) => {
+    const clipboard = new DataTransfer()
+    clipboard.setData("text/plain", text)
+    const event = new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: clipboard })
+    // Firefox leaves the data out of an event a page makes.
+    Object.defineProperty(event, "clipboardData", { value: clipboard })
+    element.dispatchEvent(event)
+  }, text)
+
 /** Wait for the frame to acknowledge a revision newer than `mark` in the same session. */
 export async function accepted(page: Page, mark: Revision) {
   await page.waitForFunction(
@@ -107,7 +119,11 @@ export async function settled(page: Page) {
 
 /** Page coordinates of a visible character in a frame paragraph (measured, never set). */
 export async function point(page: Page, text: string, offset: number, selector = FRAME) {
-  const target = page.frameLocator(selector).locator("p").filter({ hasText: text }).first()
+  return pointIn(page, page.frameLocator(selector).locator("p").filter({ hasText: text }).first(), offset, selector)
+}
+
+/** Where the letter at `offset` in `target`'s text is on the page. */
+export async function pointIn(page: Page, target: Locator, offset: number, selector = FRAME) {
   await target.scrollIntoViewIfNeeded()
   const local = await target.evaluate((element, offset) => {
     const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
@@ -126,7 +142,7 @@ export async function point(page: Page, text: string, offset: number, selector =
       }
       remaining -= length
     }
-    throw new Error("That character is not in the paragraph")
+    throw new Error("That character is not in the text")
   }, offset)
   const frame = await page.locator(selector).boundingBox()
   return { x: frame!.x + local.x, y: frame!.y + local.y }

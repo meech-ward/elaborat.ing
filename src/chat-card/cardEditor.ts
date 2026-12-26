@@ -16,14 +16,15 @@
  */
 import { COMPONENT_CATALOG } from '../features/document/componentCatalog'
 import {
-  fluidPositionForSourceOffset,
-  fluidSourceOffsetForPosition,
+  fluidSelectionForSourceOffset,
+  fluidSourceSelection,
   prepareFluidTransaction,
   projectFluidSource,
   type FluidProjection,
 } from '../features/rendered/fluidProjection'
 import type { DocumentFormat } from '../features/document'
-import { FluidEditor } from '../preview/fluidEditor'
+import { clickToWrite } from '../preview/blankClick'
+import { FluidEditor, SELECTION_REFUSED } from '../preview/fluidEditor'
 import { readingTable } from './readingMarkup'
 import { parseImageReferences, type ImageReference } from '../features/images/referenceParser.ts';
 import { unified } from 'unified';
@@ -164,7 +165,15 @@ type Message =
   | { kind: 'edit-rejected'; message: string }
   | { kind: 'rendered' }
 
-type Point = { text: string; offset: number | null }
+/** A step to undo or redo: the note's text, and where the person was in it when the source has that place. */
+type Point = { text: string; offset?: number }
+
+/** The end of what is not the same in `now` as in `was`. */
+const changedTo = (was: string, now: string): number => {
+  let same = 0
+  while (same < Math.min(was.length, now.length) && was.at(-1 - same) === now.at(-1 - same)) same++
+  return now.length - same
+}
 
 const SESSION = 'chat-card'
 
@@ -239,14 +248,14 @@ export async function startCardEditor(options: CardEditorOptions): Promise<CardE
   const restore = async (from: Point[], to: Point[]) => {
     const point = from.pop()
     if (!point) return
-    to.push({ text: projection.text, offset: fluidSourceOffsetForPosition(projection, editor.view.state.selection.head) })
+    const was = projection.text
+    to.push({ text: was, offset: fluidSourceSelection(projection, editor.view.state.selection)?.head })
     projection = await project(point.text)
     revision++
     epoch++
     operation = 0
     group = ''
-    const position = point.offset == null ? null : fluidPositionForSourceOffset(projection, point.offset)
-    render(true, position == null ? undefined : { anchor: position, head: position })
+    render(true, fluidSelectionForSourceOffset(projection, point.offset ?? changedTo(was, point.text)) ?? undefined)
     change(projection.text !== original)
   }
 
@@ -261,7 +270,7 @@ export async function startCardEditor(options: CardEditorOptions): Promise<CardE
         message.syntax,
       )
       if (message.group !== group) {
-        undo.push({ text: before.text, offset: fluidSourceOffsetForPosition(before, message.before.head) })
+        undo.push({ text: before.text, offset: fluidSourceSelection(before, message.before)?.head })
         redo.length = 0
         group = message.group
       }
@@ -294,7 +303,7 @@ export async function startCardEditor(options: CardEditorOptions): Promise<CardE
         return
       case 'edit-rejected':
         notice(
-          message.message.includes('computed output')
+          message.message === SELECTION_REFUSED
             ? 'That selection includes an embed or other MDX. Change those in elaborat.ing.'
             : message.message,
         )
@@ -303,6 +312,8 @@ export async function startCardEditor(options: CardEditorOptions): Promise<CardE
   }
 
   const editor = new FluidEditor(mount, () => queueMicrotask(fillIslands), receive)
+  const closed = new AbortController()
+  clickToWrite(document, () => editor, closed.signal)
   render(true)
 
   return {
@@ -317,6 +328,7 @@ export async function startCardEditor(options: CardEditorOptions): Promise<CardE
       }
     },
     destroy() {
+      closed.abort()
       editor.destroy()
     },
   }

@@ -29,7 +29,8 @@ test('title, body and code edits serialize against each acknowledged compiled so
   store.beginRender('session-test', 3, { fromRevision: 2, draftId: 2, patches: [{ from: 25, to: 29, insertLength: 11 }] });
   const movedCode = { ...code, from: 52, to: 56 };
   store.finishRender([{ from: 25, to: 36, expected: 'Body edited' }, movedCode]);
-  expect(sent[2]).toEqual({ ...body(), ...movedCode, value: 'Code edited', revision: 3, draftId: 3 });
+  // Its editor still has the keyboard: refused as late, it comes again.
+  expect(sent[2]).toEqual({ ...body(), ...movedCode, value: 'Code edited', revision: 3, draftId: 3, open: true });
   store.beginRender('session-test', 4, { fromRevision: 3, draftId: 3, patches: [{ from: 52, to: 56, insertLength: 11 }] });
   store.finishRender([{ from: 25, to: 36, expected: 'Body edited' }, { from: 52, to: 63, expected: 'Code edited' }]);
   expect(store.recovery).toEqual([]);
@@ -166,5 +167,199 @@ test('a focused table edit stays pending through its acknowledgement while newer
   expect(store.cell(final, 'A|B!')).toMatchObject(selection);
   store.finishRender([final]);
   expect(states).toEqual([true, false]);
+  expect(store.recovery).toEqual([]);
+});
+
+test('a cell typed with formatting, now several texts, is given once with what was typed since', () => {
+  const store = new SourceDraftStore(() => {});
+  store.beginRender('session-test', 1); store.finishRender([region]);
+  expect(store.busy).toBe(false);
+  store.capture(region, { value: 'Body **x** ', start: 11, end: 11, focused: true, saved: 'Body **x**' }, 'Body', true);
+  store.queue({ ...body(), value: 'Body **x**', shortcut: true, caret: 11 }, 'Body **x** ', undefined, true);
+  expect(store.busy).toBe(true);
+  store.capture(region, { value: 'Body **x** y', start: 12, end: 12, focused: true, saved: 'Body **x** y' }, 'Body', true);
+  expect(store.beginRender('session-test', 2, { fromRevision: 1, draftId: 1, patches: [{ from: 20, to: 24, insertLength: 10 }] })).toBe('edit');
+  expect(store.takeSplit()).toMatchObject({ from: 20, to: 30, sent: 'Body **x** ', caret: 11, value: 'Body **x** y', focused: true });
+  expect(store.takeSplit()).toBeNull();
+  store.finishRender([]);
+  expect(store.busy).toBe(false);
+  expect(store.recovery).toEqual([]);
+  // A newer version from elsewhere is no edit from here.
+  expect(store.beginRender('session-test', 3)).toBeNull();
+});
+
+test('spaces around the words of a cell are not something to save', () => {
+  const store = new SourceDraftStore(() => {});
+  store.beginRender('session-test', 1); store.finishRender([region]);
+  store.capture(region, { value: ' Body ', start: 6, end: 6, focused: true, saved: 'Body' }, 'Body', true);
+  store.beginRender('session-test', 2); store.finishRender([]);
+  expect(store.recovery).toEqual([]);
+});
+
+/** A store with `texts` on the page, each `[from, text]` long, and what it says. */
+function open(texts: [number, string][] = [[20, 'Body']]) {
+  const sent: { value?: string; open?: boolean; from?: number; to?: number; expected?: string; revision: number }[] = [], pending: boolean[] = [];
+  const store = new SourceDraftStore(message => sent.push(message), now => pending.push(now));
+  const at = ([from, text]: [number, string]) => ({ from, to: from + text.length, expected: text, baseline: text });
+  store.beginRender('session-test', 1); store.finishRender(texts.map(at));
+  let revision = 1;
+  return {
+    store, sent, pending, at,
+    /** The keyboard is in `text` at `from`, which now says `value`. */
+    type: (from: number, text: string, value: string, focused = true, saved?: string) =>
+      store.capture(at([from, text]), { value, start: value.length, end: value.length, focused, saved }, text),
+    queue: (from: number, text: string, value: string) => store.queue({ ...body(revision), ...region, ...at([from, text]), value }),
+    /** The page answers the edit `draftId` of `text` at `from` with a version that has `written` there. */
+    answer: (draftId: number, from: number, text: string, written: string, now: [number, string][]) => {
+      const own = store.beginRender('session-test', revision + 1, { fromRevision: revision, draftId, patches: [{ from, to: from + text.length, insertLength: written.length }] });
+      revision++;
+      store.finishRender(now.map(at));
+      return own;
+    },
+    /** A version made elsewhere. */
+    change: (now: [number, string][], typedOn?: () => void) => {
+      store.beginRender('session-test', ++revision);
+      typedOn?.();
+      store.finishRender(now.map(at));
+    },
+  };
+}
+
+test('text in an open field is unsaved from its first letter until the note has it', () => {
+  const { store, sent, pending, type, queue, answer } = open();
+  type(20, 'Body', 'Body');
+  expect(pending).toEqual([]);
+  type(20, 'Body', 'Body a');
+  expect(pending).toEqual([true]);
+  queue(20, 'Body', 'Body a');
+  expect(sent).toMatchObject([{ value: 'Body a', open: true }]);
+  expect(answer(1, 20, 'Body', 'Body a', [[20, 'Body a']])).toBe('text');
+  expect(pending).toEqual([true, false]);
+  expect(store.get({ from: 20, to: 26, expected: 'Body a' })).toMatchObject({ value: 'Body a', focused: true });
+  expect(store.recovery).toEqual([]);
+});
+
+test('text typed while the text before it is on its way goes on in the version made with that', () => {
+  const { store, sent, pending, type, queue, answer } = open();
+  type(20, 'Body', 'Body a');
+  queue(20, 'Body', 'Body a');
+  type(20, 'Body', 'Body ab');
+  queue(20, 'Body', 'Body ab');
+  expect(sent).toHaveLength(1);
+  expect(store.going(region)).toBe('Body ab');
+  type(20, 'Body', 'Body abc');
+  answer(1, 20, 'Body', 'Body a', [[20, 'Body a']]);
+  // The next goes at once, to where the text is now, and the letter after it is still unsaved.
+  expect(sent[1]).toMatchObject({ value: 'Body ab', from: 20, to: 26, expected: 'Body a', revision: 2 });
+  expect(store.get({ from: 20, to: 26, expected: 'Body a' })).toMatchObject({ value: 'Body abc', focused: true });
+  answer(2, 20, 'Body a', 'Body ab', [[20, 'Body ab']]);
+  expect(pending).toEqual([true]);
+  expect(store.recovery).toEqual([]);
+});
+
+test('text left with more of it still to go is not called interrupted, and arrives', () => {
+  const { store, sent, pending, type, queue, answer } = open();
+  type(20, 'Body', 'Body a');
+  queue(20, 'Body', 'Body a');
+  type(20, 'Body', 'Body ab', false);
+  queue(20, 'Body', 'Body ab');
+  answer(1, 20, 'Body', 'Body a', [[20, 'Body a']]);
+  expect(sent[1]).toMatchObject({ value: 'Body ab', from: 20, to: 26, expected: 'Body a' });
+  expect(sent[1].open).toBeUndefined();
+  answer(2, 20, 'Body a', 'Body ab', [[20, 'Body ab']]);
+  expect(pending).toEqual([true, false]);
+  expect(store.get({ from: 20, to: 27, expected: 'Body ab' })).toBeUndefined();
+  expect(store.recovery).toEqual([]);
+});
+
+test('a change made elsewhere leaves what is typed in a field still on screen, and says what else it interrupted', () => {
+  // The field is still there, further down, and holds what was typed.
+  const { store, sent, type, queue, change } = open();
+  type(20, 'Body', 'Body a');
+  queue(20, 'Body', 'Body a');
+  change([[30, 'Body']], () => type(30, 'Body', 'Body a'));
+  expect(store.recovery).toEqual([]);
+  queue(30, 'Body', 'Body a');
+  expect(sent[1]).toMatchObject({ value: 'Body a', from: 30, revision: 2 });
+  // It has the text already.
+  change([[30, 'Body a']]);
+  expect(store.recovery).toEqual([]);
+  // Its text was changed there, and the field was made anew.
+  type(30, 'Body a', 'Body b');
+  change([[30, 'Else']]);
+  expect(store.recovery).toEqual([{ value: 'Body b', reason: 'A source update interrupted this draft.' }]);
+});
+
+test('text refused while its field is open is no longer on its way, until more is typed or the field is left', () => {
+  const { store, sent, pending, type, queue } = open();
+  type(20, 'Body', 'Body {');
+  queue(20, 'Body', 'Body {');
+  store.settle(1, 'rejected', 'Refused.');
+  expect(pending.at(-1)).toBe(false);
+  expect(store.recovery).toEqual([]);
+  expect(store.get(region)).toMatchObject({ value: 'Body {' });
+  type(20, 'Body', 'Body {a');
+  expect(pending.at(-1)).toBe(true);
+  type(20, 'Body', 'Body {', false);
+  queue(20, 'Body', 'Body {');
+  expect(sent).toHaveLength(2);
+  store.settle(2, 'rejected', 'Refused.');
+  expect(store.recovery).toEqual([{ value: 'Body {', reason: 'Refused.' }]);
+});
+
+test('while the note is only being prepared nothing is sent, and it goes with the next version', () => {
+  const { store, sent, pending, type, queue, at } = open();
+  store.setTakes('later');
+  store.beginRender('session-test', 1); store.finishRender([at([20, 'Body'])]);
+  type(20, 'Body', 'Body a');
+  queue(20, 'Body', 'Body a');
+  expect(sent).toEqual([]);
+  expect(pending).toEqual([true]);
+  store.setTakes('edits');
+  store.beginRender('session-test', 1); store.finishRender([at([20, 'Body'])]);
+  expect(sent).toMatchObject([{ value: 'Body a' }]);
+});
+
+test('text in a field of a note that became read-only is not waited for', () => {
+  const { store, pending, type, at } = open();
+  type(20, 'Body', 'Body a');
+  store.setTakes('none');
+  store.beginRender('session-test', 1); store.finishRender([at([20, 'Body'])]);
+  expect(pending).toEqual([true, false]);
+});
+
+test('half a number, and line breaks at the ends of a component\'s text, are not something to save', () => {
+  const { pending, type } = open([[20, '7'], [40, 'Text']]);
+  type(20, '7', '7.', true, '7');
+  type(40, 'Text', 'Text\n\n', true, 'Text');
+  expect(pending).toEqual([]);
+});
+
+test('a component\'s text that is several paragraphs now is given once, for the caret and what was typed since', () => {
+  const { store, type, queue } = open();
+  type(20, 'Body', 'One\n\nTwo');
+  queue(20, 'Body', 'One\n\nTwo');
+  type(20, 'Body', 'One\n\nTwo!');
+  expect(store.beginRender('session-test', 2, { fromRevision: 1, draftId: 1, patches: [{ from: 20, to: 24, insertLength: 10 }] })).toBe('text');
+  const paragraphs = [{ from: 21, to: 24, expected: 'One', baseline: 'One' }, { from: 26, to: 29, expected: 'Two', baseline: 'Two' }];
+  expect(store.takeSplit(paragraphs)).toMatchObject({ from: 20, to: 30, sent: 'One\n\nTwo', value: 'One\n\nTwo!', cell: false });
+  store.finishRender(paragraphs);
+  expect(store.recovery).toEqual([]);
+});
+
+test('a title typed where there was none goes on in the property made for it', () => {
+  const { store, sent, pending } = open([]);
+  const slots = [{ index: 0, element: 'Note', supported: true }], place = { from: 5, to: 5, expected: '' };
+  store.beginRender('session-test', 1, undefined, slots); store.finishRender([place]);
+  store.capture(place, { value: 'My', start: 2, end: 2, focused: true }, 'Note');
+  store.queue({ kind: 'component-value-edit', session: 'session-test', revision: 1, slot: 0, prop: 'title', value: 'My' }, 'My', place);
+  store.capture(place, { value: 'My title', start: 8, end: 8, focused: true }, 'Note');
+  expect(sent).toMatchObject([{ value: 'My', open: true }]);
+  expect(store.beginRender('session-test', 2, { fromRevision: 1, draftId: 1, patches: [{ from: 5, to: 5, insertLength: 11 }] }, slots)).toBe('edit');
+  const title = { from: 12, to: 16, expected: '"My"' };
+  expect(store.get(title, 'My')).toMatchObject({ value: 'My title', focused: true });
+  store.finishRender([{ ...title, baseline: 'My' }]);
+  expect(store.get(title)).toMatchObject({ value: 'My title', focused: true });
+  expect(pending).toEqual([true]);
   expect(store.recovery).toEqual([]);
 });

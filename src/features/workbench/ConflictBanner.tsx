@@ -10,7 +10,7 @@ import type { ConflictCopies } from "@/features/project-storage/fileStore";
 import type { ConflictChoice, ConflictResolution } from "@/features/project-storage/sync";
 import { drawingSvgForContent } from "./resources";
 import type { WorkspaceStore } from "./workspaceStore";
-import { choiceWords, conflictChoices, conflictWords, type DocumentConflict } from "./conflictWords";
+import { choiceWords, conflictChoices, conflictWords, missingWords, type DocumentConflict } from "./conflictWords";
 import { dialogError } from "./dialogMessages";
 import "./conflict.css";
 
@@ -112,6 +112,8 @@ export function ConflictBanner({ name, path, conflict, client, compareAs, orComp
         <CompareDialog
           name={name}
           path={comparing.path}
+          // The canvas has a name of its own: the diagram's code can still be on the server.
+          missing={missingWords(comparing.path === path ? name : comparing.path, conflict)}
           copies={comparing.copies}
           compareAs={comparing.compareAs}
           noun={noun}
@@ -127,9 +129,11 @@ export function ConflictBanner({ name, path, conflict, client, compareAs, orComp
 }
 
 /** The server's copy and this device's side by side, with the choices. */
-function CompareDialog({ name, path, copies, compareAs, noun, unsaved, resolving, error, onChoose, onClose }: {
+function CompareDialog({ name, path, missing, copies, compareAs, noun, unsaved, resolving, error, onChoose, onClose }: {
   name: string;
   path: string;
+  /** What to say when the server has no version of it. */
+  missing: string;
   copies: ConflictCopies;
   compareAs: CompareAs;
   noun: string;
@@ -152,7 +156,7 @@ function CompareDialog({ name, path, copies, compareAs, noun, unsaved, resolving
         <DialogTitle>Compare {name}</DialogTitle>
         <DialogDescription>
           {theirs === null
-            ? `The server no longer has ${name}: it was deleted there. Your copy is still on this device.`
+            ? missing
             : mine === null
               ? `${name} was deleted on this device, and changed on the server.`
               : compareAs.kind === "text"
