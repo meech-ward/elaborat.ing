@@ -17,6 +17,7 @@ import { registerTools, type ToolContext } from './index.ts'
 const PROJECT = '6f1c2d3e-4b5a-4c6d-8e7f-901a2b3c4d5e'
 const MEMBER = '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d'
 const MUTATION = '9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b'
+const FILE = '2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e'
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 type Answer = { data: unknown; error: unknown }
@@ -26,10 +27,12 @@ type Call = { rpc: string; args?: unknown } | { table: string; query: unknown[][
  * Records calls and answers each rpc or table with `answers[name]`, or throws
  * `failure`. Unanswered queries get what supabase-js gives for no rows.
  */
-function fakeSupabase(answers: Record<string, Answer>, failure?: Error) {
+function fakeSupabase(answers: Record<string, Answer | Answer[]>, failure?: Error) {
   const calls: Call[] = []
+  // Of a list, each call takes the next one.
+  const next = (name: string) => [answers[name]].flat().at(calls.filter((call) => name === ('rpc' in call ? call.rpc : call.table)).length - 1)
   const answer = (name: string, empty: unknown = null) =>
-    failure ? Promise.reject(failure) : Promise.resolve(answers[name] ?? { data: empty, error: null })
+    failure ? Promise.reject(failure) : Promise.resolve((Array.isArray(answers[name]) ? next(name) : answers[name] as Answer) ?? { data: empty, error: null })
   const supabase = {
     rpc(name: string, args?: Record<string, unknown>) {
       // What goes over the wire: JSON drops keys whose value is undefined.
@@ -57,7 +60,7 @@ function fakeSupabase(answers: Record<string, Answer>, failure?: Error) {
 async function callTool(
   name: string,
   args: Record<string, unknown> = {},
-  answers: Record<string, Answer> = {},
+  answers: Record<string, Answer | Answer[]> = {},
   failure?: Error,
 ): Promise<{ result: CallToolResult; calls: Call[] }> {
   const { supabase, calls } = fakeSupabase(answers, failure)
@@ -119,14 +122,18 @@ const CASES: [string, Record<string, unknown>, Call[], Record<string, Answer>?][
       {
         table: 'project_files',
         query: [
-          ['select', 'path, content, kind, asset, version, updated_at'],
+          ['select', 'id, path, content, kind, asset, version, updated_at'],
           ['eq', 'project_id', PROJECT],
           ['eq', 'path', 'notes/plan.md'],
           ['maybeSingle'],
         ],
       },
+      { rpc: 'save_live_note', args: { project_id: PROJECT, file_id: FILE } },
     ],
-    { project_files: { data: { path: 'notes/plan.md', content: '# Plan', version: 3 }, error: null } },
+    {
+      project_files: { data: { id: FILE, path: 'notes/plan.md', content: '# Plan', version: 3 }, error: null },
+      save_live_note: { data: { status: 'saved', version: 3 }, error: null },
+    },
   ],
   ['rename_project', { project_id: PROJECT, title: 'Plans' }, [
     { rpc: 'rename_project', args: { project_id: PROJECT, title: 'Plans' } },
@@ -221,9 +228,10 @@ Deno.test('the tests cover every tool the server lists', async () => {
     const { tools } = await client.listTools()
     // search is tested in search.test.ts, show_file, preview_component,
     // create_and_show, update_and_show and card_embed in fileView.test.ts, draw in draw.test.ts,
-    // append_to_note in appendToNote.test.ts, the comment tools in comments.test.ts, and open_panel,
+    // append_to_note in appendToNote.test.ts, edit_note in liveNotes.test.ts, the comment tools in comments.test.ts, and open_panel,
     // panel_pass and panel_origins in panel.test.ts.
     const tested = [
+      'edit_note',
       ...CASES.map(([name]) => name),
       'create_project',
       'open_panel',
@@ -310,6 +318,34 @@ Deno.test('category name limits count Unicode characters rather than UTF-16 unit
     assert(refused.result.isError)
     assertEquals(refused.calls, [])
   }
+})
+
+Deno.test('read_file reads a note again when what people typed became a new version, and works without that', async () => {
+  const read: Answer = { data: { id: FILE, path: 'notes/plan.md', content: '# Plan', version: 3 }, error: null }
+  const args = { project_id: PROJECT, path: 'notes/plan.md' }
+  const names = (calls: Call[]) => calls.map((call) => ('rpc' in call ? call.rpc : call.table))
+  const typed = await callTool('read_file', args, { project_files: read, save_live_note: { data: { status: 'saved', version: 4 }, error: null } })
+  assertEquals(names(typed.calls), ['project_files', 'save_live_note', 'project_files'])
+  const refused = await callTool('read_file', args, { project_files: read, save_live_note: { data: null, error: { code: 'PT429', message: 'Too many' } } })
+  assertEquals(names(refused.calls), ['project_files', 'save_live_note'])
+  assertEquals(refused.result.structuredContent, { path: 'notes/plan.md', content: '# Plan', version: 3 })
+  const drawing = await callTool('read_file', { ...args, path: 'a.excalidraw' }, { project_files: read })
+  assertEquals(names(drawing.calls), ['project_files'])
+})
+
+Deno.test('read_file gives the very text its version number stays with, when someone types on while it reads', async () => {
+  const file = (version: number, content: string): Answer => ({ data: { id: FILE, path: 'notes/plan.md', content, kind: 'text', asset: null, version, updated_at: '2026-01-05T12:00:00Z' }, error: null })
+  const { result, calls } = await callTool('read_file', { project_id: PROJECT, path: 'notes/plan.md' }, {
+    project_files: [file(3, '# Plan'), file(5, '# Plan, typed on, and on')],
+    save_live_note: { data: { status: 'saved', version: 4 }, error: null },
+    file_versions: { data: { path: 'notes/plan.md', content: '# Plan, typed on', kind: 'text', asset: null, version: 4, updated_at: '2026-01-05T11:59:00Z' }, error: null },
+  })
+  // Version 5 is still being typed in, and soon has another number.
+  assertEquals(result.structuredContent, { path: 'notes/plan.md', content: '# Plan, typed on', kind: 'text', asset: null, version: 4, updated_at: '2026-01-05T11:59:00Z' })
+  assertEquals(calls.at(-1), {
+    table: 'file_versions',
+    query: [['select', 'path, content, kind, asset, version, updated_at:created_at'], ['eq', 'project_id', PROJECT], ['eq', 'file_id', FILE], ['eq', 'version', 4], ['maybeSingle']],
+  })
 })
 
 Deno.test('write_file without base_version sends a create', async () => {

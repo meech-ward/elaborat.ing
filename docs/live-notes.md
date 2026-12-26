@@ -1,0 +1,400 @@
+# Live notes
+
+Several people and agents change one note at the same time, and every change
+stays. This page says what is built, what is switched off, and what comes next.
+
+A live note is an ordinary Markdown or MDX file. What people type in it becomes
+file versions by itself. Nobody opens or closes anything, and being live refuses
+nothing: saves, renames, moves, deletes, archiving and agent tools work, with the
+version check they always had.
+
+| Part | State |
+| --- | --- |
+| Database: rooms, the switch, the job, presence | Built. Live editing is off until one row turns it on |
+| Version history: one stretch of typing is one version | Built. The version history names stretches, restores and accepted suggestions |
+| Suggestions that follow a note people edit | Built in the database, the function and the client library. **The app does not use it** |
+| `live-notes` Edge Function | Built. Answers `off` while live editing is off |
+| Agent tools: `edit_note`, and saves that keep what others type | Built. `edit_note` works on the saved file while live editing is off |
+| Project sync: a save from this device that meets typed text | Built. Does nothing special while live editing is off |
+| Browser client library (`src/features/collaboration/`, `src/features/suggestions/live*.ts`) | Built and tested. **The app does not use it** |
+| Live editing and live suggestions in the note editor, presence in the app | Not built |
+
+So in the app every note is edited as before: drafts stay on the device until
+Save. Turning live editing on changes nothing in the app's editor yet. Only an
+agent's `edit_note` starts a room then.
+
+## The database
+
+The rules are at the top of `supabase/schemas/live_notes.sql`, and
+`supabase/tests/database/live_notes.test.sql` tests them. In short: a note's room
+holds its text as a Yjs document beside the file. What people type becomes a file
+version when the app asks for one, before anything replaces the text, before the
+project is archived, and at the latest about two minutes later by a job
+(`sweep-live-notes`, once a minute). A save made outside the room waits until the
+room has taken it in.
+
+Several people can type before one version is made. Its `author_id` is whoever
+typed last, and the others are in `file_version_coauthors`, so the version
+history names everyone. It names people for the whole version, not for each
+passage. `list_file_authors`, which an agent's `list_files` shows, still names
+only whoever typed last.
+
+### Versions of typing
+
+One stretch of typing is one version. While it lasts, each save gives the note's
+newest version the newer text and the newer number (`save_live_text`). A stretch
+lasts up to ten minutes, without a pause of five, and never crosses midnight UTC,
+because the version history compares whole UTC days. It ends early when:
+
+- 100 or more characters were taken out. What was there before a large deletion
+  is saved first, at most once in two seconds.
+- a person presses Save (`save_live_note` with `chosen`).
+- an agent of any member reads the note, or gets its text in a conflict.
+- someone links to the version in a reply.
+- any other version comes after it.
+
+An agent's edit, a restore, an undone agent edit and an accepted suggestion each
+have a version of their own with only that change in it.
+
+`file_versions` says how a version came about in `origin`: `save`, `automatic`
+(typing nobody saved by hand), `restore` and `revert` (with the version they were
+about in `origin_version`) and `review`. `started_at` is when the typing began.
+The coauthors are everyone who typed in the whole stretch.
+
+A version that took newer text had every number from `first_version` to
+`version`. Only the last one is stored, so asking for an earlier number finds
+nothing, and never other text. `private.link_version` finds the version that has
+it now and keeps it as it is; replies use it. Agents do not need it: what an agent
+has read stays, so its `base_version` is always there. `read_file` and the comment
+tools answer with the text of the very version that `save_live_note` kept, also when
+someone typed on before they read it. A restore never names a version that has other text
+by then: `append_live_note` looks for that
+exact number in the same transaction. The version history looks a
+version up by the number it listed, and if that is gone, by the numbers the
+version had. It then says that the version took newer text, and does not restore
+it before the person has looked again. Version numbers are the project's revisions,
+so in a live note many are missing. The history says so, and marks the versions an
+agent saved (`list_agent_versions`).
+
+The change signal of a save that holds only typing has `quiet: true`. Nobody
+reads it yet. An app that ignores it pulls the newer text, as after any save.
+
+On December 26, 2026, a simulated hour of three people writing without a break
+made 7 versions on a local database, and 6 with pauses. With agents, saves by
+hand, accepted suggestions and large deletions in between it made 29. Each version
+restored to its exact text and named exactly the people who typed in it.
+
+### Counting
+
+A version counts towards the 300 saves a minute of the person whose app or agent
+asked for it. Every edit of an agent makes one, so each counts for the person it
+acts for. Versions the job makes, and those made just before someone else's
+change, count for nobody.
+
+### Turning it on and off
+
+One row in the database, no deployment. Without a row it is off.
+
+```sql
+-- on for the projects some people own; their members get it too
+insert into private.live_settings (enabled, owners) values (true, array['<user id>']::uuid[])
+on conflict (id) do update set enabled = true, owners = excluded.owners;
+-- on for everyone
+insert into private.live_settings (enabled) values (true)
+on conflict (id) do update set enabled = true, owners = null;
+-- off
+update private.live_settings set enabled = false;
+```
+
+Before switching it on, wait until most people have an app that knows live
+versions. An older one works, but its version history cannot open a version that
+took newer text after the list was loaded, until the list is loaded again.
+
+Switched off, no room starts and nothing is added to one. Text already typed is
+still saved, and saving, moving, deleting and archiving work as before. Rooms
+stay, so everyone goes on where they were when it is switched on again. A review
+can then still have suggestions without a place (below). The app shows them, and
+they can be rejected. An app from before does not show them, so with live editing
+off finishing the review declines them. Their words stay in that decision.
+
+### Watching it
+
+`stuck` should be 0, and `unread` is 0 unless the earlier build ran there (below).
+
+```sql
+select count(*) as rooms,
+  count(*) filter (where sequence > saved_sequence and unsaved_since < now() - interval '5 minutes') as stuck,
+  count(*) filter (where prepared_source is null and sequence > 0) as unread,
+  max(octet_length(snapshot)) as largest
+from private.live_notes;
+select status, count(*) from cron.job_run_details d join cron.job j using (jobid)
+where j.jobname = 'sweep-live-notes' and d.start_time > now() - interval '1 hour' group by 1;
+```
+
+### Databases that ran the first build
+
+The migration keeps their rooms, and nobody has to finish a live note first. The
+job then folds each room whose text the database knows: text that is in no
+version becomes one, also while live editing is off. A room whose text is only in
+its Yjs document stays until live editing is on and an editor opens the note: the
+`live-notes` function gets the document as `earlier` from `read_live_note` and
+passes its text to `save_earlier_live_note`. Until then the note can be read,
+saved and moved, but deleting it is a conflict. Text that a newer save has
+overtaken goes into the history and does not replace that save.
+
+A mutation id is now unique for a file, no longer for a session. Clients make a
+new one for each change. If this finds a row, the migration stops without
+changing anything, and the older of the two receipts has to be deleted first:
+
+```sql
+select file_id, mutation_id from private.live_note_updates group by 1, 2 having count(*) > 1;
+```
+
+### Two things at once
+
+Every function locks in one order: the person's counters, the project's row, the
+accounts of the people whose text is saved, then the room.
+`supabase/tests/database/two_at_once.test.sql` checks with real second
+connections that a person's save beside their own review decision, an agent's edit
+beside a save, and deleting an account while its text is being saved all wait for
+each other and do not deadlock. It also has typing, accepting, declining and
+moving suggestions against each other, and a version that takes newer text while
+someone links to it or an agent reads it. Checked on December
+25, 2026 with two connections on a local database, each pair in the order given,
+and then with everything at once for 60 seconds:
+
+| First | Second | Answer to the second |
+| --- | --- | --- |
+| A save, delete or move with new text over typed text | An edit | Applied. The first is a conflict that holds the typed text |
+| An outside save | An edit | `behind`: take the save in, then try again |
+| An edit | A save, or an agent's delete | A conflict that holds the edit |
+| Archive | An edit | `55000`, and what was typed before is a version |
+| An edit | Archive | Archived, with the edit in the version |
+| An edit | An edit from the same sequence | `retry` |
+| A start | A start | `false`: join the room that is there |
+| The job | A save, Save or an edit | Waits for the job, then as usual |
+| A save or an edit | The job | The job passes that project by until the next minute |
+| Deleting an account | The job | The job passes that person's projects by until the next minute |
+| Delete, folding or starting again | An edit | `PT409`, `live_changed` |
+
+There was no deadlock, every word that was answered as typed or saved was in the
+files once, and the project's size was right.
+
+## The function
+
+`supabase/functions/live-notes/` reads and writes the Yjs documents. Its code is
+`supabase/functions/_shared/liveNotes.ts`, which takes the database as an
+argument, so tests run the same code against the rules in memory. What it does with
+suggestions and versions is in `_shared/liveReviews.ts`. It has these actions:
+
+| Action | Who | What it does |
+| --- | --- | --- |
+| `open` | Members | Returns the room. The first editor to ask starts it. A save made outside is taken in |
+| `update` | Editors, not agents | Adds one tab's typing |
+| `edit` | Editors and their agents | Changes exact passages where they stand now, and saves one version for an agent |
+| `restore`, `revert` | Editors, not agents | Brings a version back, or undoes one that an agent saved, as one edit of the newest text |
+| `accept` | Editors, not agents | Puts suggestions into the note, all of them or none |
+| `rebase_review` | Anyone who can comment, not agents | Moves the note's open review to its newest version |
+
+`accept` names the version of the review the person saw. If the review changed
+since, nothing is accepted and the answer is the error `review`. If one of the
+suggestions has no place in the newest text any more, it is `passage`. `revert`
+keeps what others wrote since, and is `passage` too when the text it would undo
+was changed again.
+
+In an archived project `open` shows what was saved last and takes nothing in.
+When others keep changing the note first, a request tries six times with a short
+random wait between, and then answers `busy`.
+
+It calls the database with the person's own token. Only the functions that store
+a checked document use the service role, and those check the person's current
+access again. Each change carries an id: sent again after a lost answer, it is
+answered with the first answer and added once. Each Yjs client id belongs to the
+first person, or agent acting for a person, who writes with it.
+
+A room holds up to 2 MiB of text. When its history is full, the next editor
+starts a new document from the same text.
+
+### People who were removed
+
+A removed member can read, save and send nothing from that moment. Someone who
+had the note open still hears its Realtime signal until their token is refreshed,
+at most an hour with the configured token life, because Realtime checks access
+when a channel is joined and when it gets a new token. A signal holds a message
+id, the room's id and a number, never text. It does show that someone is typing,
+and when. The editor must leave the channel when the person's role changes.
+
+## Suggestions
+
+In the app a suggestion still belongs to the version it was made for, so accepting
+it over text that others typed since is a conflict, as it is after any save. The
+refusal also undoes the version it had just made of that text, so the app then
+asks for the version by itself, and a reload shows what changed.
+
+The database has what the live editor needs instead. The rules are at the top of
+`supabase/schemas/note_reviews.sql`, and `live_reviews.test.sql` tests them:
+
+| Function | Who calls it | What it does |
+| --- | --- | --- |
+| `rebase_note_review` | The service, for anyone who can comment | Moves an open review to the note's newest version. Only places can change |
+| `accept_live_suggestions` | The service, for an editor, never an agent | The text, its version, the review and the decision, in one transaction or not at all |
+| `get_note_review` with `suggestion_ids` | Members | Also says what was decided about those |
+| `save_note_review` | Commenters | In a live note a review can be added to while its text is older than the note |
+| `decide_note_review` | Editors | In a live note a commenter can also decline a suggestion of their own |
+
+`shared/suggestion-placement.ts` finds the places, in the function and in the app.
+
+A suggestion whose own words changed is `displaced`: kept with its words and up to
+32 characters from each side, never applied by guess, and decided like any other
+before the review can be finished. A review holds at most 256 suggestions, with and
+without a place together, so it can always follow its note. An accepted suggestion
+is final: in a live note it cannot be sent again, also not in a later review. A
+declined one cannot be sent again in the same review. In a later one it can, because
+an exported review can be imported again. The person who accepts is the author of the
+version, as for an ordinary note. While live editing is off, and for a note
+without a room, every answer is what it was, plus an empty `displaced`.
+
+## Agents
+
+`edit_note` replaces exact passages of a `.md` or `.mdx` note. Each expected
+passage must occur once in the current text. If any does not, nothing is saved.
+
+| Tool | A note that is live |
+| --- | --- |
+| `read_file` | Saves what was typed first, so the answer has it |
+| `write_file`, `save_files`, `move_file`, `update_and_show` | What people changed since `base_version` is kept beside the new content. The result names the note under `merged` |
+| `append_to_note` | Adds to the end of the note as it is then |
+| `delete_file` | A conflict when text was typed that the agent has not read |
+
+A passage changed on both sides is a conflict, and nothing in that request is
+saved. Every other file, and every note while live editing is off, has the
+version check it always had. Agents cannot send document updates and cannot
+announce themselves: they show as editing when they save.
+
+## Saves from this device, and older apps
+
+When a save is refused because a note's version moved on, the database adds
+`live: true` to that conflict if live editing is on and the note has a room. The
+project sync then puts both changes together (`shared/text-merge.ts`,
+`src/features/project-storage/liveMerge.ts`) and saves again, up to six times in
+one sync. A passage changed on both sides stays a conflict for the person. A note
+deleted on this device comes back with what others typed.
+
+An app or agent connection from before does not know `live` and sees the
+ordinary conflict, with the typed text in it. Its saves, moves and deletes work
+as before.
+
+## The client library
+
+Nothing in the app imports it. It is here with its tests for the editor that
+comes next.
+
+| File | What it does |
+| --- | --- |
+| `session.ts` | One tab's copy of a note: typing, incoming changes, undo, batches |
+| `connection.ts` | When to send, read and make a version: after 10 seconds without typing, and at the latest after 60 |
+| `journal.ts`, `recovery.ts` | Text that has not arrived, in IndexedDB, and how another tab or a later visit picks it up |
+| `remote.ts` | The calls to the function and the database |
+| `mode.ts` | Live, or a private draft until Save |
+| `kept.ts` | A passage that others changed too: where the person's own words belong now |
+| `decisions.ts` | Restore a version, or undo one, once however often the request is sent |
+
+Suggestions are in `src/features/suggestions/`:
+
+| File | What it does |
+| --- | --- |
+| `liveSession.ts` | One person's view of the note's review: it follows the text, stores what they suggest, accepts and declines |
+| `liveReview.ts` | How two states of a review are put together. No I/O |
+| `unsent.ts` | Suggestions, Accept and Decline that the server has not confirmed, in this browser |
+| `liveRemote.ts` | The calls, and `liveReviewSource`, which ties a review to a live session |
+
+Accept and Decline survive a reload, a closed tab and being offline. Before one is
+sent again the server is asked what was decided, so it happens once. If the
+suggestion has other words by then, or someone decided it the other way, the
+choice is dropped and the person is told. Restoring a version is not kept over a
+reload.
+
+When someone changes words beside or inside a suggestion that is then accepted,
+their suggestion becomes a change of the text with the accepted words in it. If it
+does not fit there any more, it is set aside for them to look at. That takes their
+own device. Two people can put one suggestion in their own words at the same moment,
+and if both are accepted before the second one's device has seen the first accept,
+the words they share are in the note twice. The version history has the text from
+before. Someone who may no longer suggest still sees what others suggest, with
+their own unsent words marked as waiting.
+
+`session.test.ts` plays random games: several people and an agent type, lose
+requests and answers, reload and save from outside, and everyone must end with
+the same text and every word. `LIVE_GAMES_MS=120000 bun test ./src/features/collaboration`
+plays each of
+the three kinds for two minutes. `liveGames.test.ts` in the suggestions folder
+does the same with suggestions, Accept and Decline, in a long note and a short one
+by turns, and also checks that no suggestion disappears without a decision, that
+an accepted one is in the text once, that accepting glues no words together, and that
+each version names exactly the people who typed in it. The one exception is two people
+who each reworded one suggestion, both stored when the first was accepted.
+Two minutes are about 150 of those games. That is too few after a change to
+`liveSession.ts`, `liveReview.ts` or `unsent.ts`: the faults it found last showed
+in one game of a thousand or more. Play for ten minutes in several processes then.
+
+## Deploying
+
+On a database that ran the first build, first count the notes whose live text
+nobody has read. This works before and after the migration:
+
+```sql
+select count(*) from private.live_notes where prepared_source is null and sequence > 0;
+```
+
+While it is not 0, those notes cannot be deleted as long as live editing is off,
+and the conflict does not say why. That is on purpose, because their text is in
+no version. Plan to switch live editing on there and have an editor open them.
+
+Functions first, then migrations, then the app, then `mcp-server`, as the deploy
+workflow does. Every step in between is safe to stay in while live editing is
+off. While it is on, typing waits on the device between the first two steps,
+because the function tells the database how much a change took out and an older
+database does not know that. Without the `live-notes`
+function, `edit_note` changes the saved file. Where the first build of live
+editing ran, its live view stops working once the migration is in, until the
+new function and app are there.
+
+## Testing it
+
+The stand-in for Supabase in the browser tests (`tests/browser/fake-supabase.ts`) has live notes that run the function's own
+code. They are off as on a server. `fakeSupabase(page, { live: true })` turns them
+on for one test, and `ELABORATING_BROWSER_TEST_LIVE=1` for every test that does
+not say. The function's Deno tests need
+`--allow-env=PRODUCTION,NODE_ENV,FORCE_COLOR,NO_COLOR,COLORTERM,TERM`, because Yjs
+reads those names when it loads; CI passes them.
+
+`tests/browser/live-notes.spec.ts` checks that a note opens and saves without any
+live request, that a save beside someone who types live keeps both, and what the
+version history shows of a live note.
+
+On December 25, 2026, 104 calls were made to a local database and to the fakes in
+the same order: reading, starting, typing, agent edits, presence, saves, moves,
+deletes, archiving, the switch, and people without access. The answers were the
+same, field by field. The project sync of the app before this change, with its
+own tests, also ran against the new server. On December 26, 108 more calls were
+compared the same way, with the same answers: versions of typing, reviews, accepting
+and declining, restoring and undoing. The review and history code of the app before
+this change also worked against that database. It cannot open a version that took
+newer text after its list was loaded, until the list is loaded again.
+
+Not checked yet: the deployed function on a hosted project, real Realtime
+delivery, and phones. The first build's staging results do not count for this one.
+
+## What comes next
+
+1. The ordinary note editor on live text, in Source and Rendered, with live
+   suggestions, who is here, a private draft until Save as a choice, and recovery of unsent text.
+2. Signing out and removing a device's data must then cover the library's own
+   IndexedDB database, `elaborating-live-notes`, and the unsent suggestions in
+   local storage (`elaborating:unsent-suggestions:`).
+3. Checks on a hosted project with two computers, a phone and an agent, then
+   switching it on for some owners, then for everyone.
+4. When `unread` is 0 everywhere, the parts for the first build can be removed.
+
+References: [Yjs updates](https://docs.yjs.dev/api/document-updates),
+[Supabase Broadcast](https://supabase.com/docs/guides/realtime/broadcast).

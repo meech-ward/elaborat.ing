@@ -17,8 +17,8 @@ select ok(
 
 select policies_are(
   'realtime', 'messages',
-  array['People can receive change signals for projects they can read'],
-  'The only policy on realtime.messages lets people receive change signals'
+  array['People can receive change signals for projects they can read', 'People can receive live signals for readable notes'],
+  'Realtime policies grant receipt of project and live-note signals only'
 );
 
 select function_privs_are(
