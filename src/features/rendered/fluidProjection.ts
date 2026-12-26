@@ -967,9 +967,11 @@ function inlineSource(
         Array.from(spaces, (char) => `&#${char.codePointAt(0)};`).join(""),
       );
     }
-    output += original
-      ? preserve!.text.slice(original.from, original.to)
-      : encoded;
+    const source = original && preserve!.text.slice(original.from, original.to);
+    // Code on more than one line goes on one: it keeps spaces at the start of
+    // a line, and its list or quote may put others before each when written.
+    const wrapped = source !== undefined && /[\r\n]/.test(source) && node.marks.some((mark) => mark.type.name === "code");
+    output += source === undefined || wrapped ? encoded : source;
   });
   transition(end);
   return output;
