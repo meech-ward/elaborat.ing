@@ -41,6 +41,7 @@ import {
   keepingEmptyParagraphs,
   endingBreak,
   headingFrom,
+  taskFrom,
   lineBreakEnter,
   nestedStartEnter,
   quoteStartEnter,
@@ -136,7 +137,7 @@ const mapSelection = ({ anchor, head }: Selection, mapping: Mapping): Selection 
 });
 /** The text of a document, with a mark for each line break and island in it. */
 const textOf = (doc: PMNode) => doc.textBetween(0, doc.content.size, undefined, (leaf) => (leaf.type === fluidSchema.nodes.hard_break ? "\n" : "￼"));
-/** The notice for an edit that would delete or type over text with an island among it. */
+/** The notice for an edit that would lose an island: a cut of one, or a change the browser made by itself. */
 export const SELECTION_REFUSED = "This selection includes a drawing, table or component. Change it in Source.";
 /** The document `tr` makes without the empty line its caret is on. */
 const withoutLine = ({ doc, selection: { $from } }: Transaction) => new Transform(doc).delete($from.before(), $from.after()).doc;
@@ -314,10 +315,20 @@ function listItemView(
     box.setAttribute("aria-label", current.firstChild?.textContent.trim() || "Task");
   };
   show();
+  // Ticked with the pointer while someone writes, the box leaves them the
+  // keyboard, and their caret where it was.
+  let writing = false;
+  holder.addEventListener("mousedown", (event) => {
+    writing = view.hasFocus();
+    if (writing) event.preventDefault();
+  });
   box.addEventListener("change", () => {
     const pos = getPos();
     if (!view.editable || pos === undefined) return show();
     view.dispatch(view.state.tr.setNodeMarkup(pos, undefined, { ...current.attrs, checked: box.checked }).setMeta("uiEvent", "tick"));
+    // A click beside the box focuses it all the same.
+    if (writing && !view.hasFocus()) view.focus();
+    writing = false;
   });
   // Undo and redo work from the box as from the text.
   box.addEventListener("keydown", (event) => {
@@ -340,13 +351,27 @@ function listItemView(
   };
 }
 
-function objects(doc: PMNode): string {
-  const ids: string[] = [];
-  doc.descendants((node) => {
-    if (node.type.name === "object" || node.type.name === "inline_object")
-      ids.push(node.attrs.id);
+/** The islands of a document: which, and where. */
+function objects(doc: PMNode): Array<{ id: string; pos: number }> {
+  const found: Array<{ id: string; pos: number }> = [];
+  doc.descendants((node, pos) => {
+    if (node.type.name === "object" || node.type.name === "inline_object") found.push({ id: node.attrs.id, pos });
   });
-  return JSON.stringify(ids);
+  return found;
+}
+/**
+ * Whether `tr` leaves the note's islands as they are, but for those in the
+ * selection it replaces: Backspace, a letter or a paste over a selection
+ * takes out what is in it. A browser's own change of the page that loses any
+ * other is not the person's edit. A cut would lose them, as the clipboard
+ * holds only their place.
+ */
+function keepsObjects(tr: Transaction, { doc, selection }: EditorState): boolean {
+  const before = objects(doc), after = objects(tr.doc);
+  const left = new Set(after.map(({ id }) => id));
+  const kept = before.filter(({ id }) => left.has(id));
+  if (kept.length !== after.length || kept.some(({ id }, i) => id !== after[i].id)) return false;
+  return kept.length === before.length || (tr.getMeta("uiEvent") !== "cut" && before.every(({ id, pos }) => left.has(id) || (pos >= selection.from && pos < selection.to)));
 }
 
 /** One persistent source-derived view. No history plugin, serializer, or IO. */
@@ -785,9 +810,10 @@ export class FluidEditor {
           return true;
         }
         // `[ ]` or `[x]` typed at the start of a list item gives it a task
-        // box: "]" in an empty item, or a space before the item's text.
+        // box: "]" in an empty item, or a space before the item's text. So
+        // does `[]` and a space.
         const item = at.depth > 1 ? at.node(-1) : null;
-        const box = /^\[([ xX])(\]?)$/.exec(prefix);
+        const box = /^\[([ xX]?)(\]?)$/.exec(prefix);
         if (
           box &&
           item?.type === nodes.list_item &&
@@ -796,16 +822,26 @@ export class FluidEditor {
           at.parent.type === nodes.paragraph
         ) {
           const rest = at.parent.textBetween(at.parentOffset, at.parent.content.size);
-          const closed = !box[2] && text === "]" && !rest;
-          const spaced = !!box[2] && text === " " && !!rest.trim();
+          const closed = !box[2] && text === "]" && !!box[1] && !rest;
+          const spaced = !!box[2] && text === " " && (!box[1] || !!rest.trim());
           if (closed || spaced) {
             const tr = view.state.tr.delete(from - prefix.length, from);
-            tr.setNodeMarkup(at.before(-1), undefined, { ...item.attrs, checked: box[1] !== " " });
+            tr.setNodeMarkup(at.before(-1), undefined, { ...item.attrs, checked: /x/i.test(box[1]) });
             this.dispatch(tr);
             return true;
           }
         }
-        if (text !== " " || at.parent.type !== nodes.paragraph) return false;
+        if (text !== " ") return false;
+        // "##" in front of a heading's words sets its level.
+        if (at.parent.type === nodes.heading && /^#{1,6}$/.test(prefix)) {
+          const next = view.state.tr.delete(from - prefix.length, from);
+          next.setNodeMarkup(at.before(), undefined, { ...at.parent.attrs, level: prefix.length });
+          const tr = view.state.tr;
+          for (const step of changeTo(view.state.doc, next.doc).steps) tr.step(step);
+          this.dispatch(tr.setSelection(TextSelection.create(tr.doc, at.start())));
+          return true;
+        }
+        if (at.parent.type !== nodes.paragraph) return false;
         // The space after "[ ]" is the box's own: "]" made it already.
         if (item?.type === nodes.list_item && item.attrs.checked !== null && at.index(-1) === 0 && !at.parent.content.size) return true;
         let command: Command | null = null;
@@ -813,10 +849,11 @@ export class FluidEditor {
           command = headingFrom(prefix.length);
         else if (/^[-*+]$/.test(prefix))
           command = wrapInList(nodes.bullet_list);
-        else if (/^\d+\.$/.test(prefix))
+        else if (/^\d+[.)]$/.test(prefix))
           command = wrapInList(nodes.ordered_list, {
             order: Number(prefix.slice(0, -1)),
           });
+        else if (/^\[[ xX]?\]$/.test(prefix) && item?.type !== nodes.list_item) command = taskFrom(/x/i.test(prefix));
         else if (prefix === ">") command = wrapIn(nodes.blockquote);
         if (!command) return false;
         const interim = view.state.apply(view.state.tr.delete(from - prefix.length, from));
@@ -835,7 +872,7 @@ export class FluidEditor {
           const tr = view.state.tr;
           for (const step of changeTo(view.state.doc, next.doc).steps) tr.step(step);
           tr.setSelection(TextSelection.near(tr.doc.resolve(next.selection.head)));
-          if (/^[-*+]$/.test(prefix)) tr.setMeta("fluidSyntax", { marker: prefix });
+          if (/^[-*+]$|\)$/.test(prefix)) tr.setMeta("fluidSyntax", { marker: prefix.slice(-1) });
           this.dispatch(tr);
         });
       },
@@ -940,7 +977,7 @@ export class FluidEditor {
       this.view.updateState(this.view.state);
       return;
     }
-    if (tr.getMeta("removesIsland") === undefined && objects(tr.doc) !== objects(this.view.state.doc)) {
+    if (tr.getMeta("removesIsland") === undefined && !keepsObjects(tr, this.view.state)) {
       // DOMObserver may already have seen a native browser mutation. Re-read
       // the unchanged state to restore the rejected DOM, including islands.
       this.view.updateState(this.view.state);
@@ -1063,8 +1100,8 @@ export class FluidEditor {
     // The note this edit is made on: what is only on screen is not in it.
     const made = line?.base ?? (held && steps !== tr.steps ? held.base : this.view.state.doc);
     const now = performance.now();
-    if (now - this.lastInput > 750 || tr.getMeta("uiEvent") === "paste")
-      this.group++;
+    const pasted = tr.getMeta("uiEvent") === "paste";
+    if (now - this.lastInput > 750 || pasted) this.group++;
     this.lastInput = now;
     // Replacing a multi-paragraph selection starts a typing burst; its first
     // character must share the subsequent characters' one Monaco undo group.
@@ -1074,6 +1111,7 @@ export class FluidEditor {
       shapeOf(this.view.state.doc),
       shapeOf(tr.doc),
       json,
+      () => textOf(this.view.state.doc) !== textOf(tr.doc),
     );
     if (structural) this.group++;
     this.view.updateState(this.view.state.apply(tr));
@@ -1103,7 +1141,7 @@ export class FluidEditor {
       this.base = made;
       this.post({ kind: "fluid-pending", pending: true });
     }
-    if (structural) this.group++;
+    if (structural || pasted) this.group++;
     this.flush();
   }
 

@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
-import { EditorState, TextSelection, type Command, type Transaction } from "prosemirror-state";
+import { AllSelection, EditorState, TextSelection, type Command, type Selection, type Transaction } from "prosemirror-state";
 import { baseKeymap } from "prosemirror-commands";
 import { splitListItem } from "prosemirror-schema-list";
+import { Transform } from "prosemirror-transform";
 import { blockShape, isStructuralHistoryBoundary } from "../source/renderedHistory";
 import { liftItem, listItemBackspace, listItemDelete } from "./fluidCommands";
 import { fluidPositionForSourceOffset, projectFluidSource } from "./fluidProjection";
@@ -28,6 +29,21 @@ test("cross-paragraph replacement starts one typing undo group, while split/join
   );
 });
 
+test("a letter over any selection, or on a new line, starts the typing that follows", async () => {
+  const { doc } = await projectFluidSource("# Plan\n\nWords here.\n\n- one\n- two\n\nEnd.\n", "md");
+  const typed = (selection: Selection) => {
+    const tr = EditorState.create({ doc, selection }).tr.insertText("x");
+    return isStructuralHistoryBoundary(blockShape(doc), blockShape(tr.doc), tr.steps.map((step) => step.toJSON()), () => doc.textContent !== tr.doc.textContent);
+  };
+  expect(typed(new AllSelection(doc))).toBe(false);
+  // From each place in the text to each after it, which also takes steps of the other kind.
+  const places: number[] = [];
+  doc.descendants((node, pos) => { if (node.isTextblock) for (let i = 0; i <= node.content.size; i++) places.push(pos + 1 + i); });
+  for (const from of places) for (const to of places) if (to > from) expect(typed(TextSelection.create(doc, from, to))).toBe(false);
+  const line = new Transform(doc).insert(6, fluidSchema.nodes.paragraph.create(null, fluidSchema.text("x")));
+  expect(isStructuralHistoryBoundary(blockShape(doc), blockShape(line.doc), line.steps.map((step) => step.toJSON()), () => true)).toBe(false);
+});
+
 /** Whether `command`, at the end of `word` in `text` (or `offset` into it), is an undo group of its own. */
 async function boundary(text: string, word: string, command: Command, offset = word.length) {
   const projection = await projectFluidSource(text, "md");
@@ -39,6 +55,7 @@ async function boundary(text: string, word: string, command: Command, offset = w
     blockShape(state.doc),
     blockShape(made!.doc),
     made!.steps.map((step) => step.toJSON()),
+    () => state.doc.textContent !== made!.doc.textContent,
   );
 }
 

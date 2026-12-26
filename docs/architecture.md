@@ -2335,8 +2335,11 @@ hashes that copy, so the island keeps its id wherever it moves, and any change
 to what it holds changes the id. A step that moves blocks must keep every
 island, in the same order and with the same formatting, and no source change
 may cover part of an island's source; anything else is refused ("Selection
-crosses a protected object"). There are two exceptions. An edit that does
-nothing but take out one selected island is written (`removeIsland`).
+crosses a protected object"). There are two exceptions. A step that deletes or
+replaces a range takes out the islands that are in it whole
+(`takesIslands`); the editor sends one only when each island it loses was in
+the selection (`keepsObjects`), so a change the browser makes by itself loses
+none. A cut is refused there, as the clipboard cannot hold an island.
 Formatting goes around islands: bold, italics, strikethrough or a link over text
 with an image or another inline island in it goes around both, and code, which
 can hold none, goes on the text beside it. A multi-line island in a quote, or in an item
@@ -2344,12 +2347,12 @@ indented with a tab, has no such copy: the list around it may change while it
 stays, but an edit that moves it is refused. Text typed or deleted beside an
 inline island at a line's edge, such as an image, is written at the island's
 source edge, inside its formatting. Backspace or Delete in text right beside a
-block island selects it, and pressed again deletes it, with undo, leaving the
-caret on an empty line in its place; a key held down stops at the selected
-island. An island in a list or a quote, or in a selection with text, is
-not deleted: a notice says to do it in Source. Pasted and dictated text goes on
-a line after a selected island or divider, as typed text does. Up on a selected first block, or Down on a selected
-last one, opens a line above or below it.
+block island selects it, and pressed again deletes it (`removeIsland`), with
+undo, leaving the caret on an empty line in its place, in a list or a quote
+too; a key held down stops at the selected island. Pasted and dictated text
+goes on a line after a selected island or divider, as typed text does. Up on a
+selected first block, or Down on a selected last one, opens a line above or
+below it.
 
 **Decision: Tab and Shift+Tab keep the keyboard in the text.** While the
 rendered text has focus they move a list item in or out a level where they

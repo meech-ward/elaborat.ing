@@ -31,23 +31,30 @@ export function blockShape(doc: PMNode): string {
   return shape(doc);
 }
 
+type StepContent = { text?: string; content?: readonly StepContent[] };
+const hasText = (content?: readonly StepContent[]): boolean =>
+  !!content?.some((node) => !!node.text || hasText(node.content));
+
 /** A text replacement can remove paragraph boundaries, but is still one
  * typing burst. Enter and joins (in a list too) and explicit mark commands
  * are separate actions: an edit that inserts no text and changes the
- * document's blocks (`blockShape`) is one. */
+ * document's blocks (`blockShape`) is one. Text in a block of its own is typed
+ * (over a whole note) when the edit changes the note's text, and otherwise
+ * moved with its block (a lift): `changesText` is asked only then. */
 export function isStructuralHistoryBoundary(
   beforeBlocks: string,
   afterBlocks: string,
   steps: readonly {
     stepType: string;
-    slice?: { content?: readonly { text?: string }[] };
+    slice?: { content?: readonly StepContent[] };
   }[],
+  changesText: () => boolean = () => false,
 ): boolean {
-  const insertsText = steps.some((step) =>
-    step.slice?.content?.some((node) => Boolean(node.text)),
-  );
+  const insertsText =
+    steps.some((step) => step.slice?.content?.some((node) => Boolean(node.text))) ||
+    (steps.some((step) => hasText(step.slice?.content)) && changesText());
   return (
     (!insertsText && beforeBlocks !== afterBlocks) ||
-    steps.some((step) => step.stepType !== "replace")
+    steps.some((step) => step.stepType !== "replace" && !(step.stepType === "replaceAround" && insertsText))
   );
 }

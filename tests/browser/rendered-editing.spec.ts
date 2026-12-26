@@ -40,6 +40,7 @@ const original = `${prefix}${first}\n\n${second}${suffix}`
 test.use({ viewport: { width: 1280, height: 900 } })
 
 // What "Edit not applied:" says for an edit to computed or unshown source, for one Markdown cannot hold, and for one made as the note changed.
+const PROTECTED = "This part of the note comes from code or isn't shown here, so it can't be changed in Rendered. Change it in Source."
 const UNWRITABLE = "This change can't be written into the note's Markdown exactly as it looks here, so it was undone. Make it in Source."
 const STALE = "The note changed while you were typing, so this change was undone. Try again."
 
@@ -197,10 +198,10 @@ test.describe("prose", () => {
     }
   })
 
-  test("a selection across a component is refused and the source kept", async ({ page }) => {
+  test("a selection across a component is deleted with it, and the rest of the source kept", async ({ page }) => {
     await fresh(page)
     const from = await point(page, second, 0)
-    const to = await point(page, "Untouched tail.", 9)
+    const to = await point(page, "Untouched tail.", 10)
     await page.mouse.move(from.x, from.y)
     await page.mouse.down()
     await page.mouse.move(to.x, to.y, { steps: 16 })
@@ -209,8 +210,10 @@ test.describe("prose", () => {
     expect(selected).toContain("Second paragraph tail.")
     expect(selected).toContain("Untouched")
     await press(page, "Delete")
-    await expect(page.getByRole("alert").or(page.getByRole("status")).filter({ hasText: /rejected|unsupported|protected|This selection includes a drawing, table or component/i }).first()).toBeVisible()
-    expect(await source(page)).toBe(original)
+    await expect.poll(() => source(page)).toBe(`${prefix}${first}\n\ntail.\n`)
+    await page.keyboard.type("New ")
+    await expect.poll(() => source(page)).toBe(`${prefix}${first}\n\nNew tail.\n`)
+    await expect(page.getByText(/^Edit not applied:/)).toHaveCount(0)
   })
 })
 
@@ -285,7 +288,7 @@ test.describe("MDX documents", () => {
   })
 
   test("shortcuts next to computed text keep the exact source, and refusals are notices", async ({ page }) => {
-    const text = "Before.\n\n#Inline {2 + 2} text.\n\n-Inline {3 + 3} text.\n\nAfter."
+    const text = "Before.\n\n#Inline {2 + 2} text.\n\n-Inline {3 + 3} text.\n\nexport const unseen = 1\n\nAfter."
     const heading = text.replace("#Inline", "# Inline")
     await load(page, text, "mdx", /^Before\.$/)
     await frameOf(page).locator(".ProseMirror > p").filter({ hasText: /^#Inline 4 text\.$/ }).click()
@@ -315,9 +318,10 @@ test.describe("MDX documents", () => {
     await expect(page.getByText(/^Edit not applied:/)).toHaveCount(0)
 
     await frameOf(page).locator(".ProseMirror > p").filter({ hasText: /^Before\.$/ }).click()
+    // Between the blocks is source the note does not show.
     await press(page, "ControlOrMeta+a")
     await press(page, "Backspace")
-    await expect(page.getByText(/This selection includes a drawing, table or component\. Change it in Source\./).first()).toBeVisible()
+    await expect(page.getByText(`Edit not applied: ${PROTECTED}`)).toBeVisible()
     expect(await source(page)).toBe(list)
     await expect(page.locator('iframe[title="Isolated document preview"]')).toBeVisible()
 
@@ -332,14 +336,14 @@ test.describe("MDX documents", () => {
     // Chromium can tell the editor about a click's caret only after the next
     // keys (a late selectionchange). The editor still had the whole note
     // selected from the refused edit, so those keys replaced the whole note,
-    // which its computed text refuses, and their characters were lost. The
+    // which its unseen source refuses, and their characters were lost. The
     // reports are held back here so that happens every time.
-    const text = "Before.\n\nInline {2 + 2} text.\n\nAfter."
+    const text = "Before.\n\nexport const unseen = 1\n\nAfter."
     await load(page, text, "mdx", /^Before\.$/)
     await paragraph(page, /^Before\.$/).click()
     await press(page, "ControlOrMeta+a")
     await press(page, "Backspace")
-    await expect(page.getByText(/This selection includes a drawing, table or component\. Change it in Source\./).first()).toBeVisible()
+    await expect(page.getByText(`Edit not applied: ${PROTECTED}`)).toBeVisible()
     const body = frameOf(page).locator("body")
     await body.evaluate(() => {
       const held = { on: true, any: false }

@@ -2,7 +2,7 @@ import { NodeSelection, Selection, TextSelection, type Command, type Transaction
 import { Fragment, Slice, type Node as PMNode } from "prosemirror-model";
 import { canJoin, Mapping, ReplaceStep, Transform, type Step } from "prosemirror-transform";
 import { joinTextblockBackward, joinTextblockForward, setBlockType } from "prosemirror-commands";
-import { liftListItem } from "prosemirror-schema-list";
+import { liftListItem, wrapInList } from "prosemirror-schema-list";
 import { fluidSchema } from "./fluidSchema";
 import { changeTo } from "./nearestForm";
 
@@ -393,6 +393,13 @@ export const headingFrom = (level: number): Command => (state, dispatch) =>
     dispatch(tr);
   }));
 
+/** The paragraph at the caret as a task, in a list of its own. */
+export const taskFrom = (checked: boolean): Command => (state, dispatch) =>
+  wrapInList(fluidSchema.nodes.bullet_list)(state, dispatch && ((tr) => {
+    const { $head } = tr.selection;
+    dispatch(tr.setNodeMarkup($head.before(-1), undefined, { ...$head.node(-1).attrs, checked }));
+  }));
+
 /**
  * Whether Markdown can write the empty paragraphs between a note's blocks:
  * blank lines make one at most between two blocks or before the first, and
@@ -501,21 +508,20 @@ export const selectIsland =
 /**
  * Backspace or Delete with an island selected (a drawing, a table, a
  * component, a picture) takes it out of the note. The step's metadata
- * `removesIsland` says so, as no other edit may lose one: the place between
- * the note's blocks where it was, or -1 for one among words. An island in a
- * list or a quote stays.
+ * `removesIsland` says where it was: the place between two blocks of the
+ * note, a quote or a list item, for an empty line, or -1 for one among words.
  */
 export const removeIsland: Command = ({ selection, doc, tr }, dispatch) => {
   const { object, inline_object, paragraph } = fluidSchema.nodes;
   if (!(selection instanceof NodeSelection)) return false;
   const { $from, node, from, to } = selection;
   if (node.type !== object && node.type !== inline_object) return false;
-  if ($from.depth !== (node.type === object ? 0 : 1)) return false;
   // A picture alone in its paragraph is the whole block.
   const block = node.type === object ? { from, to } : $from.parent.childCount === 1 ? { from: $from.before(), to: $from.after() } : null;
   if (!block) dispatch?.(tr.delete(from, to).setMeta("removesIsland", -1).scrollIntoView());
   else {
-    if (doc.childCount === 1) tr.replaceWith(block.from, block.to, paragraph.create());
+    // The only block of the note, a quote or a list item leaves an empty line.
+    if (doc.resolve(block.from).parent.childCount === 1) tr.replaceWith(block.from, block.to, paragraph.create());
     else tr.delete(block.from, block.to);
     dispatch?.(tr.setMeta("removesIsland", block.from).scrollIntoView());
   }

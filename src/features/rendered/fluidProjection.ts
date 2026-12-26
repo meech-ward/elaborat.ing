@@ -11,6 +11,7 @@ import {
   Step,
   StepMap,
   Transform,
+  ReplaceAroundStep,
   ReplaceStep,
   AddMarkStep,
   RemoveMarkStep,
@@ -1078,7 +1079,7 @@ function islandSource(entry: MappedNode): string {
   if (entry.copy === undefined) throw new Error("Selection crosses a protected object");
   return entry.copy;
 }
-const islandsOf = (doc: PMNode) => {
+const islandsOf = (doc: PMNode | Fragment) => {
   const found: PMNode[] = [];
   doc.descendants((node) => {
     if (node.type === fluidSchema.nodes.object || node.type === fluidSchema.nodes.inline_object)
@@ -1125,6 +1126,26 @@ function removedIslandPatches(projection: FluidProjection, step: Step): SourcePa
   const spans = [next && [from, next.from], !next && previous && [previous.to, to], [from, to + blank], [from, to]].filter((span) => !!span) as [number, number][];
   // Source the note does not show stays.
   return spans.filter((span) => !(projection.text.slice(span[0], from) + projection.text.slice(to, span[1])).trim()).map((span) => cut(...span));
+}
+/**
+ * Whether `step` takes out islands that are all of them in what it replaces,
+ * as when a selection with a drawing or a table in it is deleted or typed
+ * over. What it puts there may hold some of them, in the order they had.
+ */
+function takesIslands(before: PMNode, step: Step): boolean {
+  if (!(step instanceof ReplaceStep || step instanceof ReplaceAroundStep)) return false;
+  // What is in the gap of a step around it stays.
+  const gap = step instanceof ReplaceAroundStep ? { from: step.gapFrom, to: step.gapTo } : null;
+  const inside: PMNode[] = [];
+  before.nodesBetween(step.from, step.to, (node, pos) => {
+    if ((node.type === fluidSchema.nodes.object || node.type === fluidSchema.nodes.inline_object) && !(gap && pos >= gap.from && pos < gap.to)) inside.push(node);
+  });
+  const put = islandsOf(step.slice.content);
+  let at = 0;
+  return put.length < inside.length && put.every((node) => {
+    while (at < inside.length && !inside[at].eq(node)) at++;
+    return at++ < inside.length;
+  });
 }
 /** `doc` with its islands numbered as its source would number them: one fewer of several alike gives those after it other names. */
 function numberedIslands(doc: PMNode): PMNode {
@@ -2035,21 +2056,22 @@ function blockSource(
           (entry) => isList(entry.node) && entry.node.content.content.includes(kept.node),
         );
       const spaced = original ? listStyle(projection, original.node, style) : style;
-      // A bullet typed at the start of a line (`hint`) marks the list it
-      // makes, whose items are all new; other lists keep their own.
-      const made =
-        node.type === fluidSchema.nodes.bullet_list &&
-        !node.content.content.some((item) => projection.mapping.nodes.some((entry) => entry.node === item));
-      const marker = (made && hint?.marker) || spaced.marker;
+      // A bullet or a number typed at the start of a line (`hint`) marks the
+      // list it makes, whose items are all new; other lists keep their own.
+      const made = !node.content.content.some((item) => projection.mapping.nodes.some((entry) => entry.node === item));
+      const typed = made && hint?.marker;
+      const numbered = node.type === fluidSchema.nodes.ordered_list;
+      const marker = typed && typed !== ")" && !numbered ? typed : spaced.marker;
+      const delimiter = typed === ")" && numbered ? typed : spaced.delimiter;
       // Beside a list of its kind, another bullet or delimiter keeps the two apart.
       const own = {
         ...spaced,
         marker: avoid.includes(marker)
           ? (["-", "*", "+"].find((bullet) => !avoid.includes(bullet)) ?? marker)
           : marker,
-        delimiter: avoid.includes(spaced.delimiter)
-          ? ([".", ")"].find((delimiter) => !avoid.includes(delimiter)) ?? spaced.delimiter)
-          : spaced.delimiter,
+        delimiter: avoid.includes(delimiter)
+          ? ([".", ")"].find((other) => !avoid.includes(other)) ?? delimiter)
+          : delimiter,
       };
       const parts: string[] = [];
       node.forEach((_, __, index) => {
@@ -2616,7 +2638,7 @@ export async function prepareFluidTransaction(
       : z
           .union([
             z.strictObject({ delimiter: z.enum(["*", "_", "**", "__"]) }),
-            z.strictObject({ marker: z.enum(["-", "*", "+"]) }),
+            z.strictObject({ marker: z.enum(["-", "*", "+", ")"]) }),
           ])
           .parse(syntaxHint, english);
   if (
@@ -2672,17 +2694,20 @@ export async function prepareFluidTransaction(
     const word = { from: wordEdge(candidate.doc, from, -1), to: wordEdge(candidate.doc, to, 1) };
     const written = withoutLinks(result.doc, addresses.filter((link) => link.pos <= word.to && link.end >= word.from), map);
     const removed = heading || task ? null : removedIslandPatches(candidate, step);
-    // Typing or a delete over an island would change it. A change that moves
-    // blocks, or formats a line around the islands in it, writes them as they
-    // are, and must keep every one of them.
+    // A change takes out the islands in what it replaces whole, and no other.
+    // One that moves blocks, or formats a line around the islands in it,
+    // writes them as they are, and must keep every one of them.
+    const taken = !heading && !task && !removed && takesIslands(candidate.doc, step);
     if (!heading && !task && !removed) {
-      if (inline) assertUnprotected(candidate, from, to);
+      if (inline && !taken) assertUnprotected(candidate, from, to);
       else {
         if (formatted) assertUnprotected(candidate, from, to, ["object"]);
         else assertRenderedBetween(candidate, from, to);
-        assertIslandsKept(candidate.doc, result.doc, formatted);
+        if (!taken) assertIslandsKept(candidate.doc, result.doc, formatted);
       }
     }
+    // The document its source reads as: without some of its islands, others alike have other names.
+    const wanted = removed || taken ? numberedIslands(result.doc) : result.doc;
     // An attempt that does not apply to this step gives null. Each is made
     // with punctuation as it is first, and escaped when that reads differently.
     // When none will do, text the source had is escaped again as well.
@@ -2791,14 +2816,14 @@ export async function prepareFluidTransaction(
           projections.set(updated.text, projecting);
         }
         const projected = await projecting;
-        if (projected.doc.eq(result.doc)) {
+        if (projected.doc.eq(wanted)) {
           accepted = projected;
           break;
         }
         // Only escapes can settle a near reading, as where an address ends.
         if (way.plain) continue;
         const read = formatted ? projected.doc : withoutLinks(projected.doc, addressesIn(projected));
-        plain ??= withoutLinks(removed ? numberedIslands(result.doc) : result.doc, addresses, map);
+        plain ??= withoutLinks(wanted, addresses, map);
         if (read.eq(plain)) {
           // Only the links Markdown makes of addresses differ, as they would in any other way of writing it.
           near = projected;
@@ -2815,6 +2840,8 @@ export async function prepareFluidTransaction(
     if (!accepted) {
       accepted = sameMarkdownForm(candidate.doc, result.doc) ? candidate : near;
       if (!accepted) throw failure ?? new Error("Unsupported source transaction");
+    }
+    if (!accepted.doc.eq(result.doc)) {
       nearest = true;
       // The editor made the steps after this one on its own document.
       const rest = rebaseSteps(queue.slice(index + count), result.doc, accepted.doc);

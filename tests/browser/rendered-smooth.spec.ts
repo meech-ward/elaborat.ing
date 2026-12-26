@@ -518,7 +518,7 @@ After paragraph.
 
   test("a refused edit's notice shows over the bottom of the note, and showing it or taking it away moves nothing", async ({ page }) => {
     await openHarness(page)
-    await load(page, "Before paragraph here.\n\n<Counter initial={3} />\n\nAfter paragraph here.\n", "mdx", "After paragraph here.")
+    await load(page, "Before paragraph here.\n\nexport const unseen = 1\n\nAfter paragraph here.\n", "mdx", "After paragraph here.")
     const editor = page.locator('iframe[title="Isolated document preview"]')
     const frameBox = await editor.boundingBox()
     const top = () => paragraph(page, "After paragraph here.").evaluate((element) => element.getBoundingClientRect().top)
@@ -528,7 +528,7 @@ After paragraph.
     await press(page, "Backspace")
     const notice = page.getByRole("status").filter({ hasText: /^Edit not applied:/ })
     await expect(notice).toBeVisible()
-    await expect(notice).toContainText("This selection includes a drawing, table or component. Change it in Source.")
+    await expect(notice).toContainText("This part of the note comes from code or isn't shown here")
     expect(await editor.boundingBox()).toEqual(frameBox)
     expect(await top()).toBe(first)
     // It sits at the bottom of the editor, over the note, and lets clicks through.
@@ -538,7 +538,7 @@ After paragraph.
     // The next edit the note takes clears it, as before.
     await clickAt(page, "Before paragraph here.", 3)
     await page.keyboard.type("x")
-    await expect.poll(() => source(page)).toBe("Befxore paragraph here.\n\n<Counter initial={3} />\n\nAfter paragraph here.\n")
+    await expect.poll(() => source(page)).toBe("Befxore paragraph here.\n\nexport const unseen = 1\n\nAfter paragraph here.\n")
     await expect(notice).toHaveCount(0)
     expect(await editor.boundingBox()).toEqual(frameBox)
     expect(await top()).toBe(first)

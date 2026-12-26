@@ -20,7 +20,7 @@ test("a heading change preserves exact computed inline source and surrounding by
   expect(result.projection.islands.map(island => result.text.slice(island.from, island.to))).toEqual(projection.islands.map(island => source.slice(island.from, island.to)));
 });
 
-test("a heading request cannot alter or reorder protected inline objects", async () => {
+test("a heading request cannot alter or reorder protected inline objects, and one without them leaves them out", async () => {
   const projection = await projectFluidSource(source, "mdx");
   const root = projection.mapping.roots.find(entry => entry.node.type.name === "paragraph" && entry.node.textContent.startsWith("Inline"))!;
   const children = [...root.node.content.content];
@@ -35,7 +35,9 @@ test("a heading request cannot alter or reorder protected inline objects", async
       return [mode === "forged" ? fluidSchema.nodes.inline_object.create({ id: "forged" }) : objects[objects.length - 1 - index++]];
     });
     const tr = new Transform(projection.doc).replaceWith(root.pos, root.end, fluidSchema.nodes.heading.create({ level: 2 }, changed));
-    await expect(prepareFluidTransaction({ text: source, format: "mdx", revision: 0 }, projection, tr.steps.map(step => step.toJSON()))).rejects.toThrow(/protected/);
+    const made = prepareFluidTransaction({ text: source, format: "mdx", revision: 0 }, projection, tr.steps.map(step => step.toJSON()));
+    if (mode === "deleted") expect((await made).text).toBe(source.replace(body, "## Inline  and  text."));
+    else await expect(made).rejects.toThrow(/protected/);
     expect(projection.text).toBe(source);
   }
 });
