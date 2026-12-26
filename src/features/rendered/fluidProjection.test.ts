@@ -6,7 +6,9 @@ import { codeFenceFromParagraph, projectFluidSource, prepareFluidTransaction } f
 import { applySourcePatches } from "../document";
 import {
   fluidPositionForSourceOffset,
+  fluidSelectionForSourceOffset,
   fluidSourceOffsetForPosition,
+  fluidSourceSelection,
 } from "./fluidProjection";
 import {
   EditorState,
@@ -1316,4 +1318,19 @@ test("an empty paragraph added before a heading, the note's first block or after
   const first = "First paragraph.\n\nMore.\n";
   const split = new Transform((await projectFluidSource(first, "mdx")).doc).split(1);
   expect((await edit(first, split.steps.map((step) => step.toJSON()))).text).toBe(`\n\n\n\n${first}`);
+});
+
+test("undo of an edit in or beside a table selects the table, and of one in text puts the caret there", async () => {
+  const table = "| a |\n| - |\n| 1 |";
+  const text = `# Kid\n\n${table}\n\nEnd\n`;
+  const projection = await projectFluidSource(text, "mdx");
+  const from = text.indexOf("|"), to = from + table.length, whole = { anchor: 5, head: 6 };
+  expect(projection.doc.nodeAt(5)!.type).toBe(fluidSchema.nodes.object);
+  for (const offset of [from, from + 4, to]) expect(fluidSelectionForSourceOffset(projection, offset)).toEqual(whole);
+  expect(fluidSelectionForSourceOffset(projection, 2)).toEqual({ anchor: 1, head: 1 });
+  expect(fluidSelectionForSourceOffset(projection, text.indexOf("End") + 3)).toEqual({ anchor: 10, head: 10 });
+  // The table selected is its source, and text its own.
+  expect(fluidSourceSelection(projection, whole)).toEqual({ anchor: from, head: to });
+  expect(fluidSourceSelection(projection, { anchor: 4, head: 1 })).toEqual({ anchor: 5, head: 2 });
+  expect(fluidSourceSelection(projection, { anchor: 5, head: 5 })).toBeNull();
 });

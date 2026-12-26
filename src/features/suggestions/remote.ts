@@ -46,6 +46,9 @@ export class SupabaseReviewRemote implements SharedReviewPersistence {
   dispose(): void { this.disposed = true; }
 
   private async rpc(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
+    const reading = name === "get_note_review";
+    const unreachable = reading ? "Shared suggestions could not be reached."
+      : "The shared review could not be reached. Keep this tab open and retry saving, or export the review.";
     let answer;
     try {
       if (this.disposed) throw new SharedReviewError("access", "This review session has closed. Reopen the note before changing its suggestions.");
@@ -62,12 +65,18 @@ export class SupabaseReviewRemote implements SharedReviewPersistence {
     } catch (error) {
       if (error instanceof SharedReviewError) throw error;
       signal?.throwIfAborted();
-      throw new SharedReviewError("network", "The shared review could not be reached. Keep this tab open and retry saving, or export the review.");
+      throw new SharedReviewError("network", unreachable);
     }
     signal?.throwIfAborted();
     if (answer.error) {
-      if (answer.status === 0) throw new SharedReviewError("network", "The shared review could not be reached. Keep this tab open and retry saving, or export the review.");
+      if (answer.status === 0) throw new SharedReviewError("network", unreachable);
       const code = answer.error.code;
+      if (reading) {
+        if (code === "42501" || code === "403" || code === "55000")
+          throw new SharedReviewError("access", "You don’t have access to shared suggestions for this note.");
+        if (answer.status >= 500) throw new SharedReviewError("network", unreachable);
+        throw new SharedReviewError("invalid", "Shared suggestions could not be loaded.");
+      }
       if (code === "40001") throw new SharedReviewError("conflict", "This review or its saved file changed. Export your review before reloading the shared version.");
       if (code === "42501" || code === "403" || code === "55000") throw new SharedReviewError("access", "This shared review cannot be changed with your current access or project state.");
       throw new SharedReviewError("invalid", "The shared review request was refused. Your proposed text is still available for export.");

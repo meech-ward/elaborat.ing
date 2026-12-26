@@ -12,6 +12,16 @@ import type { WorkspaceFileRef, WorkspaceStore } from "./workspaceStore";
 const withGenerated = (path: string) => (kindForPath(path) === "diagram" ? [path, ...companionPaths(path)] : [path]);
 
 /**
+ * A file that stays open as it is: a note with suggestions the project does
+ * not have yet (its review says the file moved, and offers them as a file),
+ * and one whose conflict is being settled, which can close it.
+ */
+function held(session: OperationSession | undefined): boolean {
+  const state = session?.state();
+  return Boolean(state?.suggesting || state?.choosing);
+}
+
+/**
  * Open files follow what other people, agents and devices do to them. A moved
  * file's tab goes to its new path with its unsaved edits. A deleted file's tab
  * closes, or stays as a file not saved yet when it has unsaved edits.
@@ -61,9 +71,10 @@ export function useFollowedFiles({ client, files, open, tabsRef, isActive, sessi
       .filter(({ path }) => inTabs.some((tab) => tab.path === path) || embeds.isEmbedded(path) || embeds.dirty(path))
       .map((tab) => ({ path: tab.path, saved: tab.revision !== null || savedRef.current.has(tab.path) }));
     const found = followPlan(all, known.current, listed);
-    // A note with suggestions the project does not have yet stays open as it
-    // is: its review says the file moved, and offers them as a file.
-    const free = (path: string) => !sessionsRef.current.get(path)?.state().suggesting;
+    // A diagram renamed elsewhere after its canvas or layout changed here left
+    // those under the old name, for its tab to settle (or for sync to send).
+    const free = (path: string) => !held(sessionsRef.current.get(path)) && !withGenerated(path).some((name) =>
+      name !== path && listed.some((file) => file.path === name && (file.conflict || file.unsynced)));
     // What is typed meanwhile is kept at the old path and goes along later,
     // unless another saved file has that path now.
     const editing = (path: string) => isActive(path) && Boolean(sessionsRef.current.get(path)?.state().editing) &&
@@ -73,7 +84,7 @@ export function useFollowedFiles({ client, files, open, tabsRef, isActive, sessi
       pause.current = window.setTimeout(() => setRound((count) => count + 1), EDITING_PAUSE_MS);
     };
     const plan = { moved: found.moved.filter((move) => free(move.from) && !editing(move.from)), gone: found.gone.filter(free) };
-    waiting.current = found.moved.some((move) => !free(move.from)) || plan.gone.length < found.gone.length;
+    waiting.current = [...found.moved.map((move) => move.from), ...found.gone].some((path) => held(sessionsRef.current.get(path)));
     if (found.moved.some((move) => editing(move.from))) later();
     if (!plan.moved.length && !plan.gone.length) return;
     busyRef.current = true;
@@ -150,9 +161,9 @@ export function useFollowedFiles({ client, files, open, tabsRef, isActive, sessi
     if (busyRef.current) missed.current = true;
     else void follow(files, open);
   }, [busyRef, files, follow, open, round, settling]);
-  // An open note tells the workbench when its suggestions are saved, or its review ends.
+  // An open file tells the workbench when what held it is over.
   return useCallback((session) => {
-    if (!waiting.current || session.state().suggesting) return;
+    if (!waiting.current || held(session)) return;
     waiting.current = false;
     setRound((count) => count + 1);
   }, []);

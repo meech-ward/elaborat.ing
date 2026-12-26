@@ -196,7 +196,7 @@ export class ProjectLibrary {
         subscription,
         observed: {
           metadata: JSON.stringify({
-            files: files.map(file => [file.localId, file.path, file.kind, file.asset, file.base?.id, file.base?.version,
+            files: files.map(file => [file.localId, file.path, file.kind, file.asset, file.base?.id, file.base?.path, file.base?.version,
               isDirty(file), Boolean(file.draft), file.draft?.asset, file.conflict?.pathTaken, file.conflict?.current?.id, file.conflict?.current?.version]),
             folders: folders.filter(folder => folder.local).map(folder => folder.path),
             images: cached.map(asset => [asset.id, asset.asset, asset.bytes.size, asset.bytes.type, asset.preview?.size, asset.preview?.type]),

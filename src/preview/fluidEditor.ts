@@ -418,6 +418,8 @@ export class FluidEditor {
   private kept: string | null = null;
   /** `kept` is for keys pressed while a newer version of the note was prepared (`settleRender`). */
   private keptPreparing = false;
+  /** While a version of the note is taken in which only text inside its objects changed: each object's new id by the one on screen. */
+  private renamed: ReadonlyMap<string, string> | undefined;
   private notifyIslands: () => void;
   private send: (message: object) => void;
   private busy: () => boolean;
@@ -689,13 +691,12 @@ export class FluidEditor {
           // leaving BODY active. Focus the DOM host only: view.focus()
           // would overwrite that caret with the previous PM selection.
           // A scroll does not produce this completed click.
-          if (
-            !view.hasFocus() &&
-            (!(event.target instanceof Element) ||
-              !event.target.closest(
-                "button,input,select,textarea,[data-authoring-from],.task-list-box,.document-code",
-              ))
-          )
+          const target = event.target instanceof Element ? event.target : null;
+          // A field in an object, and code shown, take the keys typed there themselves.
+          const own = target?.closest<HTMLElement>("[data-authoring-from],.document-code pre[tabindex]");
+          if (own) {
+            if (document.activeElement === document.body) own.focus({ preventScroll: true });
+          } else if (!view.hasFocus() && !target?.closest("button,input,select,textarea,.task-list-box,.document-code"))
             view.dom.focus({ preventScroll: true });
           return false;
         },
@@ -935,7 +936,7 @@ export class FluidEditor {
   }
 
   private objectView(node: PMNode, inline: boolean): NodeView {
-    const id: string = node.attrs.id;
+    let id: string = node.attrs.id;
     const dom = document.createElement(inline ? "span" : "div");
     dom.contentEditable = "false";
     dom.dataset.fluidObject = id;
@@ -943,7 +944,17 @@ export class FluidEditor {
     queueMicrotask(this.notifyIslands);
     return {
       dom,
-      update: (next) => next.type === node.type && next.attrs.id === id,
+      update: (next) => {
+        const newId: string = next.attrs.id;
+        if (next.type !== node.type || (newId !== id && this.renamed?.get(id) !== newId)) return false;
+        if (newId === id) return true;
+        // The same object, typed in: what shows it stays (islandKeys.ts).
+        if (this.islands.get(id) === dom) this.islands.delete(id);
+        id = newId;
+        dom.dataset.fluidObject = id;
+        this.islands.set(id, dom);
+        return true;
+      },
       stopEvent: (event) =>
         event.target instanceof Element &&
         (!!event.target.closest(
@@ -1551,10 +1562,17 @@ export class FluidEditor {
    * an edit (`render-ack`), which has none and is never a reset: it answers
    * an edit made in the document on screen. `own`: the note changed only by
    * an edit made in the text of a table or a component here, so the edits
-   * waiting go on in it. `preparing`: the note is read-only just until a
-   * newer version of it shows.
+   * waiting go on in it. `renamed`: each object's new id by its id on
+   * screen, when that edit was text typed in place. `preparing`: the note is
+   * read-only just until a newer version of it shows.
    */
-  receive(message: RenderMessage | { session: string; revision: number; fluid: RenderMessage["fluid"] | RenderAckMessage["fluid"]; own?: boolean; preparing?: boolean }) {
+  receive(message: RenderMessage | { session: string; revision: number; fluid: RenderMessage["fluid"] | RenderAckMessage["fluid"]; own?: boolean; renamed?: ReadonlyMap<string, string>; preparing?: boolean }) {
+    this.renamed = "renamed" in message ? message.renamed : undefined;
+    this.take(message);
+    this.renamed = undefined;
+  }
+
+  private take(message: Parameters<FluidEditor["receive"]>[0]) {
     const fluid = message.fluid;
     if (!fluid) return;
     const reset = "doc" in fluid && (fluid.reset || fluid.epoch !== this.epoch);
@@ -1603,9 +1621,12 @@ export class FluidEditor {
         // A selected drawing or table stays selected: what is typed goes after it.
         const was = !fluid.selection && previous.selection instanceof NodeSelection ? previous.selection.node : null;
         const at = clamp(Math.min(selection.anchor, map(previous.selection.from)));
+        const block = doc.nodeAt(at);
+        // Undo and redo select one that they put back or changed.
+        const whole = fluid.selection && block?.isBlock && block.isAtom && Math.max(selection.anchor, selection.head) === at + block.nodeSize;
         state = state.apply(
           state.tr.setSelection(
-            was && doc.nodeAt(at)?.type === was.type
+            whole || (was && block?.type === was.type)
               ? NodeSelection.create(doc, at)
               : TextSelection.between(
                   doc.resolve(clamp(selection.anchor)),

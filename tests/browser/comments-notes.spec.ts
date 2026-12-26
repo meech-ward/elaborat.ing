@@ -251,8 +251,6 @@ test("in a narrow window too, Comment on section leaves a heading's end to click
     await page.setViewportSize({ width: 1280, height: 800 })
     await page.getByRole("button", { name: view, exact: true }).click()
     await page.setViewportSize({ width, height: 800 })
-    // On a phone's width the project's files show, the first time.
-    if (width === 500) await page.getByText("Back to document", { exact: true }).click()
     await page.mouse.move(5, 5)
     await expect(sectionButton(page)).toHaveCount(0)
     await expect(async () => {

@@ -248,6 +248,59 @@ test.describe("in a note", () => {
     await expect(refused(page)).toHaveCount(0)
   })
 
+  test("code that is the first thing clicked in a note takes the letters typed on it", async ({ page }) => {
+    const note = "Top\n\n```js\nlet alpha = 1\n```\n\nEnd\n"
+    await show(page, note)
+    const code = frameOf(page).locator(".document-code .shiki code")
+    await expect(code).toBeVisible()
+    const box = (await code.boundingBox())!
+    await page.mouse.click(box.x + box.width - 4, box.y + box.height / 2)
+    await page.keyboard.type("0;")
+    await expect(codeEditor(page)).toHaveValue("let alpha = 10;")
+    await expect.poll(() => source(page)).toBe(note.replace("= 1", "= 10;"))
+  })
+
+  test("Select all in shown code takes all of it, and the next key deletes or replaces that", async ({ page }) => {
+    const code = "let alpha = 1\nlet beta = 2"
+    const note = `Top\n\n\`\`\`js\n${code}\n\`\`\`\n\nEnd\n`
+    const shown = frameOf(page).locator(".document-code .shiki code")
+    for (const [key, left] of [["Backspace", ""], ["x", "x"]] as const) {
+      await load(page, note, "mdx", "End")
+      await shown.click({ position: { x: 30, y: 10 } })
+      await press(page, "ControlOrMeta+a")
+      await expect.poll(async () => (await selection(page)).text).toBe(code)
+      await page.keyboard.press(key)
+      await expect(codeEditor(page)).toHaveValue(left)
+      await expect.poll(() => source(page)).toBe(note.replace(code, left))
+    }
+    // Of a selection that goes on outside the code, the part in it.
+    await load(page, note, "mdx", "End")
+    await shown.click({ position: { x: 30, y: 10 } })
+    await shown.evaluate((element) => {
+      const text = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+      let at = "let alpha = 1\nlet ".length
+      while (text.nextNode() && at > text.currentNode.textContent!.length) at -= text.currentNode.textContent!.length
+      const end = [...document.querySelectorAll(".ProseMirror > p")].at(-1)!
+      getSelection()!.setBaseAndExtent(text.currentNode, at, end.firstChild!, 2)
+    })
+    await page.keyboard.press("x")
+    await expect(codeEditor(page)).toHaveValue("let alpha = 1\nlet x")
+    await expect.poll(() => source(page)).toBe(note.replace("beta = 2", "x"))
+  })
+
+  test("a table selected with Backspace no longer looks selected once the keyboard is in code or in its own text", async ({ page }) => {
+    await load(page, `Top\n\n${TABLE}\n\nWords.\n\n\`\`\`js\nlet a = 1\n\`\`\`\n`, "mdx", "Words.")
+    const outline = () => blocks(page).nth(1).evaluate((element) => getComputedStyle(element).outlineStyle)
+    for (const inside of [frameOf(page).locator(".document-code .shiki code"), cells(page).first()]) {
+      await clickAt(page, "Words.", 1)
+      await press(page, "Home")
+      await press(page, "Backspace")
+      await expect.poll(outline).toBe("solid")
+      await inside.click()
+      await expect.poll(outline).toBe("none")
+    }
+  })
+
   for (const [name, object] of [["drawing", DRAWING], ["table", TABLE], ["component", '<Alert title="Note">Careful.</Alert>']] as const) {
     test(`Backspace at the start of the text under a ${name} selects it, and again deletes it`, async ({ page }) => {
       const note = `Top\n\n${object}\n\nWords.\n`

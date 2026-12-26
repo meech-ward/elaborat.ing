@@ -960,6 +960,43 @@ test("the explorer resize control belongs to file navigation and adjusts by keyb
   expect(landmarks.violations).toEqual([]);
 });
 
+test("narrowing the window keeps the open file on screen, and widening it brings the explorer back", async ({ page }) => {
+  await openProject(page, { "a.md": "# A\n" }, "a.md")
+  const file = page.getByRole("tabpanel", { name: "a.md" })
+  const files = page.getByRole("region", { name: "Files and projects" })
+  await page.setViewportSize({ width: 390, height: 800 })
+  await expect(page.getByRole("button", { name: "Back to files and projects" })).toBeVisible()
+  await expect(files).toBeHidden()
+  await expect(file).toBeVisible()
+
+  // Opened on purpose, the files screen stays through a change of width.
+  await page.getByRole("button", { name: "Back to files and projects" }).click()
+  await expect(files).toBeVisible()
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await expect(page.getByRole("navigation", { name: "Workspace files" })).toBeVisible()
+  await expect(file).toBeVisible()
+  await page.setViewportSize({ width: 390, height: 800 })
+  await expect(files).toBeVisible()
+})
+
+test("choosing another tab goes from one file to the other, with no opening message between them", async ({ page }) => {
+  await openProject(page, { "a.md": "# A\n", "b.md": "# B\n" }, "a.md")
+  await openFromExplorer(page, "b.md")
+  await page.evaluate(() => {
+    const seen = { opening: 0 }
+    Object.assign(window, { seenOpening: seen })
+    new MutationObserver(() => {
+      if ([...document.querySelectorAll('[data-slot="alert"]')].some((banner) => banner.textContent?.startsWith("Opening"))) seen.opening++
+    }).observe(document.body, { subtree: true, childList: true, characterData: true })
+  })
+  for (const path of ["a.md", "b.md", "a.md"]) {
+    await page.getByRole("tab", { name: path, exact: true }).click()
+    await expect(page.getByRole("tabpanel", { name: path })).toBeVisible()
+    await expect(page).toHaveURL(new RegExp(`/${path}$`))
+  }
+  expect(await page.evaluate(() => (window as unknown as { seenOpening: { opening: number } }).seenOpening.opening)).toBe(0)
+})
+
 test.describe("on a phone", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
 

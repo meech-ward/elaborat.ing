@@ -768,6 +768,34 @@ See the scope for exact evidence and remaining host-specific checks.
 Found while doing other tasks; each is small or rare. Make one a task when it
 matters.
 
+- Show in the files panel which files changed in two places. The project says
+  so, and the choice shows once the file is open.
+- A file only renamed on one device and only changed on another still asks whose
+  version to keep. Both changes could be kept without asking: the text changed
+  here, under the name it has there.
+- A copy of this device's version that found no room in a full project waits on
+  the device. The project says so once each time it is opened, and the files
+  panel does not mark the file.
+- A key pressed in Rendered in the few milliseconds between the end of a
+  conflict choice and the frame showing the version taken is refused, with a
+  notice. The frame would have to hold its input until the new version is in.
+- In Rendered, Keep theirs and Keep both close a code block, table cell, callout
+  text or component field that is being typed in, and say so: the text goes into
+  the copy, and the keyboard is not given back. Opening the same place in the
+  version taken would let typing go on.
+- Text typed in a component, and its title and other fields, goes in the note
+  when it is saved or left. Until then the note says it is unsaved, and only
+  the browser's own question stands between closing the page and losing it.
+  Prose, table cells and code are stored as they are typed. Sending that text
+  at a pause too needs an answer for line breaks, which can make it several
+  paragraphs under the caret.
+- Under Playwright's Android profile, Enter in Source followed at once by Ctrl+S
+  can lose the new line (19 of 40 runs): the key seems to reach the text after
+  Save has begun. Check it on a phone with a keyboard, and take keys still on
+  their way before a save.
+- Keep theirs and Keep both now do the same: both keep the other version in
+  the file and leave a copy of this device's. Remove one when no supported
+  app's tests use it.
 - On a computer, a day's combined comparison in a file's version history still
   moves the saves below it as it loads. On a phone it comes after them.
 - Investigate multiline composition insertion in Firefox's Source editor.
@@ -901,8 +929,13 @@ matters.
 - In a note's Rendered view, a drawing, table, component or code block cannot be
   cut, alone or in a selection: a copy holds only its place. Put its source on
   the clipboard, so that it can be copied, cut and pasted.
-- In a note's Rendered view, text typed in a component is saved when it is left,
-  and Escape there takes it back. A table cell and a code block keep it.
+- In a note's Rendered view, Escape in a component's text takes back what was
+  typed there since it was last saved or left. A table cell and a code block
+  keep it.
+- A code block's editor closes when its browser window loses the keyboard. Its
+  code is kept, but typing does not go on there when the person comes back.
+- Lines added to a note with Windows line ends get plain ones, so the note has
+  both kinds.
 - Paste in a note's Rendered view: pasted Markdown shows as escaped text, a
   pasted web table loses its cells, `<pre>` becomes one line of inline code,
   and in Chromium plain text that starts with blank lines, or has several in a

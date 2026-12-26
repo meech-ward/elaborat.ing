@@ -28,6 +28,11 @@
 .ProseMirror [data-fluid-object] {
   white-space: normal;
 }
+/* While the keyboard is in a block's own text or code, the block selected
+   before that no longer looks selected: Delete is for the text. */
+.ProseMirror:has([data-fluid-object] :focus) .ProseMirror-selectednode {
+  outline: none;
+}
 .ProseMirror > [data-fluid-object] > figure[data-resource] {
   margin-inline: 0;
 }

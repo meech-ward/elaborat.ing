@@ -812,10 +812,26 @@ export function fluidSourceOffsetForPosition(
   if (leaf) return leaf.boundaries[position - leaf.pos] ?? null;
   return islandEdge(projection, position, assoc === 1 ? "start" : "end")?.raw ?? null;
 }
-export function fluidPositionForSourceOffset(
+/**
+ * A selection in the note's source: text, or a whole block that holds no
+ * caret (a drawing, a table). Null where the source has no place for it, as
+ * on a line the note does not have yet.
+ */
+export function fluidSourceSelection(
+  projection: FluidProjection,
+  { anchor, head }: { anchor: number; head: number },
+): { anchor: number; head: number } | null {
+  const pos = Math.min(anchor, head), end = Math.max(anchor, head);
+  const block = projection.mapping.nodes.find((entry) => entry.node.isBlock && entry.node.isAtom && entry.pos === pos && entry.end === end);
+  if (block) return { anchor: block.from, head: block.to };
+  const from = fluidSourceOffsetForPosition(projection, anchor), to = fluidSourceOffsetForPosition(projection, head);
+  return from === null || to === null ? null : { anchor: from, head: to };
+}
+/** The place in the note's text nearest to `offset` in its source, and how far from it. */
+function nearestText(
   projection: FluidProjection,
   offset: number,
-): number | null {
+): { distance: number; position: number } | undefined {
   let nearest: { distance: number; position: number } | undefined;
   for (const leaf of projection.mapping.leaves) {
     for (let i = 0; i < leaf.boundaries.length; i++) {
@@ -826,7 +842,31 @@ export function fluidPositionForSourceOffset(
         nearest = { distance, position: leaf.pos + i };
     }
   }
-  return nearest?.position ?? null;
+  return nearest;
+}
+export function fluidPositionForSourceOffset(
+  projection: FluidProjection,
+  offset: number,
+): number | null {
+  return nearestText(projection, offset)?.position ?? null;
+}
+/**
+ * What undo or redo of an edit at `offset` in the source selects: the caret in
+ * the text there, or a block that holds none (a drawing, a table) when the
+ * edit was in it or right beside it, rather than text somewhere else.
+ */
+export function fluidSelectionForSourceOffset(
+  projection: FluidProjection,
+  offset: number,
+): { anchor: number; head: number } | null {
+  const text = nearestText(projection, offset);
+  let nearest = text && { distance: text.distance, anchor: text.position, head: text.position };
+  for (const { node, from, to, pos, end } of projection.mapping.nodes) {
+    if (!node.isBlock || !node.isAtom) continue;
+    const distance = Math.max(from - offset, offset - to, 0);
+    if (!nearest || distance < nearest.distance) nearest = { distance, anchor: pos, head: end };
+  }
+  return nearest ? { anchor: nearest.anchor, head: nearest.head } : null;
 }
 
 /**

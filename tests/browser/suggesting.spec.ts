@@ -325,6 +325,28 @@ test("a background review refresh keeps Suggest changes disabled until the curre
   await expect(reviewOf(page).getByRole("heading", { name: "Suggesting", exact: true })).toBeVisible()
 })
 
+test("when the project's suggestions cannot be read, the note has no warning and its menu offers to try again", async ({ page }) => {
+  const { fake } = await openNote(page)
+  let disconnected = true
+  await page.route("**/rest/v1/rpc/get_note_review", (route) =>
+    disconnected && route.request().method() === "POST" ? route.abort("internetdisconnected") : route.fallback())
+  await page.reload()
+  await expect(sourceOf(page)).toContainText(FIRST)
+  const actions = page.getByRole("button", { name: "File actions", exact: true })
+  await actions.click()
+  const retry = page.getByRole("menuitem", { name: "Retry loading suggestions", exact: true })
+  await expect(retry).toBeEnabled()
+  await expect(page.getByRole("menuitem", { name: "Suggest changes", exact: true })).toHaveCount(0)
+  // Nothing about the note is at risk, so nothing says a save failed.
+  await expect(page.locator(".wb-session > [data-slot=alert]")).toHaveCount(0)
+  disconnected = false
+  await retry.click()
+  await actions.click()
+  await expect(page.getByRole("menuitem", { name: "Suggest changes", exact: true })).toBeEnabled()
+  // Trying again only read the suggestions.
+  expect(fake.requests.some((request) => request.url().endsWith("/rpc/save_note_review"))).toBe(false)
+})
+
 function sharedReviewAsset() {
   const assets = new URL("../../dist/assets/", import.meta.url)
   const matching = readdirSync(assets).filter(name => /^remote-[\w-]+\.js$/.test(name) &&

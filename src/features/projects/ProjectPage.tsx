@@ -69,6 +69,7 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
   const [opened, setOpened] = useState<"opening" | "open" | "missing">("opening")
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [waitingCopy, setWaitingCopy] = useState<{ notice: string; dismissed: boolean } | null>(null)
   const [sharing, setSharing] = useState(false)
   const [sharingFile, setSharingFile] = useState<{ fileId: string; path: string } | null>(null)
   const onError = useCallback((message: string) => setError(message), [])
@@ -79,6 +80,7 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
   const download = useProjectDownload(library, onError, setNotice)
   const entry = state.entries.find((candidate) => candidate.id === projectId)
   const syncing = state.syncing.includes(projectId)
+  const accessNotice = entry?.stopped === "access-lost" ? stoppedSyncMessage(entry.stopped) : null
   const [syncRequests] = useState(() => new SyncRequests())
 
   const syncNow = useCallback(async (retryStopped = false) => {
@@ -88,12 +90,18 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
       const outcome = await library.syncProject(projectId, retryStopped, projectRequests.controller.signal)
       // The library keeps the recovered files even if this page has since closed.
       if (projectRequests.controller.signal.aborted) return
+      if (outcome.status === "synced" && outcome.notice && !outcome.waiting) setNotice(outcome.notice)
       if (outcome.projectId !== projectId) {
         await navigate({ href: projectHref(outcome.projectId), replace: true, ignoreBlocker: true })
       } else if (isCurrent()) {
         // Stopped errors come from the refreshed project, so a late older
         // request cannot restore its refusal after a successful retry.
         setError(outcome.status === "incomplete" ? outcome.message : null)
+        if (outcome.status === "synced") {
+          const { notice, waiting } = outcome
+          // A copy waiting for room is found again by every sync: say it once, until there is room.
+          setWaitingCopy((current) => (notice && waiting ? (current?.notice === notice ? current : { notice, dismissed: false }) : null))
+        }
       }
     } catch (cause) {
       if (isCurrent() && !projectRequests.controller.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause))
@@ -245,8 +253,10 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
 
   const resolveConflict = useCallback(
     async (path: string, choice: ConflictChoice) => {
-      await library.sync.resolve(projectId, path, choice)
-      if (account.online) await syncNow()
+      const resolution = await library.sync.resolve(projectId, path, choice)
+      // The choice is made; the sync that sends it reports for itself.
+      if (account.online) void syncNow()
+      return resolution
     },
     [account.online, library, projectId, syncNow],
   )
@@ -258,7 +268,7 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
   const commentsOffline = !account.online || state.offline
   const commentsViewer = role === "viewer"
   const commentsValue: ProjectCommentsValue | null =
-    comments && role
+    comments && role && !accessNotice
       ? {
           ...comments,
           userId: account.userId,
@@ -356,16 +366,21 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
           {notice}
         </Banner>
       ) : null}
+      {waitingCopy && !waitingCopy.dismissed ? (
+        <Banner tone="info" action={<BannerAction onClick={() => setWaitingCopy({ ...waitingCopy, dismissed: true })}>Dismiss</BannerAction>}>
+          {waitingCopy.notice}
+        </Banner>
+      ) : null}
     </>
   )
 
   // The sync state sits with the person in the account panel.
   const offline = !account.online || state.offline
-  const sync = entry && !account.local ? syncDot(entry, offline, syncing) : null
+  const sync = entry && !account.local ? { ...syncDot(entry, offline, syncing), accessNotice } : null
 
   return (
     <ProjectCommentsProvider value={commentsValue}>
-      <AgentChangesProvider value={agentChanges}>
+      <AgentChangesProvider value={accessNotice ? null : agentChanges}>
       <CustomCodeProvider value={customCode}>
       <Suspense
         fallback={
@@ -389,7 +404,7 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
           sync={sync}
           onSyncNow={account.online && !account.local ? () => void syncNow(true) : undefined}
           syncNowDisabled={syncing}
-          searchFiles={account.online && !account.local ? searchFiles : null}
+          searchFiles={account.online && !account.local && !accessNotice ? searchFiles : null}
           onLeaveGuard={registerLeaveGuard}
           onResolveConflict={resolveConflict}
           readOnly={readOnly}
