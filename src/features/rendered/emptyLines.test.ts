@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { EditorState, NodeSelection, TextSelection, type Command, type Transaction } from "prosemirror-state";
+import { AllSelection, EditorState, NodeSelection, TextSelection, type Command, type Transaction } from "prosemirror-state";
 import { baseKeymap, chainCommands, wrapIn } from "prosemirror-commands";
-import { wrapInList } from "prosemirror-schema-list";
+import { splitListItem, wrapInList } from "prosemirror-schema-list";
 import type { Node as PMNode } from "prosemirror-model";
 import { Transform, type Step } from "prosemirror-transform";
-import { addsOnlyEmptyLines, awaitsText, emptyNestedItemEnter, headingBackspace, removeEmptyLine, selectIsland } from "./fluidCommands";
+import { addsOnlyEmptyLines, awaitsText, emptyNestedItemEnter, headingBackspace, removeEmptyLine, removeIsland, selectIsland, taskFrom } from "./fluidCommands";
 import { prepareFluidTransaction, projectFluidSource, type FluidProjection } from "./fluidProjection";
 import { fluidSchema } from "./fluidSchema";
 import { changeTo } from "./nearestForm";
@@ -119,19 +119,42 @@ describe("an empty line", () => {
       ["#", (state, dispatch) => { dispatch?.(state.tr.setBlockType(state.selection.from, undefined, nodes.heading, { level: 1 })); return true; }],
       ["-", wrapInList(nodes.bullet_list)],
       ["1.", wrapInList(nodes.ordered_list)],
+      ["[ ]", taskFrom(false)],
+      ["[x]", taskFrom(true)],
       [">", wrapIn(nodes.blockquote)],
     ];
     for (const above of names) for (const below of [...names, null]) for (const [mark, command] of forms) {
-      const text = `${BLOCKS[above]}\n\n${mark === "#" ? "\\#" : mark === "-" ? "\\-" : mark === "1." ? "1\\." : "\\>"}${below ? `\n\n${BLOCKS[below]}` : ""}\n`;
+      const text = `${BLOCKS[above]}\n\n${mark === "1." ? "1\\." : `\\${mark}`}${below ? `\n\n${BLOCKS[below]}` : ""}\n`;
       const projection = await projectFluidSource(text, "mdx");
       const index = above === "image" || above === "text" ? 1 : [...projection.doc.children].findIndex((node) => node.textContent === mark);
       let at = 1;
       for (let i = 0; i < index; i++) at += projection.doc.child(i).nodeSize;
       const state = caret(projection.doc, at + mark.length);
       const made = run(state.apply(state.tr.delete(at, at + mark.length)), command);
-      await write(text, projection, changeTo(projection.doc, made.doc).steps, made.doc);
+      const written = await write(text, projection, changeTo(projection.doc, made.doc).steps, made.doc);
+      if (mark.startsWith("[")) expect(written).toMatch(new RegExp(`^[-*+] \\[${mark[1]}\\]`, "m"));
     }
   });
+});
+
+test("a heading takes the level typed in front of its words", async () => {
+  for (const [text, left] of [
+    ["# ##Plan\n\nWords.\n", "## Plan\n\nWords.\n"],
+    ["### #Plan *now* ###\n", "# Plan *now*\n"],
+    ["##Plan\n===\n\nWords.\n", "## Plan\n\nWords.\n"],
+    ["###Plan\n---\n", "### Plan\n"],
+    ["> # ###Plan\n>\n> said\n", "> ### Plan\n> \n> said\n"],
+    ["- one\n  # ##Plan\n- two\n", "- one\n  ## Plan\n- two\n"],
+  ]) {
+    const projection = await projectFluidSource(text, "mdx");
+    let at = -1;
+    projection.doc.descendants((node, pos) => { if (node.type === nodes.heading) at = pos; });
+    const heading = projection.doc.nodeAt(at)!;
+    const marks = /^#+/.exec(heading.textContent)![0].length;
+    const next = new Transform(projection.doc).delete(at + 1, at + 1 + marks);
+    next.setNodeMarkup(at, undefined, { ...heading.attrs, level: marks });
+    expect(await write(text, projection, changeTo(projection.doc, next.doc).steps, next.doc), text).toBe(left);
+  }
 });
 
 test("a paragraph emptied beside an empty line, or over a list, is written", async () => {
@@ -208,4 +231,134 @@ test("Enter on an empty item in the middle of a nested list moves it out a level
   projection.doc.descendants((node, pos) => { if (isEmpty(node)) at = pos + 1; });
   const made = run(caret(projection.doc, at), chainCommands(emptyNestedItemEnter, baseKeymap.Enter));
   expect(await write(text, projection, made.steps, made.doc)).toBe("- a\n  - b\n- \n  - c\n- d\n");
+});
+
+test("Enter at the end of an item's second paragraph makes an item of what is under it", async () => {
+  for (const [text, left] of [
+    ["- one\n\n  second\n  - nested\n", "- one\n\n  second\n- \n  - nested\n"],
+    ["1. one\n\n   second\n   - nested\n2. two\n", "1. one\n\n   second\n2. \n   - nested\n3. two\n"],
+    ["- one\n\n  second\n\n  ```js\n  a\n  ```\n", "- one\n\n  second\n- \n  ```js\n  a\n  ```\n"],
+  ]) {
+    const projection = await projectFluidSource(text, "mdx");
+    let at = -1;
+    projection.doc.descendants((node, pos) => { if (node.isTextblock && node.textContent === "second") at = pos + 1 + node.content.size; });
+    const made = run(caret(projection.doc, at), splitListItem(nodes.list_item, { checked: null }));
+    expect(await write(text, projection, made.steps, made.doc)).toBe(left);
+  }
+});
+
+describe("a selected drawing, table, component or picture is deleted", () => {
+  const { object, inline_object } = nodes;
+  const select = (doc: PMNode, nth = 0) => {
+    const at: number[] = [];
+    doc.descendants((node, pos) => { if (node.type === object || node.type === inline_object) at.push(pos); });
+    return EditorState.create({ doc, selection: NodeSelection.create(doc, at[nth]) });
+  };
+  const remove = async (text: string, nth = 0) => {
+    const projection = await projectFluidSource(text, "mdx");
+    const made = run(select(projection.doc, nth), removeIsland);
+    return (await prepareFluidTransaction({ text, format: "mdx", revision: 0 }, projection, made.steps.map((step) => step.toJSON()))).text;
+  };
+  const component = '<Alert title="Note">Careful.</Alert>';
+  for (const island of [BLOCKS.drawing, BLOCKS.table, BLOCKS.code, BLOCKS.image, component])
+    test(island.split("\n")[0], async () => {
+      for (const above of names)
+        for (const below of names) {
+          const note = `${BLOCKS[above]}\n\n${island}\n\n${under(above, below)}\n`;
+          // Blocks above it in the note may be islands too.
+          const doc = (await projectFluidSource(BLOCKS[above], "mdx")).doc;
+          let before = 0;
+          doc.descendants((node) => { if (node.type === object || node.type === inline_object) before++; });
+          expect(await remove(note, before), note).toBe(`${BLOCKS[above]}\n\n${under(above, below)}\n`);
+        }
+      expect(await remove(`Top\n\n${island}\n`)).toBe("Top\n");
+      expect(await remove(`${island}\n\nEnd\n`)).toBe("End\n");
+      expect((await remove(`${island}\n`)).trim()).toBe("");
+      expect((await remove(island)).trim()).toBe("");
+      // One of several alike.
+      expect(await remove(`${island}\n\nWords.\n\n${island}\n`)).toBe(`Words.\n\n${island}\n`);
+    });
+  test("a picture among words leaves them, and source the note does not show stays", async () => {
+    expect(await remove("One ![A](a.png) two.\n")).toBe("One  two.\n");
+    expect(await remove(`Top\n\n${BLOCKS.drawing}\n\nexport const a = 1\n\nEnd\n`)).toContain("export const a = 1");
+  });
+  test("one in a list or a quote goes, and the rest of it stays", async () => {
+    for (const [note, left] of [
+      ["> ```js\n> a\n> ```\n", "> \n"],
+      ["> ![A](a.png)\n", "> \n"],
+      ["> before\n>\n> ```js\n> a\n> ```\n>\n> after\n", "> before\n> \n> after\n"],
+      ["> - one\n>\n>   ```js\n>   a\n>   ```\n> - two\n", "> - one\n> - two\n"],
+      ["- one\n\n  ```js\n  a\n  ```\n\n  more\n- two\n", "- one\n\n  more\n- two\n"],
+      ["1. one\n\n   ![A](a.png)\n\n   more\n2. two\n", "1. one\n\n   more\n2. two\n"],
+      ["- [ ] one\n\n  | A |\n  | --- |\n  | x |\n- [x] two\n", "- [ ] one\n- [x] two\n"],
+      // One that starts an item, right after its marker.
+      ["- ```js\n  a\n  ```\n- two\n", "- \n- two\n"],
+      ["- ```js\n  a\n  ```\n\n  text\n", "- text\n"],
+      ["- ```js\n  a\n  ```\n  - in\n", "- \n  - in\n"],
+    ])
+      expect(await remove(note)).toBe(left);
+  });
+});
+
+describe("a selection with drawings, tables, code or pictures in it", () => {
+  const { object, inline_object } = nodes;
+  const drawing = BLOCKS.drawing;
+  const NOTES = {
+    page: `# Plan\n\nIntro *text* here.\n\n${drawing}\n\nMiddle.\n\n${BLOCKS.table}\n\n- one\n- two\n\n${BLOCKS.code}\n\nEnd.\n`,
+    list: "Top.\n\n- one\n\n  ```js\n  a\n  ```\n- two\n  - deep\n\n    ![A](a.png)\n\n    after\n- three\n\nEnd.\n",
+    quote: "Top.\n\n> before\n>\n> ```js\n> a\n> ```\n>\n> after\n\nEnd.\n",
+    pictures: "One ![A](a.png) two **bold ![B](b.png) more** end.\n\n![C](c.png)\n\nLast.\n",
+    alike: `A\n\n${drawing}\n\nB\n\n${drawing}\n\nC\n\n${drawing}\n\nD\n`,
+  };
+  for (const [name, text] of Object.entries(NOTES))
+    test(`is deleted, or typed over, and nothing else changes: ${name}`, async () => {
+      const projection = await projectFluidSource(text, "mdx");
+      const { doc, mapping } = projection;
+      const at: number[] = [];
+      // The start, a middle and the end of every line of text.
+      doc.descendants((node, pos) => {
+        if (node.isTextblock) for (const offset of new Set([0, node.content.size >> 1, node.content.size])) at.push(pos + 1 + offset);
+      });
+      const holds = (from: number, to: number) => {
+        let found = false;
+        doc.nodesBetween(from, to, (node) => { found ||= node.type === object || node.type === inline_object; });
+        return found;
+      };
+      let made = 0;
+      for (const selection of [new AllSelection(doc), ...at.flatMap((from) => at.filter((to) => to > from && holds(from, to)).map((to) => TextSelection.create(doc, from, to)))])
+        for (const typed of ["", "x"]) {
+          const { tr } = EditorState.create({ doc, selection });
+          if (typed) tr.insertText(typed);
+          else tr.deleteSelection();
+          // The editor keeps an empty line Markdown has no form for to itself.
+          if (awaitsText(tr)) continue;
+          const next = await prepareFluidTransaction({ text, format: "mdx", revision: 0 }, projection, tr.steps.map((step) => step.toJSON()));
+          const { $from, $to } = selection;
+          const before = $from.depth ? text.slice(0, mapping.roots[$from.index(0)].from).trimEnd() : "";
+          const after = $to.depth ? text.slice(mapping.roots[$to.index(0)].to).trimEnd() : "";
+          expect(next.text.startsWith(before) && next.text.trimEnd().endsWith(after), `${JSON.stringify(typed)} over ${selection.from} to ${selection.to}: ${JSON.stringify(next.text)}`).toBe(true);
+          // As in the editor, but for the names of islands alike after one that went.
+          expect(next.projection.doc.textBetween(0, next.projection.doc.content.size, "\n", "*")).toBe(tr.doc.textBetween(0, tr.doc.content.size, "\n", "*"));
+          made++;
+        }
+      expect(made).toBeGreaterThan(20);
+    }, 30_000);
+  test("the whole note goes but for its frontmatter", async () => {
+    const text = `---\ntitle: x\n---\n\n# Plan\n\n${drawing}\n\n${BLOCKS.table}\n`;
+    const projection = await projectFluidSource(text, "mdx");
+    const over = async (typed: string) => {
+      const { tr } = EditorState.create({ doc: projection.doc, selection: new AllSelection(projection.doc) });
+      if (typed) tr.insertText(typed);
+      else tr.deleteSelection();
+      return (await prepareFluidTransaction({ text, format: "mdx", revision: 0 }, projection, tr.steps.map((step) => step.toJSON()))).text;
+    };
+    expect((await over("")).trimEnd()).toBe("---\ntitle: x\n---");
+    expect(await over("x")).toBe("---\ntitle: x\n---\n\nx\n");
+  });
+  test("source between the blocks that the note does not show stops it", async () => {
+    const text = `Top.\n\nexport const a = 1\n\n${drawing}\n\nEnd.\n`;
+    const projection = await projectFluidSource(text, "mdx");
+    const { tr } = EditorState.create({ doc: projection.doc, selection: new AllSelection(projection.doc) });
+    await expect(prepareFluidTransaction({ text, format: "mdx", revision: 0 }, projection, tr.deleteSelection().steps.map((step) => step.toJSON()))).rejects.toThrow("unrendered source");
+  });
 });

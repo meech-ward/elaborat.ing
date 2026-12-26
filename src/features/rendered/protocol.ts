@@ -314,7 +314,8 @@ const fluidSelection = z.object({
 });
 export const fluidSyntaxHintSchema = z.union([
   z.strictObject({ delimiter: z.enum(["*", "_", "**", "__"]) }),
-  z.strictObject({ marker: z.enum(["-", "*", "+"]) }),
+  // A bullet, or what follows a list's numbers.
+  z.strictObject({ marker: z.enum(["-", "*", "+", ")"]) }),
 ]);
 export type FluidSyntaxHint = z.infer<typeof fluidSyntaxHintSchema>;
 export const fluidRenderSchema = z.object({

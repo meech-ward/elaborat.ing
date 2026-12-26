@@ -72,6 +72,16 @@ describe('instrumentMdxSource', () => {
     expect(code.match(/expected: ""/g)).toHaveLength(1);
   });
 
+  test('a table cell that ends in formatted text has a place for text after it, but not after an address', async () => {
+    const source = '| **b** | `c` | [w](https://e.org) | https://e.org | a **b** c |\n| - | - | - | - | - |\n';
+    for (const instrument of [instrumentMdxSource, instrumentMarkdownSource]) {
+      const { leaves } = await instrument(source);
+      expect(leaves.filter((leaf) => leaf.from === leaf.to).map((leaf) => source.slice(0, leaf.from).split(/(?<!\\)\| /).at(-1))).toEqual(['**b**', '`c`', '[w](https://e.org)']);
+    }
+    const code = await compileForPreview(source, [], 'mdx');
+    expect(code.match(/expected: ""/g)).toHaveLength(3);
+  });
+
   test('instruments the Counter demo as supported literals', async () => {
     const { components } = await instrumentMdxSource(DEMO);
     const counter = components.find((slot) => slot.element === 'Counter');
