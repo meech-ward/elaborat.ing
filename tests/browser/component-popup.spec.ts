@@ -166,9 +166,9 @@ test.describe("in the harness", () => {
   test("nor does what Markdown drops from a paste, or a newer version arriving", async ({ page }) => {
     await open(page, "First.\n\nLast.\n")
     await newLine(page)
-    // Markdown keeps no spaces at the start of a line: the editor takes them out after the paste.
-    await paste(page, '  <Drawing src="art/flow.excalidraw" />')
-    const pasted = '<Drawing src="art/flow.excalidraw" />'
+    // Markdown keeps no spaces at the start of a line, and a tag with no end is text.
+    await paste(page, '  <Drawing src="art/flow.excalidraw"')
+    const pasted = '<Drawing src="art/flow.excalidraw"'
     await expect.poll(() => blocks(page)).toEqual(["First.", pasted, "Last."])
     await expect(anyList(page)).toHaveCount(0)
     await settled(page)

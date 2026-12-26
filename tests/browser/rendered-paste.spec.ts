@@ -96,6 +96,18 @@ test.describe("in a note", () => {
     await expect.poll(() => source(page)).toMatch(/^Before \*\*t(?:h?a?)\+(?:h?a?t)\*\*, now/)
   })
 
+  test("a component's tag comes in as the component, and what would run as text", async ({ page }) => {
+    await atEnd(page)
+    await pasteText(editor(page), '<Drawing src="a.excalidraw" />')
+    await expect.poll(() => source(page)).toBe('Before\n\n<Drawing src="a.excalidraw" />\n\nAfter\n')
+    await settled(page)
+    await page.keyboard.type("Under ")
+    await pasteText(editor(page), "{window.ran = 1} <Drawing src={window.ran = 1} />")
+    await expect.poll(() => source(page)).toMatch(/\n\nUnder \\\{window\.ran = 1\\?\} \\<Drawing src=\\\{window\.ran = 1\\?\} \/>\n\nAfter\n$/)
+    await settled(page)
+    expect(await frameOf(page).locator("body").evaluate(() => "ran" in window)).toBe(false)
+  })
+
   test("with Shift held, only the text goes in, a paragraph for each line", async ({ page }) => {
     await atEnd(page)
     await page.keyboard.down("Shift")
