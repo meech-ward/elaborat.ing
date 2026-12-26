@@ -101,7 +101,7 @@ test("the projects home downloads a project from its card, even one not on this 
   expect(Object.keys(await unzipped(download))).toEqual(["a.md"])
 })
 
-test("unsaved changes are left out of a download unless they are included", async ({ page }) => {
+test("unsaved changes are left out of a download unless they are included", { tag: "@ordinary-editor" }, async ({ page }) => {
   const server = new FakeProjectServer()
   const id = await serverProject(server, "Notes", { "a.md": "saved text" })
   await fakeSupabase(page, { server })

@@ -205,7 +205,7 @@ test("a viewer can read the retired identity's saves without any recovery contro
   expect(saves(fake)).toHaveLength(0)
 })
 
-test("an unsaved draft blocks restore and keeps the draft", async ({ page }) => {
+test("an unsaved draft blocks restore and keeps the draft", { tag: "@ordinary-editor" }, async ({ page }) => {
   const { fake } = await openProject(page)
   await page.locator(".monaco-editor:visible .view-lines").first().click()
   await page.keyboard.type("Unsaved local text")

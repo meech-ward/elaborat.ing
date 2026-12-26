@@ -221,7 +221,7 @@ test("a D2 diagram moves with its generated files, after a preview that lists wh
   await expect(editorText(page)).toContainText("diagrams/flow.d2")
 })
 
-test("unsaved edits stop a move until they are saved, then the open tab follows its file", async ({ page, appErrors }) => {
+test("unsaved edits stop a move until they are saved, then the open tab follows its file", { tag: "@ordinary-editor" }, async ({ page, appErrors }) => {
   const { fake, id } = await openProject(page, { "a.md": "# A\n", "folder/keep.md": "keep\n" }, [], "a.md")
   await editorText(page).click()
   await page.keyboard.press("ControlOrMeta+End")

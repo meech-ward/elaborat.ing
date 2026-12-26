@@ -1,4 +1,4 @@
-import type { Page, Request, Route, WebSocketRoute } from "@playwright/test"
+import { test, type Page, type Request, type Route, type WebSocketRoute } from "@playwright/test"
 import { randomBytes } from "node:crypto"
 import { accountName } from "../../src/features/auth/accountName.ts"
 import { FakeProjectServer } from "../../src/features/project-storage/fakeServer.ts"
@@ -65,6 +65,16 @@ export async function receiveTestImage(server: FakeProjectServer, url: URL, byte
 export const otpCode = "123456"
 export const emailTokenHash = "synthetic-email-token-hash-123456"
 
+const { ELABORATING_BROWSER_TEST_LIVE: everywhere } = process.env
+/**
+ * ELABORATING_BROWSER_TEST_LIVE switches live editing on for every test that
+ * does not say: 1, or `manual`, where what is typed stays a private draft until
+ * Save. A test tagged `@ordinary-editor` is about the editor of notes that are
+ * not live, and says so by its tag; what a live note does instead is in
+ * live-editor.spec.ts.
+ */
+export const liveEverywhere: boolean | "manual" = everywhere === "manual" ? "manual" : everywhere === "1"
+
 type Options = {
   server?: FakeProjectServer
   /** The public test backend origin embedded in this build. */
@@ -82,9 +92,8 @@ type Options = {
   /** The session is over a day old, so a password change needs the emailed code (`otpCode`) first. */
   staleSession?: boolean
   /**
-   * Live editing is switched on. ELABORATING_BROWSER_TEST_LIVE=1 switches it on
-   * for every test that does not say. With `manual`, every hosted note is live
-   * too, and what is typed stays a private draft until Save.
+   * Live editing is switched on. With `manual`, every hosted note is live too,
+   * and what is typed stays a private draft until Save.
    */
   live?: boolean | "manual"
   /** Who the page is signed in as: `person` unless given (sign in with `signedIn(page, session(somebodyElse))`). */
@@ -176,8 +185,7 @@ export async function fakeSupabase(page: Page, options: Options = {}): Promise<F
       for (const socket of sockets) socket.send(JSON.stringify([null, null, `realtime:live:${fileId}`, "broadcast", { type: "broadcast", event, payload }]))
     },
   }
-  const { ELABORATING_BROWSER_TEST_LIVE: everywhere } = process.env
-  const live = options.live ?? (everywhere === "manual" ? "manual" : everywhere === "1")
+  const live = options.live ?? (test.info().tags.includes("@ordinary-editor") ? false : liveEverywhere)
   if (live) fake.live.enabled = true
   if (live === "manual")
     // As if the person had chosen it for every note (src/features/collaboration/mode.ts).

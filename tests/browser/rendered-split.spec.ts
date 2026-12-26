@@ -17,7 +17,7 @@ const NOTE = "# Split\n\nFirst paragraph here.\n\nSecond paragraph here.\n"
 const projectUrl = (id: string, path?: string) => new URL(`projects/${id}${path ? `/${path}` : ""}`, APP_URL).href
 const paragraph = (page: Page, text: string) => page.frameLocator(FRAME).locator("p").filter({ hasText: text })
 const sourceText = (page: Page) => page.locator(".monaco-editor:visible .view-lines")
-const saves = (fake: FakeSupabase) => fake.requests.filter((request) => request.url().endsWith("/rpc/save_files")).length
+const saves = (fake: FakeSupabase) => fake.requests.filter((request) => /\/rpc\/(save_files|save_live_note)$/.test(request.url())).length
 const view = (page: Page, name: string) => page.getByRole("button", { name, exact: true })
 
 async function openNote(page: Page) {

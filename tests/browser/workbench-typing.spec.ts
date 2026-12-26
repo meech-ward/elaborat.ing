@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "./fixtures.ts"
-import { fakeSupabase, person, signedIn } from "./fake-supabase.ts"
+import { fakeSupabase, liveEverywhere, person, signedIn } from "./fake-supabase.ts"
 import { recordFrameMessages, releaseTransactions } from "./rendered-support.ts"
 import { APP_URL } from "./urls.ts"
 
@@ -194,8 +194,9 @@ test("typing prose into an MDX note with code compiles its component environment
   const counts = await typed(page, "abcdefgh")
   await expect(frameOf(page).getByText("First paragraph. abcdefgh", { exact: true })).toBeVisible()
   // Its braces could be code, so the text is compiled: once it pauses, not once a keystroke.
-  expect(counts.environments).toBeGreaterThanOrEqual(1)
-  expect(counts.environments).toBeLessThanOrEqual(2)
+  // A live note compares its code alone, which prose does not change: nothing is compiled.
+  expect(counts.environments).toBeGreaterThanOrEqual(liveEverywhere ? 0 : 1)
+  expect(counts.environments).toBeLessThanOrEqual(liveEverywhere ? 0 : 2)
 })
 
 test("an edit that keeps waiting shows as finishing in the status and the file's menu, and stops once it lands", async ({ page }) => {
@@ -245,7 +246,7 @@ test("leaving the page while a saved note's first edit is on its way asks first"
   await expect(page.getByRole("tab", { name: /, unsaved changes$/ })).toBeVisible()
 })
 
-test("discarding a tab during a typing burst cannot restore its discarded draft", async ({ page }) => {
+test("discarding a tab during a typing burst cannot restore its discarded draft", { tag: "@ordinary-editor" }, async ({ page }) => {
   const source = "# Title\n\nFirst paragraph.\n"
   const { fake, id } = await openProject(page, { "a.md": source }, "a.md")
   await caretAfter(page, "First paragraph.")
@@ -362,9 +363,9 @@ test("the first keystroke of a saved note, which starts its draft, refreshes the
   const counts = await typed(page, "X")
   await expect(frameOf(page).getByText("First paragraph.X", { exact: true })).toBeVisible()
   await expect(page.getByRole("tab", { name: /, unsaved changes$/ })).toBeVisible()
-  // One list read for the file's unsaved marker; no image read again.
-  expect(counts.transactions.readonly).toBe(1)
-  expect(counts.getAll).toBe(2)
+  // One list read for the file's unsaved marker; no image read again. A live note keeps no draft with the files, so no list is read.
+  expect(counts.transactions.readonly).toBe(liveEverywhere ? 0 : 1)
+  expect(counts.getAll).toBe(liveEverywhere ? 0 : 2)
 })
 
 test("typing beside an image reads it once, and gives the note frame the same pixels", async ({ page }) => {

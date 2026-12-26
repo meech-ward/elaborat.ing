@@ -36,7 +36,8 @@ const saveButton = (page: Page) => page.getByRole("button", { name: "Save", exac
 const tabs = (page: Page) => page.getByRole("tab").evaluateAll((all) => all.map((tab) => tab.getAttribute("aria-label") ?? tab.textContent))
 
 async function openProject(page: Page, files: Record<string, string>, file: string) {
-  const fake = await fakeSupabase(page)
+  // A live note takes both changes in, and never asks which version to keep (live-editor.spec.ts).
+  const fake = await fakeSupabase(page, { live: false })
   const id = crypto.randomUUID()
   const remote = fake.server.remote(person.id)
   await remote.createProject(id, "Conflicts")

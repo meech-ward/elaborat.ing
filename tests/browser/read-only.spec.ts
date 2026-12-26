@@ -16,7 +16,7 @@ const SCENE = '{\n  "type": "excalidraw",\n  "version": 2,\n  "elements": [],\n 
 const NOTE = "# Plan\n\nThe first paragraph.\n\n- [x] Agree the plan"
 
 const editorText = (page: Page) => page.locator(".monaco-editor:visible .view-lines").first()
-const saves = (fake: { requests: { url(): string }[] }) => fake.requests.filter((request) => request.url().endsWith("/rpc/save_files"))
+const saves = (fake: { requests: { url(): string }[] }) => fake.requests.filter((request) => /\/rpc\/(save_files|save_live_note)$/.test(request.url()))
 
 /** The explorer (shown on a desktop). */
 async function explorer(page: Page) {
