@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { baseKeymap, chainCommands } from "prosemirror-commands";
 import { Fragment, Slice, type Node as PMNode } from "prosemirror-model";
 import { liftListItem, sinkListItem, splitListItem, wrapInList } from "prosemirror-schema-list";
-import { EditorState, NodeSelection, TextSelection, type Command, type Selection, type Transaction } from "prosemirror-state";
+import { EditorState, TextSelection, type Command, type Selection, type Transaction } from "prosemirror-state";
 import { ReplaceStep } from "prosemirror-transform";
 import type { DocumentFormat } from "../document";
 import { emptyListBackspace, keepingEmptyParagraphs, liftItem, listItemBackspace, headingFrom, lineBreakEnter, nestedStartEnter, quoteStartEnter } from "./fluidCommands";

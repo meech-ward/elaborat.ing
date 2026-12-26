@@ -471,10 +471,14 @@ test("stable islands preserve ESM and literal control slots without treating inl
   expect(next.projection.islands.map((island) => island.id)).toEqual(
     projection.islands.map((island) => island.id),
   );
+  // Text over a selection with the counter in it takes its place, and nothing else goes.
+  const over = await prepareFluidTransaction({ text, revision: 0, format: "mdx" }, projection, [replace(3, 10, "low")]);
+  expect(over.text).toBe(text.replace("Before <Counter initial={2} /> after.", "Below" + "after."));
+  expect(over.projection.islands.map((island) => island.id)).toEqual([projection.islands[1].id]);
+  // An island that is not the note's own never gets in.
+  const forged = new ReplaceStep(8, 9, new Slice(Fragment.from(fluidSchema.nodes.inline_object.create({ id: "forged" })), 0, 0));
   await expect(
-    prepareFluidTransaction({ text, revision: 0, format: "mdx" }, projection, [
-      replace(3, 10, "bad"),
-    ]),
+    prepareFluidTransaction({ text, revision: 0, format: "mdx" }, projection, [forged.toJSON()]),
   ).rejects.toThrow(/protected/);
 });
 
@@ -749,7 +753,7 @@ test("partial-bold cross-item replacement keeps an unrelated fenced item exactly
   }
 });
 
-test("crossing, deleting or marking a fenced island is still refused", async () => {
+test("a fenced island goes with a selection across it, or alone, and is never marked", async () => {
   const text = "1. Alpha omega.\n2. __second__ tail.\n3. Keeper\n   ```sql\n   SELECT 1\n   ```\n\nTail.";
   const projection = await projectFluidSource(text, "mdx");
   const before = projection.doc.toJSON();
@@ -760,17 +764,15 @@ test("crossing, deleting or marking a fenced island is still refused", async () 
     doc: projection.doc,
     selection: TextSelection.create(projection.doc, from, to),
   }).tr.insertText("X");
-  for (const steps of [
-    crossing.steps.map((step) => step.toJSON()),
-    [replace(island.pos, island.end, "")],
-    [new AddMarkStep(from, to, fluidSchema.marks.strong.create()).toJSON()],
-  ]) {
-    await expect(
-      prepareFluidTransaction({ text, revision: 0, format: "mdx" }, projection, steps),
-    ).rejects.toThrow(/protected object/);
-    expect(projection.text).toBe(text);
-    expect(projection.doc.toJSON()).toEqual(before);
-  }
+  const written = async (steps: unknown[]) =>
+    (await prepareFluidTransaction({ text, revision: 0, format: "mdx" }, projection, steps)).text;
+  expect(await written(crossing.steps.map((step) => step.toJSON()))).toBe("1. AlpXil.");
+  expect(await written([replace(island.pos, island.end, "")])).toBe("1. Alpha omega.\n2. __second__ tail.\n3. Keeper\n\nTail.");
+  await expect(
+    written([new AddMarkStep(from, to, fluidSchema.marks.strong.create()).toJSON()]),
+  ).rejects.toThrow(/protected object/);
+  expect(projection.text).toBe(text);
+  expect(projection.doc.toJSON()).toEqual(before);
 });
 
 test("quote prose stays editable beside a fenced code sibling", async () => {
