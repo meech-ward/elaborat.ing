@@ -153,7 +153,7 @@ export class SourceDraftStore {
 
   private place(taken: SourceDraftStore['beside'][number], region: DraftRegion, baseline: string) {
     this.beside = this.beside.filter(other => other !== taken);
-    const { value, saved, start, end, typedAt: _, ...draft } = taken;
+    const { value, saved, start, end, ...draft } = taken;
     const { text, places } = besideOthers(draft.baseline, value, baseline, [start, end]);
     // Half a number of each is no number: the person's own is kept.
     const own = draft.number && value !== draft.baseline;
@@ -162,9 +162,13 @@ export class SourceDraftStore {
         saved: saved === undefined ? undefined : besideOthers(draft.baseline, saved, baseline).text }) });
   }
 
-  /** Whether changes someone else made to the note on screen touch a text with something typed in it that the note has not. */
+  /**
+   * Whether changes someone else made to the note on screen touch a text with
+   * something typed in it that the note has not. Not a number: two put
+   * together would be another one, and the person's own is kept.
+   */
   touched(patches: EditAck['patches']): boolean {
-    return [...this.drafts.values()].some(draft => unsaved(draft) && draft.value !== draft.settled && leftOf(draft, patches) !== null);
+    return [...this.drafts.values()].some(draft => !draft.number && unsaved(draft) && draft.value !== draft.settled && leftOf(draft, patches) !== null);
   }
 
   private retain(value: string | undefined, reason: string) {

@@ -2,7 +2,7 @@ import { ChangeSet } from "@codemirror/state"
 import { applySourcePatches, type DocumentSnapshot, type SourcePatch } from "@/features/document"
 import type { IncomingDocument } from "@/features/rendered/incoming"
 import type { RenderedPatchOptions, SourceSelection } from "@/features/source/renderedHistory"
-import { insertionRank, type TextChange } from "../../../shared/text-merge"
+import { insertionRank, textChanges, type TextChange } from "../../../shared/text-merge"
 import type { LiveChange, LiveTextStore, LiveTextView, LiveViewState } from "./binding"
 
 /** How often what others change moves on the note on screen. */
@@ -44,7 +44,7 @@ function movedSelection({ anchor, head }: SourceSelection, text: string, change:
  * since it goes on with the words before it, except that whole lines go above
  * the line it is in, and a new line goes below what others added to the line.
  */
-function goesFirst(text: string, patch: SourcePatch, change: ChangeSet): boolean {
+function goesFirst(text: string, patch: TextChange, change: ChangeSet): boolean {
   if (patch.from !== patch.to) return true
   const lineStart = patch.from === 0 || text[patch.from - 1] === "\n"
   let first = true
@@ -52,6 +52,27 @@ function goesFirst(text: string, patch: SourcePatch, change: ChangeSet): boolean
     if (from === patch.from && to === from) first = insertionRank(patch.insert, lineStart) <= insertionRank(insert.toString(), lineStart)
   }, true)
   return first
+}
+
+/** Whether `at` is between two halves of one character, or of a line's end. */
+const inside = (text: string, at: number) => /^(?:[\uD800-\uDBFF][\uDC00-\uDFFF]|\r\n)$/.test(text.slice(at - 1, at + 1))
+
+/**
+ * Only what a patch changes. A field sends all of its text (a cell, code, a
+ * title in its quotes), and what others wrote in it stays where they wrote it.
+ */
+function narrowed({ from, expected, insert }: SourcePatch): TextChange[] {
+  let head = 0
+  let tail = 0
+  while (head < expected.length && head < insert.length && expected[head] === insert[head]) head++
+  while (head && (inside(expected, head) || inside(insert, head))) head--
+  const most = Math.min(expected.length, insert.length) - head
+  while (tail < most && expected.at(-1 - tail) === insert.at(-1 - tail)) tail++
+  while (tail && (inside(expected, expected.length - tail) || inside(insert, insert.length - tail))) tail--
+  const was = expected.slice(head, expected.length - tail)
+  const now = insert.slice(head, insert.length - tail)
+  const changes = was && now ? textChanges(was, now) : [{ from: 0, to: was.length, insert: now }]
+  return changes.map((change) => ({ from: from + head + change.from, to: from + head + change.to, insert: change.insert }))
 }
 
 /**
@@ -147,7 +168,7 @@ export class LiveView implements LiveTextView {
     let live: ChangeSet | null = null
     let selected = selection?.value
     // Each on its own, the last one first, so the places of the others stay.
-    for (const patch of [...patches].sort((a, b) => b.from - a.from || b.to - a.to)) {
+    for (const patch of patches.flatMap(narrowed).sort((a, b) => b.from - a.from || b.to - a.to)) {
       let own = changeSet([patch], length)
       const first = !changed || goesFirst(shown.text, patch, changed)
       const moved: ChangeSet[] = []

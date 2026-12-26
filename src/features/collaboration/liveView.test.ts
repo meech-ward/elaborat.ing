@@ -128,6 +128,23 @@ describe("edits of the view", () => {
     expect(note.live()).toBe("> 1A 2 B four\r\n> fiveC six\r\n")
   })
 
+  test("a field that sends all of its text changes only what was typed in it", () => {
+    const fields: [string, string, string, string, string, string][] = [
+      // the text, what the field held and what it sends, what another adds before what, and the result
+      ['<Note title="Heading">', '"Heading"', '"Heading mine"', "New ", "Heading", '<Note title="New Heading mine">'],
+      ["| one two | b |", "one two", "one two mine", "their ", "two", "| one their two mine | b |"],
+      ["a\r\nb\r\nc", "a\r\nb\r\nc", "a mine\r\nb\r\nc more", "x", "b", "a mine\r\nxb\r\nc more"],
+      ["\u{1F600} end", "\u{1F600} end", "\u{1F601} end", "the ", "end", "\u{1F601} the end"],
+    ]
+    for (const [text, expected, insert, theirs, before, result] of fields) {
+      const note = open(`|${text}`)
+      note.store.others([add(text.indexOf(before), theirs)])
+      note.patch({ from: text.indexOf(expected), to: text.indexOf(expected) + expected.length, expected, insert })
+      expect(note.live()).toBe(result)
+      expect(note.shown()).toBe(text.replace(expected, insert))
+    }
+  })
+
   test("is refused when it is not of the text shown", () => {
     const note = open("One| two\n")
     const { document } = note.view.snapshot()
