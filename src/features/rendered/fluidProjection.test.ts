@@ -49,6 +49,33 @@ async function edit(text: string, steps: readonly unknown[]) {
   );
 }
 
+test.each([
+  ["", 1, "import taxes are high", " import taxes are high"],
+  ["", 1, "export it", " export it"],
+  ["One.\n\ntaxes\n\nTwo.\n", 7, "import ", "One.\n\n import taxes\n\nTwo.\n"],
+  ["- a\n", 4, " import b", "- a import b\n"],
+])("a paragraph of an MDX note can start with import or export: %p at %p, %p", async (text, at, words, result) => {
+  let projection = await projectFluidSource(text, "mdx");
+  for (const character of words) projection = (await prepareFluidTransaction({ text: projection.text, format: "mdx", revision: 0 }, projection, [insert(at++, character)])).projection;
+  expect(projection.text).toBe(result);
+  // Written again as another block and back, it has one space still.
+  const { heading, paragraph } = fluidSchema.nodes;
+  for (const type of [heading, paragraph, heading, paragraph]) {
+    const state = EditorState.create({ doc: projection.doc });
+    let steps: unknown[] = [];
+    setBlockType(type)(state.apply(state.tr.setSelection(TextSelection.create(state.doc, Math.min(at, state.doc.content.size)))), (tr) => (steps = tr.steps.map((step) => step.toJSON())));
+    if (steps.length) projection = (await prepareFluidTransaction({ text: projection.text, format: "mdx", revision: 0 }, projection, steps)).projection;
+  }
+  expect(projection.text).toBe(result);
+});
+
+test("a link's address is written plainly where it can be", async () => {
+  for (const [href, written] of [["https://a.com/b_c?d=1#e", "https://a.com/b_c?d=1#e"], ["https://a.com/b_(c)", "<https://a.com/b_(c)>"], ["images/my cat.png", "<images/my cat.png>"], ["https://a.com/?a&copy", "<https://a.com/?a&copy>"]]) {
+    const next = await edit("See this", [new AddMarkStep(5, 9, fluidSchema.marks.link.create({ href })).toJSON()]);
+    expect(next.text).toBe(`See [this](${written})`);
+  }
+});
+
 test("ordinary typing retains intermediate trailing spaces and following letters", async () => {
   let projection = await projectFluidSource("", "mdx");
   let expected = "";
@@ -195,9 +222,9 @@ for (const format of ["md", "mdx"] as const) {
     ["> One\n> two x\n", "One\ntwo", { strike: "> ~~One\n> two~~ x\n", code: "> `One two` x\n" }],
     ["> One\ntwo x\n", "One\ntwo", { strong: "> **One\ntwo** x\n" }],
     // An address that is a link by itself, written out where it cannot stay one.
-    ["See www.a.com now\n", "www.a.com", { strong: "See **[www.a.com](<http://www.a.com>)** now\n", code: "See `www.a.com` now\n" }],
-    ["See www.a.com now\n", "www", { em: "See [*www*.a.com](<http://www.a.com>) now\n", code: "See `www`[.a.com](<http://www.a.com>) now\n" }],
-    ["me@a.com ok\n", "me@a.com", { strike: "~~[me@a.com](<mailto:me@a.com>)~~ ok\n", code: "`me@a.com` ok\n" }],
+    ["See www.a.com now\n", "www.a.com", { strong: "See **[www.a.com](http://www.a.com)** now\n", code: "See `www.a.com` now\n" }],
+    ["See www.a.com now\n", "www", { em: "See [*www*.a.com](http://www.a.com) now\n", code: "See `www`[.a.com](http://www.a.com) now\n" }],
+    ["me@a.com ok\n", "me@a.com", { strike: "~~[me@a.com](mailto:me@a.com)~~ ok\n", code: "`me@a.com` ok\n" }],
     ["See [our site](https://a.com) now\n", "See our", { code: "`See our`[ site](https://a.com) now\n" }],
     // Beside bold text that a letter follows.
     ["a **b**c\n", "a b", { em: "*a **b***c\n", strike: "~~a **b**~~&#99;\n" }],

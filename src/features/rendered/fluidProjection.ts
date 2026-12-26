@@ -110,6 +110,8 @@ export interface FluidProjection {
   scopeKey: string;
   /** Parent-owned mapping; never accept this object from the child. */
   mapping: { leaves: Leaf[]; nodes: MappedNode[]; roots: MappedNode[] };
+  /** Only while a paste is written (`pasteMarkdown.ts`): the source of each island it adds, by id. */
+  pasted?: ReadonlyMap<string, string>;
 }
 
 const range = (node: Ast) => {
@@ -171,7 +173,7 @@ function islandCopy(text: string, from: number, to: number, column: number | nul
  * another container and add that container's own. A line without the prefix,
  * such as a paragraph's lazy line, keeps what it has.
  */
-function detached(text: string, from: number, to: number): string {
+export function detached(text: string, from: number, to: number): string {
   return withoutPrefix(text, from, text.slice(from, to));
 }
 /** What later lines of the node that starts at `from` have before it: a list marker takes up as many spaces. */
@@ -850,7 +852,7 @@ export function fluidBlockPositionFrom(
  * where Markdown reads them (`flanked`), for text the source had that would
  * read as something else now.
  */
-type Writing = { delimiter?: string; marker?: string; plain?: boolean; afresh?: boolean };
+export type Writing = { delimiter?: string; marker?: string; plain?: boolean; afresh?: boolean };
 function canonicalFrame(
   mark: Mark,
   hint?: Writing,
@@ -873,7 +875,8 @@ function canonicalFrame(
       mark.attrs.title == null
         ? ""
         : ` "${String(mark.attrs.title).replace(/[\\"]/g, "\\$&")}"`;
-    return { mark, open: "[", close: `](<${href}>${title})` };
+    // Only an address with a space, a bracket or an escape in it needs the "<" and ">".
+    return { mark, open: "[", close: `](${/^[^\s\p{Cc}()&]+$/u.test(href) ? href : `<${href}>`}${title})` };
   }
   throw new Error("Unsupported inline mark");
 }
@@ -1068,8 +1071,10 @@ function islandEntry(projection: FluidProjection, node: PMNode): MappedNode {
   const known = projection.mapping.nodes.find(
     (entry) => entry.node.type === node.type && entry.node.attrs.id === node.attrs.id,
   );
-  if (!known) throw new Error("Selection crosses a protected object");
-  return known;
+  if (known) return known;
+  const copy = projection.pasted?.get(node.attrs.id);
+  if (copy === undefined) throw new Error("Selection crosses a protected object");
+  return { node, ast: { type: "pasted" }, from: 0, to: 0, pos: -1, end: -1, root: -1, copy };
 }
 /** An island's source to write in another place, when that is exact. */
 function islandSource(entry: MappedNode): string {
@@ -2155,6 +2160,12 @@ function listItemsPatch(
   }
 }
 
+/**
+ * The source of a block of the note's own. MDX reads a line that starts with
+ * "import " or "export " as code, unless a space comes before it.
+ */
+export const plainStart = (source: string, format: DocumentFormat) => (format === "mdx" ? source.replace(/^(?=(?:import|export) )/, " ") : source);
+
 /** The source of a note's first block. A divider there is "***": "---" opens frontmatter, which hides the note up to the next "---". */
 const opening = (source: string) => source.replace(/^---$/, "***");
 
@@ -2206,7 +2217,8 @@ function blockSources(
           avoid.push(markerOf(projection.text.slice(projection.mapping.roots[root].from)));
       }
     }
-    chunks.push(blockSource(node, projection, stays, true, hint, style, avoid));
+    const source = blockSource(node, projection, stays, true, hint, style, avoid);
+    chunks.push(node.type === fluidSchema.nodes.paragraph ? plainStart(source, projection.format) : source);
   });
   return chunks;
 }
@@ -2218,7 +2230,7 @@ function blockSources(
  * before it, a bare "-" would underline the paragraph before it): null when
  * there is no such block.
  */
-function structuralPatch(
+export function structuralPatch(
   projection: FluidProjection,
   next: PMNode,
   hint?: Writing,
@@ -2290,6 +2302,8 @@ function structuralPatch(
   if (!projection.text.slice(0, affected[0].from).trim()) chunks[0] = opening(chunks[0]);
   const from = affected[0].from,
     to = affected.at(-1)!.to;
+  // The space `plainStart` puts first is not put there again.
+  if (/(?:^|\n) +$/.test(projection.text.slice(0, from))) chunks[0] = chunks[0].replace(/^ (?=(?:import|export) )/, "");
   let insert = chunks.join("\n\n");
   const breaks = (space: string) => space.split("\n").length - 1;
   const before = breaks(/\s*$/.exec(projection.text.slice(0, from))![0]),
