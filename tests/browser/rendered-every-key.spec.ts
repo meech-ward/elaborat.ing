@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "./fixtures.ts"
 import { fakeSupabase, person, signedIn } from "./fake-supabase.ts"
-import { accepted, clickAt, frameOf, load, openHarness, pasteText, press, releaseTransactions, revision, selection, source } from "./rendered-support.ts"
+import { accepted, clickAt, frameOf, load, openHarness, paragraph, pasteText, pointIn, press, releaseTransactions, revision, selection, source } from "./rendered-support.ts"
 import { APP_URL } from "./urls.ts"
 import { showView } from "./views.ts"
 
@@ -273,19 +273,27 @@ test.describe("in a note", () => {
       await expect(codeEditor(page)).toHaveValue(left)
       await expect.poll(() => source(page)).toBe(note.replace(code, left))
     }
-    // Of a selection that goes on outside the code, the part in it.
-    await load(page, note, "mdx", "End")
-    await shown.click({ position: { x: 30, y: 10 } })
-    await shown.evaluate((element) => {
-      const text = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
-      let at = "let alpha = 1\nlet ".length
-      while (text.nextNode() && at > text.currentNode.textContent!.length) at -= text.currentNode.textContent!.length
-      const end = [...document.querySelectorAll(".ProseMirror > p")].at(-1)!
-      getSelection()!.setBaseAndExtent(text.currentNode, at, end.firstChild!, 2)
-    })
-    await page.keyboard.press("x")
-    await expect(codeEditor(page)).toHaveValue("let alpha = 1\nlet x")
-    await expect.poll(() => source(page)).toBe(note.replace("beta = 2", "x"))
+  })
+
+  test("words selected with a drag that ends outside their cell or code stay selected, and the next key replaces them", async ({ page }) => {
+    const note = "Top\n\n| Alpha beta | Two |\n| - | - |\n| 1 | 2 |\n\nWords.\n\n```js\nlet alpha = 1\nlet beta = 2\n```\n\nEnd\n"
+    const cell = frameOf(page).locator("th").first(), code = frameOf(page).locator(".document-code .shiki code")
+    for (const [from, at, to, left] of [
+      [cell, "Alpha ".length, frameOf(page).locator("th").nth(1), note.replace("Alpha beta", "Alpha x")],
+      [cell, "Alpha ".length, paragraph(page, "Words."), note.replace("Alpha beta", "Alpha x")],
+      [code, "let alpha = 1\nlet ".length, paragraph(page, "End"), note.replace("beta = 2", "x")],
+    ] as const) {
+      await load(page, note, "mdx", "End")
+      await expect(code).toBeVisible()
+      const start = await pointIn(page, from, at), end = (await to.boundingBox())!
+      await page.mouse.move(start.x, start.y)
+      await page.mouse.down()
+      await page.mouse.move(start.x + 12, start.y, { steps: 3 })
+      await page.mouse.move(end.x + end.width - 6, end.y + end.height / 2, { steps: 5 })
+      await page.mouse.up()
+      await page.keyboard.press("x")
+      await expect.poll(() => source(page)).toBe(left)
+    }
   })
 
   test("a table selected with Backspace no longer looks selected once the keyboard is in code or in its own text", async ({ page }) => {
