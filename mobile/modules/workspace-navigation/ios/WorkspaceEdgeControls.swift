@@ -16,7 +16,15 @@ final class WorkspaceEdgeControls: UIView {
   var showSave = false
   var saveEnabled = false
   var fileMenu: UIMenu? { didSet { more.menu = fileMenu } }
-  var fullScreen = false
+  // Hiding UIKit's side bar can change the safe area without changing
+  // the pane. Keep Exit under the finger until the geometry changes.
+  private var focusEntry: (area: CGRect, frame: CGRect)?
+  var fullScreen = false {
+    didSet {
+      guard fullScreen != oldValue else { return }
+      focusEntry = fullScreen && !isHidden && !focus.frame.isEmpty ? (controlArea, focus.frame) : nil
+    }
+  }
   struct Choice {
     let id: String
     let label: String
@@ -161,7 +169,12 @@ final class WorkspaceEdgeControls: UIView {
     // Applying the side bar's inset here would put Full screen over More tools.
     let lowerLeft = canvas ? area.minX + 16 : left
     let lowerRight = canvas ? area.maxX - 16 : right
-    focus.frame = place(x: lowerRight - 48, y: bottom - 48, edge: .bottom)
+    if let focusEntry, focusEntry.area == area {
+      focus.frame = place(x: focusEntry.frame.minX, y: focusEntry.frame.minY, edge: .bottom)
+    }
+    else {
+      focus.frame = place(x: lowerRight - 48, y: bottom - 48, edge: .bottom)
+    }
     mode.frame = place(x: lowerLeft, y: bottom - 48, edge: .bottom)
     // In landscape the reading column is centered. Group the two editing
     // actions in the side gutter so Insert cannot cover the middle of a line.

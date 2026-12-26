@@ -2052,6 +2052,209 @@ final class Journeys: XCTestCase {
     )
   }
 
+  #if targetEnvironment(simulator) && DUO_POSES
+    // The inner screen has the opposite aspect ratio to the cover. During
+    // handoff the app frame can already be final while the window is tiny.
+    private func waitForPane(
+      _ element: XCUIElement,
+      line: UInt = #line,
+      matches: @escaping @MainActor (CGRect, CGRect) -> Bool
+    ) {
+      let window = app.windows.firstMatch
+      let ready = NSPredicate { _, _ in
+        MainActor.assumeIsolated {
+          guard window.exists, element.exists else { return false }
+          let bounds = window.frame
+          let frame = element.frame
+          return !frame.isEmpty && bounds.contains(frame) && matches(bounds, frame)
+        }
+      }
+      let settled = XCTNSPredicateExpectation(predicate: ready, object: nil)
+      XCTAssertEqual(
+        XCTWaiter.wait(for: [settled], timeout: 18),
+        .completed,
+        "Window \(window.frame), control \(element.exists ? element.frame : .null)",
+        line: line
+      )
+    }
+
+    func testDuoReader() throws {
+      let device = XCUIDevice.shared
+      let hinge = try XCTUnwrap(device.hinge)
+      hinge.angle = 0
+      defer {
+        hinge.angle = 0
+        device.orientation = .portrait
+      }
+      enter()
+      open("welcome.mdx")
+      choose("Rendered")
+      let heading = target("Drawings and diagrams")
+      XCTAssertTrue(heading.waitForExistence(timeout: 12))
+      let cover = app.windows.firstMatch.frame.size
+      let focus = app.buttons["Full screen"]
+      rotateWindow(to: .landscapeLeft)
+      hinge.angle = .pi / 2
+      waitForPane(focus) { window, button in
+        window.height > cover.height && button.maxY <= window.midY
+      }
+      let mode = app.buttons["Document view"]
+      let left = mode.frame.maxX
+      let right = focus.frame.minX
+      waitForPane(heading) { window, text in
+        text.minX >= left && text.maxX <= right && text.maxY <= window.midY
+      }
+      capture("reader-top")
+      let original = focus.frame
+      focus.tap()
+      let exit = app.buttons["Exit full screen"]
+      XCTAssertTrue(exit.waitForExistence(timeout: 12))
+      XCTAssertFalse(mode.exists)
+      XCTAssertEqual(exit.frame.midX, original.midX, accuracy: 2)
+      XCTAssertEqual(exit.frame.midY, original.midY, accuracy: 2)
+      waitForPane(heading) { _, text in text.minX < left }
+      capture("reader-top-focus")
+      exit.tap()
+      XCTAssertTrue(mode.waitForExistence(timeout: 12))
+      waitForPane(heading) { _, text in text.minX >= left && text.maxX <= right }
+
+      // The cover has a side navigation bar in landscape. Its inset goes
+      // away in fullscreen. Check that the button follows a new window,
+      // then recovers its original position on return.
+      hinge.angle = 0
+      waitForPane(focus) { window, _ in window.size == CGSize(width: cover.height, height: cover.width) }
+      let start = focus.frame
+      focus.tap()
+      XCTAssertTrue(exit.waitForExistence(timeout: 10))
+      XCTAssertEqual(exit.frame.midX, start.midX, accuracy: 2)
+      rotateWindow(to: .portrait)
+      waitForPane(exit) { window, item in item.minX > window.midX && item.minY > window.midY }
+      XCTAssertTrue(exit.isHittable)
+      capture("rotated-cover-focus")
+      rotateWindow(to: .landscapeLeft)
+      waitForPane(exit) { _, item in abs(item.midX - start.midX) <= 2 && abs(item.midY - start.midY) <= 2 }
+      XCTAssertTrue(exit.isHittable)
+      capture("returned-cover-focus")
+      exit.tap()
+      XCTAssertTrue(mode.waitForExistence(timeout: 12))
+    }
+
+    func testDuoDraft() throws {
+      let device = XCUIDevice.shared
+      let hinge = try XCTUnwrap(device.hinge)
+      hinge.angle = 0
+      defer {
+        hinge.angle = 0
+        device.orientation = .portrait
+      }
+      let name = typeLinkedDraft()
+      app.webViews.buttons["Hide keyboard"].firstMatch.tap()
+      XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 8))
+      let cover = app.windows.firstMatch.frame.size
+      let focus = app.buttons["Full screen"]
+      let source = target("Source text")
+      hinge.angle = .pi
+      waitForPane(focus) { window, button in
+        window.width > cover.height && button.minX > window.midX
+      }
+      expectSourceLine("[Itinerary](welcome.mdx)")
+      capture("draft-inner")
+      hinge.angle = .pi / 2
+      waitForPane(focus) { window, button in
+        window.width > cover.height && button.maxX <= window.midX
+      }
+      expectSourceLine("[Itinerary](welcome.mdx)")
+      capture("draft-left")
+      device.orientation = .landscapeLeft
+      waitForPane(focus) { window, button in
+        window.height > cover.height && button.maxY <= window.midY
+      }
+      let left = app.buttons["Document view"].frame.maxX
+      let right = focus.frame.minX
+      waitForPane(source) { window, text in
+        text.minX >= left && text.maxX <= right && text.maxY <= window.midY + 1
+      }
+      expectSourceLine("[Itinerary](welcome.mdx)")
+      XCTAssertTrue(documentStatus("Unsaved").exists)
+      capture("draft-top")
+      hinge.angle = .pi
+      waitForPane(focus) { window, button in
+        window.height > cover.height && button.minY > window.midY
+      }
+      expectSourceLine("[Itinerary](welcome.mdx)")
+      hinge.angle = 0
+      waitForPane(focus) { window, _ in window.size == CGSize(width: cover.height, height: cover.width) }
+      rotateWindow(to: .portrait)
+      expectSourceLine("[Itinerary](welcome.mdx)")
+      let save = app.buttons["Save"]
+      XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+      save.tap()
+      XCTAssertTrue(documentStatus("Saved locally").waitForExistence(timeout: 12))
+      backFromEditor()
+      open(name)
+      choose("Rendered")
+      XCTAssertTrue(target("Itinerary").waitForExistence(timeout: 12))
+      XCTAssertFalse(save.exists)
+      capture("draft-reopened")
+    }
+
+    func testDuoDrawingMenu() throws {
+      let device = XCUIDevice.shared
+      let hinge = try XCTUnwrap(device.hinge)
+      hinge.angle = 0
+      defer {
+        hinge.angle = 0
+        device.orientation = .portrait
+      }
+      enter()
+      open("sketch.excalidraw")
+      let tools = target("More tools")
+      XCTAssertTrue(tools.waitForExistence(timeout: 20))
+      if app.buttons["Got it"].exists { app.buttons["Got it"].tap() }
+      let cover = app.windows.firstMatch.frame.size
+      tools.tap()
+      let fit = target("Fit drawing")
+      XCTAssertTrue(fit.waitForExistence(timeout: 10))
+      hinge.angle = .pi
+      waitForPane(fit) { window, item in window.width > cover.height && item.midX > window.midX }
+      capture("menu-inner")
+      hinge.angle = .pi / 2
+      waitForPane(fit) { window, item in window.width > cover.height && item.maxX <= window.midX }
+      capture("menu-left")
+      device.orientation = .landscapeLeft
+      waitForPane(fit) { window, item in window.height > cover.height && item.maxY <= window.midY }
+      capture("menu-top")
+      // Keep the swipe inside the menu. Redo is disabled in a fresh
+      // drawing, so check that its row scrolls fully into the pane.
+      let window = app.windows.firstMatch
+      let origin = window.coordinate(withNormalizedOffset: .zero)
+      let row = fit.frame
+      let upper = origin.withOffset(CGVector(dx: row.midX, dy: row.midY))
+      let lower = origin.withOffset(CGVector(dx: row.midX, dy: row.midY + 4 * row.height))
+      let last = target("Redo")
+      let menuBottom = tools.frame.minY
+      for _ in 0..<6 {
+        lower.press(forDuration: 0.05, thenDragTo: upper, withVelocity: .slow, thenHoldForDuration: 0.3)
+        if last.exists && last.frame.maxY <= menuBottom { break }
+      }
+      waitForPane(last) { _, item in
+        item.minY >= row.minY - 1 && item.maxY <= menuBottom
+      }
+      capture("menu-end")
+      for _ in 0..<6 {
+        upper.press(forDuration: 0.05, thenDragTo: lower, withVelocity: .slow, thenHoldForDuration: 0.3)
+        if fit.exists && fit.frame.minY >= row.minY - 1 { break }
+      }
+      waitForPane(fit) { _, item in abs(item.minY - row.minY) <= 1 }
+      XCTAssertTrue(fit.isHittable)
+      fit.tap()
+      XCTAssertTrue(fit.waitForNonExistence(timeout: 10))
+      XCTAssertTrue(tools.isHittable)
+      XCTAssertFalse(tools.frame.intersects(app.buttons["Full screen"].frame))
+      capture("fitted-top")
+    }
+  #endif
+
   private func cycleFocus(name: String) {
     for orientation in [UIDeviceOrientation.portrait, .landscapeLeft, .landscapeRight] {
       rotateWindow(to: orientation)

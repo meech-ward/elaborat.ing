@@ -224,14 +224,35 @@ ELABORATING_PREVIOUS_MOBILE_DIST="$previous/dist" \
   tests/mobile/apple-workbench.spec.ts --grep "Swift guest storage" --workers=1
 ```
 
-The phone browser tests in `tests/mobile/apple-workbench.spec.ts` send
-four simulated divisions through the Swift bridge. They check the drawing
-menu and preserve an unsaved Source edit while moving between panes.
-For a Duo release check, open More tools, change between the outer and
-inner displays, then partially fold in both orientations. Confirm the
-menu stays with the drawing, scroll to its last item and tap Fit drawing.
-Repeat with a Source draft. Verify the text after unfolding and saving.
-Use the actual app window size and hinge position to identify each pose.
+The phone browser tests in `tests/mobile/apple-workbench.spec.ts` send four
+simulated divisions through the Swift bridge. The top and bottom panes
+are wide even when the whole window is portrait. Both Rendered and Source
+must leave room for the buttons. Fullscreen releases that space.
+
+To exercise the hinge, use a disposable iPhone Duo simulator with Xcode
+27.3 and iOS 27.3. Build the browser test assets first. From `apple/`,
+install the isolated guest and run the three journeys with the software
+keyboard enabled.
+
+```sh
+export GUEST_DERIVED_DATA="$(mktemp -d)/Build"
+bash QA/build-guest.sh --simulator
+xcrun simctl install "$SIMULATOR_ID" \
+  "$GUEST_DERIVED_DATA/Build/Products/Debug-iphonesimulator/Elaborating.app"
+xcodebuild -project UITests/Journeys.xcodeproj -scheme Journeys \
+  -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
+  'SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG DUO_POSES GUEST_FIXTURE' \
+  -parallel-testing-enabled NO test \
+  -only-testing:Journeys/Journeys/testDuoReader \
+  -only-testing:Journeys/Journeys/testDuoDraft \
+  -only-testing:Journeys/Journeys/testDuoDrawingMenu
+```
+
+The tests wait for the app window and its controls to move. A hinge
+angle alone cannot confirm a display change. Repeat the gestures by hand
+on a physical Duo. Open More tools on the cover, unfold, partially fold
+in both orientations, scroll to the last item and return to Fit drawing.
+Repeat with an unsaved Source draft. Check the saved text after reopening.
 
 On a disposable iPad simulator with the hosted or loopback guest build, run
 `testTabletProjectWindows` in isolation. It opens a second window from a
