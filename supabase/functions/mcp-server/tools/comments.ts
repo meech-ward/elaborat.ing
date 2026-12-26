@@ -177,7 +177,7 @@ const threadId = z.uuid().describe('The comment thread id.')
 const body = z.string().min(1).max(100_000).describe('The comment, 1 to 100,000 characters.')
 
 export function registerCommentTools(server: McpServer, { supabase }: ToolContext): void {
-  const readFile = async (project: string, file: string): Promise<SavedFile | null> => {
+  const readSaved = async (project: string, file: string): Promise<SavedFile | null> => {
     const { data, error } = await supabase
       .from('project_files')
       .select('id, path, content, version')
@@ -186,6 +186,15 @@ export function registerCommentTools(server: McpServer, { supabase }: ToolContex
       .maybeSingle()
     if (error) throw error
     return data as SavedFile | null
+  }
+  // Threads and quotes are looked for in the text people see: what they typed
+  // in a note a moment ago is saved as a version first, as read_file does.
+  // Reading works without it: the text is then at most two minutes old.
+  const readFile = async (project: string, path: string): Promise<SavedFile | null> => {
+    const file = await readSaved(project, path)
+    if (!file || !isNote(path)) return file
+    const { data: saved } = await supabase.rpc('save_live_note', { project_id: project, file_id: file.id })
+    return saved && saved.version !== file.version ? await readSaved(project, path) : file
   }
 
   const listComments = async (project: string, filter: { fileId?: string; askAgent?: boolean; since?: number } = {}): Promise<RemoteList> => {
