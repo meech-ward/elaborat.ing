@@ -16,6 +16,7 @@ import {
   type SaveChange,
 } from "./model"
 import { RemoteError, type ProjectRemote, type RemoteProject, type SaveResult } from "./remote"
+import { firstSave, type Item } from "./saveOrder"
 
 /**
  * Keeps projects on this device in step with the server.
@@ -72,8 +73,13 @@ export type DownloadOptions = {
 }
 
 export type ConflictChoice = "mine" | "theirs" | "both"
-/** Where the version a choice replaced is kept. `inHistory`: the project has no room for a copy, so only the file's version history has it. */
-export type ConflictResolution = { retainedPaths: string[]; inHistory?: true }
+/**
+ * Where the version a choice replaced is kept. `inHistory`: the project has no
+ * room for a copy, so only the file's version history has it. `nowAt`: the
+ * file went to another name, the one it has on the server, as when the name
+ * it was given here is taken there.
+ */
+export type ConflictResolution = { retainedPaths: string[]; inHistory?: true; nowAt?: string }
 
 /** A guard against a bug turning one sync into an endless loop; normal syncs stop long before. */
 const MAX_ROUNDS = 1000
@@ -560,7 +566,9 @@ export class ProjectSync {
           await letOtherDeviceWin(tx, projectId, file, current)
           continue
         }
-        await tx.putFile({ ...file, conflict: { current, pathTaken: mark.pathTaken } })
+        // The server has nothing under the name it was sent for. Where it went, the pull that follows finds out (pullFiles.ts).
+        const base = file.base && current === null && !mark.pathTaken ? { ...file.base, path: file.path } : file.base
+        await tx.putFile({ ...file, base, conflict: { current, pathTaken: mark.pathTaken } })
       }
       await tx.putProject({ ...project, pending: null })
     })
@@ -699,6 +707,8 @@ export class ProjectSync {
    * - mine: keep this device's version; the next sync replaces the server's.
    *   Not possible when the path is taken: move the file to another path instead.
    * - theirs, both: take the server's version.
+   * The source can be gone already, when only the canvas was changed here and
+   * the diagram was renamed on another device: the choice is about what is left.
    * The version not chosen is copied beside it first, in the same
    * transaction, so a write that fails leaves the conflict as it was. The
    * choice waits for no sync: conflicted files are never being sent, and a
@@ -712,7 +722,7 @@ export class ProjectSync {
         if (member) members.push(member)
       }
       // A shape moved on two devices leaves the source as it was: only its hidden files are then in conflict.
-      if (members[0]?.path !== path || !members.some((member) => member.conflict)) throw new Error(`${path} has no conflict to resolve.`)
+      if (!members.some((member) => member.conflict)) throw new Error(`${path} has no conflict to resolve.`)
       const taken = choice === "mine" && members.find((member) => member.conflict?.pathTaken)
       if (taken) throw new Error(`${taken.path} is taken on the server. Keep both to save yours under another name.`)
       const retained = await retain(tx, projectId, path, members, choice === "mine" ? "other copy" : "my copy")
@@ -723,7 +733,9 @@ export class ProjectSync {
         // Changed only here: it goes back too, so the server's source never gets this device's layout.
         else if (isDirty(member) || member.draft) await takeTheirs(tx, projectId, member, member.base)
       }
-      return retained
+      const own = members.find((member) => member.path === path)
+      const now = own && choice !== "mine" && (await recordNow(tx, projectId, own))
+      return now && now.path !== path ? { ...retained, nowAt: now.path } : retained
     })
     this.emit({ type: "changed", projectId })
     return resolution
@@ -748,16 +760,24 @@ async function nextBatch(tx: StorageTransaction, project: LocalProject, files: L
     const batches = new Set(group.flatMap((file) => (file.batch === null ? [] : [file.batch])))
     const withFiles = folders.filter((folder) => folder.batch !== null && batches.has(folder.batch))
     if (members.length + withFiles.length > MAX_ENTRIES) throw new Error("Too many files were changed together to sync at once.")
+    const items = await firstSave(tx, project.id, [
+      ...members.map((file): Item => ({
+        change: changeFor(file),
+        file,
+        sent: {
+          localId: file.localId,
+          sentPath: file.content === null ? null : file.path,
+          sentContent: file.content,
+          ...(file.kind === "image" ? { kind: "image" as const, asset_id: file.asset?.id ?? null, asset: file.asset } : {}),
+        },
+      })),
+      ...withFiles.map((folder): Item => ({ change: folderChange(folder), folder: { path: folder.path, local: folder.local } })),
+    ])
     return {
       mutationId: crypto.randomUUID(),
-      changes: [...members.map(changeFor), ...withFiles.map(folderChange)],
-      files: members.map((file) => ({
-        localId: file.localId,
-        sentPath: file.content === null ? null : file.path,
-        sentContent: file.content,
-        ...(file.kind === "image" ? { kind: "image" as const, asset_id: file.asset?.id ?? null, asset: file.asset } : {}),
-      })),
-      folders: withFiles.map((folder) => ({ path: folder.path, local: folder.local })),
+      changes: items.map((item) => item.change),
+      files: items.flatMap((item) => item.sent ?? []),
+      folders: items.flatMap((item) => item.folder ?? []),
     }
   }
   // A folder saved with files waits for them, so the server never has one without the other.
@@ -945,7 +965,8 @@ async function dropTwins(tx: StorageTransaction, projectId: string, file: LocalF
 
 /** Forget a file's saved copy here, not its unsaved edits. */
 async function dropRecord(tx: StorageTransaction, projectId: string, file: LocalFile) {
-  if (file.draft) await tx.putFile({ ...file, base: null, content: null, batch: null })
+  // An unsaved picture is saved against the copy it was made on, and now there is none.
+  if (file.draft) await tx.putFile({ ...file, base: null, content: null, batch: null, draft: file.draft.asset ? { ...file.draft, token: null } : file.draft })
   else await tx.deleteFile(projectId, file.path)
 }
 

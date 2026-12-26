@@ -1,13 +1,26 @@
 import type { StorageTransaction } from "./database"
-import { isDirty, type LocalFile } from "./model"
+import { companionPaths, isDirty, type LocalFile } from "./model"
 import type { RemoteFile, DeletedFile } from "./remote"
 
 const isDraftOnly = (file: LocalFile) => file.base === null && file.content === null
 
+/** The save of this file was refused because the server had nothing under its name: it was deleted there, or renamed. */
+const isMissing = (file: LocalFile | null) => file?.conflict?.current === null && !file.conflict.pathTaken && (file.content !== null || file.draft !== null)
+
+/**
+ * An unsaved picture other than the server's. Unlike a text's draft, it cannot
+ * be compared and saved on top of a newer version: it stays as it is, and
+ * saving it ends in a conflict the person resolves.
+ */
+const hasNewPicture = (file: LocalFile, remote?: RemoteFile) => Boolean(file.draft?.asset) && file.draft!.asset!.sha256 !== remote?.asset?.sha256
+
 /**
  * Apply the server's changed and deleted files. Only files without local
- * changes are touched. Returns the revision this device has now fully taken
- * in: `until`, or lower when something had to be left for a later pull.
+ * changes are touched, except that a file whose name was gone from the server
+ * when it was sent learns what became of it: `base` is then null when it was
+ * deleted, or has the name it has there now. Returns the revision this device
+ * has now fully taken in: `until`, or lower when something had to be left for
+ * a later pull.
  */
 export async function applyRemoteFiles(
   tx: StorageTransaction,
@@ -25,8 +38,22 @@ export async function applyRemoteFiles(
   for (const gone of deleted) {
     const local = await tx.findFileByBaseId(projectId, gone.id)
     if (!local) continue
-    if (isDirty(local) || local.conflict !== null) {
+    if (isMissing(local)) {
+      await tx.putFile({ ...local, base: null })
+      continue
+    }
+    if (isDirty(local) || local.conflict !== null || hasNewPicture(local)) {
       hold(gone.version)
+      continue
+    }
+    // The rest of a deleted diagram stays for the choice about the part that was changed here. Until that part was sent, there is no telling.
+    const mates = await Promise.all(companionPaths(local.path).map((path) => tx.getFile(projectId, path)))
+    if (mates.some((mate) => mate && mate.content !== null && mate.conflict === null && isDirty(mate))) {
+      hold(gone.version)
+      continue
+    }
+    if (mates.some(isMissing)) {
+      await tx.putFile({ ...local, base: null, conflict: { current: null, pathTaken: false } })
       continue
     }
     if (local.draft) await tx.putFile({ ...local, base: null, content: null, batch: null })
@@ -39,11 +66,13 @@ export async function applyRemoteFiles(
   for (const remote of changed) {
     const local = await tx.findFileByBaseId(projectId, remote.id)
     if (local?.base && local.base.version > remote.version) continue
-    if (local && (isDirty(local) || local.conflict !== null)) {
+    const same = local?.base!.version === remote.version && local.path === remote.path
+    if (local && (isDirty(local) || local.conflict !== null || (!same && hasNewPicture(local, remote)))) {
+      if (isMissing(local) && remote.path !== local.base!.path) await tx.putFile({ ...local, base: { ...local.base!, path: remote.path } })
       hold(remote.version)
       continue
     }
-    if (local && local.base!.version === remote.version && local.path === remote.path) continue
+    if (same) continue
     const found = await tx.getFile(projectId, remote.path)
     plans.push({ remote, local, occupant: found && found.localId !== local?.localId ? found : null })
   }
@@ -57,7 +86,7 @@ export async function applyRemoteFiles(
       const { occupant, local } = plan
       const blocked =
         claimed.has(plan.remote.path) ||
-        (occupant !== null && !vacated.has(occupant.path) && !(isDraftOnly(occupant) && !local?.draft))
+        (occupant !== null && !vacated.has(occupant.path) && !(isDraftOnly(occupant) && !local?.draft && !hasNewPicture(occupant, plan.remote)))
       if (blocked) {
         failed.add(plan)
         settled = false
@@ -83,7 +112,7 @@ export async function applyRemoteFiles(
       content: remote.content,
       ...(remote.kind === "image" ? { kind: "image" as const, asset_id: remote.asset_id, asset: remote.asset } : {}),
       batch: null,
-      draft: draft?.content === remote.content ? null : draft,
+      draft: draft?.content === remote.content || draft?.asset ? null : draft,
       conflict: null,
     })
   }

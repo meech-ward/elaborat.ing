@@ -159,7 +159,8 @@ export function WorkspaceSession({
   server?: { id: string; version: number } | null;
   /** What this file met on the server, when its sync stopped for a choice. */
   syncConflict?: DocumentConflict | null;
-  onResolveConflict?: (choice: ConflictChoice) => Promise<ConflictResolution | void>;
+  /** `typingStopped`: the choice closed a field of the rendered note that was being typed in, which the person is told. */
+  onResolveConflict?: (choice: ConflictChoice, typingStopped?: boolean) => Promise<ConflictResolution | void>;
   /** The version a choice took is a deletion: close this file. */
   onDeletedElsewhere?: () => void;
   /** Copies the file, as it is on screen, next to itself and opens the copy. Absent when read-only. */
@@ -1552,11 +1553,15 @@ export function WorkspaceSession({
   // Keep theirs and Keep both leave this device's version, unsaved edits
   // included, in the copy, so the editor then shows the version taken.
   const settleConflict = async (choice: ConflictChoice) => {
+    // The choice closed a field of the rendered note that was being typed in.
+    let typingStopped = false;
     checkingSaved.current = true;
     try {
       return await settleChoice<string>({
         finishEdits: async () => {
-          await renderedApi.current?.finishEdits();
+          // Keep mine makes no copy of this text and leaves the editor as it is, so typing goes on in an open field.
+          if (choice === "mine") return;
+          if (await renderedApi.current?.finishEdits()) typingStopped = true;
           await editLanded(store.snapshot().docId);
         },
         hold: () => { choosing.current = true; },
@@ -1580,7 +1585,7 @@ export function WorkspaceSession({
           }
         },
         close: () => onDeletedElsewhere?.(),
-      }, choice, client, initial.path, async () => onResolveConflict?.(choice));
+      }, choice, client, initial.path, async () => onResolveConflict?.(choice, typingStopped));
     } finally {
       checkingSaved.current = false;
     }

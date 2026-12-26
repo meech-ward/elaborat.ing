@@ -927,9 +927,11 @@ export const childMessageSchema = z.discriminatedUnion("kind", [
   }),
   // The answer to `finish-edits`. It comes after the edits it sent, or after
   // `source-draft-pending` or `fluid-pending` for those still waiting.
+  // `closed`: a text was being typed in, and lost the keyboard to it.
   z.strictObject({
     kind: z.literal("edits-finished"),
     session: z.string().check(z.minLength(1)),
+    closed: z.optional(z.boolean()),
   }),
   z.object({
     kind: z.literal("render-error"),
