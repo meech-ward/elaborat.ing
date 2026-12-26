@@ -100,19 +100,29 @@ async function requestHash(input: LiveRequest): Promise<string> {
 const stateSize = (room: LiveRoom | null) =>
   (room?.snapshot?.length ?? 0) + (room?.operations.reduce((size, { update }) => size + (update?.length ?? 0), 0) ?? 0)
 
+/** `removed` is how many characters were taken out. */
+type Change = { update: Uint8Array; vector: Uint8Array; removed: number }
+
 /** Change a room's document and return only what that added and removed: not the whole list of what was ever deleted. */
-function changed(doc: Y.Doc, work: () => void): { update: Uint8Array; vector: Uint8Array } {
+function changed(doc: Y.Doc, work: () => void): Change {
   const vector = Y.encodeStateVector(doc),
     updates: Uint8Array[] = []
   const collect = (update: Uint8Array) => updates.push(update)
+  const source = doc.getText('source')
+  let removed = 0
+  const count = (event: Y.YTextEvent) => {
+    for (const part of event.delta) removed += part.delete ?? 0
+  }
   doc.on('update', collect)
+  source.observe(count)
   try {
     work()
   } finally {
     doc.off('update', collect)
+    source.unobserve(count)
   }
   // Two zero bytes are an update that changes nothing: what was sent is already here.
-  return { update: updates.length ? Y.mergeUpdates(updates) : new Uint8Array(2), vector }
+  return { update: updates.length ? Y.mergeUpdates(updates) : new Uint8Array(2), vector, removed }
 }
 
 /** Add a change to the room its document was read from, with the text the document now holds. */
@@ -121,7 +131,7 @@ async function append(
   keys: Keys,
   room: LiveRoom,
   doc: Y.Doc,
-  { update, vector }: { update: Uint8Array; vector: Uint8Array },
+  { update, vector, removed }: Change,
   change: { mutationId: string; hash: string; label: string; takeIn?: number },
 ): Promise<Applied | { status: 'retry' | 'behind' }> {
   // Edits that build on something the room does not have cannot be added; the sender starts from the room's text.
@@ -147,6 +157,7 @@ async function append(
     client_ids: writers,
     snapshot: compact ? encodeBytes(Y.encodeStateAsUpdate(doc)) : null,
     take_in_version: change.takeIn ?? null,
+    removed,
   })) as Applied | { status: 'retry' | 'behind' }
 }
 

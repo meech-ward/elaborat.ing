@@ -79,6 +79,31 @@ Deno.test("two people and an agent change one note; every change survives and th
   assertStringIncludes(db.versions[1].content!, '# Plan')
 })
 
+Deno.test('the database learns how many characters a change took out', async () => {
+  const { db, join } = world()
+  const removed: unknown[] = []
+  const deps = db.deps('ada')
+  const counting = {
+    ...deps,
+    serviceRpc: (name: string, args: Record<string, unknown>) => {
+      if (name === 'append_live_note') removed.push(args.removed)
+      return deps.serviceRpc(name, args)
+    },
+  }
+  const { read, doc, type } = await join('ada')
+  const request = (body: Record<string, unknown>) => liveRequest({ project_id: db.projectId, file_id: db.fileId, ...body }, counting)
+  await type('first paragraph', ', by Ada').result
+  const source = doc.getText('source')
+  const vector = Y.encodeStateVector(doc)
+  source.delete(0, 6)
+  source.insert(0, '# The plan')
+  source.delete(source.length - 3, 3)
+  await request({ action: 'update', session_id: read.room!.session_id, mutation_id: crypto.randomUUID(), update: encodeBytes(Y.encodeStateAsUpdate(doc, vector)) })
+  await request(edit('second', 'last'))
+  await request(edit('The last', 'The very last'))
+  assertEquals(removed, [9, 6, 0])
+})
+
 Deno.test('a whole-file save made outside is taken in between what people are typing', async () => {
   const { db, join, text } = world()
   const ada = await join('ada')
