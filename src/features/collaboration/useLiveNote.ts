@@ -1,0 +1,280 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { flushSync } from "react-dom"
+import type { DocumentSnapshot } from "@/features/document"
+import type { NoteStore } from "@/features/workbench/noteStore"
+import type { TabFile } from "@/features/workbench/tabs"
+import type { WorkspaceStore } from "@/features/workbench/workspaceStore"
+import { moduleLoader } from "@/lib/moduleLoader"
+import { loadClient } from "@/lib/supabase/client"
+import type { Clash } from "../../../shared/text-merge"
+import type { LiveBinding, LiveShown, LiveTextView } from "./binding"
+import { askLive, liveIsOn, rememberLive } from "./enabled"
+import { rememberedMode } from "./mode"
+import { OpenNotes } from "./openNotes"
+
+/** Yjs and everything that needs it. Only a note that goes live loads it. */
+const liveCode = moduleLoader(() => import("./openLive"))
+const openNotes = new OpenNotes()
+
+/** The same name for the same draft: a page that closes halfway adds it once. */
+function draftName(revision: string, text: string): string {
+  let a = 0xdeadbeef,
+    b = 0x41c6ce57
+  for (const value of [revision, text])
+    for (let index = 0; index < value.length; index++) {
+      const code = value.charCodeAt(index)
+      a = Math.imul(a ^ code, 2654435761)
+      b = Math.imul(b ^ code, 1597334677)
+    }
+  return `${revision}:${text.length}:${(a >>> 0).toString(16)}${(b >>> 0).toString(16)}`
+}
+
+export type LiveNoteOptions = {
+  client: WorkspaceStore
+  path: string
+  /** The file's id on the server and its newest version there. */
+  server: { id: string; version: number } | null
+  /** A hosted note that is on screen, alone or in another note, and shows its saved version. */
+  wanted: boolean
+  /** This person can only read. They follow live text that is there, and never start it. */
+  reads: boolean
+  store: NoteStore
+  /** What the note opened with. */
+  opening: TabFile
+  /** The saved version the text in the editor is based on. */
+  base: string | null
+  /** Its text must not change place now: a save or a proposal is under way, or a word is being composed. */
+  busy: () => boolean
+  /** The text is live from now on, or the ordinary editor's again. `revision` is the saved version it goes on from. */
+  onSwitch: (to: "live" | "ordinary", revision: string) => void
+}
+
+export type LiveNote = {
+  /** Null while the ordinary editor has the text. */
+  binding: LiveBinding | null
+  shown: LiveShown | null
+  /** Makes the text of one rendered view. Null until the note has been live. */
+  view: ((document: DocumentSnapshot) => LiveTextView) | null
+  /** The document that was on screen when it went live first. */
+  from: DocumentSnapshot | null
+  /** Passages that someone else changed too, with this person's version of them. */
+  kept: readonly Clash[]
+  settle: (passage: Clash) => void
+  /** Resolves when the text is not on its way between the ordinary editor and live text. */
+  settled: () => Promise<void>
+}
+
+const NO_CLASHES: readonly Clash[] = []
+const never = () => () => {}
+
+/**
+ * Puts an open note on live text once live editing is on for its project, under
+ * the editors that show it: nothing is replaced, nothing on screen moves, and
+ * nobody waits. Until then, and whenever that fails, the ordinary editor has it.
+ */
+export function useLiveNote({ client, path, server, wanted, reads, store, opening, base, busy, onSwitch }: LiveNoteOptions): LiveNote {
+  const [held, setHeld] = useState<{ key: string; binding: LiveBinding } | null>(null)
+  const [code, setCode] = useState<{ module: Awaited<ReturnType<typeof liveCode.load>>; from: DocumentSnapshot } | null>(null)
+  const [left, setLeft] = useState<readonly Clash[]>(NO_CLASHES)
+  const binding = held?.binding ?? null
+  const shown = useSyncExternalStore(binding?.shown.subscribe ?? never, () => binding?.shown.snapshot() ?? null)
+  /** A failed start is tried again when the network or the window comes back. */
+  const [attempt, setAttempt] = useState(0)
+  const failed = useRef(false)
+  /** The draft is from before this visit until something was saved. */
+  const fromBefore = useRef(opening.savedContent !== undefined && opening.content !== (opening.savedContent ?? ""))
+  const crossing = useRef<Promise<void> | null>(null)
+  const latest = useRef({ base, busy, onSwitch })
+  useLayoutEffect(() => {
+    if (latest.current.base !== null && base !== latest.current.base && !store.snapshot().dirty) fromBefore.current = false
+    latest.current = { base, busy, onSwitch }
+  })
+
+  const fileId = server?.id
+  const { persistenceKey: scope, projectId } = client
+  const key = projectId && fileId ? JSON.stringify([scope, fileId]) : null
+  const version = server?.version
+  useEffect(() => {
+    if (!held) return
+    // Its own place in the count, for as long as it is on this text.
+    void openNotes.join(held.key, () => Promise.resolve(held.binding))
+    return () => openNotes.leave(held.key)
+  }, [held])
+
+  const enter = useCallback(
+    (key: string, binding: LiveBinding, revision: string, taken: string) => {
+      const from = store.snapshot(),
+        name = draftName(revision, from.text)
+      if (from.text !== taken) binding.add(name, taken, from.text)
+      store.attach(binding.store(from))
+      setHeld({ key, binding })
+      setCode((before) => before ?? { module: liveCode.loaded()!, from })
+      latest.current.onSwitch("live", revision)
+    },
+    [store],
+  )
+  // A note opened again under a new name goes on in the live note it was, before it is painted.
+  useLayoutEffect(() => {
+    if (!wanted || !key || binding || !opening.live || opening.revision === null || store.tells()) return
+    const ready = openNotes.ready(key)
+    // The text belongs to the live note, which React does not hold: this is where the editor takes it from there.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (ready) enter(key, ready, opening.revision, opening.content)
+  }, [binding, enter, key, opening, store, wanted])
+
+  useEffect(() => {
+    if (!wanted || !key || !projectId || !fileId || !version || binding) return
+    let gone = false
+    let joined = false
+    const goLive = async () => {
+      const supabase = await loadClient()
+      if (!(await liveIsOn(scope, async () => (await askLive(supabase, projectId, fileId)).on)) || gone) return
+      if (reads && !(await askLive(supabase, projectId, fileId)).room) return
+      const { openLive } = await liveCode.load()
+      while (latest.current.busy()) {
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        if (gone) return
+      }
+      // From here to the end no save of the ordinary editor may come between.
+      let done = () => {}
+      const crossed = new Promise<void>((resolve) => {
+        done = resolve
+      })
+      crossing.current = crossed
+      try {
+        await client.flushLocalDrafts()
+        const file = await client.read(path)
+        const { revision, savedContent } = file
+        // Only text that is exactly a version of the server's can start or join live text. A save that waits to be sent goes first.
+        if (gone || !file.server || file.server.id !== fileId || revision === null || savedContent === null || file.unsynced || file.conflict) return
+        // Edits made on an older version, which is not on this device any more: the person chooses first, as in the ordinary editor.
+        if (file.draft && file.draftRevision !== undefined && file.draftRevision !== revision) return
+        if (latest.current.base !== revision) return
+        const drop = () => client.persistDrafts([{ path, content: savedContent, baseRevision: revision }])
+        let taken = opening.live && !store.tells() ? opening.content : savedContent
+        joined = true
+        const next = await openNotes.join(key, () =>
+          openLive({
+            client: supabase,
+            scope,
+            projectId,
+            fileId,
+            saved: { version: file.server!.version, content: savedContent },
+            mode: rememberedMode(scope, fileId),
+            fromBefore: Boolean(file.draft) && fromBefore.current,
+            draft: async () => {
+              await client.flushLocalDrafts()
+              const { draft, content } = await client.read(path)
+              if (!draft || content === savedContent) return null
+              taken = content
+              return { name: draftName(revision, content), base: savedContent, text: content }
+            },
+            discard: drop,
+          }),
+        )
+        while (!gone && latest.current.busy()) await new Promise((resolve) => setTimeout(resolve, 50))
+        if (gone || latest.current.base !== revision) return
+        flushSync(() => enter(key, next, revision, taken))
+        // What was typed until now is in the live note, so the ordinary draft can go once that is on this device.
+        void next.keep().then(drop).catch(() => {})
+      } finally {
+        crossing.current = null
+        done()
+      }
+    }
+    failed.current = false
+    void goLive()
+      .catch(() => {
+        failed.current = true
+      })
+      .finally(() => {
+        if (joined) openNotes.leave(key)
+      })
+    return () => {
+      gone = true
+    }
+  }, [attempt, base, binding, client, enter, fileId, key, opening, path, projectId, reads, scope, store, version, wanted])
+
+  // Live editing was switched off, or a reader's note has no live text any more: the ordinary editor goes on in place.
+  const over = shown?.state === "off" || shown?.state === "ended" ? shown.state : null
+  useEffect(() => {
+    if (!held || !over) return
+    const { key, binding } = held
+    let gone = false
+    const goBack = async () => {
+      const { createLocalTextStore } = await liveCode.load()
+      // What others typed is a version first, or it would leave the screen until it is one.
+      await binding
+        .version()
+        .then(() => client.sharedReviews?.refresh())
+        .catch(() => {})
+      while (!gone && latest.current.busy()) await new Promise((resolve) => setTimeout(resolve, 50))
+      if (gone) return
+      const { savedContent, revision } = await client.read(path)
+      if (gone || savedContent === null || revision === null) return
+      fromBefore.current = binding.shown.snapshot().fromBefore
+      const { text, clashes } = binding.placedIn(savedContent)
+      const now = store.snapshot()
+      flushSync(() => {
+        store.attach(createLocalTextStore({ ...now, text, revision: now.revision + Number(text !== now.text) }, savedContent))
+        openNotes.drop(key)
+        setLeft((before) => [...before, ...binding.shown.snapshot().kept, ...clashes])
+        setHeld(null)
+        // On this device it is remembered only below: a page that closes first has to find the live note's text again.
+        if (over === "off") rememberLive(scope, false, { setItem() {}, removeItem() {} })
+        latest.current.onSwitch("ordinary", revision)
+      })
+      await client.persistDrafts([{ path, content: text, baseRevision: revision }])
+      await client.flushLocalDrafts()
+      await binding.abandon()
+      if (over === "off") rememberLive(scope, false)
+    }
+    void goBack().catch(() => {
+      // The live note still has the text, on this device too. Looking again tells whether it is still switched off.
+      if (!gone) binding.refresh()
+    })
+    return () => {
+      gone = true
+    }
+  }, [client, held, over, path, scope, store])
+
+  useEffect(() => {
+    const back = () => {
+      if (binding) binding.refresh()
+      else if (failed.current) setAttempt((count) => count + 1)
+    }
+    const hidden = () => {
+      if (document.visibilityState === "hidden") binding?.flush()
+      else back()
+    }
+    const leaving = () => binding?.flush()
+    window.addEventListener("online", back)
+    window.addEventListener("focus", back)
+    window.addEventListener("pagehide", leaving)
+    document.addEventListener("visibilitychange", hidden)
+    return () => {
+      window.removeEventListener("online", back)
+      window.removeEventListener("focus", back)
+      window.removeEventListener("pagehide", leaving)
+      document.removeEventListener("visibilitychange", hidden)
+    }
+  }, [binding])
+  // The person's role changed, or the file is not in the project any more: the server says what that means for this note.
+  useEffect(() => {
+    binding?.refresh()
+  }, [binding, fileId, reads])
+
+  const view = useMemo(() => code && ((document: DocumentSnapshot) => code.module.viewOf(store.text(), document)), [code, store])
+  const settle = useCallback(
+    (passage: Clash) => {
+      binding?.settle(passage)
+      setLeft((before) => (before.includes(passage) ? before.filter((other) => other !== passage) : before))
+    },
+    [binding],
+  )
+  const settled = useCallback(async () => {
+    while (crossing.current) await crossing.current
+  }, [])
+  const kept = shown?.kept ?? NO_CLASHES
+  return { binding, shown, view, from: code?.from ?? null, kept: left.length ? [...left, ...kept] : kept, settle, settled }
+}

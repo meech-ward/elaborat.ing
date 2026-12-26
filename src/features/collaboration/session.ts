@@ -88,12 +88,19 @@ export class LiveSession {
   private writing: Promise<void> = Promise.resolve()
   /** The journal holds everything typed here. False while this browser's storage fails: keep the page open. */
   stored = true
+  /** Something typed a moment ago is still being written to the journal. */
+  get unwritten() {
+    return this.typed.length > 0 || this.writes > 0
+  }
+  private writes = 0
   /** Writes to the journal that failed. */
   private failures = 0
   private turn: Promise<unknown> = Promise.resolve()
   private last = ""
   /** Why the server takes nothing from here until something changes. The text typed here is kept. */
   stopped: LiveCode | null = null
+  /** From the newest answer: there is no room, and this person cannot start one. The saved file is all there is. */
+  ended = false
   /** From the newest answer: this person may change the note. */
   canEdit = true
   /** In Manual: the shared text is not what the person last took in. */
@@ -308,7 +315,8 @@ export class LiveSession {
     if (this.typed.length) {
       const edit = { order: ++this.order, update: Y.mergeUpdates(this.typed.splice(0)) }
       this.unsent.push(edit)
-      await this.store(() => this.journal.append(edit))
+      this.writes++
+      await this.store(() => this.journal.append(edit)).finally(() => this.writes--)
     } else if (!this.stored || this.whole) await this.store(() => Promise.resolve())
     if (!this.stored) throw new Error("This browser could not keep these edits.")
   }
@@ -389,8 +397,11 @@ export class LiveSession {
     if (!this.unfit) this.stopped = null
     this.canEdit = read.can_edit
     this.path = read.path
-    if ((read.room && read.version > read.room.saved_version) || (!read.room && this.known.session && read.can_edit)) read = await this.remote.open()
+    // Without a room, a version saved elsewhere starts one: that is how it gets here.
+    const newer = read.version > (read.room ?? this.known).saved_version
+    if (read.room ? newer : read.can_edit && (this.known.session || newer)) read = await this.remote.open()
     const { room } = read
+    this.ended = !room && !read.can_edit
     if (!room) return
     const { session, sequence, seed_version } = this.known
     // The same document: the one this device knows, or the one everyone makes from the same saved version.
@@ -509,6 +520,8 @@ export class LiveSession {
 
   private async deliver(attempt = 0): Promise<boolean> {
     if (this.holding && this.ahead) return false
+    // The newest answer says this person may only read: it would be refused.
+    if (!this.canEdit) return false
     // One made before is sent again as it was, and what came after it follows.
     const again = this.batch !== null
     if (!this.batch) {

@@ -38,9 +38,12 @@ export interface DocumentStore {
   markSaved(text?: string): StoreState
 }
 
-/** `initialText` is the saved copy's text, or "" for a note that was never saved. */
-export function createDocumentStore(initialText: string, format: DocumentSnapshot["format"]): DocumentStore {
-  let state: StoreState = { text: initialText, revision: 1, format, dirty: false, docId: 1 }
+/**
+ * `initialText` is the saved copy's text, or "" for a note that was never
+ * saved. `from` is an open document that goes on here: its text, identity and revision.
+ */
+export function createDocumentStore(initialText: string, format: DocumentSnapshot["format"], from?: StoreState): DocumentStore {
+  let state: StoreState = from ? { ...from, dirty: from.text !== initialText } : { text: initialText, revision: 1, format, dirty: false, docId: 1 }
   let saved = initialText
 
   const snapshot = (): StoreState => ({ ...state })

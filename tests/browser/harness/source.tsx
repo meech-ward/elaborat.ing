@@ -77,7 +77,7 @@ function Editor({ note: { store, session } }: { note: Note }) {
       visible
       renderError={null}
       captureChanges
-      historyOwner={(direction) => store.live()?.history(direction) ?? null}
+      historyOwner={(direction) => store.history(direction)}
       onComposing={(on) => {
         composing.push(on)
         session.holdIncoming(on).catch(failed)

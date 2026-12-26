@@ -1,0 +1,258 @@
+/** Opens a live note. Loads with Yjs, the first time a project where live editing is on shows a note. */
+import type { SupabaseClient } from "@supabase/supabase-js"
+import type { DocumentSnapshot } from "@/features/document"
+import type { StoreState } from "@/lib/documentStore"
+import type { LiveBinding, LiveShown, LiveState, LiveTextStore, LiveTextView } from "./binding"
+import { LiveConnection, type LiveStatus } from "./connection"
+import { LiveDatabase, type LiveJournal, type SyncMode } from "./journal"
+import { LiveStore } from "./liveStore"
+import { LiveView } from "./liveView"
+import { acquireJournal, takeDraft } from "./recovery"
+import { SupabaseLiveRemote } from "./remote"
+import { LiveRemoteError, LiveSession } from "./session"
+
+export { createLocalTextStore } from "./localTextStore"
+
+/** "Saved" is said when nothing has been typed or sent this long, so typing changes the status twice and not at every key. */
+const SAVED_AFTER = 1_000
+/** Text is sent within two seconds. What has waited two more is late, and the tab shows it. */
+const LATE_AFTER = 4_000
+/** An open copy of a note counts for 45 seconds on the server. */
+const HERE_EVERY = 30_000
+
+/** For one rendered view, starting from the document it has on screen. It listens while it has subscribers. */
+export const viewOf = (text: LiveTextStore, document: DocumentSnapshot): LiveTextView => new LiveView(text, document)
+
+let database: LiveDatabase | null = null
+const liveDatabase = () => (database ??= new LiveDatabase())
+
+export type LiveOpening = {
+  client: SupabaseClient
+  /** `WorkspaceStore.persistenceKey`: account and project. */
+  scope: string
+  projectId: string
+  fileId: string
+  /** The newest saved version on this device, with exactly the server's text. */
+  saved: { version: number; content: string }
+  /** How this person works on this note. */
+  mode: SyncMode
+  /** There is an unsaved draft from before this visit. It stays private until the person saves. */
+  fromBefore: boolean
+  /** The ordinary editor's draft, or null. `name` is the same for the same draft. */
+  draft: () => Promise<{ name: string; base: string; text: string } | null>
+  /** Removes that draft: the live note has it. */
+  discard: () => Promise<void>
+}
+
+/** The sentence for a save that did not reach the server. */
+export function notSaved(error: unknown): string {
+  const code = error instanceof LiveRemoteError ? error.code : "failed"
+  if (code === "network") return "You are offline. Your changes are kept on this device and sent when you reconnect."
+  if (code === "access") return "You cannot change this note any more. Your text is kept on this device."
+  if (code === "archived") return "This project is archived. Your text is kept on this device."
+  if (code === "limit") return "This project is full. Your text is kept on this device."
+  if (code === "too-large" || code === "invalid") return "This note is too large to save. Your text is kept on this device."
+  return "The server did not answer. Your changes are kept on this device and sent again soon."
+}
+
+function stateOf({ connection, refusal, canEdit, pending, sending, stored, mode }: LiveStatus, { stopped, ended }: LiveSession): LiveState {
+  if (stopped === "off") return "off"
+  if (!stored) return "not-kept"
+  if (stopped === "archived") return "archived"
+  if (stopped === "access") return "no-access"
+  if (ended && !pending) return "ended"
+  if (!canEdit) return "view-only"
+  if (refusal) return "refused"
+  if (connection === "offline") return "offline"
+  if (!pending) return "saved"
+  if (mode !== "live" && !sending) return "private"
+  return connection === "waiting" ? "retrying" : "saving"
+}
+
+export async function openLive({ client, scope, projectId, fileId, saved, mode, fromBefore, draft, discard }: LiveOpening): Promise<LiveBinding> {
+  const db = liveDatabase(),
+    remote = new SupabaseLiveRemote(client, projectId, fileId),
+    { journal, release } = await acquireJournal(db, { scope, fileId })
+  try {
+    const session = await LiveSession.open(remote, journal, saved, fromBefore ? "manual-live" : mode)
+    // Text typed in Live that has not arrived still goes, and the draft beside it stays here.
+    if (fromBefore && session.mode === "live") await session.setMode("manual-live")
+    await takeDraft(db, { scope, fileId }, session, draft, discard)
+    return new Binding(remote, session, journal, release, mode, fromBefore)
+  } catch (error) {
+    release()
+    throw error
+  }
+}
+
+class Binding implements LiveBinding {
+  readonly fileId: string
+  private readonly connection: LiveConnection
+  private current: LiveStore | null = null
+  private value: LiveShown
+  private readonly listeners = new Set<() => void>()
+  private readonly stops: (() => void)[]
+  private quiet: ReturnType<typeof setTimeout> | undefined
+  private readonly peer = crypto.randomUUID()
+  private closing: Promise<void> | null = null
+
+  constructor(
+    private readonly remote: SupabaseLiveRemote,
+    private readonly session: LiveSession,
+    private readonly journal: LiveJournal,
+    private readonly release: () => void,
+    /** The mode the person chose. A private draft from before keeps the note in another until it is saved. */
+    private chosen: SyncMode,
+    private fromBefore: boolean,
+  ) {
+    this.fileId = remote.fileId
+    this.connection = new LiveConnection(session, remote)
+    this.value = this.look()
+    const here = setInterval(() => this.here("viewing"), HERE_EVERY)
+    this.stops = [
+      this.connection.subscribe(() => this.changed()),
+      remote.subscribePresence(() => this.who(remote.presence(this.peer))),
+      () => clearInterval(here),
+      () => clearTimeout(this.quiet),
+    ]
+    this.here("viewing")
+  }
+
+  /** Edits go out more often while somebody else has the note open. */
+  private who(asked: ReturnType<SupabaseLiveRemote["presence"]>) {
+    asked.then(
+      (peers) => {
+        this.connection.together = peers.some(({ peer_id }) => peer_id !== this.peer)
+      },
+      // Only the pace depends on it.
+      () => {},
+    )
+  }
+  private here(activity: "viewing" | "left") {
+    this.who(this.remote.presence(this.peer, activity))
+  }
+
+  private look(): LiveShown {
+    const status = this.connection.snapshot(),
+      { mode, pending, incoming, kept } = status,
+      state = stateOf(status, this.session),
+      { waitingSince } = this.connection
+    const late = waitingSince !== null && Date.now() - waitingSince >= LATE_AFTER
+    return {
+      mode,
+      state,
+      dirty: pending && (mode !== "live" || state !== "saving" || late),
+      fromBefore: this.fromBefore && pending,
+      waiting: incoming,
+      kept,
+    }
+  }
+  private changed = () => {
+    clearTimeout(this.quiet)
+    const status = this.connection.snapshot()
+    // The draft from before is saved: the note goes on in the person's own mode.
+    if (!status.pending && !this.closing) {
+      this.fromBefore = false
+      if (status.mode !== this.chosen) void this.connection.setMode(this.chosen)
+    }
+    const next = this.look()
+    // A refused edit does not say whether the person may still read the note.
+    if (next.state === "no-access" && this.value.state !== "no-access") this.connection.refresh()
+    if (next.state === "saved" && this.value.state === "saving" && next.kept === this.value.kept) {
+      this.quiet = setTimeout(() => this.show(this.look()), SAVED_AFTER)
+      return
+    }
+    const { waitingSince } = this.connection
+    if (next.state === "saving" && !next.dirty && waitingSince !== null) this.quiet = setTimeout(this.changed, Math.max(50, waitingSince + LATE_AFTER - Date.now()))
+    this.show(next)
+  }
+  private show(next: LiveShown) {
+    if ((Object.keys(next) as (keyof LiveShown)[]).every((key) => next[key] === this.value[key])) return
+    this.value = next
+    for (const listener of [...this.listeners]) listener()
+  }
+  shown = {
+    snapshot: () => this.value,
+    subscribe: (listener: () => void) => {
+      this.listeners.add(listener)
+      return () => {
+        this.listeners.delete(listener)
+      }
+    },
+  }
+
+  store(from: StoreState) {
+    // Two stores over one session would each keep the places of Undo.
+    this.current?.dispose()
+    return (this.current = new LiveStore(this.session, from))
+  }
+  add(name: string, base: string, text: string) {
+    // When this browser cannot keep it, `LiveShown` says so, and it is sent all the same.
+    this.session.addDraft(name, base, text).catch(() => {})
+  }
+  async save() {
+    try {
+      await this.connection.save()
+    } catch (error) {
+      throw new Error(notSaved(error), { cause: error })
+    }
+  }
+  async version() {
+    if (this.session.mode === "live" && this.session.pending && !this.session.stopped) return this.save()
+    try {
+      await this.remote.save()
+    } catch (error) {
+      throw new Error(notSaved(error), { cause: error })
+    }
+  }
+  keep() {
+    return this.session.persist()
+  }
+  unsaved() {
+    return this.session.pending
+  }
+  atRisk() {
+    const { connection, refusal } = this.connection.snapshot(),
+      { session } = this
+    return !session.stored || session.unwritten || (session.sending && (connection === "offline" || connection === "waiting" || refusal !== null))
+  }
+  async setMode(mode: SyncMode) {
+    this.chosen = mode
+    await this.connection.setMode(mode)
+  }
+  holdIncoming(on: boolean) {
+    this.connection.holdIncoming(on).catch(() => {})
+  }
+  settle(passage: LiveShown["kept"][number]) {
+    this.connection.settle(passage)
+  }
+  placedIn(content: string) {
+    return this.session.placedIn(content)
+  }
+  abandon() {
+    return this.end(() => this.journal.remove())
+  }
+  refresh() {
+    this.connection.refresh()
+    this.here("viewing")
+  }
+  flush() {
+    void this.connection.flush()
+  }
+  close() {
+    return this.end(async () => {})
+  }
+  private end(last: () => Promise<void>): Promise<void> {
+    return (this.closing ??= (async () => {
+      this.here("left")
+      try {
+        await this.connection.close()
+        await last()
+      } finally {
+        for (const stop of this.stops) stop()
+        this.current?.dispose()
+        this.release()
+      }
+    })())
+  }
+}

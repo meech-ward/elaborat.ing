@@ -6,7 +6,8 @@ import type { DocumentSnapshot, SourcePatch } from "@/features/document";
 import type { IncomingDocument } from "@/features/rendered/incoming";
 import type { RenderedPatchOptions, SourceHistoryResult, SourceSelection } from "@/features/source/renderedHistory";
 import type { DocumentStore, StoreState } from "@/lib/documentStore";
-import type { TextChange } from "../../../shared/text-merge";
+import type { Clash, Merge, TextChange } from "../../../shared/text-merge";
+import type { SyncMode } from "./journal";
 
 /** `remote` is anything this person did not just do here; `replace` is a whole new text, such as a restored version. */
 export type LiveOrigin = "remote" | "source" | "rendered" | "history" | "replace";
@@ -63,3 +64,62 @@ export interface LiveTextView {
   toShown(offset: number): number;
   dispose(): void;
 }
+
+/**
+ * What the note says about its text, for a person. `saving` and `retrying` pass
+ * by themselves. In the ones after `not-kept` nothing typed here arrives until
+ * something changes: the note is full, only read here, not theirs any more, or
+ * archived. `off`: live editing was switched off. `ended`: a reader's note has
+ * no live text any more. In both the note goes back to the ordinary editor.
+ */
+export type LiveState = "saved" | "saving" | "private" | "offline" | "retrying" | "not-kept" | "refused" | "view-only" | "no-access" | "archived" | "off" | "ended";
+
+/** Changes only when a person should see something else, so typing does not render the editor at every key. */
+export type LiveShown = {
+  readonly mode: SyncMode;
+  readonly state: LiveState;
+  /** The dot on the tab: a private draft, or text that takes longer to arrive than it should. */
+  readonly dirty: boolean;
+  /** A private draft from before this visit. It is not sent until the person saves. */
+  readonly fromBefore: boolean;
+  /** In Manual save, manual updates: others' changes wait to be taken in. */
+  readonly waiting: boolean;
+  /** This person's versions of passages that someone else changed too. The note has the other version. */
+  readonly kept: readonly Clash[];
+};
+
+/**
+ * One open live note, shared by everything on the page that shows it: its tab,
+ * the notes that embed it, and the editor a rename mounts anew.
+ */
+export type LiveBinding = {
+  readonly fileId: string;
+  readonly shown: { snapshot(): LiveShown; subscribe(listener: () => void): () => void };
+  /** The store for the note's editors, going on from the text and revision they have. The one before it stops. */
+  store(from: StoreState): LiveTextStore;
+  /** This person's edits from `base` to `text`, put into the live text as one step. Under one `name` they are added once. */
+  add(name: string, base: string, text: string): void;
+  /** Save: everything typed here goes to the server and becomes a version. Rejects with a sentence for the person. */
+  save(): Promise<void>;
+  /** What the server has becomes a version, with what was typed in Live and without a private draft. For what works with saved files. */
+  version(): Promise<void>;
+  /** Resolves when everything typed here is on this device. */
+  keep(): Promise<void>;
+  /** Exact, for guards: something typed here is not on the server. */
+  unsaved(): boolean;
+  /** Leaving the page now could lose text that is not on this device yet, or leave text unsent that waits for the network or was refused. */
+  atRisk(): boolean;
+  setMode(mode: SyncMode): Promise<void>;
+  holdIncoming(on: boolean): void;
+  settle(passage: Clash): void;
+  /** Everything typed here that the server does not have, placed in the saved file: live editing was switched off. */
+  placedIn(content: string): Merge;
+  /** The ordinary editor has the text now: this device forgets the live note's copy of it. */
+  abandon(): Promise<void>;
+  /** The window has focus, the network is back, or the person's role changed. */
+  refresh(): void;
+  /** The page is hidden: nothing waits for a pause any more. */
+  flush(): void;
+  /** Sends what is left and stops. What could not go stays on this device. */
+  close(): Promise<void>;
+};

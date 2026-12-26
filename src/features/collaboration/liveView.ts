@@ -93,25 +93,53 @@ export class LiveView implements LiveTextView {
   private readonly listeners = new Set<() => void>()
   private timer: ReturnType<typeof setTimeout> | undefined
   private published = -Infinity
-  private readonly stop: () => void
+  private stop: (() => void) | null = null
+  /** The live text that `shown` and the log add up to. */
+  private known: string
+  /** Made while React renders: it listens only while something is subscribed to it. */
+  private readonly quiet: boolean
 
-  constructor(private readonly store: LiveTextStore) {
+  /** `shown` is the document a view has on screen already, which goes on live text from there. */
+  constructor(
+    private readonly store: LiveTextStore,
+    shown?: DocumentSnapshot,
+  ) {
     const { text, format } = store.snapshot()
-    this.shown = { text, format, revision: 1 }
+    this.shown = shown ? { text: shown.text, format: shown.format, revision: shown.revision } : { text, format, revision: 1 }
+    this.known = this.shown.text
     this.value = { document: this.shown, incoming: null }
-    this.stop = store.subscribe((change) => this.changed(change))
+    this.quiet = shown !== undefined
+    this.catchUp(text)
+    if (!this.quiet) this.listen()
+  }
+  private listen() {
+    this.stop ??= this.store.subscribe((change) => this.changed(change))
+  }
+  private catchUp(text: string) {
+    if (text === this.known) return
+    this.log.push(changeSet(textChanges(this.known, text), this.known.length))
+    this.known = text
+    this.publish()
   }
 
   snapshot = (): LiveViewState => this.value
 
   subscribe = (listener: () => void) => {
+    if (!this.stop) {
+      this.listen()
+      this.catchUp(this.store.snapshot().text)
+    }
     this.listeners.add(listener)
     return () => {
       this.listeners.delete(listener)
+      if (!this.quiet || this.listeners.size) return
+      this.stop?.()
+      this.stop = null
     }
   }
 
-  private changed({ before, changes, origin, view, selection }: LiveChange) {
+  private changed({ state, before, changes, origin, view, selection }: LiveChange) {
+    this.known = state.text
     if (view === this) return
     this.log.push(changeSet(changes, before.length))
     if (selection) this.selection = { after: this.log.length, value: selection }
@@ -210,7 +238,7 @@ export class LiveView implements LiveTextView {
 
   dispose() {
     clearTimeout(this.timer)
-    this.stop()
+    this.stop?.()
     this.listeners.clear()
   }
 }

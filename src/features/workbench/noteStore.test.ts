@@ -2,6 +2,7 @@ import { expect, it } from "bun:test"
 import type { LiveChange, LiveTextStore } from "@/features/collaboration/binding"
 import { createDocumentStore, type StoreState } from "@/lib/documentStore"
 import { applyChanges } from "../../../shared/text-merge"
+import { createLocalTextStore } from "@/features/collaboration/localTextStore"
 import { createNoteStore } from "./noteStore"
 
 /** Live text as far as the note's store knows it: a text that says what changed. */
@@ -27,11 +28,11 @@ it("goes on in live text under the same identity, and says what that changed as 
     heard: LiveChange[] = []
   const stop = note.subscribe((change) => heard.push(change))
   note.setText("One, typed.\n")
-  expect(note.live()).toBeNull()
+  expect(note.tells()).toBe(false)
   expect(heard).toEqual([])
   const live = liveFrom(note.snapshot(), "Above.\nOne, typed.\n")
   note.attach(live.store)
-  expect(note.live()).toBe(live.store)
+  expect(note.tells()).toBe(true)
   expect(heard).toHaveLength(1)
   expect(heard[0]).toMatchObject({ before: "One, typed.\n", origin: "remote", state: { docId: 1, revision: 3 } })
   expect(applyChanges(heard[0].before, heard[0].changes)).toBe("Above.\nOne, typed.\n")
@@ -44,7 +45,32 @@ it("goes on in live text under the same identity, and says what that changed as 
   stop()
   live.tell({ state: note.snapshot(), before: "", changes: [], origin: "source" })
   expect(heard).toHaveLength(2)
-  expect(() => note.attach(live.store)).toThrow()
+})
+
+it("goes on with text of this device when live editing is switched off, and live again after that", () => {
+  const note = createNoteStore(createDocumentStore("One.\n", "md")),
+    heard: LiveChange[] = []
+  note.subscribe((change) => heard.push(change))
+  const live = liveFrom(note.snapshot(), "One.\n")
+  note.attach(live.store)
+  // What a rendered view holds stays the same object.
+  const text = note.text(),
+    { revision } = note.snapshot()
+  note.attach(createLocalTextStore({ ...note.snapshot(), text: "One, mine.\n", revision: revision + 1 }, "One.\n"))
+  expect(note.text()).toBe(text)
+  expect(heard).toHaveLength(1)
+  expect(note.snapshot()).toMatchObject({ text: "One, mine.\n", dirty: true, docId: 1 })
+  // The live text is not heard any more, and Undo is of what is typed from here.
+  live.tell({ state: note.snapshot(), before: "", changes: [], origin: "remote" })
+  expect(heard).toHaveLength(1)
+  note.setText("One, mine. And more.\n", undefined, { group: "typing" })
+  expect(heard.at(-1)).toMatchObject({ origin: "source", changes: [{ from: 10, to: 10, insert: " And more." }] })
+  expect(note.history("undo")?.text).toBe("One, mine.\n")
+  // A saved version replaces the text in place, and is what later edits are compared with.
+  expect(note.replaceDocument("Saved.\n", "md")).toMatchObject({ dirty: false, docId: 1 })
+  note.attach(liveFrom(note.snapshot(), "Saved.\nTheirs.\n").store)
+  expect(note.snapshot().text).toBe("Saved.\nTheirs.\n")
+  expect(heard.at(-1)?.origin).toBe("remote")
 })
 
 it("says nothing when live text is the text on screen, and refuses text of another document", () => {
@@ -52,8 +78,8 @@ it("says nothing when live text is the text on screen, and refuses text of anoth
     heard: LiveChange[] = []
   note.subscribe((change) => heard.push(change))
   expect(() => note.attach(liveFrom({ ...note.snapshot(), docId: 2 }, "One.\n").store)).toThrow()
-  expect(note.live()).toBeNull()
+  expect(note.tells()).toBe(false)
   note.attach(liveFrom(note.snapshot(), "One.\n").store)
-  expect(note.live()).not.toBeNull()
+  expect(note.tells()).toBe(true)
   expect(heard).toEqual([])
 })

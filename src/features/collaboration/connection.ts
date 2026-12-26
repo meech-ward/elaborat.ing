@@ -60,10 +60,14 @@ const browserClock: LiveClock = {
 export class LiveConnection {
   /** Someone else, or an agent, has the note open. */
   together = false
+  /** Since when something typed here waits, or since something last arrived. */
+  waitingSince: number | null = null
   private status: LiveStatus
   private connection: LiveStatus["connection"] = "joining"
   private readonly listeners = new Set<() => void>()
-  private readonly stops: (() => void)[]
+  private readonly stop: () => void
+  /** Leaves the note's channel. Null while this person has no access to it. */
+  private leave: (() => void) | null = null
   private readonly timers = new Map<string, () => void>()
   private news: LiveSignal[] = [{}]
   private wants = { send: true, version: false }
@@ -80,14 +84,19 @@ export class LiveConnection {
     private readonly clock: LiveClock = browserClock,
   ) {
     this.status = this.look()
-    this.stops = [
-      session.onText(({ remote }) => {
-        if (!remote) this.typed()
-        this.publish()
-      }),
-      server.subscribe((signal) => this.hear(signal)),
-    ]
+    this.stop = session.onText(({ remote }) => {
+      if (!remote) this.typed()
+      this.publish()
+    })
+    this.listen()
     void this.run()
+  }
+  /** Someone who was removed from the project leaves its channel, and joins it again when they are back. */
+  private listen() {
+    if (this.closed || this.session.stopped === "access") {
+      this.leave?.()
+      this.leave = null
+    } else this.leave ??= this.server.subscribe((signal) => this.hear(signal))
   }
 
   snapshot = () => this.status
@@ -128,6 +137,7 @@ export class LiveConnection {
   }
 
   private typed() {
+    this.waitingSince ??= Date.now()
     void this.session.persist().then(
       () => this.publish(),
       () => {
@@ -169,6 +179,7 @@ export class LiveConnection {
     if (this.running || this.closed || this.timers.has("retry")) return
     this.running = this.rounds().finally(() => {
       this.running = null
+      this.listen()
       this.publish()
     })
     return this.running
@@ -211,6 +222,7 @@ export class LiveConnection {
     if (await this.session.send()) this.arrived()
   }
   private arrived() {
+    this.waitingSince = this.session.pending ? Date.now() : null
     this.sent++
     this.at("version", VERSION_QUIET, () => this.ask({ version: true }), true)
     this.at("version-max", VERSION_MAX, () => this.ask({ version: true }))
@@ -279,7 +291,8 @@ export class LiveConnection {
     await this.session.persist().catch(() => {})
     await this.flush()
     this.closed = true
-    for (const stop of this.stops) stop()
+    this.stop()
+    this.listen()
     this.cancel(...this.timers.keys())
     await this.running
     this.listeners.clear()
