@@ -357,6 +357,8 @@ type Exposed = FluidProjection & {
   selection?: { anchor: number; head: number };
   /** The frame's edit in flight was accepted in the nearest form Markdown can store: this document, which it takes. */
   nearest?: boolean;
+  /** The note as the frame has it, with its components prepared again: an edit left unanswered meanwhile comes again. */
+  again?: boolean;
   editAck?: NonNullable<RenderMessage['authoring']>['editAck'];
 };
 
@@ -534,6 +536,9 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   // An edit was lost to a change of the note whose projection is still on its
   // way: when that lands, the notice saying so stays.
   const keepNotice = useRef(false);
+  // An edit came while the note's components were prepared again: the frame
+  // sends it again then, unless the note has changed by that time.
+  const leftUnanswered = useRef(false);
   const [readyTick, setReadyTick] = useState(0);
   // Frame modules sent to the frame since it last said ready: it asks for
   // each once, and again only after a failed load.
@@ -857,6 +862,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
             epoch: generation,
             operation: 0,
             reset: true,
+            again: !provisional && exposed !== null && !exposed.provisional && matchesPresentationScope(exposed, presentationScope) || undefined,
             focus,
             selection: place?.undone
               ? fluidSelectionForSourceOffset(projection, place.offset) ?? undefined
@@ -881,7 +887,9 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           authority.current = provisional ? null : next;
           setExposed(next);
           setCompileError(null);
-          if (!keepNotice.current) setEditNotice(null);
+          if (leftUnanswered.current && !provisional && !next.again) setEditNotice(REFUSAL.stale);
+          else if (!keepNotice.current) setEditNotice(null);
+          if (!provisional) leftUnanswered.current = false;
           keepNotice.current = false;
           // A module failure is local to static islands, not a fatal
           // document error that would hide an embedded readable document.
@@ -908,7 +916,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     return () => {
       cancelled = true;
     };
-  }, [document.text, document.revision, document.format, documentId, documentPath, componentEnvironment, componentFailure, componentPending, exposed, renderingNeeded, onError, onPendingChange, rejectPendingDraft, retainedSavedBuiltinPresentation]);
+  }, [document.text, document.revision, document.format, documentId, documentPath, componentEnvironment, componentFailure, componentPending, exposed, renderingNeeded, onError, onPendingChange, rejectPendingDraft, retainedSavedBuiltinPresentation, presentationScope]);
 
   // Presentation updates do not re-evaluate MDX or replace in-progress edits.
   // Each goes to a frame as soon as it has its port, and again only when it
@@ -1013,6 +1021,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         doc: exposed.doc.toJSON(),
         selection: exposed.selection,
         nearest: !exposed.reset && exposed.nearest ? true : undefined,
+        again: exposed.again,
         islands,
         writeIn: writingIn.current?.exposed === exposed ? writingIn.current.position : undefined,
       },
@@ -1482,6 +1491,11 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           if (outcome === "status" && message.kind === "fluid-pending") onPendingChange?.(message.pending);
           if (outcome === "refusal" && message.kind === "edit-rejected") setEditNotice(message.message);
           if (outcome === "history" && message.kind === "fluid-history") stepHistory(message.direction);
+          if (["fluid-transaction", "fluid-code-fence", "fluid-component"].includes(message.kind) && !authority.current &&
+            currentPresentationRevision === ("revision" in message ? message.revision : undefined)) {
+            leftUnanswered.current = true;
+            return;
+          }
           if (outcome === "lost-edit") {
             // Source invalidates authority before its replacement projection
             // arrives. That projection must not erase this rejected edit's
@@ -1701,6 +1715,11 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
               operation: message.operation,
               reset: false,
               nearest: result.nearest !== null,
+              // What is being typed in a table or a component at the same time keeps its place.
+              editAck: result.text === before.text ? undefined : {
+                fromRevision: before.revision,
+                patches: result.patches.map(({ from, to, insert }) => ({ from, to, insertLength: insert.length })),
+              },
             };
             // The caret after the edit, in the document the source makes.
             const place = result.nearest;
@@ -2061,11 +2080,11 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         if (leaf.literal && /[\r\n]/.test(insert)) {
           // A component's text on several lines: only as the note still reads.
           // With an empty line in it, the component's tags need their own lines.
-          const wrapped = around?.some(Boolean) ? null : onOwnLines(document.text, message, insert);
+          const own = around?.some(Boolean) ? null : onOwnLines(document.text, exposed.slots, message, insert);
           const commitLines = async () => {
             let failure: unknown;
-            for (const lines of wrapped && wrapped !== insert ? [insert, wrapped] : [insert]) {
-              const patch = { from, to, insert: lines, expected };
+            for (const lines of [{ text: insert, around }, ...(own && own.text !== insert ? [own] : [])]) {
+              const patch = { from, to, insert: lines.text, expected };
               try {
                 await projectForEditor(applySourcePatches(document, message.revision, [patch]).text, document.format, exposed.components);
               } catch (error) {
@@ -2074,7 +2093,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
               }
               if (portRef.current !== port || authority.current !== exposed || latestDocument.current.text !== document.text || latestDocument.current.revision !== document.revision)
                 throw new Error('Rejected stale rendered edit; source has changed.');
-              commitLocalEdit(message.revision, [patch], message.draftId, undefined, lines === insert ? around : [1, 1]);
+              commitLocalEdit(message.revision, [patch], message.draftId, undefined, lines.around);
               setEditNotice(null);
               return;
             }

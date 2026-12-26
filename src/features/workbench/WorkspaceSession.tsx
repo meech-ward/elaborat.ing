@@ -352,9 +352,13 @@ export function WorkspaceSession({
   // A module saved in another tab, or brought in by sync, rebuilds the components.
   // Unsaved edits (a draft's text, or a draft that starts or ends) never change a saved module.
   const subscribeToStore = useCallback((listener: () => void) => client.subscribe((change) => { if (change === "files") listener(); }), [client]);
-  // Typing in the rendered view compiles the note's components once it
-  // pauses. An embedded copy of the note would wait for them to show the edit.
-  const shownByRendered = renderedEdit === (reviewSnapshot.document ?? snapshot) && !embeddedViews.some(embed => embed.active !== false);
+  // Typing in the rendered view, here or where the note is embedded, compiles
+  // its components once it pauses, whether or not a save came between: a save
+  // leaves the text as it is. Another copy on screen would wait for them to
+  // show the edit.
+  const renderedViews = (active && view !== "source" ? 1 : 0) + embeddedViews.filter(embed => embed.active !== false).length;
+  const shownByRendered = renderedEdit !== null && renderedEdit.docId === viewDocument.docId && renderedEdit.revision === viewDocument.revision &&
+    renderedEdit.text === viewDocument.text && renderedViews < 2;
   const componentState = useComponentEnvironment(viewDocument.text, viewDocument.format === 'mdx' && (active || previewActive), loadComponentSource, componentGeneration, subscribeToStore, viewDocument.docId, shownByRendered);
   // In a project shared with the person, custom components run only once they choose to.
   const customCode = useCustomCodePolicy();

@@ -342,6 +342,11 @@ export const fluidRenderSchema = z.object({
    */
   nearest: z.optional(z.boolean()),
   /**
+   * The note is the one the frame has, and only its components were prepared
+   * again. An edit sent meanwhile was left as it was: the frame sends it again.
+   */
+  again: z.optional(z.boolean()),
+  /**
    * The document is a newer saved version that added to the end of the one
    * on screen (such as an agent's section): the position where the added
    * blocks start. The frame writes them in, unless the person prefers
@@ -381,7 +386,7 @@ const authoringFields = {
   }))),
   availableResourcePaths: z.array(z.string().check(z.maxLength(512))),
   focus: z.optional(whole),
-  /** Rebase permission for this exact accepted local rendered edit only. */
+  /** Rebase permission for this exact accepted local rendered edit only. Without a draft's id it was made in the note's prose. */
   editAck: z.optional(z.strictObject({
     fromRevision: whole,
     draftId: z.optional(whole),

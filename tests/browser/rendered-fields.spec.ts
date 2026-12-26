@@ -1,4 +1,4 @@
-import { expect, test, type Dialog, type Page } from "./fixtures.ts"
+import { expect, test, type Dialog, type Locator, type Page } from "./fixtures.ts"
 import { fakeSupabase, person, signedIn } from "./fake-supabase.ts"
 import { holdStorage } from "./held-storage.ts"
 import { frameOf, pasteText, press } from "./rendered-support.ts"
@@ -457,3 +457,50 @@ test("undo in a component's text says nothing of an interrupted edit when a line
   await save(page)
   await expect.poll(stored).toBe(NOTE.replace("Body", "Body line \nsecond more"))
 })
+
+test("bold and italics from the keyboard are written in a table's cell, and leave a component's plain text alone", async ({ page }) => {
+  const source = NOTE.replace("Second", "| one two | b |\n| - | - |\n| three | d |")
+  const { stored } = await open(page, source)
+  const cell = (text: string) => note(page).getByRole("textbox", { name: "Edit prose in source" }).filter({ hasText: text })
+  const selectAll = async (target: Locator) => {
+    await target.click()
+    await press(page, "ControlOrMeta+a")
+  }
+  await cell("three").click()
+  await press(page, "End")
+  await page.keyboard.type(" four")
+  for (let i = 0; i < 4; i++) await press(page, "Shift+ArrowLeft")
+  await press(page, "ControlOrMeta+b")
+  await expect(note(page).locator("td strong")).toHaveText("four")
+  await selectAll(cell("one two"))
+  await press(page, "ControlOrMeta+i")
+  await expect(note(page).locator("th em")).toHaveText("one two")
+  await selectAll(body(page))
+  await press(page, "ControlOrMeta+b")
+  await press(page, "ControlOrMeta+u")
+  await expect(body(page).locator("b,strong,u")).toHaveCount(0)
+  await save(page)
+  await expect.poll(stored).toBe(source.replace("one two", "*one two*").replace("three", "three **four**"))
+  await expect(body(page)).toHaveText("Body")
+})
+
+for (const [field, was] of [["title", "Heading"], ["body", "Body"], ["code", "a = 1"], ["cell", "cell"]] as const) {
+  test(`ticking a task while writing in a component's ${field} leaves the keyboard there`, async ({ page }) => {
+    const source = NOTE.replace("Second", `- [ ] task\n- [ ] other\n\n${TABLE}`)
+    const { stored } = await open(page, source)
+    if (field === "cell") {
+      await note(page).getByRole("textbox", { name: "Edit prose in source" }).filter({ hasText: "cell" }).click()
+      await press(page, "End")
+    } else await edit(page, field)
+    await page.keyboard.type("5")
+    await note(page).getByRole("checkbox", { name: "task" }).click()
+    await expect(note(page).getByRole("checkbox", { name: "task" })).toBeChecked()
+    await page.keyboard.type("6")
+    // Beside the box, on its label.
+    await note(page).locator(".task-list-box").nth(1).click({ position: { x: 1, y: 1 } })
+    await expect(note(page).getByRole("checkbox", { name: "other" })).toBeChecked()
+    await page.keyboard.type("7")
+    await save(page)
+    await expect.poll(stored).toBe(source.replaceAll("[ ]", "[x]").replace(new RegExp(`(?<=[ ">])${was}(?=[ "<\n])`), `${was}567`))
+  })
+}

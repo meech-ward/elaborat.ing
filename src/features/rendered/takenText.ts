@@ -4,15 +4,25 @@ import { encodeInlineInput } from '../document/structural';
 import { componentValuePatch } from './componentValueEdit';
 import type { ComponentSlot, TextLeaf } from './instrumentation';
 import { encodePropLiteral, type TakenText } from './protocol';
-import { encodeTextLeaf } from './sourceRegions';
+import { encodeTextLeaf, indented } from './sourceRegions';
 
-const EMPTY_LINE = /\n[ \t]*\n/;
+const EMPTY_LINE = /\n[ \t]*\r?\n/;
 
-/** `text`, with an empty line in it, where a component's text is: its tags, when they touch the text, need lines of their own. Null within a line of text, which it would end. */
-export function onOwnLines(source: string, { from, to }: { from: number; to: number }, text: string): string | null {
-  if (source[from - 1] === '>' && source.startsWith('</', to)) return `\n${text}\n`;
-  const before = source.slice(source.lastIndexOf('\n', from - 1) + 1, from), [after] = /^[^\n]*/.exec(source.slice(to))!;
-  return before.trim() || after.trim() ? null : text;
+/**
+ * `text`, which has an empty line in it, as the text of a component stands
+ * with that, and how much of it is before and after the text itself. Its
+ * tags, when they touch the text, get lines of their own, and its paragraphs
+ * start as far in as the first. Null within a line of text, which they would
+ * end.
+ */
+export function onOwnLines(source: string, slots: readonly ComponentSlot[], { from, to }: { from: number; to: number }, text: string): { text: string; around: [number, number] } | null {
+  const component = slots.filter(slot => slot.from < from && to < slot.to).at(-1);
+  const tags = !!component && source[from - 1] === '>' && source.startsWith('</', to);
+  const start = tags ? component.from : from, end = tags ? component.to : to, next = source.indexOf('\n', end);
+  const indent = source.slice(source.lastIndexOf('\n', start - 1) + 1, start), after = source.slice(end, next < 0 ? undefined : next);
+  if (indent.trim() || after.trim()) return null;
+  const line = `\n${indent}`;
+  return tags ? { text: line + indented(text, indent) + line, around: [line.length, line.length] } : { text: indented(text, indent), around: [0, 0] };
 }
 
 /**
@@ -33,7 +43,7 @@ export function takenPatch(source: string, format: DocumentFormat, leaves: reado
     // A cell is one line of the note.
     if (!leaf.literal) return /[\r\n]/.test(value) ? null : patch(hasFormatting(value) && !hasFormatting(expected) ? encodeInlineInput(value, format) : encodeTextLeaf(leaf, value, format));
     const insert = encodeTextLeaf(leaf, value, format);
-    return patch(EMPTY_LINE.test(insert) ? onOwnLines(source, range, insert) : insert);
+    return patch(leaf.around?.[0] || !EMPTY_LINE.test(insert) ? insert : onOwnLines(source, slots, range, insert)?.text ?? null);
   }
   for (const slot of slots.filter(({ supported }) => supported)) {
     const prop = slot.props.find(same);

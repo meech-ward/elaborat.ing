@@ -73,6 +73,13 @@ export function historyKey(event: Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlK
   return key === 'z' && !event.shiftKey ? 'undo' : 'redo';
 }
 
+const mac = typeof navigator !== 'undefined' && /Mac|iP(hone|[oa]d)/.test(navigator.platform);
+/** The marks of bold or italics when `event` is the key for one, nothing for underline's, which Markdown has none for, or null for another key. */
+export function formattingKey(event: Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'>): string | null {
+  if (!(mac ? event.metaKey : event.ctrlKey) || event.altKey || event.shiftKey) return null;
+  return { b: '**', i: '*', u: '' }[event.key.toLowerCase()] ?? null;
+}
+
 /**
  * Put `text` in the field with the keyboard, in place of what is selected
  * there, as the browser's own typing does: its undo then takes that back too,

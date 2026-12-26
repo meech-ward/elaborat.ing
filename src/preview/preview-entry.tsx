@@ -1001,6 +1001,7 @@ async function renderDocument(pending: PendingRender): Promise<void> {
           {
             codeFences: true,
             busy: sourceDraftsBusy,
+            sendField: sendOpenField,
             plugins: [
               typeInPlugin,
               componentPopup({

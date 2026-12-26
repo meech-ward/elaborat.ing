@@ -293,6 +293,7 @@ function listItemView(
   view: EditorView,
   getPos: () => number | undefined,
   history: (direction: "undo" | "redo") => void,
+  sendField: () => void,
 ): NodeView {
   const dom = document.createElement("li");
   if (node.attrs.checked === null)
@@ -316,20 +317,25 @@ function listItemView(
     box.setAttribute("aria-label", current.firstChild?.textContent.trim() || "Task");
   };
   show();
-  // Ticked with the pointer while someone writes, the box leaves them the
-  // keyboard, and their caret where it was.
+  // Ticked with the pointer while someone writes, in the note's text or in a
+  // field of one of its objects, the box leaves them the keyboard, and their
+  // caret where it was.
   let writing = false;
   holder.addEventListener("mousedown", (event) => {
-    writing = view.hasFocus();
+    writing = !!document.activeElement?.matches("[contenteditable=true],textarea,input:not([type=checkbox],[type=radio],[type=button])");
     if (writing) event.preventDefault();
+  });
+  holder.addEventListener("click", (event) => {
+    if (!writing || event.target === box) return;
+    // A click beside the box would focus it all the same.
+    event.preventDefault();
+    box.click();
   });
   box.addEventListener("change", () => {
     const pos = getPos();
     if (!view.editable || pos === undefined) return show();
+    sendField();
     view.dispatch(view.state.tr.setNodeMarkup(pos, undefined, { ...current.attrs, checked: box.checked }).setMeta("uiEvent", "tick"));
-    // A click beside the box focuses it all the same.
-    if (writing && !view.hasFocus()) view.focus();
-    writing = false;
   });
   // Undo and redo work from the box as from the text.
   box.addEventListener("keydown", (event) => {
@@ -387,8 +393,8 @@ export class FluidEditor {
   private epoch = -1;
   private operation = 0;
   private inFlight = false;
-  /** The document the edit in flight made here. */
-  private sent: PMNode | null = null;
+  /** The edit in flight, with the document it made here and the one it was made on. */
+  private sent: (Operation & { on: PMNode }) | null = null;
   private queue: Operation[] = [];
   private group = 0;
   private lastInput = 0;
@@ -438,12 +444,14 @@ export class FluidEditor {
    * type-in (typeIn.ts). While `busy` says so, edits wait here: text typed in
    * a table's cell or a code block is on its way to the note, by another way,
    * and an edit sent meanwhile would be about the note before it (`resume`).
+   * `sendField` sends what the field with the keyboard holds, for an edit made
+   * without leaving it.
    */
   constructor(
     mount: HTMLElement,
     notifyIslands: () => void,
     send: (message: object) => void,
-    { codeFences = false, plugins = [], busy = () => false }: { codeFences?: boolean; plugins?: readonly Plugin[]; busy?: () => boolean } = {},
+    { codeFences = false, plugins = [], busy = () => false, sendField = () => {} }: { codeFences?: boolean; plugins?: readonly Plugin[]; busy?: () => boolean; sendField?: () => void } = {},
   ) {
     this.busy = busy;
     this.notifyIslands = notifyIslands;
@@ -602,7 +610,7 @@ export class FluidEditor {
         object: (node) => this.objectView(node, false),
         inline_object: (node) => this.objectView(node, true),
         list_item: (node, view, getPos) =>
-          listItemView(node, view, getPos, (direction) => this.history(direction)),
+          listItemView(node, view, getPos, (direction) => this.history(direction), sendField),
       },
       // Runs before the keymap, so every key command sees the real caret.
       handleKeyDown: (view, event) => {
@@ -1557,15 +1565,19 @@ export class FluidEditor {
     if (this.busy() && (this.queue.length || this.historyPending.length || (this.fence && !this.fence.sent))) return;
     const next = this.queue.shift();
     if (next) {
-      const { doc, ...edit } = next;
+      const { steps, before, after, group, syntax, doc } = next;
       this.inFlight = true;
-      this.sent = doc;
+      this.sent = { ...next, on: this.base ?? this.view.state.doc };
       this.base = doc;
       this.post({
         kind: "fluid-transaction",
         epoch: this.epoch,
         operation: ++this.operation,
-        ...edit,
+        steps,
+        before,
+        after,
+        group,
+        syntax,
       });
     } else if (this.fence && !this.fence.sent) {
       // Every earlier edit is checked, so the parent has this paragraph too.
@@ -1611,6 +1623,10 @@ export class FluidEditor {
     this.session = message.session;
     this.revision = message.revision;
     const preparing = "preparing" in message && message.preparing === true;
+    if (reset && "again" in fluid && fluid.again && preserveSelection && !fluid.selection && this.goOn(fluid)) {
+      this.settleRender(preparing);
+      return;
+    }
     const waiting = this.queue.length > 0 || this.historyPending.length > 0 || (this.fence !== null && !this.fence.sent);
     if (reset && "own" in message && message.own && waiting && !this.inFlight && !fluid.selection) {
       // Typed while the text of a table or a component was on its way.
@@ -1676,11 +1692,32 @@ export class FluidEditor {
       // burst. An ack only advances authority; it never overwrites that view,
       // except with the nearest form Markdown can store of the edit in flight.
       if ("doc" in fluid && fluid.nearest && this.inFlight && this.sent)
-        this.takeNearest(fluidSchema.nodeFromJSON(fluid.doc), this.sent);
+        this.takeNearest(fluidSchema.nodeFromJSON(fluid.doc), this.sent.doc);
       this.inFlight = false;
       this.sent = null;
     }
     this.settleRender(preparing, made, preserveSelection);
+  }
+
+  /**
+   * The note is the one here, with its components prepared again: what is on
+   * screen stays, and the edit the parent left unanswered goes again, before
+   * those made since. False when it is another document after all.
+   */
+  private goOn({ doc, epoch, operation }: NonNullable<RenderMessage["fluid"]>): boolean {
+    const { sent } = this;
+    const had = sent?.on ?? (this.queue.length ? this.base : null) ?? this.heldLine()?.base ?? this.heldBreak()?.base ?? this.view.state.doc;
+    if (!fluidSchema.nodeFromJSON(doc).eq(had)) return false;
+    this.epoch = epoch;
+    this.operation = operation;
+    this.inFlight = false;
+    this.sent = null;
+    if (sent) {
+      this.queue.unshift(sent);
+      this.base = sent.on;
+    }
+    if (this.fence) this.fence.sent = false;
+    return true;
   }
 
   /** The document is taken: the rest of the page follows it, and the edits waiting go on. */

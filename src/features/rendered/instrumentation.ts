@@ -88,6 +88,19 @@ function offsets(node: Positioned): SourceRange | null {
   return { from, to };
 }
 
+const SPACES_TO_LINE_END = /[ \t]*(?=\r?\n|$)/y;
+/**
+ * The spaces after `node`, the last text of a paragraph or heading, up to the
+ * end of its line. Markdown leaves them out of the text, but someone typing
+ * there has them before the next word.
+ */
+function spacesAfter(source: string, node: unknown, parent: unknown, to: number): string {
+  const { type, children } = (parent ?? {}) as { type?: string; children?: unknown[] };
+  if ((type !== "paragraph" && type !== "heading") || children?.at(-1) !== node) return "";
+  SPACES_TO_LINE_END.lastIndex = to;
+  return SPACES_TO_LINE_END.exec(source)?.[0] ?? "";
+}
+
 /** Literal source text for a new numeric prop value, e.g. `4`. */
 export function numberLiteral(next: number): string {
   if (!Number.isFinite(next))
@@ -228,7 +241,7 @@ export function extractLiteralProps(
 
 function collectMdx(tree: unknown, source: string, catalog: readonly ComponentDefinition[] = COMPONENT_CATALOG): Instrumentation {
   const elements: Array<MdxJsxElement & SourceRange> = [];
-  const texts: Array<{ range: SourceRange; within?: ProseWithin }> = [];
+  const texts: Array<{ range: SourceRange; within?: ProseWithin; spaces?: string }> = [];
   const codes: TextLeaf[] = [];
   const around = new Map<unknown, ProseWithin | undefined>();
 
@@ -250,7 +263,7 @@ function collectMdx(tree: unknown, source: string, catalog: readonly ComponentDe
     if (typed.type === "text" && typeof typed.value === "string") {
       if (typed.value.trim() === "") return;
       const range = offsets(typed);
-      if (range) texts.push({ range, within });
+      if (range) texts.push({ range, within, spaces: spacesAfter(source, node, parent, range.to) });
     }
     if (typed.type === "table")
       for (const { at } of openCells(source, typed)) texts.push({ range: { from: at, to: at }, within });
@@ -310,14 +323,18 @@ function collectMdx(tree: unknown, source: string, catalog: readonly ComponentDe
 
   const leaves: TextLeaf[] = texts
     .filter(({ range }) => !insideUnsupported(range))
-    .map(({ range, within }) => ({
-      from: range.from,
-      to: range.to,
-      expected: source.slice(range.from, range.to),
-      ...(within ? { within } : {}),
-      ...(range.from === range.to && CLOSES_TIGHTLY.test(source.slice(0, range.from)) ? { tight: true } : {}),
-      ...(components.some(component => component.editableChildren && range.from >= component.from && range.to <= component.to) ? { literal: true } : {}),
-    }));
+    .map(({ range, within, spaces = '' }) => {
+      const literal = components.some(component => component.editableChildren && range.from >= component.from && range.to <= component.to);
+      const to = range.to + (literal ? spaces.length : 0);
+      return {
+        from: range.from,
+        to,
+        expected: source.slice(range.from, to),
+        ...(within ? { within } : {}),
+        ...(range.from === range.to && CLOSES_TIGHTLY.test(source.slice(0, range.from)) ? { tight: true } : {}),
+        ...(literal ? { literal: true } : {}),
+      };
+    });
   for (const component of components.filter(entry => entry.editableChildren)) {
     const empty = emptyContent(source, component);
     if (empty && !insideUnsupported(empty)) leaves.push({ ...empty, literal: true, around: aroundText(empty.expected) });
@@ -638,7 +655,7 @@ function markPlugin(
     // Ranges already wrapped: `visit` descends into the replacement children,
     // so without this the new child text node would wrap itself forever.
     const wrapped = new Set<string>();
-    visit(tree as never, (node: unknown) => {
+    visit(tree as never, (node: unknown, _index: unknown, parent: unknown) => {
       const typed = node as Record<string, unknown>;
       if (typed.type === 'code') {
         const range = offsets(typed as Positioned);
@@ -683,6 +700,7 @@ function markPlugin(
           return;
         }
         wrapped.add(`${from}:${to}`);
+        const spaces = isLiteral(from, to) ? spacesAfter(source, node, parent, to) : "";
         // Wrap the leaf so the child can report source-range patches
         // without ever seeing the source. `expected` carries the exact
         // source slice (entities/escapes intact); the child element holds
@@ -699,19 +717,19 @@ function markPlugin(
           {
             type: "mdxJsxAttribute",
             name: "to",
-            value: expressionLiteral(String(to)),
+            value: expressionLiteral(String(to + spaces.length)),
           },
           {
             type: "mdxJsxAttribute",
             name: "expected",
-            value: source.slice(from, to),
+            value: source.slice(from, to + spaces.length),
           },
         ];
         if (isLiteral(from, to)) {
           (typed.attributes as unknown[]).push({ type: 'mdxJsxAttribute', name: 'literal', value: null });
         }
         typed["children"] = [
-          { type: "text", value, position: typed["position"] },
+          { type: "text", value: value + spaces, position: typed["position"] },
         ];
         return;
       }

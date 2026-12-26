@@ -43,7 +43,7 @@ test.describe("in the app", () => {
     await page.goto(new URL(`projects/${id}/a.mdx`, APP_URL).href)
     await showView(page, "Rendered")
     await expect(frameOf(page).locator(".ProseMirror")).toHaveAttribute("contenteditable", "true", { timeout: 15_000 })
-    return { stored: () => fake.server.content(id, "a.mdx") }
+    return { stored: (path = "a.mdx") => fake.server.content(id, path) }
   }
 
   test("Save stores code still being typed in a code block, and typing goes on in it", async ({ page }) => {
@@ -61,6 +61,48 @@ test.describe("in the app", () => {
     await showView(page, "Rendered")
     await expect(frameOf(page).locator(".document-code")).toContainText("const c = 3")
     await expect(interrupted(page)).toHaveCount(0)
+  })
+
+  const COUNTER = 'Top\n\n<Counter initial={7} step={1} />\n\n<Note title="Nt">\n\nBody\n\n</Note>\n\nEnd\n'
+  /** Type `words` at `delay` a key, with Save's key after every third word, and right after the space there. */
+  async function typeAndSave(page: Page, words: string, delay: number) {
+    for (const [index, word] of words.split(/(?<= )/).entries()) {
+      await page.keyboard.type(word, { delay })
+      if (index % 3 === 2) await press(page, "ControlOrMeta+s")
+    }
+    await press(page, "ControlOrMeta+s")
+  }
+
+  test("typing on right after Save loses no letter or space, in a note with a component whose code is checked", async ({ page }) => {
+    const { stored } = await open(page, COUNTER)
+    const words = " some words and then a few more of them at an even pace"
+    const end = frameOf(page).locator(".ProseMirror > p").filter({ hasText: "End" })
+    await end.click()
+    await press(page, "End")
+    await typeAndSave(page, words, 90)
+    await expect(end).toHaveText(`End${words}`)
+    await expect.poll(stored).toBe(COUNTER.replace("End", `End${words}`))
+    const body = frameOf(page).getByRole("textbox", { name: "Edit component text" })
+    await body.click()
+    await press(page, "End")
+    await typeAndSave(page, words, 60)
+    await expect(body).toHaveText(`Body${words}`)
+    await expect.poll(stored).toBe(COUNTER.replace("End", `End${words}`).replace("Body", `Body${words}`))
+    await expect(refused(page)).toHaveCount(0)
+    await expect(interrupted(page)).toHaveCount(0)
+  })
+
+  test("typing fast in an embedded note loses no letter, also where the note is on the page twice", async ({ page }) => {
+    const { stored } = await open(page, '# Parent\n\n<Document src="child.mdx" />\n\nBetween\n\n<Document src="child.mdx" />\n\nAfter\n', { "child.mdx": COUNTER })
+    const words = " some words and then a few more of them at a quick pace"
+    const copies = [0, 1].map((index) => frameOf(page).locator('[data-document-embed="child.mdx"] iframe').nth(index).contentFrame()
+      .locator(".ProseMirror > p").filter({ hasText: "End" }))
+    await copies[0].click()
+    await press(page, "End")
+    await typeAndSave(page, words, 30)
+    for (const copy of copies) await expect(copy).toHaveText(`End${words}`)
+    await expect.poll(() => stored("child.mdx")).toBe(COUNTER.replace("End", `End${words}`))
+    await expect(refused(page)).toHaveCount(0)
   })
 
   test("code typed in a code block shows as unsaved, and a reload keeps it", async ({ page }) => {
