@@ -8,7 +8,8 @@ and upgrade comparisons. Swift Lab is an isolated guest experiment.
 ## Acceptance record
 
 The [mobile preview](https://mobile-preview.elaborat.ing) runs the editor
-from `f447b0b7`. The [current candidate](#candidate-f447b0b7) includes the
+from `c49999ab`. The [Swift candidate](#duo-display-changes) includes the
+[previous fixes](#candidate-f447b0b7), the
 [review follow-up](#local-review-follow-up) and
 [persistent iPad browser](#persistent-ipad-browsing). Older iOS clients
 share this web origin. Their native controls change only with a new binary.
@@ -27,7 +28,7 @@ support, the [Source tap fix](#source-taps-during-menu-changes) and
 The [guest update check](#updating-a-guest-workspace-and-reopening-it-offline)
 covers the web cache.
 TestFlight still distributes React Native 0.2.0 (4).
-Swift 0.3.0 (5) has a development-signed archive built from `f447b0b7`,
+Swift 0.3.0 (5) has a verified App Store export built from `cb4c2a65`,
 including [named actions on short toolbars](#named-actions-on-short-toolbars).
 The [remaining checks](#remaining-release-checks) distinguish a simulator
 upgrade from the distributed app.
@@ -2101,6 +2102,72 @@ An edge swipe left the dialog in place. Cancel restored the controls,
 then Back returned to the file list. The test did not send a document.
 The Duo check used the outer display in portrait.
 
+### Duo display changes
+
+The Duo cover stayed in portrait on the iOS 27.1 simulator, even with
+landscape enabled. On iOS 27.3 the unchanged Release application rotated
+and moved between the two displays. The new simulator tests wait for the
+actual window and controls. During a display change, the hinge angle can
+already be correct while the window still occupies a small part of the
+screen. See the [Duo test instructions](../apple/README.md#duo-simulator).
+
+**Text beside controls.** With the Duo half open, a portrait window can
+contain a wide reading pane above the hinge. Swift used that pane to
+position the buttons. The browser used the orientation of the whole
+window. The Source button covered the beginning of a heading. The
+workbench in `c49999ab` calculates the usable pane after subtracting
+the fold. In short, wide panes, Rendered and Source leave space for
+the 48-point controls and their edge insets. Fullscreen releases this
+space. The canvas still uses the whole pane.
+
+**Exit position.** On the cover in landscape, hiding the native side bar
+moved the center of the document button 68 points to the right. Swift
+`cb4c2a65` keeps the original target in the same control area. If rotation,
+the keyboard or a fold changes that area, the button uses the available
+space. The existing checks for hardware obstructions still apply.
+
+**Preview verification.** All 210 mobile browser cases and 104 checks
+against the three supported older iPhone clients passed. The offline
+upgrade used the previous preview's 504 cached files, accepted the update
+and reopened the saved note with the server stopped. Both WebKit and
+Chromium passed twice. Type checking, lint, the production build and
+bundle budgets passed. The unit suite passed 2,001 tests with 13 skips.
+
+**Simulator verification.** The isolated Swift build passed the reader,
+draft and drawing journeys on iOS 27.3. It kept the complete Markdown
+through folding, returning to the cover, saving and reopening. The
+drawing menu stayed open and scrolled to its final row. Fit drawing
+worked on the folded pane. The new draft check waits for the keyboard
+to settle before tapping Hide. During automated text entry, XCTest
+could report a hittable button while the keyboard was outside the window.
+
+Document and drawing fullscreen passed in portrait and both landscape
+directions on the Duo cover (iOS 27.3) and the 16 Pro Max (iOS 18.6).
+Repeated swipes in Rendered and Source kept the bottom controls in place
+without opening the keyboard. One Pro Max launch timed out with two
+simulators running. A new simulator passed all three tests in isolation.
+The iPad mini on 18.6 passed draft rotation, sidebar and canvas fullscreen.
+
+**Signing.** The archive and its dSYM have the same arm64 UUID. Xcode
+produced an App Store Connect IPA using Cloud Managed Apple Distribution,
+even though the laptop listed no local distribution identity. The
+[export](../apple/README.md#export-without-uploading) passed the application,
+profile, entitlement, version, bridge and host checks before and after
+updating only the mobile preview. All 32 changed paths checked against
+the deployed preview matched the build. The IPA remains local. App Store
+Connect processing and testing an upgrade from build 4 are still pending.
+
+**Hosted Release simulator.** The new Swift Release build replaced an
+earlier Swift build on the Duo simulator. The container path changed.
+Before launching, WebKit still held the old preview's entry module.
+Update ready appeared over the existing guest note. After accepting it
+and relaunching, the new entry module was cached, the old one was gone
+and the folded heading cleared the controls. Individual taps on the
+software keys for `plan` left the toolbar in place. Tapping Hide keyboard
+once dismissed the keyboard and preserved the text. This exercise used
+the simulator executable and a local guest, without a TestFlight install
+or a hosted account.
+
 ### Remaining release checks
 
 The Air QA app has its own identifier and no Associated Domains entitlement.
@@ -2118,7 +2185,7 @@ identity and a test account.
    email link and OAuth. Check cold launch, return to the running app,
    cancellation and sign-out. Never include authentication links in evidence.
 4. Finish the hands-on items in the transition table, including dictation,
-   marked text, resizing with a hardware keyboard, assistive technologies, external share
-   extensions and a real commenter account. Check folding, partial folds
-   and unfolding on a Duo. Verify distribution signing separately before
+   marked text, resizing with a hardware keyboard, assistive technologies,
+   external share extensions and a real commenter account. Repeat the fold
+   and rotation tests on a physical Duo. Verify App Store processing before
    treating this candidate as a TestFlight build.
