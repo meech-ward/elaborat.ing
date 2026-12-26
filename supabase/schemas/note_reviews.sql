@@ -355,6 +355,9 @@ declare
   next_source text; shift integer; saved jsonb; file_result jsonb := null;
 begin
   if review_id is null or mutation_id is null or expected_version is null or decision is null or decision not in ('accept','reject') then raise exception 'Invalid review decision' using errcode = '22023'; end if;
+  -- The person's counter comes before the project, as in every function that saves
+  -- (limits.sql). Accepting is counted below, by save_files.
+  perform private.check_limit('saves_per_minute', case decision when 'accept' then 0 else 1 end);
   p := private.lock_project_for_edit(project_id, true);
   request_hash := sha256(convert_to(jsonb_build_array('decide',project_id,review_id,expected_version,decision,suggestion_id)::text,'UTF8'));
   result := private.note_review_replay(project_id,mutation_id,request_hash); if result is not null then return result; end if;
@@ -372,7 +375,7 @@ begin
     if file.id is null or file.kind <> 'text' or file.path <> review.path or file.version <> review.base_version or file.content <> next_source then
       raise exception 'The saved note changed or moved. Keep the review for recovery.' using errcode = '40001'; end if;
     next_source := private.note_review_apply(next_source,selected);
-  else perform private.check_limit('saves_per_minute'); end if;
+  end if;
   for item in select jsonb_array_elements(review.payload -> 'suggestions') loop
     if exists(select 1 from jsonb_array_elements(selected) s where s ->> 'id' = item ->> 'id') then continue; end if;
     if decision = 'accept' then

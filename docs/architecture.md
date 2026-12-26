@@ -139,7 +139,18 @@ verifies the frozen revision, including validated originals, before success.
 
 ## Supabase as code
 
-**Decision:** the standard Supabase CLI layout, pinned to one CLI version.
+**Decision:** the standard Supabase CLI layout, pinned to CLI 3.6.0
+(`bunx supabase@3.6.0`). Use the CLI first for Supabase administration,
+including queries, logs and advisors; use Supabase MCP only for an operation
+the CLI cannot perform or an environment where it cannot run. Read official
+docs directly, with MCP search as a fallback. The app's own MCP interface is
+independent of this tooling choice.
+
+CLI v3 targets the local stack by default. Hosted operations explicitly pass
+`--remote=<project-ref>`; authorized unattended writes also pass `--yes`.
+Read-only SQL uses `db query --read-only`, and structured output uses
+`--output-format json`. Discover flags with the pinned CLI's `--help`.
+See the [v3 migration guide](https://supabase.com/docs/guides/local-development/cli/migrating-to-v3).
 
 ```
 supabase/
@@ -226,7 +237,7 @@ Bucket provisioning uses the official Storage API through
 declaration in `config.toml`. It creates or updates that one bucket with the
 existing database secret API key. It never lists or deletes other buckets.
 The pinned CLI's `seed buckets` has no bucket selection flag: its
-[2.118.0 seeding implementation](https://github.com/supabase/cli/blob/v2.118.0/apps/cli/src/command-internal/seed-buckets.ts)
+[3.6.0 seeding implementation](https://github.com/supabase/cli/blob/v3.6.0/apps/cli/src/command-internal/seed-buckets.ts)
 also processes analytics buckets when enabled and `--yes` confirms pruning
 undeclared buckets. Its linked credential resolver also reads all API keys
 unless a service key override is supplied. The direct
@@ -315,6 +326,33 @@ slots), a second project in the paid organization (about $10 a month, under the
 spend cap), or a persistent branch (about $10 a month, outside the spend cap).
 
 ## Data
+
+**Decision: a live note is an ordinary file whose typed text becomes versions by
+itself.** People and agents share its Markdown or MDX source as a Yjs document
+beside the file. `save_files` makes a version of what was typed before it replaces
+or deletes a note's text, and a job in the database saves what a closed device
+left. Nothing is refused because a note is live. One Edge Function checks each
+update, the database checks current access and accepts changes one after another,
+and private Broadcast signals cause authorized reads. This needs no server
+besides Supabase. Live editing is behind one row in the database and is off
+without it. The database, the function, the agent tools and the project sync are
+built. The app's note editor does not use it yet: it keeps drafts on the device
+until Save. See [Live notes](live-notes.md).
+
+Rejected:
+
+- **Rooms that people open and close, and that lock the note.** The first build did
+  this. A forgotten room blocked saves, renames and deletes of the whole project,
+  and agents' usual tools were refused.
+- **Merging every save in the Edge Function.** All saves would then need the
+  function, and one save of several files would no longer be one transaction.
+- **Accepting a save made from an old version.** An older app would remove text it
+  never showed. It gets the conflict it knows. Only a caller that knows `live`
+  merges and saves again.
+- **A new error code for a live note.** Older apps and agents would stop at an
+  answer they do not know.
+- **A Vault or function secret as the switch.** The function and the database could
+  then disagree about it.
 
 **Decision:** a user's space is their projects. A project holds files and
 folders, has an owner and members, and every save is version-checked.
@@ -653,6 +691,9 @@ makes edits to different files conflict. It is not carried forward.)
 token, null for the app, and, as for comments, readers cannot select it.
 `list_file_authors` returns who saved each file's current version and the
 agent's name, and the MCP `list_files` tool shows it ("Claude for Ada").
+A version made from live typing can have several authors: `author_id` is whoever
+typed last and `file_version_coauthors` holds the others, who are named in the
+version history.
 
 **Decision: Agent changes, per project and per person.** `list_agent_changes`
 returns the versions agents saved, newest first and a page of whole saves at
@@ -748,8 +789,9 @@ it never becomes document HTML. Its server thumbnails embed the existing OFL
 Space Grotesk Latin font as a deterministic text fallback, without system
 fonts or network reads; the original SVG retains its own typography.
 The font is a statically imported, generated TypeScript module. The pinned
-CLI's API deploy collector skips dynamic imports with import attributes,
-which can make a JSON font work locally but disappear from a deployed bundle
+CLI's API deploy collector is checked for every version bump. In CLI 2.118,
+it skipped dynamic imports with import attributes, which could make a JSON
+font work locally but disappear from a deployed bundle
 ([CLI 2.118 source](https://github.com/supabase/cli/blob/v2.118.0/apps/cli/src/shared/functions/deploy.ts#L65-L66)).
 CI captures the real CLI's multipart source upload against a refusing
 loopback API and checks that images and MCP include the exact font module.
@@ -1109,7 +1151,9 @@ files panel's search shows it; the MCP server returns it to the agent as is.
 | --- | --- | --- |
 | New projects | 100 a day | `create_project`, only when it creates one (a repeated call does not count) |
 | Projects owned, archived included | 1,000 | `create_project`; permanently deleting one makes room |
-| Saves | 300 a minute | `save_files` (every call, retries included; the app's save, every MCP write tool) |
+| Saves | 300 a minute | `save_files` (every call, retries included; the app's save, every MCP write tool), `save_live_note` when it has something to save, each agent edit of a live note, and every change to a review of suggestions |
+| Live editing requests | 900 a minute, by weight | `count_live_request`, which the `live-notes` function calls before it reads a document; large updates and documents count for more |
+| Live presence | 360 a minute | `touch_live_note_presence` |
 | Searches | 120 a minute | `hybrid_search` (the `search` function, which answers 429, and the MCP `search` tool) |
 | Agent tool calls | 300 a minute | the MCP server calls `count_tool_call()` before every tool runs |
 | Invitations by email | 50 a day | `prepare_email_invitation`, which the `share` function calls for every invitation, for the owner |
@@ -1591,8 +1635,8 @@ The production server's tools are unchanged.
   heading and its paragraphs). It only adds, so it is not destructive: the
   note's trailing whitespace is trimmed, then come one blank line, the text
   without blank lines before it, and one line break at the end. A save that
-  conflicts is read again and added once more, since an addition at the end
-  goes on top of any other change; with `base_version`, a note changed since
+  conflicts is added to the note as it is then, up to five times in all, since
+  an addition at the end goes on top of any other change; with `base_version`, a note changed since
   is a conflict. A `mutation_id` that already saved this text gets that save
   back (its version in `file_versions`), so a retry never adds it twice. A
   drawing, diagram or other file is refused with the tool that changes it. In
@@ -1631,6 +1675,16 @@ The production server's tools are unchanged.
   sets the selections back; the frame maps its selection whenever a render
   replaces its document without placing the caret. A note with unsaved edits
   says it changed elsewhere, as before, and writes nothing in.
+- **Decision: passages of a note are changed where they stand (`edit_note`).**
+  `edit_note` (`tools/liveNotes.ts`) takes exact passages that each occur once
+  and what replaces them, so an agent need not send a whole note back or lose
+  what someone changed elsewhere in it. In a live note the `live-notes` function
+  finds them in the text of that moment. While live editing is off they are
+  changed in the saved file, with `save_files`' version check, and looked for
+  again when someone saved in between. The whole-file tools keep what people
+  typed in a live note since the version the agent read, and name the note under
+  `merged` (`tools/saveMerging.ts`). [Live notes](live-notes.md) lists what each
+  tool does.
 - **Decision: a change the person watches is shown as it is written.**
   `update_and_show` (titled Change and show) changes a note, drawing or
   diagram that exists, with the version the agent read, and returns

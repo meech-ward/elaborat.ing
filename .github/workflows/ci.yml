@@ -234,8 +234,8 @@ jobs:
             exit 1
           fi
 
-  # Replay the previously deployed histories with rows of older migrations
-  # missing on each branch, then run all policy and contract tests.
+  # Replay the deployed histories, whose releases applied some migrations after
+  # newer ones, then run all policy and contract tests.
   migration-upgrade:
     runs-on: ubuntu-24.04
     strategy:
@@ -262,6 +262,11 @@ jobs:
         run: |
           for function in supabase/functions/*/; do
             echo "::group::$function"
-            (cd "$function" && deno check --frozen . && deno test --frozen --permit-no-files)
+            test_flags=()
+            if [ "$function" = "supabase/functions/live-notes/" ]; then
+              # Yjs/lib0 read only their runtime mode and terminal color flags.
+              test_flags=(--allow-env=PRODUCTION,NODE_ENV,FORCE_COLOR,NO_COLOR,COLORTERM,TERM)
+            fi
+            (cd "$function" && deno check --frozen . && deno test --frozen --permit-no-files "${test_flags[@]}")
             echo "::endgroup::"
           done

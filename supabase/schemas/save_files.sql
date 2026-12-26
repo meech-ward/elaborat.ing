@@ -18,6 +18,12 @@
 -- result, and reusing the id for a different save is an error. Conflicts are
 -- not stored, so a client resolves them and saves again with a new mutation id.
 --
+-- A note people edit live is a file like any other here. What they typed and is
+-- not a version yet is saved first when a change replaces or removes the text,
+-- so the version check sees it and nothing typed is lost. A move without new
+-- text needs no such save: the note's room follows the file. A conflict on such
+-- a note says `live`, so newer clients can put both sides' changes together.
+--
 -- Errors: 22023 for a malformed request, 23505 when a path is already used by
 -- a file or folder, 42501 without editor access, 55000 when the project is
 -- archived, 54000 when the project would exceed its size limits, PT429 when
@@ -55,6 +61,8 @@ declare
   applied jsonb[] := '{}';
   new_revision bigint;
   result jsonb;
+  live boolean;
+  unread boolean;
 begin
   perform private.check_limit('saves_per_minute');
   if save_files.project_id is null or save_files.mutation_id is null then
@@ -83,6 +91,20 @@ begin
     raise exception 'Project is archived' using errcode = '55000';
   end if;
 
+  if private.save_live_text(p.id, array(
+    select n.file_id
+    from private.live_notes n
+    join public.project_files f on f.id = n.file_id
+    where n.project_id = p.id and n.sequence > n.saved_sequence and exists (
+      select 1 from jsonb_array_elements(save_files.changes) as c(item)
+      where c.item ->> 'path' = f.path
+        and (c.item ->> 'op' in ('put', 'asset', 'delete')
+          or (c.item ->> 'op' = 'move' and (c.item ? 'content' or c.item ? 'asset_id')))
+    )
+  )) is not null then
+    select * into p from public.projects where id = p.id;
+  end if;
+  live := private.live_enabled(p.id);
   new_revision := p.revision + 1;
 
   -- Validate every change and check versions before writing anything.
@@ -125,13 +147,20 @@ begin
       select * into current_file
       from public.project_files f
       where f.project_id = p.id and f.path = change_path;
+      -- A room of an earlier build whose text nobody has read yet (live_notes.sql)
+      -- goes with the file, so its note stays until someone opens it.
+      unread := (op in ('asset', 'delete') or change ? 'asset_id') and exists (
+        select 1 from private.live_notes n where n.file_id = current_file.id and n.prepared_source is null and n.sequence > 0);
       if (base_version is null and current_file.id is not null)
-        or (base_version is not null and current_file.version is distinct from base_version) then
+        or (base_version is not null and current_file.version is distinct from base_version)
+        or unread then
         conflict_list := conflict_list || jsonb_build_object(
           'path', change_path,
           'base_version', base_version,
           'current', case when current_file.id is null then null else jsonb_build_object(
-            'id', current_file.id, 'version', current_file.version, 'content', current_file.content, 'kind', current_file.kind, 'asset_id', current_file.asset_id, 'asset', current_file.asset) end
+            'id', current_file.id, 'version', current_file.version, 'content', current_file.content, 'kind', current_file.kind, 'asset_id', current_file.asset_id, 'asset', current_file.asset)
+            || case when live and exists (select 1 from private.live_notes n where n.file_id = current_file.id)
+              then '{"live": true}'::jsonb else '{}'::jsonb end end
         );
       end if;
     end if;
@@ -219,6 +248,9 @@ begin
         added_file_paths := added_file_paths || change_path;
         added_paths := added_paths || change_path;
       end if;
+      if op = 'asset' then
+        delete from private.live_notes n where n.file_id = saved_file.id;
+      end if;
       insert into public.file_versions (file_id, version, project_id, path, content, kind, asset_id, asset, author_id, agent_client_id, mutation_id)
       values (saved_file.id, new_revision, p.id, saved_file.path, saved_file.content, saved_file.kind, saved_file.asset_id, saved_file.asset, uid, agent_client, save_files.mutation_id);
       applied := applied || jsonb_build_object(
@@ -263,6 +295,13 @@ begin
       byte_delta := byte_delta + case when saved_file.kind = 'image' then (saved_file.asset ->> 'byte_length')::bigint else octet_length(saved_file.content) end - old_bytes;
       added_file_paths := added_file_paths || target_path;
       added_paths := added_paths || target_path;
+      if change ? 'asset_id' then
+        delete from private.live_notes n where n.file_id = saved_file.id;
+      elsif not change ? 'content' then
+        -- The same text under a new name: nothing for the note's room to take in.
+        update private.live_notes n set saved_version = new_revision
+        where n.file_id = saved_file.id and n.saved_version = (change ->> 'base_version')::bigint;
+      end if;
       insert into public.file_versions (file_id, version, project_id, path, content, kind, asset_id, asset, author_id, agent_client_id, mutation_id)
       values (saved_file.id, new_revision, p.id, saved_file.path, saved_file.content, saved_file.kind, saved_file.asset_id, saved_file.asset, uid, agent_client, save_files.mutation_id);
       applied := applied || jsonb_build_object(
@@ -333,6 +372,16 @@ begin
       content_bytes = content_bytes + byte_delta,
       updated_at = now()
   where id = p.id;
+
+  -- People with one of these notes open live take the change in now.
+  perform realtime.send(jsonb_build_object('version', new_revision), 'changed', 'live:' || n.file_id::text, true)
+  from private.live_notes n
+  where n.file_id in (select (a.item ->> 'id')::uuid from unnest(applied) as a(item));
+  if agent_client is not null then
+    perform private.show_agent_activity(array(
+      select (a.item ->> 'id')::uuid from unnest(applied) as a(item) where a.item ->> 'op' in ('put', 'move')
+    ), uid, agent_client);
+  end if;
 
   result := jsonb_build_object(
     'status', 'saved',

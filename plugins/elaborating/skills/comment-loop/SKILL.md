@@ -16,8 +16,10 @@ description: Address review comments in elaborat.ing. Make requested changes, re
    Check earlier agent answers (`via_agent` for project threads,
    `private_answers` for link threads). Do not answer again unless a new
    human reply or updated ask needs attention.
-3. Make the requested change. Save with the current `base_version`; after a
-   conflict, reread and merge before retrying. Diagram comments attach to the
+3. Make the requested change. In a note, use `edit_note` with exact passages,
+   so what others are typing stays. Otherwise save with the current
+   `base_version`; after a conflict, reread and merge before retrying. Diagram
+   comments attach to the
    generated `.excalidraw` canvas, but diagram changes belong in its `.d2`
    source.
 4. Reply briefly with what changed and pass the saved file's `version` so the

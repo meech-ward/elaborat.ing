@@ -12,6 +12,7 @@ import { IMAGES_META_KEY, imageReferences, imageViews } from './imageAssets.ts'
 import { type EmbedRef, renderNote } from './markdown.ts'
 import { baseVersion, mutationId, path, projectId, VIEW_CALLABLE } from './projects.ts'
 import { errorResult, runtimeErrorResult } from './result.ts'
+import { saveClient, saveMerging, textsNow } from './saveMerging.ts'
 import type { ToolContext } from './types.ts'
 
 // show_file and its MCP Apps view. Hosts that render MCP Apps (Claude and
@@ -367,7 +368,7 @@ export async function showFilePayload(
   { supabase, userClaims }: ToolContext,
   project_id: string,
   path: string,
-  { made }: { made?: 'created' | 'updated' } = {}
+  { made, merged = false }: { made?: 'created' | 'updated'; merged?: boolean } = {}
 ): Promise<CallToolResult> {
   try {
     const { data, error } = await supabase
@@ -418,13 +419,16 @@ export async function showFilePayload(
             made === 'created'
               ? `Created ${data.path} (version ${data.version}) and showed it to the user. Open it in elaborat.ing: ${url}`
               : made === 'updated'
-                ? `Saved ${data.path} as version ${data.version} and showed it to the user. Open it in elaborat.ing: ${url}`
+                ? `Saved ${data.path} as version ${data.version} and showed it to the user. ${
+                    merged ? 'Others changed it at the same time, and their changes were kept beside the new ones. Read it again before changing it. ' : ''
+                  }Open it in elaborat.ing: ${url}`
                 : `Showing ${data.path} (version ${data.version}) to the user. Open it in elaborat.ing: ${url}`,
         },
       ],
       structuredContent: {
         project_id,
         path: data.path,
+        ...(merged ? { merged } : {}),
         kind,
         version: data.version,
         updated_at: data.updated_at ?? null,
@@ -560,7 +564,9 @@ export function registerFileView(server: McpServer, context: ToolContext): void 
       description:
         'Change a note (.mdx or .md), drawing (.excalidraw) or diagram (.d2) and show it to the user in the chat as a card, ' +
         'which renders incoming changes where the chat allows that: unchanged content appears at once, followed by the changes. ' +
-        'The complete replacement content and current base_version are required. A stale base_version returns a conflict without saving changes.',
+        'The complete replacement content and current base_version are required. A stale base_version returns a conflict without saving changes. ' +
+        'The exception is a note people are typing in: what they changed since base_version is kept beside the new content, ' +
+        'merged is true in the result, and only a passage changed on both sides is a conflict.',
       inputSchema: z.object({
         project_id: projectId,
         path,
@@ -577,14 +583,13 @@ export function registerFileView(server: McpServer, context: ToolContext): void 
       if (!SHOWN_AS_MADE.test(path)) return errorResult('Use write_file for this file.')
       try {
         // The same save as write_file's: a put with the version the agent read.
-        const { data, error } = await context.supabase.rpc('save_files', {
-          project_id,
-          mutation_id: mutation_id ?? crypto.randomUUID(),
-          changes: [{ op: 'put', path, content: completeFile(path, content), base_version }],
-        })
-        if (error) throw error
+        const data = await saveMerging(
+          saveClient(context.supabase, project_id),
+          [{ op: 'put', path, content: completeFile(path, content), base_version }],
+          mutation_id
+        )
         if (data?.status === 'conflict') {
-          const current = (data.conflicts as Array<{ current?: { version?: number } | null }> | undefined)?.[0]?.current
+          const current = data.conflicts?.[0]?.current
           // A version for a file that is not there: nothing to change.
           if (!current) return errorResult(`No file at ${path} in this project. Nothing was saved. To make a new file, use create_and_show.`)
           // write_file's conflict result, after a line the card shows the person.
@@ -596,7 +601,9 @@ export function registerFileView(server: McpServer, context: ToolContext): void 
             structuredContent: data,
           }
         }
-        return withSyntaxAdvice(await showFilePayload(context, project_id, path, { made: 'updated' }), noteSyntaxProblems([{ path, content }]))
+        const merged = data?.merged ?? []
+        const shown = await showFilePayload(context, project_id, path, { made: 'updated', merged: merged.length > 0 })
+        return withSyntaxAdvice(shown, noteSyntaxProblems(await textsNow(context.supabase, project_id, merged, [{ path, content }])))
       } catch (error) {
         if (error instanceof DrawError) return errorResult(error.message)
         return runtimeErrorResult(error)

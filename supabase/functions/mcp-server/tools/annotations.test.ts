@@ -15,6 +15,7 @@ import { profileName } from './whoami.ts'
 
 /** The tools that change or remove data or access. */
 const DESTRUCTIVE = [
+  'edit_note',
   'archive_project',
   'delete_file',
   'leave_project',

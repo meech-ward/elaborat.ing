@@ -21,6 +21,7 @@
     "npm:remark-parse@11.0.0": "11.0.0",
     "npm:standardwebhooks@1.1.1": "1.1.1",
     "npm:unified@11.0.5": "11.0.5",
+    "npm:yjs@13.6.33": "13.6.33",
     "npm:zod@4.5.4": "4.5.4"
   },
   "jsr": {
@@ -221,6 +222,16 @@
     },
     "is-plain-obj@4.1.0": {
       "integrity": "sha512-+Pgi+vMuUNkJyExiMBt5IlFoMyKnr5zhJ4Uspz58WOhBF5QoIZkFyNHIbBAtHwzVAgk5RtndVNsDRN61/mmDqg=="
+    },
+    "isomorphic.js@0.2.5": {
+      "integrity": "sha512-PIeMbHqMt4DnUP3MA/Flc0HElYjMXArsw1qwJZcm9sqR8mq3l8NYizFMty0pWwE/tzIGH3EKK5+jes5mAr85yw=="
+    },
+    "lib0@0.2.120": {
+      "integrity": "sha512-/a2eRImR8sZbmMVKe2we1/KukDQkuPyPf8yol6epvCu2PH6hurjcRI3mdGFFAi0uGoRJGyns99JquZgxwW1tQg==",
+      "dependencies": [
+        "isomorphic.js"
+      ],
+      "bin": true
     },
     "longest-streak@3.1.0": {
       "integrity": "sha512-9Ri+o0JYgehTaVBBDoMqIl8GXtbWg711O3srftcHhZ0dqnETqLaoIK0x17fUw9rFSlK/0NlsKe0Ahhyl5pXE2g=="
@@ -879,6 +890,12 @@
         "vfile-message"
       ]
     },
+    "yjs@13.6.33": {
+      "integrity": "sha512-q/UYvr1gOk4XII+Cu1CW2dINjYqJJFifTzogEaIARznrvX7uOlHsdTEXcnOBMuIsrCGEEKdNxi74kyMLZlKVfw==",
+      "dependencies": [
+        "lib0"
+      ]
+    },
     "zod@4.5.4": {
       "integrity": "sha512-sC95tT5iHHH9gtpj6A81kh+NEaRAUFN+qlUPDUbRfOMvNf5QCBqsb3WgvnpVtK5Y+4UfA6KqufotuTvMGiTlsA=="
     },
@@ -890,6 +907,7 @@
     "dependencies": [
       "npm:@xmldom/xmldom@0.9.12",
       "npm:image-size@2.0.4",
+      "npm:yjs@13.6.33",
       "npm:zod@4.5.4"
     ]
   }

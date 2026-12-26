@@ -1,5 +1,12 @@
 [
   {
+    "name": "Live notes client library, not in the app yet",
+    "delivery": "shared",
+    "surfaces": ["src/features/collaboration"],
+    "checks": ["tests/browser/live-notes.spec.ts", "src/features/project-storage/liveNotes.test.ts", "src/features/collaboration/document.test.ts", "src/features/collaboration/session.test.ts"],
+    "deviceCheck": "Nothing to check until the note editor uses it. Then: marked text, dictation, Undo, reconnect, app backgrounding and recovery after relaunch while someone else edits another passage, on signed installations."
+  },
+  {
     "name": "Projects, membership and personal categories",
     "delivery": "shared",
     "surfaces": ["src/routes/index.tsx", "src/routes/search.tsx", "src/routes/projects.$projectId.tsx", "src/routes/projects.$projectId.index.tsx", "src/features/projects", "src/features/project-categories"],

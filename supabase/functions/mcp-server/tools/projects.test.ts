@@ -17,6 +17,7 @@ import { registerTools, type ToolContext } from './index.ts'
 const PROJECT = '6f1c2d3e-4b5a-4c6d-8e7f-901a2b3c4d5e'
 const MEMBER = '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d'
 const MUTATION = '9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b'
+const FILE = '2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e'
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 type Answer = { data: unknown; error: unknown }
@@ -119,14 +120,18 @@ const CASES: [string, Record<string, unknown>, Call[], Record<string, Answer>?][
       {
         table: 'project_files',
         query: [
-          ['select', 'path, content, kind, asset, version, updated_at'],
+          ['select', 'id, path, content, kind, asset, version, updated_at'],
           ['eq', 'project_id', PROJECT],
           ['eq', 'path', 'notes/plan.md'],
           ['maybeSingle'],
         ],
       },
+      { rpc: 'save_live_note', args: { project_id: PROJECT, file_id: FILE } },
     ],
-    { project_files: { data: { path: 'notes/plan.md', content: '# Plan', version: 3 }, error: null } },
+    {
+      project_files: { data: { id: FILE, path: 'notes/plan.md', content: '# Plan', version: 3 }, error: null },
+      save_live_note: { data: { status: 'saved', version: 3 }, error: null },
+    },
   ],
   ['rename_project', { project_id: PROJECT, title: 'Plans' }, [
     { rpc: 'rename_project', args: { project_id: PROJECT, title: 'Plans' } },
@@ -221,9 +226,10 @@ Deno.test('the tests cover every tool the server lists', async () => {
     const { tools } = await client.listTools()
     // search is tested in search.test.ts, show_file, preview_component,
     // create_and_show, update_and_show and card_embed in fileView.test.ts, draw in draw.test.ts,
-    // append_to_note in appendToNote.test.ts, the comment tools in comments.test.ts, and open_panel,
+    // append_to_note in appendToNote.test.ts, edit_note in liveNotes.test.ts, the comment tools in comments.test.ts, and open_panel,
     // panel_pass and panel_origins in panel.test.ts.
     const tested = [
+      'edit_note',
       ...CASES.map(([name]) => name),
       'create_project',
       'open_panel',
@@ -310,6 +316,19 @@ Deno.test('category name limits count Unicode characters rather than UTF-16 unit
     assert(refused.result.isError)
     assertEquals(refused.calls, [])
   }
+})
+
+Deno.test('read_file reads a note again when what people typed became a new version, and works without that', async () => {
+  const read: Answer = { data: { id: FILE, path: 'notes/plan.md', content: '# Plan', version: 3 }, error: null }
+  const args = { project_id: PROJECT, path: 'notes/plan.md' }
+  const names = (calls: Call[]) => calls.map((call) => ('rpc' in call ? call.rpc : call.table))
+  const typed = await callTool('read_file', args, { project_files: read, save_live_note: { data: { status: 'saved', version: 4 }, error: null } })
+  assertEquals(names(typed.calls), ['project_files', 'save_live_note', 'project_files'])
+  const refused = await callTool('read_file', args, { project_files: read, save_live_note: { data: null, error: { code: 'PT429', message: 'Too many' } } })
+  assertEquals(names(refused.calls), ['project_files', 'save_live_note'])
+  assertEquals(refused.result.structuredContent, { path: 'notes/plan.md', content: '# Plan', version: 3 })
+  const drawing = await callTool('read_file', { ...args, path: 'a.excalidraw' }, { project_files: read })
+  assertEquals(names(drawing.calls), ['project_files'])
 })
 
 Deno.test('write_file without base_version sends a create', async () => {

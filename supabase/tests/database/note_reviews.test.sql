@@ -24,6 +24,7 @@ create function pg_temp.payload() returns jsonb language sql immutable as $$
       {"id":"revision:2","sourceId":"2","kind":"del"},
       {"id":"comment:1","kind":"comment","text":"On inserted text","anchor":{"projection":"proposed","from":4,"to":10,"quote":"ALPHA!"}}]'::jsonb))
 $$;
+create function pg_temp.saves() returns integer language sql security definer as $$ select coalesce(sum(uses),0)::integer from private.limit_counters where name='saves_per_minute' $$;
 create temp table results(name text primary key, data jsonb);
 grant all on results to authenticated;
 
@@ -92,7 +93,9 @@ select is((select count(*)::int from public.note_review_decisions),0,'An unrelat
 select throws_ok($$select public.get_note_review(pg_temp.project(),'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')$$,'42501',null,'Knowing a project UUID does not permit review reads');
 
 select pg_temp.act('editor',true);
+select set_config('test.saves',pg_temp.saves()::text,true);
 insert into results values('accepted',public.decide_note_review(pg_temp.project(),pg_temp.review(),1,'b9000000-0000-4000-8000-000000000002','accept','first'));
+select is(pg_temp.saves(),current_setting('test.saves')::integer+1,'Accepting counts as one save');
 select is((select content from public.project_files where id=pg_temp.file_id()),E'A😀 ALPHA! middle omega\r\n','Acceptance maps UTF-16 offsets after an emoji and preserves CRLF');
 select is((select data#>>'{review,version}' from results where name='accepted'),'2','Acceptance advances the review CAS once');
 select is((select data#>>'{review,base_version}' from results where name='accepted'),'3','Acceptance uses the exact canonical saved version');
@@ -110,7 +113,9 @@ select throws_ok($$select public.save_note_review(pg_temp.project(),pg_temp.file
 select throws_ok($$select public.save_note_review(pg_temp.project(),pg_temp.file_id(),pg_temp.review(),1,3,gen_random_uuid(),(select payload from public.note_reviews where id=pg_temp.review()))$$,'40001',null,'A stale editor cannot overwrite the winning review state');
 select is((select version::int from public.note_reviews where id=pg_temp.review()),2,'Refused updates leave review and canonical acceptance atomic');
 select throws_ok($$delete from public.note_reviews$$,'42501',null,'OAuth-client sessions also have no permanent-delete grant');
+select set_config('test.saves',pg_temp.saves()::text,true);
 insert into results values('rejected',public.decide_note_review(pg_temp.project(),pg_temp.review(),2,gen_random_uuid(),'reject',null));
+select is(pg_temp.saves(),current_setting('test.saves')::integer+1,'So does rejecting');
 select is((select data->'file' from results where name='rejected'),'null'::jsonb,'Rejection returns no canonical write');
 select is((select count(*)::int from public.file_versions where file_id=pg_temp.file_id()),2,'Rejecting the remainder writes no canonical history');
 select is((select jsonb_array_length(payload->'suggestions') from public.note_reviews where id=pg_temp.review()),0,'Reject all clears pending changes');

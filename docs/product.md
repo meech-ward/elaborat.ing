@@ -64,6 +64,8 @@ Developer first, friendly for everyone.
   the shared content without signing in.
 - **Offline drafts.** Edits live in the browser until saved. Saves are
   revision-checked, and conflicts are recovered visibly, never overwritten.
+  Typing in one note together is [being built](live-notes.md) and not in the
+  editor yet.
 - **Search** across every project a user can read, keyword and semantic
   (hybrid search).
 - **An assistant on your own ChatGPT plan** (local runs for now). It writes

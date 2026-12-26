@@ -160,6 +160,10 @@ declare
   p public.projects := private.lock_project_for_edit(set_project_archived.project_id, true);
 begin
   if (p.archived_at is not null) is distinct from set_project_archived.archived then
+    if set_project_archived.archived then
+      -- What people are typing live becomes a version before the project stops changing.
+      perform private.save_live_text(p.id);
+    end if;
     update public.projects
     set archived_at = case when set_project_archived.archived then now() end,
         revision = revision + 1,
