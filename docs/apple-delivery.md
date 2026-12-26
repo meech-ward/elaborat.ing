@@ -8,8 +8,9 @@ and upgrade comparisons. Swift Lab is an isolated guest experiment.
 ## Acceptance record
 
 The [mobile preview](https://mobile-preview.elaborat.ing) runs the editor
-from `81075c9e`. The [Swift candidate](#clearing-project-search)
-includes [long comments on iPhone](#rendering-a-long-comment-on-iphone),
+from `81075c9e`. The [Swift candidate](#returning-from-a-filtered-folder)
+includes [clearing project search](#clearing-project-search),
+[long comments on iPhone](#rendering-a-long-comment-on-iphone),
 [comment draft recovery](#comment-drafts-when-posting-is-unavailable),
 [embedded drawings and Escape](#embedded-drawings-and-accessibility-escape),
 the [Duo changes](#duo-display-changes), the
@@ -32,7 +33,7 @@ support, the [Source tap fix](#source-taps-during-menu-changes) and
 The [guest update check](#updating-a-guest-workspace-and-reopening-it-offline)
 covers the web cache.
 TestFlight still distributes React Native 0.2.0 (4).
-Swift 0.3.0 (5) from `85b02cd4` passed local archive verification.
+Swift 0.3.0 (5) from `66b01716` passed local archive verification.
 Distribution signing is pending. The previous verified App Store
 export from `6dfc32db` predates the search changes.
 Both builds include [named actions on short toolbars](#named-actions-on-short-toolbars).
@@ -48,7 +49,8 @@ upgrade from the distributed app.
   pagination, global search, external links, reordered lists and interactive Back.
 - [x] Verify project selection, categories, inline filtering, live row reordering
   and replacing a synthetic account while search is active. Test
-  [clearing a pending filter](#clearing-project-search) and the search limit.
+  [clearing a pending filter](#clearing-project-search), the search limit
+  and [returning from a filtered folder](#returning-from-a-filtered-folder).
 - [x] Surface [project invitations and deletion notices](#invitations-and-deleted-projects)
   and verify recovery ZIP contents using a synthetic service.
 - [ ] Verify creation and account changes with a hosted test account.
@@ -2346,6 +2348,54 @@ local distribution certificate. [Retry the export](../apple/README.md#export-wit
 from `apple/build/archives/Elaborating-0.3.0-5-85b02cd4.xcarchive`.
 The last verified IPA is `6dfc32db`. The preview and TestFlight stayed
 unchanged.
+
+### Returning from a filtered folder
+
+In the earlier iPad mini run, opening a matching folder and going Back
+showed only the match, with a magnifier where the query should have been.
+The parent list was still filtered. The file browser now dismisses the
+keyboard and leaves the active search on the parent. Back from either
+a folder or a note shows the query and its reset control.
+
+Resetting a search in a long folder lost every page after the first 64
+files. Keeping the pages alone still moved the visible row. Activating
+search added a subtitle before the user typed, and the table discarded
+the original row heights. The file browser now uses the query to choose
+the subtitles and saves the measured heights with the scroll position.
+[Folder](../apple/App/Folder.swift) reuses a saved list only when its
+inventory version is current. If the version changes, it reads fresh
+names through the previous page. Renaming a matching folder and clearing
+search kept the new name and removed the old one.
+
+The [large simulator guest](../apple/README.md) adds 150 notes to a
+fresh installation. The [test](../apple/UITests/Journeys.swift) opens
+`note-100.mdx`, goes Back, filters the list, clears the filter and
+opens the same file again. It checks that the title returns within
+six points of its starting position both times.
+
+On the iPad mini simulator, starting the reset earlier cleared the query
+sooner but did not consistently shorten the time until the rows appeared.
+The final code keeps UIKit's completed dismissal callback.
+
+The final build passed seven iPad mini journeys on iPadOS 27.3,
+including nested selections, and nine phone journeys each on iOS 18.6
+and 27.3. None were skipped. XCTest waited a minute for animation
+notifications four times during iPad rotation and reset, then once while
+returning to portrait for the next test. The list was already visible
+in both layouts during those waits. The separate timing runs passed
+without the waits. Confirm responsiveness on a physical iPad with and
+without a hardware keyboard.
+
+Strict Swift formatting, the bridge sample, 26 WorkspaceKit tests per
+configuration, 23 workbench and release tests, 64 mobile tests, the
+parity inventory and TypeScript including the new fixture passed.
+The development-signed archive from `66b01716` passed host, app identity,
+signature and debug symbol checks. It excludes the guest fixture and
+timing probe. The App Store export still needs Xcode account access.
+Use the [local export steps](../apple/README.md#export-without-uploading)
+with `apple/build/archives/Elaborating-0.3.0-5-66b01716.xcarchive`.
+The last verified IPA from `6dfc32db` predates both search fixes.
+The preview and TestFlight were unchanged.
 
 ### Remaining release checks
 
