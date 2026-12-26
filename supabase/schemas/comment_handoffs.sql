@@ -194,10 +194,7 @@ begin
   end if;
   perform private.check_comment_body(body);
   if comment_id is null then raise exception 'A comment id is required' using errcode = '22023'; end if;
-  if file_version is not null and not exists (select 1 from public.file_versions v
-    where v.project_id = p.id and v.file_id = s.file_id and v.version = file_version) then
-    raise exception 'No such version of this file' using errcode = '22023';
-  end if;
+  if file_version is not null then file_version := private.link_version(p.id, s.file_id, file_version); end if;
   if (select count(*) from private.link_comment_answers a where a.project_id = p.id) >= 10000 then
     raise exception 'A project can hold at most 10000 private link answers' using errcode = '54000';
   end if;

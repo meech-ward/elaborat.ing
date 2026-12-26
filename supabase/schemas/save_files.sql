@@ -209,6 +209,12 @@ begin
   end loop;
 
   if cardinality(conflict_list) > 0 then
+    if agent_client is not null then
+      -- The agent has now read these versions, so they stay as they are.
+      update private.live_notes n set stretch_version = null
+      where n.stretch_version is not null
+        and n.file_id in (select (c.item #>> '{current,id}')::uuid from unnest(conflict_list) as c(item));
+    end if;
     return jsonb_build_object(
       'status', 'conflict',
       'project', jsonb_build_object('id', p.id, 'revision', p.revision),
