@@ -334,7 +334,8 @@ export const fluidRenderSchema = z.object({
    */
   scopeKey: z.optional(z.string().check(z.maxLength(64))),
   islands: z.array(
-    z.object({ id: z.string(), from: whole }),
+    // `source`: what a copy of it in the frame holds, for a paste.
+    z.object({ id: z.string(), from: whole, source: z.optional(z.string()) }),
   ),
   doc: fluidJsonObject,
   selection: z.optional(fluidSelection),

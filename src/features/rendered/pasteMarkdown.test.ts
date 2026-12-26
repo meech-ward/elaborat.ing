@@ -10,7 +10,7 @@ async function paste(note: string, text: string, format: DocumentFormat, as?: "m
   const projection = await projectFluidSource(source, format);
   const place = (offset: number) => fluidPositionForSourceOffset(projection, offset)!;
   const from = place(before.length), to = after === undefined ? from : place(before.length + over.length);
-  const made = await pasteMarkdown({ text: source, format, revision: 1 }, projection, { from, to }, text, as);
+  const made = await pasteMarkdown({ text: source, format, revision: 1 }, projection, { from, to }, text, { as });
   const { anchor, head } = made.selection;
   const node = head > anchor && made.projection.doc.nodeAt(anchor);
   const at = node ? made.projection.mapping.nodes.find((entry) => entry.node === node)!.to : fluidSourceOffsetForPosition(made.projection, anchor)!;

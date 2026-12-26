@@ -6,7 +6,7 @@ import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { applySourcePatches, encodeProseText, type DocumentFormat, type DocumentSnapshot, type SourcePatch } from "../document";
 import type { ComponentEnvironment } from "../document/componentModules";
-import { detached, plainStart, prepareFluidTransaction, projectFluidSource, structuralPatch, type FluidProjection, type Writing } from "./fluidProjection";
+import { detached, islandSources, plainStart, prepareFluidTransaction, projectFluidSource, structuralPatch, type FluidProjection, type Writing } from "./fluidProjection";
 import { fluidSchema } from "./fluidSchema";
 import { sameMarkdownForm } from "./nearestForm";
 
@@ -193,6 +193,28 @@ function noteSource(source: string, format: DocumentFormat, catalog: Catalog): s
     }
   return null;
 }
+/**
+ * The `source` of a drawing, table, component or code block copied from a note
+ * as this note can have it, or null when it cannot. What may run comes back
+ * only when it is in `code`, and a reference (`[docs][1]`, with the address
+ * `href`) only to what this note has.
+ */
+export function objectSource(source: string, { text, format, components: { catalog } }: FluidProjection, code: ReadonlySet<string>, href?: string | null): string | null {
+  const own = source.trim();
+  try {
+    if (format === "mdx" && /^[<{]/.test(own)) return code.has(own) || isInert(own, catalog) ? source : null;
+    if (/^<[A-Z]/.test(own)) return null;
+    if (!/^!?\[[^]*\]$/.test(own)) return noteSource(source, format, catalog);
+    const tree = parse(`${own}\n\n${text}`, "md"), [reference] = tree.children![0].children ?? [];
+    let to: string | undefined;
+    walk(tree, ({ type, identifier, url }) => {
+      if (/^(?:definition|footnoteDefinition)$/.test(type) && identifier === reference.identifier) to ??= url ?? "";
+    });
+    return /Reference$/.test(reference.type) && to !== undefined && (!href || to === href) ? source : null;
+  } catch {
+    return null;
+  }
+}
 
 /** A link's text is its address: Markdown makes the link by itself. */
 const isAddress = (text: string, { href }: Mark["attrs"]) => [text, `http://${text}`, `mailto:${text}`].includes(href);
@@ -219,11 +241,11 @@ function isPlain(doc: PMNode): boolean {
   return plain;
 }
 
-/** `doc` to compare: without the links of addresses, and with the source of its islands, which are from `projections`, in place of their names. */
-function comparable(doc: PMNode, ...projections: FluidProjection[]): PMNode {
-  const holds = new Map(projections.flatMap(({ text, mapping }) => mapping.nodes.filter(({ node }) => node.attrs.id).map(({ node, copy, from, to }) => [node.attrs.id, copy ?? detached(text, from, to)])));
+/** `doc` to compare: without the links of addresses, and with the source of its islands, by name in `holds`, in place of their names. */
+function comparable(doc: PMNode, ...holds: Array<ReadonlyMap<string, string>>): PMNode {
+  const sourceOf = (id: string) => holds.find((sources) => sources.has(id))?.get(id);
   const visit = (node: PMNode): PMNode =>
-    node.attrs.id ? node.type.create({ id: holds.get(node.attrs.id) }, null, node.marks) : node.isLeaf ? node : node.copy(Fragment.from(node.children.map(visit)));
+    node.attrs.id ? node.type.create({ id: sourceOf(node.attrs.id) }, null, node.marks) : node.isLeaf ? node : node.copy(Fragment.from(node.children.map(visit)));
   return visit(withoutAddresses(doc));
 }
 /** The blocks of text and the leaves of `doc`, in order, each with where it starts and what it is in. */
@@ -251,15 +273,17 @@ const same = (...nodes: PMNode[]): Blocks => ({ read: nodes, written: nodes });
 const joined = (...parts: Blocks[]): Blocks => ({ read: parts.flatMap(({ read }) => read), written: parts.flatMap(({ written }) => written) });
 const inside = (node: PMNode, { read, written }: Blocks): Blocks => ({ read: [node.copy(Fragment.from(read))], written: [node.copy(Fragment.from(written))] });
 
+/** What was copied from a note: its blocks, and the source of each of its objects by their names. */
+export type Copied = { doc: PMNode; sources: ReadonlyMap<string, string> };
+
 /** What was copied, read as a note's own, and which of it is written with its own source: the rest is as an edit in the note is. */
 class Paste {
-  readonly sources = new Map<string, string>();
+  readonly sources: Map<string, string>;
   readonly blocks: readonly PMNode[];
   /** `lead`, `trail`: the space between what was copied and the text it goes on in or before. */
-  constructor(readonly projection: FluidProjection, readonly lines: boolean, readonly raw: "all" | "blocks" | "none", readonly lead: string, readonly trail: string) {
-    this.blocks = projection.doc.children;
-    for (const { node, copy } of projection.mapping.nodes)
-      if (copy !== undefined && (node.type === object || node.type === inline_object)) this.sources.set(node.attrs.id, copy);
+  constructor({ doc, sources }: Copied, private readonly projection: FluidProjection | null, readonly lines: boolean, readonly raw: "all" | "blocks" | "none", readonly lead: string, readonly trail: string) {
+    this.blocks = doc.children;
+    this.sources = new Map(sources);
   }
   private source(source: string, type = object): PMNode {
     const id = `pasted:${this.sources.size}`;
@@ -267,15 +291,16 @@ class Paste {
     return type.create({ id });
   }
   private of(node: PMNode): string {
-    const { from, to } = this.projection.mapping.nodes.find((entry) => entry.node === node)!;
-    return detached(this.projection.text, from, to);
+    const { text, mapping } = this.projection!;
+    const { from, to } = mapping.nodes.find((entry) => entry.node === node)!;
+    return detached(text, from, to);
   }
   /** The blocks from `first` to `last`, with all that stands between them, or in a list item each spaced as that item's are. */
   run(first: number, last: number, item = false): Blocks {
     if (first > last) return same();
-    const { text, mapping } = this.projection;
     const read = this.blocks.slice(first, last + 1);
     if (this.raw === "none") return same(...read);
+    const { text, mapping } = this.projection!;
     if (item) return { read, written: read.map((node) => this.block(node)) };
     const start = text.lastIndexOf("\n", mapping.roots[first].from - 1) + 1;
     return { read, written: [this.source(text.slice(start, mapping.roots[last].to))] };
@@ -407,8 +432,8 @@ export async function readMarkdown(text: string, { format, components }: FluidPr
   const source = noteSource(tidy(text), format, components.catalog);
   if (!source) return null;
   try {
-    const { doc, mapping } = await project(source, format, components);
-    return { doc, found: markdownIn(doc, new Map(mapping.nodes.flatMap(({ node, copy }) => (copy === undefined ? [] : [[node.attrs.id, copy]])))) };
+    const made = await project(source, format, components);
+    return { doc: made.doc, found: markdownIn(made.doc, islandSources(made)) };
   } catch {
     return null;
   }
@@ -426,7 +451,7 @@ export type Pasted = { patches: SourcePatch[]; text: string; projection: FluidPr
  * text there.
  *
  * A space at either end of what was copied (`copied`) keeps the words there
- * apart.
+ * apart. What was copied from a note comes as its blocks, and stays as it was.
  *
  * Each way to write it is read back, and the first in which the rest of the
  * note and all that was pasted read as they should is taken.
@@ -435,10 +460,8 @@ export async function pasteMarkdown(
   snapshot: DocumentSnapshot,
   projection: FluidProjection,
   { from, to }: { from: number; to: number },
-  text: string,
-  as: "markdown" | "text" | "either" = "either",
-  project: typeof projectFluidSource = projectFluidSource,
-  copied = text,
+  text: string | Copied,
+  { as = "either", project = projectFluidSource, copied = typeof text === "string" ? text : "" }: { as?: "markdown" | "text" | "either"; project?: typeof projectFluidSource; copied?: string } = {},
 ): Promise<Pasted> {
   if (snapshot.text !== projection.text || snapshot.format !== projection.format) throw new Error("Stale source projection");
   const { format, components, doc } = projection;
@@ -447,8 +470,6 @@ export async function pasteMarkdown(
     if (!readings.has(source)) readings.set(source, project(source, format, components));
     return readings.get(source)!;
   };
-  const tidied = tidy(text);
-  if (!tidied) throw new Error("Nothing to paste");
   const $from = doc.resolve(from);
   const around = $from.parent.isTextblock ? $from.marks() : [];
   const lead = /^[ \t\xa0]+\S/.test(copied) && /\S/.test(beside($from, -1)) ? " " : "";
@@ -462,14 +483,13 @@ export async function pasteMarkdown(
     const end = from + content.size, at = next.nearest?.(end) ?? end;
     return { patches: next.patches, text: next.text, projection: next.projection, selection: { anchor: at, head: at } };
   };
-  // In code, all of it is code.
-  if (code.isInSet(around)) return inline(Fragment.from(fluidSchema.text(tidied.replace(/\s*\n\s*/g, " "), around)));
 
-  const put = async (pasted: FluidProjection, lines: boolean): Promise<Pasted | null> => {
+  /** `origin`: the source it was read from, as which it can be written too. */
+  const put = async (pasted: Copied, lines: boolean, origin: FluidProjection | null): Promise<Pasted | null> => {
     const written = async (patch: SourcePatch, proposal: Pick<Proposal, "read" | "end">, exact: boolean): Promise<Pasted | null> => {
       const next = applySourcePatches(snapshot, snapshot.revision, [patch]);
       const made = await read(next.text);
-      const one = comparable(made.doc, made), two = comparable(proposal.read, projection, pasted);
+      const one = comparable(made.doc, islandSources(made)), two = comparable(proposal.read, islandSources(projection), pasted.sources);
       if (exact ? !one.eq(two) : !sameBlocks(one, two)) return null;
       const { node: last, offset } = proposal.end;
       const { node, pos } = blocksIn(made.doc)[blocksIn(proposal.read).findIndex(({ node }) => node === last)];
@@ -477,14 +497,14 @@ export async function pasteMarkdown(
       return { patches: [patch], text: next.text, projection: made, selection: offset === null ? { anchor: pos, head: pos + node.nodeSize } : { anchor: at, head: at } };
     };
     // Into a note with nothing in it, all of it goes as it is, with what only Source shows.
-    if (!projection.text.replace("\ufeff", "").trim()) {
+    if (origin && !projection.text.replace("\ufeff", "").trim()) {
       const start = projection.text.startsWith("\ufeff") ? 1 : 0;
-      const patch = { from: start, to: projection.text.length, insert: `${pasted.text}\n`, expected: projection.text.slice(start) };
+      const patch = { from: start, to: projection.text.length, insert: `${origin.text}\n`, expected: projection.text.slice(start) };
       const result = await written(patch, { read: pasted.doc, end: endOf(pasted.doc) }, false);
       if (result) return result;
     }
     const only = pasted.doc.childCount === 1 && pasted.doc.firstChild!.type === paragraph ? withoutAddresses(pasted.doc.firstChild!) : null;
-    if (only && !pasted.islands.length && $from.parent.isTextblock)
+    if (only && !pasted.sources.size && $from.parent.isTextblock)
       try {
         const line = spaces(lead).append(only.content).append(spaces(trail));
         return await inline(Fragment.from(line.content.map((node) => node.mark(around.reduce((marks, mark) => mark.addToSet(marks), node.marks)))));
@@ -497,13 +517,13 @@ export async function pasteMarkdown(
     const position = from < to && base.doc.childCount === 1 && base.doc.firstChild!.type === paragraph && !base.doc.firstChild!.content.size ? 1 : base.mapping.map(from);
     const hints: Array<[Writing, boolean]> = [[{ plain: true }, false], [{}, false], [{ afresh: true }, false], [{}, true]];
     // Lines of text are written as typed text is: only what was copied as Markdown has its own source.
-    const sources = lines ? (["none", "all", "blocks"] as const) : (["all", "blocks", "none"] as const);
+    const sources = !origin ? (["none"] as const) : lines ? (["none", "all", "blocks"] as const) : (["all", "blocks", "none"] as const);
     for (const place of [placed, ...(base.doc.resolve(position).depth ? [following] : [])])
       for (const exact of [true, false])
         for (const raw of sources)
           for (const [hint, separate] of hints)
             try {
-              const paste = new Paste(pasted, lines, raw, lead, next && trail);
+              const paste = new Paste(pasted, origin, lines, raw, lead, next && trail);
               const proposal = place(base.doc, position, paste);
               const patch = structuralPatch({ ...projection, pasted: paste.sources }, proposal.written, hint, separate);
               const result = patch && (await written(patch, proposal, exact));
@@ -514,12 +534,23 @@ export async function pasteMarkdown(
     return null;
   };
 
+  if (typeof text !== "string") {
+    const made = await put(text, false, null);
+    if (made) return made;
+    throw failure;
+  }
+  const tidied = tidy(text);
+  if (!tidied) throw new Error("Nothing to paste");
+  // In code, all of it is code.
+  if (code.isInSet(around)) return inline(Fragment.from(fluidSchema.text(tidied.replace(/\s*\n\s*/g, " "), around)));
+  const putSource = async (source: string, lines: boolean) => {
+    const pasted = await read(source);
+    return lines || as === "markdown" || !isPlain(pasted.doc) ? put({ doc: pasted.doc, sources: islandSources(pasted) }, lines, pasted) : null;
+  };
   // As Markdown, or as lines of text when it has none, or no way to write it here.
   const source = as === "text" ? null : noteSource(tidied, format, components.catalog);
-  const pasted = source === null ? null : await read(source).catch(() => null);
-  const made = pasted && (as === "markdown" || !isPlain(pasted.doc)) ? await put(pasted, false) : null;
-  const lines = () => tidied.split(/\s*\n\s*/).map((line) => lineSource(line.trim(), format)).join("\n\n");
-  const result = made ?? (await put(await read(lines()), true));
+  const made = source === null ? null : await putSource(source, false).catch(() => null);
+  const result = made ?? (await putSource(tidied.split(/\s*\n\s*/).map((line) => lineSource(line.trim(), format)).join("\n\n"), true));
   if (!result) throw failure;
   return result;
 }

@@ -177,6 +177,9 @@ function islandCopy(text: string, from: number, to: number, column: number | nul
 export function detached(text: string, from: number, to: number): string {
   return withoutPrefix(text, from, text.slice(from, to));
 }
+/** The source of each island of a note by its id, as written at the start of a line. */
+export const islandSources = ({ text, mapping }: FluidProjection): Map<string, string> =>
+  new Map(mapping.nodes.flatMap(({ node, copy, from, to }) => (node.attrs.id === undefined ? [] : [[node.attrs.id, copy ?? detached(text, from, to)]])));
 /** What later lines of the node that starts at `from` have before it: a list marker takes up as many spaces. */
 const linePrefix = (text: string, from: number) => text.slice(text.lastIndexOf("\n", from - 1) + 1, from).replace(/[^\s>]/g, " ");
 /**

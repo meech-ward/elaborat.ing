@@ -19,10 +19,11 @@ import {
   fluidPositionForSourceOffset,
   fluidSourceOffsetForPosition,
   prepareFluidTransaction,
+  islandSources,
   projectFluidSource,
   type FluidProjection,
 } from '../features/rendered/fluidProjection'
-import { pasteClip } from '../features/rendered/paste'
+import { pasteClip, rememberCode } from '../features/rendered/paste'
 import type { Clip } from '../features/rendered/protocol'
 import type { DocumentFormat } from '../features/document'
 import { FluidEditor, SELECTION_REFUSED } from '../preview/fluidEditor'
@@ -194,6 +195,7 @@ export async function startCardEditor(options: CardEditorOptions): Promise<CardE
   /** Steps in the history asked for and not taken yet. */
   let steps = 0
   let work: Promise<void> = Promise.resolve()
+  const ownCode = new Set<string>()
   const undo: Point[] = []
   const redo: Point[] = []
   const idle: Array<() => void> = []
@@ -219,6 +221,8 @@ export async function startCardEditor(options: CardEditorOptions): Promise<CardE
   }
 
   const render = (reset: boolean, selection?: Selection, answer: { nearest?: boolean; answersPaste?: boolean } = {}) => {
+    const sources = islandSources(projection)
+    rememberCode(ownCode, projection)
     editor.receive({
       kind: 'render',
       session: SESSION,
@@ -233,7 +237,7 @@ export async function startCardEditor(options: CardEditorOptions): Promise<CardE
         doc: projection.doc.toJSON(),
         selection,
         ...answer,
-        islands: projection.islands.map(({ id, from }) => ({ id, from })),
+        islands: projection.islands.map(({ id, from }) => ({ id, from, source: sources.get(id) })),
       },
     })
     fillIslands()
@@ -306,7 +310,7 @@ export async function startCardEditor(options: CardEditorOptions): Promise<CardE
     let selection = message.before
     let refused: string | null = null
     try {
-      const made = await pasteClip({ text: before.text, revision, format }, before, message, message)
+      const made = await pasteClip({ text: before.text, revision, format }, before, message, message, ownCode)
       if (made) {
         await findImages(made.text)
         remember(before, message.before)
@@ -350,7 +354,7 @@ export async function startCardEditor(options: CardEditorOptions): Promise<CardE
     }
   }
 
-  const editor = new FluidEditor(mount, () => queueMicrotask(fillIslands), receive)
+  const editor = new FluidEditor(mount, () => queueMicrotask(fillIslands), receive, { format: () => format })
   render(true)
 
   return {

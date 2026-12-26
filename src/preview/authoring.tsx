@@ -41,6 +41,7 @@ export const getPaths = () => resourcePaths;
 /** Whether more of the project's files are still to come. */
 export const arePathsLoading = () => pathsLoading;
 const getAuthoringContext = () => context;
+export const noteFormat = () => context.metadata?.format ?? "md";
 /** The components this note can hold, as Insert block lists them: none in plain Markdown. */
 export const insertableComponents = () =>
   context.metadata?.format === "mdx" ? (context.metadata.components ?? COMPONENT_CATALOG) : [];

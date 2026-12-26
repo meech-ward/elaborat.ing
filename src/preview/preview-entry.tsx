@@ -102,6 +102,7 @@ import {
   arePathsLoading,
   getPaths,
   insertableComponents,
+  noteFormat,
   setAuthoringPaths,
   setObjectHooks,
   settleDirectEdit,
@@ -1014,6 +1015,7 @@ async function renderDocument(pending: PendingRender): Promise<void> {
           message => postToParent((message as {kind?: unknown}).kind === 'rendered'
             ? {...message, epoch:shownEpoch} : message),
           {
+            format: noteFormat,
             codeFences: true,
             busy: sourceDraftsBusy,
             plugins: [

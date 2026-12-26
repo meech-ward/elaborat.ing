@@ -62,6 +62,7 @@ import {
   fluidBlockPositionFrom,
   fluidPositionForSourceOffset,
   fluidSourceOffsetForPosition,
+  islandSources,
   type FluidProjection,
 } from "./fluidProjection";
 import type {
@@ -71,7 +72,7 @@ import type {
   SourceSelection,
 } from "../source/renderedHistory";
 import { acceptSourceTransaction } from "./sourceTransaction";
-import { pasteClip } from "./paste";
+import { pasteClip, rememberCode } from "./paste";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Banner, CommentActionButton, CommentMarker, LoadingLine, isApplePlatform, type Shortcut } from "@/features/design-system";
 import type { CommentMark, NoteCommentRequest } from "@/features/comments";
@@ -253,6 +254,9 @@ export type RenderedEditorApi = {
    */
   place(): Promise<NotePlace | null>;
 };
+
+/** What may run in the notes the person has edited in this tab, for a paste of it (`rememberCode`). */
+const ownCode = new Set<string>();
 
 /** How long `place` waits for the frame's answer. */
 const PLACE_WAIT_MS = 250;
@@ -1009,6 +1013,8 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
       port.postMessage(ack);
       return;
     }
+    const sources = islandSources(exposed);
+    if (!readOnly) rememberCode(ownCode, exposed);
     const message: RenderMessage = {
       kind: "render",
       session,
@@ -1025,7 +1031,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         selection: exposed.selection,
         nearest: !exposed.reset && exposed.nearest ? true : undefined,
         answersPaste: exposed.answersPaste,
-        islands,
+        islands: islands.map((island) => ({ ...island, source: sources.get(island.id) })),
         writeIn: writingIn.current?.exposed === exposed ? writingIn.current.position : undefined,
       },
       readOnly: displayReadOnly || undefined,
@@ -1741,7 +1747,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           snapshot,
           epoch: before.epoch,
           current: () => ({ snapshot: latestDocument.current, epoch: epoch.current }),
-          prepare: () => pasteClip(snapshot, before, message, message, projectForEditor),
+          prepare: () => pasteClip(snapshot, before, message, message, ownCode, projectForEditor),
           commit: (made) => {
             if (!made) return refuse();
             const { patches, text, projection, selection } = made;

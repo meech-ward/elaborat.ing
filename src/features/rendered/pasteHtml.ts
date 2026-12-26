@@ -1,6 +1,7 @@
 import { DOMParser as SchemaParser, Fragment, type Node as PMNode } from "prosemirror-model";
 import { structuralPatch, type FluidProjection } from "./fluidProjection";
 import { fluidSchema } from "./fluidSchema";
+import { objectSource } from "./pasteMarkdown";
 
 const { paragraph, heading, list_item, hard_break, object } = fluidSchema.nodes;
 const { strong, link } = fluidSchema.marks;
@@ -13,9 +14,10 @@ const linkTo = (own: boolean) => (element: HTMLElement) => {
 };
 const isBold = (weight: string) => /^(?:bold|bolder|[6-9]\d\d|1000)$/.test(weight) && null;
 
-/** Reads what pages and apps write: the editor's own elements, and formatting said in styles. */
+/** Reads what pages and apps write: the editor's own elements, and formatting said in styles. The lines of a note's `own` text stay as they are wrapped. */
 const parserFor = (own: boolean) =>
   new SchemaParser(fluidSchema, [
+    { tag: "span[data-pasted]", node: "inline_object", getAttrs: (element) => ({ id: element.dataset.pasted }) },
     { tag: "[data-pasted]", node: "object", getAttrs: (element) => ({ id: element.dataset.pasted }) },
     { tag: "a[href]", mark: "link", getAttrs: linkTo(own) },
     // Google Docs puts all it copies in a `<b>` of normal weight.
@@ -26,7 +28,9 @@ const parserFor = (own: boolean) =>
     { style: "text-decoration", mark: "strike", getAttrs: (value) => value.includes("line-through") && null },
     { style: "text-decoration-line", mark: "strike", getAttrs: (value) => value.includes("line-through") && null },
     { tag: "strike", mark: "strike" },
-    ...SchemaParser.fromSchema(fluidSchema).rules.filter((rule) => rule.tag !== "a[href]"),
+    ...SchemaParser.fromSchema(fluidSchema)
+      .rules.filter((rule) => rule.tag !== "a[href]")
+      .map((rule) => (own && "node" in rule && (rule.node === "paragraph" || rule.node === "heading") ? { ...rule, preserveWhitespace: "full" as const } : rule)),
   ]);
 
 /** Whether an element lays out code: `<pre>`, or the text of a code editor. */
@@ -99,7 +103,7 @@ function readWordLists(body: HTMLElement) {
   }
 }
 
-/** What stands for its own Markdown: tables and code, by the id of their `object`s. */
+/** What stands for its own Markdown: tables, code and a note's objects, by the id of their nodes. */
 type Sources = Map<string, string>;
 
 /** Writes text with its formatting as one line of Markdown. */
@@ -191,11 +195,16 @@ function tableSource(table: HTMLTableElement, read: (element: HTMLElement) => PM
   return [line(rows[0].row), line(align), ...rows.slice(1).map(({ row }) => line(row))].join("\n");
 }
 
-/** `doc` with no empty blocks, a paragraph for each text that blank lines part, and headings of plain weight. */
-function tidied(doc: PMNode): PMNode[] {
+/**
+ * `doc` with no empty blocks, a paragraph for each text that blank lines part,
+ * and headings of plain weight. In a note's `own`, the empty lines between two
+ * blocks stay, and so do its lines.
+ */
+function tidied(doc: PMNode, own: boolean): PMNode[] {
+  const empty = (node?: PMNode) => node?.type === paragraph && !node.content.size;
   const blocks = (node: PMNode): PMNode[] =>
     node.children.flatMap((child) => {
-      if (child.isLeaf) return [child];
+      if (child.isLeaf || (own && node === doc && empty(child))) return [child];
       if (!child.isTextblock) {
         const content = blocks(child);
         if (!content.length) return [];
@@ -205,7 +214,7 @@ function tidied(doc: PMNode): PMNode[] {
       // Two line breaks together are a blank line.
       const texts: PMNode[][] = [[]];
       child.forEach((inline, _, i) => {
-        if (inline.type !== hard_break) texts.at(-1)!.push(inline);
+        if (own || inline.type !== hard_break) texts.at(-1)!.push(inline);
         else if (child.maybeChild(i + 1)?.type === hard_break) texts.push([]);
         else if (texts.at(-1)!.length) texts.at(-1)!.push(inline);
       });
@@ -214,19 +223,25 @@ function tidied(doc: PMNode): PMNode[] {
         return content.size ? [child.copy(child.type === heading ? plainWeight(content) : content)] : [];
       });
     });
-  return blocks(doc);
+  const all = blocks(doc);
+  return all.slice(all.findIndex((node) => !empty(node)), all.findLastIndex((node) => !empty(node)) + 1);
 }
 
-/** What a page or another app put on the clipboard: as a document, and as the Markdown for it, the likeliest way to write it first. */
-export type Rich = { doc: PMNode; sources: Sources; written: string[] };
+/** What a page or another app put on the clipboard, or a note (`own`): as a document, and as the Markdown for it, the likeliest way to write it first. */
+export type Rich = { doc: PMNode; sources: Sources; written: string[]; own: boolean };
 
 /**
  * Reads the HTML of a paste: headings, lists and tasks, quotes, tables, code,
  * links and formatting, from web pages, Word, Google Docs, spreadsheets and
  * code editors. What Markdown has no form for is left out, and only its text
  * stays. `empty` is a projection of a note with nothing in it, to write with.
+ *
+ * A note's drawings, tables, components and code come with their source. One
+ * that `into`, the note they go into, cannot have, or with something in it
+ * that would run and is not in `code`, is what it shows, or its source when
+ * that is nothing.
  */
-export function readHtml(html: string, empty: FluidProjection): Rich | null {
+export function readHtml(html: string, empty: FluidProjection, into: FluidProjection, code: ReadonlySet<string>): Rich | null {
   // A document of its own: nothing in it loads or runs.
   const { body } = new DOMParser().parseFromString(html, "text/html");
   const all = (selector: string) => Array.from(body.querySelectorAll<HTMLElement>(selector));
@@ -237,12 +252,19 @@ export function readHtml(html: string, empty: FluidProjection): Rich | null {
   const write = (nodes: PMNode[], hint = {}) => structuralPatch({ ...empty, pasted: sources }, fluidSchema.node("doc", null, nodes), hint)?.insert ?? "";
   const writeLine: WriteLine = (content) => (content.size ? write([paragraph.create(null, content)], { plain: true }).trim().replace(/\s*\n\s*/g, " ") : "");
   const replace = (element: HTMLElement, source: string) => {
-    const place = body.ownerDocument.createElement("div");
+    const place = body.ownerDocument.createElement(element.localName === "span" ? "span" : "div");
     place.dataset.pasted = `pasted:${sources.size}`;
     sources.set(place.dataset.pasted, source);
     element.replaceWith(place);
   };
 
+  for (const copy of own ? all("[data-markdown]") : []) {
+    const copied = copy.dataset.markdown!, source = objectSource(copied, into, code, copy.querySelector("a")?.getAttribute("href"));
+    if (source) replace(copy, source);
+    else if (copy.textContent!.trim()) continue;
+    else if (copy.localName === "div") replace(copy, fenced(copied.trim(), "jsx"));
+    else copy.replaceWith(Object.assign(body.ownerDocument.createElement("code"), { textContent: copied }));
+  }
   for (const box of all("input[type=checkbox]")) {
     const item = box.closest("li");
     if (item && item.dataset.checked === undefined) item.dataset.checked = String((box as HTMLInputElement).checked);
@@ -293,10 +315,11 @@ export function readHtml(html: string, empty: FluidProjection): Rich | null {
     first.replaceWith(line);
   }
 
-  const nodes = tidied(read(body));
+  const nodes = tidied(read(body), own);
   if (!nodes.length) return null;
   const doc = fluidSchema.node("doc", null, nodes);
   const written: string[] = [];
+  if (own) return { doc, sources, written, own };
   // Without its formatting when Markdown cannot write that as it is.
   for (const attempt of [nodes, nodes.map(unmarked)])
     for (const hint of [{ plain: true }, {}, { afresh: true }])
@@ -306,7 +329,7 @@ export function readHtml(html: string, empty: FluidProjection): Rich | null {
       } catch {
         // The next way.
       }
-  return { doc, sources, written };
+  return { doc, sources, written, own };
 }
 
 /** `node` without formatting, but for its links. */

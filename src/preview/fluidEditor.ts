@@ -22,7 +22,7 @@ import {
   sinkListItem,
   wrapInList,
 } from "prosemirror-schema-list";
-import { DOMParser, Fragment, Mark, Slice, type Node as PMNode, type ParseOptions } from "prosemirror-model";
+import { DOMParser, DOMSerializer, Fragment, Mark, Slice, type Node as PMNode, type ParseOptions } from "prosemirror-model";
 import { ReplaceStep, Step, Transform, type Mapping } from "prosemirror-transform";
 import { fluidSchema } from "../features/rendered/fluidSchema";
 import {
@@ -54,7 +54,10 @@ import {
 } from "../features/rendered/fluidCommands";
 import { opensFormatting } from "../features/document/formattingMarks";
 import { textBeside } from "./blankClick";
+import { shownIn } from "./copyHtml";
+import { copiedText } from "../features/rendered/copyMarkdown";
 import { changeTo, rebaseSteps } from "../features/rendered/nearestForm";
+import type { DocumentFormat } from "../features/document";
 import type {
   RenderAckMessage,
   Clip,
@@ -139,7 +142,8 @@ const MARKDOWN = /[*_`~]|\]\(|<\/?[a-z]|^\s*(?:#{1,6}\s|[-+>]\s|\d+[.)]\s|\|)/i;
 function clipOf({ clipboardData }: ClipboardEvent, plain: boolean): Clip | null {
   const data = (type: string) => clipboardData?.getData(type) ?? "";
   const text = data("text/plain") || data("text/uri-list");
-  const html = plain ? "" : data("text/html");
+  // A picture's own pixels say nothing here, and can be most of it.
+  const html = plain ? "" : data("text/html").replace(/\ssrc=(["'])data:[^]*?\1/gi, "");
   if (!(text.trim() || html.trim()) || text.length > LONGEST_PASTE) return null;
   let language: unknown;
   try {
@@ -407,25 +411,28 @@ function objects(doc: PMNode): Array<{ id: string; pos: number }> {
   });
   return found;
 }
+/** What an island's name says of it: what it holds. The number after it tells those alike apart. */
+const contentOf = (id: string) => id.slice(0, id.lastIndexOf(":"));
 /**
  * Whether `tr` leaves the note's islands as they are, but for those in the
- * selection it replaces: Backspace, a letter or a paste over a selection
- * takes out what is in it. A browser's own change of the page that loses any
- * other is not the person's edit. A cut would lose them, as the clipboard
- * holds only their place.
+ * selection it replaces: Backspace, a letter, a cut or a paste over a
+ * selection takes out what is in it. A browser's own change of the page that
+ * loses any other is not the person's edit.
  */
 function keepsObjects(tr: Transaction, { doc, selection }: EditorState): boolean {
   const before = objects(doc), after = objects(tr.doc);
   const left = new Set(after.map(({ id }) => id));
   const kept = before.filter(({ id }) => left.has(id));
   if (kept.length !== after.length || kept.some(({ id }, i) => id !== after[i].id)) return false;
-  return kept.length === before.length || (tr.getMeta("uiEvent") !== "cut" && before.every(({ id, pos }) => left.has(id) || (pos >= selection.from && pos < selection.to)));
+  return before.every(({ id, pos }) => left.has(id) || (pos >= selection.from && pos < selection.to));
 }
 
 /** One persistent source-derived view. No history plugin, serializer, or IO. */
 export class FluidEditor {
   readonly view: EditorView;
   readonly islands = new Map<string, HTMLElement>();
+  /** The source of each island of the note, by `contentOf` its name, for a copy of it. */
+  private sources = new Map<string, string>();
   private session = "";
   private revision = 0;
   private epoch = -1;
@@ -468,7 +475,7 @@ export class FluidEditor {
   /**
    * `send` delivers the editor's messages to whatever checks its edits: the
    * parent page over the frame's port, or a checker in the same page (the
-   * chat card). With `codeFences`, Enter after a typed fence opening (```js)
+   * chat card). `format` is the note's, for what is copied from it. With `codeFences`, Enter after a typed fence opening (```js)
    * asks for a code block; the chat card's code blocks are not editable, so
    * it has none. `plugins` join the view's own, such as the preview frame's
    * type-in (typeIn.ts). While `busy` says so, edits wait here: text typed in
@@ -479,7 +486,7 @@ export class FluidEditor {
     mount: HTMLElement,
     notifyIslands: () => void,
     send: (message: object) => void,
-    { codeFences = false, plugins = [], busy = () => false }: { codeFences?: boolean; plugins?: readonly Plugin[]; busy?: () => boolean } = {},
+    { format, codeFences = false, plugins = [], busy = () => false }: { format: () => DocumentFormat; codeFences?: boolean; plugins?: readonly Plugin[]; busy?: () => boolean },
   ) {
     this.busy = busy;
     this.notifyIslands = notifyIslands;
@@ -491,16 +498,8 @@ export class FluidEditor {
         return true;
       };
     const nodes = fluidSchema.nodes;
-    // A selected drawing, table or component goes, and the caret is on an empty
-    // line in its place. Undo brings it back.
-    const removeSelected: Command = (state, dispatch) =>
-      removeIsland(state, dispatch && ((tr) => {
-        dispatch(tr);
-        const at = tr.getMeta("removesIsland") as number;
-        if (at >= 0 && this.view.state.doc === tr.doc) this.openLine(at);
-      }));
-    const backspace = chainCommands(removeSelected, removeEmptyLine(-1), selectIsland(-1), headingBackspace, emptyListBackspace, listItemBackspace, baseKeymap.Backspace);
-    const del = chainCommands(removeSelected, removeEmptyLine(1), selectIsland(1), listItemDelete, baseKeymap.Delete);
+    const backspace = chainCommands(this.removeSelected, removeEmptyLine(-1), selectIsland(-1), headingBackspace, emptyListBackspace, listItemBackspace, baseKeymap.Backspace);
+    const del = chainCommands(this.removeSelected, removeEmptyLine(1), selectIsland(1), listItemDelete, baseKeymap.Delete);
     // Above a selected first block, or below a selected last one, there is no
     // text for the arrow to go to: it opens a line there.
     const lineBeyond =
@@ -522,8 +521,20 @@ export class FluidEditor {
         command(state, dispatch, view);
         return true;
       };
+    const sourceOf = (id: string) => this.sources.get(contentOf(id)) ?? "";
+    // A drawing, table, component or code block is copied with its source, for
+    // a note, around what it shows, for other apps.
+    const copied = (tag: "div" | "span") => (node: PMNode) => {
+      const copy = document.createElement(tag), island = this.islands.get(node.attrs.id);
+      copy.dataset.markdown = sourceOf(node.attrs.id);
+      if (island) copy.append(shownIn(island));
+      return copy;
+    };
+    const { nodes: written, marks } = DOMSerializer.fromSchema(fluidSchema);
     this.view = new EditorView(mount, {
       domParser: editorDOMParser,
+      clipboardSerializer: new DOMSerializer({ ...written, object: copied("div"), inline_object: copied("span") }, marks),
+      clipboardTextSerializer: ({ content }) => copiedText(content, format(), sourceOf),
       state: EditorState.create({
         schema: fluidSchema,
         plugins: [
@@ -1025,6 +1036,14 @@ export class FluidEditor {
     this.send({ session: this.session, revision: this.revision, ...message });
   }
 
+  /** A selected drawing, table or component goes, and the caret is on an empty line in its place. Undo brings it back. */
+  private removeSelected: Command = (state, dispatch) =>
+    removeIsland(state, dispatch && ((tr) => {
+      dispatch(tr);
+      const at = tr.getMeta("removesIsland") as number;
+      if (at >= 0 && this.view.state.doc === tr.doc) this.openLine(at);
+    }));
+
   private objectView(node: PMNode, inline: boolean): NodeView {
     const id: string = node.attrs.id;
     const dom = document.createElement(inline ? "span" : "div");
@@ -1069,6 +1088,7 @@ export class FluidEditor {
       this.view.updateState(this.view.state);
       return;
     }
+    if (tr.getMeta("uiEvent") === "cut" && this.removeSelected(this.view.state, (removes) => this.dispatch(removes))) return;
     if (tr.getMeta("removesIsland") === undefined && !keepsObjects(tr, this.view.state)) {
       // DOMObserver may already have seen a native browser mutation. Re-read
       // the unchanged state to restore the rejected DOM, including islands.
@@ -1682,6 +1702,8 @@ export class FluidEditor {
     const preserveSelection = this.epoch >= 0 && this.session === message.session;
     this.session = message.session;
     this.revision = message.revision;
+    // An answer to the frame's own edit has none new.
+    if ("doc" in fluid) this.sources = new Map(fluid.islands.map(({ id, source }) => [contentOf(id), source ?? ""]));
     const preparing = "preparing" in message && message.preparing === true;
     const waiting = this.queue.length > 0 || (this.asked !== null && !this.asked.sent);
     if (reset && "own" in message && message.own && waiting && !this.inFlight && !fluid.selection) {
