@@ -101,10 +101,39 @@ test("an expanded embedded drawing has exit-only Focus and returns to its origin
   await opener.click()
   const dialog = page.getByRole("dialog")
   await expect(dialog.getByRole("region", { name: "Drawing canvas" })).toBeVisible()
+  const controls = dialog.getByRole("group", { name: "Drawing viewer controls" })
+  const full = dialog.getByRole("button", { name: "Full screen", exact: true })
+  await expect(full).toBeInViewport({ ratio: 1 })
+  // The native host centers ordinary dialogs between the system insets.
+  // An embedded canvas owns its entire pane, including both bottom controls.
+  await page.evaluate(() => {
+    document.documentElement.dataset.nativeChrome = "1"
+    document.documentElement.style.setProperty("--native-top", "59px")
+    document.documentElement.style.setProperty("--native-bottom", "34px")
+  })
+  for (const width of [320, 440]) {
+    await page.setViewportSize({ width, height: 800 })
+    await expect.poll(() => dialog.boundingBox()).toEqual({ x: 0, y: 0, width, height: 800 })
+    await expect(controls).toBeInViewport({ ratio: 1 })
+    await expect(full).toBeInViewport({ ratio: 1 })
+    const row = (await controls.boundingBox())!
+    const button = (await full.boundingBox())!
+    if (width === 320) expect(row.y + row.height).toBeLessThan(button.y)
+    else {
+      expect(row.x + row.width).toBeLessThan(button.x)
+      expect(row.y + row.height).toBe(button.y + button.height)
+    }
+  }
+  await dialog.getByRole("button", { name: "Viewer actions" }).click()
+  const menu = page.getByRole("menu")
+  await expect(menu).toBeVisible()
+  await page.evaluate(() => { window.dispatchEvent(new CustomEvent("elaborating:canvas-back:v1")) })
+  await expect(menu).toBeHidden()
+  await expect(dialog).toBeVisible()
   await dialog.getByRole("button", { name: "Zoom in", exact: true }).click()
   const transform = await dialog.locator(".rv-image").getAttribute("style")
-  const bounds = await dialog.getByRole("button", { name: "Full screen", exact: true }).boundingBox()
-  await dialog.getByRole("button", { name: "Full screen", exact: true }).click()
+  const bounds = await full.boundingBox()
+  await full.click()
   await expect(dialog.locator("button:visible")).toHaveCount(1)
   expect(await dialog.getByRole("button", { name: "Exit full screen", exact: true }).boundingBox()).toEqual(bounds)
   expect(await dialog.locator(".rv-image").getAttribute("style")).toBe(transform)

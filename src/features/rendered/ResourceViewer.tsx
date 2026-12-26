@@ -6,7 +6,7 @@
  * the parent-generated SVG only: no API, editor, or save access, and the
  * SVG is shown through a Blob-backed `img`, never inserted as parent DOM.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { ActionMenu, RoundIconButton } from "@/features/design-system";
 import { useWorkbenchGeometry } from "@/features/workbench/WorkbenchPresentation";
 import { darkPicture } from "@/features/drawings/presentation.ts";
@@ -31,16 +31,23 @@ function kindForPath(path: string): "Drawing" | "Diagram" {
 export function ResourceViewer(props: { path: string; svg: string; onClose: () => void }): React.ReactNode {
   const { path, svg, onClose } = props;
   const [focus, setFocus] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const { style: geometryStyle } = useWorkbenchGeometry();
+  const back = useEffectEvent(() => {
+    if (menuOpen) setMenuOpen(false);
+    else if (focus) setFocus(false);
+    else onClose();
+  });
   useEffect(() => {
-    window.dispatchEvent(new CustomEvent("elaborating:canvas-overlay:v1", { detail: { open: true, focused: focus } }));
-    const back = () => { if (focus) setFocus(false); else onClose(); };
     window.addEventListener("elaborating:canvas-back:v1", back);
     return () => {
       window.removeEventListener("elaborating:canvas-back:v1", back);
       window.dispatchEvent(new CustomEvent("elaborating:canvas-overlay:v1", { detail: { open: false, focused: false } }));
     };
-  }, [focus, onClose]);
+  }, []);
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent("elaborating:canvas-overlay:v1", { detail: { open: true, focused: focus } }));
+  }, [focus]);
   const [manualView, setManualView] = useState<ResourceView | null>(null);
   const [size, setSize] = useState({ width: 0, height: 0, aspect: 1 });
   const widthView = fitWidthView(size.width, size.height, size.aspect);
@@ -202,19 +209,12 @@ export function ResourceViewer(props: { path: string; svg: string; onClose: () =
         Read-only drawing. Drag or scroll to pan; pinch or Ctrl/Command-scroll to zoom.
         Use plus/minus, arrow keys, 0 to fit, or W to fit width when the canvas is focused. Escape closes.
       </DialogDescription>
-      <ActionMenu heading={<div>{path}<div className="font-normal">Read only</div></div>}
+      <ActionMenu open={menuOpen} onOpenChange={setMenuOpen}
+        heading={<div>{path}<div className="font-normal">Read only</div></div>}
         entries={[{ label: "Fit entire drawing", onSelect: fit }, { label: "Fit width", onSelect: () => setManualView(null) }]}
         trigger={<RoundIconButton label="Viewer actions"><MoreHorizontal /></RoundIconButton>} />
       <DialogClose render={<Button variant="ghost" className="rv-control" size="icon" aria-label="Close" title="Close (Esc)" />}><X /></DialogClose>
       </header>
-      <div className="rv-controls" role="group" aria-label={`${kind} viewer controls`}>
-        <Button variant="ghost" size="icon" className="rv-control" onClick={() => zoom('out')} aria-label="Zoom out" title="Zoom out (−)"><Minus /></Button>
-        <span className="rv-scale" role="status" aria-label={`Zoom ${percent} percent`} title="Zoom relative to Fit">{percent}%</span>
-        <Button variant="ghost" size="icon" className="rv-control" onClick={() => zoom('in')} aria-label="Zoom in" title="Zoom in (+)"><Plus /></Button>
-        <span className="rv-divider" aria-hidden="true" />
-        <Button variant="ghost" size="icon" className="rv-control" onClick={fit} aria-label="Fit" title="Fit entire drawing (0)"><Maximize /></Button>
-        <Button variant="ghost" size="icon" className="rv-control" onClick={() => setManualView(null)} aria-label="Fit width" title="Fit width (W)"><MoveHorizontal /></Button>
-      </div>
       <div
         ref={viewportRef}
         className="rv-viewport"
@@ -239,9 +239,19 @@ export function ResourceViewer(props: { path: string; svg: string; onClose: () =
           }}
         />
       </div>
-      <RoundIconButton className="rv-focus" label={focus ? "Exit full screen" : "Full screen"} onClick={() => setFocus(value => !value)}>
-        {focus ? <Minimize2 /> : <Maximize2 />}
-      </RoundIconButton>
+      <div className="rv-footer">
+        <div className="rv-controls" role="group" aria-label={`${kind} viewer controls`}>
+          <Button variant="ghost" size="icon" className="rv-control" onClick={() => zoom('out')} aria-label="Zoom out" title="Zoom out (−)"><Minus /></Button>
+          <span className="rv-scale" role="status" aria-label={`Zoom ${percent} percent`} title="Zoom relative to Fit">{percent}%</span>
+          <Button variant="ghost" size="icon" className="rv-control" onClick={() => zoom('in')} aria-label="Zoom in" title="Zoom in (+)"><Plus /></Button>
+          <span className="rv-divider" aria-hidden="true" />
+          <Button variant="ghost" size="icon" className="rv-control" onClick={fit} aria-label="Fit" title="Fit entire drawing (0)"><Maximize /></Button>
+          <Button variant="ghost" size="icon" className="rv-control" onClick={() => setManualView(null)} aria-label="Fit width" title="Fit width (W)"><MoveHorizontal /></Button>
+        </div>
+        <RoundIconButton className="rv-focus" label={focus ? "Exit full screen" : "Full screen"} onClick={() => setFocus(value => !value)}>
+          {focus ? <Minimize2 /> : <Maximize2 />}
+        </RoundIconButton>
+      </div>
       <div className="rv-hint" aria-hidden="true">Drag to pan · Pinch or Ctrl/⌘ scroll to zoom</div>
     </div>
   );

@@ -1,8 +1,10 @@
 /* A canvas dialog, deliberately independent of command-palette sizing. */
 .rv-dialog[data-slot="dialog-content"] {
-  inset: 12px;
-  width: calc(100dvw - 24px);
-  height: calc(100dvh - 24px);
+  inset: 0;
+  width: 100dvw;
+  height: 100dvh;
+  border: 0;
+  border-radius: 0;
   max-width: none;
   max-height: none;
   transform: none;
@@ -13,26 +15,48 @@
   padding: 0;
   overflow: hidden;
 }
-.rv-header {
-  flex: 0 0 56px;
+.rv-surface {
+  position: absolute;
+  inset: var(--fold-top, 0px) var(--fold-right, 0px) var(--fold-bottom, 0px) var(--fold-left, 0px);
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 0 8px 0 20px;
-  border-bottom: 1px solid var(--panel-border);
 }
-.rv-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  margin: 0;
-}
-.rv-controls {
+.rv-header, .rv-footer {
   position: absolute;
   z-index: 2;
-  bottom: max(16px, env(safe-area-inset-bottom));
-  left: 16px;
+  left: var(--control-left, 16px);
+  right: var(--control-right, 16px);
+  display: flex;
+  justify-content: space-between;
+  pointer-events: none;
+}
+.rv-header {
+  top: 0;
+  flex-direction: row-reverse;
+  align-items: flex-start;
+}
+.rv-header > button {
+  margin-top: var(--control-top-right, 16px);
+  pointer-events: auto;
+  background: var(--panel);
+  border-radius: 50%;
+}
+.rv-header > button:last-child { margin-top: var(--control-top-left, 16px); }
+/* Wrap the tools only when the actual pane can't fit both groups. The
+   fullscreen button stays in the same corner when the tools disappear. */
+.rv-footer {
+  bottom: 0;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  column-gap: 12px;
+}
+.rv-focus {
+  margin-left: auto;
+  margin-bottom: var(--control-bottom-right, 16px);
+  pointer-events: auto;
+}
+.rv-controls {
+  margin-bottom: var(--control-bottom-left, 16px);
+  pointer-events: auto;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -43,7 +67,7 @@
   color: var(--text);
   box-shadow: 0 2px 12px var(--shadow);
 }
-.rv-control { min-width: 40px; height: 40px; flex-shrink: 0; }
+.rv-control { width: 48px; min-width: 48px; height: 48px; flex-shrink: 0; }
 .rv-scale { min-width: 48px; text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; }
 .rv-divider { height: 20px; width: 1px; margin: 0 4px; background: var(--panel-border); }
 .rv-viewport {
@@ -78,7 +102,7 @@
 .rv-hint {
   position: absolute;
   bottom: 28px;
-  right: 24px;
+  right: calc(var(--control-right, 16px) + 64px);
   color: var(--muted);
   background: var(--panel);
   padding: 4px 8px;
@@ -86,20 +110,7 @@
   font-size: 12px;
   pointer-events: none;
 }
-@media (max-width: 640px) {
-  .rv-dialog[data-slot="dialog-content"] { inset: 0; width: 100dvw; height: 100dvh; border: 0; border-radius: 0; }
-  .rv-header { padding-top: env(safe-area-inset-top); flex-basis: calc(52px + env(safe-area-inset-top)); padding-left: 12px; }
-  .rv-controls { left: 50%; transform: translateX(-50%); }
-}
 @media (max-width: 800px) { .rv-hint { display: none; } }
 @media (prefers-reduced-motion: reduce) { .rv-dialog[data-slot="dialog-content"] { animation: none; transition: none; } }
-
-.rv-dialog[data-slot="dialog-content"] { inset: 0; width: 100dvw; height: 100dvh; border: 0; border-radius: 0; }
-.rv-surface { position: relative; flex: 1; min-height: 0; display: flex; }
-.rv-header { position: absolute; inset: var(--control-top-left, 16px) var(--control-right, 16px) auto var(--control-left, 16px); z-index: 3; padding: 0; border: 0; flex-direction: row-reverse; pointer-events: none; }
-.rv-header > button { pointer-events: auto; background: var(--panel); border-radius: 50%; }
-.rv-control { width: 48px; height: 48px; min-width: 48px; }
-.rv-controls { left: var(--control-left, 16px); bottom: calc(var(--control-bottom-left, 16px) + 60px); transform: none; max-width: calc(100% - 32px); }
-.rv-focus { position: absolute; z-index: 4; right: var(--control-right, 16px); bottom: var(--control-bottom-right, 16px); }
 .rv-surface[data-focus="true"] :is(.rv-header, .rv-controls, .rv-hint) { display: none; }
 .rv-surface[data-focus="true"] .rv-viewport { outline: none; }

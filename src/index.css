@@ -25,9 +25,9 @@ html:is([data-native-surface="1"], [data-native-chrome="1"]) [data-dotted-page]:
   border-width: var(--native-top, 0px) var(--native-right, 0px) var(--native-bottom, 0px) var(--native-left, 0px);
 }
 html[data-native-chrome="1"] .global-search-web-navigation { display: none; }
-/* Portals are outside the inset workbench. Center a scrolling dialog in
-   the visible area between UIKit's bar and the bottom safe area. */
-html[data-native-chrome="1"] [data-slot="dialog-content"] {
+/* Center scrolling dialogs between the native bars. The drawing viewer
+   occupies the full window and applies its own insets to the controls. */
+html[data-native-chrome="1"] [data-slot="dialog-content"]:not(.rv-dialog) {
   top: calc((100dvh + var(--native-top, 0px) - var(--native-bottom, 0px)) / 2);
   max-height: calc(100dvh - var(--native-top, 0px) - var(--native-bottom, 0px) - 24px);
 }
