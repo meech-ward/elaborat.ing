@@ -4,6 +4,15 @@ import { answerMobileFiles } from "./mobileFiles"
 const projectId = crypto.randomUUID()
 const scope = { key: crypto.randomUUID(), projectId, route: "/projects/" + projectId }
 
+test("inline file search counts Unicode scalars through the same 200-character boundary", () => {
+  const inventory = { visible: ["one.md"], drafts: [], open: mock((path: string) => path) }
+  const browse = (query: string) => answerMobileFiles({ action: "browse", key: scope.key, folder: "", query, offset: 0 }, scope, inventory)
+  const full = "🌍".repeat(200)
+  expect(browse(full)).toMatchObject({ rows: [], total: 0 })
+  expect(browse(full + "!")).toBeNull()
+  expect(browse("")).toMatchObject({ total: 1 })
+})
+
 test("the native project switcher pages the visible file names and includes open drafts", () => {
   const visible = Array.from({ length: 80 }, (_, i) => `Research/Entry ${i}.md`)
   const inventory = { visible, drafts: ["today.d2"], open: mock((path: string) => path) }

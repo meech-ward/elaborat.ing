@@ -93,6 +93,25 @@ final class Journeys: XCTestCase {
     capture("projects-arrived")
   }
 
+  private func openProjectSearch() -> XCUIElement {
+    let button = app.buttons["Search projects"].exists ? app.buttons["Search projects"] : app.buttons["Search"]
+    button.tap()
+    let field = app.searchFields["Search projects"]
+    XCTAssertTrue(field.waitForExistence(timeout: 8))
+    field.tap()
+    return field
+  }
+
+  private func resetSearch() {
+    // The integrated iPad toolbar keeps search inline without a Cancel button.
+    if UIDevice.current.userInterfaceIdiom == .pad, app.buttons["Clear text"].exists {
+      app.buttons["Clear text"].tap()
+      return
+    }
+    let button = app.buttons["close"].exists ? app.buttons["close"] : app.buttons["Cancel"]
+    button.tap()
+  }
+
   func testLibraryControls() throws {
     try fixture("library")
     let first = target("Field notes")
@@ -101,11 +120,7 @@ final class Journeys: XCTestCase {
     XCTAssertTrue(other.exists)
     XCTAssertGreaterThanOrEqual(first.frame.minY, app.navigationBars.firstMatch.frame.maxY - 1)
     capture("account-projects")
-    let searchButton = app.buttons["Search projects"].exists ? app.buttons["Search projects"] : app.buttons["Search"]
-    searchButton.tap()
-    let field = app.searchFields["Search projects"]
-    XCTAssertTrue(field.waitForExistence(timeout: 8))
-    field.tap()
+    let field = openProjectSearch()
     field.typeText("Field")
     XCTAssertTrue(other.waitForNonExistence(timeout: 6))
     XCTAssertTrue(first.isHittable)
@@ -120,8 +135,7 @@ final class Journeys: XCTestCase {
       }
       capture("account-rotated")
     }
-    let cancel = app.buttons["close"].exists ? app.buttons["close"] : app.buttons["Cancel"]
-    cancel.tap()
+    resetSearch()
     XCTAssertTrue(other.waitForExistence(timeout: 6))
     app.buttons["Filter projects"].tap()
     app.buttons["Work"].tap()
@@ -133,6 +147,69 @@ final class Journeys: XCTestCase {
     XCTAssertTrue(app.alerts["New project"].waitForExistence(timeout: 5))
     app.alerts.buttons["Cancel"].tap()
     XCTAssertTrue(first.isHittable)
+  }
+
+  func testClearingPendingProjectSearch() throws {
+    try checkPendingProjectSearch(useButton: false)
+  }
+
+  func testResettingPendingProjectSearch() throws {
+    try checkPendingProjectSearch(useButton: true)
+  }
+
+  private func checkPendingProjectSearch(useButton: Bool) throws {
+    func gardenWithStatus(_ status: String) -> XCUIElement {
+      app.descendants(matching: .any)
+        .matching(NSPredicate(format: "label == 'Garden plans' AND value == %@", "Owner · " + status))
+        .firstMatch
+    }
+    try fixture("library")
+    let garden = target("Garden plans")
+    let notes = target("Field notes")
+    XCTAssertTrue(garden.waitForExistence(timeout: 30))
+    XCTAssertTrue(notes.exists)
+    let field = openProjectSearch()
+    field.typeText("G")
+    XCTAssertTrue(gardenWithStatus("Updating").waitForExistence(timeout: 6))
+    if useButton {
+      resetSearch()
+    }
+    else {
+      field.typeText(XCUIKeyboardKey.delete.rawValue)
+    }
+    XCTAssertTrue(gardenWithStatus("Saved").waitForExistence(timeout: 10))
+    capture(useButton ? "reset-search" : "cleared-search")
+    XCTAssertTrue(notes.isHittable)
+    XCTAssertTrue(garden.isHittable)
+  }
+
+  func testProjectSearchLimit() throws {
+    try fixture("library")
+    let notes = target("Field notes")
+    XCTAssertTrue(notes.waitForExistence(timeout: 30))
+    checkSearchLimit(openProjectSearch(), list: "projects", first: notes)
+  }
+
+  func testFileSearchLimit() {
+    enter()
+    app.buttons["Search"].firstMatch.tap()
+    let field = app.searchFields["Search project files"]
+    XCTAssertTrue(field.waitForExistence(timeout: 8))
+    checkSearchLimit(field, list: "files", first: file("welcome.mdx"))
+  }
+
+  private func checkSearchLimit(_ field: XCUIElement, list: String, first: XCUIElement) {
+    field.typeText(String(repeating: "x", count: 201))
+    let notice = target("Use 200 characters or fewer.")
+    XCTAssertTrue(notice.waitForExistence(timeout: 10))
+    XCTAssertFalse(first.exists)
+    XCTAssertFalse(target("Try again").exists)
+    capture("\(list)-search-limit")
+    field.typeText(XCUIKeyboardKey.delete.rawValue)
+    XCTAssertTrue(target("No matching \(list)").waitForExistence(timeout: 10))
+    XCTAssertFalse(notice.exists)
+    resetSearch()
+    XCTAssertTrue(first.wait(for: \.isHittable, toEqual: true, timeout: 10))
   }
 
   func testProjectNotices() throws {
@@ -167,11 +244,7 @@ final class Journeys: XCTestCase {
     XCTAssertTrue(field.waitForExistence(timeout: 30), app.debugDescription)
     XCTAssertLessThan(field.frame.minY, garden.frame.minY)
     XCTAssertTrue(target("2 project invitations").exists)
-    let searchButton = app.buttons["Search projects"].exists ? app.buttons["Search projects"] : app.buttons["Search"]
-    searchButton.tap()
-    let search = app.searchFields["Search projects"]
-    XCTAssertTrue(search.waitForExistence(timeout: 8))
-    search.tap()
+    let search = openProjectSearch()
     search.typeText("e")
     let reordered = XCTNSPredicateExpectation(
       predicate: NSPredicate { _, _ in
@@ -1169,8 +1242,7 @@ final class Journeys: XCTestCase {
       XCTAssertEqual(search.value as? String, "welcome")
       XCTAssertFalse(file("sketch.excalidraw").exists)
       capture("browser-rotated")
-      let cancel = app.buttons["close"].exists ? app.buttons["close"] : app.buttons["Cancel"]
-      cancel.firstMatch.tap()
+      resetSearch()
       XCTAssertTrue(file("sketch.excalidraw").waitForExistence(timeout: 8))
     }
   }

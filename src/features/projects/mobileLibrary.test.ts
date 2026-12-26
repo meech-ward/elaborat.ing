@@ -22,6 +22,18 @@ const initialState = (): LibraryState => ({
   entries: [...entries], offline: false, loaded: true, invitations: [], deleted: [], syncing: [],
 })
 
+test("inline project search accepts 200 Unicode scalars and retains the last valid query on rejection", async () => {
+  const home = harness({ kind: "account", online: true, state: initialState(), error: null, open: async () => {}, create: async () => {} })
+  const scope = home.state()!.scope
+  const search = (query: string) => home.send({ id: crypto.randomUUID(), scope, action: "search", query, offset: 0 })
+  const full = "🌍".repeat(200)
+  expect((await search(full)).ok).toBe(true)
+  expect((await search(full + "!")).ok).toBe(false)
+  expect(home.state()?.query).toBe(full)
+  expect((await search("")).ok).toBe(true)
+  expect(home.state()?.total).toBe(entries.length)
+})
+
 test("the active account's projection keeps roles, pages, cached-only access and route ownership", async () => {
   const state = initialState()
   const opened: string[] = []

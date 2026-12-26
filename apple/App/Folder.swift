@@ -82,7 +82,8 @@ final class Folder: UIViewController {
 
   private func render() {
     // Refreshing this list only clears errors from the list itself.
-    let message = problem ?? status?.error
+    let notice = searchLimitNotice(for: query)
+    let message = notice == nil ? problem ?? status?.error : nil
     let key = catalog.flatMap { $0.canCreate == true ? $0.key.wire : nil } ?? ""
     files.update(
       .init(
@@ -93,15 +94,16 @@ final class Folder: UIViewController {
         total: listing.total,
         createKey: key,
         canManage: catalog?.canManage == true,
-        busy: creating || organizing || loading != nil || (catalog == nil && message == nil),
-        error: message
+        busy: creating || organizing || loading != nil || (catalog == nil && message == nil && notice == nil),
+        error: message,
+        emptyMessage: notice
       )
     )
   }
 
   func refresh(more: Bool = false, force: Bool = false) {
     guard isViewLoaded else { return }
-    guard let catalog else {
+    guard let catalog, searchLimitNotice(for: query) == nil else {
       loading?.cancel()
       loading = nil
       activeKey = nil
@@ -163,9 +165,9 @@ final class Folder: UIViewController {
       else {
         workspace.navigation?.openFile(row.path, project: project)
       }
-    case .search(let id):
-      guard id != query, id.utf16.count <= 200 else { return }
-      query = id
+    case .search(let text):
+      guard text != query else { return }
+      query = text
       listing = FileListing()
       loadingMore = false
       refresh(force: true)

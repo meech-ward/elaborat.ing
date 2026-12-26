@@ -72,7 +72,14 @@ and WebKit parity checks. `save-continuity.spec.ts` checks the desktop sidebar,
 tabs and preview during local saves and background sync; the library's unit
 checks also cover another browser tab updating the shared local database.
 
-On iPhone, the shell subscribes to incoming URLs before reading both the
+In the Swift app, [the scene delegate](../apple/App/App.swift) checks
+incoming links at launch before considering a restored project path.
+Each window owns a navigation stack. A link to a project open in another
+window goes to [that window](../apple/App/ProjectWindows.swift).
+A running workbench receives the link through the shared router and its
+departure checks. Account callbacks are excluded from scene restoration.
+
+In the older Expo iPhone app, the shell subscribes to incoming URLs before reading both the
 cold launch URL and the one Expo retained while JavaScript was starting.
 A newer live link takes precedence. The trusted destination can replace
 the first loading page, and callbacks from the replaced web view are
@@ -88,14 +95,17 @@ sandbox's existing permissions.
 
 ### iOS and Android comment sheet
 
-In the candidate app and web workbench, selecting text in a saved project
-note and choosing Comment opens a React Native sheet. It can post, reply,
+In a saved project note, selecting text and choosing Comment opens the
+[SwiftUI discussion sheet](../apple/App/Comments.swift) in the Swift app.
+UIKit hosts the sheet and the [text field](../apple/App/CommentField.swift).
+The Expo clients use the [React Native sheet](../mobile/src/CommentSheet.tsx).
+The browser keeps its web panel. Each native sheet can post, reply,
 receive changes to the thread and reveal the passage in the existing editor.
 The editor keeps the anchor and saved file revision. It checks the active
 account, route and permissions when it receives a command. The phone reuses
 the same submission ID and text after an uncertain send. Both composers
 use the same Unicode length rule.
-[Shared contract](../shared/commentContract.ts) · [Workbench adapter](../src/features/comments/mobileComments.ts) · [Native sheet](../mobile/src/CommentSheet.tsx)
+[Shared contract](../shared/commentContract.ts) · [Workbench adapter](../src/features/comments/mobileComments.ts)
 
 More actions opens the full comments panel. The full panel also handles the
 discussion list, link discussions, resolved threads, discussions already
@@ -108,7 +118,7 @@ ships as a compatible web release and an iPhone binary. The [validation
 record](../mobile/README.md#validation-record) tracks the separate browser,
 installed-app and physical-device results.
 
-### iPhone library, source and sync
+### iPhone and iPad library, source and sync
 
 The native project library reads the same account's project list as Home. It
 shows categories and filters titles. The Swift app pages through results. The
@@ -121,7 +131,14 @@ project titles, file names and document contents through the existing
 access-controlled services. Offline search uses cached titles and
 file names. File search and deep links enter the same guarded router.
 Returning from a search result restores its query and scroll position. Query
-changes replace the search entry rather than adding back destinations.
+changes replace the search entry without adding back destinations.
+
+Inline search stays in the Projects or folder list. Clearing the field or
+tapping Cancel restores the list even if WebKit has yet to return the
+first filtered page. Both lists accept 200 Unicode scalars, matching the
+shared search commands. A longer query stays editable and replaces the
+rows with a length notice until the query is shortened or cleared.
+[Search checks](../apple/UITests/Journeys.swift) cover all three actions.
 
 UIKit owns the Projects navigation stack, bar, menus and interactive
 back gesture. The Swift project folder uses the native Add menu and Files picker.
@@ -215,7 +232,11 @@ configuration and a registration and sign-in on a supported Android device.
    the shell, runs its tests and exports both native JS bundles. It runs
    phone-sized touch Chromium and WebKit against the candidate production
    web build. The desktop and server jobs continue to exercise the broader
-   shared feature suites. Changes to the mobile app or its shared contracts also trigger an unsigned
+   shared feature suites. The Swift job checks formatting, decodes sample
+   responses from the web adapter, tests WorkspaceKit in Debug and Release
+   and builds for the simulator and device without signing. Installed
+   journeys and [signed export checks](../apple/README.md) run separately.
+   Changes to the Expo app or its shared contracts also trigger an unsigned
    physical iPhone Release archive and an arm64 Android Release compilation. CI retains its development-signed APK for
    testing for seven days. [CI](../.github/workflows/ci.yml) · [Phone journeys](../tests/mobile/workbench.spec.ts)
 4. **Exercise native changes on installed builds.** For changes to auth,
@@ -266,10 +287,14 @@ against disposable databases and runs the complete database test suite.
 
 ## When to move a screen to native
 
-### Proposed direction for iPhone
+### Current iPhone and iPad implementation
 
-The candidate ships its project list, source input and note discussion sheet
-as React Native screens. The shared workbench owns the rich editors and sync.
+The Swift candidate uses UIKit for Projects, folder lists, search,
+navigation, menus and system presentation. SwiftUI hosts the discussion
+and reading controls. The workbench in WKWebView owns Source, Rendered,
+drawings, diagrams, draft persistence and sync. Switching editor mode
+keeps the same native controller. The [Apple delivery record](apple-delivery.md)
+tracks the current build and which checks still require hardware.
 Moving the sync engine to native storage is a separate decision once a full
 workspace must run independently of WebKit. Web releases can reach the current workbench
 through its existing update flow. A new native screen has its own release
@@ -278,25 +303,27 @@ corresponding web feature.
 
 | Area | Keep one implementation of | Where iPhone can use native UI or storage |
 | --- | --- | --- |
-| Project library and sync | Account partitions, version checks, idempotent saves, retries and conflict resolution | A React Native project list and a SQLite implementation of the existing [transactional storage interface](../src/features/project-storage/database.ts). Inject locking, hashing, file bytes and lifecycle notifications into the [sync engine](../src/features/project-storage/sync.ts). |
+| Project library and sync | Account partitions, version checks, idempotent saves, retries and conflict resolution | [UIKit Projects](../apple/App/Projects.swift) displays the shared library. The [sync engine](../src/features/project-storage/sync.ts) still uses the web store. Swift reads the previous SQLite journal for upgrade recovery. |
 | Comments | Permissions, threading, replies and the mapping from selected text to a saved source revision | Display the thread in a native sheet. The existing controller coordinates selection and reveal. The comment store reads threads and sends mutations. [Controller](../src/features/comments/controller.ts) · [Store](../src/features/comments/store.ts) |
-| Source and rendered editing | Original Markdown/MDX, source ranges, edit transactions, one undo history, embedded-file sessions and custom-code isolation | Trial a phone source editor against the [source buffer](../src/features/source/sourceBuffer.ts). Keep complex rendered MDX and the Excalidraw and D2 surfaces in bounded editor views while validating touch, selection, composition and drawing fidelity. |
+| Source and rendered editing | Original Markdown/MDX, source ranges, edit transactions, one undo history, embedded-file sessions and custom-code isolation | [The native editor controller](../apple/App/Editor.swift) owns chrome, safe areas and keyboard clearance. The workbench edits the [source buffer](../src/features/source/sourceBuffer.ts) in place. |
 | Google Docs export | One validated document snapshot, asset graph and [DOCX exporter](../src/features/exports/googleDocsExport.ts) | Use Files and the system share sheet for delivery. Keep DOM-dependent component rendering in its isolated renderer. Direct publishing to a Google account and simultaneous document editing are separate features. |
 
 Google described sharing business logic in Docs for web, Android and iOS
 using Kotlin Multiplatform. Notion described gradually adopting native Home,
 Search and persistent data access while continuing to render pages with web
 technology. These precedents support choosing a boundary per feature.
-TypeScript fits elaborat.ing's existing models and React Native runtime.
+The shared TypeScript runs in the workbench on all three platforms.
 [Google engineering](https://android-developers.googleblog.com/2024/05/android-support-for-kotlin-multiplatform-to-share-business-logic-across-mobile-web-server-desktop.html)
 · [Notion engineering](https://www.notion.com/blog/notion-on-android-is-now-more-than-twice-as-fast-to-launch)
 
-### Implementation sequence
+### Original implementation sequence
 
-This sequence records the original order and the criteria for each step.
-The local iPhone build includes the native library, source field and comment
-sheet. A physical iPhone launched the signed Release build and opened the
-sign-in form and the guest welcome note through incoming links. iOS also opened a production HTTPS project link in the app, where a native source edit survived a cold restart. The
+This sequence records the earlier Expo work and the criteria for each step.
+The December 2 iPhone build included the native library, source field and
+comment sheet. A physical iPhone launched the signed Release build and
+opened the sign-in form and the guest welcome note through incoming links.
+iOS also opened a production HTTPS project link in the app, where a native
+source edit survived a cold restart. The
 [device record](../mobile/README.md#december-2-production-iphone-acceptance) lists
 the remaining checks. Moving the workbench’s full offline store to SQLite
 is conditional on the need described in step 4.
@@ -354,9 +381,8 @@ would need to pass these same cases before replacing that surface.
 [Rendered edit mapping](../src/features/rendered/fluidProjection.ts) · [Embedded documents](embedded-documents.md)
 
 **4. Revisit sync ownership only if native screens need independent
-offline access.** This is a future option. If adopted, run the shared
-TypeScript engine in React Native and supply SQLite through the existing
-transaction interface. Have one owner
+offline access.** This is a future option. A replacement store must
+implement the existing transaction interface. Have one owner
 per installation for refreshing the session and draining pending saves.
 On reconnect or return to the foreground, recheck access and the server
 revision. A sleeping phone can miss change notifications.

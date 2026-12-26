@@ -47,6 +47,9 @@ xcodebuild -project UITests/Journeys.xcodeproj -scheme Journeys \
   -destination "platform=iOS,id=$DEVICE_ID" DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
   -parallel-testing-enabled NO test \
   -skip-testing:Journeys/Journeys/testLibraryControls \
+  -skip-testing:Journeys/Journeys/testClearingPendingProjectSearch \
+  -skip-testing:Journeys/Journeys/testResettingPendingProjectSearch \
+  -skip-testing:Journeys/Journeys/testProjectSearchLimit \
   -skip-testing:Journeys/Journeys/testProjectNotices \
   -skip-testing:Journeys/Journeys/testAccountChangeDuringSearch \
   -skip-testing:Journeys/Journeys/testWorkspaceStartupRetry \
@@ -54,6 +57,8 @@ xcodebuild -project UITests/Journeys.xcodeproj -scheme Journeys \
   -skip-testing:Journeys/Journeys/testCommentAccessibility \
   -skip-testing:Journeys/Journeys/testCommentCaret \
   -skip-testing:Journeys/Journeys/testCommentRotation \
+  -skip-testing:Journeys/Journeys/testOfflineCommentDraft \
+  -skip-testing:Journeys/Journeys/testLongCommentDraft \
   -skip-testing:Journeys/Journeys/testCommentRetry
 ```
 
@@ -77,9 +82,12 @@ xcrun devicectl device install app --device "$DEVICE_ID" \
 The builder stages a separate source copy and the lab's loopback-only
 server outside the release project. Only the QA bundle can select this
 origin. The library, slow library and comment fixtures use synthetic
-accounts. Run `testLibraryControls`, `testProjectNotices`, `testAccountChangeDuringSearch`,
+accounts. Run `testLibraryControls`, `testClearingPendingProjectSearch`,
+`testResettingPendingProjectSearch`, `testProjectSearchLimit`,
+`testProjectNotices`, `testAccountChangeDuringSearch`,
 `testWorkspaceStartupRetry`, `testLateLibraryStaysOnProjects`,
-`testCommentAccessibility`, `testCommentCaret`, `testCommentRotation`
+`testCommentAccessibility`, `testCommentCaret`, `testCommentRotation`,
+`testOfflineCommentDraft`, `testLongCommentDraft`
 and `testCommentRetry` on that installation. The accessibility audit covers
 the composer and the posted discussion. The caret test checks insertion
 and replacement after reopening a draft. Use the software keyboard for
@@ -93,6 +101,12 @@ The hosted QA variant omits those fixture pages. The slow library waits
 18 seconds to check that the initial loading hint clears without an alert
 or a navigation change. The account change fixture reorders the matching
 rows and replaces the account before the selected project's reply arrives.
+For pending search, the fixture delays the first result for “G”. Delete
+that letter or use the native button while Garden plans says Updating.
+Use Cancel on iPhone or Clear text in the integrated iPad search field.
+Both projects must be available when the status returns to Saved. Run
+`testFileSearchLimit` in the guest workspace as well. Both search limits
+should allow correction in place.
 The notice test opens Manage projects twice. Clearing the invitations leaves
 the deletion notice visible. Dismissing that notice removes the row. The
 fixture only changes the counts. The phone browser test opens the exported

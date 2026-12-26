@@ -141,14 +141,14 @@
     "delivery": "native",
     "surfaces": ["apple/App/Folder.swift", "apple/App/FolderActions.swift", "apple/App/MoveLocation.swift", "src/features/workbench/mobileFileActions.ts", "mobile/src/FileSwitcher.tsx", "mobile/src/fileList.ts", "src/features/workbench/mobileFiles.ts", "src/features/workbench/mobileWorkspaceInput.ts"],
     "checks": ["tests/mobile/apple-workbench.spec.ts", "src/features/workbench/mobileFileActions.test.ts", "tests/mobile/source.spec.ts", "mobile/src/fileList.test.ts", "src/features/workbench/mobileFiles.test.ts", "tests/browser/focus.spec.ts"],
-    "deviceCheck": "On the Swift host run testFileManagement in apple/UITests/Journeys.swift. Verify import from Files, collision refusal and cancelled deletion. From a project, open Files, filter by a nested path, and select a match. Confirm the shared editor opens the selected file while preserving the previous tab's draft."
+    "deviceCheck": "On the Swift host run testFileManagement and testFileSearchLimit in apple/UITests/Journeys.swift. Shorten a 201-character search by one and confirm the limit notice clears. Verify import from Files, collision refusal and cancelled deletion. From a project, open Files, filter by a nested path, and select a match. Confirm the shared editor opens the selected file while preserving the previous tab's draft."
   },
   {
     "name": "iPhone project library",
     "delivery": "native",
     "surfaces": ["apple/App/Projects.swift", "shared/libraryContract.ts", "mobile/src/LibraryScreen.tsx", "src/features/projects/mobileLibrary.ts"],
     "checks": ["mobile/src/libraryPages.test.ts", "tests/browser/project-categories.spec.ts", "tests/mobile/library.spec.ts", "src/features/projects/mobileLibrary.test.ts", "mobile/src/librarySession.test.ts"],
-    "deviceCheck": "Run testLateLibraryStaysOnProjects with the Swift guest fixtures and verify a delayed list replaces the inline retry without leaving Projects. Open the local project signed out. Sign in, create and open a project, scroll to load more projects, filter a category, then use Manage to edit its members and categories. Verify the library after returning from another app."
+    "deviceCheck": "Run testLateLibraryStaysOnProjects with the Swift guest fixtures. Verify a delayed list replaces the inline retry. Run testClearingPendingProjectSearch, testResettingPendingProjectSearch and testProjectSearchLimit. Clearing or cancelling a pending search must restore the full list. Rotate during testLibraryControls on iPad mini. Open the local project signed out. Sign in, create and open a project, scroll to load more projects, filter a category, then use Manage to edit its members and categories. Verify the library after returning from another app."
   },
   {
     "name": "iPhone source editor and typing recovery",

@@ -20,6 +20,10 @@ final class Projects: UITableViewController, UISearchResultsUpdating, UISearchCo
   private var items: [Item] = []
   private var request: Task<Void, Never>?
   private var filtering: Task<Void, Never>?
+  // Clearing or cancelling can happen before WebKit returns the first results.
+  // Compare edits with the last request, even when its query is empty.
+  private var pendingQuery: String?
+  private var currentQuery: String { pendingQuery ?? page?.query ?? "" }
   private var loading = UIActivityIndicatorView(style: .medium)
   private var navigation: Navigation? { workspace.navigation }
 
@@ -66,6 +70,7 @@ final class Projects: UITableViewController, UISearchResultsUpdating, UISearchCo
     request = nil
     filtering?.cancel()
     filtering = nil
+    pendingQuery = nil
     page = nil
     items = []
     search.isActive = false
@@ -99,12 +104,17 @@ final class Projects: UITableViewController, UISearchResultsUpdating, UISearchCo
       request = nil
       filtering?.cancel()
       filtering = nil
+      pendingQuery = nil
     }
     page = next
-    if !search.isActive && search.searchBar.text != next.query { search.searchBar.text = next.query }
+    if pendingQuery == next.query { pendingQuery = nil }
+    if !search.isActive && pendingQuery == nil && search.searchBar.text != next.query {
+      search.searchBar.text = next.query
+    }
     updateButtons(next)
-    items = []
     navigationItem.prompt = next.offline ? "Offline" : nil
+    if showSearchLimitIfNeeded() { return }
+    items = []
     if let error = next.error {
       items += [.message(error), .retry]
     }
@@ -226,7 +236,7 @@ final class Projects: UITableViewController, UISearchResultsUpdating, UISearchCo
 
   func updateSearchResults(for searchController: UISearchController) {
     guard !transfer.pending else { return }
-    guard searchController.isActive, let page, page.query != (searchController.searchBar.text ?? "") else { return }
+    guard searchController.isActive, let page, currentQuery != (searchController.searchBar.text ?? "") else { return }
     filter(category: page.category)
   }
 
@@ -239,22 +249,32 @@ final class Projects: UITableViewController, UISearchResultsUpdating, UISearchCo
       navigationItem.searchController = nil
       refreshActions()
     }
-    if let page, navigationController?.topViewController === self, !page.query.isEmpty {
+    if let page, navigationController?.topViewController === self, !currentQuery.isEmpty {
       filter(category: page.category, query: "")
     }
+  }
+
+  private func showSearchLimitIfNeeded() -> Bool {
+    guard let notice = searchLimitNotice(for: currentQuery) else { return false }
+    loading.stopAnimating()
+    items = [.message(notice)]
+    tableView.reloadData()
+    return true
   }
 
   private func filter(category: UUID?, query: String? = nil, offset: Int = 0) {
     guard let page else { return }
     let text = query ?? search.searchBar.text ?? ""
-    guard text.utf16.count <= 200 else { return }
+    filtering?.cancel()
+    pendingQuery = text
+    if showSearchLimitIfNeeded() { return }
     var input: [String: Any] = ["action": "search", "query": text, "offset": offset]
     input["category"] = category?.wire ?? NSNull() as Any
-    filtering?.cancel()
     filtering = Task { [weak self, workspace] in
       do { _ = try await workspace.command("library", scope: page.scope, input) }
       catch {
         guard let self, !Task.isCancelled, self.page?.scope == page.scope else { return }
+        pendingQuery = nil
         navigation?.showProblem(error.localizedDescription)
       }
     }

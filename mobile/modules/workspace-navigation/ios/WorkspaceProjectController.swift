@@ -44,6 +44,7 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
     let createKey: String
     let canManage, busy: Bool
     let error: String?
+    var emptyMessage: String? = nil
   }
 
   enum Action {
@@ -90,6 +91,7 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
   private var hasMore = false
   private var busy = false
   private var error: String?
+  private var emptyMessage: String?
   private var query = ""
   private var hasQuery: Bool { !query.isEmpty }
   private var applyingState = false
@@ -243,6 +245,7 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
     }
     updateButtons()
     error = data.error
+    emptyMessage = data.emptyMessage
     navigationItem.prompt = rows.isEmpty ? nil : error
     hasMore = rows.count < data.total
     if !search.isActive && search.searchBar.text != query {
@@ -321,7 +324,7 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
 
   private func emptyRow() -> UITableViewCell {
     let cell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
-    let message = error ?? (hasQuery ? "No matching files" : "No files in this folder")
+    let message = error ?? emptyMessage ?? (hasQuery ? "No matching files" : "No files in this folder")
     var content = cell.defaultContentConfiguration()
     content.textProperties.numberOfLines = 0
     content.secondaryTextProperties.numberOfLines = 0
