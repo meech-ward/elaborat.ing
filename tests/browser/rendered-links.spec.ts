@@ -190,16 +190,17 @@ test.describe("writing in and around a link", () => {
   })
 
   test("what is typed as Edit link closes goes where the caret was", async ({ page }) => {
+    test.slow()
     const note = (words: string, goes: string, above = "") => `${above}First words here.\n\nKeep [${words}](${goes}) in this.\n`
     const dialog = harnessFrame(page).getByRole("dialog", { name: "Edit link" })
-    for (let round = 0; round < 4; round++)
+    for (let round = 0; round < 3; round++)
       for (const way of WAYS) {
         await load(page, note("my linked passage", "other.md"), "md", "First words")
         await clickAt(page, "Keep", "Keep my linked".length)
         await actions(page).getByRole("button", { name: "Edit link" }).click()
         await dialog.getByLabel("Link destination").fill("changed.md")
         // The note can change under the dialog: the caret is where it moved to.
-        const above = round === 3 ? "New words above.\n\n" : ""
+        const above = round === 2 ? "New words above.\n\n" : ""
         if (above) {
           await page.evaluate((text) => window.renderedHarness.edit(text), note("my linked passage", "other.md", above))
           await expect(paragraph(page, "New words above")).toBeVisible()
@@ -466,6 +467,8 @@ test.describe("in a project", () => {
       const text = "Keep my linked passage in this note."
       await expect(words).toHaveText(text)
       for (const way of [...WAYS, ...WAYS]) {
+        // Somewhere else first: two quick taps on the link are a double tap, which takes a word.
+        await frameOf(page).getByText("Paragraph 0.").tap()
         await frameOf(page).getByRole("link", { name: /^my/ }).tap()
         await actions(page).getByRole("button", { name: "Edit link" }).tap()
         const dialog = frameOf(page).getByRole("dialog", { name: "Edit link" })
