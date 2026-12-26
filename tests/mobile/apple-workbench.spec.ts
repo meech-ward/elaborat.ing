@@ -729,7 +729,7 @@ test("Source exposes the current line and total as one accessible gutter", async
   await expect.poll(header).toMatchObject({ scope, dirty: false })
 })
 
-test("a short Source note keeps its line numbers aligned when only the native inset changes", async ({ page }) => {
+test("a short Source note keeps its line numbers aligned across insets and Dynamic Type changes", async ({ page }) => {
   const fake = await fakeSupabase(page, { origin: phoneBackend })
   const id = crypto.randomUUID()
   const owner = fake.server.remote(person.id)
@@ -740,8 +740,8 @@ test("a short Source note keeps its line numbers aligned when only the native in
   await page.setViewportSize({ width: 375, height: 772 })
   await page.goto(phoneOrigin + "/projects/" + id + "/Trees.md")
   const safe = { top: 32, bottom: 20, left: 0, right: 0 }
-  const inset = (top: number) => send(page, "geometry", {
-    ...safe, safe, top, restingTop: top, width: 375, height: 772, textScale: 1, regions: [],
+  const inset = (top: number, textScale = 1) => send(page, "geometry", {
+    ...safe, safe, top, restingTop: top, width: 375, height: 772, textScale, regions: [],
   })
   const header = () => report(page, "chrome-state")
   await expect.poll(header).toMatchObject({ path: "Trees.md" })
@@ -765,6 +765,14 @@ test("a short Source note keeps its line numbers aligned when only the native in
   await send(page, "editor", { scope, id: "focus" })
   await aligned(102)
   await inset(53)
+  await aligned(69)
+  await expect(number).toHaveCSS("font-size", "12px")
+  await inset(53, 2)
+  await expect(line).toHaveCSS("font-size", "32px")
+  await expect(number).toHaveCSS("font-size", "24px")
+  await aligned(69)
+  await inset(53)
+  await expect(number).toHaveCSS("font-size", "12px")
   await aligned(69)
   await expect.poll(header).toMatchObject({ scope, dirty: false })
 })
