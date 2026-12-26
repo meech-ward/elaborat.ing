@@ -27,9 +27,15 @@ const { paragraph, object, inline_object, hard_break, list_item, bullet_list, or
 const { code, link } = fluidSchema.marks;
 const isList = (node: PMNode) => node.type === bullet_list || node.type === ordered_list;
 
+/** What was read last in each format. A paste looks at the same text a few times, and a long one takes a while to read. */
+const lastRead = new Map<DocumentFormat, { source: string; tree: Ast }>();
 const parse = (source: string, format: DocumentFormat): Ast => {
+  const last = lastRead.get(format);
+  if (last?.source === source) return last.tree;
   const parser = unified().use(remarkParse).use(remarkGfm);
-  return (format === "mdx" ? parser.use(remarkMdx) : parser).parse(source) as Ast;
+  const tree = (format === "mdx" ? parser.use(remarkMdx) : parser).parse(source) as Ast;
+  lastRead.set(format, { source, tree });
+  return tree;
 };
 /** Visits `node` and what it holds, but not what is in a node for which `visit` gives false. */
 const walk = (node: Ast, visit: (node: Ast, parent?: Ast) => boolean | void, parent?: Ast) => {
@@ -702,6 +708,7 @@ export async function pasteMarkdown(
     source = projection.text.replace("\ufeff", "").trim() ? withoutProperties(tidied) : tidied;
     if (as === "either") source = isMarkdown(source, components.catalog) ? withDashes(source) : null;
     source &&= noteSource(source, format, components.catalog);
+    lastRead.clear();
   }
   const made = source === null ? null : await putSource(source, false).catch(() => null);
   const result = made ?? (await putSource(tidied.split(/\s*\n\s*/).map((line) => lineSource(line.trim(), format)).join("\n\n"), true));

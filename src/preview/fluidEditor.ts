@@ -23,12 +23,13 @@ import {
   wrapInList,
 } from "prosemirror-schema-list";
 import { DOMParser, DOMSerializer, Fragment, Mark, Slice, type Node as PMNode, type ParseOptions } from "prosemirror-model";
-import { dropPoint, Mapping, ReplaceStep, Step, Transform } from "prosemirror-transform";
+import { dropPoint, ReplaceStep, Step, Transform, type Mapping } from "prosemirror-transform";
 import { dropCursor } from "prosemirror-dropcursor";
 import { fluidSchema } from "../features/rendered/fluidSchema";
 import {
   addsOnlyEmptyLines,
   afterHeldBreak,
+  asOneStep,
   awaitsText,
   codeFenceOpener,
   emptyListBackspace,
@@ -41,9 +42,11 @@ import {
   listItemDelete,
   keepingEmptyParagraphs,
   endingBreak,
+  enterOver,
   headingFrom,
   taskFrom,
   lineBreakEnter,
+  listsJoined,
   loneSpaces,
   nestedStartEnter,
   quoteStartEnter,
@@ -58,7 +61,7 @@ import { opensFormatting } from "../features/document/formattingMarks";
 import { textBeside } from "./blankClick";
 import { shownIn } from "./copyHtml";
 import { copiedText } from "../features/rendered/copyMarkdown";
-import { changeTo, openingSpaces, rebaseSteps, sameMarkdownForm } from "../features/rendered/nearestForm";
+import { changeTo, openingSpaces, rebaseSteps, textBefore } from "../features/rendered/nearestForm";
 import type { DocumentFormat } from "../features/document";
 import type {
   RenderAckMessage,
@@ -629,28 +632,30 @@ export class FluidEditor {
                 }
                 return true;
               },
-              // Enter at the start of a heading puts an empty paragraph above
-              // it and keeps the caret in the heading, as Enter at the start
-              // of a paragraph does: one new block, written as blank lines,
-              // where splitting would leave an empty heading to change back.
-              (state, dispatch) => {
-                const { $from, empty } = state.selection;
-                if (
-                  !empty ||
-                  $from.depth !== 1 ||
-                  $from.parentOffset !== 0 ||
-                  $from.parent.type !== nodes.heading ||
-                  !$from.parent.content.size
-                )
-                  return false;
-                dispatch?.(state.tr.insert($from.before(), nodes.paragraph.create()).scrollIntoView());
-                return true;
-              },
-              quoteStartEnter,
-              nestedStartEnter,
-              emptyNestedItemEnter,
-              lineBreakEnter(splitText),
-              splitText,
+              enterOver(chainCommands(
+                // Enter at the start of a heading puts an empty paragraph above
+                // it and keeps the caret in the heading, as Enter at the start
+                // of a paragraph does: one new block, written as blank lines,
+                // where splitting would leave an empty heading to change back.
+                (state, dispatch) => {
+                  const { $from, empty } = state.selection;
+                  if (
+                    !empty ||
+                    $from.depth !== 1 ||
+                    $from.parentOffset !== 0 ||
+                    $from.parent.type !== nodes.heading ||
+                    !$from.parent.content.size
+                  )
+                    return false;
+                  dispatch?.(state.tr.insert($from.before(), nodes.paragraph.create()).scrollIntoView());
+                  return true;
+                },
+                quoteStartEnter,
+                nestedStartEnter,
+                emptyNestedItemEnter,
+                lineBreakEnter(splitText),
+                splitText,
+              )),
             )),
             ArrowUp: lineBeyond(-1),
             ArrowDown: lineBeyond(1),
@@ -1192,6 +1197,8 @@ export class FluidEditor {
     }
     const spaces = loneSpaces(tr.before, tr.doc);
     if (spaces) tr.delete(spaces.from, spaces.to);
+    const lists = listsJoined(tr.before, tr.doc);
+    if (lists) tr = this.remade(tr, lists.doc, tr.selection.map(lists.doc, lists.mapping));
     tr = this.spaced(tr);
     let before = selectionOf(this.view.state);
     let steps: readonly Step[] = tr.steps;
@@ -1536,14 +1543,20 @@ export class FluidEditor {
     if (returned?.doc === tr.before && !returned.over && tr.mapping.map(returned.pos) === grown) this.returned = { ...returned, doc: tr.doc, pos: grown };
     if (dropped?.doc !== tr.before || this.view.composing) return tr;
     const at = tr.mapping.map(dropped.pos), $at = tr.doc.resolve(at);
-    const beside = (from: number) => from >= 0 && from < $at.parent.content.size && /\S/.test($at.parent.textBetween(from, from + 1, undefined, (leaf) => (leaf.type === fluidSchema.nodes.hard_break ? "\n" : "\ufffc")));
-    if (!$at.parent.isTextblock || !beside($at.parentOffset - 1) || !beside($at.parentOffset)) return tr;
-    const next = this.view.state.tr;
-    for (const step of changeTo(tr.before, new Transform(tr.doc).insert(at, dropped.spaces).doc).steps) next.step(step);
+    // Between two words.
+    const after = $at.parentOffset < $at.parent.content.size ? textBefore(tr.doc, at + 1) : "";
+    if (!/\S/.test(textBefore(tr.doc, at)) || !/\S/.test(after)) return tr;
+    const { doc } = new Transform(tr.doc).insert(at, dropped.spaces);
     const { anchor, head } = tr.selection, place = (position: number) => (position > at ? position + dropped.spaces.size : position);
-    next.setSelection(TextSelection.create(next.doc, place(anchor), place(head))).setStoredMarks(tr.storedMarks);
-    for (const key of ["uiEvent", "fluidSyntax"]) if (tr.getMeta(key) !== undefined) next.setMeta(key, tr.getMeta(key));
+    const next = this.remade(tr, doc, TextSelection.create(doc, place(anchor), place(head)));
     if (grown === at) this.returned = { doc: next.doc, pos: at, spaces: dropped.spaces, over: false };
+    return next;
+  }
+
+  /** `tr` as one step to `doc` instead, with `selection` in it, and with all else `tr` says. */
+  private remade(tr: Transaction, doc: PMNode, selection: Transaction["selection"]): Transaction {
+    const next = asOneStep(this.view.state, doc, selection).setStoredMarks(tr.storedMarks);
+    for (const key of ["uiEvent", "fluidSyntax"]) if (tr.getMeta(key) !== undefined) next.setMeta(key, tr.getMeta(key));
     return tr.scrolledIntoView ? next.scrollIntoView() : next;
   }
 
@@ -1670,25 +1683,17 @@ export class FluidEditor {
     let next = doc;
     let mapping: Mapping;
     if (redone) {
-      let at = 0, asShown = false;
+      let at = 0;
       for (const op of this.queue) {
         const first = at;
         at += op.steps.length;
-        if (asShown) continue;
-        op.before = mapSelection(op.before, redone.mapping(first));
-        // A word typed before the spaces Markdown dropped at the start of a
-        // line: it can have them now, so what is on screen stays as it is.
-        if (!sameMarkdownForm(redone.docs[at], op.doc)) {
-          op.steps = changeTo(redone.docs[first], op.doc).steps.map((step) => step.toJSON());
-          asShown = true;
-          continue;
-        }
         op.steps = redone.steps.slice(first, at).map((step) => step.toJSON());
+        op.before = mapSelection(op.before, redone.mapping(first));
         op.after = mapSelection(op.after, redone.mapping(at));
         op.doc = redone.docs[at];
       }
-      next = asShown ? this.queue.at(-1)!.doc : redone.docs[at];
-      mapping = asShown ? new Mapping() : redone.mapping(at);
+      next = redone.docs[at];
+      mapping = redone.mapping(at);
     } else {
       // An edit made since no longer applies there (rare): the document alone is taken.
       this.queue = [];
@@ -1740,7 +1745,10 @@ export class FluidEditor {
     }
     const spaces = state.selection.empty ? dropped(state.selection.from) : null;
     this.view.updateState(state.apply(tr));
-    this.dropped = spaces && { doc: this.view.state.doc, pos: this.view.state.selection.from, spaces };
+    const { doc: shownDoc, selection: caret } = this.view.state;
+    this.dropped = spaces && { doc: shownDoc, pos: caret.from, spaces };
+    const back = caret.empty ? redone?.spaces.find(({ pos }) => pos === caret.from) : undefined;
+    this.returned = back ? { doc: shownDoc, pos: back.pos, spaces: back.spaces, over: false } : null;
   }
 
   /**

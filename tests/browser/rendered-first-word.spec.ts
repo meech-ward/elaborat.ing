@@ -1,5 +1,5 @@
 import { expect, test } from "./fixtures.ts"
-import { expectNoErrors, frameOf, load, openHarness, paste, pointIn, press, settled, source, take } from "./rendered-support.ts"
+import { expectNoErrors, frameOf, load, openHarness, paste, pointIn, press, releaseTransactions, settled, source, take } from "./rendered-support.ts"
 
 // Markdown drops a space at the start of a line. When the first word of one
 // is deleted or cut, the space after it leaves the note with it, and is back
@@ -91,5 +91,28 @@ test("Enter between two words and Backspace leaves them as they were", async ({ 
   await press(page, "Home")
   await page.keyboard.type("s")
   await expect.poll(() => source(page)).toMatch(/^Top\n\nstwo\n\n/)
+  expectNoErrors(errors)
+})
+
+test("another first word typed before the note has answered keeps the space, and an address below keeps its link", async ({ page }) => {
+  const errors = await openHarness(page)
+  const editor = frameOf(page).locator(".ProseMirror")
+  for (const [typed, line, caret] of [["Plan", "Plan review", 4], ["Plan ", "Plan review", 5], ["Plan a", "Plan a review", 6]] as const) {
+    await load(page, "Budget review\n\nSee https://example.com now\n", "mdx", "Budget")
+    const at = await pointIn(page, editor.locator("p").first(), 6)
+    await page.mouse.click(at.x - 1, at.y)
+    await press(page, "Shift+ArrowLeft", 6)
+    await page.evaluate(() => { window.transactionGate.enabled = true })
+    await press(page, "Backspace")
+    await expect.poll(() => page.evaluate(() => window.transactionGate.held.length)).toBeGreaterThan(0)
+    await page.keyboard.type(typed)
+    await releaseTransactions(page)
+    await expect.poll(() => source(page)).toBe(`${line}\n\nSee https://example.com now\n`)
+    await settled(page)
+    await expect(editor.locator("p").first()).toHaveText(line)
+    await page.keyboard.type("!")
+    await expect.poll(() => source(page)).toBe(`${line.slice(0, caret)}!${line.slice(caret)}\n\nSee https://example.com now\n`)
+    await settled(page)
+  }
   expectNoErrors(errors)
 })

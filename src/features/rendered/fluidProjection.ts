@@ -2004,7 +2004,9 @@ function sourceGap(projection: FluidProjection, before: PMNode, after: PMNode, s
   if (!above || !below || above.to > below.from) return undefined;
   const gap = projection.text.slice(above.to, below.from);
   if (!/^[ \t]*\r?\n[\s>]*$/.test(gap)) return undefined;
-  return blankLine(gap) ? "\n\n" : "\n";
+  // Text taken out of a quote would go on the line of the text above it.
+  const { paragraph } = fluidSchema.nodes;
+  return blankLine(gap) || (before.type === paragraph && after.type === paragraph) ? "\n\n" : "\n";
 }
 
 /**

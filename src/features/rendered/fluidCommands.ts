@@ -1,4 +1,4 @@
-import { NodeSelection, Selection, TextSelection, type Command, type Transaction } from "prosemirror-state";
+import { NodeSelection, Selection, TextSelection, type Command, type EditorState, type Transaction } from "prosemirror-state";
 import { Fragment, Slice, type Node as PMNode } from "prosemirror-model";
 import { canJoin, Mapping, ReplaceStep, Transform, type Step } from "prosemirror-transform";
 import { joinTextblockBackward, joinTextblockForward, setBlockType } from "prosemirror-commands";
@@ -141,6 +141,64 @@ export const listItemDelete: Command = (state, dispatch, view) => {
 const isList = (node: PMNode | null | undefined) =>
   node?.type === fluidSchema.nodes.bullet_list || node?.type === fluidSchema.nodes.ordered_list;
 
+/** `state` changed to `doc` in one step, since the parent checks each on its own, with `selection`, one in that document. */
+export function asOneStep(state: EditorState, doc: PMNode, selection: Selection): Transaction {
+  const tr = state.tr;
+  for (const step of changeTo(state.doc, doc).steps) tr.step(step);
+  return tr.setSelection(selection.map(tr.doc, new Mapping()));
+}
+
+/**
+ * The lists an edit leaves side by side, joined, or null: two of one kind that
+ * were not so before, as when the text between them goes, or an item whose
+ * text joins the one above has a list of its own. Markdown reads them as one.
+ */
+export function listsJoined(before: PMNode, after: PMNode): Transform | null {
+  const start = before.content.findDiffStart(after.content);
+  if (start === null) return null;
+  const end = before.content.findDiffEnd(after.content)!;
+  const $start = before.resolve(start);
+  if ($start.parent.isTextblock && end.a >= start && $start.sameParent(before.resolve(end.a))) return null;
+  const pair = (parent: PMNode, index: number) => index > 0 && isList(parent.maybeChild(index)) && parent.child(index).type === parent.child(index - 1).type;
+  /** The nodes a place in a document is in. */
+  const holders = (doc: PMNode, ...places: number[]) =>
+    places.flatMap((place) => {
+      const $at = doc.resolve(Math.max(0, Math.min(place, doc.content.size)));
+      return Array.from({ length: $at.depth + 1 }, (_, depth) => ({ parent: $at.node(depth), index: $at.index(depth), start: $at.start(depth) }));
+    });
+  const was = holders(before, start, end.a);
+  const apart = (one: PMNode, two: PMNode) =>
+    !was.some(({ parent }) => parent.content.content.some((child, i) => pair(parent, i) && (child === two || parent.child(i - 1) === one)));
+  const places = new Set<number>();
+  for (const { parent, index, start: from } of holders(after, start, end.b))
+    for (const at of [index, index + 1])
+      if (pair(parent, at) && apart(parent.child(at - 1), parent.child(at))) {
+        let place = from;
+        for (let i = 0; i < at; i++) place += parent.child(i).nodeSize;
+        places.add(place);
+      }
+  const tr = new Transform(after);
+  for (const place of [...places].sort((a, b) => b - a)) if (canJoin(tr.doc, place)) tr.join(place);
+  return tr.steps.length ? tr : null;
+}
+
+/**
+ * Enter over a selection of more than one block, or of all of a paragraph
+ * under an item's first: what is selected goes, and `enter` is Enter where it
+ * was, unless that leaves an empty line to write on.
+ */
+export const enterOver = (enter: Command): Command => (state, dispatch, view) => {
+  const { selection } = state, { $from, $to } = selection;
+  const under = $from.depth > 1 && $from.node(-1).type === fluidSchema.nodes.list_item && $from.index(-1) > 0;
+  const line = !$from.sameParent($to) || (under && !$from.parentOffset && $to.parentOffset === $to.parent.content.size);
+  if (!(selection instanceof TextSelection) || selection.empty || !line) return enter(state, dispatch, view);
+  const out = state.tr.deleteSelection(), joined = listsJoined(state.doc, out.doc);
+  let made = asOneStep(state, joined?.doc ?? out.doc, joined ? out.selection.map(joined.doc, joined.mapping) : out.selection);
+  if (made.selection.$from.parent.content.size) enter(state.apply(made), (tr) => (made = asOneStep(state, tr.doc, tr.selection)), view);
+  dispatch?.(made.scrollIntoView());
+  return true;
+};
+
 /**
  * Shift+Tab: the list item around the selection moves out a level
  * (liftListItem). Out of its list, its own nested list and the items after
@@ -170,10 +228,7 @@ export const liftItem: Command = (state, dispatch) => {
     dispatch(tr);
     return true;
   }
-  const merged = state.tr;
-  for (const step of changeTo(state.doc, tr.doc).steps) merged.step(step);
-  // The documents are the same, so the caret is at the same place.
-  dispatch(merged.setSelection(tr.selection.map(merged.doc, new Mapping())).scrollIntoView());
+  dispatch(asOneStep(state, tr.doc, tr.selection).scrollIntoView());
   return true;
 };
 
@@ -392,11 +447,7 @@ export const lineBreakEnter = (split: Command): Command => (state, dispatch, vie
   // With nothing else on one side there are not two lines to part.
   if (empty && (!text.slice(0, from - before).trim() || (!spaces && !text.slice(to + after).trim()))) return false;
   const interim = state.apply(state.tr.delete(start + from - before, start + to + after));
-  return split(interim, dispatch && ((next) => {
-    const tr = state.tr;
-    for (const step of changeTo(state.doc, next.doc).steps) tr.step(step);
-    dispatch(tr.setSelection(TextSelection.create(tr.doc, next.selection.head)).scrollIntoView());
-  }), view);
+  return split(interim, dispatch && ((next) => dispatch(asOneStep(state, next.doc, next.selection).scrollIntoView())), view);
 };
 
 /** The paragraph at the caret as a heading. A heading is one line of the note, so line breaks in its text become spaces. */
