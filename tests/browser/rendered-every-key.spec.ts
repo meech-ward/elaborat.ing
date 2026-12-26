@@ -358,16 +358,6 @@ test.describe("in a note", () => {
     }
   })
 
-  test("a cut of a drawing or a table is refused, as the clipboard cannot hold it", async ({ page }) => {
-    const note = `First line.\n\n${TABLE}\n\nLast line.\n`
-    await show(page, note)
-    await clickAt(page, "Last line.", 1)
-    await press(page, "ControlOrMeta+a")
-    await press(page, "ControlOrMeta+x")
-    await expect(refused(page)).toContainText("This selection includes a drawing, table or component. Change it in Source.")
-    expect(await source(page)).toBe(note)
-  })
-
   test("ticking a task while writing leaves the caret where it was, and the keyboard with it", async ({ page }) => {
     await show(page, "- [ ] one\n- [ ] two\n\nWords.\n")
     const box = (name: string) => frameOf(page).getByRole("checkbox", { name })

@@ -103,6 +103,16 @@ export const paste = (target: Locator, clip: Record<string, string>) =>
     element.dispatchEvent(event)
   }, clip)
 
+/** Copy or cut what is selected in an element of the frame: what goes on the clipboard, by type, to `paste`. The computer's own clipboard stays as it is. */
+export const take = (target: Locator, kind: "copy" | "cut"): Promise<Record<string, string>> =>
+  target.evaluate((element, kind) => {
+    const clipboard = new DataTransfer()
+    const event = new ClipboardEvent(kind, { bubbles: true, cancelable: true, clipboardData: clipboard })
+    Object.defineProperty(event, "clipboardData", { value: clipboard })
+    element.dispatchEvent(event)
+    return Object.fromEntries(["text/plain", "text/html"].map((type) => [type, clipboard.getData(type)]))
+  }, kind)
+
 /** Paste plain text where the keyboard is in an element of the frame. */
 export const pasteText = (target: Locator, text: string) => paste(target, { "text/plain": text })
 
