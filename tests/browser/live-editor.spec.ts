@@ -537,3 +537,22 @@ test("a project's download has what was typed, and says so when a private draft 
   expect(await download()).toBe(NOTE.replace("Third", "Theirs. Third"))
   await expect(page.getByText("1 open note has changes that are not saved yet.")).toBeVisible()
 })
+
+test("a browser that cannot keep what is typed says so, and it is saved all the same", async ({ page }) => {
+  const note = await project(page)
+  await open(page, note)
+  await isLive(note)
+  await page.evaluate(() => {
+    for (const method of ["put", "add"] as const) {
+      const write = IDBObjectStore.prototype[method]
+      IDBObjectStore.prototype[method] = function (...args: Parameters<IDBObjectStore["put"]>) {
+        if (this.transaction.db.name === "elaborating-live-notes") throw new DOMException("The quota has been exceeded.", "QuotaExceededError")
+        return write.apply(this, args)
+      }
+    }
+  })
+  await caretAfter(page, "First paragraph.")
+  await page.keyboard.type(" Not kept here.")
+  await expect(page.getByText("This browser cannot keep your changes on this device.")).toBeVisible({ timeout: 15_000 })
+  await expect.poll(() => shared(note), { timeout: 15_000 }).toBe(NOTE.replace("First paragraph.", "First paragraph. Not kept here."))
+})
