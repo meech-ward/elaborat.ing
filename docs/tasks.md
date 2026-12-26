@@ -898,13 +898,17 @@ matters.
   the regions in a registry in the frame, and give the controls of Counter,
   Callout and custom components a slot selector that ignores offsets, which
   they need only to commit.
-- A drawing, table or component selected in a note's Rendered view cannot be
-  deleted there: Backspace, or typing over a selection that includes one,
-  shows "This selection crosses computed output". Backspace beside a drawing
-  now selects it, so a second Backspace is what people try next. Decide
-  whether the rendered view may delete an island, with undo; until then, a
-  plainer notice: "This selection includes a drawing, table or component.
-  Change it in Source."
+- In a note's Rendered view, a selection of text that includes a drawing, table
+  or component cannot be deleted or typed over, and one inside a list or a quote
+  cannot be deleted. The notice says to change it in Source. Decide whether a
+  whole selection should go, as one undo step.
+- In a note's Rendered view, Enter at the end of a second paragraph of a list
+  item that has a nested list under it is refused.
+- Letters typed right after a click on a task's checkbox in a note's Rendered
+  view go nowhere: the checkbox has the keyboard. Put the caret in the task's
+  text.
+- In a note's Rendered view, text typed in a component is saved when it is left,
+  and Escape there takes it back. A table cell and a code block keep it.
 - Paste in a note's Rendered view: pasted Markdown shows as escaped text, a
   pasted web table loses its cells, `<pre>` becomes one line of inline code,
   and in Chromium plain text that starts with blank lines, or has several in a
@@ -914,18 +918,9 @@ matters.
   be shortcuts too.
 - In a note's Rendered view, bold beside italics that end in punctuation, with
   no space between (`**a?***b*`), refuses some edits at the place they touch.
-- Escape in a table cell of a note's Rendered view leaves the keyboard on the
-  page. It should select the table.
 - Enter at the end of a note whose source ends in a line break drops that line
   break, and a line added above the first block leaves blank lines at the top.
   Only Source shows it.
-- Typing straight after leaving a code block's editor or a table cell can lose
-  the first keystroke: the island's edit moves the revision and epoch, the
-  frame's next edit, made in the old epoch, is refused as stale, the reset
-  drops what the frame had waiting, and the next accepted key clears the
-  notice. A fix needs a rebase lease for fluid edits across the app's own
-  direct edit, or an answer to that edit that keeps the frame's epoch and
-  waiting input; both touch the projection-checked path.
 - After an image is inserted, and after a reload straight into Rendered, the
   workbench reads the pixels after the note's first render, so the picture
   still pushes the note down when they come: a whole render carries sizes
@@ -1044,6 +1039,23 @@ matters.
   the rendered editing, undo, place and smoothness browser tests and
   `images.spec.ts` cover the rest.
 
+- A note opens in Rendered when a list or a quote wraps inline code onto another
+  line, or a quote's wrapped line starts with an escaped ">". Before, it showed
+  only an error. The reader finds where each wrapped line's text starts from what
+  the parser read (`decodedBoundaries.ts`). `fluidProjection.test.ts` and
+  `rendered-editing.spec.ts` cover it.
+
+- Drawings, diagrams and images shared on their own open whole, and can be
+  zoomed and moved around. Open tabs share the appearance and reading settings.
+  Try again loads a part of the app that did not download, with its styles, and
+  a part that stays missing stops no other. The browser asks before a half-typed
+  comment or message to the assistant is lost with the page. What a person does
+  to a project stands when a list from before it arrives late, and someone
+  invited to a project again has the copy on their device back. Deleting an
+  account clears every setting its device kept. `file-sharing-display.spec.ts`,
+  `settings.spec.ts`, `library.test.ts` and `account-deletion.spec.ts` cover
+  them.
+
 - Open files follow moves and deletes made by other people, agents and other
   devices. A moved file's tab goes to the new path with its view and unsaved
   edits; a deleted file's tab closes, or stays as a file not saved yet when it
@@ -1053,6 +1065,14 @@ matters.
   document's unsaved edits have the explorer's unsaved mark without a tab, and a
   renamed note keeps its view. `tests/browser/followed-files.spec.ts` covers the
   journeys; unit tests cover the stored drafts, the tabs and the follow plan.
+
+- Writing in Rendered loses fewer keys: an empty line stays open under its
+  block when a newer version of the note arrives, names and addresses keep their
+  underscores, a table cell keeps the keyboard after a space or formatting and
+  takes undo, a callout's text can end in a line break, code blocks open at the
+  first key and can be left with the keyboard, a selected drawing, table or
+  component can be deleted, and paste and dictation go after it.
+  `rendered-every-key.spec.ts` covers them in Chromium and Firefox.
 
 - Notes have two more reading settings: full-height drawings and diagrams, and
   wide code blocks. A shared file opens with the settings its owner chose, which
@@ -1131,6 +1151,7 @@ matters.
   position, including drag, double-click and keyboard copying after a prose
   selection. Code stays selectable in editable chat cards, and only
   **Edit code** opens the code editor, without accidental edits or saves.
+  (Later: a letter typed or text pasted on the shown code opens it too.)
 - Code blocks offer Copy code in rendered Markdown/MDX notes, read-only
   views, chat cards and isolated component previews. Copy preserves original
   whitespace and highlighting annotations, or the current code-editor draft,

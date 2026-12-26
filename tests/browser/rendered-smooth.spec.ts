@@ -528,7 +528,7 @@ After paragraph.
     await press(page, "Backspace")
     const notice = page.getByRole("status").filter({ hasText: /^Edit not applied:/ })
     await expect(notice).toBeVisible()
-    await expect(notice).toContainText("This selection crosses computed output")
+    await expect(notice).toContainText("This selection includes a drawing, table or component. Change it in Source.")
     expect(await editor.boundingBox()).toEqual(frameBox)
     expect(await top()).toBe(first)
     // It sits at the bottom of the editor, over the note, and lets clicks through.

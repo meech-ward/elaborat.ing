@@ -1,5 +1,5 @@
 import { palettes, type PaletteColors } from './palettes';
-import { DEFAULT_THEME, getAppearanceTokens, tokenProperty, type Appearance, type ColorScheme } from './tokens';
+import { DEFAULT_THEME, getAppearanceTokens, tokenProperty, type Appearance, type ColorScheme, type ThemeName } from './tokens';
 
 /** The token keys that are colours: every palette key, then the derived focus and unsaved-dot ring. */
 export const COLOR_TOKEN_KEYS = [...(Object.keys(palettes[0].light) as Array<keyof PaletteColors>), 'focus', 'dirtyRing'] as const;
@@ -17,11 +17,16 @@ const declarations = (appearance: Appearance, indent: string) =>
 const block = (selector: string, appearance: Appearance, indent = '') =>
   `${indent}${selector} {\n${declarations(appearance, `${indent}  `)}\n${indent}}`;
 
+/** `:root` alone is the default palette in dark, so its light block takes any palette without one. */
+const selector = (theme: ThemeName, scheme: ColorScheme) =>
+  `:root${theme === DEFAULT_THEME && scheme === 'light' ? '' : `[data-theme="${theme}"]`}[data-scheme="${scheme}"]`;
+
 /**
  * The palettes as CSS: one block per palette and scheme, selected by the
  * data-theme and data-scheme attributes AppearanceProvider sets on <html>.
  * Before the app sets them, the first paint is the default palette following
- * the device. src/features/appearance/palettes.css holds this output; run
+ * the device. A palette saved long ago that the app no longer has is the
+ * default one too. src/features/appearance/palettes.css holds this output; run
  * `bun run palette-css` after changing palettes.ts or tokens.ts.
  */
 export function buildPaletteCss(): string {
@@ -35,7 +40,7 @@ export function buildPaletteCss(): string {
     block(':root:not([data-scheme])', { theme: DEFAULT_THEME, scheme: 'light' }, '  '),
     '}',
     ...palettes.flatMap(({ id }) =>
-      schemes.map((scheme) => block(`:root[data-theme="${id}"][data-scheme="${scheme}"]`, { theme: id, scheme })),
+      schemes.map((scheme) => block(selector(id, scheme), { theme: id, scheme })),
     ),
     '',
   ].join('\n');

@@ -499,6 +499,30 @@ export const selectIsland =
   };
 
 /**
+ * Backspace or Delete with an island selected (a drawing, a table, a
+ * component, a picture) takes it out of the note. The step's metadata
+ * `removesIsland` says so, as no other edit may lose one: the place between
+ * the note's blocks where it was, or -1 for one among words. An island in a
+ * list or a quote stays.
+ */
+export const removeIsland: Command = ({ selection, doc, tr }, dispatch) => {
+  const { object, inline_object, paragraph } = fluidSchema.nodes;
+  if (!(selection instanceof NodeSelection)) return false;
+  const { $from, node, from, to } = selection;
+  if (node.type !== object && node.type !== inline_object) return false;
+  if ($from.depth !== (node.type === object ? 0 : 1)) return false;
+  // A picture alone in its paragraph is the whole block.
+  const block = node.type === object ? { from, to } : $from.parent.childCount === 1 ? { from: $from.before(), to: $from.after() } : null;
+  if (!block) dispatch?.(tr.delete(from, to).setMeta("removesIsland", -1).scrollIntoView());
+  else {
+    if (doc.childCount === 1) tr.replaceWith(block.from, block.to, paragraph.create());
+    else tr.delete(block.from, block.to);
+    dispatch?.(tr.setMeta("removesIsland", block.from).scrollIntoView());
+  }
+  return true;
+};
+
+/**
  * Backspace in an empty heading, or at the start of a heading with nothing
  * above it, makes it a paragraph: the way back from a "#" typed by mistake.
  * At the start of any other heading it joins the block above, as ever.

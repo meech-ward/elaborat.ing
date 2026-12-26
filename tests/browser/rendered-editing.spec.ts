@@ -209,7 +209,7 @@ test.describe("prose", () => {
     expect(selected).toContain("Second paragraph tail.")
     expect(selected).toContain("Untouched")
     await press(page, "Delete")
-    await expect(page.getByRole("alert").or(page.getByRole("status")).filter({ hasText: /rejected|unsupported|protected|computed output/i }).first()).toBeVisible()
+    await expect(page.getByRole("alert").or(page.getByRole("status")).filter({ hasText: /rejected|unsupported|protected|This selection includes a drawing, table or component/i }).first()).toBeVisible()
     expect(await source(page)).toBe(original)
   })
 })
@@ -317,7 +317,7 @@ test.describe("MDX documents", () => {
     await frameOf(page).locator(".ProseMirror > p").filter({ hasText: /^Before\.$/ }).click()
     await press(page, "ControlOrMeta+a")
     await press(page, "Backspace")
-    await expect(page.getByText(/This selection crosses computed output/).first()).toBeVisible()
+    await expect(page.getByText(/This selection includes a drawing, table or component\. Change it in Source\./).first()).toBeVisible()
     expect(await source(page)).toBe(list)
     await expect(page.locator('iframe[title="Isolated document preview"]')).toBeVisible()
 
@@ -339,7 +339,7 @@ test.describe("MDX documents", () => {
     await paragraph(page, /^Before\.$/).click()
     await press(page, "ControlOrMeta+a")
     await press(page, "Backspace")
-    await expect(page.getByText(/This selection crosses computed output/).first()).toBeVisible()
+    await expect(page.getByText(/This selection includes a drawing, table or component\. Change it in Source\./).first()).toBeVisible()
     const body = frameOf(page).locator("body")
     await body.evaluate(() => {
       const held = { on: true, any: false }
@@ -723,6 +723,16 @@ test.describe("edits Markdown has to write with care", () => {
     await expect.poll(() => source(page)).toBe("First paragraph.\n\n\n\nZ\n\nSecond paragraph.\n")
     await expect(frameOf(page).locator(".ProseMirror > p")).toHaveText(["First paragraph.", "", "Z", "Second paragraph."])
     expect(await page.evaluate(() => (window as unknown as { seen: { notice: boolean } }).seen.notice)).toBe(false)
+  })
+
+  test("a note whose list or quote wraps code or an escaped mark onto another line opens, and is edited there", async ({ page }) => {
+    const mark = await load(page, "Intro.\n\n- Run `bun run\n  build` first\n\n> one\n> \\>two\n", "mdx", "Intro.")
+    await expect(frameOf(page).locator("li code")).toHaveText("bun run build")
+    await clickAt(page, "Run bun run build first", "Run ".length + 1)
+    await press(page, "End")
+    await page.keyboard.type(", then test")
+    await accepted(page, mark)
+    await expect.poll(() => source(page)).toBe("Intro.\n\n- Run `bun run\n  build` first, then test\n\n> one\n> \\>two\n")
   })
 
   test("Enter at the start of a line in a quote puts an empty paragraph just outside the quote, and typing goes on in the quote", async ({ page }) => {

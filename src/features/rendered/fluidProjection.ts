@@ -1024,10 +1024,12 @@ function inlineSource(
     // silently removing its formatting.
     const guarded = preserve && node.marks.length && code === null;
     if (guarded && opened) encoded = encoded.replace(/^\s+/, references);
-    if (original && !hint?.afresh) {
+    const source = original && !hint?.afresh ? preserve!.text.slice(original.from, original.to) : null;
+    // Code on more than one line goes on one: it keeps spaces at the start of
+    // a line, and its list or quote may put others before each when written.
+    if (source !== null && !(code !== null && /[\r\n]/.test(source))) {
       // Its later lines without what its list or quote puts before them: the writer adds that again.
-      const source = preserve!.text.slice(original.from, original.to);
-      const block = source.includes("\n") && preserve!.mapping.nodes.find((entry) => entry.node.isTextblock && entry.from <= original.from && original.to <= entry.to);
+      const block = source.includes("\n") && preserve!.mapping.nodes.find((entry) => entry.node.isTextblock && entry.from <= original!.from && original!.to <= entry.to);
       output += block ? withoutPrefix(preserve!.text, block.from, source, true) : source;
     } else {
       put(encoded);
@@ -1096,6 +1098,47 @@ function assertIslandsKept(before: PMNode, after: PMNode, formatted = false) {
     now = islandsOf(after);
   if (kept.length !== now.length || kept.some((node, i) => !(formatted ? node.hasMarkup(now[i].type, now[i].attrs, node.marks) : node.eq(now[i]))))
     throw new Error("Selection crosses a protected object");
+}
+/**
+ * An island taken out of the note, alone in the step that does it (`removeIsland`
+ * in fluidCommands.ts): the ways to write that, or null for any other step.
+ * A block goes with the blank lines on one side of it.
+ */
+function removedIslandPatches(projection: FluidProjection, step: Step): SourcePatch[] | null {
+  if (!(step instanceof ReplaceStep)) return null;
+  const { object, inline_object, paragraph } = fluidSchema.nodes;
+  const { roots, nodes } = projection.mapping;
+  const { content } = step.slice;
+  const cut = (from: number, to: number): SourcePatch => ({ from, to, insert: "", expected: projection.text.slice(from, to) });
+  const index = roots.findIndex((root) => root.pos === step.from && root.end === step.to);
+  if (index < 0) {
+    const inline = nodes.find((entry) => entry.pos === step.from && entry.end === step.to && entry.node.type === inline_object);
+    return inline && !step.slice.size ? [cut(inline.from, inline.to)] : null;
+  }
+  const { node, from, to } = roots[index];
+  const alone = node.type === object || (node.type === paragraph && node.childCount === 1 && node.firstChild!.type === inline_object);
+  // The only block leaves an empty line.
+  const line = content.childCount === 1 && content.firstChild!.type === paragraph && !content.firstChild!.content.size;
+  if (!alone || (step.slice.size && !(line && roots.length === 1))) return null;
+  const next = roots[index + 1], previous = roots[index - 1];
+  const blank = /^\s*/.exec(projection.text.slice(to))![0].length;
+  const spans = [next && [from, next.from], !next && previous && [previous.to, to], [from, to + blank], [from, to]].filter((span) => !!span) as [number, number][];
+  // Source the note does not show stays.
+  return spans.filter((span) => !(projection.text.slice(span[0], from) + projection.text.slice(to, span[1])).trim()).map((span) => cut(...span));
+}
+/** `doc` with its islands numbered as its source would number them: one fewer of several alike gives those after it other names. */
+function numberedIslands(doc: PMNode): PMNode {
+  const counts = new Map<string, number>();
+  const tr = new Transform(doc);
+  doc.descendants((node, pos) => {
+    if (node.type !== fluidSchema.nodes.object && node.type !== fluidSchema.nodes.inline_object) return;
+    const id: string = node.attrs.id;
+    const name = id.slice(0, id.lastIndexOf(":"));
+    const count = counts.get(name) ?? 0;
+    counts.set(name, count + 1);
+    if (id !== `${name}:${count}`) tr.setNodeAttribute(pos, "id", `${name}:${count}`);
+  });
+  return tr.doc;
 }
 /** A source change that writes only part of an island's source would change the island. */
 function assertIslandsWhole(projection: FluidProjection, patch: SourcePatch) {
@@ -2628,10 +2671,11 @@ export async function prepareFluidTransaction(
     const addresses = formatted ? [] : addressesIn(candidate);
     const word = { from: wordEdge(candidate.doc, from, -1), to: wordEdge(candidate.doc, to, 1) };
     const written = withoutLinks(result.doc, addresses.filter((link) => link.pos <= word.to && link.end >= word.from), map);
+    const removed = heading || task ? null : removedIslandPatches(candidate, step);
     // Typing or a delete over an island would change it. A change that moves
     // blocks, or formats a line around the islands in it, writes them as they
     // are, and must keep every one of them.
-    if (!heading && !task) {
+    if (!heading && !task && !removed) {
       if (inline) assertUnprotected(candidate, from, to);
       else {
         if (formatted) assertUnprotected(candidate, from, to, ["object"]);
@@ -2645,6 +2689,7 @@ export async function prepareFluidTransaction(
     const attempts: Array<(hint: Writing) => SourcePatch | null> = [];
     if (heading) attempts.push(() => heading);
     if (task) attempts.push(() => task);
+    for (const patch of removed ?? []) attempts.push(() => patch);
     // Typing beside a space or line break held as a reference: the two are plain text now.
     if (inline?.size && from === to)
       attempts.push((hint) => {
@@ -2753,7 +2798,7 @@ export async function prepareFluidTransaction(
         // Only escapes can settle a near reading, as where an address ends.
         if (way.plain) continue;
         const read = formatted ? projected.doc : withoutLinks(projected.doc, addressesIn(projected));
-        plain ??= withoutLinks(result.doc, addresses, map);
+        plain ??= withoutLinks(removed ? numberedIslands(result.doc) : result.doc, addresses, map);
         if (read.eq(plain)) {
           // Only the links Markdown makes of addresses differ, as they would in any other way of writing it.
           near = projected;

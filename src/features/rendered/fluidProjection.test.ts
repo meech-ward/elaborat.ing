@@ -1209,6 +1209,40 @@ test("Enter at the start of a line in a quote puts an empty paragraph just outsi
   expect(await enter(quote, quote.indexOf("quoted"))).toBeNull();
 });
 
+for (const format of ["md", "mdx"] as const)
+  test(`text and code that a list or a quote wraps onto another line are read, and typed in where they show, in ${format}`, async () => {
+    const { nodes, marks } = fluidSchema;
+    const code = (text: string) => fluidSchema.text(text, [marks.code.create()]);
+    const words = (...content: Array<string | PMNode>) => nodes.paragraph.create(null, content.map((part) => (typeof part === "string" ? fluidSchema.text(part) : part)));
+    const quote = (...content: PMNode[]) => nodes.blockquote.create(null, content);
+    const item = (...content: PMNode[]) => nodes.bullet_list.create(null, nodes.list_item.create(null, content));
+    const notes: Array<[string, PMNode]> = [
+      ["- Run `bun run\n  build` first\n", item(words("Run ", code("bun run build"), " first"))],
+      ["> Run `bun\n> run\n> build` first\n", quote(words("Run ", code("bun run build"), " first"))],
+      ["> - a ``b\n>   ` c`` d\n", quote(item(words("a ", code("b ` c"), " d")))],
+      // An escaped ">" beside the quote's own mark, and on a line without it.
+      ["> one\n> \\>two\n", quote(words("one\n>two"))],
+      ["> one\n>\\> two\n", quote(words("one\n> two"))],
+      ["> > one\n> &gt;two\n", quote(quote(words("one\n>two")))],
+    ];
+    // Too far in to start a quote, except in MDX, which has no indented code.
+    if (format === "md") notes.push(["> one\n>     >two\n", quote(words("one\n>two"))], ["one\n    >two\n", words("one\n>two")]);
+    for (const [text, block] of [...notes, ...notes.map(([text, block]) => [text.replaceAll("\n", "\r\n"), block] as [string, PMNode])]) {
+      const projection = await projectFluidSource(text, format);
+      expect(projection.doc.toString()).toBe(nodes.doc.create(null, block).toString());
+      const { from, to } = { from: 1, to: projection.doc.content.size };
+      for (let at = from; at < to; at++) {
+        const $at = projection.doc.resolve(at);
+        if (!$at.parent.isTextblock) continue;
+        // Typed in the text, so with the formatting of what is before it.
+        const tr = new Transform(projection.doc).insert(at, fluidSchema.text("x", $at.marks()));
+        const next = await prepareFluidTransaction({ text, format, revision: 0 }, projection, tr.steps.map((step) => step.toJSON()));
+        expect(next.projection.doc.eq(tr.doc)).toBe(true);
+        expect(next.text.length).toBeLessThanOrEqual(text.length + 6);
+      }
+    }
+  });
+
 test("Enter that would leave two empty paragraphs side by side where Markdown keeps one holds the line for text, or does nothing", async () => {
   const enter = async (text: string, block: number) => {
     const projection = await projectFluidSource(text, "mdx");

@@ -146,6 +146,35 @@ test("charts and code highlighting load into the frame the first time a note sho
   expect(loaded.sort()).toEqual(["charts", "highlighter"])
 })
 
+test("a chart shown later comes up in a note that links to a web font, which the frame blocks", async ({ page }) => {
+  const chart = chartNote.slice(chartNote.indexOf("<ChartContainer"), chartNote.indexOf("```js"))
+  const note = `import { useState } from "react"
+
+export const Report = ({ children }) => {
+  const [step, setStep] = useState(0)
+  return <div>
+    {step < 2 && <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter" />}
+    <button onClick={() => setStep(step + 1)}>{step === 0 ? "Show the chart" : "Take the font away"}</button>
+    {step > 0 && children}
+    {step > 1 && <p className="done">No font</p>}
+  </div>
+}
+
+<Report>
+${chart}</Report>
+`
+  const blocked = page.waitForEvent("console", { predicate: (message) => message.text().includes("fonts.googleapis.com"), timeout: 40_000 })
+  await openProject(page, { "report.mdx": note }, "report.mdx")
+  await rendered(page)
+  await blocked
+  const frame = frameOf(page)
+  await frame.getByRole("button", { name: "Show the chart" }).click()
+  await expect(frame.getByRole("group", { name: "Fruit orders" }).locator(".recharts-pie-sector path")).toHaveCount(2)
+  // The note's own link is left as it was, for the note to take away.
+  await frame.getByRole("button", { name: "Take the font away" }).click()
+  await expect(frame.locator("p.done")).toHaveText("No font")
+})
+
 test("in the source view, typing <Rel offers the imported component with its default props", async ({ page, appErrors }) => {
   const { fake, id } = await openProject(page, { [MODULE]: releaseCard(), "notes/source.mdx": importCard }, "notes/source.mdx")
   // Provisional prose can appear before imported metadata. Hints must still

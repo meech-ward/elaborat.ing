@@ -242,6 +242,36 @@ test("Comment on section and Comment are beside the text column, never over it, 
   }
 })
 
+test("in a narrow window too, Comment on section leaves a heading's end to click and write on", async ({ page }) => {
+  // A heading of more than one line, whose first reaches the end of the column.
+  const words = "Every word of this rather long heading reaches the very end of the column it is in and goes on"
+  await seeded(page, { threads: false, view: "Rendered", note: `# Customer model\n\nWords.\n\n## ${words}\n\nMore words.\n` })
+  const heading = frameOf(page).getByRole("heading", { level: 2 })
+  for (const [view, width] of [["Rendered", 700], ["Rendered", 500], ["Rendered", 390], ["Split", 1000], ["Split", 1100]] as const) {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.getByRole("button", { name: view, exact: true }).click()
+    await page.setViewportSize({ width, height: 800 })
+    // On a phone's width the project's files show, the first time.
+    if (width === 500) await page.getByText("Back to document", { exact: true }).click()
+    await page.mouse.move(5, 5)
+    await expect(sectionButton(page)).toHaveCount(0)
+    await expect(async () => {
+      await heading.hover({ position: { x: 40, y: 14 } })
+      await heading.hover({ position: { x: 60, y: 14 } })
+      await expect(sectionButton(page)).toBeVisible({ timeout: 1000 })
+      const button = (await sectionButton(page).boundingBox())!
+      expect(button.x).toBeGreaterThanOrEqual(await columnRight(page, heading))
+      expect(button.x + button.width).toBeLessThanOrEqual(width)
+      expect(button.width).toBeGreaterThanOrEqual(16)
+    }, `${view} ${width}`).toPass({ timeout: 8_000 })
+  }
+  const box = (await heading.boundingBox())!
+  await page.mouse.click(box.x + box.width - 3, box.y + box.height - 8)
+  await press(page, "End")
+  await page.keyboard.type(" here")
+  await expect(heading).toHaveText(`${words} here`)
+})
+
 test("a click right of a double-clicked word moves the caret and starts no comment", async ({ page }) => {
   await seeded(page, { threads: false, view: "Rendered" })
   const words = frameOf(page).getByText("Create a project.")
