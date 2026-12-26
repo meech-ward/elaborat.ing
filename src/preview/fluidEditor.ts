@@ -202,7 +202,7 @@ function adoptDOMCaret(view: EditorView) {
  * move, and typing would go where the caret was before. ProseMirror has no
  * option for this, so wrap the next timer set during this focus event and run
  * `first` at the start of its callback, in the same task: key events can run
- * between two separate timers.
+ * between two separate timers. The check goes on only when `first` says so.
  *
  * The check is skipped when the document has no selection to write to. In
  * Firefox a hidden frame has none (`getSelection()` is null) and ProseMirror
@@ -210,7 +210,7 @@ function adoptDOMCaret(view: EditorView) {
  * that opens a file in another tab focuses the editor and hides its frame,
  * and the timer can run after the frame is hidden.
  */
-function beforeFocusCheck(first: () => void) {
+function beforeFocusCheck(first: () => boolean) {
   const setTimer = window.setTimeout;
   const restore = () => {
     window.setTimeout = setTimer;
@@ -220,8 +220,7 @@ function beforeFocusCheck(first: () => void) {
     if (typeof handler !== "function") return setTimer(handler, timeout, ...rest);
     return setTimer(
       (...args: unknown[]) => {
-        first();
-        if (document.getSelection()) handler(...args);
+        if (first() && document.getSelection()) handler(...args);
       },
       timeout,
       ...rest,
@@ -667,6 +666,11 @@ export class FluidEditor {
           const clicked = this.pressed || performance.now() - this.released < 500;
           beforeFocusCheck(() => {
             if (clicked || this.keysSinceFocus) adoptDOMCaret(view);
+            // What a press selects is reported by a `selectionchange` that can
+            // still be on its way: a drag that reaches into a table or a drawing,
+            // which `adoptDOMCaret` leaves alone. The check would mark it as
+            // seen, and the pointer's release would then drop it.
+            return !clicked;
           });
           return false;
         },
