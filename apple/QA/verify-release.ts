@@ -138,7 +138,7 @@ function checkArchive(archive: string, ipa?: string) {
 
 async function read(url: string) {
   const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(20_000) })
-  if (!response.ok) throw new Error("Could not check " + url)
+  if (!response.ok) throw new Error("HTTP " + response.status)
   return response
 }
 
@@ -166,21 +166,27 @@ export function checkAssociation(host: string, record: unknown) {
   }
 }
 
-async function checkHost() {
+export async function checkHost(request = read) {
   for (const host of new Set([domain, relyingParty])) {
     for (const url of [
       "https://" + host + "/.well-known/apple-app-site-association",
       "https://app-site-association.cdn-apple.com/a/v1/" + host,
     ]) {
-      const response = await read(url)
       try {
+        const response = await request(url)
         checkAssociation(host, await response.json())
       } catch (error) {
         throw new Error("Check " + url, { cause: error })
       }
     }
   }
-  checkWorkbench(await (await read(workspace + "/")).text())
+  const url = workspace + "/"
+  try {
+    const response = await request(url)
+    checkWorkbench(await response.text())
+  } catch (error) {
+    throw new Error("Check " + url, { cause: error })
+  }
 }
 
 if (import.meta.main) {

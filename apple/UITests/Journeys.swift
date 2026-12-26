@@ -61,6 +61,60 @@ final class Journeys: XCTestCase {
     app.open(url)
   }
 
+  #if targetEnvironment(simulator) && !GUEST_FIXTURE && UNIVERSAL_LINKS
+    // Let iOS choose the app. Opening the URL on XCUIApplication directly
+    // could pass even when the site association is missing.
+    private func openUniversalLink(_ path: String) throws {
+      let device = XCUIDevice.shared
+      if app.state == .runningForeground {
+        device.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5) || app.state == .runningBackgroundSuspended)
+      }
+      let url = try XCTUnwrap(URL(string: "https://mobile-preview.elaborat.ing" + path))
+      device.system.open(url)
+      XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30), "Check the app identity and site association.")
+    }
+
+    func testUniversalLinks() throws {
+      continueAfterFailure = false
+      let error = "#error=access_denied&error_code=otp_expired&error_description=Example+expired+link"
+      let retry = target("Sign-in didn’t finish. Try again or choose another method.")
+      app.terminate()
+      XCTAssertEqual(app.state, .notRunning)
+      try openUniversalLink("/sign-in")
+      XCTAssertTrue(app.navigationBars["Sign in"].waitForExistence(timeout: 30))
+      XCTAssertTrue(target("Sign in with a passkey").waitForExistence(timeout: 30))
+      XCTAssertFalse(retry.exists)
+      capture("sign-in")
+
+      try openUniversalLink("/sign-in" + error)
+      XCTAssertTrue(retry.waitForExistence(timeout: 30))
+      XCTAssertFalse(
+        app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Example expired link'")).firstMatch.exists
+      )
+      capture("sign-in-retry")
+
+      try openUniversalLink("/projects/6c0ca1a0-0000-4000-8000-000000000001/welcome.mdx")
+      XCTAssertTrue(app.buttons["Full screen"].waitForExistence(timeout: 30))
+      XCTAssertTrue(app.navigationBars["welcome.mdx"].waitForExistence(timeout: 10))
+      XCTAssertTrue(target("Welcome to elaborat.ing").waitForExistence(timeout: 30))
+      capture("welcome")
+
+      try openUniversalLink("/update-password" + error)
+      XCTAssertTrue(app.navigationBars["Update password"].waitForExistence(timeout: 30))
+      let expired = target("This link has expired or was already used. Send yourself a new one.")
+      XCTAssertTrue(expired.waitForExistence(timeout: 30))
+      XCTAssertTrue(target("Send a new link").exists)
+      capture("expired-reset")
+
+      app.terminate()
+      XCTAssertEqual(app.state, .notRunning)
+      try openUniversalLink("/sign-in" + error)
+      XCTAssertTrue(retry.waitForExistence(timeout: 30))
+      capture("cold-sign-in-retry")
+    }
+  #endif
+
   func testWorkspaceStartupRetry() throws {
     try fixture("startup")
     let retry = target("Try again")

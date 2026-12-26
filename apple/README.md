@@ -30,6 +30,38 @@ share link into Open workspace link to open its path on the installed origin.
 Account callbacks always belong to the installed origin. The app does not
 claim the public site's Universal Links.
 
+### Verify Universal Links
+
+Use a fresh, disposable iPhone or iPad simulator with network access. Set
+`SIMULATOR_ID` to its UDID and `APPLE_TEAM_ID` to the team that signs the
+release. The application identifier must match the site's association.
+Keep the normal bundle ID and the hosted preview. The loopback guest and
+alternate hardware bundle cannot run this check.
+
+```sh
+xcrun simctl bootstatus "$SIMULATOR_ID" -b
+xcodebuild -project Elaborating.xcodeproj -scheme Elaborating \
+  -configuration Release -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
+  -derivedDataPath build/links DEVELOPMENT_TEAM="$APPLE_TEAM_ID" build
+xcrun simctl install "$SIMULATOR_ID" build/links/Build/Products/Release-iphonesimulator/Elaborating.app
+xcodebuild -project UITests/Journeys.xcodeproj -scheme Journeys \
+  -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath build/link-tests \
+  -parallel-testing-enabled NO 'SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG UNIVERSAL_LINKS' \
+  test -only-testing:Journeys/Journeys/testUniversalLinks
+```
+
+The [test](UITests/Journeys.swift) asks iOS to open each HTTPS URL and
+checks which app comes to the foreground. It covers cold and warm returns,
+including a change to just the fragment on the sign-in screen. It uses the
+sample note and synthetic error responses. Never put a real sign-in link
+in a test or its logs.
+
+If Safari opens immediately after installation, allow iOS to fetch the
+site association and rerun just the test command. If Safari still opens,
+check the simulator's application identifier, its Associated Domains
+entitlement and the [hosted association](QA/verify-release.ts) before
+diagnosing the editor. A custom scheme bypasses this check.
+
 ### Separate hardware test application
 
 Build with the following overrides for a disposable guest test. Supply a
@@ -386,14 +418,18 @@ that archive. The checks run locally and read the public endpoints.
 They do not upload a build or install an app.
 
 ```sh
+bun test QA/verify-release.test.ts
 bun QA/verify-release.ts --host-only
 bun QA/verify-release.ts "$ARCHIVE"
 bun QA/verify-release.ts "$ARCHIVE" --ipa "$IPA"
 ```
 
-All three check the hosted workbench marker and the public association
-files at the origins and Apple's CDN. The preview must handle document
-and account links. Both domains must list the signed app for credentials.
+The first command tests the verifier offline. The other three check the
+hosted workbench marker and the public association files at the origins
+and Apple's CDN. Each network failure names the URL it was checking.
+The preview must handle document and account links. Both domains must list
+the signed app for credentials. Run the [Universal Links test](#verify-universal-links)
+to check how iOS routes those links on an installed build.
 
 The archive check verifies the code signature, team, bundle, upgrade
 origin, registered link scheme, scene identity, iPad window support and

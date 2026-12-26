@@ -53,6 +53,8 @@ upgrade from the distributed app.
   and verify recovery ZIP contents using a synthetic service.
 - [ ] Verify creation and account changes with a hosted test account.
 - [x] Distinguish [a missing provider association from Cancel](#handling-provider-errors-and-cancellation).
+- [x] Check [HTTPS links through the system](#universal-links-on-the-installed-simulator-app)
+  on iPhone and iPad with the public preview and a disposable guest.
 - [ ] Exercise sign-in, passkeys, magic links, OAuth and sign-out with a real account.
 - [x] Exercise reading and editing, [comments with test accounts](#native-comments-and-permission-changes),
   the share sheet, [Files import](#file-operations-and-archive), [export](#save-to-files-on-ios-186)
@@ -2404,6 +2406,36 @@ The mobile preview stayed on `81075c9e`. The later compact browser and
 [Android Back changes](mobile-parity.md#cross-platform-return-and-editing-behaviour)
 at `ef3e5db9` are local. Their WebKit compatibility tests passed 41 cases
 for each of builds 4 and 3 and 22 for build 1.
+
+### Universal Links on the installed simulator app
+
+On December 26 the [system link test](../apple/README.md#verify-universal-links)
+passed on iPhone 16 Pro Max with iOS 18.6, iPhone 18 Pro Max with iOS 27.3
+and iPad mini with iPadOS 27.3. Each ran a Release simulator build from
+the same native sources as build 5. Its application identifier and Associated
+Domains matched the signed archive. The test asks the system to open each
+HTTPS URL and checks the app that actually came to the foreground.
+
+1. Launch into Sign in with the app stopped. Check that the passkey option
+   is visible and there is no previous error.
+2. Background the app and reopen the same path with a simulated refusal
+   in the fragment. Check the retry message.
+3. Open a project link and check both the filename and rendered heading.
+4. Follow a simulated expired reset link. Check the explanation and the
+   option to send a new link.
+5. Stop the app and reopen the simulated refusal. Check the retry message
+   on a cold launch.
+
+The first attempts on both phones opened Safari while the system was
+fetching the site association. On iOS 18.6 the test caught the browser
+fallback. The same installation then passed without any app or site changes.
+The release verifier checked the archive, IPA, hosted workbench and
+association files at the origins and Apple's CDN. A timeout now identifies
+which URL failed. The eight offline verifier tests run in the Apple CI job.
+
+This checks routing and error recovery. Account verification still needs
+a fresh email and an existing passkey on a real installation. The simulator
+timing does not establish why a previous TestFlight email opened in Safari.
 
 ### Remaining release checks
 

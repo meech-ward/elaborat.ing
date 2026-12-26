@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { readFileSync } from "node:fs"
 import { appLinkResponse } from "../../worker/appLinks"
 import {
-  buildIdentifiers, checkAssociation, checkCandidate, checkDistribution, checkScenes, checkSignature, checkWorkbench,
+  buildIdentifiers, checkAssociation, checkCandidate, checkDistribution, checkHost, checkScenes, checkSignature, checkWorkbench,
 } from "./verify-release"
 import { releaseTeam } from "../../mobile/scripts/testflight"
 
@@ -90,6 +90,25 @@ test("the distribution check refuses development, ad hoc, expired and unrelated 
   expect(() => checkDistribution(signed, { ...grants, "application-identifier": appID + ".QA" }, tomorrow)).toThrow("App Store")
   expect(() => checkDistribution(signed, grants, "2020-01-01T00:00:00Z")).toThrow("expiration")
   expect(() => checkDistribution(signed, grants, "")).toThrow("expiration")
+})
+
+test("a timeout identifies the failing origin, Apple cache or workbench", async () => {
+  const association = "/.well-known/apple-app-site-association"
+  const preview = "https://mobile-preview.elaborat.ing"
+  for (const failing of [
+    preview + association,
+    "https://app-site-association.cdn-apple.com/a/v1/mobile-preview.elaborat.ing",
+    preview + "/",
+  ]) {
+    const timeout = new DOMException("The operation timed out.", "TimeoutError")
+    const check = checkHost(async url => {
+      if (url === failing) throw timeout
+      const response = appLinkResponse(association, "GET", { MOBILE_APPLE_APP_ID: appID })
+      if (!response) throw new Error("Missing test association")
+      return response
+    })
+    await expect(check).rejects.toMatchObject({ message: "Check " + failing, cause: timeout })
+  }
 })
 
 test("Apple and the origin must each serve the app’s credential and callback associations", async () => {

@@ -76,6 +76,7 @@ jobs:
             WorkspaceKit/Sources WorkspaceKit/Tests \
             ../mobile/modules/workspace-navigation/ios/Workspace{ProjectController,EdgeControls}.swift
           bash QA/test-bridge.sh
+          bun test QA/verify-release.test.ts
           swift test --package-path WorkspaceKit -Xswiftc -warnings-as-errors
           swift test --package-path WorkspaceKit -c release -Xswiftc -warnings-as-errors
       - name: Build the Swift app without signing
