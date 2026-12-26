@@ -1,7 +1,7 @@
 import { Banner, BannerAction } from "@/features/design-system";
 import type { LiveShown, LiveState } from "@/features/collaboration/binding";
+import type { Kept } from "@/features/collaboration/kept";
 import type { LiveNote } from "@/features/collaboration/useLiveNote";
-import type { Clash } from "../../../shared/text-merge";
 import { downloadText } from "./download";
 
 /** The header's word for a live note, or undefined for the project's own. */
@@ -69,7 +69,7 @@ export function LiveNotice({ live: { shown, binding, kept, settle }, path, text,
   );
 }
 
-function KeptPassage({ passage, copy, settle }: { passage: Clash; copy: (value: string, done: () => void) => void; settle: (passage: Clash) => void }) {
+function KeptPassage({ passage, copy, settle }: { passage: Kept; copy: (value: string, done: () => void) => void; settle: (passage: Kept) => void }) {
   return (
     <Banner
       tone="warn"

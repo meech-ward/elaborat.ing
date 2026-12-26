@@ -35,6 +35,7 @@ async function world() {
     clock = new Clock(),
     heard = new Set<(signal: LiveSignal) => void>()
   // Everyone hears every signal, a moment later, as over Realtime.
+  db.now = () => Date.UTC(2026, 0, 5, 12) + clock.now
   db.signal = (signal) => void setTimeout(() => heard.forEach((hear) => hear(signal)))
   const opened: LiveConnection[] = []
   const idle = async () => {
@@ -108,19 +109,41 @@ test("a version is made ten seconds after typing stops, and once a minute while 
     ada = await open("ada", "a")
   await ada.type("One")
   await pass(11_900)
-  expect(db.versions).toHaveLength(1)
+  expect(db.version).toBe(1)
   await pass(200)
-  expect(db.versions).toHaveLength(2)
+  expect(db.version).toBe(2)
   for (let second = 0; second < 130; second++) {
     await ada.type(".")
     await pass(1_000)
   }
-  expect(db.versions).toHaveLength(4)
+  expect(db.version).toBe(4)
   await pass(15_000)
-  expect(db.versions).toHaveLength(5)
+  expect(db.version).toBe(5)
   expect(db.content).toBe(ada.session.text())
+  // Each of them had a number of its own, and all of the typing is one version in the history.
+  expect(db.versions.map(({ version, first, origin }) => [version, first, origin])).toEqual([
+    [1, null, "save"],
+    [5, 2, "automatic"],
+  ])
   await pass(600_000)
-  expect(db.versions).toHaveLength(5)
+  expect(db.version).toBe(5)
+})
+test("a version that someone made with Save stays as it was", async () => {
+  const { db, open, pass } = await world(),
+    ada = await open("ada", "a")
+  await ada.type("One")
+  await pass(12_100)
+  await ada.type("Two")
+  const saved = await ada.connection.save(),
+    text = db.content
+  await ada.type("Three")
+  await pass(12_100)
+  expect(db.versions.map(({ version, origin }) => [version, origin])).toEqual([
+    [1, "save"],
+    [saved, "save"],
+    [saved + 1, "automatic"],
+  ])
+  expect(db.versions[1]!.content).toBe(text)
 })
 test("everyone sees what others type; the echo of one's own edits is not read again", async () => {
   const { open, pass } = await world(),

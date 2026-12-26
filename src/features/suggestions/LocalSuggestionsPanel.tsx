@@ -36,6 +36,13 @@ export function OriginalReviewDetails({ review, completed = false }: { review: R
   </details> : null;
 }
 
+function SourceChanges({ label, change }: { label: string; change: { expected: string; insert: string } }) {
+  return <div className="local-suggestion-text" tabIndex={0} aria-label={label}>
+    {change.expected && <div><span className="sr-only">Remove: </span><del>{change.expected.slice(0, 4000)}</del>{change.expected.length > 4000 && "…"}</div>}
+    {change.insert && <div><span className="sr-only">Add: </span><ins>{change.insert.slice(0, 4000)}</ins>{change.insert.length > 4000 && "…"}</div>}
+  </div>;
+}
+
 export function LocalSuggestionsPanel({ snapshot, stale, disabled, readOnly = false, canPropose = true, onAccept, onReject, onStop, onKeep, onRefresh, onReload, onReveal }: {
   snapshot: LocalReviewSnapshot;
   stale: boolean;
@@ -53,6 +60,8 @@ export function LocalSuggestionsPanel({ snapshot, stale, disabled, readOnly = fa
   const review = snapshot.review;
   if (!review) return null;
   const count = review.suggestions.length;
+  // Their text changed while people edited the note live, so they have no place in it any more.
+  const lost = snapshot.displaced;
   const busy = disabled || snapshot.busy;
   const shared = snapshot.durability === "server";
   const cannotDecide = busy || readOnly;
@@ -66,8 +75,8 @@ export function LocalSuggestionsPanel({ snapshot, stale, disabled, readOnly = fa
       </div>
       <div className="local-suggestions-actions">
         <Button size="sm" variant="outline" disabled={cannotDecide || stale || !count} onClick={() => onAccept(null)}>Accept all</Button>
-        <Button size="sm" variant="outline" disabled={cannotDecide || !count} onClick={() => onReject(null)}>Reject all</Button>
-        <Button size="sm" variant="ghost" disabled={cannotDecide || count > 0} onClick={onStop}>Return to editing</Button>
+        <Button size="sm" variant="outline" disabled={cannotDecide || !count && !lost.length} onClick={() => onReject(null)}>Reject all</Button>
+        <Button size="sm" variant="ghost" disabled={cannotDecide || count + lost.length > 0} onClick={onStop}>Return to editing</Button>
       </div>
     </div>
     {stale && !snapshot.busy && <p role="alert">The accepted file changed or moved. These suggestions need a new review before acceptance. Export the proposed source to keep a separate copy.</p>}
@@ -75,7 +84,7 @@ export function LocalSuggestionsPanel({ snapshot, stale, disabled, readOnly = fa
       : snapshot.error && <p role="alert">{snapshot.error} <Button size="sm" variant="link" onClick={onKeep} disabled={busy || !canPropose}>{shared ? "Try saving suggestions again" : "Try keeping review again"}</Button>{shared && onReload && <Button size="sm" variant="link" onClick={onReload} disabled={busy}>Reload shared review</Button>}</p>}
     <p role="status" className="local-suggestions-status">{snapshot.busy ? "Finishing decision…" : snapshot.keeping ? (shared ? "Saving suggestions…" : "Keeping review…") : snapshot.kept ? (shared ? "Suggestions saved to the project." : "Review kept in this browser.") : (shared ? "Suggestions have not been saved. Keep this tab open and retry or export." : "Review has not been kept. Export the proposed source before leaving.")}</p>
     <OriginalReviewDetails review={review} />
-    {count === 0 ? <p>{shared ? "Returning to editing keeps the completed review and its original details in this project." : review.provenance
+    {count === 0 ? !lost.length && <p>{shared ? "Returning to editing keeps the completed review and its original details in this project." : review.provenance
       ? "Returning to editing removes this local review, including imported comments and revision details. Use File actions, then Export suggestions to keep a copy."
       : "Type in Source or Rendered to propose a change."}</p> : <ul className="local-suggestions-list">
       {review.suggestions.map((suggestion, index) => <li key={suggestion.id} className="local-suggestion">
@@ -90,15 +99,21 @@ export function LocalSuggestionsPanel({ snapshot, stale, disabled, readOnly = fa
             return annotation ? <Annotation key={id} annotation={annotation} /> : null;
           })}</ul>
         </details> : null}
-        <div className="local-suggestion-text" tabIndex={0} aria-label={`Source changes in suggestion ${index + 1}`}>
-          {suggestion.expected && <div><span className="sr-only">Remove: </span><del>{suggestion.expected.slice(0, 4000)}</del>{suggestion.expected.length > 4000 && "…"}</div>}
-          {suggestion.insert && <div><span className="sr-only">Add: </span><ins>{suggestion.insert.slice(0, 4000)}</ins>{suggestion.insert.length > 4000 && "…"}</div>}
-        </div>
+        <SourceChanges label={`Source changes in suggestion ${index + 1}`} change={suggestion} />
         <div className="local-suggestions-actions">
           <Button size="sm" variant="outline" disabled={cannotDecide || stale} onClick={() => onAccept(suggestion.id)}>Accept suggestion</Button>
           <Button size="sm" variant="ghost" disabled={cannotDecide} onClick={() => onReject(suggestion.id)}>Reject suggestion</Button>
         </div>
       </li>)}
     </ul>}
+    {lost.length > 0 && <>
+      <p>{lost.length === 1 ? "1 suggestion has no place in the note any more, because its text was changed. It" : `${lost.length} suggestions have no place in the note any more, because their text was changed. They`} can only be rejected.</p>
+      <ul className="local-suggestions-list" aria-label="Suggestions without a place">
+        {lost.map((suggestion, index) => <li key={suggestion.id} className="local-suggestion">
+          <SourceChanges label={`Changes in suggestion ${index + 1} without a place`} change={suggestion} />
+          <Button size="sm" variant="ghost" disabled={cannotDecide} onClick={() => onReject(suggestion.id)}>Reject suggestion</Button>
+        </li>)}
+      </ul>
+    </>}
   </section>;
 }

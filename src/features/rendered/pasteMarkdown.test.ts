@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
+import { Transform } from "prosemirror-transform";
 import type { DocumentFormat } from "../document";
-import { fluidPositionForSourceOffset, fluidSourceOffsetForPosition, projectFluidSource } from "./fluidProjection";
-import { pasteMarkdown } from "./pasteMarkdown";
+import { fluidPositionForSourceOffset, fluidSourceOffsetForPosition, islandSources, prepareFluidTransaction, projectFluidSource } from "./fluidProjection";
+import { pasteMarkdown, type Copied } from "./pasteMarkdown";
 
 /** Pastes into `note` at its "|", or over what is between two of them. The result has "|" where writing goes on, or "¦" after the block that is selected. */
-async function paste(note: string, text: string, format: DocumentFormat, as?: "markdown" | "text"): Promise<string> {
+async function paste(note: string, text: string | Copied, format: DocumentFormat, as?: "markdown" | "text"): Promise<string> {
   const [before, over, after] = note.split("|");
   const source = after === undefined ? before + over : before + over + after;
   const projection = await projectFluidSource(source, format);
@@ -15,6 +16,16 @@ async function paste(note: string, text: string, format: DocumentFormat, as?: "m
   const node = head > anchor && made.projection.doc.nodeAt(anchor);
   const at = node ? made.projection.mapping.nodes.find((entry) => entry.node === node)!.to : fluidSourceOffsetForPosition(made.projection, anchor)!;
   return `${made.text.slice(0, at)}${node ? "¦" : "|"}${made.text.slice(at)}`;
+}
+
+/** What a copy of what is between the two "|" in `note` brings, and the note it is from. */
+async function copy(note: string, format: DocumentFormat) {
+  const [before, text, after] = note.split("|");
+  const projection = await projectFluidSource(before + text + after, format);
+  const from = fluidPositionForSourceOffset(projection, before.length)!, to = fluidPositionForSourceOffset(projection, before.length + text.length)!;
+  const slice = projection.doc.slice(from, to, true), $from = projection.doc.resolve(from), $to = projection.doc.resolve(to);
+  const words = $from.sameParent($to) && ($from.parentOffset > 0 || $to.parentOffset < $to.parent.content.size);
+  return { projection, from, to, copied: { doc: projection.doc.type.create(null, slice.content), sources: islandSources(projection), slice, words } };
 }
 
 const fence = "```";
@@ -85,14 +96,105 @@ test.each([
   ["an address in angle brackets is a link", "**See** <https://a.com/x>", "**See** [https://a.com/x|](https://a.com/x)\n"],
 ])("in MDX, %s", async (_, text, result) => expect(await paste("|\n", text, "mdx")).toBe(result));
 
+const cuts: Array<[string, string]> = [
+  ["from one item into another", "- one t|wo\n- three\n- fo|ur\n- five\n"],
+  ["from a heading into text", "Start\n\n## A he|ading\n\nSome *bo|ld* text\n"],
+  ["from a heading's start into text", "Start\n\n## |A heading\n\nSome *bo|ld* text\n"],
+  ["a word of a heading", "## A |heading| here\n\nText\n"],
+  ["from text into a numbered list", "Text h|ere\n\n1. one\n2. tw|o\n3. three\n"],
+  ["from a nested item out of it", "- one\n  - de|ep\n  - er\n- fo|ur\n"],
+  ["whole items", "- |one\n- two|\n- three\n"],
+  ["from a quote into the text after it", "> one t|wo\n>\n> three four\n\nend| it\n"],
+  ["from the space after a word", "Intro| words and\n\nmore| text\n"],
+  ["with a space at both ends", "Intro| words and |text\n"],
+  ["wrapped lines", "Intro wor|ds\nand more\n\nnext l|ine\nhere\n"],
+  ["tasks", "- [x] on|e\n- [ ] tw|o\n"],
+  ["a table between two lines", "Intro w|ords\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\nnext l|ine\n"],
+];
+for (const format of ["md", "mdx"] as const)
+  test.each(cuts)(`what is cut goes back as it was: %s (${format})`, async (_, note) => {
+    // The table's own lines are not where the cut starts or ends.
+    const at = [note.indexOf("|"), note.lastIndexOf("|")];
+    const whole = note.slice(0, at[0]) + note.slice(at[0] + 1, at[1]) + note.slice(at[1] + 1);
+    const projection = await projectFluidSource(whole, format);
+    const from = fluidPositionForSourceOffset(projection, at[0])!, to = fluidPositionForSourceOffset(projection, at[1] - 1)!;
+    const slice = projection.doc.slice(from, to, true);
+    const out = new Transform(projection.doc).deleteRange(from, to);
+    const left = await prepareFluidTransaction({ text: whole, format, revision: 1 }, projection, out.steps.map((step) => step.toJSON()));
+    expect(left.text).not.toBe(whole);
+    const place = out.mapping.map(from), here = left.nearest?.(place) ?? place;
+    const copied = { doc: projection.doc.type.create(null, slice.content), sources: islandSources(projection), slice };
+    const back = await pasteMarkdown({ text: left.text, format, revision: 2 }, left.projection, { from: here, to: here }, copied);
+    expect(back.text.replace(/^> $/gm, ">")).toBe(whole);
+  });
+
+const heading = "# A |big| title\n", items = "- a |big one\n- b| c\n";
+const copies: Array<[string, string, string, string]> = [
+  ["words of a heading are words in a sentence", heading, "One | two.\n", "One big| two.\n"],
+  ["in an item", heading, "- one| two\n- b\n", "- onebig| two\n- b\n"],
+  ["and on an empty line", heading, "Text\n\n|\n", "Text\n\nbig|\n"],
+  ["all of a heading is one on an empty line", "# |A big title|\n", "Text\n\n|\n", "Text\n\n# A big title|\n"],
+  ["and words in a sentence", "# |A big title|\n", "One | two.\n", "One A big title| two.\n"],
+  ["words of an item are words", "- a |big| one\n- b\n", "One | two.\n", "One big| two.\n"],
+  ["two items are two items of another list", items, "- x|\n- y\n", "- xbig one\n- b|\n- y\n"],
+  ["and a line with a list after it in text", items, "One | two.\n", "One big one\n\n- b| two.\n"],
+  ["above a list of its kind they are in that list", "|a\n\n- b\n- c|\n", "One|\n\n- d\n", "Onea\n\n- b\n- c|\n- d\n"],
+  ["in place of a word", heading, "One |two| three\n", "One big| three\n"],
+  ["in place of lines", items, "One |two\n\nthree| four\n", "One big one\n\n- b| four\n"],
+];
+for (const [name, from, note, result] of copies)
+  for (const format of ["md", "mdx"] as const) test(`copied from a note, ${name} (${format})`, async () => expect(await paste(note, (await copy(from, format)).copied, format)).toBe(result));
+
+test("a copy of a whole note goes on in the text there, and its items are items of a list", async () => {
+  const whole = async (note: string) => {
+    const projection = await projectFluidSource(note, "md");
+    return { doc: projection.doc, sources: islandSources(projection), slice: projection.doc.slice(0, projection.doc.content.size) };
+  };
+  expect(await paste("One| two\n", await whole("hello **world**\n"), "md")).toBe("Onehello **world**| two\n");
+  expect(await paste("One|\n", await whole("hello\n\n- world\n"), "md")).toBe("Onehello\n\n- world|\n");
+  expect(await paste("- One| two\n", await whole("- world\n"), "md")).toBe("- One\n- world|\n- two\n");
+});
+
+test("after a space at the end of the note, blocks come in as what they are", async () => {
+  for (const text of ["- a\n- b", "| a | b |\n| - | - |\n| 1 | 2 |", "# T", "```\nx\n```", "> q"])
+    for (const note of ["Text |\n", "Text |", "- a\n\nText: |\n"])
+      expect((await paste(note, text, "md")).replace(/[|¦](?=\n?$)/, "").trimEnd()).toBe(`${note.replace("|", "").trimEnd()} \n\n${text}`);
+});
+
+test.each([
+  ["a terminal's", "$ ls -la\ntotal 8\n-rw-r--r--  1 sam  staff  12 Dec  1 a_b_c.txt\n$ echo *.md *.txt"],
+  ["Python's", "class A:\n    def __init__(self, *args):\n        self.a = __name__\n        # not a heading\n        x = 2 ** 3 ** 4"],
+  ["a stack trace's", "TypeError: x is not a function\n    at <anonymous>\n    at Object.<anonymous> (/a/b_c.js:1:2)"],
+  ["YAML's", "name: Build # all\non:\n  push:\n    branches: [main]\njobs:\n  test:\n    steps:\n      - run: a *b* c"],
+])("%s lines keep every character", async (_, text) => {
+  for (const format of ["md", "mdx"] as const) {
+    const projection = await projectFluidSource("", format);
+    const made = await pasteMarkdown({ text: "", format, revision: 1 }, projection, { from: 1, to: 1 }, text);
+    expect(made.projection.doc.children.map((line) => line.textContent)).toEqual(text.split("\n").map((line) => line.trim()));
+  }
+});
+
+test("the two dashes over a name at the end of a mail are no heading", async () => {
+  expect(await paste("|\n", "Hi *all*,\n\nSee you there.\n--\nAda", "md")).toBe("Hi *all*,\n\nSee you there.\n\\--\nAda|\n");
+});
+
+test("a plain Markdown note shows the tags that are pasted into it", async () => {
+  expect(await paste("|\n", "Run git clone <repo> then", "md")).toBe("Run git clone \\<repo> then|\n");
+  expect(await paste("a|\n", "**b** <foo>", "md")).toBe("a**b** \\<foo>|\n");
+  expect(await paste("|\n", "Press <kbd>Esc</kbd> to **stop**", "md")).toBe("Press <kbd>Esc</kbd> to **stop|**\n");
+  expect(await paste("A\n\n|\n", '<nav class="menu">\n  <a href="/">Home</a>\n</nav>', "md")).toBe('A\n\n```html\n<nav class="menu">\n  <a href="/">Home</a>\n</nav>\n```¦\n');
+});
+
 test("what is known to be Markdown is read as it even with none in it", async () => {
   expect(await paste("|\n", "one\ntwo \\* three", "mdx")).toBe("one\n\ntwo \\\\* three|\n");
   expect(await paste("|\n", "one\ntwo \\* three", "mdx", "markdown")).toBe("one\ntwo \\* three|\n");
 });
 
-test("frontmatter and code of the note stay, and those of the copied text come only into an empty note", async () => {
+test("frontmatter and code of the note stay, and those of the copied text are code unless the note is empty", async () => {
   const hidden = "---\ntitle: Mine\n---\n\nexport const x = 1;\n\n{/* keep */}\n\n";
-  expect(await paste(`${hidden}Text| more\n`, "---\ntitle: Theirs\n---\n\n# T\n\nb", "mdx")).toBe(`${hidden}Text\n\n# T\n\nb| more\n`);
+  expect(await paste(`${hidden}Text| more\n`, "---\ntitle: Theirs\n---\n\n# T\n\nb", "mdx")).toBe(`${hidden}Text\n\n\`\`\`yaml\ntitle: Theirs\n\`\`\`\n\n# T\n\nb| more\n`);
+  // Two dividers, with no properties between them.
+  expect(await paste("Text|\n", "---\n\nWords\n\n---\n\n# T", "md")).toBe("Text\n\n***\n\nWords\n\n---\n\n# T|\n");
   expect(await paste("|", "---\ntitle: Theirs\n---\n\n# T", "md")).toBe("---\ntitle: Theirs\n---\n\n# T|\n");
 });
 

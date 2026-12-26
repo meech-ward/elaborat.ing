@@ -64,6 +64,8 @@ test.describe("in a note", () => {
     ["VS Code", clips.vscodeCode, "```typescript\nconst a = {\n  b: 1,\n};\n```"],
     ["Markdown in VS Code", clips.vscodeMarkdown, "# Plan\n\n- a\n- b"],
     ["another code editor", clips.editorCode, "```\ndef f(x):\n    return x * 2\n\nprint(f(2))\n```"],
+    ["Slack", clips.slack, "Hey team, the **deploy** is done.\n\n- first thing\n  - sub thing\n    1. deeper\n- second thing\n\nThanks 😄 :party:"],
+    ["one row of a spreadsheet", clips.googleSheetsRow, "| Ada | 36 | London |\n| --- | --- | --- |"],
     ["a page with scripts and pictures", clips.unsafe, "a b c [d](mailto:a@b.co)\n\n\\{e\\} \\<Drawing src=\"x\" />\n\n[A cat](https://example.com/cat.png)"],
   ] as const) {
     test(`what ${name} copies comes in as it looks there`, async ({ page }) => {
@@ -101,6 +103,51 @@ test.describe("in a note", () => {
     await paste(editor(page), { "text/plain": " and more ", "text/html": "<span> and </span><b>more</b><span> </span>" })
     await page.keyboard.type("now")
     await expect.poll(() => source(page)).toBe("Before and **more** now\n\nAfter\n")
+  })
+
+  test("after a space at the end of the note, what is pasted comes in as what it is", async ({ page }) => {
+    for (const [clip, written] of [
+      [{ "text/plain": "milk\neggs", "text/html": "<ul><li>milk</li><li><b>eggs</b></li></ul>" }, "- milk\n- **eggs**"],
+      [{ "text/plain": "| a | b |\n| - | - |\n| 1 | 2 |" }, "| a | b |\n| - | - |\n| 1 | 2 |"],
+      [{ "text/plain": "## Title\n\n- a" }, "## Title\n\n- a"],
+    ] as Array<[Record<string, string>, string]>) {
+      await atEnd(page, "Top\n\nend words\n", "end words")
+      await page.keyboard.type(". What to buy: ")
+      await settled(page)
+      await paste(editor(page), clip)
+      await expect.poll(() => source(page)).toBe(`Top\n\nend words. What to buy: \n\n${written}\n`)
+      await settled(page)
+    }
+  })
+
+  test("what is typed right after a pasted address is no part of its link", async ({ page }) => {
+    await load(page, "See this page now\n\nEnd\n", "mdx", "See this page now")
+    await clickAt(page, "See this page now", 9)
+    await pasteText(editor(page), "https://example.com/a")
+    await expect(frameOf(page).locator('a[href="https://example.com/apage"]')).toBeVisible()
+    await hold(page)
+    await page.keyboard.type(" and ")
+    await releaseTransactions(page)
+    await expect.poll(() => source(page)).toBe("See this https://example.com/a and page now\n\nEnd\n")
+  })
+
+  test("in a plain Markdown note, pasted tags and a file's properties are on screen", async ({ page }) => {
+    await load(page, "Before\n", "md", "Before")
+    await clickAt(page, "Before", 2)
+    await press(page, "End")
+    await press(page, "Enter")
+    await pasteText(editor(page), "Run git clone <repo> then cd <folder>")
+    await expect(frameOf(page).locator("p", { hasText: "Run git clone <repo> then cd <folder>" })).toBeVisible()
+    await settled(page)
+    await press(page, "Enter")
+    await pasteText(editor(page), '<nav class="menu">\n  <a href="/">Home page</a>\n</nav>')
+    await expect(frameOf(page).locator(".document-code")).toContainText('<a href="/">Home page</a>')
+    await settled(page)
+    await page.keyboard.type("Then ")
+    await pasteText(editor(page), "---\ntitle: Launch plan\ndue: 2026-12-01\n---\n\n# Launch plan")
+    await expect(frameOf(page).locator(".document-code").nth(1)).toContainText("due: 2026-12-01")
+    await expect(frameOf(page).getByRole("heading", { name: "Launch plan" })).toBeVisible()
+    await expect.poll(() => source(page)).toMatch(/\n\nThen ?\n\n```yaml\ntitle: Launch plan\ndue: 2026-12-01\n```\n\n# Launch plan\n$/)
   })
 
   test("a component's tag comes in as the component, and what would run as text", async ({ page }) => {

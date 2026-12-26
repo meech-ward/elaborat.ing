@@ -2,6 +2,7 @@ import 'jsr:@supabase/functions-js@2.108.2/edge-runtime.d.ts'
 import { withSupabase } from 'npm:@supabase/server@1.6.0'
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.108.2'
 import { LiveError, liveFailure, liveRequest } from '../_shared/liveNotes.ts'
+import { isDecision, liveDecision } from '../_shared/liveReviews.ts'
 import { readBoundedBody } from '../_shared/readBoundedBody.ts'
 
 const cors = {
@@ -32,7 +33,8 @@ const handler = withSupabase({ auth: 'user' }, async (request, ctx) => {
     return data
   }
   try {
-    const result = await liveRequest(await readRequest(request), {
+    const body = await readRequest(request)
+    const result = await (isDecision(body) ? liveDecision : liveRequest)(body, {
       userId: ctx.userClaims!.id,
       agentClientId: (ctx.jwtClaims?.client_id as string | undefined) || null,
       rpc: rpc(scoped),
@@ -41,6 +43,20 @@ const handler = withSupabase({ auth: 'user' }, async (request, ctx) => {
         const { data, error } = await scoped.from('project_files').select('content, version').eq('project_id', project).eq('id', file).maybeSingle()
         if (error) throw error
         return data
+      },
+      version: async (project, file, version) => {
+        // The version of someone's typing takes newer text and a newer number: the one that had this number has its text.
+        const { data, error } = await scoped
+          .from('file_versions')
+          .select('version, first_version, content')
+          .eq('project_id', project)
+          .eq('file_id', file)
+          .gte('version', version)
+          .order('version')
+          .limit(1)
+          .maybeSingle()
+        if (error) throw error
+        return data && (data.first_version ?? data.version) <= version ? { version: data.version, content: data.content } : null
       },
     })
     return Response.json(result, { headers: { 'Cache-Control': 'no-store' } })

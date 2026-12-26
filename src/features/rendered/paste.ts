@@ -1,8 +1,10 @@
-import type { DocumentSnapshot } from "../document";
-import { islandSources, projectFluidSource, type FluidProjection } from "./fluidProjection";
+import { Fragment, Slice } from "prosemirror-model";
+import { Transform } from "prosemirror-transform";
+import { applySourcePatches, type DocumentSnapshot, type SourcePatch } from "../document";
+import { changeOf, islandSources, prepareFluidTransaction, projectFluidSource, type FluidProjection } from "./fluidProjection";
 import { fluidSchema } from "./fluidSchema";
-import { fenced, readHtml, type Rich } from "./pasteHtml";
-import { markdownIn, pasteMarkdown, readMarkdown, type Copied, type Pasted } from "./pasteMarkdown";
+import { readHtml, type Rich } from "./pasteHtml";
+import { fenced, markdownIn, pasteMarkdown, readMarkdown, type Copied, type Pasted } from "./pasteMarkdown";
 import type { Clip } from "./protocol";
 
 /** What only Markdown would write this way, so that text in a page's `<pre>` is Markdown, not code. */
@@ -25,15 +27,56 @@ export function rememberCode(code: Set<string>, projection: FluidProjection) {
 export type Place = { path: string; noteOf: (session: string) => string | undefined };
 const folderOf = (path: string) => path.slice(0, path.lastIndexOf("/") + 1);
 
-/** A copy from a note in another folder, with its pictures' paths as they are from this one, as when a note is moved. */
-async function fromFolder(copy: Rich, place?: Place): Promise<Copied> {
+/** A link in the note `from`, to a file by its path from there or to one of the note's own headings, as it is from the note `to`. */
+export function relinked(href: string, from: string, to: string): string {
+  const [, path, rest] = /^([^?#]*)(.*)$/s.exec(href)!;
+  if (/^(?:[a-z][a-z\d+.-]*:|\/)/i.test(path) || !href) return href;
+  const at = to.split("/").slice(0, -1).map(encodeURIComponent), target = from.split("/").map(encodeURIComponent);
+  if (path) target.pop();
+  for (const part of path.split("/")) {
+    if (part === "..") target.pop();
+    else if (part && part !== ".") target.push(part);
+  }
+  let shared = 0;
+  while (shared < at.length && shared < target.length - 1 && at[shared] === target[shared]) shared++;
+  return [...at.slice(shared).map(() => ".."), ...target.slice(shared)].join("/") + rest;
+}
+
+/** A copy from another note, with its links as they are from this one, and in another folder its pictures' paths too, as when a note is moved. */
+async function fromNote(copy: Rich, place?: Place): Promise<Copied> {
   const from = copy.note && place?.noteOf(copy.note);
+  if (!from || !place || from === place.path) return copy;
+  const { link } = fluidSchema.marks;
+  const linked = (content: Fragment): Fragment =>
+    Fragment.from(content.content.map((node) => {
+      const to = link.isInSet(node.marks), own = to ? node.mark(link.create({ ...to.attrs, href: relinked(to.attrs.href, from, place.path) }).addToSet(node.marks)) : node;
+      return own.isLeaf ? own : own.copy(linked(own.content));
+    }));
+  const { doc, slice } = copy;
+  const here = { ...copy, doc: doc.copy(linked(doc.content)), ...(slice ? { slice: new Slice(linked(slice.content), slice.openStart, slice.openEnd) } : {}) };
   const pictured = (source: string) => /!\[|<img\b/i.test(source);
-  if (!from || !place || folderOf(from) === folderOf(place.path) || ![...copy.sources.values()].some(pictured)) return copy;
+  if (folderOf(from) === folderOf(place.path) || ![...copy.sources.values()].some(pictured)) return here;
   const { planMoveReferences } = await import("../workspace/moveRefs");
   const moved = (content: string) => planMoveReferences([{ path: from, content }], [{ from, to: place.path }]).updates[0]?.content ?? content;
-  return { ...copy, sources: new Map([...copy.sources].map(([id, source]) => [id, pictured(source) ? moved(source) : source])) };
+  return { ...here, sources: new Map([...copy.sources].map(([id, source]) => [id, pictured(source) ? moved(source) : source])) };
 }
+
+/** `first` and then `second`, made on the text `first` left, as changes of the text before both: what is between them stays as it is. */
+function together(snapshot: DocumentSnapshot, first: SourcePatch[], second: SourcePatch[], text: string): SourcePatch[] {
+  const changes = second.map((patch) => {
+    const by = first.reduce((sum, { from, to, insert }) => sum + (patch.from >= from + insert.length ? to - from - insert.length : 0), 0);
+    return { ...patch, from: patch.from + by, to: patch.to + by };
+  });
+  try {
+    if (applySourcePatches(snapshot, snapshot.revision, [...first, ...changes]).text === text) return [...first, ...changes];
+  } catch {
+    // They touch.
+  }
+  return changeOf(snapshot.text, text);
+}
+
+/** Where a paste goes: in place of what is between `from` and `to`. What was dragged there from `cut` leaves that place. `spaced`: a space Markdown dropped was after it. */
+export type Into = { from: number; to: number; cut?: { from: number; to: number }; spaced?: boolean };
 
 /**
  * Puts what was pasted into the rendered note, in place of what is between
@@ -51,13 +94,25 @@ async function fromFolder(copy: Rich, place?: Place): Promise<Copied> {
 export async function pasteClip(
   snapshot: DocumentSnapshot,
   projection: FluidProjection,
-  range: { from: number; to: number },
-  { text, html, language, plain }: Clip,
+  { cut, spaced, ...range }: Into,
+  clip: Clip,
   code: ReadonlySet<string>,
   project: typeof projectFluidSource = projectFluidSource,
   place?: Place,
 ): Promise<Pasted | null> {
-  const put = (source: string | Copied, as?: "markdown" | "text" | "either") => pasteMarkdown(snapshot, projection, range, source, { as, project, copied: text });
+  if (cut) {
+    const out = new Transform(projection.doc).deleteRange(cut.from, cut.to);
+    const left = await prepareFluidTransaction(snapshot, projection, out.steps.map((step) => step.toJSON()), undefined, project);
+    const to = out.mapping.map(range.to), at = left.nearest?.(to) ?? to;
+    const own = new Set(code);
+    rememberCode(own, projection);
+    const made = await pasteClip({ ...snapshot, text: left.text }, left.projection, { from: at, to: at }, clip, own, project, place);
+    const objects = (note: FluidProjection) => [...islandSources(note).values()].sort().join("\n");
+    if (!made || objects(made.projection) !== objects(projection)) throw new Error("What was dragged cannot be written there");
+    return { ...made, patches: together(snapshot, left.patches, made.patches, made.text) };
+  }
+  const { text, html, language, plain } = clip;
+  const put = (source: string | Copied, as?: "markdown" | "text" | "either") => pasteMarkdown(snapshot, projection, range, source, { as, project, copied: typeof source === "string" ? text : "", spaced });
   const $from = projection.doc.resolve(range.from);
   const inCode = $from.parent.isTextblock && !!fluidSchema.marks.code.isInSet($from.marks());
   const copied = text.trim();
@@ -66,7 +121,7 @@ export async function pasteClip(
     return copied.includes("\n") ? put(fenced(text.replace(/\r\n?/g, "\n").replace(/^\n+|\s+$/g, ""), language), "markdown") : put(text, "text");
   const rich = html && !language ? readHtml(html, await project("", projection.format, projection.components), projection, code) : null;
   if (!rich) return copied ? put(text, "either") : null;
-  if (rich.own) return put(await fromFolder(rich, place)).catch(() => put(text, copied ? "either" : "text"));
+  if (rich.own) return put(await fromNote(rich, place)).catch(() => put(text, copied ? "either" : "text"));
 
   const shown = markdownIn(rich.doc, rich.sources);
   const typed = copied ? await readMarkdown(text, projection, project) : null;

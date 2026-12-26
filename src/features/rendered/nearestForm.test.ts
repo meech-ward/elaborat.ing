@@ -47,6 +47,31 @@ test("edits made after one taken in its nearest form are redone on the document 
   expect(rebaseSteps(more.steps, deleted, kept)!.docs.at(-1)!.eq(doc(p(text("a", em), text(" bc"))))).toBe(true);
 });
 
+test("a space the source drops at the start of a line is back when a word is put before it", () => {
+  // The first word was deleted; what comes next was typed before the note was back without the space after it.
+  const made = doc(p(text("A")), p(text(" b "), text("c", strong)));
+  const taken = doc(p(text("A")), p(text("b "), text("c", strong)));
+  const after = (change: (tr: Transform) => void) => {
+    const typed = new Transform(made);
+    change(typed);
+    return { typed, redone: rebaseSteps(typed.steps, made, taken)! };
+  };
+  const type = (value: string, at = 4) => (tr: Transform) => void [...value].forEach((character, i) => tr.insert(at + i, fluidSchema.text(character)));
+  for (const [value, line] of [["Plan", "Plan b "], ["Plan ", "Plan b "], ["Plan a", "Plan a b "], [" ", " b "]]) {
+    const { typed, redone } = after(type(value));
+    expect(redone.docs.at(-1)!.eq(doc(p(text("A")), p(text(line), text("c", strong))))).toBe(true);
+    // The caret stays right after what was typed.
+    expect(redone.mapping(typed.steps.length).map(4 + value.length)).toBe(4 + value.length);
+  }
+  expect(after(type("Plan")).redone.spaces).toMatchObject([{ pos: 8 }]);
+  expect(after(type("Plan ")).redone.spaces).toEqual([]);
+  // The line above joined to it, a word typed elsewhere since, and one typed and taken back.
+  expect(after((tr) => void tr.join(3)).redone.docs.at(-1)!.eq(doc(p(text("A b "), text("c", strong))))).toBe(true);
+  expect(after((tr) => (type("Plan")(tr), type("x", 2)(tr))).redone.docs.at(-1)!.eq(doc(p(text("Ax")), p(text("Plan b "), text("c", strong))))).toBe(true);
+  expect(after((tr) => (type("Pl")(tr), void tr.delete(4, 6))).redone.docs.at(-1)!.eq(taken)).toBe(true);
+  expect(after(type("x", 6)).redone.docs.at(-1)!.eq(doc(p(text("A")), p(text("bx "), text("c", strong))))).toBe(true);
+});
+
 test("taking the link of an address moves no position, so the caret in it stays put", () => {
   const typed = doc(p(text(" Go to example, "), text("now", strong)));
   const read = doc(p(text("Go to "), text("example", link), text(", "), text("now", strong)));
@@ -57,4 +82,20 @@ test("taking the link of an address moves no position, so the caret in it stays 
   // And the other way, when the text is no longer an address.
   const back = changeTo(read, doc(p(text("Go to example, "), text("now", strong))));
   expect([7, 10, 14].map((position) => back.mapping.map(position))).toEqual([7, 10, 14]);
+});
+
+test("letters typed on in an address take the link it has now, not the one it had when they were typed", () => {
+  const at = (href: string) => link.create({ href });
+  const address = (value: string, href: string) => doc(p(fluidSchema.text("Go to "), fluidSchema.text(value, [at(href)]), fluidSchema.text(" now")));
+  // "-" typed after "exam", and then "two" while Markdown made the new link.
+  const made = address("exam-ple", "exam");
+  const typed = new Transform(made).insert(12, fluidSchema.text("two", [at("exam")]));
+  const redone = rebaseSteps(typed.steps, made, address("exam-ple", "exam-ple"))!;
+  expect(redone.docs.at(-1)!.eq(address("exam-twople", "exam-ple"))).toBe(true);
+  // Where the address is no longer one, the letters are plain text too.
+  const plain = doc(p(fluidSchema.text("Go to exam-ple now")));
+  expect(rebaseSteps(typed.steps, made, plain)!.docs.at(-1)!.eq(doc(p(fluidSchema.text("Go to exam-twople now"))))).toBe(true);
+  // A link pasted there is its own.
+  const pasted = new Transform(made).insert(12, fluidSchema.text("two", [at("other.md")]));
+  expect(rebaseSteps(pasted.steps, made, address("exam-ple", "exam-ple"))!.docs.at(-1)!.nodeAt(12)!.marks[0].attrs.href).toBe("other.md");
 });

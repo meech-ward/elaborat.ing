@@ -37,6 +37,10 @@ export const googleSheets = clip(
   `<meta name="generator" content="Sheets"/><style type="text/css"><!--td {border: 1px solid #cccccc;}--></style><table xmlns="http://www.w3.org/1999/xhtml" cellspacing="0" cellpadding="0" dir="ltr" border="1" data-sheets-root="1"><colgroup><col width="100"/><col width="100"/></colgroup><tbody><tr style="height:21px;"><td style="font-weight:bold;" data-sheets-value="{&quot;1&quot;:2}">Name</td><td style="text-align:right;">Age</td></tr><tr><td>Ada</td><td style="text-align:right;">36</td></tr><tr><td>Bob</td><td></td></tr></tbody></table>`,
 )
 export const googleSheetsCell = clip("Ada", `<meta name="generator" content="Sheets"/><style type="text/css"><!--td {border: 1px solid #cccccc;}--></style><span style="font-size:10pt;font-family:Arial;" data-sheets-root="1">Ada</span>`)
+export const googleSheetsRow = clip(
+  "Ada\t36\tLondon",
+  `<meta name="generator" content="Sheets"/><style type="text/css"><!--td {border: 1px solid #cccccc;}--></style><table data-sheets-root="1" border="1"><tbody><tr style="height:21px;"><td>Ada</td><td>36</td><td>London</td></tr></tbody></table>`,
+)
 export const excel = clip(
   "Item\tCost\r\nTea|Mint\t3\r\n",
   `<html xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40"><head><meta name=ProgId content=Excel.Sheet><style><!--.xl65 {font-weight:700;} --></style></head><body><table border=0 cellpadding=0 cellspacing=0 width=174><!--StartFragment--><col width=87 span=2><tr height=21><td height=21 class=xl65 width=87>Item</td><td class=xl65 width=87>Cost</td></tr><tr height=21><td height=21>Tea|Mint</td><td align=right>3</td></tr><!--EndFragment--></table></body></html>`,
@@ -79,4 +83,9 @@ export const unsafe = clip(
 export const layout = clip(
   "Hi\nYour order\nTea\t1\nThanks",
   `<table width="100%" role="presentation"><tr><td><table width="600"><tr><td><p>Hi</p></td></tr><tr><td><h2>Your order</h2><table><tr><th>Item</th><th>How many</th></tr><tr><td>Tea</td><td>1</td></tr></table></td></tr><tr><td><p>Thanks</p></td></tr></table></td></tr></table>`,
+)
+/** Slack has each level of a list after the one before it, and a picture for each emoji. */
+export const slack = clip(
+  "Hey team, the deploy is done.\nfirst thing\nsub thing\ndeeper\nsecond thing\nThanks :smile: :party:",
+  `<span style="font-family: Slack-Lato;">Hey team, the<span> </span></span><b data-stringify-type="bold">deploy</b><span><span> </span>is done.</span><ul data-stringify-type="unordered-list" class="p-rich_text_list" data-indent="0"><li data-stringify-indent="0">first thing</li></ul><ul data-stringify-type="unordered-list" data-indent="1"><li data-stringify-indent="1">sub thing</li></ul><ol data-stringify-type="ordered-list" data-indent="2"><li data-stringify-indent="2">deeper</li></ol><ul data-stringify-type="unordered-list" data-indent="0"><li data-stringify-indent="0">second thing</li></ul><span>Thanks<span> </span></span><span class="c-emoji"><img data-stringify-type="emoji" data-stringify-emoji=":smile:" src="https://a.slack-edge.com/production/emoji/apple-medium/1f604.png" alt=":smile:"></span><span><span> </span></span><span class="c-emoji"><img data-stringify-type="emoji" data-stringify-emoji=":party:" src="https://emoji.slack-edge.com/T0/party/0a1b2c.gif" alt=":party:"></span>`,
 )

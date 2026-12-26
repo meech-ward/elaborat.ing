@@ -28,6 +28,10 @@
 .ProseMirror [data-fluid-object] {
   white-space: normal;
 }
+/* Where what is being dragged goes when it is dropped. */
+.document-drop-cursor {
+  background: var(--accent);
+}
 /* While the keyboard is in a block's own text or code, the block selected
    before that no longer looks selected: Delete is for the text. */
 .ProseMirror:has([data-fluid-object] :focus) .ProseMirror-selectednode {

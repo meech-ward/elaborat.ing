@@ -1,17 +1,21 @@
 import { expect, test } from "bun:test";
 import { EditorState, TextSelection, type Command, type Transaction } from "prosemirror-state";
-import { baseKeymap, chainCommands } from "prosemirror-commands";
-import { liftListItem } from "prosemirror-schema-list";
+import { baseKeymap, chainCommands, deleteSelection } from "prosemirror-commands";
+import { liftListItem, splitListItem } from "prosemirror-schema-list";
 import { ReplaceStep, Step } from "prosemirror-transform";
 import type { DocumentFormat } from "../document";
 import {
   afterHeldBreak,
+  asOneStep,
+  awaitsText,
   emptyListBackspace,
+  enterOver,
   hardBreak,
   leftBreak,
   liftItem,
   listItemBackspace,
   listItemDelete,
+  listsJoined,
   toggleTask,
   trailingBreak,
   typedTogether,
@@ -437,3 +441,71 @@ test("a line break typed over a selection at the end of a line: the deletion is 
   }
 });
 
+/** `command`, as the frame sends what it makes: the lists it leaves side by side as one. */
+const joining = (command: Command): Command => (state, dispatch, view) =>
+  command(state, dispatch && ((tr) => {
+    const lists = listsJoined(tr.before, tr.doc);
+    dispatch(lists ? asOneStep(state, lists.doc, tr.selection.map(lists.doc, lists.mapping)) : tr);
+  }), view);
+/** What is written for `command` over what is between the two bars. */
+async function over(note: string, command: Command, format: DocumentFormat) {
+  const [before, selected, after] = note.split("|"), text = before + selected + after;
+  const projection = await projectFluidSource(text, format);
+  const place = (offset: number) => fluidPositionForSourceOffset(projection, offset)!;
+  const state = EditorState.create({ doc: projection.doc, selection: TextSelection.create(projection.doc, place(before.length), place(before.length + selected.length)) });
+  let made: Transaction | undefined;
+  expect(joining(command)(state, (tr) => (made = tr))).toBe(true);
+  if (awaitsText(made!)) return { text: "an empty line", caret: made!.selection.$head };
+  const accepted = await prepareFluidTransaction({ text, revision: 1, format }, projection, made!.steps.map((step) => step.toJSON()));
+  expect(made!.steps.length).toBe(1);
+  return { text: accepted.text, caret: made!.selection.$head };
+}
+
+for (const format of ["md", "mdx"] satisfies DocumentFormat[])
+  test(`${format}: what stood between two lists of one kind is gone, and they are one list`, async () => {
+    const backspace = joining(chainCommands(emptyListBackspace, listItemBackspace, baseKeymap.Backspace)), del = joining(chainCommands(listItemDelete, baseKeymap.Delete));
+    // An item's text goes to the end of a list inside the item above, and its own list goes on there.
+    for (const [text, expected] of [
+      ["1. one\n   - a\n   - bb\n2. two\n   - c\n3. d\n", "1. one\n   - a\n   - bbtwo\n   - c\n2. d\n"],
+      ["- one\n  1. a\n  2. bb\n- two\n  1. c\n     - e\n", "- one\n  1. a\n  2. bbtwo\n  3. c\n     - e\n"],
+      ["- one\n  - bb\n- two\n  1. c\n", "- one\n  - bbtwo\n  1. c\n"],
+      // Lists the note has side by side already stay two.
+      ["- one\n  - bb\n- two\n\n* c\n", "- one\n  - bbtwo\n\n* c\n"],
+    ]) {
+      const forward = await written(text, "bb", del, { format });
+      expect(forward.text).toBe(expected);
+      expect(forward.caret.parentOffset).toBe(2);
+      expect((await written(text, "two", backspace, { offset: 0, format })).text).toBe(expected);
+    }
+    for (const [note, expected] of [
+      ["- aa|\n\nText|\n\n- bb\n- cc\n", "- aa\n- bb\n- cc\n"],
+      ["1. a|a\n\n## Head|\n\n1. bb\n2. cc\n", "1. a\n2. bb\n3. cc\n"],
+      ["- one\n  - |aa\n    - xx\n- t|wo\n  - cc\n    - dd\n", "- one\n  - wo\n  - cc\n    - dd\n"],
+      ["- aa\n  - b|b\n\nText\n\n- |cc\n  - dd\n", "- aa\n  - bcc\n  - dd\n"],
+    ])
+      expect((await over(note, deleteSelection, format)).text).toBe(expected);
+  });
+
+for (const format of ["md", "mdx"] satisfies DocumentFormat[])
+  test(`${format}: Enter over a selection of several blocks deletes it, then splits there`, async () => {
+    const enter = enterOver(chainCommands(splitListItem(fluidSchema.nodes.list_item), baseKeymap.Enter));
+    for (const [note, expected, offset] of [
+      ["o|ne\n\nt|wo\n", "o\n\nwo\n", 0],
+      ["- o|ne\n  - a|a\n  - bb\n", "- o\n- a\n  - bb\n", 0],
+      ["- a|a\n\nText\n\n- b|b\n- cc\n", "- a\n- b\n- cc\n", 0],
+      // Nothing is left on the line: it is the one to write on.
+      ["- |aa\n\nText|\n\n- bb\n", "- \n- bb\n", 0],
+      ["- one\n\n  |more|\n- two\n", "an empty line", 0],
+    ] as const) {
+      const made = await over(note, enter, format);
+      expect(made.text).toBe(expected);
+      expect(made.caret.parentOffset).toBe(offset);
+    }
+  });
+
+test("Backspace at a quote in an item takes its text out as a paragraph of its own", async () => {
+  for (const format of ["md", "mdx"] satisfies DocumentFormat[]) {
+    const out = await written("- one\n  > quote\n- two\n", "quote", chainCommands(listItemBackspace, baseKeymap.Backspace), { offset: 0, format });
+    expect(out.text).toBe("- one\n\n  quote\n- two\n");
+  }
+});

@@ -29,7 +29,7 @@ import { gapOffset, lastGap } from "./blocks";
 import { decodedBoundaries } from "./decodedBoundaries";
 import { fluidSchema } from "./fluidSchema";
 import { codeFenceOpener, typedComponent } from "./fluidCommands";
-import { changeTo, heldBreaks, markdownForm, rebaseSteps, sameMarkdownForm } from "./nearestForm";
+import { changeTo, heldBreaks, markdownForm, openingSpaces, rebaseSteps, sameMarkdownForm } from "./nearestForm";
 import { prepareComponentEnvironment, type ComponentEnvironment } from '../document/componentModules';
 import { COMPONENT_CATALOG } from '../document/componentCatalog';
 export interface FluidIsland {
@@ -930,6 +930,65 @@ function canonicalFrame(
 /** White space as references, which Markdown keeps where it would drop or change the characters themselves. */
 const references = (space: string) => Array.from(space, (char) => `&#${char.codePointAt(0)};`).join("");
 type SyntaxFrame = Pick<Frame, "mark" | "open" | "close">;
+/** Where in the source `frame`'s link goes, inside its own `[…](…)`; null for a link written another way. */
+function destinationIn({ to, open, close }: Frame): { from: number; to: number; angle: boolean } | null {
+  const prefix = open === "[" ? /^\]\([\t\r\n ]*/.exec(close)?.[0] : undefined;
+  if (!prefix) return null;
+  const angle = close[prefix.length] === "<";
+  const start = prefix.length + (angle ? 1 : 0);
+  let end = start, depth = 0;
+  for (; end < close.length; end++) {
+    const char = close[end];
+    if (char === "\\") { end++; continue; }
+    if (angle ? char === ">" : depth === 0 && /[\s)]/.test(char)) break;
+    if (!angle && char === "(") depth++;
+    else if (!angle && char === ")") depth--;
+  }
+  return end < close.length ? { from: to - close.length + start, to: to - close.length + end, angle } : null;
+}
+/** `href` as it is written where a link goes, between angle brackets there or not. */
+function destinationSource(href: string, angle: boolean): string {
+  // A character reference is read there as anywhere else.
+  const destination = href.replace(/[\\<>\r\n]/g, encodeURIComponent).replace(/&(?=#?\w+;)/g, "&amp;");
+  return angle ? destination : /\s/.test(destination) ? `<${destination}>` : destination.replace(/[()]/g, "\\$&");
+}
+/** The link the document shows from `from` to `to`, when it is all of one link in the source. */
+const linkFrame = (projection: FluidProjection, from: number, to: number) =>
+  projection.mapping.leaves.flatMap((leaf) => leaf.frames).find((frame) =>
+    frame.mark.type === fluidSchema.marks.link && frame.pos === from && frame.end === to);
+/** Another place for a link to go, with its text and its title kept as they are written. */
+function linkDestinationPatch(projection: FluidProjection, { from, to, mark }: AddMarkStep): SourcePatch | null {
+  if (mark.type !== fluidSchema.marks.link) return null;
+  const frame = linkFrame(projection, from, to);
+  const place = frame && frame.mark.attrs.title === mark.attrs.title ? destinationIn(frame) : null;
+  if (!place) return null;
+  return {
+    from: place.from,
+    to: place.to,
+    expected: projection.text.slice(place.from, place.to),
+    insert: destinationSource(String(mark.attrs.href), place.angle),
+  };
+}
+/**
+ * Another address for a link whose text is its address: both change. One that
+ * Markdown makes of the address by itself has nothing else in the source, and
+ * stays that way where the new one is such an address too. Where it is not
+ * (a file's path), the link gets brackets, as any new link does (`inlinePatch`).
+ */
+function linkAddressPatch(projection: FluidProjection, step: ReplaceStep, hint: Writing): SourcePatch | null {
+  const text = step.slice.content.childCount === 1 ? step.slice.content.firstChild! : null;
+  const link = text?.isText ? text.marks.find((mark) => mark.type === fluidSchema.marks.link) : undefined;
+  const frame = link && linkFrame(projection, step.from, step.to);
+  if (!text || !frame || frame.mark.attrs.href === link.attrs.href) return null;
+  const { format } = projection;
+  const patch = (from: number, to: number, insert: string) => ({ from, to, insert, expected: projection.text.slice(from, to) });
+  if (frame.open !== "[")
+    return patch(frame.from, frame.to, encodeProseText(text.text!, format, text.marks.length > 1 ? "marks" : undefined, hint.plain));
+  const place = destinationIn(frame);
+  if (!place) return null;
+  const label = frame.from + frame.open.length, end = frame.to - frame.close.length;
+  return patch(label, place.to, encodeProseText(text.text!, format, "brackets", hint.plain) + projection.text.slice(end, place.from) + destinationSource(String(link.attrs.href), place.angle));
+}
 /** A delimiter `inlineSource` wrote: where in its output, and whether it opens a mark. */
 type Delimiter = { at: number; text: string; opens: boolean };
 function inlineSource(
@@ -1307,6 +1366,13 @@ function afterHeldSpace(text: string, patch: SourcePatch): SourcePatch | null {
   const held = /(?:&#32;)+$/.exec(text.slice(0, patch.from))?.[0];
   if (!held || !patch.insert.trim()) return null;
   return { ...patch, from: patch.from - held.length, expected: held + patch.expected, insert: " ".repeat(held.length / 5) + patch.insert };
+}
+/** `patch`, typing right after a mark a backslash holds as text at a line's start, as in `\\#` or `1\\.`, with the mark plain: `#tag` and `1.5` start no block. Null when there is none. */
+function afterHeldMark(text: string, patch: SourcePatch): SourcePatch | null {
+  const line = text.slice(text.lastIndexOf("\n", patch.from - 1) + 1, patch.from);
+  const held = /^(?:\\(?:[-+]|#{1,6})|\d{1,9}\\[.)])$/.exec(line.slice(LINE_START.exec(line)![0].length))?.[0];
+  if (!held || !/^\S/.test(patch.insert)) return null;
+  return { ...patch, from: patch.from - held.length, expected: held + patch.expected, insert: held.replace("\\", "") + patch.insert };
 }
 /**
  * What later lines of text put in place of the source from `from` to `to`
@@ -1945,7 +2011,9 @@ function sourceGap(projection: FluidProjection, before: PMNode, after: PMNode, s
   if (!above || !below || above.to > below.from) return undefined;
   const gap = projection.text.slice(above.to, below.from);
   if (!/^[ \t]*\r?\n[\s>]*$/.test(gap)) return undefined;
-  return blankLine(gap) ? "\n\n" : "\n";
+  // Text taken out of a quote would go on the line of the text above it.
+  const { paragraph } = fluidSchema.nodes;
+  return blankLine(gap) || (before.type === paragraph && after.type === paragraph) ? "\n\n" : "\n";
 }
 
 /**
@@ -2486,8 +2554,9 @@ function blankParagraphPatch(projection: FluidProjection, index: number): Source
 function insertedBlocksPatch(projection: FluidProjection, index: number, sources: readonly string[]): SourcePatch {
   const { text } = projection;
   const following = projection.mapping.roots[index];
-  // After the last block, and after source under it the note does not show.
-  const at = following ? following.from : text.trimEnd().length;
+  // After the last block, the spaces at its end too, and after source under it the note does not show.
+  const end = text.trimEnd().length;
+  const at = following ? following.from : end && end + /^[ \t]*/.exec(text.slice(end))![0].length;
   const before = text.slice(0, at);
   const breaks = /\s*$/.exec(before)![0].split("\n").length - 1;
   const lead = before.trim() ? "\n".repeat(Math.max(0, 2 - breaks)) : "";
@@ -2692,6 +2761,31 @@ const stepShape = z.looseObject({
   to: z.int().check(z.nonnegative()),
 });
 /** Zod's English messages, which a refused step's error shows (zod/mini has none of its own). */
+/** What makes `after` of `before`, as one change, or none when they are the same. */
+export function changeOf(before: string, after: string): SourcePatch[] {
+  let from = 0,
+    oldTo = before.length,
+    newTo = after.length;
+  while (from < oldTo && from < newTo && before[from] === after[from]) from++;
+  while (oldTo > from && newTo > from && before[oldTo - 1] === after[newTo - 1]) {
+    oldTo--;
+    newTo--;
+  }
+  return from === oldTo && from === newTo ? [] : [{ from, to: oldTo, insert: after.slice(from, newTo), expected: before.slice(from, oldTo) }];
+}
+
+/**
+ * `step`, and when it is a delete that leaves spaces at the start of a line,
+ * with those spaces: Markdown drops them there, or in formatting has them only
+ * as references (`&#32;`). Code keeps them.
+ */
+function withOpeningSpaces(doc: PMNode, step: Step): Step {
+  if (!(step instanceof ReplaceStep) || step.slice.size || step.from === step.to || step.to > doc.content.size || takesIslands(doc, step)) return step;
+  const left = step.apply(doc).doc, spaces = left && openingSpaces(left, step.from);
+  if (!spaces || spaces.content.some((node) => fluidSchema.marks.code.isInSet(node.marks))) return step;
+  return new ReplaceStep(step.from, step.to + spaces.size, step.slice);
+}
+
 const english = { error: en().localeError };
 /**
  * The editor's steps as one change of the note's source. Each step is written
@@ -2742,7 +2836,8 @@ export async function prepareFluidTransaction(
   let candidate = projection;
   let nearest = false;
   for (let index = 0, count = 1; index < queue.length; index += count) {
-    const step = queue[index];
+    const asked = queue[index];
+    const step = (queue[index] = withOpeningSpaces(candidate.doc, asked));
     // Each text this step's attempts wrote, projected once. The format and the
     // component environment stay the same through the transaction, so the text
     // decides it. Kept for one step only: a transaction can have hundreds of
@@ -2796,14 +2891,16 @@ export async function prepareFluidTransaction(
     // with punctuation as it is first, and escaped when that reads differently.
     // When none will do, text the source had is escaped again as well.
     const attempts: Array<(hint: Writing) => SourcePatch | null> = [];
+    if (step instanceof AddMarkStep) attempts.push(() => linkDestinationPatch(candidate, step));
+    if (step instanceof ReplaceStep && inline) attempts.push((hint) => linkAddressPatch(candidate, step, hint));
     if (heading) attempts.push(() => heading);
     if (task) attempts.push(() => task);
     for (const patch of removed ?? []) attempts.push(() => patch);
-    // Typing beside a space or line break held as a reference: the two are plain text now.
+    // Typing beside a space, line break or mark held as text: the two are plain text now.
     if (inline?.size && from === to)
       attempts.push((hint) => {
         const patch = inlinePatch(candidate, from, to, inline, false, hint);
-        return afterHeldSpace(candidate.text, patch) ?? beforeHeldBreak(candidate.text, patch);
+        return afterHeldSpace(candidate.text, patch) ?? beforeHeldBreak(candidate.text, patch) ?? afterHeldMark(candidate.text, patch);
       });
     if (step instanceof ReplaceStep && !step.slice.size && result.doc.childCount === candidate.doc.childCount - 1) {
       const gap = candidate.mapping.roots.find((root) =>
@@ -2925,10 +3022,11 @@ export async function prepareFluidTransaction(
       accepted = sameMarkdownForm(candidate.doc, result.doc) ? candidate : near;
       if (!accepted) throw failure ?? new Error("Unsupported source transaction");
     }
-    if (!accepted.doc.eq(result.doc)) {
+    const shown = step === asked ? result.doc : asked.apply(candidate.doc).doc!;
+    if (!accepted.doc.eq(shown)) {
       nearest = true;
       // The editor made the steps after this one on its own document.
-      const rest = rebaseSteps(queue.slice(index + count), result.doc, accepted.doc);
+      const rest = rebaseSteps(queue.slice(index + count), shown, accepted.doc);
       if (!rest)
         throw new Error("Source projection differs from proposed editor transaction");
       queue = [...queue.slice(0, index + count), ...rest.steps];
@@ -2937,34 +3035,7 @@ export async function prepareFluidTransaction(
   }
   // Compose all temporary edits into one exact source change only after every
   // step has passed. No caller can observe a partially accepted transaction.
-  let from = 0,
-    oldTo = snapshot.text.length,
-    newTo = candidate.text.length;
-  while (
-    from < oldTo &&
-    from < newTo &&
-    snapshot.text[from] === candidate.text[from]
-  )
-    from++;
-  while (
-    oldTo > from &&
-    newTo > from &&
-    snapshot.text[oldTo - 1] === candidate.text[newTo - 1]
-  ) {
-    oldTo--;
-    newTo--;
-  }
-  const patches =
-    from === oldTo && from === newTo
-      ? []
-      : [
-          {
-            from,
-            to: oldTo,
-            insert: candidate.text.slice(from, newTo),
-            expected: snapshot.text.slice(from, oldTo),
-          },
-        ];
+  const patches = changeOf(snapshot.text, candidate.text);
   let place: ((pos: number) => number) | null = null;
   if (nearest) {
     let editor = projection.doc;

@@ -741,6 +741,14 @@ See the scope for exact evidence and remaining host-specific checks.
 
 ## Small things
 
+- The version history says that an agent made an edit only in a note that was
+  edited live, and not which agent: readers cannot select `agent_client_id`, and
+  `list_file_authors` names the agent of the current version only.
+- "Accepted suggestions" in the version history names who accepted them, not who
+  wrote the words. `note_review_decisions` has the suggestions, and the review
+  their authors, so a version could name both.
+- On a phone the full UTC time in the version history puts what made a version on
+  a second line. A shorter time in the list, with the full one inside, would fit.
 - Two browser tests fail some of the time in Chromium, also run alone (December
   26, 2026). In `rendered-copy.spec.ts`, "a table, a drawing and code are moved
   by cutting one" pastes the second time where the first paste went, as if the
@@ -871,11 +879,6 @@ matters.
   as "this chat does not let it run D2's engine".
 - A host that allows `blob:` workers but not WebAssembly takes the same path
   in the card as one that allows neither, with no test of its own.
-- In a note's Rendered view, after a click selects a computed value (a node
-  selection) and an edit is refused, keys typed straight after a click
-  elsewhere could still be lost before the browser reports that click:
-  `adoptDOMCaret` in `src/preview/fluidEditor.ts` leaves node selections
-  alone. Not reproduced.
 - A code fence typed at the end of a note whose source ends in a line break
   leaves an empty line above the new code block in Rendered.
   `codeFenceFromParagraph` in `src/features/rendered/fluidProjection.ts` could
@@ -944,13 +947,42 @@ matters.
   the regions in a registry in the frame, and give the controls of Counter,
   Callout and custom components a slot selector that ignores offsets, which
   they need only to commit.
-- In a note's Rendered view, Escape in a component's text takes back what was
-  typed there since it was last saved or left. A table cell and a code block
-  keep it.
-- A code block's editor closes when its browser window loses the keyboard. Its
-  code is kept, but typing does not go on there when the person comes back.
+- In a note's Rendered view a table cannot be dragged by its cells, which take
+  the press for their own text. Select it from the text beside it with an arrow
+  key, then cut and paste it.
 - Lines added to a note with Windows line ends get plain ones, so the note has
   both kinds.
+- Text pasted into a note's Rendered view that is code, but does not say so, such
+  as a YAML list from a Copy button, comes in as text or a list. Offer it as a
+  code block. A link's address given on a line of its own (`[name]: https://…`)
+  is dropped when no link in the paste names it.
+- Moving or renaming a note leaves links behind. A click reads `[x](plan.md)` from
+  the note's folder (`resolveNoteLink`), but `src/features/workspace/moveRefs.ts`
+  reads it from the project's root, so links between notes in a folder stop working
+  without a word, and a link to another file can be written again by mistake. One
+  that starts with `./` or `../` stops the move instead. Read them as a click does
+  and write them again, as copied text has it (`relinked` in
+  `src/features/rendered/paste.ts`).
+- The Source editor can log "Token length and text length do not match!" when a
+  line is emptied, typed in and joined to the one above before it is coloured
+  again. It is Monaco's: `ContiguousTokensEditing.insert` leaves such a line
+  marked as empty. The text and its colours are right. Report it there.
+- In a note's Rendered view, a link with inline code or a line break in its
+  words cannot be edited there, only opened: the editor holds it in parts. Two
+  links side by side that go to the same place are edited as one.
+- A link in a table or a component opens on a click and cannot be edited there.
+  Offer Open link and Edit link on it too, with a source edit of its own.
+- Open link and Edit link in a note's Rendered view need a click or a tap. Give
+  the link at the caret a key, and have a screen reader say that they appeared.
+  Until then a press by assistive technology opens the link at once.
+- In a note's Rendered view, a link that names its address elsewhere in the note
+  (`[words][name]`) opens on a click, and neither it nor its words can be edited
+  there: the editor holds it as an object.
+- A link to a heading in another file (`plan.md#goals`) opens the file at its
+  top. Go to the heading, as a link to one in the same note does.
+- On an iPhone, Open link on a heading of an embedded document does not move the
+  page: Safari does not scroll a page from inside a frame. Tell the outer page
+  where the heading is.
 - In a note's Rendered view, bold beside italics that end in punctuation, with
   no space between (`**a?***b*`), refuses some edits at the place they touch.
 - After an image is inserted, and after a reload straight into Rendered, the
@@ -1059,6 +1091,12 @@ matters.
 
 ## Done
 
+- In a note's Rendered view, a click on a link puts the caret in its words and
+  offers Open link and Edit link, which changes where it goes and leaves the
+  rest of its Markdown as written. Command-click or Ctrl-click opens it at once,
+  as does a click by someone who can only read the note.
+  `rendered-links.spec.ts` covers it in Chromium, Firefox and on a phone.
+
 - What is pasted in Rendered comes in as headings, lists, tasks, tables, code
   and links, from Markdown, web pages, Google Docs, Word, spreadsheets and code
   editors, and a component's tag as the component. With Shift, only the text
@@ -1103,6 +1141,16 @@ matters.
   clicked first takes what is typed. `rendered-save-typed.spec.ts`,
   `rendered-every-key.spec.ts`, `rendered-undo.spec.ts` and
   `sourceDrafts.test.ts` cover it.
+
+- Undo and redo in a component's fields and code change nothing elsewhere in the
+  note, and work with the keyboard on a button or shown code. They take back
+  Tab, a line break and a paste there. A second Save while the first is on its
+  way counts, in drawings and diagrams too, and so does one right after Enter
+  makes a code block. A word composed in a title is stored once. The keyboard
+  stays on the next control when a component is made anew, and in a field whose
+  text someone else changes. "Load the saved version" asks about text still being
+  typed. `rendered-fields.spec.ts` covers it, with a second Save in
+  `drawing-editing.spec.ts` and `diagram-editing.spec.ts`.
 
 - A note opens in Rendered when a list or a quote wraps inline code onto another
   line, or a quote's wrapped line starts with an escaped ">". Before, it showed

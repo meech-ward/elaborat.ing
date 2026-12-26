@@ -164,6 +164,12 @@ for (const format of ["md", "mdx"] as const) {
     expect(await keys("x\n", "-", start)).toBe("-x\n");
     expect(await keys("x\n", "- ", start)).toBe("\\- x\n");
     expect(await keys("[a](b)\n", "!", start)).toBe("\\![a](b)\n");
+    // A mark alone on its line is a list's or a heading's; with a letter right after it, it is text.
+    for (const [line, words, written] of [
+      ["\\+", "1 or 2", "+1 or 2"], ["\\-", "5", "-5"], ["\\#", "tag", "#tag"], ["\\##", "x", "##x"], ["1\\.", "5", "1.5"], ["2\\)", "a", "2)a"],
+      ["- \\+", "1", "- +1"], ["> \\#", "a", "> #a"], ["\\+", " 1", "\\+ 1"], ["\\#", " a", "\\# a"], ["Go\n\\-", "-", "Go\n-\\-"], ["\\--", "-", "\\---"],
+    ])
+      expect(await keys(`${line}\n`, words)).toBe(`${written}\n`);
   });
 
   test(`text that reads as something else in its new place is escaped there, in ${format}`, async () => {
@@ -1392,6 +1398,33 @@ test("a note's first text takes the place of the blank lines above it", async ()
         (await prepareFluidTransaction({ text, revision: 3, format }, projection, change.steps.map((step) => step.toJSON()))).text;
       expect(await put(new Transform(projection.doc).insert(1, fluidSchema.text("New")))).toBe(words);
       expect(await put(new Transform(projection.doc).replaceWith(0, 2, heading.create({ level: 1 }, fluidSchema.text("New"))))).toBe(title);
+    }
+});
+
+test("a delete that leaves a space at the start of a line takes it from the source too", async () => {
+  for (const format of ["md", "mdx"] as const)
+    for (const [note, left] of [
+      ["|Budget| review\n", "review\n"],
+      ["## |Budget|  review\n", "## review\n"],
+      ["- |Budget| review\n  - x\n", "- review\n  - x\n"],
+      ["1. a\n2. |Budget| review\n   more\n", "1. a\n2. review\n   more\n"],
+      ["> a\n> |Budget| review\n", "> a\n> review\n"],
+      ["a\\\n|Budget| review\n", "a\\\nreview\n"],
+      ["**|Budget| review** it\n", "**review** it\n"],
+      ["[|Budget| review](https://a.com) it\n", "[review](https://a.com) it\n"],
+      ["|One two\n\n- three| four\n", "- four\n"],
+      // Code has it, and so has the middle of a line.
+      ["`|Budget| review` it\n", "` review` it\n"],
+      ["a |b| c\n", "a  c\n"],
+    ]) {
+      const [before, taken, after] = note.split("|"), text = before + taken + after;
+      const projection = await projectFluidSource(text, format);
+      const from = fluidPositionForSourceOffset(projection, before.length)!, to = fluidPositionForSourceOffset(projection, before.length + taken.length)!;
+      const change = new Transform(projection.doc).deleteRange(from, to);
+      const made = await prepareFluidTransaction({ text, revision: 3, format }, projection, change.steps.map((step) => step.toJSON()));
+      expect(made.text).toBe(left);
+      const caret = change.mapping.map(to);
+      expect(made.nearest?.(caret) ?? caret).toBe(fluidPositionForSourceOffset(made.projection, left.search(/four|review| c| review`/))!);
     }
 });
 

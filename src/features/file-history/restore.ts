@@ -56,20 +56,22 @@ export async function restoreVersion(input: RestoreInput): Promise<string> {
   if (version.kind === "text" && content === null) throw new HistoryRestoreError("This version's text did not load.")
   if (version.kind === "image" && !version.asset) throw new HistoryRestoreError("This version's image did not load.")
 
+  // History compares with the copy it was opened with, so only opening it again helps.
+  const changed = `${file.path} changed while this version was being restored. Close and reopen history, then restore it again.`
   const check = async (copies: ReadonlyArray<{ path: string; file: WorkspaceFileRef | null }>) => {
     await workspace.flushLocalDrafts()
     const { files } = await workspace.listEntries()
     if (copies.some(copy => isDirty(copy.path))) throw new HistoryRestoreError("Finish pending edits and save or discard unsynced edits before restoring a version.")
     for (const copy of copies) {
       const current = files.find(candidate => candidate.path === copy.path)
-      if (!sameCopy(copy.file, current)) throw new HistoryRestoreError(`${copy.path} changed while this version was being restored. Try again.`)
+      if (!sameCopy(copy.file, current)) throw new HistoryRestoreError(copy.file === file ? changed : `${copy.path} changed while this version was being restored. Try again.`)
       if (current && (current.draft || current.unsynced || current.conflict)) throw new HistoryRestoreError(`Save or discard unsynced edits in ${copy.path} before restoring a version.`)
     }
   }
   const sourceCopy = { path: file.path, file }
   await check([sourceCopy])
   const current = await workspace.read(file.path)
-  if (!sameCopy(file, current)) throw new HistoryRestoreError(`${file.path} changed while this version was being restored. Try again.`)
+  if (!sameCopy(file, current)) throw new HistoryRestoreError(changed)
   if (version.kind === "image" ? current.asset?.id === version.asset?.id : current.savedContent === content) {
     throw new HistoryRestoreError("This version's content is already current.")
   }

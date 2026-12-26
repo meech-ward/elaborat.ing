@@ -70,7 +70,8 @@ sandbox's existing permissions.
 
 [Live notes](live-notes.md) are in the shared editor, on desktop and mobile, where
 live editing is on. It is off, so notes keep their drafts on the device until Save
-on both. Phone browser profiles check going live, an earlier draft, and offline and
+on both. The shared version history names versions that were typed live, on both.
+Phone browser profiles check going live, an earlier draft, and offline and
 back (`tests/browser/live-editor.spec.ts`). Installed devices still need their own
 checks of composition, dictation, backgrounding and recovery, and the app's own
 source bridge does not tell others' changes yet.

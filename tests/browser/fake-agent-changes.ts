@@ -45,6 +45,7 @@ export class FakeAgentChanges {
       .saveFiles(projectId, crypto.randomUUID(), [{ op: "put", path, content, ...(before ? { base_version: before.version } : {}) }])
     if (result.status !== "saved") throw new Error(`The agent's save of ${path} was refused`)
     const file = project.files.get(path)!
+    this.server.versionsOf(projectId, file.id).at(-1)!.agent = agent
     this.changes.push({
       projectId,
       file_id: file.id,
@@ -70,6 +71,7 @@ export class FakeAgentChanges {
       .saveFiles(projectId, crypto.randomUUID(), [{ op: "move", path: from, to, base_version: before.version, ...(content === undefined ? {} : { content }) }])
     if (result.status !== "saved") throw new Error(`The agent's move of ${from} was refused`)
     const file = project.files.get(to)!
+    this.server.versionsOf(projectId, file.id).at(-1)!.agent = "Claude"
     this.changes.push({
       projectId,
       file_id: file.id,

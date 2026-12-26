@@ -156,6 +156,9 @@
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+.document-drop-cursor {
+  background: var(--accent);
+}
 .card-editor [data-fluid-object] {
   cursor: default;
   user-select: none;

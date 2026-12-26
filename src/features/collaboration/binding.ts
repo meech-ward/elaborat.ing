@@ -6,7 +6,8 @@ import type { DocumentSnapshot, SourcePatch } from "@/features/document";
 import type { IncomingDocument } from "@/features/rendered/incoming";
 import type { RenderedPatchOptions, SourceHistoryResult, SourceSelection } from "@/features/source/renderedHistory";
 import type { DocumentStore, StoreState } from "@/lib/documentStore";
-import type { Clash, Merge, TextChange } from "../../../shared/text-merge";
+import type { Merge, TextChange } from "../../../shared/text-merge";
+import type { Kept } from "./kept";
 import type { SyncMode } from "./journal";
 
 /** `remote` is anything this person did not just do here; `replace` is a whole new text, such as a restored version. */
@@ -85,7 +86,7 @@ export type LiveShown = {
   /** In Manual save, manual updates: others' changes wait to be taken in. */
   readonly waiting: boolean;
   /** This person's versions of passages that someone else changed too. The note has the other version. */
-  readonly kept: readonly Clash[];
+  readonly kept: readonly Kept[];
 };
 
 /**
@@ -111,7 +112,7 @@ export type LiveBinding = {
   atRisk(): boolean;
   setMode(mode: SyncMode): Promise<void>;
   holdIncoming(on: boolean): void;
-  settle(passage: Clash): void;
+  settle(passage: Kept): void;
   /** Everything typed here that the server does not have, placed in the saved file: live editing was switched off. */
   placedIn(content: string): Merge;
   /** The ordinary editor has the text now: this device forgets the live note's copy of it. */

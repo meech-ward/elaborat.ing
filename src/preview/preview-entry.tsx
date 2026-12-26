@@ -35,9 +35,10 @@ import {
 } from "react";
 import { createRoot } from "react-dom/client";
 import { createPortal, flushSync } from "react-dom";
-import { captureSourceDrafts, finishSourceDraftRender, onSourceDraftsIdle, placeIn, queueComponentValueEdit, queueRangeEdit, sendOpenField, sendTouchedField, setSourceDraftContext, settleSourceDraft, sourceDraftsBusy, type DraftRegion } from './sourceDrafts';
-import { leaveFieldForHistory, returnToField } from './fieldHistory';
+import { captureSourceDrafts, finishSourceDraftRender, onSourceDraftsIdle, placeIn, queueComponentValueEdit, queueRangeEdit, sendOpenField, sendTouchedField, setSourceDraftContext, settleSourceDraft, sourceDraftsBusy, takenText, type DraftRegion } from './sourceDrafts';
+import { historyKey, holdKeyboard, leaveForHistory, returnFromHistory } from './fieldHistory';
 import { FluidEditor, sameWords, type LostWords } from "./fluidEditor";
+import { headingFor, linkClicks, opensAtOnce, showLinkActions } from "./linkActions";
 import { clickToWrite } from "./blankClick";
 import { typeIn, typeInPlugin, type TypeIn } from "./typeIn";
 import { componentPopup } from "./componentPopup";
@@ -306,6 +307,17 @@ window.addEventListener(
   },
   true,
 );
+// Undo and redo are the note's wherever in it the keyboard is, but for a text
+// field with typing of its own to take back: on a button or shown code, the
+// browser's would take back typing somewhere else on the page.
+window.addEventListener("keydown", (event) => {
+  const step = historyKey(event), { target } = event;
+  if (!step || event.defaultPrevented || !fluidEditor || isShownOnly() || !(target instanceof HTMLElement)) return;
+  if (target.isContentEditable || target.matches("textarea,input:not([type=checkbox],[type=radio],[type=button])")) return;
+  event.preventDefault();
+  leaveForHistory(target);
+  fluidEditor[step]();
+});
 // An Escape no control in the note used is passed up too: outside the frame
 // it stops attaching a comment to text. The note's text (ProseMirror) marks
 // every Escape as handled, so only a control's use counts, such as a field
@@ -1012,8 +1024,10 @@ async function renderDocument(pending: PendingRender): Promise<void> {
             format: noteFormat,
             codeFences: true,
             busy: sourceDraftsBusy,
+            sendField: sendOpenField,
             plugins: [
               typeInPlugin,
+              linkClicks(),
               componentPopup({
                 components: insertableComponents,
                 paths: getPaths,
@@ -1026,9 +1040,10 @@ async function renderDocument(pending: PendingRender): Promise<void> {
         ));
         setObjectHooks({
           typed: () => editor.takeTypedCode(),
-          history: (direction, field) => {
-            if (field) leaveFieldForHistory(field);
-            editor[direction]();
+          history: (direction, field, steps) => {
+            const taken = direction === "undo" ? steps.leave() : null;
+            leaveForHistory(field);
+            editor[direction](taken === null ? undefined : () => takenText(field, taken));
           },
           leave: (element, where) => editor.leaveObject(element, where),
         });
@@ -1077,6 +1092,7 @@ async function renderDocument(pending: PendingRender): Promise<void> {
       // parent sends marks again only when they change.
       const marksKept = !(whole && (whole.reset || whole.epoch !== shownEpoch)) && commentMarks !== null && commentMarks.revision === editor.shownRevision;
       shownEpoch = projection.epoch;
+      const giveKeyboardBack = holdKeyboard();
       flushSync(() => {
       captureSourceDrafts();
       const ack = pending.authoring?.editAck;
@@ -1108,11 +1124,14 @@ async function renderDocument(pending: PendingRender): Promise<void> {
         if (restoreFocus && document.hasFocus() && (document.activeElement === document.body || document.activeElement === document.documentElement))
           editor.view.focus();
       } else if (!pending.focusHandoff?.capture) savedFocusLease.cancel();
-      finishSourceDraftRender(props, ({ value, baseline, start }) => field !== null && editor.goOn({ ...field, text: baseline, start }, value));
+      finishSourceDraftRender(props, ({ value, baseline, start }) => field !== null && editor.typeOn({ ...field, text: baseline, start }, value));
       const lost = editor.takeLost();
-      if (lost && !focusFieldOf(lost)) editor.goOn(lost);
+      if (lost && !focusFieldOf(lost)) editor.typeOn(lost);
+      // Someone else's change is no answer to undo; what undo did in a live note comes with a selection.
+      const returned = (whole?.selection || (whole?.reset && !whole.over)) && returnFromHistory(!editor.view.state.doc.eq(shown.doc), whole.over !== undefined);
       // What undo, a paste or a new component did is seen: the page scrolls to the caret it left.
-      if (whole?.selection && !returnToField(!editor.view.state.doc.eq(shown.doc))) editor.showCaret();
+      if (whole?.selection && !returned) editor.showCaret();
+      giveKeyboardBack();
       restoreReadingPosition(editor.view, reading);
       releasePlace?.();
       // Writing in stops with the document it was writing into.
@@ -1130,6 +1149,8 @@ async function renderDocument(pending: PendingRender): Promise<void> {
         typing = typeIn(editor.view, start, keepWritingInView);
       }
       showPlace();
+      // One reported for the revision before went nowhere if this one was made already.
+      if (reportedSelection !== "null") reportSelection();
       snapshotRender = {session: pending.session, revision: pending.revision, epoch: projection.epoch, sequence: seq};
       return;
     }
@@ -2010,13 +2031,23 @@ function commentTarget(): { from: number; to: number } | null {
 }
 
 let reportedSelection = "null";
+let selectionTimer = 0;
+/** Tell the parent what is selected, once that rests: while it is still being made, a part of it is not what the person means. */
 function reportSelection(): void {
-  if (!canComment()) return;
+  if (!canComment() || selectionTimer) return;
   const selected = selectedText();
-  const key = JSON.stringify(selected);
+  // The parent takes a place in the note only for the revision it has.
+  const key = JSON.stringify(selected && [selected, activeRevision]);
   if (key === reportedSelection) return;
   reportedSelection = key;
   postToParent({ kind: "comment-selection", session: activeSession, revision: activeRevision, range: selected?.range ?? null, rect: selected?.rect ?? null, edge: selected?.edge ?? null });
+}
+
+function settleSelection(): void {
+  if (!selectionTimer) return;
+  window.clearTimeout(selectionTimer);
+  selectionTimer = 0;
+  reportSelection();
 }
 
 let hoveredHeading: Element | null = null;
@@ -2048,10 +2079,14 @@ function resetCommentReports(): void {
   hoveredHeading = null;
 }
 
-let selectionTimer = 0;
 document.addEventListener("selectionchange", () => {
   window.clearTimeout(selectionTimer);
-  selectionTimer = window.setTimeout(reportSelection, 120);
+  selectionTimer = window.setTimeout(settleSelection, 120);
+});
+// Someone who goes on to the page around has made it: a Comment pressed there is about all of it.
+window.addEventListener("blur", settleSelection);
+document.documentElement.addEventListener("mouseleave", (event) => {
+  if (!event.buttons) settleSelection();
 });
 document.addEventListener("mouseover", (event) => {
   const heading = headingOf(event.target instanceof Node ? event.target : null);
@@ -2075,15 +2110,26 @@ window.addEventListener("scroll", scheduleMovedReport, { passive: true });
 window.addEventListener("resize", scheduleMovedReport, { passive: true });
 // A link in the note opens through the app: a file in the project in a tab, a
 // web page in a new browser tab. The frame never navigates itself, and a link
-// to a heading of this note scrolls to it. Clicks a component handled itself
-// (it called preventDefault) and selections that end on a link are left alone.
+// to a heading of this note scrolls to it. In the note's text, where the
+// person can edit it, a click puts the caret in the link and offers Open link
+// and Edit link (linkActions.ts); with Command or Ctrl, in a table, a component
+// or another object, and in a note they only read, it opens the link at once.
+// So does a press by assistive technology, a click with no pointer
+// (`detail` is 0): nothing would tell the person that actions appeared.
+// Clicks a component handled itself (it called preventDefault) and selections
+// that end on a link are left alone.
 document.addEventListener("click", (event) => {
   if (event.defaultPrevented || event.button !== 0 || !(event.target instanceof Element)) return;
-  const link = event.target.closest("a[href]");
+  const link = event.target.closest<HTMLAnchorElement>("a[href]");
   if (!link) return;
   event.preventDefault();
   const href = link.getAttribute("href") ?? "";
-  if (!document.getSelection()?.isCollapsed) return;
+  if (opensAtOnce(event) || event.detail === 0) openLink(href);
+  else if (!document.getSelection()?.isCollapsed) return;
+  else if (fluidEditor?.takesText && inNoteText(link)) showLinkActions(fluidEditor.view, link, event.clientY, () => openLink(href));
+  else openLink(href);
+});
+function openLink(href: string): void {
   if (href.startsWith("#")) {
     let id = href.slice(1);
     try {
@@ -2091,11 +2137,14 @@ document.addEventListener("click", (event) => {
     } catch {
       // Use the id as written.
     }
-    (document.getElementById(id) ?? document.getElementsByName(id)[0])?.scrollIntoView({ block: "start" });
-    return;
+    const headings = (fluidEditor?.view.dom ?? document).querySelectorAll("h1, h2, h3, h4, h5, h6");
+    const place = headingFor(headings, id) ?? document.getElementById(id) ?? document.getElementsByName(id)[0];
+    place?.scrollIntoView({ block: "start" });
+    // The app says when there is none.
+    if (place || !id) return;
   }
   if (activeSession && href.trim()) postLinkToParent({ kind: "open-link", session: activeSession, revision: activeRevision, href: href.slice(0, 2048) });
-});
+}
 // Commented text opens its thread when clicked (not when a selection ends on it).
 document.addEventListener("click", (event) => {
   if (!activeSession || !commentMarks || !(event.target instanceof Element)) return;

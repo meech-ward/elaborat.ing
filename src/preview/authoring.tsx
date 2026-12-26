@@ -12,9 +12,10 @@ import { blockFiles, ordinary } from "../features/rendered/blockOptions";
 import type { ParentMessage, RenderMessage } from "../features/rendered/protocol";
 import { EditableCodeFence } from '../features/rendered/codeFence';
 import { hasFormatting } from '../features/document/formattingMarks';
-import { addCodeRegion, captureSourceDraft, drawingOthersChange, drawingSourceDrafts, getSourceDraft, goingSourceDraft, onSendField, ownsFieldUndo, queueRangeEdit, restoreSourceDraft, sendField, sendOpenField, startSourceDraft, stepField, writtenText } from './sourceDrafts';
+import { addCodeRegion, captureSourceDraft, drawingOthersChange, drawingSourceDrafts, getSourceDraft, goingSourceDraft, onSendField, placeIn, queueRangeEdit, restoreSourceDraft, selectionOf, sendField, sendOpenField, startSourceDraft, writtenText } from './sourceDrafts';
 import { useReadOnly } from './readOnly';
 import { postToParent as post } from './parentPort';
+import { FieldSteps, formattingKey, noteStep, typeLineBreak, typeText } from './fieldHistory';
 import { imageFilePayloads } from '../features/images/transport';
 
 let context: {
@@ -48,19 +49,20 @@ export const insertableComponents = () =>
 /**
  * What the rendered editor gives the texts inside its objects: `typed`, the
  * text typed while a code block was made from a typed fence; undo and redo in
- * the note's history, asked for from `field`; and a way out of the object,
- * with it selected, or below it (`FluidEditor.leaveObject`).
+ * the note's history, asked for from `field`, whose own steps to take back
+ * are `steps` (fieldHistory.ts); and a way out of the object, with it
+ * selected, or below it (`FluidEditor.leaveObject`).
  */
 let objectHooks: {
   typed: () => string;
-  history: (direction: "undo" | "redo", field?: HTMLElement) => void;
+  history: (direction: "undo" | "redo", field: HTMLElement, steps: FieldSteps) => void;
   leave: (element: Element, where: "object" | "below" | "next") => void;
 } = { typed: () => "", history: () => {}, leave: () => {} };
 export function setObjectHooks(hooks: typeof objectHooks) {
   objectHooks = hooks;
 }
-/** Undo the note's last edit, asked for from a field with nothing typed in it to undo. */
-export const undoInNote = () => objectHooks.history("undo");
+/** Undo or redo an edit of the note, asked for from a field with no typing of its own to take back (`steps`). */
+export const historyInNote = (direction: "undo" | "redo", field: HTMLElement, steps: FieldSteps) => objectHooks.history(direction, field, steps);
 /** The page's answer to an edit a text sent itself (not through the draft store) that changed nothing or was refused. */
 type DirectEditSettled = Extract<ParentMessage, { kind: "edit-settled" }>;
 type DirectEditTarget = DirectEditSettled["target"];
@@ -244,14 +246,9 @@ export function SourceCode(props: { from: number; to: number; expected: string; 
   useEffect(() => () => window.clearTimeout(timer.current), []);
   const draft = getSourceDraft(props, value);
   return <EditableCodeFence value={value} language={props.language} sourceRegion={props} readOnly={readOnly}
-    onUndo={made ? () => {
+    onHistory={(direction, element, steps) => {
       sendOpenField();
-      objectHooks.history("undo");
-    } : undefined}
-    onHistory={(element, direction) => {
-      if (!ownsFieldUndo()) return false;
-      stepField(element, direction);
-      return true;
+      objectHooks.history(direction, element, steps);
     }}
     onLeave={(element, where) => objectHooks.leave(element, where)}
     draft={draft?.focused ? draft : undefined} onEditorInput={typedIn} onEditorMount={opened}
@@ -278,6 +275,9 @@ function EditableText(props: {
   /** A component's text, which the drafts send (sourceDrafts.ts). */
   const literal = props.leaf && props.literal ? { from: props.from, to: props.leaf.to, expected: props.leaf.expected } : null;
   const composing = useRef(false);
+  /** The text was asked for while a word was being composed: it goes once the word is done. */
+  const asked = useRef(false);
+  const [steps] = useState(() => new FieldSteps(props.value));
   // While an edit this text sent waits for the page's answer, it sends no
   // other. The answer is a new revision, or (for an edit that changed
   // nothing or was refused) a message naming the edit.
@@ -326,6 +326,7 @@ function EditableText(props: {
     if (action === "commit" && written === props.value) return false;
     const caret = caretOffset(element);
     waiting.current = true;
+    steps.sent();
     sent.current = { revision, target: props.block ? { block: props.block } : { from: props.from, to: props.leaf?.to ?? props.from }, value };
     pendingDraft = { element, value, revision };
     if (props.block)
@@ -356,17 +357,51 @@ function EditableText(props: {
   /** A component's text goes to the note as it is now, unless it is there or on its way: with Save's key, and when it is left. */
   const sendLiteral = () => {
     const element = ref.current;
+    asked.current = composing.current;
     if (!element || !literal || composing.current) return;
     const value = element.textContent ?? "", written = writtenText(element), going = goingSourceDraft(literal);
     if (going === undefined ? written === props.value : value === going) return;
     captureSourceDraft(element);
+    steps.sent();
     queueRangeEdit({ kind: "prose-edit", session, revision, ...literal, value: written, caret: caretOffset(element) }, value);
   };
-  useLayoutEffect(() => {
-    if (ref.current && props.literal) onSendField(ref.current, sendLiteral);
-  });
   /** A cell's text is sent as typed, with its formatting when the person typed the marks of some. */
   const submitCell = () => submit(cell && hasFormatting(ref.current?.textContent ?? "") && !hasFormatting(props.value) ? "shortcut" : "commit");
+  useLayoutEffect(() => {
+    if (ref.current && (props.literal || cell)) onSendField(ref.current, props.literal ? sendLiteral : submitCell);
+  });
+  /**
+   * Bold (`**`) or italics (`*`) from a key or the browser's menu, which
+   * would be on screen only. In a cell the selected words get their marks, as
+   * if typed. A component's text is plain, and has none.
+   */
+  const format = useEffectEvent((mark: string | undefined) => {
+    const element = ref.current;
+    if (!element || !cell || !mark || element.closest("strong,em,del,code,a")) return;
+    const text = element.textContent ?? "", { start, end } = selectionOf(element);
+    const from = Math.min(start, end), selected = text.slice(from, Math.max(start, end)), words = selected.trim();
+    if (!words) return;
+    const at = from + selected.indexOf(words);
+    document.getSelection()?.setBaseAndExtent(...placeIn(element, at), ...placeIn(element, at + words.length));
+    typeText(`${mark}${words}${mark}`);
+  });
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const formats = (event: Event) => {
+      const mark = event instanceof KeyboardEvent ? formattingKey(event)
+        : { formatBold: "**", formatItalic: "*" }[(event as InputEvent).inputType] ?? ((event as InputEvent).inputType.startsWith("format") ? "" : null);
+      if (mark === null) return;
+      event.preventDefault();
+      format(mark);
+    };
+    element.addEventListener("beforeinput", formats);
+    element.addEventListener("keydown", formats);
+    return () => {
+      element.removeEventListener("beforeinput", formats);
+      element.removeEventListener("keydown", formats);
+    };
+  }, [readOnly]);
   const scheduleCell = () => {
     clear();
     if (!drawingOthersChange()) cellTypedAt = performance.now();
@@ -385,7 +420,28 @@ function EditableText(props: {
     if (cell && newerText) resumeCell();
     if (cell && newerText === undefined && ref.current.textContent !== props.value)
       ref.current.textContent = props.value;
-  }, [revision, props.from, props.leaf?.expected, props.literal, props.value, cell]);
+    steps.shows(ref.current.textContent ?? "");
+  }, [revision, props.from, props.leaf?.expected, props.literal, props.value, cell, steps]);
+  /** What is pasted or dropped goes in as text alone. A cell is one line of the note: several join with a space, and the line break a spreadsheet puts after a copied cell goes. */
+  const putText = (given = "") => {
+    const lines = given.replace(/\r\n?/g, "\n");
+    const text = cell ? lines.replace(/^\n+|\n+$/g, "").replace(/[ \t]*\n+[ \t]*/g, " ") : lines;
+    if (text) typeText(text);
+  };
+  const drop = useEffectEvent((event: InputEvent) => {
+    const at = event.getTargetRanges()[0];
+    if (event.inputType !== "insertFromDrop" || !at) return;
+    event.preventDefault();
+    document.getSelection()?.collapse(at.startContainer, at.startOffset);
+    putText(event.dataTransfer?.getData("text/plain"));
+  });
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const heard = (event: InputEvent) => drop(event);
+    element.addEventListener("beforeinput", heard);
+    return () => element.removeEventListener("beforeinput", heard);
+  }, [readOnly]);
   // A link can be dragged, and in one Firefox puts the caret at the start of
   // its text wherever the click is, and selects nothing.
   useLayoutEffect(() => { ref.current?.closest('a')?.setAttribute('draggable', 'false'); });
@@ -425,6 +481,7 @@ function EditableText(props: {
         composing.current = false;
         if (cell || props.literal) captureSourceDraft(event.currentTarget);
         if (cell) scheduleCell();
+        else if (asked.current) sendLiteral();
       }}
       onBlur={event => {
         // Replacing this island can blur the old DOM during the new render.
@@ -434,12 +491,16 @@ function EditableText(props: {
         // component's text, are not in the note.
         const text = event.currentTarget.textContent ?? '';
         const kept = writtenText(event.currentTarget);
-        if (kept !== text && (props.literal || kept === props.value)) event.currentTarget.textContent = kept;
+        if (kept !== text && (props.literal || kept === props.value)) {
+          event.currentTarget.textContent = kept;
+          steps.shows(kept);
+        }
         if (props.literal || cell) captureSourceDraft(event.currentTarget);
         if (props.literal) sendLiteral();
         else submitCell();
       }}
       onInput={(event) => {
+        steps.heard(event.nativeEvent, event.currentTarget.textContent ?? "");
         if (props.literal || cell) captureSourceDraft(event.currentTarget);
         if (composing.current) return;
         clear();
@@ -462,46 +523,22 @@ function EditableText(props: {
           document.getSelection()?.selectAllChildren(event.currentTarget);
           return;
         }
-        // Undo and redo with nothing here left to save are the note's.
-        const key = event.key.toLowerCase();
-        if ((event.metaKey || event.ctrlKey) && !event.altKey && (key === "z" || key === "y") && !props.block) {
-          const element = event.currentTarget;
-          const direction = key === "z" && !event.shiftKey ? "undo" : "redo";
-          if (ownsFieldUndo()) {
-            event.preventDefault();
-            if (stepField(element, direction)) return;
-            // What is on its way is in the note by the time it takes a step back.
-            objectHooks.history(direction, element);
-            return;
-          }
-          if (waiting.current || (literal && goingSourceDraft(literal) !== undefined) || writtenText(element) !== props.value) return;
-          event.preventDefault();
-          clear();
-          objectHooks.history(direction, element);
+        const step = props.block ? null : noteStep(event, event.currentTarget, steps);
+        if (step) {
+          // What is on its way is in the note by the time it takes the step.
+          if (!step.send) clear();
+          else if (props.literal) sendLiteral();
+          else submitCell();
+          objectHooks.history(step.direction, event.currentTarget, steps);
           return;
         }
         if (event.key === "Enter" && (!event.shiftKey || !props.block)) {
           event.preventDefault();
-          if (props.literal) {
-            const selection = window.getSelection();
-            if (selection?.rangeCount) {
-              const range = selection.getRangeAt(0);
-              range.deleteContents();
-              const rest = document.createRange();
-              rest.selectNodeContents(event.currentTarget);
-              rest.setStart(range.endContainer, range.endOffset);
-              // A line break at the very end shows no line of its own to
-              // write on: with one more after it, it does. Both go when
-              // nothing is written there.
-              const newline = document.createTextNode(rest.toString() ? '\n' : '\n\n');
-              range.insertNode(newline);
-              range.setStart(newline, 1);
-              range.collapse(true);
-              selection.removeAllRanges();
-              selection.addRange(range);
-              captureSourceDraft(event.currentTarget);
-            }
-          } else if (props.block) submit("enter");
+          // A line break at the very end shows no line of its own to write on:
+          // with one more after it, which the browser adds, it does. Both go
+          // when nothing is written there.
+          if (props.literal) typeLineBreak();
+          else if (props.block) submit("enter");
           // A leaf of an island, such as a table's cell, is one line of the
           // note, with no line of its own to make and no line break to hold:
           // Enter and Shift+Enter send what was typed in it, and the caret
@@ -511,11 +548,8 @@ function EditableText(props: {
         if (event.key === "Escape") {
           event.preventDefault();
           clear();
-          // A cell saves itself as it is typed in, so it keeps its text here too.
-          if (ref.current && !cell) {
-            ref.current.textContent = (literal && goingSourceDraft(literal)) ?? props.value;
-            if (props.literal) captureSourceDraft(ref.current);
-          }
+          // A cell and a component's text keep what was typed: undo takes it back.
+          if (ref.current && props.block) ref.current.textContent = props.value;
           ref.current?.blur();
           // The keyboard goes to the note, with the table or component selected.
           objectHooks.leave(event.currentTarget, "object");
@@ -523,23 +557,7 @@ function EditableText(props: {
       }}
       onPaste={(event) => {
         event.preventDefault();
-        clear();
-        const selection = window.getSelection();
-        if (!selection?.rangeCount) return;
-        const pasted = event.clipboardData.getData("text/plain");
-        // A cell is one line of the note: pasted lines join with a space, and
-        // the line break a spreadsheet puts after a copied cell goes.
-        const text = cell ? pasted.replace(/^[\r\n]+|[\r\n]+$/g, "").replace(/[ \t]*[\r\n]+[ \t]*/g, " ") : pasted;
-        const node = document.createTextNode(text);
-        const range = selection.getRangeAt(0);
-        range.deleteContents();
-        range.insertNode(node);
-        range.setStartAfter(node);
-        range.collapse(true);
-        selection.removeAllRanges();
-        selection.addRange(range);
-        if (props.literal || cell) captureSourceDraft(event.currentTarget);
-        if (cell) scheduleCell();
+        putText(event.clipboardData.getData("text/plain"));
       }}
       style={{
         cursor: "text",

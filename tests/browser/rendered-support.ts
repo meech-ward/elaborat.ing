@@ -238,3 +238,27 @@ export async function releaseTransactions(page: Page) {
 export function expectNoErrors(errors: string[]) {
   expect(errors).toEqual([])
 }
+
+/** In the app: hold the note's newer versions on their way to the frame, until `release`. Before the page opens. */
+export async function holdNote(page: Page) {
+  await page.addInitScript(() => {
+    if (window !== window.top) return
+    const gate = { closed: false, held: [] as Array<() => void> }
+    Object.assign(window, { gate })
+    const send = MessagePort.prototype.postMessage as (this: MessagePort, ...args: unknown[]) => void
+    MessagePort.prototype.postMessage = function (this: MessagePort, ...args: unknown[]) {
+      if (gate.closed && ["render", "render-ack"].includes(String((args[0] as { kind?: unknown } | null)?.kind))) gate.held.push(() => send.apply(this, args))
+      else send.apply(this, args)
+    }
+  })
+  type Gated = Window & { gate: { closed: boolean; held: Array<() => void> } }
+  return {
+    close: () => page.evaluate(() => { (window as unknown as Gated).gate.closed = true }),
+    waiting: () => expect.poll(() => page.evaluate(() => (window as unknown as Gated).gate.held.length)).toBeGreaterThan(0),
+    release: () => page.evaluate(() => {
+      const { gate } = window as unknown as Gated
+      gate.closed = false
+      for (const go of gate.held.splice(0)) go()
+    }),
+  }
+}

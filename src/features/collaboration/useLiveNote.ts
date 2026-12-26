@@ -6,9 +6,9 @@ import type { TabFile } from "@/features/workbench/tabs"
 import type { WorkspaceStore } from "@/features/workbench/workspaceStore"
 import { moduleLoader } from "@/lib/moduleLoader"
 import { loadClient } from "@/lib/supabase/client"
-import type { Clash } from "../../../shared/text-merge"
 import type { LiveBinding, LiveShown, LiveTextView } from "./binding"
 import { askLive, liveIsOn, rememberLive } from "./enabled"
+import { keptPassages, type Kept } from "./kept"
 import { rememberedMode } from "./mode"
 import { OpenNotes } from "./openNotes"
 import { addOpenNote } from "./openVersions"
@@ -63,13 +63,13 @@ export type LiveNote = {
   /** The document that was on screen when it went live first. */
   from: DocumentSnapshot | null
   /** Passages that someone else changed too, with this person's version of them. */
-  kept: readonly Clash[]
-  settle: (passage: Clash) => void
+  kept: readonly Kept[]
+  settle: (passage: Kept) => void
   /** Resolves when the text is not on its way between the ordinary editor and live text. */
   settled: () => Promise<void>
 }
 
-const NO_CLASHES: readonly Clash[] = []
+const NO_CLASHES: readonly Kept[] = []
 const never = () => () => {}
 
 /**
@@ -80,7 +80,7 @@ const never = () => () => {}
 export function useLiveNote({ client, path, server, wanted, reads, store, opening, base, busy, onSwitch }: LiveNoteOptions): LiveNote {
   const [held, setHeld] = useState<{ key: string; binding: LiveBinding } | null>(null)
   const [code, setCode] = useState<{ module: Awaited<ReturnType<typeof liveCode.load>>; from: DocumentSnapshot } | null>(null)
-  const [left, setLeft] = useState<readonly Clash[]>(NO_CLASHES)
+  const [left, setLeft] = useState<readonly Kept[]>(NO_CLASHES)
   const binding = held?.binding ?? null
   const shown = useSyncExternalStore(binding?.shown.subscribe ?? never, () => binding?.shown.snapshot() ?? null)
   /** A failed start is tried again after a while, and at once when the network or the window comes back. */
@@ -228,12 +228,13 @@ export function useLiveNote({ client, path, server, wanted, reads, store, openin
       const { savedContent, revision } = await client.read(path)
       if (gone || savedContent === null || revision === null) return
       fromBefore.current = binding.shown.snapshot().fromBefore
-      const { text, clashes } = binding.placedIn(savedContent)
+      const placed = binding.placedIn(savedContent),
+        { text } = placed
       const now = store.snapshot()
       flushSync(() => {
         store.attach(createLocalTextStore({ ...now, text, revision: now.revision + Number(text !== now.text) }, savedContent))
         openNotes.drop(key)
-        setLeft((before) => [...before, ...binding.shown.snapshot().kept, ...clashes])
+        setLeft((before) => [...before, ...binding.shown.snapshot().kept, ...keptPassages(placed)])
         setHeld(null)
         // On this device it is remembered only below: a page that closes first has to find the live note's text again.
         if (over === "off") rememberLive(scope, false, { setItem() {}, removeItem() {} })
@@ -281,7 +282,7 @@ export function useLiveNote({ client, path, server, wanted, reads, store, openin
 
   const view = useMemo(() => code && ((document: DocumentSnapshot) => code.module.viewOf(store.text(), document)), [code, store])
   const settle = useCallback(
-    (passage: Clash) => {
+    (passage: Kept) => {
       binding?.settle(passage)
       setLeft((before) => (before.includes(passage) ? before.filter((other) => other !== passage) : before))
     },

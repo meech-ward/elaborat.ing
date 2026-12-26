@@ -2,8 +2,8 @@
   {
     "name": "Live notes, switched off",
     "delivery": "shared",
-    "surfaces": ["src/features/collaboration"],
-    "checks": ["tests/browser/live-editor.spec.ts", "tests/browser/live-notes.spec.ts", "tests/browser/live-rendered.spec.ts", "src/features/project-storage/liveNotes.test.ts", "src/features/collaboration/document.test.ts", "src/features/collaboration/session.test.ts", "src/features/collaboration/liveView.test.ts", "src/features/collaboration/liveStore.test.ts", "tests/browser/source-live.spec.ts"],
+    "surfaces": ["src/features/collaboration", "src/features/suggestions/liveSession.ts"],
+    "checks": ["tests/browser/live-editor.spec.ts", "tests/browser/live-notes.spec.ts", "tests/browser/live-rendered.spec.ts", "src/features/project-storage/liveNotes.test.ts", "src/features/collaboration/document.test.ts", "src/features/collaboration/session.test.ts", "src/features/collaboration/liveView.test.ts", "src/features/collaboration/liveStore.test.ts", "tests/browser/source-live.spec.ts", "src/features/suggestions/liveSession.test.ts", "src/features/suggestions/liveGames.test.ts"],
     "deviceCheck": "Where live editing is on: marked text, dictation, Undo, reconnect, app backgrounding and recovery after relaunch while someone else edits another passage, on signed installations."
   },
   {
@@ -50,7 +50,7 @@
     "name": "Rendered Markdown, MDX components and embedded documents",
     "delivery": "shared",
     "surfaces": ["src/features/document", "src/features/rendered", "src/features/custom-code", "src/preview"],
-    "checks": ["tests/mobile/workbench.spec.ts", "tests/browser/concurrent-updates.spec.ts", "tests/browser/rendered-selection-updates.spec.ts", "tests/browser/rendered-editing.spec.ts", "tests/browser/rendered-click-to-write.spec.ts", "tests/browser/rendered-every-key.spec.ts", "tests/browser/rendered-touch.spec.ts", "tests/browser/code-highlighting.spec.ts", "tests/browser/rendered-switching.spec.ts", "tests/browser/components.spec.ts", "tests/browser/component-popup.spec.ts", "tests/browser/document-embeds.spec.ts", "tests/browser/custom-code.spec.ts", "tests/browser/rendered-sandbox.spec.ts"],
+    "checks": ["tests/mobile/workbench.spec.ts", "tests/browser/concurrent-updates.spec.ts", "tests/browser/rendered-selection-updates.spec.ts", "tests/browser/rendered-editing.spec.ts", "tests/browser/rendered-click-to-write.spec.ts", "tests/browser/rendered-every-key.spec.ts", "tests/browser/rendered-links.spec.ts", "tests/browser/rendered-touch.spec.ts", "tests/browser/code-highlighting.spec.ts", "tests/browser/rendered-switching.spec.ts", "tests/browser/components.spec.ts", "tests/browser/component-popup.spec.ts", "tests/browser/document-embeds.spec.ts", "tests/browser/custom-code.spec.ts", "tests/browser/rendered-sandbox.spec.ts"],
     "deviceCheck": "Scroll without focus, tap to type, tap the space under a drawing and type, type < on a new line and choose a drawing, select text across lines, switch views, open an embedded document and preview a shared component through the existing consent flow."
   },
   {

@@ -4,6 +4,7 @@ import AxeBuilder from "./axe.ts"
 import { expect, test, type Page } from "./fixtures.ts"
 import { palettes } from "../../src/features/appearance/palettes.ts"
 import { fakeSupabase, person, signedIn, type FakeSupabase } from "./fake-supabase.ts"
+import { holdStorage } from "./held-storage.ts"
 import { APP_URL } from "./urls.ts"
 
 // Drawings in a project: the canvas opens without rewriting the file, edits
@@ -577,4 +578,19 @@ test.describe("on a phone", () => {
     expect(island.y + island.height).toBeGreaterThan(844 - 90)
     expect(Math.abs(island.x + island.width / 2 - 195)).toBeLessThan(40)
   })
+})
+
+test("Save pressed again while the first save is being stored saves what was drawn meanwhile", async ({ page }) => {
+  const { fake, id } = await openProject(page, { "sketch.excalidraw": SCENE }, "sketch.excalidraw")
+  await expect(canvas(page)).toBeVisible()
+  await drawRectangle(page)
+  const release = await holdStorage(page)
+  await page.keyboard.press("ControlOrMeta+s")
+  await expect(status(page)).toContainText("Saving…")
+  await drawRectangle(page)
+  await expect(status(page)).toContainText("3 elements")
+  await page.keyboard.press("ControlOrMeta+s")
+  await release()
+  await expect(status(page)).not.toContainText("Unsaved changes")
+  await expect.poll(() => elements(fake.server.content(id, "sketch.excalidraw"))).toHaveLength(3)
 })
