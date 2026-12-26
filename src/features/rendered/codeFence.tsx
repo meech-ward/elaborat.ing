@@ -1,4 +1,5 @@
 import { isValidElement, useMemo, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { useModule } from '../../lib/moduleLoader';
 import { frameModules } from '../../preview/frameModules';
 import { CodeCopyButton } from './CodeCopyButton';
@@ -24,6 +25,20 @@ function useMarkup(highlighted: string | null): { __html: string } {
 
 /** The editor has a row for each line, as the block it replaces shows them, so nothing below it moves. */
 const codeRows = (code: string) => code.split('\n').length;
+
+/** The caret or selection in the shown `code`, as offsets in its text; its end when there is none in it. */
+function codeSelection(code: HTMLElement, value: string): { start: number; end: number } {
+  const selection = document.getSelection();
+  const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+  if (!range || !code.contains(range.startContainer) || !code.contains(range.endContainer)) return { start: value.length, end: value.length };
+  const before = document.createRange();
+  const offset = (node: Node, at: number) => {
+    before.selectNodeContents(code);
+    before.setEnd(node, at);
+    return Math.min(before.toString().length, value.length);
+  };
+  return { start: offset(range.startContainer, range.startOffset), end: offset(range.endContainer, range.endOffset) };
+}
 
 /** Two-space indent/outdent, with selection offsets retained for native input. */
 export function indentCode(value: string, start: number, end: number, outdent: boolean) {
@@ -70,7 +85,7 @@ export function CodeFence({ children, ...props }: ComponentPropsWithoutRef<'pre'
 }
 
 /** An uncontrolled textarea keeps rapid typing and multiline input in one draft. */
-export function EditableCodeFence({ value, language, onCommit, onUndo, sourceRegion, draft, onEditorInput, onEditorMount, readOnly = false }: {
+export function EditableCodeFence({ value, language, onCommit, onUndo, onLeave, sourceRegion, draft, onEditorInput, onEditorMount, readOnly = false }: {
   value: string;
   language: string;
   /** Show the code without an Edit code button (a read-only document). */
@@ -78,6 +93,8 @@ export function EditableCodeFence({ value, language, onCommit, onUndo, sourceReg
   onCommit: (value: string) => void;
   /** Ctrl+Z (Cmd+Z) while the code is unchanged: undo in the note instead. */
   onUndo?: () => void;
+  /** Take the keyboard out of the editor, which commits: to the block itself (Escape), below it (Ctrl+Enter), or to what is below it (Down on the last line). */
+  onLeave?: (element: HTMLElement, where: 'object' | 'below' | 'next') => void;
   sourceRegion?: { from: number; to: number; expected: string };
   draft?: { value: string; focused: boolean };
   onEditorInput?: (element: HTMLTextAreaElement) => void;
@@ -85,6 +102,14 @@ export function EditableCodeFence({ value, language, onCommit, onUndo, sourceReg
 }): ReactNode {
   const [editing, setEditing] = useState(!!draft);
   const editor = useRef<HTMLTextAreaElement>(null);
+  // Where the code was clicked, for an editor that a key opened.
+  const opened = useRef<{ start: number; end: number } | null>(null);
+  /** A key typed on the code opens its editor there, and is typed in it. */
+  const openAt = (code: HTMLElement) => {
+    opened.current = codeSelection(code, value);
+    // At once: the browser types the key where the keyboard is after this.
+    flushSync(() => setEditing(true));
+  };
   const highlighted = useHighlightedCode(value, language);
   const markup = useMarkup(highlighted);
   return (
@@ -111,6 +136,11 @@ export function EditableCodeFence({ value, language, onCommit, onUndo, sourceReg
             if (!element) return;
             onEditorMount?.(element);
             element.rows = codeRows(element.value);
+            if (opened.current) {
+              element.focus();
+              element.setSelectionRange(opened.current.start, opened.current.end);
+              opened.current = null;
+            }
           }}
           onInput={event => {
             // A line typed or removed grows or shrinks the editor with it.
@@ -133,6 +163,15 @@ export function EditableCodeFence({ value, language, onCommit, onUndo, sourceReg
               onUndo();
               return;
             }
+            const { selectionStart, selectionEnd, value: typed } = event.currentTarget;
+            const plain = !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey;
+            const down = event.key === 'ArrowDown' && plain && selectionStart === selectionEnd && !typed.slice(selectionEnd).includes('\n');
+            const enter = event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey;
+            if (onLeave && (down || enter)) {
+              event.preventDefault();
+              onLeave(event.currentTarget, down ? 'next' : 'below');
+              return;
+            }
             if (event.key === 'Tab') {
               event.preventDefault();
               const input = event.currentTarget;
@@ -143,15 +182,32 @@ export function EditableCodeFence({ value, language, onCommit, onUndo, sourceReg
               onEditorInput?.(input);
             }
             if (event.key === 'Escape') {
+              // The code stays as typed: undo in the note takes it back.
               event.preventDefault();
-              event.currentTarget.value = value;
-              onEditorInput?.(event.currentTarget);
-              event.currentTarget.blur();
+              if (onLeave) onLeave(event.currentTarget, 'object');
+              else event.currentTarget.blur();
             }
           }}
         />
       ) : (
-        <div>
+        <div
+          onKeyDown={event => {
+            const { key, ctrlKey, metaKey, keyCode } = event;
+            const types = key.length === 1 || key === 'Dead' || key === 'Enter' || key === 'Backspace' || key === 'Delete' || keyCode === 229;
+            if (!readOnly && types && !ctrlKey && !metaKey) openAt(event.currentTarget);
+          }}
+          onPaste={event => {
+            const text = event.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n');
+            if (readOnly || !text) return;
+            event.preventDefault();
+            openAt(event.currentTarget);
+            const input = editor.current;
+            if (!input) return;
+            input.setRangeText(text, input.selectionStart, input.selectionEnd, 'end');
+            input.rows = codeRows(input.value);
+            onEditorInput?.(input);
+          }}
+        >
           {highlighted === null
             ? <pre tabIndex={0} aria-label={`${language || 'Plain text'} code`}><code>{value}</code></pre>
             : <div role="group" aria-label={`${language} code`} className="document-code-highlight" dangerouslySetInnerHTML={markup} />}

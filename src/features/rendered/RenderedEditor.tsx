@@ -287,7 +287,7 @@ function fluidSelectionFor(projection: FluidProjection, { anchor, head }: { anch
 }
 
 /** A comment action floating over the frame, at a place in the editor's box. */
-type CommentAction = { top: number; left: number; request: NoteCommentRequest; source: string };
+type CommentAction = { top: number; left: number; width?: number; compact: boolean; request: NoteCommentRequest; source: string };
 
 /**
  * The plain notice shown after "Edit not applied:" for an edit refused for
@@ -1598,20 +1598,20 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         }
         if (message.kind === "comment-selection") {
           const range = current && (commenting?.canComment || commenting?.offline) && message.range ? sourceRangeForFluid(current, message.range.from, message.range.to) : null;
-          const place = range && range.from < range.to && frame && message.rect ? actionPlace(frame, message.rect, "selection") : null;
+          const place = range && range.from < range.to && frame && message.rect ? actionPlace(frame, message.rect, message.edge, "selection") : null;
           setSelectionAction(current && range && place ? { ...place, request: { kind: "text", from: range.from, to: range.to }, source: current.text } : null);
           return;
         }
         window.clearTimeout(headingHold.current.timer);
         const caret = current && (commenting?.canComment || commenting?.offline) && message.pos !== null ? sourceRangeForFluid(current, message.pos, message.pos) : null;
-        const place = caret && frame && message.rect ? actionPlace(frame, message.rect, "heading") : null;
+        const place = caret && frame && message.rect ? actionPlace(frame, message.rect, message.edge, "heading") : null;
         if (current && caret && place) {
           setHeadingAction({ ...place, request: { kind: "section", offset: caret.from }, source: current.text });
         } else {
-          // Leave it a moment, so the pointer can reach it from the heading.
+          // Leave it a while, so the pointer can reach it from the far end of the heading: in the margin it is in nobody's way.
           headingHold.current.timer = window.setTimeout(() => {
             if (!headingHold.current.hovered) setHeadingAction(null);
-          }, 400);
+          }, HEADING_HOLD);
         }
         return;
       }
@@ -2082,19 +2082,36 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           ? encodeInlineInput(message.value, document.format)
           : encodeTextLeaf(leaf, message.value, document.format);
         if (insert === leaf.expected) { settle(message, 'noop'); return; }
-        if (message.shortcut)
-          pendingFocus.current = {
-            revision: document.revision + 1,
-            offset: message.from + insert.length,
+        const { from, to, expected } = message;
+        if (leaf.literal && /[\r\n]/.test(insert)) {
+          // A component's text on several lines: only as the note still reads.
+          // With an empty line in it, the component's tags need their own lines.
+          const inTags = document.text[from - 1] === '>' && document.text.startsWith('</', to);
+          const commitLines = async () => {
+            let failure: unknown;
+            for (const lines of inTags ? [insert, `\n${insert}\n`] : [insert]) {
+              const patch = { from, to, insert: lines, expected };
+              try {
+                await projectForEditor(applySourcePatches(document, message.revision, [patch]).text, document.format, exposed.components);
+              } catch (error) {
+                failure = error;
+                continue;
+              }
+              if (portRef.current !== port || authority.current !== exposed || latestDocument.current.text !== document.text || latestDocument.current.revision !== document.revision)
+                throw new Error('Rejected stale rendered edit; source has changed.');
+              commitLocalEdit(message.revision, [patch], message.draftId);
+              setEditNotice(null);
+              return;
+            }
+            throw failure;
           };
-        commitLocalEdit(message.revision, [
-          {
-            from: message.from,
-            to: message.to,
-            insert,
-            expected: message.expected,
-          },
-        ], message.draftId);
+          void commitLines().catch((error: unknown) => {
+            if (portRef.current === port) refuse(error instanceof Error ? error.message : String(error));
+          });
+          return;
+        }
+        // The caret stays in the text: the frame puts it back (sourceDrafts.ts).
+        commitLocalEdit(message.revision, [{ from, to, insert, expected }], message.draftId);
         setEditNotice(null);
         } catch (error) {
           const notice = notApplied(error instanceof Error ? error.message : String(error));
@@ -2236,18 +2253,23 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
       {active && offlineAction && (
         <CommentActionButton
           disabled
-          className="absolute z-10 pointer-coarse:h-10 pointer-coarse:px-3.5 disabled:text-dim disabled:opacity-100"
-          style={{ top: offlineAction.top, left: offlineAction.left }}
+          // It says why there is no button: clicks go through it to the note, and its end stays in view.
+          className="pointer-events-none absolute z-10 -translate-y-1/2 pointer-coarse:h-10 pointer-coarse:px-3.5 disabled:text-dim disabled:opacity-100"
+          style={{ top: offlineAction.top, left: `min(${offlineAction.left}px, 100% - 230px)` }}
         >
           Comments need a connection
         </CommentActionButton>
       )}
       {active && comments?.canComment && selectionAction && (
         <CommentActionButton
-          shortcut={comments.shortcut}
           attach={comments.attaching}
-          className="absolute z-10 pointer-coarse:h-10 pointer-coarse:px-3.5"
-          style={{ top: selectionAction.top, left: selectionAction.left }}
+          compact={selectionAction.compact}
+          // Beside the word there is no room for the key: the tooltip has it.
+          {...(selectionAction.compact
+            ? { shortcut: comments.shortcut }
+            : { title: comments.shortcut?.label, "aria-keyshortcuts": comments.shortcut?.aria })}
+          className="absolute z-10 -translate-y-1/2 pointer-coarse:h-10 pointer-coarse:px-3.5"
+          style={{ top: selectionAction.top, left: selectionAction.left, width: selectionAction.width }}
           onClick={() => {
             setSelectionAction(null);
             comments.onComment(selectionAction.request, selectionAction.source);
@@ -2257,23 +2279,23 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
       {active && comments?.canComment && headingAction && (
         <CommentActionButton
           attach={comments.attaching}
-          className="absolute z-10 pointer-coarse:h-10 pointer-coarse:px-3.5"
-          style={{ top: headingAction.top, left: headingAction.left }}
+          compact={headingAction.compact}
+          label="Comment on section"
+          className="absolute z-10 -translate-y-1/2 pointer-coarse:h-10 pointer-coarse:px-3.5"
+          style={{ top: headingAction.top, left: headingAction.left, width: headingAction.width }}
           onPointerEnter={() => {
             headingHold.current.hovered = true;
           }}
           onPointerLeave={() => {
             headingHold.current.hovered = false;
             window.clearTimeout(headingHold.current.timer);
-            headingHold.current.timer = window.setTimeout(() => setHeadingAction(null), 400);
+            headingHold.current.timer = window.setTimeout(() => setHeadingAction(null), HEADING_HOLD);
           }}
           onClick={() => {
             setHeadingAction(null);
             comments.onComment(headingAction.request, headingAction.source);
           }}
-        >
-          Comment on section
-        </CommentActionButton>
+        />
       )}
       <Dialog
         open={active && viewer !== null}
@@ -2294,30 +2316,32 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   );
 }
 
+/** How long Comment on section stays once the pointer leaves its heading. */
+const HEADING_HOLD = 1000;
+/** The room Comment's words need beside the text: with less, its icon alone. */
+const ACTION_ROOM = 124;
+
 /**
- * Where a comment action goes in the editor's box, beside something in the
- * frame at `rect` (frame pixels): under the end of a selection, or after a
- * heading's words. Null when that is out of the frame's view.
+ * Where a comment action goes in the editor's box: in the margin at the right
+ * of the note's text, which ends at `edge` (frame pixels), level with the
+ * selection's last line or the heading's first. There it covers no words, and
+ * a pointer on its way to a line of text never meets it: in a margin narrower
+ * than the icon's button, the button is as narrow as that. `top` is its middle.
+ * Null when the line is out of the frame's view.
  */
-function actionPlace(frame: HTMLIFrameElement, rect: FrameRect, by: "selection" | "heading"): { top: number; left: number } | null {
+function actionPlace(frame: HTMLIFrameElement, rect: FrameRect, edge: number | null, by: "selection" | "heading"): { top: number; left: number; width?: number; compact: boolean } | null {
   const width = frame.clientWidth;
   const height = frame.clientHeight;
   if (rect.bottom < 0 || rect.top > height) return null;
-  const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(value, Math.max(low, high)));
-  if (by === "selection") {
-    // Beside the selection (the box around its lines), on its last line,
-    // where that covers no words; else over it, so the lines after it stay
-    // in view; else under it, when it starts at the top of the note.
-    if (rect.right + 12 + 180 <= width) {
-      return { top: frame.offsetTop + clamp(rect.bottom - 12 - 16, 0, height - 40), left: frame.offsetLeft + rect.right + 12 };
-    }
-    const above = rect.top - 46;
-    return above >= 0
-      ? { top: frame.offsetTop + above, left: frame.offsetLeft + clamp(rect.left, 8, width - 200) }
-      : { top: frame.offsetTop + clamp(rect.bottom + 6, 0, height - 40), left: frame.offsetLeft + clamp(rect.right - 48, 8, width - 200) };
-  }
+  const right = edge ?? rect.right;
+  const middle = by === "selection" ? rect.bottom - 12 : (rect.top + rect.bottom) / 2;
+  const compact = width - right < ACTION_ROOM;
+  const icon = window.matchMedia("(pointer: coarse)").matches ? 40 : 32;
+  const fitted = Math.max(16, Math.min(icon, width - right - 2));
   return {
-    top: frame.offsetTop + clamp((rect.top + rect.bottom) / 2 - 16, 0, height - 40),
-    left: frame.offsetLeft + clamp(rect.right + 12, 8, width - 200),
+    top: frame.offsetTop + Math.max(icon / 2 + 2, Math.min(middle, height - icon / 2 - 8)),
+    left: frame.offsetLeft + (compact ? Math.min(right + 8, width - fitted - (fitted < icon ? 1 : 4)) : right + 8),
+    ...(compact ? { width: fitted } : {}),
+    compact,
   };
 }

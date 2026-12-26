@@ -252,6 +252,8 @@ function collectMdx(tree: unknown, source: string, catalog: readonly ComponentDe
       const range = offsets(typed);
       if (range) texts.push({ range, within });
     }
+    if (typed.type === "table")
+      for (const { at } of openCells(source, typed)) texts.push({ range: { from: at, to: at }, within });
     if (typed.type === 'code' && typeof typed.value === 'string') {
       const range = offsets(typed);
       if (range) {
@@ -313,6 +315,7 @@ function collectMdx(tree: unknown, source: string, catalog: readonly ComponentDe
       to: range.to,
       expected: source.slice(range.from, range.to),
       ...(within ? { within } : {}),
+      ...(range.from === range.to && CLOSES_TIGHTLY.test(source.slice(0, range.from)) ? { tight: true } : {}),
       ...(components.some(component => component.editableChildren && range.from >= component.from && range.to <= component.to) ? { literal: true } : {}),
     }));
   for (const component of components.filter(entry => entry.editableChildren)) {
@@ -388,6 +391,34 @@ const editableChildNames = new Set([
   'ul', 'ol', 'li', 'blockquote', 'details', 'summary', 'figcaption', 'figure',
   'table', 'thead', 'tbody', 'tr', 'td', 'th',
 ]);
+
+/** Text that ends in closing marks which a letter right after them would stop from closing. */
+const CLOSES_TIGHTLY = /(?:_|[^\p{L}\p{N}\s*~][*~]+)$/u;
+const FORMATTED = new Set(['strong', 'emphasis', 'delete', 'inlineCode', 'link']);
+
+/**
+ * A table's cells with a place for text that no text is in yet, and where that
+ * is. In an empty one, `| |`, it is where a cell's text starts in a table laid
+ * out by Format, so a cell whose text was deleted is the same place, and keeps
+ * the caret (SourceDraftStore.cell). In one that ends in formatted text it is
+ * after that text, so writing goes on without the formatting.
+ */
+function openCells(source: string, table: unknown): { cell: { children: unknown[] }; at: number }[] {
+  const { align, children: rows } = table as { align?: (string | null)[]; children: { children: ({ children: unknown[] } & Positioned)[] }[] };
+  return rows.flatMap((row) => row.children.flatMap((cell, column) => {
+    const last = cell.children.at(-1) as ({ type?: string } & Positioned) | undefined;
+    if (last) {
+      const at = FORMATTED.has(last.type ?? '') ? offsets(last) : null;
+      // An address Markdown makes a link of goes on being typed.
+      return at && (last.type !== 'link' || source[at.from] === '[') ? [{ cell, at: at.to }] : [];
+    }
+    const range = offsets(cell);
+    if (!range) return [];
+    const [, bar, space] = /^(\|?)([ \t]*)/.exec(source.slice(range.from, range.to))!;
+    const before = align?.[column] === 'right' ? space.length - 1 : align?.[column] === 'center' ? Math.floor(space.length / 2) : 1;
+    return [{ cell, at: range.from + bar.length + Math.max(0, Math.min(before, space.length)) }];
+  }));
+}
 
 function emptyChildInsertion(source: string, component: SourceRange): number | undefined {
   const raw = source.slice(component.from, component.to);
@@ -588,6 +619,8 @@ function markPlugin(
       slotByRange.set(`${slot.from}:${slot.to}`, slot.index);
     const insideUnsupported = (from: number, to: number): boolean =>
       unsupportedRanges.some((range) => from >= range.from && to <= range.to);
+    const isLiteral = (from: number, to: number): boolean =>
+      slots.some((slot) => slot.editableChildren && from >= slot.from && to <= slot.to);
     // Ranges already wrapped: `visit` descends into the replacement children,
     // so without this the new child text node would wrap itself forever.
     const wrapped = new Set<string>();
@@ -610,6 +643,16 @@ function markPlugin(
         typed.children = [];
         return;
       }
+      if (typed.type === 'table')
+        for (const { cell, at } of openCells(source, typed)) {
+          if (insideUnsupported(at, at)) continue;
+          cell.children = [...cell.children, { type: 'mdxJsxTextElement', name: 'SourceText', attributes: [
+            { type: 'mdxJsxAttribute', name: 'from', value: expressionLiteral(String(at)) },
+            { type: 'mdxJsxAttribute', name: 'to', value: expressionLiteral(String(at)) },
+            { type: 'mdxJsxAttribute', name: 'expected', value: '' },
+            ...(isLiteral(at, at) ? [{ type: 'mdxJsxAttribute', name: 'literal', value: null }] : []),
+          ], children: [] }];
+        }
       if (typed["type"] === "text") {
         const value = typed["value"];
         if (typeof value !== "string" || value.trim() === "") return;
@@ -650,7 +693,7 @@ function markPlugin(
             value: source.slice(from, to),
           },
         ];
-        if (slots.some(slot => slot.editableChildren && from >= slot.from && to <= slot.to)) {
+        if (isLiteral(from, to)) {
           (typed.attributes as unknown[]).push({ type: 'mdxJsxAttribute', name: 'literal', value: null });
         }
         typed["children"] = [

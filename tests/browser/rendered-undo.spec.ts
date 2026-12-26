@@ -165,6 +165,23 @@ for (const delimiter of [".", ")"]) {
   })
 }
 
+test("Ctrl+Z on a new line with nothing on it takes back the edit before it", async ({ page }) => {
+  await openNote(page, `${NOTE}\n***\n`)
+  await typeAtEnd(page, first(page), " ONE")
+  await expect(first(page)).toHaveText(`${FIRST} ONE`)
+  // A click under the last block opens a line, which is not an edit.
+  const lines = frameOf(page).locator(".ProseMirror > *")
+  const count = await lines.count()
+  const box = (await page.locator(FRAME).boundingBox())!
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height - 60)
+  await expect(lines).toHaveCount(count + 1)
+  await page.keyboard.press("ControlOrMeta+z")
+  await expect(first(page)).toHaveText(FIRST)
+  await expect(lines).toHaveCount(count)
+  await page.keyboard.press("ControlOrMeta+Shift+z")
+  await expect(first(page)).toHaveText(`${FIRST} ONE`)
+})
+
 test("with the code editor loaded and hidden, Ctrl+Z in the rendered prose puts the caret where each undone edit was", async ({ page }) => {
   await openNote(page)
   // Source loads once, then hides.
