@@ -307,6 +307,24 @@ test('text refused while its field is open is no longer on its way, until more i
   expect(store.recovery).toEqual([{ value: 'Body {', reason: 'Refused.' }]);
 });
 
+test('text the note took but reads otherwise is no longer on its way, until more is typed', () => {
+  const sent: unknown[] = [], pending: boolean[] = [];
+  const store = new SourceDraftStore(message => sent.push(message), value => pending.push(value));
+  store.beginRender('session-test', 1); store.finishRender([{ ...region, baseline: 'Body' }]);
+  const type = (from: typeof region, value: string, baseline: string) => store.capture(from, { value, start: value.length, end: value.length, focused: true }, baseline);
+  type(region, 'Body\n more', 'Body');
+  store.queue({ ...body(), value: 'Body\n more' });
+  store.beginRender('session-test', 2, { fromRevision: 1, draftId: 1, patches: [{ from: 20, to: 24, insertLength: 10 }] });
+  const next = { from: 20, to: 30, expected: 'Body\n more' };
+  // Markdown leaves out the space that starts the line; the field still shows it.
+  type(next, 'Body\n more', 'Body\nmore');
+  store.finishRender([{ ...next, baseline: 'Body\nmore' }]);
+  expect(pending.at(-1)).toBe(false);
+  type(next, 'Body\n more!', 'Body\nmore');
+  expect(pending.at(-1)).toBe(true);
+  expect(sent).toHaveLength(1);
+});
+
 test('while the note is only being prepared nothing is sent, and it goes with the next version', () => {
   const { store, sent, pending, type, queue, at } = open();
   store.setTakes('later');

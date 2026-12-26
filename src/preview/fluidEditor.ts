@@ -254,7 +254,7 @@ function adoptDOMCaret(view: EditorView) {
  * move, and typing would go where the caret was before. ProseMirror has no
  * option for this, so wrap the next timer set during this focus event and run
  * `first` at the start of its callback, in the same task: key events can run
- * between two separate timers.
+ * between two separate timers. The check goes on only when `first` says so.
  *
  * The check is skipped when the document has no selection to write to. In
  * Firefox a hidden frame has none (`getSelection()` is null) and ProseMirror
@@ -262,7 +262,7 @@ function adoptDOMCaret(view: EditorView) {
  * that opens a file in another tab focuses the editor and hides its frame,
  * and the timer can run after the frame is hidden.
  */
-function beforeFocusCheck(first: () => void) {
+function beforeFocusCheck(first: () => boolean) {
   const setTimer = window.setTimeout;
   const restore = () => {
     window.setTimeout = setTimer;
@@ -272,8 +272,7 @@ function beforeFocusCheck(first: () => void) {
     if (typeof handler !== "function") return setTimer(handler, timeout, ...rest);
     return setTimer(
       (...args: unknown[]) => {
-        first();
-        if (document.getSelection()) handler(...args);
+        if (first() && document.getSelection()) handler(...args);
       },
       timeout,
       ...rest,
@@ -732,6 +731,11 @@ export class FluidEditor {
           const clicked = this.pressed || performance.now() - this.released < 500;
           beforeFocusCheck(() => {
             if (clicked || this.keysSinceFocus) adoptDOMCaret(view);
+            // What a press selects is reported by a `selectionchange` that can
+            // still be on its way: a drag that reaches into a table or a drawing,
+            // which `adoptDOMCaret` leaves alone. The check would mark it as
+            // seen, and the pointer's release would then drop it.
+            return !clicked;
           });
           return false;
         },
@@ -1720,15 +1724,20 @@ export class FluidEditor {
       // Every earlier edit is checked, so the parent has this document too.
       asked.sent = true;
       const { pos, component, paste, history } = asked;
-      this.post({ kind: "fluid-pending", pending: paste !== undefined || history !== undefined });
+      this.post({ kind: "fluid-pending", pending: true });
       if (paste) {
         const { clip, ...place } = paste;
         this.post({ kind: "fluid-paste", epoch: this.epoch, ...place, ...clip });
       } else if (history) for (const direction of history) this.post({ kind: "fluid-history", epoch: this.epoch, direction });
       else this.post(component ? { kind: "fluid-component", epoch: this.epoch, pos, ...component } : { kind: "fluid-code-fence", epoch: this.epoch, pos });
     } else {
-      this.post({ kind: "fluid-pending", pending: false });
+      this.post({ kind: "fluid-pending", pending: this.keepsKeys });
     }
+  }
+
+  /** Something is being made, or what came meanwhile waits its turn: what is saved now would be without it. */
+  private get keepsKeys(): boolean {
+    return this.asked !== null || this.later.length > 0 || this.codeTyped !== null || !!this.kept;
   }
 
   /**
@@ -1857,9 +1866,14 @@ export class FluidEditor {
     } else if (made && (made.component || made.paste || made.history)) this.kept = made.typed;
     else if (made) this.codeTyped = made.typed;
     this.typeKept();
-    this.flush();
-    // The code block's editor opens as the page renders, which follows at once.
-    if (this.codeTyped !== null) window.setTimeout(() => this.typeUntakenCode());
+    // What was typed meanwhile is in its place before the parent hears that
+    // nothing waits here. A new code block's editor takes it as the page
+    // renders, which follows at once.
+    if (this.codeTyped === null) this.flush();
+    else window.setTimeout(() => {
+      this.typeUntakenCode();
+      this.flush();
+    });
   }
 
   /** Scroll to the caret, or the selected drawing or table, if it is out of view. */
