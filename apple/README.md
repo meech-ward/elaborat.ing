@@ -255,8 +255,9 @@ angle alone cannot confirm a display change. After typing, wait for the
 keyboard frame to be inside the window. The Hide keyboard button can
 report itself as hittable while the keyboard is still sliding into view.
 
-Repeat the gestures by hand on a physical Duo. Open More tools on the cover, unfold, partially fold
-in both orientations, scroll to the last item and return to Fit drawing.
+Repeat the gestures by hand on a physical Duo. Open More tools on the
+cover, unfold, partially fold in both orientations, scroll to the last
+item and return to Fit drawing.
 Repeat with an unsaved Source draft. Check the saved text after reopening.
 
 #### iPad windows
@@ -384,6 +385,31 @@ unexpired App Store profile for this app. A debugging export must fail.
 Use a local Xcode export before upload. App Store Connect processing and
 a signed device test remain separate. Keep exports outside Git and avoid
 the Expo release command for this target.
+
+#### Export without uploading
+
+Set `ARCHIVE` to the absolute path of the Swift archive. From `apple/`,
+use the archive's team and preserve its build number. The export can
+succeed through cloud-managed signing even if the local identity list
+has no distribution certificate. Check the IPA itself.
+
+```sh
+outdir="$(mktemp -d)"
+export_plist="$outdir/ExportOptions.plist"
+plutil -create xml1 "$export_plist"
+plutil -insert method -string app-store-connect "$export_plist"
+plutil -insert destination -string export "$export_plist"
+plutil -insert signingStyle -string automatic "$export_plist"
+plutil -insert teamID -string "$(plutil -extract ApplicationProperties.Team raw "$ARCHIVE/Info.plist")" "$export_plist"
+plutil -insert manageAppVersionAndBuildNumber -bool NO "$export_plist"
+plutil -insert uploadSymbols -bool NO "$export_plist"
+xcodebuild -exportArchive -archivePath "$ARCHIVE" \
+  -exportPath "$outdir/ipa" -exportOptionsPlist "$export_plist"
+bun QA/verify-release.ts "$ARCHIVE" --ipa "$outdir/ipa/Elaborating.ipa"
+```
+
+Record the revision and move the verified IPA out of the temporary
+directory before cleanup. Uploading to TestFlight is a separate step.
 
 ### Simulator upgrade
 
