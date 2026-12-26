@@ -335,9 +335,10 @@ left. Nothing is refused because a note is live. One Edge Function checks each
 update, the database checks current access and accepts changes one after another,
 and private Broadcast signals cause authorized reads. This needs no server
 besides Supabase. Live editing is behind one row in the database and is off
-without it. The database, the function, the agent tools and the project sync are
-built. The app's note editor does not use it yet: it keeps drafts on the device
-until Save. See [Live notes](live-notes.md).
+without it. The database, the function, the agent tools, the project sync and the
+client library, with suggestions that follow the text, are built. The app's note
+editor does not use live text or live suggestions yet: it keeps drafts on the
+device until Save. See [Live notes](live-notes.md).
 
 Rejected:
 
@@ -465,7 +466,9 @@ day's final revision; timestamps determine the UTC day, revisions determine
 the before and after states. A chronological keyset keeps days complete even
 when transaction times and revision order differ. Individual saves show the
 author's current member name, else account id, or Deleted account, and a full
-UTC timestamp. History needs a connection and does not enter the offline cache.
+UTC timestamp, and in a live note whether the version was typed live, restores or
+undoes another one, or is an accepted suggestion. An agent's edit is a version of
+its own, under the name of the person it acts for. History needs a connection and does not enter the offline cache.
 
 Restore copies an individual save's content to the current file path through
 the normal local save and background sync, with both local revision and server

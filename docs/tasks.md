@@ -741,6 +741,13 @@ See the scope for exact evidence and remaining host-specific checks.
 
 ## Small things
 
+- The version history shows an agent's edit under the person it acts for, not the
+  agent's name: readers cannot select `agent_client_id`, and `list_file_authors`
+  names the agent of the current version only.
+- If live editing is switched off while a review still has suggestions whose own
+  text changed, the ordinary review panel does not show those, and Finish is
+  refused until all suggestions are declined. Settle such reviews first, or show
+  them in the panel.
 - "Wide drawings and diagrams" does not widen a project image on a line of its
   own. It needs a mark on those paragraphs from the renderer, not CSS alone.
 - A reader inside an embedded document loses their place when a reading
