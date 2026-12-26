@@ -63,7 +63,7 @@ test.describe("in the app", () => {
     await expect(interrupted(page)).toHaveCount(0)
   })
 
-  test("code typed in a code block shows as unsaved, and a reload keeps it", async ({ page }) => {
+  test("code typed in a code block shows as unsaved, and a reload keeps it", { tag: "@private-draft" }, async ({ page }) => {
     const { stored } = await open(page, NOTE)
     await editCode(page)
     await page.keyboard.type(" // kept")

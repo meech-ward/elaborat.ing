@@ -54,7 +54,7 @@ test("Duplicate in a file's menu saves a copy next to it with the same content, 
   expect(fake.server.content(id, "notes/a.md")).toBe(NOTE)
 })
 
-test("⌘D / Ctrl+D duplicates the active note with its unsaved edits and leaves the original as it was", async ({ page }) => {
+test("⌘D / Ctrl+D duplicates the active note with its unsaved edits and leaves the original as it was", { tag: "@private-draft" }, async ({ page }) => {
   const { fake, id } = await openProject(page, { "a.md": "# A\n" }, "a.md")
   await editorText(page).click()
   await page.keyboard.press("ControlOrMeta+End")

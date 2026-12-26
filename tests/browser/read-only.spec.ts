@@ -112,7 +112,7 @@ test("a viewer reads a note without changing it, keeps no draft, and is offered 
   expect(server.content(id, "notes/plan.md")).toBe(NOTE)
 })
 
-test("an archived project says so, stays read-only, and after Unarchive can be edited and saved", async ({ page }) => {
+test("an archived project says so, stays read-only, and after Unarchive can be edited and saved", { tag: "@private-draft" }, async ({ page }) => {
   const server = new FakeProjectServer()
   const remote = server.remote(person.id)
   const id = crypto.randomUUID()

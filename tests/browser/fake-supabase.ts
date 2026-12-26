@@ -69,8 +69,9 @@ const { ELABORATING_BROWSER_TEST_LIVE: everywhere } = process.env
 /**
  * ELABORATING_BROWSER_TEST_LIVE switches live editing on for every test that
  * does not say: 1, or `manual`, where what is typed stays a private draft until
- * Save. A test tagged `@ordinary-editor` is about the editor of notes that are
- * not live, and says so by its tag; what a live note does instead is in
+ * Save. A test tagged `@private-draft` is about text that waits for Save, so it
+ * runs as `manual` with 1 too. One tagged `@ordinary-editor` is about what only
+ * a note that is not live does; what a live note does instead is in
  * live-editor.spec.ts.
  */
 export const liveEverywhere: boolean | "manual" = everywhere === "manual" ? "manual" : everywhere === "1"
@@ -185,7 +186,8 @@ export async function fakeSupabase(page: Page, options: Options = {}): Promise<F
       for (const socket of sockets) socket.send(JSON.stringify([null, null, `realtime:live:${fileId}`, "broadcast", { type: "broadcast", event, payload }]))
     },
   }
-  const live = options.live ?? (test.info().tags.includes("@ordinary-editor") ? false : liveEverywhere)
+  const { tags } = test.info()
+  const live = options.live ?? (tags.includes("@ordinary-editor") ? false : liveEverywhere && tags.includes("@private-draft") ? "manual" : liveEverywhere)
   if (live) fake.live.enabled = true
   if (live === "manual")
     // As if the person had chosen it for every note (src/features/collaboration/mode.ts).

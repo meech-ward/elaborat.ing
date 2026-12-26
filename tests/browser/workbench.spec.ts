@@ -73,7 +73,7 @@ async function typeInTab(page: Page, path: string, text: string) {
   await expect(editor).toContainText(text)
 }
 
-test("typing in the source view saves on this device and reaches the server", async ({ page }) => {
+test("typing in the source view saves on this device and reaches the server", { tag: "@private-draft" }, async ({ page }) => {
   const { fake, id } = await openProject(page, { "a.md": "# Title\n" }, "a.md")
   await typeAtEnd(page, "Typed here.")
   await expect(page.getByRole("tab", { name: "a.md, unsaved changes" })).toBeVisible()
@@ -180,7 +180,7 @@ test("Duplicate in the command palette while a rendered edit is finishing duplic
   await duplicatedOnceEditFinished(page, fake, id)
 })
 
-test("unsaved edits survive a reload, and are not sent to the server", async ({ page }) => {
+test("unsaved edits survive a reload, and are not sent to the server", { tag: "@private-draft" }, async ({ page }) => {
   const { fake, id } = await openProject(page, { "a.md": "saved\n" }, "a.md")
   await typeAtEnd(page, "draft")
   await expect(page.getByRole("tab", { name: "a.md, unsaved changes" })).toBeVisible()
@@ -200,7 +200,7 @@ const warnsOnLeave = (page: Page) =>
     return event.defaultPrevented
   })
 
-test("undoing back to the saved text clears the unsaved state, and a reload restores no draft", async ({ page }) => {
+test("undoing back to the saved text clears the unsaved state, and a reload restores no draft", { tag: "@private-draft" }, async ({ page }) => {
   const { fake, id } = await openProject(page, { "a.md": "saved\n" }, "a.md")
   const mark = page.getByRole("tab", { name: "a.md, unsaved changes" })
   await typeAtEnd(page, "draft")
@@ -228,7 +228,7 @@ test("undoing back to the saved text clears the unsaved state, and a reload rest
   expect(serverContent(fake, id, "a.md")).toBe("saved\n")
 })
 
-test("an edit in the rendered view undone with Ctrl+Z there clears the unsaved state, and a reload restores no draft", async ({ page }) => {
+test("an edit in the rendered view undone with Ctrl+Z there clears the unsaved state, and a reload restores no draft", { tag: "@private-draft" }, async ({ page }) => {
   const { fake, id } = await openProject(page, { "a.md": "# Title\n\nFirst paragraph.\n" }, "a.md")
   const mark = page.getByRole("tab", { name: "a.md, unsaved changes" })
   await page.getByRole("button", { name: "Rendered" }).click()
@@ -621,7 +621,7 @@ test("a paragraph an agent adds above the caret leaves it after the same word, i
     .toBe("# Launch plan\n\nWhat ships first is the import.\n\nWhat ships next is the export.\n\nWhat shipsYX on day one.\n")
 })
 
-test("leaving the project keeps unsaved edits, and they are there on return", async ({ page }) => {
+test("leaving the project keeps unsaved edits, and they are there on return", { tag: "@private-draft" }, async ({ page }) => {
   const { fake, id } = await openProject(page, { "a.md": "saved\n" }, "a.md")
   await typeAtEnd(page, "draft")
   await page.getByRole("button", { name: /, project menu$/ }).click()
@@ -1020,7 +1020,7 @@ test.describe("on a phone", () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true)
   })
 
-  test("Save shows only with unsaved edits and saves, and Back keeps the file open", async ({ page }) => {
+  test("Save shows only with unsaved edits and saves, and Back keeps the file open", { tag: "@private-draft" }, async ({ page }) => {
     const { fake, id } = await openProject(page, { "a.md": "# Title\n" }, "a.md", true)
     const save = page.getByRole("button", { name: "Save, unsaved changes", exact: true })
     await expect(save).toHaveCount(0)

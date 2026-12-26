@@ -122,11 +122,13 @@ async function settled(page: Page) {
 }
 
 /** Put the caret after `text`'s last character and type one character, so the note is already unsaved. */
-async function startTyping(page: Page, text: string) {
+async function startTyping(page: Page, text: string, live = liveEverywhere === true) {
   await caretAfter(page, text)
   await page.keyboard.type(" ")
   await settled(page)
-  await expect(page.getByRole("tab", { name: /, unsaved changes$/ })).toBeVisible()
+  // With everyone live, there is nothing to save.
+  if (live) await expect(page.locator(".wb-session > [aria-live]").first()).toHaveText("Saved")
+  else await expect(page.getByRole("tab", { name: /, unsaved changes$/ })).toBeVisible()
   // The first edit's draft gives the file its unsaved marker in the list.
   await page.waitForTimeout(500)
 }
@@ -166,10 +168,10 @@ test("typing in the rendered note renders its session only, and lists, reads and
   expect(counts.transactions.readonly).toBe(0)
   expect(counts.transactions.readwrite).toBeLessThanOrEqual(10)
   expect(counts.getAll).toBe(0)
-  // The status said "Unsaved changes" before, and still does; no notice came.
-  expect(counts.status).toEqual([])
+  // The status said "Unsaved changes" before, and still does; no notice came. Live, it may say "Saving" once.
+  expect(counts.status.length).toBeLessThanOrEqual(liveEverywhere === true ? 2 : 0)
   expect(counts.notices).toEqual([])
-  await expect(page.locator(".wb-session > [aria-live]").first()).toHaveText("Unsaved changes")
+  await expect(page.locator(".wb-session > [aria-live]").first()).toHaveText(liveEverywhere === true ? "Saved" : "Unsaved changes")
   // The paths the note may embed reach the frame at most once a keystroke, not once a render.
   expect(counts.posts["authoring-paths"] ?? 0).toBeLessThanOrEqual(10)
   expect(counts.posts.images ?? 0).toBeLessThanOrEqual(10)
@@ -199,7 +201,7 @@ test("typing prose into an MDX note with code compiles its component environment
   expect(counts.environments).toBeLessThanOrEqual(liveEverywhere ? 0 : 2)
 })
 
-test("an edit that keeps waiting shows as finishing in the status and the file's menu, and stops once it lands", async ({ page }) => {
+test("an edit that keeps waiting shows as finishing in the status and the file's menu, and stops once it lands", { tag: "@private-draft" }, async ({ page }) => {
   const { fake, id } = await openProject(page, { "a.md": "# Title\n\nFirst paragraph.\n" }, "a.md")
   await expect(frameOf(page).getByText("First paragraph.", { exact: true })).toBeVisible()
   const status = page.locator(".wb-session > [aria-live]").first()
@@ -225,7 +227,7 @@ test("an edit that keeps waiting shows as finishing in the status and the file's
   expect((await page.evaluate(() => window.typing.status)).filter((text) => text === "Finishing edit…")).toHaveLength(1)
 })
 
-test("leaving the page while a saved note's first edit is on its way asks first", async ({ page }) => {
+test("leaving the page while a saved note's first edit is on its way asks first", { tag: "@private-draft" }, async ({ page }) => {
   await openProject(page, { "a.md": "# Title\n\nFirst paragraph.\n" }, "a.md")
   await expect(frameOf(page).getByText("First paragraph.", { exact: true })).toBeVisible()
   await caretAfter(page, "First paragraph.")
@@ -297,7 +299,7 @@ async function chooseAsEditStarts(page: Page, key: string, item: string) {
   await page.clock.resume()
 }
 
-test("Format and Export to Notion chosen in an edit's first moments wait for the edit, then run with it", async ({ page }) => {
+test("Format and Export to Notion chosen in an edit's first moments wait for the edit, then run with it", { tag: "@private-draft" }, async ({ page }) => {
   await page.clock.install()
   const { fake, id } = await openProject(page, { "a.md": "# Title\n\nFirst paragraph.\n\n* one\n* two\n" }, "a.md")
   await expect(frameOf(page).getByText("First paragraph.", { exact: true })).toBeVisible()
@@ -362,7 +364,7 @@ test("the first keystroke of a saved note, which starts its draft, refreshes the
   await page.waitForTimeout(800)
   const counts = await typed(page, "X")
   await expect(frameOf(page).getByText("First paragraph.X", { exact: true })).toBeVisible()
-  await expect(page.getByRole("tab", { name: /, unsaved changes$/ })).toBeVisible()
+  if (liveEverywhere !== true) await expect(page.getByRole("tab", { name: /, unsaved changes$/ })).toBeVisible()
   // One list read for the file's unsaved marker; no image read again. A live note keeps no draft with the files, so no list is read.
   expect(counts.transactions.readonly).toBe(liveEverywhere ? 0 : 1)
   expect(counts.getAll).toBe(liveEverywhere ? 0 : 2)
@@ -398,7 +400,7 @@ test("typing beside an image reads it once, and gives the note frame the same pi
   await dialog.getByRole("button", { name: "Insert image", exact: true }).click()
   await expect(dialog).toBeHidden()
   await expect(frame.getByRole("img", { name: "A red pixel", exact: true })).toBeVisible()
-  await startTyping(page, "After paragraph.")
+  await startTyping(page, "After paragraph.", false)
   const counts = await typed(page, "abcdefgh")
   await expect(frame.getByText("After paragraph. abcdefgh", { exact: true })).toBeVisible()
   await expect(frame.getByRole("img", { name: "A red pixel", exact: true })).toBeVisible()

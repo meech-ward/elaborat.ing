@@ -68,7 +68,7 @@ async function trackShell(page: Page) {
   })
 }
 
-test("saving alone keeps the sidebar, tabs and rendered frame in place", async ({ page }) => {
+test("saving alone keeps the sidebar, tabs and rendered frame in place", { tag: "@private-draft" }, async ({ page }) => {
   const { fake, id, frame } = await openNote(page)
   await frame.getByText("A quiet paragraph.").click()
   await press(page, "End")

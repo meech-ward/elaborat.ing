@@ -229,7 +229,7 @@ test("rendered image controls edit the description and rich caption, remove the 
   await expect(lines(page)).toContainText("After paragraph.")
 })
 
-test("an animated project image starts paused for reduced motion and Play and Pause switch actual bytes", async ({ page }) => {
+test("an animated project image starts paused for reduced motion and Play and Pause switch actual bytes", { tag: "@private-draft" }, async ({ page }) => {
   const fake = await fakeSupabase(page)
   const projectId = crypto.randomUUID()
   const remote = fake.server.remote(person.id)
