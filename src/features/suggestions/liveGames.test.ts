@@ -152,7 +152,7 @@ async function game(speed: number) {
     byAgent = new Map<string, string>(),
     /** Taken away by someone who may have been the only one to hold it. */
     dropped = new Set<string>()
-  const tokens = (text: string) => text.match(/suggested\d+q/g) ?? []
+  const tokens = (text: string): string[] => text.match(/suggested\d+q/g) ?? []
   /**
    * The words a suggestion would add. A word beside one that starts the same is
    * stored as the shortest insertion, "2q suggested" inside "suggested1q", so
@@ -160,8 +160,12 @@ async function game(speed: number) {
    */
   const adds = (item: Suggestion | Displaced, base: string) => {
     const { before, after } = "before" in item ? item : withoutPlace(base, item),
-      had = new Set(tokens(before + item.expected + after))
-    return tokens(before + item.insert + after).filter((token) => !had.has(token))
+      had = tokens(before + item.expected + after)
+    return tokens(before + item.insert + after).filter((token) => {
+      const at = had.indexOf(token)
+      if (at >= 0) had.splice(at, 1)
+      return at < 0
+    })
   }
   const settle = async (work: Promise<unknown>) => {
     try {
@@ -305,10 +309,15 @@ async function game(speed: number) {
         const now = one.review.snapshot()
         return [...items(now).values()].some((item) => adds(item, now.base).includes(token))
       })
-    if (times(token) > 1) problems.push(`${token} is there ${times(token)} times`)
-    if (within(accepted) !== times(token) > 0) problems.push(`${token} accepted: ${within(accepted)}, there: ${times(token)}`)
+    // Two people who each typed on in one suggestion may both have been accepted. Then its words are there for both.
+    const chosen = accepted.reduce((sum, { adds }) => sum + adds.filter((word) => word === token).length, 0)
+    if (times(token) !== chosen) problems.push(`${token} was accepted ${chosen} times and is there ${times(token)} times`)
     if (!times(token) && !pending.has(token) && !mine && !within(declined) && !dropped.has(token)) problems.push(`${token} of ${page.name} vanished`)
   }
+  // But everyone adds a word when they type: all the words of one inside another are the same words, suggested twice.
+  for (const one of accepted)
+    for (const other of accepted)
+      if (one !== other && one.adds.length && one.adds.every((word) => other.adds.includes(word))) problems.push(`${one.adds.join()} was suggested again`)
   const done = [...accepted, ...declined].map(({ id }) => id)
   if (new Set(done).size !== done.length) problems.push("a suggestion was decided twice")
   for (const id of done) if (stored.has(id)) problems.push("a decided suggestion is still pending")

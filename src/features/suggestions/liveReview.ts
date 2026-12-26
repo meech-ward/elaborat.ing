@@ -112,9 +112,12 @@ export function settle(
     // Stored as this copy knows it, or as it sent it without hearing back: these words are the newest.
     if (now && ((!before && !requests.length) || [...requests, ...(before ? [before] : [])].some((words) => same(words, now)))) return [item]
     const was = startedFrom(before, requests)
+    // It arrived, though no answer said so, and someone wrote more around it: all of these words are in theirs.
+    const theirs = now ?? end,
+      inside = theirs && item.insert && requests.some((words) => same(words, item)) && theirs.expected.includes(item.expected) && theirs.insert.includes(item.insert)
     // Not touched here since: the stored words count. Marked as known, so it is not sent again.
-    if ((was && same(item, was)) || (end && same(item, end))) {
-      if (now && was) next.set(item.id, was)
+    if ((was && same(item, was)) || (end && same(item, end)) || inside) {
+      if (now) next.set(item.id, item)
       return now ? [item] : []
     }
     const both = now && was && was.expected === now.expected && was.expected === item.expected ? mergeText(was.insert, item.insert, now.insert) : null

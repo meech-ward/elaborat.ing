@@ -748,3 +748,30 @@ test("words typed in a suggestion while the review loads are a change of the acc
   await ada.session.accept(null)
   expect(w.text().match(/word3b[^,]*/)![0]).toBe("word3b and much more")
 })
+test("words that arrived without an answer are not suggested again when someone wrote more around them", async () => {
+  for (const then of ["pending", "accept", "reject"] as const) {
+    const w = world(),
+      cat = new Person("cat", w, 60_000),
+      ada = new Person("ada", w, 60_000)
+    cat.suggest("word3b", "word3b and more")
+    await cat.session.keep()
+    const remote = remoteOf(cat),
+      save = remote.save.bind(remote)
+    remote.save = async (...input) => {
+      remote.save = save
+      await save(...input)
+      throw new LiveReviewError("network", "lost")
+    }
+    cat.suggest("and more", "and much more")
+    await cat.session.keep().catch(() => {})
+    await ada.session.keep()
+    // Another range too: Ada replaces the word that Cat's words were put after.
+    ada.suggest("word3b and much more", "three and much more, or less")
+    await ada.session.keep()
+    if (then !== "pending") await ada.session[then](null)
+    await cat.session.keep()
+    expect(cat.session.snapshot().kept).toBe(true)
+    expect(w.review().payload.suggestions.map(({ insert }) => insert)).toEqual(then === "pending" ? ["three and much more, or less"] : [])
+    expect(items(cat.session.snapshot()).size).toBe(then === "pending" ? 1 : 0)
+  }
+})
