@@ -8,7 +8,8 @@ and upgrade comparisons. Swift Lab is an isolated guest experiment.
 ## Acceptance record
 
 The [mobile preview](https://mobile-preview.elaborat.ing) runs the editor
-from `c49999ab`. The [Swift candidate](#duo-display-changes) includes the
+from `81075c9e`. The [Swift candidate](#embedded-drawings-and-accessibility-escape)
+includes the [Duo changes](#duo-display-changes), the
 [previous fixes](#candidate-f447b0b7), the
 [review follow-up](#local-review-follow-up) and
 [persistent iPad browser](#persistent-ipad-browsing). Older iOS clients
@@ -28,7 +29,7 @@ support, the [Source tap fix](#source-taps-during-menu-changes) and
 The [guest update check](#updating-a-guest-workspace-and-reopening-it-offline)
 covers the web cache.
 TestFlight still distributes React Native 0.2.0 (4).
-Swift 0.3.0 (5) has a verified App Store export built from `cb4c2a65`,
+Swift 0.3.0 (5) has a verified App Store export built from `be57ad17`,
 including [named actions on short toolbars](#named-actions-on-short-toolbars).
 The [remaining checks](#remaining-release-checks) distinguish a simulator
 upgrade from the distributed app.
@@ -2167,6 +2168,59 @@ software keys for `plan` left the toolbar in place. Tapping Hide keyboard
 once dismissed the keyboard and preserved the text. This exercise used
 the simulator executable and a local guest, without a TestFlight install
 or a hosted account.
+
+### Embedded drawings and accessibility escape
+
+On iOS 18.6 the native dialog rules moved an embedded drawing halfway
+down the window. On an iPhone 16 Pro Max simulator, Zoom in began at
+y = 1199 in a 956-point window. The drawing viewer in `81075c9e` now
+fills the window and lays out its content on the usable pane. The zoom
+tools sit beside fullscreen when they fit and wrap above it when they
+do not. Closing the tools leaves the fullscreen button in place.
+
+Swift `be57ad17` handles accessibility escape on the editor's containing
+view. A viewer menu, fullscreen and the viewer itself each consume one
+escape. Closing the viewer returns to the document. Escaping a fullscreen
+document or standalone canvas restores the controls. An unsaved document
+still presents its save choices before leaving. An Escape key command is
+scoped to the immersive layers and uses the same handler.
+
+`testEscapeFromDraft`, `testEscapeFromFullscreen` and
+`testEscapeFromEmbeddedDrawing` run with the simulator guest. They call
+the accessibility action directly through a launch-gated test URL. On iOS
+18.6, XCTest logged the synthetic keyboard press but the test window did
+not receive a press event. The direct action checks do not establish
+hardware Escape delivery or VoiceOver's two-finger scrub. Repeat both on
+a device, including when the menu is open and when Source has unsaved
+text.
+
+All three direct action journeys and the tap-based viewer check passed
+on iPhone 16 Pro Max and iPad mini simulators on 18.6. The iPhone also
+passed the accessibility audit for Projects, Files, Rendered and Source,
+the fullscreen rotation checks and the test that prevents the Back gesture
+from dismissing an editor under an export dialog.
+
+The candidate passed 210 mobile browser checks, 104 compatibility checks
+from the clients in builds 1, 3 and 4, four desktop viewer checks and
+four offline guest update checks. An earlier update test timed out on
+reopening the note. Both engines passed twice on the rerun with the
+same limit. After publishing only the mobile preview, the 28 changed
+paths, including the service worker, matched the tested build.
+
+Swift 0.3.0 (5) at `be57ad17` passed the archive, App Store export and
+host checks. The IPA SHA-256 is
+`da23b7c9e58ccf5919436ebdb74144759221a11eb3f7da88fbcb3b105be1934e`.
+The export stayed local.
+
+A separate Release simulator run kept a guest draft on the previous
+preview and relaunched before the preview changed. The same installation
+then received the new entry script without tapping Update ready. A second
+launch found the exact Markdown in Source with Unsaved still displayed.
+The drawing zoom, fullscreen, fit and return controls passed on the hosted
+editor. A normal export dialog remained centered and kept Back from
+navigating away beneath it. WebKit contained the new entry module and
+no copy of the prior entry. This tested a guest cache update within one
+Swift simulator installation.
 
 ### Remaining release checks
 
