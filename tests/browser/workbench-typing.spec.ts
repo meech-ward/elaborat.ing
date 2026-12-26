@@ -166,7 +166,8 @@ test("typing in the rendered note renders its session only, and lists, reads and
   expect(counts.commits).toBeLessThanOrEqual(25)
   // A draft write a keystroke, and nothing read back: no list, no image.
   expect(counts.transactions.readonly).toBe(0)
-  expect(counts.transactions.readwrite).toBeLessThanOrEqual(10)
+  // Live text is kept again when the server has it, which is every second or two.
+  expect(counts.transactions.readwrite).toBeLessThanOrEqual(liveEverywhere === true ? 14 : 10)
   expect(counts.getAll).toBe(0)
   // The status said "Unsaved changes" before, and still does; no notice came. Live, it may say "Saving" once.
   expect(counts.status.length).toBeLessThanOrEqual(liveEverywhere === true ? 2 : 0)

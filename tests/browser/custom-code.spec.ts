@@ -127,8 +127,8 @@ test("in a live note, own code runs, an agent's code asks although the person ha
   await page.locator(".monaco-editor:visible .view-lines").first().click()
   await page.keyboard.press("ControlOrMeta+End")
   const type = async (words: string) => {
-    // Monaco closes brackets and quotes by itself while keys are pressed.
-    await page.keyboard.insertText(words)
+    // Key by key: Playwright's Firefox puts inserted text in the code editor twice. The closing brackets go over the ones the editor adds.
+    await page.keyboard.type(words)
   }
   await type("\nProse.\n\n{(() => ['mine', 'ran', String(6 * 7)].join('-'))()}\n")
   await expect.poll(() => live.source(), { timeout: 20_000 }).toContain("'mine'")
