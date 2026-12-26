@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { AddMarkStep, Transform } from "prosemirror-transform"
 import { prepareFluidTransaction, projectFluidSource, type FluidProjection } from "./fluidProjection"
 import { fluidSchema as schema } from "./fluidSchema"
-import { addressHref, linkRange } from "./linkRange"
+import { addressHref, linkRange, typedDestination } from "./linkRange"
 
 const link = (href: string, title: string | null = null) => schema.marks.link.create({ href, title })
 const paragraph = (...content: ReturnType<typeof schema.node>[]) => schema.node("doc", null, [schema.node("paragraph", null, content)])
@@ -41,8 +41,27 @@ test("an address goes where Markdown takes it", () => {
   expect(addressHref("https://example.com/a")).toBe("https://example.com/a")
   expect(addressHref("www.example.com")).toBe("http://www.example.com")
   expect(addressHref("me@example.com")).toBe("mailto:me@example.com")
+  expect(addressHref("me@example.com,you@example.org?subject=a/b")).toBe("mailto:me@example.com,you@example.org?subject=a/b")
   expect(addressHref("notes/me@example.md")).toBe("notes/me@example.md")
   expect(addressHref("notes/plan.md")).toBe("notes/plan.md")
+})
+
+test("an email address typed for a link is one, with or without mailto: before it", () => {
+  for (const [typed, text] of [
+    ["you@example.org", "you@example.org"],
+    ["MAILTO:you@example.org", "you@example.org"],
+    ["mailto:a@b.org?subject=Hi there", "a@b.org?subject=Hi%20there"],
+    ["a@b.org?subject=a/b", "a@b.org?subject=a/b"],
+    ["c@d.org,e@f.org", "c@d.org,e@f.org"],
+    ["mailto:c@d.org; e@f.org", "c@d.org,e@f.org"],
+  ])
+    expect(typedDestination(typed)).toEqual({ href: `mailto:${text}`, text })
+  expect(typedDestination("mailto:?subject=Hi there")).toEqual({ href: "mailto:?subject=Hi%20there", text: "mailto:?subject=Hi%20there" })
+  for (const typed of ["mailto:", "mailto:me", "mailto:Sam a@b.org", "mailto:a@b.org,c"]) expect(typedDestination(typed)).toBeNull()
+  // All else is a web address, a heading or a file's path.
+  for (const typed of ["notes/me@example.md", "./me@example.md", "me @ home.md", "a@b.org and c.md", "#goals", "https://me@example.com/x y", "?a=b", "a new place.md"])
+    expect(typedDestination(typed)).toEqual({ href: typed, text: typed })
+  expect(typedDestination("www.example.org")).toEqual({ href: "http://www.example.org", text: "www.example.org" })
 })
 
 const firstLink = (projection: FluidProjection) => {
@@ -71,13 +90,14 @@ for (const format of ["md", "mdx"] as const)
       expect(result.nearest).toBeNull()
     })
 
-/** Give the first link in `source`, whose text is its address, another address. */
+/** Give the first link in `source`, whose text is its address, another address, as typed. */
 async function readdress(source: string, format: "md" | "mdx", address: string) {
   const projection = await projectFluidSource(source, format)
   const range = firstLink(projection)
   expect(range.address).toBe(true)
-  const marks = link(addressHref(address), range.mark.attrs.title).addToSet(projection.doc.nodeAt(range.from)!.marks)
-  const { steps, doc } = new Transform(projection.doc).replaceWith(range.from, range.to, schema.text(address, marks))
+  const { href, text } = typedDestination(address)!
+  const marks = link(href, range.mark.attrs.title).addToSet(projection.doc.nodeAt(range.from)!.marks)
+  const { steps, doc } = new Transform(projection.doc).replaceWith(range.from, range.to, schema.text(text, marks))
   const result = await prepareFluidTransaction({ text: source, revision: 1, format }, projection, steps.map((step) => step.toJSON()))
   expect(result.projection.doc.eq(doc)).toBe(true)
   return result.text
@@ -97,6 +117,13 @@ test("where the new address is not one Markdown links by itself, the link gets b
   expect(await readdress("Go to https://example.com now.\n", "md", "notes/plan.md")).toBe("Go to [notes/plan.md](<notes/plan.md>) now.\n")
   // Markdown leaves the full stop out of an address.
   expect(await readdress("Go to https://example.com now.\n", "mdx", "https://example.org/a.")).toMatch(/^Go to \[https:.*a\.\]\(<https:\/\/example\.org\/a\.>\) now\.\n$/)
+})
+
+test("two email addresses, or one with a subject, get brackets where they go beside their text", async () => {
+  for (const format of ["md", "mdx"] as const) {
+    expect(await readdress("Ask a@b.org now.\n", format, "mailto:a@b.org?subject=Hi there")).toBe("Ask [a@b.org?subject=Hi%20there](<mailto:a@b.org?subject=Hi%20there>) now.\n")
+    expect(await readdress("Ask a@b.org now.\n", format, "c@d.org, e@f.org")).toBe("Ask [c@d.org,e@f.org](<mailto:c@d.org,e@f.org>) now.\n")
+  }
 })
 
 test("a link written with its address as its words keeps its brackets and title", async () => {

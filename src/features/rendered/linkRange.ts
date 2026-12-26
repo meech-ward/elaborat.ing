@@ -6,11 +6,28 @@ export type LinkRange = { from: number; to: number; mark: Mark; address: boolean
 
 const linkOf = (node: Node | null) => node?.marks.find((mark) => mark.type === fluidSchema.marks.link)
 
-/** Where a link to an address goes when `address` is its text, as Markdown reads it. */
+/** Where a link to an address goes when `address` is its text, as Markdown reads it. Email addresses can be several, with a subject. */
 export function addressHref(address: string): string {
   if (/^[a-z][a-z\d+.-]*:/i.test(address)) return address
   if (/^www\./i.test(address)) return `http://${address}`
-  return /^[^\s/@]+@[^\s/@]+$/.test(address) ? `mailto:${address}` : address
+  return /^[^\s/@?,]+@[^\s/@?,]+(,[^\s/@?,]+@[^\s/@?,]+)*(\?\S*)?$/.test(address) ? `mailto:${address}` : address
+}
+
+/**
+ * Where a link goes when a person types `typed` for it, and how that reads as
+ * the link's own text. An email address is one with or without "mailto:"; a
+ * file whose name looks like one is written "./name". Null for a "mailto:"
+ * with something after it that is no address.
+ */
+export function typedDestination(typed: string): { href: string; text: string } | null {
+  const [, mailto, people, query] = /^(mailto:)?([^?]*)(.*)$/is.exec(typed)!
+  const each = people.split(/[\s,;]+/).filter(Boolean)
+  const known = each.every((one) => (mailto ? /^[^\s@]+(@|%40)[^\s@]+$/i : /^[^\s/@]+@[^\s/@]+$/).test(one))
+  if (known && (each.length > 0 || (mailto && query))) {
+    const text = each.join(",") + query.replace(/\s/g, "%20")
+    return { href: `mailto:${text}`, text: each.length > 0 ? text : `mailto:${text}` }
+  }
+  return mailto ? null : { href: addressHref(typed), text: typed }
 }
 
 /**

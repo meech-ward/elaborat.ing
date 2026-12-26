@@ -250,6 +250,8 @@ html[data-embedded-document] .component-popup { max-height: 320px; }
   font-size: 13px;
   line-height: 1.5;
 }
+/* The browser keeps a dialog shorter than its window, which here grows to hold it. */
+html[data-embedded-document] .document-link-editor { max-height: none; }
 .document-link-editor::backdrop {
   background: color-mix(in srgb, var(--bg) 70%, transparent);
 }

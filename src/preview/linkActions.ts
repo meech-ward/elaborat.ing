@@ -1,7 +1,7 @@
 import { Plugin } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
 import { AddMarkStep } from "prosemirror-transform";
-import { addressHref, linkRange, type LinkRange } from "../features/rendered/linkRange";
+import { linkRange, typedDestination, type LinkRange } from "../features/rendered/linkRange";
 import { mapReadingAnchor, readingAnchor } from "./readingPosition";
 
 /**
@@ -218,6 +218,18 @@ function editLink(view: EditorView, range: LinkRange, before: EditorView["state"
   problem.setAttribute("role", "alert");
   const actions = document.createElement("div");
   actions.className = "authoring-actions";
+  /**
+   * Close, with the keyboard back in the text at the caret at once: a key can
+   * come before the dialog's own close event, which follows a moment later.
+   */
+  const close = () => {
+    if (!dialog.isConnected) return;
+    dialog.close();
+    dialog.remove();
+    sized.disconnect();
+    document.body.style.minHeight = "";
+    view.focus();
+  };
   const button = (text: string, action: () => void) => {
     const control = document.createElement("button");
     control.type = "button";
@@ -239,19 +251,22 @@ function editLink(view: EditorView, range: LinkRange, before: EditorView["state"
       return;
     }
     // As Markdown can write it: a backslash or an angle bracket in an address is a code.
-    const next = typed.replace(/[\\<>]/g, encodeURIComponent);
-    const text = address ? next.replace(/^mailto:/i, "") : words;
-    const reads = address || /^www\./i.test(next) || /^mailto:/i.test(href);
-    const changed = mark.type.create({ href: reads ? addressHref(address ? text : next) : next, title: mark.attrs.title });
+    const next = typedDestination(typed.replace(/[\\<>]/g, encodeURIComponent));
+    if (!next) {
+      problem.textContent = "Enter each email address in full, such as me@example.com, with a comma between two.";
+      return;
+    }
+    const text = address ? next.text : words;
+    const changed = mark.type.create({ href: next.href, title: mark.attrs.title });
     if (address && text !== words) {
       view.dispatch(tr.replaceWith(now.from, now.to, doc.type.schema.text(text, changed.addToSet(doc.nodeAt(now.from)!.marks))));
     } else if (!changed.eq(mark)) {
       // One step over the link there is. Taking it off first would lose how its Markdown was written.
       view.dispatch(tr.step(new AddMarkStep(now.from, now.to, changed)));
     }
-    dialog.close();
+    close();
   };
-  button("Cancel", () => dialog.close());
+  button("Cancel", close);
   button("Apply link", apply);
   // Forms are forbidden by the frame's sandbox.
   input.addEventListener("keydown", (event) => {
@@ -260,18 +275,31 @@ function editLink(view: EditorView, range: LinkRange, before: EditorView["state"
     apply();
   });
   dialog.append(label, ...(address ? [about] : []), problem, actions);
-  dialog.addEventListener("close", () => {
-    dialog.remove();
-    document.body.style.minHeight = "";
-    view.focus();
-  }, { once: true });
+  // Escape, or a phone's Back.
+  dialog.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    close();
+  });
+  dialog.addEventListener("close", close);
   page().append(dialog);
+  // As a dialog closes, the browser gives the keyboard back to what had it, in
+  // Firefox with the caret at the text's start, which the editor would take as
+  // the person's. So nothing has it here, and `close` alone gives it back.
+  view.dom.blur();
   dialog.showModal();
-  if (document.documentElement.dataset.embeddedDocument !== undefined) {
-    // An embedded note's frame is as tall as its text: beside the link, not in the frame's middle, and the frame grows to hold it.
-    const top = Math.round(link.getBoundingClientRect().bottom + GAP);
+  // An embedded note's frame is as tall as its text: beside the link, not in the
+  // frame's middle, and the frame grows to hold it, also as a message makes it taller.
+  const hold = () => {
+    if (!dialog.isConnected) return;
+    const top = link.isConnected ? Math.round(link.getBoundingClientRect().bottom + GAP) : parseFloat(dialog.style.marginTop);
     dialog.style.marginTop = `${top}px`;
     document.body.style.minHeight = `${top + dialog.offsetHeight + GAP}px`;
+  };
+  // After the observer's own turn: the page's height is watched too, and one that changes in it is an error.
+  const sized = new ResizeObserver(() => requestAnimationFrame(hold));
+  if (document.documentElement.dataset.embeddedDocument !== undefined) {
+    hold();
+    sized.observe(dialog);
   }
   input.focus();
   input.select();

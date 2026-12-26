@@ -27,6 +27,20 @@ const covered = (panel: Locator) => panel.evaluate((element) => {
   }
   return words
 })
+/** The four ways to leave Edit link. The first two are keys. */
+const WAYS = ["Enter", "Escape", "Apply link", "Cancel"] as const
+const leave = (page: Page, dialog: Locator, way: (typeof WAYS)[number]) =>
+  way === "Enter" || way === "Escape" ? page.keyboard.press(way) : dialog.getByRole("button", { name: way }).click()
+/** Keep where each link the note opens goes: read it with `opened`. */
+const recordOpened = (page: Page) => page.evaluate(() => {
+  const seen = window as unknown as { opened: string[] }
+  seen.opened = []
+  window.addEventListener("message", (event) => {
+    const data = event.data as { kind?: unknown; href?: string } | null
+    if (data?.kind === "open-link") seen.opened.push(data.href!)
+  })
+})
+const opened = (page: Page) => page.evaluate(() => (window as unknown as { opened: string[] }).opened)
 const meets = (a: { x: number; y: number; width: number; height: number }, b: typeof a) =>
   a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
 
@@ -167,19 +181,63 @@ test.describe("writing in and around a link", () => {
 
   test("a link in a table or a component opens at once, as it did, and its words keep the caret", async ({ page }) => {
     await load(page, "Words.\n\n| Site |\n| - |\n| [the long words](https://example.com) |\n\n<Callout>\n\nSee [the other words](https://example.com) here.\n\n</Callout>\n", "mdx", "Words.")
-    await page.evaluate(() => {
-      const seen = window as unknown as { opened: string[] }
-      seen.opened = []
-      window.addEventListener("message", (event) => {
-        const data = event.data as { kind?: unknown; href?: string } | null
-        if (data?.kind === "open-link") seen.opened.push(data.href!)
-      })
-    })
+    await recordOpened(page)
     for (const [name, count] of [["the long words", 1], ["the other words", 2]] as const) {
       await harnessFrame(page).getByRole("link", { name }).getByText(name).click()
-      await expect.poll(() => page.evaluate(() => (window as unknown as { opened: string[] }).opened.length)).toBe(count)
+      await expect.poll(async () => (await opened(page)).length).toBe(count)
       await expect(actions(page)).toHaveCount(0)
     }
+  })
+
+  test("what is typed as Edit link closes goes where the caret was", async ({ page }) => {
+    const note = (words: string, goes: string, above = "") => `${above}First words here.\n\nKeep [${words}](${goes}) in this.\n`
+    const dialog = harnessFrame(page).getByRole("dialog", { name: "Edit link" })
+    for (let round = 0; round < 4; round++)
+      for (const way of WAYS) {
+        await load(page, note("my linked passage", "other.md"), "md", "First words")
+        await clickAt(page, "Keep", "Keep my linked".length)
+        await actions(page).getByRole("button", { name: "Edit link" }).click()
+        await dialog.getByLabel("Link destination").fill("changed.md")
+        // The note can change under the dialog: the caret is where it moved to.
+        const above = round === 3 ? "New words above.\n\n" : ""
+        if (above) {
+          await page.evaluate((text) => window.renderedHarness.edit(text), note("my linked passage", "other.md", above))
+          await expect(paragraph(page, "New words above")).toBeVisible()
+          await expect(harnessFrame(page).locator(".ProseMirror")).toHaveAttribute("contenteditable", "true")
+        }
+        await leave(page, dialog, way)
+        await page.keyboard.type("XY")
+        await expect(dialog).toHaveCount(0)
+        await expect.poll(() => source(page), `${way}, round ${round}`).toBe(note("my linkedXY passage", way === "Enter" || way === "Apply link" ? "changed.md" : "other.md", above))
+        // The caret stays there after everything the dialog's closing set off.
+        await settled(page)
+        await page.keyboard.type("Z")
+        await expect.poll(() => source(page), `${way}, round ${round}, later`).toContain("my linkedXYZ passage")
+      }
+  })
+
+  test("Edit link takes an email address as one, whatever the link was before", async ({ page, appErrors }) => {
+    const refusal = "Enter each email address in full, such as me@example.com, with a comma between two."
+    appErrors.expect(refusal)
+    const dialog = harnessFrame(page).getByRole("dialog", { name: "Edit link" })
+    const edit = async (name: string, field: string, to: string) => {
+      await harnessFrame(page).getByRole("link", { name, exact: true }).click()
+      await actions(page).getByRole("button", { name: "Edit link" }).click()
+      await dialog.getByLabel(field).fill(to)
+      await page.keyboard.press("Enter")
+    }
+    const note = (web: string, bare: string, mail: string) => `First words.\n\nSee [the site](${web}) or ask ${bare} or [the team](${mail}).\n`
+    await load(page, note("https://example.com", "a@b.org", "mailto:c@d.org"), "md", "First words.")
+    await edit("the site", "Link destination", "you@example.org")
+    await expect.poll(() => source(page)).toBe(note("mailto:you@example.org", "a@b.org", "mailto:c@d.org"))
+    await edit("the team", "Link destination", "c@d.org, e@f.org")
+    await expect.poll(() => source(page)).toBe(note("mailto:you@example.org", "a@b.org", "mailto:c@d.org,e@f.org"))
+    await edit("a@b.org", "Address", "mailto:a@b.org?subject=Hi there")
+    await expect(harnessFrame(page).getByRole("link", { name: "a@b.org?subject=Hi%20there", exact: true })).toHaveAttribute("href", "mailto:a@b.org?subject=Hi%20there")
+    await edit("the team", "Link destination", "mailto:the team")
+    await expect(dialog.getByRole("alert")).toHaveText(refusal)
+    await page.keyboard.press("Escape")
+    await expect(dialog).toHaveCount(0)
   })
 })
 
@@ -189,21 +247,22 @@ test.describe("in a project", () => {
   const tail = Array.from({ length: 60 }, (_, i) => `Paragraph ${i}.`).join("\n\n")
   const NOTE = `# Links\n\nKeep [my **linked** passage](other.md "A title") in this note.\n\nSee [\`code\` here](other.md) too.\n\n${tail}\n`
 
-  async function openNote(page: Page, role?: "viewer") {
+  async function openNote(page: Page, { role, path = "note.md", note = NOTE, files = {} }: { role?: "viewer"; path?: string; note?: string; files?: Record<string, string> } = {}) {
     const fake = await fakeSupabase(page)
     const owner = role ? "5d6e7f80-9a1b-4c2d-8e3f-4a5b6c7d8e9f" : person.id
     const id = crypto.randomUUID()
     await fake.server.remote(owner).createProject(id, "Links")
     await fake.server.remote(owner).saveFiles(id, crypto.randomUUID(), [
-      { op: "put", path: "note.md", content: NOTE },
+      { op: "put", path: "note.md", content: note },
       { op: "put", path: "other.md", content: "# Other\n" },
       { op: "put", path: "a new place.md", content: "# A new place\n" },
+      ...Object.entries(files).map(([path, content]) => ({ op: "put" as const, path, content })),
     ])
     if (role) fake.server.share(id, person.id, role)
     await signedIn(page)
-    await page.goto(new URL(`projects/${id}/note.md`, APP_URL).href)
+    await page.goto(new URL(`projects/${id}/${path}`, APP_URL).href)
     await showView(page, "Rendered")
-    await expect(frameOf(page).getByRole("link", { name: "my", exact: true })).toBeVisible({ timeout: 15_000 })
+    if (path === "note.md") await expect(frameOf(page).getByRole("link", { name: "my", exact: true })).toBeVisible({ timeout: 15_000 })
     if (!role) await expect(frameOf(page).locator(".ProseMirror")).toHaveAttribute("contenteditable", "true")
     return { fake, id }
   }
@@ -304,10 +363,40 @@ test.describe("in a project", () => {
   })
 
   test("a viewer's click opens the link", async ({ page }) => {
-    await openNote(page, "viewer")
+    await openNote(page, { role: "viewer" })
     await frameOf(page).getByRole("link", { name: "my", exact: true }).click()
     await expect(page.getByRole("tab", { name: "other.md" })).toHaveAttribute("aria-selected", "true")
   })
+
+  for (const width of [1280, 390])
+    test(`Edit link shows whole in a short embedded note, also with its message: ${width} wide`, async ({ page, appErrors }) => {
+      await page.setViewportSize({ width, height: 844 })
+      const refusal = "Enter a file path, heading, email link or web address."
+      appErrors.expect(refusal)
+      await openNote(page, {
+        path: "parent.mdx",
+        files: { "parent.mdx": '# Parent\n\n<Document src="child.md" title="Child" />\n\nAfter.\n', "child.md": "Only [child link](other.md) and https://e.org/x here.\n" },
+      })
+      const embed = frameOf(page).locator('[data-document-embed="child.md"] iframe')
+      const child = embed.contentFrame()
+      await expect(child.locator(".ProseMirror")).toHaveAttribute("contenteditable", "true", { timeout: 20_000 })
+      const before = (await boxOf(embed)).height
+      await child.getByRole("link", { name: "child link" }).click()
+      await actionsIn(child).getByRole("button", { name: "Edit link" }).click()
+      const dialog = child.getByRole("dialog", { name: "Edit link" })
+      const whole = () => expect.poll(async () => {
+        const [place, frame] = [await boxOf(dialog), await boxOf(embed)]
+        const cut = await dialog.evaluate((element) => element.scrollHeight - element.clientHeight)
+        return cut > 0 || place.y < frame.y || place.y + place.height > frame.y + frame.height
+      }).toBe(false)
+      await whole()
+      await dialog.getByLabel("Link destination").fill("javascript:alert(1)")
+      await dialog.getByRole("button", { name: "Apply link" }).click()
+      await expect(dialog.getByRole("alert")).toHaveText(refusal)
+      await whole()
+      await dialog.getByRole("button", { name: "Cancel" }).click()
+      await expect.poll(async () => (await boxOf(embed)).height).toBe(before)
+    })
 
   test.describe("on a phone", () => {
     test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
@@ -323,6 +412,25 @@ test.describe("in a project", () => {
       await actions(page).getByRole("button", { name: "Open link" }).tap()
       await expect(page).toHaveURL(/other\.md$/)
       await expect(frameOf(page).getByRole("heading", { name: "Other" })).toBeVisible()
+    })
+
+    test("typing as Edit link closes goes on in the link", { tag: "@mobile-parity" }, async ({ page }) => {
+      await openNote(page)
+      const words = frameOf(page).locator(".ProseMirror p").first()
+      const text = "Keep my linked passage in this note."
+      await expect(words).toHaveText(text)
+      for (const way of [...WAYS, ...WAYS]) {
+        await frameOf(page).getByRole("link", { name: /^my/ }).tap()
+        await actions(page).getByRole("button", { name: "Edit link" }).tap()
+        const dialog = frameOf(page).getByRole("dialog", { name: "Edit link" })
+        await dialog.getByLabel("Link destination").fill("a new place.md")
+        await leave(page, dialog, way)
+        await page.keyboard.type("Q")
+        await expect(dialog).toHaveCount(0)
+        await expect(words, way).toHaveText(/^Keep (?=.*Q)[myQ]+ ?linked passage in this note\.$/)
+        await page.keyboard.press("Backspace")
+        await expect(words, way).toHaveText(text)
+      }
     })
   })
 })
