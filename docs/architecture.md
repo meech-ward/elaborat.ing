@@ -1991,8 +1991,13 @@ for a window post as part of the click, but not its handler for a port
 message, so Safari blocked the new tab the app opened. The app takes those
 posts only from the frame's window and with the editor's session, which only
 the frame's first document was sent. Document actions and Save additionally
-require the current source revision and active user activation; port messages
-cannot authorize them. Save's key also goes over the port, and the app saves
+require active user activation, and Save the current source revision; port
+messages cannot authorize them. A press that names what it is about (a link's
+address, the code to copy, a file, an embedded document, a comment thread)
+counts whatever the note's revision is by then: it often comes right after
+typing in a code block, while the version with that code is on its way to the
+frame. A file or embedded document must still be one the current source
+refers to. Save's key also goes over the port, and the app saves
 once both have arrived: the two ways have no common order, and only the port's
 comes after everything typed before it. The frame is given nothing a component
 in it could not already see. A frame that loads a second time has navigated
@@ -2061,7 +2066,7 @@ Shiki's HTML or adds a streaming caret. Success is announced as "Copied";
 a refused clipboard write keeps the button available to retry and offers
 manual selection instead. Copy does not change document source or save it.
 The app and chat card perform clipboard writes on a person's activated
-click, checking the current frame/session/revision or preview run. Opaque
+click, checking the current frame and session or preview run. Opaque
 document frames send a bounded request and receive only success/failure;
 their sandbox and network policy stay unchanged. The outer MCP card declares
 the standard write-only [`clipboardWrite` permission](https://apps.extensions.modelcontextprotocol.io/api/interfaces/app.McpUiResourcePermissions.html),

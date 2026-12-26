@@ -34,11 +34,11 @@ const caret = (page: Page) => codeEditor(page).evaluate((element: HTMLTextAreaEl
 test.describe("in the app", () => {
   test.describe.configure({ timeout: 90_000 })
 
-  async function open(page: Page, note: string) {
+  async function open(page: Page, note: string, others: Record<string, string> = {}) {
     const fake = await fakeSupabase(page), id = crypto.randomUUID()
     const remote = fake.server.remote(person.id)
     await remote.createProject(id, "Notes")
-    await remote.saveFiles(id, crypto.randomUUID(), [{ op: "put", path: "a.mdx", content: note }])
+    await remote.saveFiles(id, crypto.randomUUID(), Object.entries({ "a.mdx": note, ...others }).map(([path, content]) => ({ op: "put", path, content })))
     await signedIn(page)
     await page.goto(new URL(`projects/${id}/a.mdx`, APP_URL).href)
     await showView(page, "Rendered")
@@ -103,6 +103,67 @@ test.describe("in the app", () => {
       await expect(refused(page)).toHaveCount(0)
     })
   }
+
+  test("Copy code, View, Edit and a link do what they say right after typing in code, while the note takes that in", async ({ page }) => {
+    await page.addInitScript(() => {
+      if (window !== window.top) return
+      const probe = { copied: [] as string[], hold: false, held: [] as Array<() => void> }
+      Object.assign(window, { probe })
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => { probe.copied.push(text) } } })
+      // The note's newer versions wait on their way to the frame.
+      const send = MessagePort.prototype.postMessage as (this: MessagePort, ...args: unknown[]) => void
+      MessagePort.prototype.postMessage = function (this: MessagePort, ...args: unknown[]) {
+        if (probe.hold && (args[0] as { kind?: unknown } | null)?.kind === "render") probe.held.push(() => send.apply(this, args))
+        else send.apply(this, args)
+      }
+    })
+    type Probed = Window & { probe: { copied: string[]; hold: boolean; held: Array<() => void> } }
+    const box = { id: "box", type: "rectangle", x: 0, y: 0, width: 120, height: 60, angle: 0, strokeColor: "#1e1e1e", backgroundColor: "transparent", fillStyle: "solid", strokeWidth: 2, strokeStyle: "solid", roughness: 1, opacity: 100, groupIds: [], frameId: null, index: "a0", roundness: null, seed: 1, version: 1, versionNonce: 1, isDeleted: false, boundElements: [], updated: 1, link: null, locked: false }
+    await open(page, `${CODE}\n\n[Other](b.mdx)\n\n<Drawing src="art.excalidraw" />\n`, {
+      "art.excalidraw": JSON.stringify({ type: "excalidraw", version: 2, elements: [box], appState: {}, files: {} }), "b.mdx": "# Other\n",
+    })
+    const note = frameOf(page), code = note.locator(".document-code")
+    const tab = (path: string) => page.getByRole("tab", { name: new RegExp(`^${path.replace(".", "\\.")}`) })
+    await expect(note.getByRole("button", { name: "View drawing art.excalidraw" })).toBeVisible({ timeout: 30_000 })
+    /** Types in the code, does `press` once the note has that and the frame does not, and lets the frame have it. */
+    const typeThen = async (text: string, press: () => Promise<void>) => {
+      if (!(await codeEditor(page).count())) await editCode(page)
+      await page.evaluate(() => { (window as unknown as Probed).probe.hold = true })
+      await page.keyboard.type(text)
+      await expect.poll(() => page.evaluate(() => (window as unknown as Probed).probe.held.length)).toBeGreaterThan(0)
+      await press()
+      await page.evaluate(() => {
+        const { probe } = window as unknown as Probed
+        probe.hold = false
+        for (const go of probe.held.splice(0)) go()
+      })
+    }
+
+    await typeThen(" // one", async () => {
+      await code.getByRole("button", { name: "Copy code" }).click()
+      await expect(code.getByRole("status")).toHaveText("Copied")
+      expect(await page.evaluate(() => (window as unknown as Probed).probe.copied)).toEqual(["const a = 1 // one"])
+      await expect(codeEditor(page)).toBeFocused()
+    })
+    await typeThen(" two", async () => {
+      await note.getByRole("button", { name: "View drawing art.excalidraw" }).click()
+      const viewer = page.getByRole("dialog", { name: "Drawing: art.excalidraw", exact: true })
+      await expect(viewer).toBeVisible()
+      await viewer.getByRole("button", { name: "Close", exact: true }).click()
+    })
+    await typeThen(" three", async () => {
+      await note.getByRole("link", { name: "Other" }).click()
+      await expect(tab("b.mdx")).toHaveAttribute("aria-selected", "true")
+    })
+    await tab("a.mdx").click()
+    await expect(code).toContainText("const a = 1 // one two three")
+    await typeThen(" four", async () => {
+      await note.getByRole("button", { name: "Edit drawing" }).click()
+      await expect(tab("art.excalidraw")).toHaveAttribute("aria-selected", "true")
+    })
+    await tab("a.mdx").click()
+    await expect(code).toContainText("const a = 1 // one two three four")
+  })
 
   test("one undo in the note takes back what was typed in a code block, and undo in the block goes back key by key", async ({ page }) => {
     const { stored } = await open(page, NOTE)

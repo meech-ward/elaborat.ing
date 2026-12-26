@@ -596,16 +596,13 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     onOpenLink?.(checked.message.href);
   });
   const copyCode = useEffectEvent((event: MessageEvent, frame: Window) => {
-    const current = authority.current;
-    const snapshot = latestDocument.current;
     const port = portRef.current;
-    if (!port || !current || current.text !== snapshot.text || current.revision !== snapshot.revision) return;
+    if (!port) return;
     handleCodeCopyRequest({
       data: event.data,
       source: event.source,
       expectedSource: frame,
       session,
-      revision: current.revision,
       port,
       currentPort: () => portRef.current,
       activation: (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation,
@@ -635,18 +632,16 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     return own !== null && own.identity === documentId && own.revision === snapshot.revision && own.text === snapshot.text;
   };
   const activatedDocumentAction = useEffectEvent((event: MessageEvent, frame: Window) => {
-    const current = authority.current;
-    const snapshot = latestDocument.current;
-    if (!current && !showsOwnEdit()) return;
-    const checked = checkChildMessage({data:event.data,source:event.source,expectedSource:frame,session,revision:current?.revision ?? -1});
+    const checked = checkChildMessage({data:event.data,source:event.source,expectedSource:frame,session,revision:authority.current?.revision ?? -1});
     if (!checked.ok) return;
     const message = checked.message;
     const activation = (navigator as Navigator & {userActivation?:{isActive:boolean}}).userActivation;
     if (activation?.isActive !== true) return;
     if (message.kind === 'document-embed-action') {
-      if (current?.text === snapshot.text && current.revision === snapshot.revision) embedController.current?.handle(message, true);
+      embedController.current?.handle(message, true);
       return;
     }
+    if (!authority.current && !showsOwnEdit()) return;
     if (message.kind !== 'shortcut' || message.key !== 's' || (!message.meta && !message.ctrl) || message.alt) return;
     const save = () => {
       const current = authority.current;
@@ -1844,15 +1839,11 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
       }
       if (message.kind === "view-resource") {
         // Reading-only inspection: same sender/session checks as edits
-        // (via checkChildMessage above) plus an explicit current-revision
-        // check, the source-parsed allowlist, and the parent-owned pixels.
+        // (via checkChildMessage above) plus the allowlist parsed from the
+        // current source, and the parent-owned pixels.
         // The parent never fetches a path on a frame's word and never
         // inserts resource SVG as executable parent DOM.
         if (!viewerActive.current) return;
-        if (message.revision !== document.revision) {
-          onError?.("Rejected stale view request; source has changed.");
-          return;
-        }
         if (
           !checkViewResource(allowedResourcePaths ?? [], resources, message.path)
         ) {
