@@ -269,5 +269,81 @@ select is((select v.origin from public.file_versions v where v.file_id = pg_temp
 select is(jsonb_array_length((select r.displaced from public.note_reviews r where r.id = pg_temp.second())), 1, 'The displaced one waits');
 select is(pg_temp.decide(3, 'reject', null) #> '{review,displaced}', '[]'::jsonb, 'And declining all declines it');
 select lives_ok($$select public.finish_note_review(pg_temp.project(), pg_temp.second(), 4, gen_random_uuid())$$, 'So an app from before can finish the review');
+
+-- An app from before does not know that a suggestion can be without a place. With live editing off it can still finish such a review, and nothing is lost.
+select pg_temp.act('commenter');
+create function pg_temp.third() returns uuid language sql immutable as $$ select '7b000000-0000-4000-8000-000000000004'::uuid $$;
+create function pg_temp.finish_third(expected bigint, mutation uuid default gen_random_uuid()) returns jsonb language sql as $$ select public.finish_note_review(pg_temp.project(), pg_temp.third(), expected, mutation) $$;
+select lives_ok($$select public.save_note_review(pg_temp.project(), pg_temp.file_id(), pg_temp.third(), null, (pg_temp.file()).version, gen_random_uuid(),
+  jsonb_build_object('base', (pg_temp.file()).content, 'suggestions', jsonb_build_array(pg_temp.item('x', 0, 'Now', 'Then'), pg_temp.item('y', 4, 'typed', 'written'))))$$, 'A third review');
+reset role;
+update private.live_settings set enabled = true;
+select is(private.append_live_note(pg_temp.project(), n.file_id, n.session_id, pg_temp.person('owner'), null, n.sequence, gen_random_uuid(), repeat('a', 64), '', 'AAA=', (pg_temp.file()).content, '{}', take_in_version => (pg_temp.file()).version) ->> 'status',
+  'applied', 'With live editing on again the room takes in what was accepted without it') from private.live_notes n where n.file_id = pg_temp.file_id();
+select pg_temp.typed('owner', 'Other words'); select pg_temp.pause();
+set local role service_role;
+select is(public.rebase_note_review(pg_temp.project(), pg_temp.third(), pg_temp.person('commenter'), 1, (pg_temp.file()).version, '[]', jsonb_build_array(pg_temp.lost('x', 'Now', 'Then'), pg_temp.lost('y', 'typed', 'written'))) ->> 'status', 'applied', 'All of its suggestions are displaced');
+set local role authenticated;
+select pg_temp.act('editor');
+select throws_ok($$select pg_temp.finish_third(2)$$, '22023', 'Accept or reject the remaining suggestions first', 'While the note is live they wait for a decision');
+reset role;
+update private.live_settings set enabled = false;
+set local role authenticated;
+select pg_temp.act('commenter');
+select throws_ok($$select pg_temp.finish_third(2)$$, '42501', null, 'A commenter cannot finish');
+select pg_temp.act('editor');
+select lives_ok($$select pg_temp.finish_third(2, '7c000000-0000-4000-8000-000000000003')$$, 'With live editing off it can be finished');
+select is(pg_temp.finish_third(2, '7c000000-0000-4000-8000-000000000003') #>> '{review,status}', 'closed', 'And asking again after a lost answer says so');
+reset role;
+select results_eq($$select d.action, d.actor_id, d.selected from public.note_review_decisions d where d.review_id = pg_temp.third() and d.action <> 'save' order by d.id$$,
+  $$values ('reject', pg_temp.person('editor'), jsonb_build_array(pg_temp.lost('x', 'Now', 'Then'), pg_temp.lost('y', 'typed', 'written'))), ('finish', pg_temp.person('editor'), '[]'::jsonb)$$, 'Their words stay with the decision to decline them');
+select is((select r.displaced from public.note_reviews r where r.id = pg_temp.third()), '[]'::jsonb, 'And none waits in the finished review');
+set local role authenticated;
+select pg_temp.act('commenter');
+select is(jsonb_array_length(public.get_note_review(pg_temp.project(), pg_temp.file_id(), array['x', 'y']) -> 'decided'), 2, 'Whoever wrote them can still ask');
+
+-- Placed and displaced suggestions together are at most as many as can lose their place, so a review can always follow its note.
+reset role;
+update private.live_settings set enabled = true;
+select pg_temp.typed('owner', repeat('ab', 300)); select pg_temp.pause();
+set local role authenticated;
+select pg_temp.act('commenter');
+create function pg_temp.fourth() returns uuid language sql immutable as $$ select '7b000000-0000-4000-8000-000000000005'::uuid $$;
+create function pg_temp.many(prefix text, how_many integer) returns jsonb language sql immutable as $$ select jsonb_agg(pg_temp.item(prefix || n, n * 2, 'a', 'c') order by n) from generate_series(0, how_many - 1) n $$;
+create function pg_temp.save_fourth(expected bigint, suggestions jsonb) returns jsonb language sql as $$
+  select public.save_note_review(pg_temp.project(), pg_temp.file_id(), pg_temp.fourth(), expected, (pg_temp.file()).version, gen_random_uuid(), jsonb_build_object('base', (pg_temp.file()).content, 'suggestions', suggestions)) $$;
+create function pg_temp.lose_all(expected bigint) returns text language sql as $$
+  select public.rebase_note_review(pg_temp.project(), pg_temp.fourth(), pg_temp.person('commenter'), expected, (pg_temp.file()).version, '[]', current_setting('test.lost')::jsonb) ->> 'status' $$;
+create function pg_temp.all_lost() returns text language sql as $$
+  select set_config('test.lost', jsonb_agg(d.value - array['from','to'] || '{"before":"","after":""}'::jsonb)::text, true) from public.note_reviews r, jsonb_array_elements((r.payload -> 'suggestions') || r.displaced) d where r.id = pg_temp.fourth() $$;
+select lives_ok($$select pg_temp.save_fourth(null, pg_temp.many('p', 200))$$, 'A review with 200 suggestions');
+reset role;
+select pg_temp.typed('owner', repeat('ab', 299)); select pg_temp.pause(); select pg_temp.all_lost();
+set local role service_role;
+select is(pg_temp.lose_all(1), 'applied', 'All of them lose their place');
+set local role authenticated;
+select throws_ok($$select pg_temp.save_fourth(2, pg_temp.many('q', 57))$$, '22023', 'A review holds at most 256 suggestions', '57 more are too many');
+select lives_ok($$select pg_temp.save_fourth(2, pg_temp.many('q', 56))$$, '56 more are not');
+reset role;
+select pg_temp.typed('owner', repeat('ab', 298)); select pg_temp.pause(); select pg_temp.all_lost();
+set local role service_role;
+select is(pg_temp.lose_all(3), 'applied', 'And all of those can lose their place too');
+
+-- An accepted suggestion stays accepted when its review is finished: the same one cannot come back in the next review of the live note.
+set local role authenticated;
+select pg_temp.act('editor');
+select lives_ok($$select public.decide_note_review(pg_temp.project(), pg_temp.fourth(), 4, gen_random_uuid(), 'reject')$$, 'The review is emptied');
+select lives_ok($$select public.finish_note_review(pg_temp.project(), pg_temp.fourth(), 5, gen_random_uuid())$$, 'And finished');
+select pg_temp.act('commenter');
+create function pg_temp.save_fifth(expected bigint, suggestions jsonb) returns jsonb language sql as $$
+  select public.save_note_review(pg_temp.project(), pg_temp.file_id(), '7b000000-0000-4000-8000-000000000006', expected, (pg_temp.file()).version, gen_random_uuid(), jsonb_build_object('base', (pg_temp.file()).content, 'suggestions', suggestions)) $$;
+select throws_ok($$select pg_temp.save_fifth(null, jsonb_build_array(pg_temp.item('m', 0, 'a', 'c')))$$, '40001', null, 'An accepted suggestion does not begin another review');
+select lives_ok($$select pg_temp.save_fifth(null, jsonb_build_array(pg_temp.item('p1', 0, 'a', 'c')))$$, 'One declined in a finished review can be suggested again, as from an exported copy');
+select throws_ok($$select pg_temp.save_fifth(1, jsonb_build_array(pg_temp.item('p1', 0, 'a', 'c'), pg_temp.item('m', 2, 'a', 'c')))$$, '40001', null, 'Nor is an accepted one added to it');
+reset role;
+update private.live_settings set enabled = false;
+set local role authenticated;
+select lives_ok($$select pg_temp.save_fifth(1, jsonb_build_array(pg_temp.item('p1', 0, 'a', 'c'), pg_temp.item('m', 2, 'a', 'c')))$$, 'With live editing off suggesting is as it always was');
+reset role;
 select * from finish();
 rollback;

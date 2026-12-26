@@ -268,11 +268,21 @@ export class FakeNoteReviews {
     return this.once(user, a.mutation_id, ['save', a.file_id, a.review_id, expected, a.base_version, payload], () => {
       check(payload)
       const file = this.project.file(a.file_id),
-        follows = expected !== null && file !== null && this.live(file.id)
+        live = file !== null && this.live(file.id),
+        follows = live && expected !== null
       if (!file || file.kind !== 'text' || !/\.mdx?$/i.test(file.path) || (!follows && (file.version !== a.base_version || file.content !== payload.base)))
         throw conflict('The saved note changed or disappeared. Keep the review for recovery.')
       const review = this.records.get(a.review_id)
       if (review && review.file_id !== file.id) throw refuse('42501', 'Review unavailable')
+      const ids = payload.suggestions.map(({ id }) => id)
+      if (
+        live &&
+        this.decisions.some(
+          ({ decision, reviewId, selected }) =>
+            this.records.get(reviewId)!.file_id === file.id && (decision === 'accept' || reviewId === a.review_id) && selected.some(({ id }) => ids.includes(id)),
+        )
+      )
+        throw conflict('A suggestion in this review was already decided. Reload it before saving.')
       let next: FakeReview
       if (expected === null) {
         if (review || [...this.records.values()].some(({ file_id, status }) => file_id === file.id && status === 'open'))
@@ -300,16 +310,15 @@ export class FakeNoteReviews {
       } else {
         if (!review) throw refuse('42501', 'Review unavailable')
         if (review.status !== 'open') throw refuse('55000', 'This review is closed')
-        const ids = payload.suggestions.map(({ id }) => id)
         if (
           review.version !== expected ||
           review.base_version !== a.base_version ||
           (!follows && review.path !== file.path) ||
           review.payload.base !== payload.base ||
-          review.displaced.some(({ id }) => ids.includes(id)) ||
-          (follows && this.decisions.some(({ reviewId, selected }) => reviewId === review.id && selected.some(({ id }) => ids.includes(id))))
+          review.displaced.some(({ id }) => ids.includes(id))
         )
           throw conflict('This shared review changed. Reload it before saving.')
+        if (ids.length + review.displaced.length > 256) throw invalid('A review holds at most 256 suggestions')
         if (!same(payload.provenance, review.payload.provenance)) throw invalid('Original review provenance cannot change')
         const author = (id: string) => (id in review.suggestion_authors ? review.suggestion_authors[id]! : review.created_by),
           before = review.payload.suggestions
@@ -385,9 +394,13 @@ export class FakeNoteReviews {
     this.lock(user, false)
     return this.once(user, a.mutation_id, ['finish', a.review_id, a.expected_version], () => {
       const review = this.pending(a.review_id, a.expected_version, 'finishing')
-      if (review.payload.suggestions.length + review.displaced.length) throw invalid('Accept or reject the remaining suggestions first')
+      const { displaced, payload } = review
+      if (payload.suggestions.length || (displaced.length && this.live(review.file_id))) throw invalid('Accept or reject the remaining suggestions first')
+      // An app from before cannot show the ones without a place.
+      if (displaced.length)
+        this.decisions.push({ reviewId: review.id, decision: 'reject', suggestionId: null, actor: user, selected: displaced, before: payload, after: payload })
       this.project.revise()
-      return { review: this.store(review, user, { status: 'closed', closed_at: this.at() }) }
+      return { review: this.store(review, user, { displaced: [], status: 'closed', closed_at: this.at() }) }
     })
   }
 

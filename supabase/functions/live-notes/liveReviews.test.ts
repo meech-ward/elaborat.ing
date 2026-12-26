@@ -179,6 +179,32 @@ Deno.test('a version that took newer typing since it was shown is not restored b
   await w.live('bob', { action: 'edit', mutation_id: crypto.randomUUID(), edits: [{ expected: 'next', insert: 'last' }] }, 'an agent')
   assertObjectMatch(await w.decide('bob', { action: 'restore', version: 3 }), { status: 'applied', version: 5 })
 })
+Deno.test('a restored version still has its number and its text, whenever others type and pause meanwhile', async () => {
+  const answers = new Set<string>()
+  // Someone types and a pause is saved just before the first call the restore makes, the second one, and so on.
+  for (let at = 0, asked = Infinity; at < asked; at++) {
+    const w = world()
+    await w.type('ada', 'The first', 'My first')
+    w.db.saveLive()
+    let calls = 0
+    w.db.between = async () => {
+      if (calls++ !== at) return
+      const { between } = w.db
+      w.db.between = () => Promise.resolve()
+      await w.type('ada', 'My first', 'Our first')
+      w.db.saveLive()
+      await w.type('ada', 'Our first', 'Their first')
+      w.db.between = between
+    }
+    const answer = await w.decide('bob', { action: 'restore', version: 2 }).then(({ status }) => status, (error) => liveFailure(error).code)
+    asked = calls
+    answers.add(answer)
+    const restored = w.db.versions.find(({ origin }) => origin === 'restore')
+    assertEquals(Boolean(restored), answer === 'applied')
+    if (restored) assertEquals(w.db.versions.find(({ version }) => version === restored.originVersion)?.content, restored.content)
+  }
+  assert(answers.has('changed'))
+})
 Deno.test('undoing an agent change keeps later typing, and asks when someone changed the same words', async () => {
   const w = world()
   const edit = (insert: string) => w.live('ada', { action: 'edit', mutation_id: crypto.randomUUID(), edits: [{ expected: 'second', insert }] }, 'an agent')

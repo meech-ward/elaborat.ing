@@ -238,6 +238,45 @@ $$;
 revoke all on function public.list_agent_changes(uuid, bigint, integer) from public, anon;
 grant execute on function public.list_agent_changes(uuid, bigint, integer) to authenticated;
 
+-- The numbers of one file's versions that agents saved, for the version
+-- history, for anyone who can read the project. Which agent it was stays out,
+-- as in every other answer.
+create function private.list_agent_versions(project_id uuid, file_id uuid)
+returns bigint[]
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  p public.projects := private.agent_changes_project(list_agent_versions.project_id);
+begin
+  return (
+    select coalesce(array_agg(v.version order by v.version desc), '{}')
+    from public.file_versions v
+    where v.file_id = list_agent_versions.file_id
+      and v.project_id = p.id
+      and v.agent_client_id is not null
+  );
+end;
+$$;
+
+revoke all on function private.list_agent_versions(uuid, uuid) from public, anon;
+grant execute on function private.list_agent_versions(uuid, uuid) to authenticated;
+
+create function public.list_agent_versions(project_id uuid, file_id uuid)
+returns bigint[]
+language sql
+stable
+security invoker
+set search_path = ''
+as $$
+  select private.list_agent_versions(project_id, file_id)
+$$;
+
+revoke all on function public.list_agent_versions(uuid, uuid) from public, anon;
+grant execute on function public.list_agent_versions(uuid, uuid) to authenticated;
+
 -- One agent change's content and its file's previous version's (null when
 -- the agent created the file), for the view's diff, to anyone who can read
 -- the project. A pair of more than 1 MiB together is too large for a diff

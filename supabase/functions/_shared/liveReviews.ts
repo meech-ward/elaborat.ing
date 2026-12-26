@@ -139,18 +139,24 @@ function accepting(deps: LiveDeps, keys: Keys, input: Decision<'accept'>) {
   }
 }
 async function bringingBack(deps: DecisionDeps, keys: Keys, input: Decision<'restore' | 'revert'>) {
-  // What was typed since goes into the newest version first, so one that still takes newer text is recognised below.
-  if (input.action === 'restore') await deps.rpc('save_live_note', keys)
-  const old = await deps.version(keys.project_id, keys.file_id, input.version)
-  if (!old || old.content === null) throw new LiveError('invalid', 'This version has no text to bring back.', 400)
-  const { version, content } = old
+  const look = async () => {
+    const old = await deps.version(keys.project_id, keys.file_id, input.version)
+    if (!old || old.content === null) throw new LiveError('invalid', 'This version has no text to bring back.', 400)
+    return { version: old.version, content: old.content }
+  }
   if (input.action === 'restore') {
-    if (version !== input.version) throw new LiveError('changed', 'This version has newer text now. Look at it again before restoring it.')
-    return async (text: string): Promise<Work | null> =>
-      text === content
+    // What was typed since goes into the newest version first, so one that still takes newer text is recognised here.
+    await deps.rpc('save_live_note', keys)
+    return async (text: string): Promise<Work | null> => {
+      // Every time: it can also have taken newer text just now.
+      const { version, content } = await look()
+      if (version !== input.version) throw new LiveError('changed', 'This version has newer text now. Look at it again before restoring it.')
+      return text === content
         ? null
         : { changes: textChanges(text, content), label: `Restored version ${version}`, more: { origin: 'restore', origin_version: version } }
+    }
   }
+  const { version, content } = await look()
   // Refuses a version that no agent saved.
   const { previous } = (await deps.rpc('get_agent_change', { ...keys, version, previous_only: true })) as {
     previous: { version: number; content: string | null } | null

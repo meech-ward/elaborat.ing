@@ -176,6 +176,22 @@ select pg_temp.edit('owner', 'After a person''s conflict'); select pg_temp.pause
 select is(pg_temp.texts(2), array['After a person''s conflict', 'After Save, typed after that'], 'So the stretch goes on');
 select is((public.save_live_note(pg_temp.project(), pg_temp.file_id(), true) ->> 'version')::bigint, pg_temp.file_version(), 'A ' || who || '''s agent only learns the version') from unnest(array['viewer', 'commenter']) who, lateral pg_temp.act(who, true);
 select is((pg_temp.newest()).origin, 'automatic', 'And changes nothing');
+-- What their agent read stays all the same, so a reply that names it links that text.
+reset role;
+do $$ declare who text; begin
+  foreach who in array array['viewer', 'commenter'] loop
+    perform pg_temp.edit('owner', 'Read by the agent of a ' || who); perform pg_temp.pause();
+    perform pg_temp.edit('owner', 'Read by the agent of a ' || who || ', typed on');
+    perform pg_temp.act(who); perform public.save_live_note(pg_temp.project(), pg_temp.file_id(), true);
+    perform set_config('test.open_' || who, coalesce((select n.stretch_version from private.live_notes n where n.file_id = pg_temp.file_id())::text, 'ended'), true);
+    perform pg_temp.act(who, true);
+    perform set_config('test.read_' || who, public.save_live_note(pg_temp.project(), pg_temp.file_id()) ->> 'version', true);
+    perform pg_temp.pause();
+  end loop; end $$;
+select isnt(current_setting('test.open_' || who), 'ended', 'A ' || who || ' who opens the note changes nothing') from unnest(array['viewer', 'commenter']) who;
+select is((select v.content from public.file_versions v where v.file_id = pg_temp.file_id() and v.version = current_setting('test.read_' || who)::bigint), 'Read by the agent of a ' || who, 'What the agent of a ' || who || ' read stays, without what was typed since')
+from unnest(array['viewer', 'commenter']) who;
+set local role authenticated;
 select pg_temp.act('other');
 select throws_ok($$select public.save_live_note(pg_temp.project(), pg_temp.file_id(), true)$$, '42501', null, 'A stranger cannot save');
 select pg_temp.act('other', true);
@@ -249,6 +265,13 @@ select is((select c.uses from private.limit_counters c where c.user_id = pg_temp
 select pg_temp.edit('owner', 'Start again'); select pg_temp.pause();
 select is(pg_temp.texts(2), array['Start again', 'Start'], 'Typing after it starts a new version');
 select throws_ok($$select pg_temp.edit('editor', 'x', 0, null, 'restore')$$, '23514', null, 'A restore must say of what');
+-- The version that someone brings back can take newer text just before. Then it is looked at again.
+select set_config('test.growing', pg_temp.file_version()::text, true);
+select pg_temp.edit('editor', 'Start again, and more');
+select set_config('test.sequence', (select n.sequence from private.live_notes n where n.file_id = pg_temp.file_id())::text, true);
+select is(pg_temp.edit('editor', 'Start again', 9, null, 'restore', current_setting('test.growing')::bigint), '{"status": "retry"}'::jsonb, 'A version that grew meanwhile is not brought back under its earlier number');
+select is(pg_temp.texts(2), array['Start again, and more', 'Start'], 'What was typed is saved');
+select is((select n.sequence::text from private.live_notes n where n.file_id = pg_temp.file_id()), current_setting('test.sequence'), 'And the text is not changed');
 
 -- Nobody can change or remove history.
 set local role authenticated;

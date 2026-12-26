@@ -362,7 +362,7 @@ export class FakeLiveNotes {
         // The text can have saved itself just before.
         if (a.chosen && newest.version === room.stretch) newest.origin = 'save'
         if (stays) room.stretch = null
-      }
+      } else if (room && asAgent !== null) room.stretch = null
       if (this.content === null) throw refuse('42501', 'File unavailable')
       return { status: 'saved', version: this.version }
     }
@@ -452,6 +452,8 @@ export class FakeLiveNotes {
       newest = this.versions.at(-1)!
     // What people typed is a version of its own before an agent changes it, and before a large deletion, but then at most every two seconds.
     if (saves || (!taking && removed === 100 && newest.created <= this.now() - 2_000)) this.saveLive()
+    // That can be the very version being brought back, which then has other text and another number.
+    if ((a.origin_version ?? null) !== null && !this.versions.some(({ version }) => version === a.origin_version)) return { status: 'retry' }
     room.sequence++
     this.receipts.set(a.mutation_id, {
       session: room.session,

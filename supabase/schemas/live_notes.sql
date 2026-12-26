@@ -786,10 +786,16 @@ begin
   end if;
 
   if saves then
-    perform private.count_limit(author, 'saves_per_minute', 1);
     -- What people typed is a version of its own before an agent changes it, so
     -- undoing the agent keeps it.
     perform private.save_live_text(p.id, array[room.file_id]);
+    -- That can be the very version being brought back, which then has other text and another number.
+    if append_live_note.origin_version is not null and not exists (
+      select 1 from public.file_versions v where v.file_id = room.file_id and v.version = append_live_note.origin_version
+    ) then
+      return jsonb_build_object('status', 'retry');
+    end if;
+    perform private.count_limit(author, 'saves_per_minute', 1);
   elsif not taking_in and append_live_note.removed >= 100 and not exists (
     select 1 from public.file_versions v
     where v.file_id = file.id and v.version = file.version and v.created_at > now() - interval '2 seconds'
@@ -856,7 +862,7 @@ grant execute on function public.append_live_note(uuid, uuid, uuid, uuid, text, 
 -- calls it when typing pauses, and with `chosen` when a person presses Save;
 -- agents before they read. The version a person chose or an agent read stays as
 -- it is: an agent's answer names it, and its next change is compared with that
--- text. For someone who cannot edit, it only returns the version.
+-- text. Someone who cannot edit saves nothing, but what their agent read stays too.
 create function private.save_live_note(project_id uuid, file_id uuid, chosen boolean default false)
 returns jsonb
 language plpgsql
@@ -890,6 +896,15 @@ begin
       update private.live_notes n set stretch_version = null
       where n.file_id = save_live_note.file_id and n.project_id = save_live_note.project_id;
     end if;
+  elsif caller_role in ('commenter', 'viewer') and private.is_oauth_client() and exists (
+    select 1 from private.live_notes n
+    where n.file_id = save_live_note.file_id and n.project_id = save_live_note.project_id and n.stretch_version is not null
+  ) then
+    perform private.check_limit('saves_per_minute');
+    perform 1 from public.projects p where p.id = save_live_note.project_id for update;
+    perform private.hold_live_authors(save_live_note.project_id, array[save_live_note.file_id], (select auth.uid()));
+    update private.live_notes n set stretch_version = null
+    where n.file_id = save_live_note.file_id and n.project_id = save_live_note.project_id;
   end if;
   select f.version into current_version from public.project_files f
   where f.id = save_live_note.file_id and f.project_id = save_live_note.project_id and caller_role is not null;

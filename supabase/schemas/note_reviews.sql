@@ -450,6 +450,7 @@ returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
   uid uuid := private.require_user(); p public.projects; review public.note_reviews; file public.project_files;
   request_hash bytea; result jsonb; authors jsonb;
+  live boolean;
   -- The review's own text can be older than the note then.
   follows boolean;
 begin
@@ -461,12 +462,18 @@ begin
   if p.archived_at is not null then raise exception 'Project is archived' using errcode = '55000'; end if;
   perform private.note_review_payload_source(payload);
   select * into file from public.project_files f where f.project_id = p.id and f.id = save_note_review.file_id;
-  follows := expected_version is not null and private.is_live(p.id, file.id);
+  live := private.is_live(p.id, file.id);
+  follows := live and expected_version is not null;
   if file.id is null or file.kind <> 'text' or file.path !~* '\.mdx?$' or not follows and (file.version <> base_version or file.content <> payload ->> 'base') then
     raise exception 'The saved note changed or disappeared. Keep the review for recovery.' using errcode = '40001'; end if;
   select * into review from public.note_reviews r where r.id = review_id;
   if review.id is not null and (review.project_id <> p.id or review.file_id <> file.id) then
     raise exception 'Review unavailable' using errcode = '42501'; end if;
+  -- A device that never heard that its suggestion arrived and was accepted could send it again, also after that review was finished.
+  if live and exists (select 1 from public.note_review_decisions d join public.note_reviews r on r.id = d.review_id
+    cross join lateral jsonb_array_elements(d.selected) decided join jsonb_array_elements(save_note_review.payload -> 'suggestions') s on s.value -> 'id' = decided.value -> 'id'
+    where r.project_id = p.id and r.file_id = file.id and (d.action = 'accept' or d.action = 'reject' and d.review_id = save_note_review.review_id)) then
+    raise exception 'A suggestion in this review was already decided. Reload it before saving.' using errcode = '40001'; end if;
   if expected_version is null then
     if review.id is not null or exists(select 1 from public.note_reviews r where r.project_id = p.id and r.file_id = file.id and r.status = 'open') then
       raise exception 'A shared review already exists. Reload it before saving.' using errcode = '40001'; end if;
@@ -476,12 +483,11 @@ begin
     if review.id is null or review.project_id <> p.id or review.file_id <> file.id then raise exception 'Review unavailable' using errcode = '42501'; end if;
     if review.status <> 'open' then raise exception 'This review is closed' using errcode = '55000'; end if;
     if review.version <> expected_version or review.base_version <> base_version or not follows and review.path <> file.path or review.payload ->> 'base' <> payload ->> 'base'
-      or exists (select 1 from jsonb_array_elements(review.displaced) d join jsonb_array_elements(payload -> 'suggestions') s on s.value -> 'id' = d.value -> 'id')
-      -- A device that never heard that its suggestion arrived and was decided could send it again.
-      or follows and exists (select 1 from public.note_review_decisions d cross join lateral jsonb_array_elements(d.selected) decided
-        join jsonb_array_elements(payload -> 'suggestions') s on s.value -> 'id' = decided.value -> 'id'
-        where d.review_id = review.id and d.action in ('accept','reject')) then
+      or exists (select 1 from jsonb_array_elements(review.displaced) d join jsonb_array_elements(payload -> 'suggestions') s on s.value -> 'id' = d.value -> 'id') then
       raise exception 'This shared review changed. Reload it before saving.' using errcode = '40001'; end if;
+    -- All of them can lose their place, and no more than this many may be without one (suggestion_words).
+    if jsonb_array_length(payload -> 'suggestions') + jsonb_array_length(review.displaced) > 256 then
+      raise exception 'A review holds at most 256 suggestions' using errcode = '22023'; end if;
     if payload -> 'provenance' is distinct from review.payload -> 'provenance' then raise exception 'Original review provenance cannot change' using errcode = '22023'; end if;
     -- A commenter can contribute to a shared review and revise their own proposals.
     -- Decisions and edits to another person's proposal remain editor operations.
@@ -589,7 +595,7 @@ grant execute on function public.decide_note_review(uuid, uuid, bigint, uuid, te
 
 create function private.finish_note_review(project_id uuid, review_id uuid, expected_version bigint, mutation_id uuid)
 returns jsonb language plpgsql security definer set search_path = '' as $$
-declare uid uuid := private.require_user(); p public.projects; review public.note_reviews; request_hash bytea; result jsonb;
+declare uid uuid := private.require_user(); p public.projects; review public.note_reviews; request_hash bytea; result jsonb; lost jsonb;
 begin
   perform private.check_limit('saves_per_minute');
   if review_id is null or expected_version is null or mutation_id is null then raise exception 'Review identifiers and version are required' using errcode = '22023'; end if;
@@ -601,10 +607,17 @@ begin
   if review.id is null then raise exception 'Review unavailable' using errcode = '42501'; end if;
   if review.status <> 'open' then raise exception 'This review is closed' using errcode = '55000'; end if;
   if review.version <> expected_version then raise exception 'This shared review changed. Reload it before finishing.' using errcode = '40001'; end if;
-  if jsonb_array_length(review.payload -> 'suggestions') + jsonb_array_length(review.displaced) <> 0 then raise exception 'Accept or reject the remaining suggestions first' using errcode = '22023'; end if;
-  update public.note_reviews r set status = 'closed', closed_at = now(), version = r.version + 1, updated_by = uid, updated_at = now() where r.id = review.id returning * into review;
+  lost := review.displaced;
+  if jsonb_array_length(review.payload -> 'suggestions') <> 0 or jsonb_array_length(lost) <> 0 and private.is_live(p.id, review.file_id) then
+    raise exception 'Accept or reject the remaining suggestions first' using errcode = '22023'; end if;
+  update public.note_reviews r set displaced = '[]', status = 'closed', closed_at = now(), version = r.version + 1, updated_by = uid, updated_at = now() where r.id = review.id returning * into review;
   update public.projects set revision = revision + 1, updated_at = now() where id = p.id;
   result := jsonb_build_object('review',to_jsonb(review));
+  -- Once live editing is off, an app from before cannot show suggestions without a place and would never get out of the review. Their words stay in this decision.
+  if jsonb_array_length(lost) <> 0 then
+    insert into public.note_review_decisions(project_id,review_id,mutation_id,actor_id,action,request_hash,selected,result)
+      values(p.id,review.id,gen_random_uuid(),uid,'reject',request_hash,lost,private.note_review_compact_result(result));
+  end if;
   insert into public.note_review_decisions(project_id,review_id,mutation_id,actor_id,action,request_hash,result)
     values(p.id,review.id,mutation_id,uid,'finish',request_hash,private.note_review_compact_result(result));
   return result;
