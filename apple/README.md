@@ -224,6 +224,8 @@ ELABORATING_PREVIOUS_MOBILE_DIST="$previous/dist" \
   tests/mobile/apple-workbench.spec.ts --grep "Swift guest storage" --workers=1
 ```
 
+#### Duo simulator
+
 The phone browser tests in `tests/mobile/apple-workbench.spec.ts` send four
 simulated divisions through the Swift bridge. The top and bottom panes
 are wide even when the whole window is portrait. Both Rendered and Source
@@ -249,10 +251,15 @@ xcodebuild -project UITests/Journeys.xcodeproj -scheme Journeys \
 ```
 
 The tests wait for the app window and its controls to move. A hinge
-angle alone cannot confirm a display change. Repeat the gestures by hand
-on a physical Duo. Open More tools on the cover, unfold, partially fold
+angle alone cannot confirm a display change. After typing, wait for the
+keyboard frame to be inside the window. The Hide keyboard button can
+report itself as hittable while the keyboard is still sliding into view.
+
+Repeat the gestures by hand on a physical Duo. Open More tools on the cover, unfold, partially fold
 in both orientations, scroll to the last item and return to Fit drawing.
 Repeat with an unsaved Source draft. Check the saved text after reopening.
+
+#### iPad windows
 
 On a disposable iPad simulator with the hosted or loopback guest build, run
 `testTabletProjectWindows` in isolation. It opens a second window from a

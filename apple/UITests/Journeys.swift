@@ -2148,8 +2148,24 @@ final class Journeys: XCTestCase {
         device.orientation = .portrait
       }
       let name = typeLinkedDraft()
-      app.webViews.buttons["Hide keyboard"].firstMatch.tap()
-      XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 8))
+      expectSourceLine("[Itinerary](welcome.mdx)")
+      let keyboard = app.keyboards.firstMatch
+      let hide = app.webViews.buttons["Hide keyboard"].firstMatch
+      waitForPane(hide) { window, button in
+        guard keyboard.exists else { return false }
+        let keys = keyboard.frame
+        return window.contains(keys) && button.maxY <= keys.minY
+      }
+      XCTAssertTrue(hide.isHittable)
+      // XCTest can tap the pre-keyboard location of this WebKit button
+      // on the cover. Use the visible button in the window's coordinates.
+      let window = app.windows.firstMatch
+      let button = hide.frame
+      let center = CGVector(dx: button.midX - window.frame.minX, dy: button.midY - window.frame.minY)
+      capture("draft-keyboard")
+      window.coordinate(withNormalizedOffset: .zero).withOffset(center).tap()
+      XCTAssertTrue(keyboard.waitForNonExistence(timeout: 8))
+      expectSourceLine("[Itinerary](welcome.mdx)")
       let cover = app.windows.firstMatch.frame.size
       let focus = app.buttons["Full screen"]
       let source = target("Source text")
