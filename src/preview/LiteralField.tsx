@@ -1,6 +1,6 @@
 import { useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { undoInNote } from './authoring';
-import { captureSourceDraft, drawingSourceDrafts, getSourceDraft, goingSourceDraft, onSendField, restoreSourceDraft, typedNumber, type DraftRegion } from './sourceDrafts';
+import { captureSourceDraft, drawingSourceDrafts, getSourceDraft, goingSourceDraft, onSendField, ownsFieldUndo, restoreSourceDraft, stepField, typedNumber, type DraftRegion } from './sourceDrafts';
 
 /**
  * A one-line field for a property of a component. What is typed in it counts
@@ -75,8 +75,15 @@ export function LiteralField({ value, label, region, number = false, onCommit, o
         field.value = noted();
         field.blur();
       }
+      const key = event.key.toLowerCase();
+      if (ownsFieldUndo() && (event.metaKey || event.ctrlKey) && !event.altKey && (key === 'z' || key === 'y')) {
+        event.preventDefault();
+        const direction = key === 'z' && !event.shiftKey ? 'undo' : 'redo';
+        if (!stepField(field, direction) && direction === 'undo') undoInNote();
+        return;
+      }
       // With nothing typed here since it opened or was saved, undo is the note's.
-      if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'z' && !typed.current) {
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && key === 'z' && !typed.current) {
         event.preventDefault();
         undoInNote();
       }

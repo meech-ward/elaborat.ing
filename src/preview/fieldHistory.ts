@@ -28,6 +28,10 @@ export function returnToField(changed: boolean): boolean {
   const place = asked;
   asked = null;
   if (!place) return false;
+  // In a live note the field kept the keyboard, wherever its row is now.
+  const open = document.activeElement;
+  if (open?.matches('[data-authoring-from][contenteditable]'))
+    return !changed || (open.closest('td,th') ?? open.closest('[data-fluid-object]'))?.textContent !== place.text;
   const object = objects()[place.object];
   const scope = object && (place.cell < 0 ? object : cells(object)[place.cell]);
   if (!scope || (changed && scope.textContent === place.text)) return false;

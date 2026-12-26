@@ -89,7 +89,7 @@ export function CodeFence({ children, ...props }: ComponentPropsWithoutRef<'pre'
 }
 
 /** An uncontrolled textarea keeps rapid typing and multiline input in one draft. */
-export function EditableCodeFence({ value, language, onCommit, onUndo, onLeave, sourceRegion, draft, onEditorInput, onEditorMount, readOnly = false }: {
+export function EditableCodeFence({ value, language, onCommit, onUndo, onHistory, onLeave, sourceRegion, draft, onEditorInput, onEditorMount, readOnly = false }: {
   value: string;
   language: string;
   /** Show the code without an Edit code button (a read-only document). */
@@ -98,6 +98,8 @@ export function EditableCodeFence({ value, language, onCommit, onUndo, onLeave, 
   onCommit: (element: HTMLTextAreaElement) => void;
   /** Ctrl+Z (Cmd+Z) while the code is what the editor opened with: undo in the note instead. */
   onUndo?: () => void;
+  /** Undo or Redo of the typing in the editor; false leaves it to the browser. */
+  onHistory?: (element: HTMLTextAreaElement, direction: 'undo' | 'redo') => boolean;
   /** Take the keyboard out of the editor, which commits: to the block itself (Escape), below it (Ctrl+Enter), or to what is below it (Down on the last line). */
   onLeave?: (element: HTMLElement, where: 'object' | 'below' | 'next') => void;
   sourceRegion?: { from: number; to: number; expected: string };
@@ -191,6 +193,12 @@ export function EditableCodeFence({ value, language, onCommit, onUndo, onLeave, 
               && event.key.toLowerCase() === 'z' && event.currentTarget.value === held.current) {
               event.preventDefault();
               onUndo();
+              return;
+            }
+            const key = event.key.toLowerCase();
+            if ((event.ctrlKey || event.metaKey) && !event.altKey && (key === 'z' || key === 'y')
+              && onHistory?.(event.currentTarget, key === 'z' && !event.shiftKey ? 'undo' : 'redo')) {
+              event.preventDefault();
               return;
             }
             const { selectionStart, selectionEnd, value: typed } = event.currentTarget;

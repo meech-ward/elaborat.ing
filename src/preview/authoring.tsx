@@ -12,7 +12,7 @@ import { blockFiles, ordinary } from "../features/rendered/blockOptions";
 import type { ParentMessage, RenderMessage } from "../features/rendered/protocol";
 import { EditableCodeFence } from '../features/rendered/codeFence';
 import { hasFormatting } from '../features/document/formattingMarks';
-import { addCodeRegion, captureSourceDraft, drawingSourceDrafts, getSourceDraft, goingSourceDraft, onSendField, queueRangeEdit, restoreSourceDraft, sendField, sendOpenField, startSourceDraft, writtenText } from './sourceDrafts';
+import { addCodeRegion, captureSourceDraft, drawingOthersChange, drawingSourceDrafts, getSourceDraft, goingSourceDraft, onSendField, ownsFieldUndo, queueRangeEdit, restoreSourceDraft, sendField, sendOpenField, startSourceDraft, stepField, writtenText } from './sourceDrafts';
 import { useReadOnly } from './readOnly';
 import { postToParent as post } from './parentPort';
 import { imageFilePayloads } from '../features/images/transport';
@@ -248,6 +248,11 @@ export function SourceCode(props: { from: number; to: number; expected: string; 
       sendOpenField();
       objectHooks.history("undo");
     } : undefined}
+    onHistory={(element, direction) => {
+      if (!ownsFieldUndo()) return false;
+      stepField(element, direction);
+      return true;
+    }}
     onLeave={(element, where) => objectHooks.leave(element, where)}
     draft={draft?.focused ? draft : undefined} onEditorInput={typedIn} onEditorMount={opened}
     onCommit={element => {
@@ -258,6 +263,9 @@ export function SourceCode(props: { from: number; to: number; expected: string; 
       editor.current = null;
     }} />;
 }
+/** How long a pause in the typing in a table's cell is before the note gets it, and when a cell was last typed in: others' changes, which draw it again, are no typing. */
+const CELL_PAUSE_MS = 350;
+let cellTypedAt = -Infinity;
 function EditableText(props: {
   value: string;
   from: number;
@@ -361,7 +369,8 @@ function EditableText(props: {
   const submitCell = () => submit(cell && hasFormatting(ref.current?.textContent ?? "") && !hasFormatting(props.value) ? "shortcut" : "commit");
   const scheduleCell = () => {
     clear();
-    if (!composing.current) timer.current = setTimeout(submitCell, 350);
+    if (!drawingOthersChange()) cellTypedAt = performance.now();
+    if (!composing.current) timer.current = setTimeout(submitCell, Math.max(0, cellTypedAt + CELL_PAUSE_MS - performance.now()));
   };
   const resumeCell = useEffectEvent(() => {
     // Newer text in a cell the person has left goes at once.
@@ -457,10 +466,18 @@ function EditableText(props: {
         const key = event.key.toLowerCase();
         if ((event.metaKey || event.ctrlKey) && !event.altKey && (key === "z" || key === "y") && !props.block) {
           const element = event.currentTarget;
+          const direction = key === "z" && !event.shiftKey ? "undo" : "redo";
+          if (ownsFieldUndo()) {
+            event.preventDefault();
+            if (stepField(element, direction)) return;
+            // What is on its way is in the note by the time it takes a step back.
+            objectHooks.history(direction, element);
+            return;
+          }
           if (waiting.current || (literal && goingSourceDraft(literal) !== undefined) || writtenText(element) !== props.value) return;
           event.preventDefault();
           clear();
-          objectHooks.history(key === "z" && !event.shiftKey ? "undo" : "redo", element);
+          objectHooks.history(direction, element);
           return;
         }
         if (event.key === "Enter" && (!event.shiftKey || !props.block)) {

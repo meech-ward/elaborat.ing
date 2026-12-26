@@ -450,8 +450,100 @@ export function besideChange(before: PMNode, after: PMNode, moved: readonly (rea
   return next;
 }
 
+/** The same text, wherever its lines break. */
+export const sameWords = (a: string, b: string) => a.length === b.length && a.replace(/\s/g, " ") === b.replace(/\s/g, " ");
+
+/** Whether something of the paragraph `position` is in that no change touched is in the one `at` is in, where it should be. Null when nothing was left as it was. */
+function keepsWords(before: PMNode, after: PMNode, moved: readonly (readonly [number, number, number, number])[], position: number, at: number): boolean | null {
+  const $was = before.resolve(position), $now = after.resolve(at);
+  const was = textOf($was.parent), now = textOf($now.parent);
+  let from = $was.start(), shift: number | null = null, left = false;
+  const kept = (to: number, by: number) => {
+    const words = was.slice(from - $was.start(), to - $was.start());
+    if (!words.trim()) return false;
+    left = true;
+    const start = from + by - $now.start();
+    return start >= 0 && sameWords(now.slice(start, start + words.length), words);
+  };
+  for (const [changed, to, newFrom, newTo] of moved) {
+    if (to < $was.start() || changed > $was.end()) continue;
+    if (changed > from && kept(changed, shift ?? newFrom - changed)) return true;
+    from = Math.max(from, to);
+    shift = newTo - to;
+  }
+  if (from < $was.end() && kept($was.end(), shift ?? 0)) return true;
+  return left ? false : null;
+}
+
+/**
+ * The paragraph of `after` that says `text`, unless each one that does was
+ * there `before`, where `gone` of them were the one looked for. The one
+ * nearest `near`, of several.
+ */
+function paragraphOf(text: string, before: PMNode, after: PMNode, near: number, gone = 0): number | null {
+  if (!text.trim()) return null;
+  const places = (doc: PMNode) => {
+    const found: number[] = [];
+    doc.descendants((node, pos) => {
+      if (node.isTextblock && sameWords(textOf(node), text)) found.push(pos + 1);
+      return !node.isTextblock;
+    });
+    return found;
+  };
+  const found = places(after);
+  return found.length > places(before).length - gone ? found.reduce((best, at) => (Math.abs(at - near) < Math.abs(best - near) ? at : best)) : null;
+}
+
+/**
+ * Where `position` is in the document that takes this one's place by someone
+ * else's changes: with the words it was in, wherever they went. Null when
+ * the document has them no more.
+ */
+export function followWords(before: PMNode, after: PMNode, moved: readonly (readonly [number, number, number, number])[], position: number): number | null {
+  const beside = besideChange(before, after, moved, position);
+  const $at = before.resolve(Math.max(0, Math.min(position, before.content.size)));
+  const read = () => mapReadingAnchor(readingAnchor(before, position), after);
+  if (!$at.parent.isTextblock || !$at.parent.content.size) return beside ?? read();
+  const kept = beside === null ? null : keepsWords(before, after, moved, position, beside);
+  if (kept) return beside;
+  const text = textOf($at.parent);
+  const near = beside ?? read();
+  const $near = after.resolve(near);
+  if (beside === null && $near.parent.isTextblock && (sameWords(textOf($near.parent), text) || !moved.some(([from, to]) => to >= $at.start() && from <= $at.end()))) return near;
+  const start = paragraphOf(text, before, after, near, 1);
+  if (start !== null) return start + $at.parentOffset;
+  // Written anew, all of it: where that is.
+  return kept === null && moved.some(([from, to, newFrom, newTo]) => from <= position && to >= position && from < to && newFrom < newTo) ? beside : null;
+}
+
+/** The place between two of the top blocks of `after` that is where `at`, one between those of `before`, was. */
+function betweenBlocks(before: PMNode, after: PMNode, at: number): number {
+  const index = before.resolve(at).index(0);
+  /** Where the top block `block` of `before` is in `after`. */
+  const now = (block: number) => {
+    const node = before.child(block);
+    const alike = (doc: PMNode) => {
+      const found: { index: number; pos: number }[] = [];
+      doc.forEach((child, pos, index) => { if (child.eq(node)) found.push({ index, pos }); });
+      return found;
+    };
+    const were = alike(before), are = alike(after);
+    return were.length === are.length ? are[were.findIndex((one) => one.index === block)].pos : null;
+  };
+  for (let away = 0; away < before.childCount; away++) {
+    const below = index + away < before.childCount ? now(index + away) : null;
+    if (below !== null) return below;
+    const above = index - 1 - away >= 0 ? now(index - 1 - away) : null;
+    if (above !== null) return above + after.nodeAt(above)!.nodeSize;
+  }
+  return after.content.size;
+}
+
 /** What in the note takes a press itself, and the keys typed after it, rather than the text around it. */
 const OWN_PRESS = "button,input,select,textarea,[data-authoring-from],.task-list-box,.document-code";
+
+/** Words the document has no more: the caret was `start` letters into them, or in a field of the block that ends at `at` in `doc`. */
+export type LostWords = { text: string; start: number; doc: PMNode; at: number };
 
 /** One persistent source-derived view. No history plugin, serializer, or IO. */
 export class FluidEditor {
@@ -502,6 +594,8 @@ export class FluidEditor {
   private keptPreparing = false;
   /** While a version of the note is taken in which only text inside its objects changed: each object's new id by the one on screen. */
   private renamed: ReadonlyMap<string, string> | undefined;
+  /** The words the caret was in, that the document taken last has no more, and the place after them in the one before (`takeLost`). */
+  private lost: LostWords | null = null;
   private notifyIslands: () => void;
   private send: (message: object) => void;
   private busy: () => boolean;
@@ -1397,6 +1491,46 @@ export class FluidEditor {
     open(at, new Slice(Fragment.from(fluidSchema.nodes.paragraph.create()), 0, 0), at);
   }
 
+  /** What the document just taken has no more of the words the caret was in: said once. */
+  takeLost(): LostWords | null {
+    const { lost } = this;
+    this.lost = null;
+    return lost;
+  }
+
+  /** What `element`'s field is in, before a newer document takes this one's place. */
+  fieldPlace(element: Element | null): Pick<LostWords, "doc" | "at"> | null {
+    const holder = element?.closest("[data-fluid-object]");
+    if (!holder || !this.view.dom.contains(holder)) return null;
+    const { doc } = this.view.state;
+    const found = objects(doc).find(({ id }) => id === (holder as HTMLElement).dataset.fluidObject);
+    return found ? { doc, at: doc.resolve(found.pos).depth ? doc.resolve(found.pos).after(1) : found.pos + doc.nodeAt(found.pos)!.nodeSize } : null;
+  }
+
+  /**
+   * Typing goes on where someone else's change of the note took its place:
+   * in the paragraph that says what the field did (its component was taken
+   * away around it), with `typed` in place of `text` there, or else on a
+   * line of its own where it was. Whether `typed` went along.
+   */
+  goOn({ text, start, doc, at }: LostWords, typed = text): boolean {
+    const { state } = this.view;
+    const place = betweenBlocks(doc, state.doc, at);
+    const paragraph = this.view.editable && !this.asked ? paragraphOf(text, doc, state.doc, place) : null;
+    if (paragraph === null) {
+      this.openLine(place);
+      return false;
+    }
+    let head = 0, tail = 0;
+    while (head < text.length && text[head] === typed[head]) head++;
+    while (tail < text.length - head && tail < typed.length - head && text.at(-1 - tail) === typed.at(-1 - tail)) tail++;
+    const tr = state.tr;
+    if (typed !== text) tr.insertText(typed.slice(head, typed.length - tail), paragraph + head, paragraph + text.length - tail);
+    this.view.dispatch(tr.setSelection(TextSelection.create(tr.doc, paragraph + Math.min(start, typed.length))));
+    this.view.focus();
+    return true;
+  }
+
   /** Take a line the note does not have out of the document on screen. */
   closeLine() {
     const line = this.heldLine();
@@ -1826,7 +1960,11 @@ export class FluidEditor {
       // Mapping the whole changed stretch would collapse that selection to
       // one end even though its text still exists unchanged.
       const map = carried?.place ?? ((position: number) =>
-        (over && besideChange(previous.doc, doc, over.moved, position)) ?? mapReadingAnchor(readingAnchor(previous.doc, position), doc));
+        (over && followWords(previous.doc, doc, over.moved, position)) ?? mapReadingAnchor(readingAnchor(previous.doc, position), doc));
+      const { $from } = previous.selection;
+      this.lost = over && !carried && !line && !held && !fluid.selection && previous.selection.empty && $from.parent.isTextblock && $from.parent.content.size > 0 &&
+        this.view.hasFocus() && followWords(previous.doc, doc, over.moved, $from.pos) === null
+        ? { text: textOf($from.parent), start: $from.parentOffset, doc: previous.doc, at: $from.after(1) } : null;
       const selection = fluid.selection ?? (preserveSelection ? {
         anchor: map(previous.selection.anchor), head: map(previous.selection.head),
       } : undefined);
@@ -1933,9 +2071,11 @@ export class FluidEditor {
     if (!base || !fluid.over || !first || !last || queue.some((edit) => edit.syntax) || !this.view.state.doc.eq(last.doc)) return null;
     const { moved } = fluid.over;
     const doc = fluidSchema.nodeFromJSON(fluid.doc);
-    const inDoc = (position: number) => besideChange(base, doc, moved, position) ?? mapReadingAnchor(readingAnchor(base, position), doc);
     const [step, ...more] = changeTo(base, last.doc).steps;
     if (!(step instanceof ReplaceStep) || more.length) return null;
+    // Words that went elsewhere, or are gone: the edits go first.
+    if (followWords(base, doc, moved, step.from) === null || followWords(base, doc, moved, step.to) === null) return null;
+    const inDoc = (position: number) => followWords(base, doc, moved, position) ?? mapReadingAnchor(readingAnchor(base, position), doc);
     const from = inDoc(step.from), to = step.to === step.from ? from : inDoc(step.to);
     const $was = base.resolve(step.from), $now = doc.resolve(from);
     if (to < from || $was.depth !== $now.depth || $was.parent.type !== $now.parent.type || !base.slice(step.from, step.to).eq(doc.slice(from, to))) return null;

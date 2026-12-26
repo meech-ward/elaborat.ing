@@ -1124,6 +1124,9 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     heldAck.current = null;
   }, []);
   const projectionTook = useRef(0);
+  /** The frame asked for Undo or Redo, and holds what is typed until newer text or its own document answers it. */
+  const historyAsked = useRef(false);
+  const resetFrame = useRef<(() => void) | null>(null);
   const baseSeen = useRef<{ base: Exposed; at: number } | null>(null);
   useEffect(() => {
     if (incoming) waitingSince.current ??= performance.now();
@@ -1140,21 +1143,31 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     const current = () => authority.current === base && portRef.current === port;
     const make = async () => {
       if (!current()) return;
-      let projection: FluidProjection;
-      const began = performance.now();
-      try {
-        projection = await projectForEditor(text, format, checked ?? (componentEnvironment && { ...componentEnvironment, source: text }));
-      } catch {
-        // The text on screen stays, and can be edited.
-        if (current()) newerTextFails(true);
-        return;
+      const project = (text: string) => projectForEditor(text, format, componentEnvironment && { ...componentEnvironment, source: text }).catch(() => null);
+      let given = incoming;
+      let projection: FluidProjection | null = null;
+      if (mayRun) {
+        const began = performance.now();
+        projection = await (checked ? projectForEditor(text, format, checked).catch(() => null) : project(text));
+        projectionTook.current = performance.now() - began;
+        if (!current()) return;
       }
-      projectionTook.current = performance.now() - began;
-      if (!current()) return;
-      newerTextFails(false);
-      if (!mayRun) return;
-      const changes = fewerChanges(base.text, incoming.changes);
-      const added = appendedFrom(base.text, text);
+      newerTextFails(!projection);
+      if (!projection) {
+        // The text on screen stays, and can be edited. What Undo did shows in it, alone.
+        const { undone } = incoming;
+        if (undone && (!componentEnvironment || codeOf(undone.document.text) === codeOf(base.text))) {
+          given = undone;
+          projection = await project(undone.document.text);
+          if (!current()) return;
+        }
+        if (!projection) {
+          if (historyAsked.current) resetFrame.current?.();
+          return;
+        }
+      }
+      const changes = fewerChanges(base.text, given.changes);
+      const added = appendedFrom(base.text, given.document.text);
       const next: Exposed = {
         ...projection,
         identity: documentId,
@@ -1163,15 +1176,15 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         epoch: ++issued.current,
         operation: 0,
         reset: true,
-        selection: incoming.selection && (fluidSelectionForSourceOffset(projection, incoming.selection.head) ?? undefined),
+        selection: given.selection && (fluidSelectionForSourceOffset(projection, given.selection.head) ?? undefined),
         editAck: { fromRevision: base.revision, patches: changes.map(({ from, to, insert }) => ({ from, to, insertLength: insert.length })), others: true },
       };
       if (newestOffer.current?.base !== base) offers.current.clear();
       newestOffer.current = { incoming, base, port };
-      offers.current.set(next.epoch, { incoming, base, projection: next, port, readOnly });
+      offers.current.set(next.epoch, { incoming: given, base, projection: next, port, readOnly });
       port.postMessage(renderOf(next, session, describe(next), {
         writeIn: added === null ? undefined : fluidBlockPositionFrom(projection, added) ?? undefined,
-        over: { epoch: base.epoch, operation: base.operation, moved: movedPlaces(base, projection, changes), undone: incoming.selection ? true : undefined, answers: heldAck.current ? true : undefined },
+        over: { epoch: base.epoch, operation: base.operation, moved: movedPlaces(base, projection, changes), undone: given.selection ? true : undefined, answers: heldAck.current ? true : undefined },
       }, { readOnly: readOnly || undefined }));
       releaseAck();
     };
@@ -1610,14 +1623,19 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
             // What it did comes as newer text, with a selection. When none
             // does, nothing was left to undo or redo: the frame, which keeps
             // what is typed until it hears back, gets its document again.
+            historyAsked.current = true;
+            resetFrame.current = () => {
+              historyAsked.current = false;
+              const current = authority.current;
+              if (!current) return;
+              authority.current = { ...current, epoch: nextEpoch(), operation: 0, reset: true, selection: undefined, editAck: undefined };
+              setExposed(authority.current);
+            };
             onHistory(direction);
             setEditNotice(null);
             window.clearTimeout(historyTimer.current);
             historyTimer.current = window.setTimeout(() => {
-              const current = authority.current;
-              if (!current || latest.current.incoming?.selection) return;
-              authority.current = { ...current, epoch: nextEpoch(), operation: 0, reset: true, selection: undefined, editAck: undefined };
-              setExposed(authority.current);
+              if (!latest.current.incoming?.selection) resetFrame.current?.();
             });
             return;
           }
@@ -1701,6 +1719,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           return;
         }
         tookPlace.current.set(base, offer);
+        if (incoming.selection) historyAsked.current = false;
         waitingSince.current = null;
         authority.current = projection;
         epoch.current = projection.epoch;
@@ -2372,7 +2391,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         try {
           const patch = componentValuePatch(document.text, exposed.slots, message);
           setEditNotice(null);
-          if (patch) commitLocalEdit(message.revision, [patch], message.draftId);
+          if (patch) commitLocalEdit(message.revision, [patch], message.draftId, { field: true });
           else settle(message, 'noop');
         } catch (error) {
           const notice = notApplied(error instanceof Error ? error.message : String(error));
@@ -2420,7 +2439,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
               }
               if (portRef.current !== port || authority.current !== exposed || latestDocument.current.text !== document.text || latestDocument.current.revision !== document.revision)
                 throw new Error('Rejected stale rendered edit; source has changed.');
-              commitLocalEdit(message.revision, [patch], message.draftId);
+              commitLocalEdit(message.revision, [patch], message.draftId, { field: true });
               setEditNotice(null);
               return;
             }
@@ -2434,7 +2453,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         // The caret stays in the text (sourceDrafts.ts). Code typed in one
         // stay in its block is one step to undo.
         commitLocalEdit(message.revision, [{ from, to, insert, expected }], message.draftId,
-          message.stay === undefined ? undefined : { group: `code:${message.stay}`, unshown: true });
+          message.stay === undefined ? { field: true } : { group: `code:${message.stay}`, unshown: true, field: true });
         setEditNotice(null);
         } catch (error) {
           const notice = notApplied(error instanceof Error ? error.message : String(error));
@@ -2455,7 +2474,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           insert: message.literal,
           expected: message.expected,
         },
-      ], message.draftId);
+      ], message.draftId, { field: true });
       setEditNotice(null);
       } catch (error) {
         const notice = notApplied(error instanceof Error ? error.message : String(error));
