@@ -4,11 +4,12 @@ Implementation authorized on 2026-12-10. This record tracks the production
 changes against the approved mobile storyboard and its P01 through P20
 requirements. Mockup checks are not production acceptance.
 
-**Current status, December 12, 2026.** TestFlight 0.2.0 (4) contains the
-authentication changes. The [native interaction corrections](c5-native-corrections.md)
-are local to `codex/c5-native-design`. That record covers the 12 device
-reports, subsequent review, simulator evidence and remaining release checks.
-The earlier checkpoints below describe their respective builds.
+**Current status, December 26, 2026.** Apple accepted Swift 0.3.0 (5)
+for internal testing. The [Apple acceptance record](apple-delivery.md)
+tracks the current native implementation, the upgrade from React Native
+0.2.0 (4) and the [remaining checks](apple-delivery.md#remaining-release-checks).
+The [original device reports](c5-native-corrections.md) explain why the
+implementation changed. Earlier checkpoints below describe their own builds.
 
 | Stage | Scope | Status |
 | --- | --- | --- |
@@ -18,7 +19,7 @@ The earlier checkpoints below describe their respective builds.
 | B04 | Save status and recovery | Local failure retry passes in both engines. Conflicts retain saved alternatives and drafts atomically; failure and retry unit checks pass. |
 | B05 | Canvas and generated diagrams | Exit-only Focus, stable exit, retained zoom/tool, generated-diagram controls and embedded viewer implemented. Browser and native orientation checks, including Duo, pass. |
 | B06 | Comments, links and file flows | Native/web comment drafts retained with stable retry IDs. Explicit link actions and return navigation implemented. Shared regressions and native synthetic reply/dismiss/retry checks pass. |
-| B07 | Acceptance and compatible release preparation | Signed iPhone 14 Pro update installed and exercised. The owner reports back swipe works; the automated Search swipe discrepancy remains recorded. Native header appearance is corrected and simulator-verified; the next phone update remains to be installed. Other device/runtime gates remain open. |
+| B07 | Acceptance and compatible release preparation | [Swift build 5](apple-delivery.md#swift-build-5-for-internal-testing) passed distribution signing and upload. Real account, upgrade and hardware checks remain open. |
 | B08 | Optional system activities | No activity use case selected; outside core delivery |
 
 ## Gap audit

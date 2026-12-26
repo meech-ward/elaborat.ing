@@ -32,11 +32,9 @@ support, the [Source tap fix](#source-taps-during-menu-changes) and
 [drawing menus that stay on the active pane](#drawing-tools-on-a-folded-screen).
 The [guest update check](#updating-a-guest-workspace-and-reopening-it-offline)
 covers the web cache.
-TestFlight still distributes React Native 0.2.0 (4).
-Swift 0.3.0 (5) from `66b01716` passed local archive verification.
-Distribution signing is pending. The previous verified App Store
-export from `6dfc32db` predates the search changes.
-Both builds include [named actions on short toolbars](#named-actions-on-short-toolbars).
+Apple accepted [Swift 0.3.0 (5) for internal testing](#swift-build-5-for-internal-testing)
+from `66b01716`. TestFlight 0.2.0 (4) is the React Native upgrade baseline.
+Build 5 includes [named actions on short toolbars](#named-actions-on-short-toolbars).
 The [remaining checks](#remaining-release-checks) distinguish a simulator
 upgrade from the distributed app.
 
@@ -2391,11 +2389,21 @@ configuration, 23 workbench and release tests, 64 mobile tests, the
 parity inventory and TypeScript including the new fixture passed.
 The development-signed archive from `66b01716` passed host, app identity,
 signature and debug symbol checks. It excludes the guest fixture and
-timing probe. The App Store export still needs Xcode account access.
-Use the [local export steps](../apple/README.md#export-without-uploading)
-with `apple/build/archives/Elaborating-0.3.0-5-66b01716.xcarchive`.
-The last verified IPA from `6dfc32db` predates both search fixes.
-The preview and TestFlight were unchanged.
+timing probe. The first export attempt could not access the Xcode account.
+
+### Swift build 5 for internal testing
+
+On December 26, the [local export](../apple/README.md#export-without-uploading)
+from `Elaborating-0.3.0-5-66b01716.xcarchive` passed the archive, IPA and
+hosted workbench checks. The executable and dSYM identifiers matched.
+Xcode uploaded that same archive with symbols, automatic build numbering
+disabled and TestFlight internal testing only enabled. Apple accepted
+the upload and began processing. Tester availability is unconfirmed.
+
+The mobile preview stayed on `81075c9e`. The later compact browser and
+[Android Back changes](mobile-parity.md#cross-platform-return-and-editing-behaviour)
+at `ef3e5db9` are local. Their WebKit compatibility tests passed 41 cases
+for each of builds 4 and 3 and 22 for build 1.
 
 ### Remaining release checks
 

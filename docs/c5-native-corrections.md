@@ -1,8 +1,8 @@
 # C5 native interaction corrections
 
-**Updated December 21, 2026.** TestFlight 0.2.0 (4) remains the
-authentication build. The shared editor has been updated on the mobile
-preview. Swift 0.3.0 (5) has only been built locally.
+**Updated December 26, 2026.** Swift 0.3.0 (5) has been
+[uploaded for internal testing](apple-delivery.md#swift-build-5-for-internal-testing).
+Keep TestFlight 0.2.0 (4) as the baseline for the in-place upgrade.
 
 ## Swift replacement, December 21
 
