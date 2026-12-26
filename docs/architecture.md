@@ -2465,6 +2465,15 @@ source as code. A copy names its note by its frame's session, not its path,
 which other apps could read. From a note in another folder, the paths of its
 pictures are written again as when a note moves.
 
+What is dragged goes the same way: the drop is a paste where the line under the
+pointer shows (`prosemirror-dropcursor`), with the range it was dragged from
+(`cut`), so a drawing leaves one place and comes to the other as one change and
+one undo step, and nothing between the two is written again. A drawing,
+component or picture is dragged once a click has selected it. Dropped on an
+object, even on the text in it, it goes beside that object. A word dragged
+inside a table's cell or a component's text is that field's own, and dragged out
+of it, a copy goes in. Cut and paste is the way without a pointer.
+
 **Decision: Tab and Shift+Tab keep the keyboard in the text.** While the
 rendered text has focus they move a list item in or out a level where they
 can, and otherwise do nothing, so the keys typed next are never lost. Escape,

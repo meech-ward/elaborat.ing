@@ -921,6 +921,9 @@ matters.
   the regions in a registry in the frame, and give the controls of Counter,
   Callout and custom components a slot selector that ignores offsets, which
   they need only to commit.
+- In a note's Rendered view a table cannot be dragged by its cells, which take
+  the press for their own text. Select it from the text beside it with an arrow
+  key, then cut and paste it.
 - Lines added to a note with Windows line ends get plain ones, so the note has
   both kinds.
 - In a note's Rendered view, a link with inline code or a line break in its

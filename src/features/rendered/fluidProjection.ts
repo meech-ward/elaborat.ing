@@ -2751,6 +2751,19 @@ const stepShape = z.looseObject({
   to: z.int().check(z.nonnegative()),
 });
 /** Zod's English messages, which a refused step's error shows (zod/mini has none of its own). */
+/** What makes `after` of `before`, as one change, or none when they are the same. */
+export function changeOf(before: string, after: string): SourcePatch[] {
+  let from = 0,
+    oldTo = before.length,
+    newTo = after.length;
+  while (from < oldTo && from < newTo && before[from] === after[from]) from++;
+  while (oldTo > from && newTo > from && before[oldTo - 1] === after[newTo - 1]) {
+    oldTo--;
+    newTo--;
+  }
+  return from === oldTo && from === newTo ? [] : [{ from, to: oldTo, insert: after.slice(from, newTo), expected: before.slice(from, oldTo) }];
+}
+
 const english = { error: en().localeError };
 /**
  * The editor's steps as one change of the note's source. Each step is written
@@ -2998,34 +3011,7 @@ export async function prepareFluidTransaction(
   }
   // Compose all temporary edits into one exact source change only after every
   // step has passed. No caller can observe a partially accepted transaction.
-  let from = 0,
-    oldTo = snapshot.text.length,
-    newTo = candidate.text.length;
-  while (
-    from < oldTo &&
-    from < newTo &&
-    snapshot.text[from] === candidate.text[from]
-  )
-    from++;
-  while (
-    oldTo > from &&
-    newTo > from &&
-    snapshot.text[oldTo - 1] === candidate.text[newTo - 1]
-  ) {
-    oldTo--;
-    newTo--;
-  }
-  const patches =
-    from === oldTo && from === newTo
-      ? []
-      : [
-          {
-            from,
-            to: oldTo,
-            insert: candidate.text.slice(from, newTo),
-            expected: snapshot.text.slice(from, oldTo),
-          },
-        ];
+  const patches = changeOf(snapshot.text, candidate.text);
   let place: ((pos: number) => number) | null = null;
   if (nearest) {
     let editor = projection.doc;

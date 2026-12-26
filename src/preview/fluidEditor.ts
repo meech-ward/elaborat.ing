@@ -23,7 +23,8 @@ import {
   wrapInList,
 } from "prosemirror-schema-list";
 import { DOMParser, DOMSerializer, Fragment, Mark, Slice, type Node as PMNode, type ParseOptions } from "prosemirror-model";
-import { ReplaceStep, Step, Transform, type Mapping } from "prosemirror-transform";
+import { dropPoint, ReplaceStep, Step, Transform, type Mapping } from "prosemirror-transform";
+import { dropCursor } from "prosemirror-dropcursor";
 import { fluidSchema } from "../features/rendered/fluidSchema";
 import {
   addsOnlyEmptyLines,
@@ -120,8 +121,8 @@ type HeldBreak = { step: ReplaceStep; base: PMNode; doc: PMNode; before: Selecti
  * undo takes back the edit before it.
  */
 type HeldLine = { step: ReplaceStep; base: PMNode; doc: PMNode; pos: number; before: Selection; clicked: boolean };
-/** A paste the parent puts in the note it has, in place of `from` to `to`. `before` is the selection undo goes back to. */
-type Paste = { clip: Clip; from: number; to: number; before: Selection };
+/** A paste the parent puts in the note it has, in place of `from` to `to`, and takes out of `cut` when it was dragged from there. `before` is the selection undo goes back to. */
+type Paste = { clip: Clip; from: number; to: number; cut?: { from: number; to: number }; before: Selection };
 type Direction = "undo" | "redo";
 /**
  * What the parent is asked for and answers with a whole new document: a code
@@ -139,9 +140,9 @@ const BACK_KEYS = new Set(["ArrowLeft", "ArrowUp"]);
 const LONGEST_PASTE = 2_097_152;
 /** What a line of text has when it may be Markdown: marks, a tag, or the start of a heading, a list, a quote or a table. */
 const MARKDOWN = /[*_`~]|\]\(|<\/?[a-z]|^\s*(?:#{1,6}\s|[-+>]\s|\d+[.)]\s|\|)/i;
-/** What is on the clipboard, for the parent to read, or null when it has no text or too much. */
-function clipOf({ clipboardData }: ClipboardEvent, plain: boolean): Clip | null {
-  const data = (type: string) => clipboardData?.getData(type) ?? "";
+/** What is on the clipboard or was dropped, for the parent to read, or null when it has no text or too much. */
+function clipOf(from: DataTransfer | null, plain: boolean): Clip | null {
+  const data = (type: string) => from?.getData(type) ?? "";
   const text = data("text/plain") || data("text/uri-list");
   // A picture's own pixels say nothing here, and can be most of it.
   const html = plain ? "" : data("text/html").replace(/\ssrc=(["'])data:[^]*?\1/gi, "");
@@ -172,6 +173,8 @@ function isLineOfText({ content }: Slice, { text, html, plain }: Clip, around: r
   });
   return only;
 }
+/** Whether what is pasted or dropped, read as `slice`, goes in as typed text does, and not by the parent. */
+const goesAsTyped = (slice: Slice, clip: Clip, around: readonly Mark[]) => !(clip.html && fluidSchema.marks.code.isInSet(around)) && isLineOfText(slice, clip, around);
 /** The caret where a held break (the step that puts it in) goes. */
 const atBreak = (step: ReplaceStep): Selection => ({ anchor: step.from, head: step.from });
 /** Where the caret is just after a held break. */
@@ -560,6 +563,7 @@ export class FluidEditor {
         schema: fluidSchema,
         plugins: [
           commentMarksPlugin(),
+          dropCursor({ color: false, width: 2, class: "document-drop-cursor" }),
           ...plugins,
           keymap({
             "Mod-z": requestHistory("undo"),
@@ -803,22 +807,21 @@ export class FluidEditor {
         },
       },
       handlePaste: (view, event, slice) => {
-        const clip = clipOf(event, this.shift);
+        const clip = clipOf(event.clipboardData, this.shift);
         if (this.asked) {
           const { component, paste, history } = this.asked;
           if (clip && (component || paste || history)) this.later.push({ then: clip, typed: "" });
           else if (clip) this.asked.typed += clip.text.replace(/\r\n?/g, "\n");
           return true;
         }
-        const around = view.state.selection.$from.marks();
-        const inCode = clip?.html && fluidSchema.marks.code.isInSet(around);
-        if (clip && (inCode || !isLineOfText(slice, clip, around))) {
+        if (clip && !goesAsTyped(slice, clip, view.state.selection.$from.marks())) {
           this.paste(clip);
           return true;
         }
         if (slice.size) this.afterSelected();
         return false;
       },
+      handleDrop: (_view, event, slice, moved) => this.drop(event, slice, moved),
       handleTextInput: (view, from, to, text) => {
         const underscored = this.underscored;
         this.underscored = null;
@@ -1105,15 +1108,21 @@ export class FluidEditor {
         this.islands.set(id, dom);
         return true;
       },
-      stopEvent: (event) =>
-        event.target instanceof Element &&
-        (!!event.target.closest(
-          // Code is displayed inside an opaque object, not ProseMirror text.
-          // Keep its native mouse/keyboard selection out of atom selection.
-          "button,input,select,textarea,[data-authoring-from],.document-code",
-        ) ||
-          // A click beside a component's text or in a table's cell is for that text.
-          (event instanceof MouseEvent && event.button === 0 && textBeside(event.target, event.clientX, event.clientY) !== null)),
+      stopEvent: (event) => {
+        // What is dragged from the note's text goes beside the object, where the
+        // line under the pointer shows, wherever on the object it is dropped.
+        if (event instanceof DragEvent && this.view.dragging) return false;
+        // A drag of selected words starts at their text node.
+        const target = event.target instanceof Text ? event.target.parentElement : event.target;
+        return target instanceof Element &&
+          (!!target.closest(
+            // Code is displayed inside an opaque object, not ProseMirror text.
+            // Keep its native mouse/keyboard selection out of atom selection.
+            "button,input,select,textarea,[data-authoring-from],.document-code",
+          ) ||
+            // A click beside a component's text or in a table's cell is for that text.
+            (event instanceof MouseEvent && event.button === 0 && textBeside(target, event.clientX, event.clientY) !== null));
+      },
       ignoreMutation: () => true,
       destroy: () => {
         if (this.islands.get(id) === dom) this.islands.delete(id);
@@ -1634,8 +1643,14 @@ export class FluidEditor {
     for (const step of changeTo(state.doc, next).steps) tr.step(step);
     if (this.asked) this.asked.pos = mapping.map(this.asked.pos);
     if (this.asked?.paste) {
-      const { clip, from, to, before } = this.asked.paste;
-      this.asked.paste = { clip, from: mapping.map(from), to: mapping.map(to), before: mapSelection(before, mapping) };
+      const { clip, from, to, cut, before } = this.asked.paste;
+      this.asked.paste = {
+        clip,
+        from: mapping.map(from),
+        to: mapping.map(to),
+        ...(cut ? { cut: { from: mapping.map(cut.from), to: mapping.map(cut.to) } } : {}),
+        before: mapSelection(before, mapping),
+      };
     }
     tr.setSelection(state.selection.map(tr.doc, mapping));
     // A space typed first in bold went outside it: what is typed next is still
@@ -1698,6 +1713,41 @@ export class FluidEditor {
     this.asked = { pos: at ?? from, sent: false, typed, paste: { clip, from: at ?? from, to: at ?? to, before } };
     this.group++;
     this.flush();
+  }
+
+  /**
+   * What is dropped goes in where the line under the pointer shows
+   * (`dropCursor`), as a paste does, and what was dragged here leaves its old
+   * place in the same change. One line of text goes as ProseMirror puts it.
+   * True when nothing is left to do.
+   */
+  private drop(event: DragEvent, slice: Slice, moved: boolean): boolean {
+    const { doc, selection } = this.view.state;
+    const clip = clipOf(event.dataTransfer, false);
+    const pointer = this.view.posAtCoords({ left: event.clientX, top: event.clientY });
+    if (this.asked || !clip || !pointer) return true;
+    // The note changed under the drag, and what is selected is not what was dragged.
+    if (moved && !selection.content().content.eq(slice.content)) return true;
+    if (goesAsTyped(slice, clip, doc.resolve(pointer.pos).marks())) return false;
+    const at = dropPoint(doc, pointer.pos, slice) ?? pointer.pos;
+    const { from, to } = selection;
+    if (moved && at >= from && at <= to) return true;
+    const held = this.heldBreak() ?? this.heldLine();
+    const back = held?.step.getMap().invert();
+    const inNote = (position: number) => back?.map(position, -1) ?? position;
+    this.dropBreak();
+    this.closeLine();
+    const place = inNote(at);
+    this.asked = {
+      pos: place,
+      sent: false,
+      typed: "",
+      paste: { clip, from: place, to: place, before: held?.before ?? selectionOf(this.view.state), ...(moved ? { cut: { from: inNote(from), to: inNote(to) } } : {}) },
+    };
+    this.group++;
+    this.flush();
+    this.view.focus();
+    return true;
   }
 
   /** What was typed while the code block now shown was being made, for its editor to take once it is open: given once. */

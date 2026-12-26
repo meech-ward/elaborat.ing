@@ -1,5 +1,6 @@
-import type { DocumentSnapshot } from "../document";
-import { islandSources, projectFluidSource, type FluidProjection } from "./fluidProjection";
+import { Transform } from "prosemirror-transform";
+import { applySourcePatches, type DocumentSnapshot, type SourcePatch } from "../document";
+import { changeOf, islandSources, prepareFluidTransaction, projectFluidSource, type FluidProjection } from "./fluidProjection";
 import { fluidSchema } from "./fluidSchema";
 import { fenced, readHtml, type Rich } from "./pasteHtml";
 import { markdownIn, pasteMarkdown, readMarkdown, type Copied, type Pasted } from "./pasteMarkdown";
@@ -35,6 +36,23 @@ async function fromFolder(copy: Rich, place?: Place): Promise<Copied> {
   return { ...copy, sources: new Map([...copy.sources].map(([id, source]) => [id, pictured(source) ? moved(source) : source])) };
 }
 
+/** `first` and then `second`, made on the text `first` left, as changes of the text before both: what is between them stays as it is. */
+function together(snapshot: DocumentSnapshot, first: SourcePatch[], second: SourcePatch[], text: string): SourcePatch[] {
+  const changes = second.map((patch) => {
+    const by = first.reduce((sum, { from, to, insert }) => sum + (patch.from >= from + insert.length ? to - from - insert.length : 0), 0);
+    return { ...patch, from: patch.from + by, to: patch.to + by };
+  });
+  try {
+    if (applySourcePatches(snapshot, snapshot.revision, [...first, ...changes]).text === text) return [...first, ...changes];
+  } catch {
+    // They touch.
+  }
+  return changeOf(snapshot.text, text);
+}
+
+/** Where a paste goes: in place of what is between `from` and `to`. What was dragged there from `cut` leaves that place. */
+export type Into = { from: number; to: number; cut?: { from: number; to: number } };
+
 /**
  * Puts what was pasted into the rendered note, in place of what is between
  * `from` and `to`, or null when it holds nothing a note can have.
@@ -51,12 +69,24 @@ async function fromFolder(copy: Rich, place?: Place): Promise<Copied> {
 export async function pasteClip(
   snapshot: DocumentSnapshot,
   projection: FluidProjection,
-  range: { from: number; to: number },
-  { text, html, language, plain }: Clip,
+  { cut, ...range }: Into,
+  clip: Clip,
   code: ReadonlySet<string>,
   project: typeof projectFluidSource = projectFluidSource,
   place?: Place,
 ): Promise<Pasted | null> {
+  if (cut) {
+    const out = new Transform(projection.doc).deleteRange(cut.from, cut.to);
+    const left = await prepareFluidTransaction(snapshot, projection, out.steps.map((step) => step.toJSON()), undefined, project);
+    const to = out.mapping.map(range.to), at = left.nearest?.(to) ?? to;
+    const own = new Set(code);
+    rememberCode(own, projection);
+    const made = await pasteClip({ ...snapshot, text: left.text }, left.projection, { from: at, to: at }, clip, own, project, place);
+    const objects = (note: FluidProjection) => [...islandSources(note).values()].sort().join("\n");
+    if (!made || objects(made.projection) !== objects(projection)) throw new Error("What was dragged cannot be written there");
+    return { ...made, patches: together(snapshot, left.patches, made.patches, made.text) };
+  }
+  const { text, html, language, plain } = clip;
   const put = (source: string | Copied, as?: "markdown" | "text" | "either") => pasteMarkdown(snapshot, projection, range, source, { as, project, copied: text });
   const $from = projection.doc.resolve(range.from);
   const inCode = $from.parent.isTextblock && !!fluidSchema.marks.code.isInSet($from.marks());

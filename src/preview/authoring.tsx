@@ -386,6 +386,26 @@ function EditableText(props: {
       ref.current.textContent = props.value;
     steps.shows(ref.current.textContent ?? "");
   }, [revision, props.from, props.leaf?.expected, props.literal, props.value, cell, steps]);
+  /** What is pasted or dropped goes in as text alone. A cell is one line of the note: several join with a space, and the line break a spreadsheet puts after a copied cell goes. */
+  const putText = (given = "") => {
+    const lines = given.replace(/\r\n?/g, "\n");
+    const text = cell ? lines.replace(/^\n+|\n+$/g, "").replace(/[ \t]*\n+[ \t]*/g, " ") : lines;
+    if (text) typeText(text);
+  };
+  const drop = useEffectEvent((event: InputEvent) => {
+    const at = event.getTargetRanges()[0];
+    if (event.inputType !== "insertFromDrop" || !at) return;
+    event.preventDefault();
+    document.getSelection()?.collapse(at.startContainer, at.startOffset);
+    putText(event.dataTransfer?.getData("text/plain"));
+  });
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const heard = (event: InputEvent) => drop(event);
+    element.addEventListener("beforeinput", heard);
+    return () => element.removeEventListener("beforeinput", heard);
+  }, [readOnly]);
   // A link can be dragged, and in one Firefox puts the caret at the start of
   // its text wherever the click is, and selects nothing.
   useLayoutEffect(() => { ref.current?.closest('a')?.setAttribute('draggable', 'false'); });
@@ -501,11 +521,7 @@ function EditableText(props: {
       }}
       onPaste={(event) => {
         event.preventDefault();
-        const pasted = event.clipboardData.getData("text/plain").replace(/\r\n?/g, "\n");
-        // A cell is one line of the note: pasted lines join with a space, and
-        // the line break a spreadsheet puts after a copied cell goes.
-        const text = cell ? pasted.replace(/^\n+|\n+$/g, "").replace(/[ \t]*\n+[ \t]*/g, " ") : pasted;
-        if (text) typeText(text);
+        putText(event.clipboardData.getData("text/plain"));
       }}
       style={{
         cursor: "text",

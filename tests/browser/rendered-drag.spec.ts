@@ -1,0 +1,260 @@
+import { expect, test, type Locator, type Page } from "./fixtures.ts"
+import { fakeSupabase, person, signedIn } from "./fake-supabase.ts"
+import { clickAt, expectNoErrors, frameOf, openHarness, point, pointIn, press, settled, source } from "./rendered-support.ts"
+import { APP_URL } from "./urls.ts"
+import { showView } from "./views.ts"
+
+// Drawings, pictures, components and words move where they are dragged, and
+// nothing dragged is ever lost, wherever on the note it is dropped.
+test.use({ serviceWorkers: "allow", viewport: { width: 1280, height: 900 } })
+test.describe.configure({ timeout: 60_000 })
+
+const DRAWING = '<Drawing src="a.excalidraw" />'
+const TABLE = "| a | b |\n| - | - |\n| one | two |"
+
+const objects = (page: Page) => frameOf(page).locator(".ProseMirror > [data-fluid-object]")
+const line = (page: Page) => frameOf(page).locator(".document-drop-cursor")
+const refused = (page: Page) => page.getByText(/^Edit not applied:/)
+async function show(page: Page, text: string) {
+  await page.evaluate((text) => window.renderedHarness.load(text, "mdx"), text)
+  await expect(frameOf(page).locator(".ProseMirror")).toHaveAttribute("contenteditable", "true")
+  await expect.poll(() => source(page)).toBe(text)
+}
+async function middle(target: Locator) {
+  const box = (await target.boundingBox())!
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+}
+/** A drag with the mouse, as a person makes it: macOS moves selected words only after a moment's hold. */
+async function drag(page: Page, from: { x: number; y: number }, to: { x: number; y: number }, over?: () => Promise<void>) {
+  await page.mouse.move(from.x, from.y)
+  await page.mouse.down()
+  await page.waitForTimeout(250)
+  for (let step = 1; step <= 6; step++) await page.mouse.move(from.x + ((to.x - from.x) * step) / 6, from.y + ((to.y - from.y) * step) / 6)
+  await over?.()
+  await page.mouse.up()
+  await settled(page)
+}
+
+async function select(page: Page, target: Locator, position?: { x: number; y: number }) {
+  await target.click(position ? { position } : {})
+  await expect(target).toHaveClass(/ProseMirror-selectednode/)
+}
+
+test("a selected drawing is dragged to where the line shows, and stays selected", async ({ page }) => {
+  const errors = await openHarness(page)
+  await show(page, `First.\n\n${DRAWING}\n\nMiddle.\n\nLast.\n`)
+  await select(page, objects(page).first())
+  await drag(page, await middle(objects(page).first()), await point(page, "Last.", 0), () => expect(line(page)).toBeVisible())
+  await expect.poll(() => source(page)).toBe(`First.\n\nMiddle.\n\n${DRAWING}\n\nLast.\n`)
+  await expect(line(page)).toHaveCount(0)
+  await expect(refused(page)).toHaveCount(0)
+  await expect(objects(page).first()).toHaveClass(/ProseMirror-selectednode/)
+  // Back up, over the first line, and typing goes on after it.
+  await drag(page, await middle(objects(page).first()), await point(page, "First.", 0))
+  await expect.poll(() => source(page)).toBe(`${DRAWING}\n\nFirst.\n\nMiddle.\n\nLast.\n`)
+  await page.keyboard.type("Then")
+  await expect.poll(() => source(page)).toBe(`${DRAWING}\n\nThen\n\nFirst.\n\nMiddle.\n\nLast.\n`)
+  expectNoErrors(errors)
+})
+
+for (const [what, block, position] of [["divider", "---", undefined], ["component", '<Note title="A">\n  Words\n</Note>', { x: 4, y: 4 }]] as const)
+  test(`a selected ${what} is dragged`, async ({ page }) => {
+    const errors = await openHarness(page)
+    await show(page, `First.\n\n${block}\n\nMiddle.\n\nLast.\n`)
+    const target = what === "divider" ? frameOf(page).locator(".ProseMirror > hr") : objects(page).first()
+    await select(page, target, position)
+    const box = (await target.boundingBox())!
+    await drag(page, position ? { x: box.x + position.x, y: box.y + position.y } : await middle(target), await point(page, "Last.", 4))
+    await expect.poll(() => source(page)).toBe(`First.\n\nMiddle.\n\nLast.\n\n${block}\n`)
+    await expect(refused(page)).toHaveCount(0)
+    expectNoErrors(errors)
+  })
+
+test("a picture among words is dragged into other words", async ({ page }) => {
+  await openHarness(page)
+  await show(page, "Words ![A](a.png) more.\n\nLast.\n")
+  const picture = frameOf(page).locator(".ProseMirror p [data-fluid-object]").first()
+  await select(page, picture)
+  await drag(page, await middle(picture), await point(page, "Last.", 2))
+  await expect.poll(() => source(page)).toBe("Words  more.\n\nLa![A](a.png)st.\n")
+  await expect(refused(page)).toHaveCount(0)
+})
+
+test("selected words are dragged, on their own and with a drawing between them", async ({ page }) => {
+  await openHarness(page)
+  await show(page, "One **two** three.\n\nLast.\n")
+  await clickAt(page, "One", 4)
+  await page.keyboard.down("Shift")
+  await clickAt(page, "One", 7)
+  await page.keyboard.up("Shift")
+  await drag(page, await point(page, "two", 5), await point(page, "Last.", 4))
+  await expect.poll(() => source(page)).toBe("One  three.\n\nLast**two**.\n")
+  await show(page, `One two\n\n${DRAWING}\n\nthree four.\n\nLast.\n`)
+  await clickAt(page, "One two", 4)
+  await page.keyboard.down("Shift")
+  await clickAt(page, "three four.", 6)
+  await page.keyboard.up("Shift")
+  await drag(page, await point(page, "One two", 5), await point(page, "Last.", 4))
+  await expect.poll(() => source(page)).toBe(`One four.\n\nLasttwo\n\n${DRAWING}\n\nthree .\n`)
+  await expect(refused(page)).toHaveCount(0)
+})
+
+test("with the copy key held, a drag leaves the drawing where it is and puts another one in", async ({ page }) => {
+  await openHarness(page)
+  await show(page, `First.\n\n${DRAWING}\n\nLast.\n`)
+  await select(page, objects(page).first())
+  const mac = await page.evaluate(() => navigator.platform.startsWith("Mac"))
+  await drag(page, await middle(objects(page).first()), await point(page, "Last.", 4), () => page.keyboard.down(mac ? "Alt" : "Control"))
+  await page.keyboard.up(mac ? "Alt" : "Control")
+  await expect.poll(() => source(page)).toBe(`First.\n\n${DRAWING}\n\nLast.\n\n${DRAWING}\n`)
+  await expect(refused(page)).toHaveCount(0)
+})
+
+test("a move leaves what is between its two places as it is", async ({ page }) => {
+  await openHarness(page)
+  const between = "* one\n* two\n\n\n{/* Only in Source. */}\n\nSetext\n------"
+  await show(page, `${DRAWING}\n\n${between}\n\nLast.\n`)
+  await select(page, objects(page).first())
+  await drag(page, await middle(objects(page).first()), await point(page, "Last.", 4))
+  await expect.poll(() => source(page)).toBe(`${between}\n\nLast.\n\n${DRAWING}\n`)
+})
+
+test("of two drawings alike, the one dragged moves, and dropped on its own place it stays", async ({ page }) => {
+  await openHarness(page)
+  const note = `First.\n\n${DRAWING}\n\nMiddle.\n\n${DRAWING}\n\nLast.\n`
+  await show(page, note)
+  await select(page, objects(page).nth(1))
+  await drag(page, await middle(objects(page).nth(1)), await point(page, "Last.", 0))
+  await expect.poll(() => source(page)).toBe(note)
+  await drag(page, await middle(objects(page).nth(1)), await point(page, "Middle.", 6), async () => { await expect(line(page)).toBeVisible() })
+  await expect.poll(() => source(page)).toBe(note)
+  await drag(page, await middle(objects(page).nth(1)), await point(page, "Last.", 4))
+  await expect.poll(() => source(page)).toBe(`First.\n\n${DRAWING}\n\nMiddle.\n\nLast.\n\n${DRAWING}\n`)
+  await expect(refused(page)).toHaveCount(0)
+})
+
+test("a drawing is dragged into a list item, and out of it", async ({ page }) => {
+  await openHarness(page)
+  await show(page, `${DRAWING}\n\n- one\n- two\n\nLast.\n`)
+  await select(page, objects(page).first())
+  await drag(page, await middle(objects(page).first()), await point(page, "one", 2))
+  await expect.poll(() => source(page)).toBe(`- one\n\n  ${DRAWING}\n- two\n\nLast.\n`)
+  const inside = frameOf(page).locator(".ProseMirror li [data-fluid-object]")
+  await drag(page, await middle(inside), await point(page, "Last.", 4))
+  await expect.poll(() => source(page)).toBe(`- one\n- two\n\nLast.\n\n${DRAWING}\n`)
+  await expect(refused(page)).toHaveCount(0)
+})
+
+const CODE = "```js\nconst a = 1\n```"
+const NOTE = '<Note title="A">\n  Words here\n</Note>'
+for (const [where, block, find] of [
+  ["a cell", TABLE, (page) => frameOf(page).locator("td").first()],
+  ["code", CODE, (page) => frameOf(page).locator(".document-code pre").first()],
+  ["a component's text", NOTE, (page) => frameOf(page).getByText("Words here", { exact: true })],
+  ["a component's title", NOTE, (page) => frameOf(page).getByRole("button", { name: "Edit Note title" })],
+] as Array<[string, string, (page: Page) => Locator]>)
+  test(`a drawing or words dropped on ${where} go beside it`, async ({ page }) => {
+    await openHarness(page)
+    await show(page, `One two three.\n\n${DRAWING}\n\nMiddle.\n\n${block}\n\nLast.\n`)
+    await select(page, objects(page).first())
+    await drag(page, await middle(objects(page).first()), await middle(find(page)))
+    const isBeside = async (what: string) => {
+      const text = await source(page)
+      return text.includes(`${what}\n\n${block}`) || text.includes(`${block}\n\n${what}`)
+    }
+    await expect.poll(() => source(page)).toMatch(/^One two three\.\n\nMiddle\./)
+    expect(await isBeside(DRAWING)).toBe(true)
+    await clickAt(page, "One", 4)
+    await page.keyboard.down("Shift")
+    await clickAt(page, "One", 7)
+    await page.keyboard.up("Shift")
+    await drag(page, await point(page, "One", 5), await middle(find(page)))
+    await expect.poll(() => source(page)).toMatch(/^One  three\.\n\nMiddle\./)
+    expect(await isBeside("two")).toBe(true)
+    await expect(refused(page)).toHaveCount(0)
+  })
+
+for (const [where, block, find, moved] of [
+  ["a cell", TABLE.replace("one", "one more here"), (page) => frameOf(page).locator("td").first(), TABLE.replace("one", "moreone here")],
+  ["a component's text", NOTE, (page) => frameOf(page).getByText("Words here", { exact: true }), NOTE.replace("Words here", "heWordsre")],
+] as Array<[string, string, (page: Page) => Locator, string]>)
+  test(`a word dragged inside ${where} moves there, and dragged out of it leaves a copy`, async ({ page }) => {
+    await openHarness(page)
+    const note = `First.\n\n${block}\n\nLast.\n`
+    /** The first word, taken by a double click. */
+    const word = async () => {
+      await show(page, note)
+      const at = await pointIn(page, find(page), 1)
+      await page.mouse.dblclick(at.x, at.y)
+      // The next press is not the third click of one series.
+      await page.waitForTimeout(700)
+      return pointIn(page, find(page), 1)
+    }
+    const at = await word()
+    await drag(page, at, { ...(await pointIn(page, find(page), 8)), y: at.y })
+    await clickAt(page, "First.", 1)
+    await expect.poll(async () => (await source(page)).replace(/\n +/g, "\n  ")).toBe(note.replace(block, moved))
+    await drag(page, await word(), await point(page, "Last.", 2))
+    await clickAt(page, "First.", 1)
+    await expect.poll(() => source(page)).toBe(note.replace("Last.", `La${where === "a cell" ? "one" : "Words"}st.`))
+    await expect(refused(page)).toHaveCount(0)
+  })
+
+test("what is dragged in from another app comes in where it is dropped, as a paste does", async ({ page }) => {
+  await openHarness(page)
+  /** A drop as the browser reports one from outside: Playwright has none. */
+  const drop = async (at: { x: number; y: number }, clip: Record<string, string>) => {
+    const frame = (await page.locator("iframe").first().boundingBox())!
+    await frameOf(page).locator(".ProseMirror").evaluate((editor, { x, y, clip }) => {
+      const data = new DataTransfer()
+      for (const [type, value] of Object.entries(clip)) data.setData(type, value)
+      const target = document.elementFromPoint(x, y) ?? editor
+      for (const type of ["dragenter", "dragover", "drop"]) target.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, dataTransfer: data }))
+    }, { x: at.x - frame.x, y: at.y - frame.y, clip })
+    await settled(page)
+  }
+  await show(page, "First.\n\nLast.\n")
+  await clickAt(page, "First.", 2)
+  await drop(await point(page, "Last.", 4), { "text/plain": "## Heading\n\n- a\n- b" })
+  await expect.poll(() => source(page)).toBe("First.\n\nLast\n\n## Heading\n\n- a\n- b\n\n.\n")
+  await show(page, "First.\n\nLast.\n")
+  await drop(await point(page, "Last.", 2), { "text/plain": "plain words " })
+  await expect.poll(() => source(page)).toBe("First.\n\nLaplain words st.\n")
+  await drop(await point(page, "First.", 5), { "text/uri-list": "https://example.com/a", "text/plain": "https://example.com/a", "text/html": '<a href="https://example.com/a">A page</a>' })
+  await expect.poll(() => source(page)).toBe("First[A page](https://example.com/a).\n\nLaplain words st.\n")
+  await expect(refused(page)).toHaveCount(0)
+})
+
+test("in the app, one undo puts a dragged drawing back, and Save stores the move", async ({ page }) => {
+  const fake = await fakeSupabase(page), id = crypto.randomUUID()
+  const remote = fake.server.remote(person.id)
+  const note = `First.\n\n${DRAWING}\n\n${TABLE}\n\nLast.\n`, moved = `First.\n\n${TABLE}\n\nLast.\n\n${DRAWING}\n`
+  await remote.createProject(id, "Notes")
+  await remote.saveFiles(id, crypto.randomUUID(), [
+    { op: "put", path: "a.mdx", content: note },
+    { op: "put", path: "a.excalidraw", content: '{"type":"excalidraw","version":2,"elements":[],"appState":{},"files":{}}' },
+  ])
+  await signedIn(page)
+  await page.goto(new URL(`projects/${id}/a.mdx`, APP_URL).href)
+  await showView(page, "Rendered")
+  await expect(frameOf(page).locator(".ProseMirror")).toHaveAttribute("contenteditable", "true", { timeout: 15_000 })
+  const stored = async () => {
+    await press(page, "ControlOrMeta+s")
+    return fake.server.content(id, "a.mdx")
+  }
+  const drawing = objects(page).filter({ has: page.locator("figure") }).first()
+  await select(page, drawing, { x: 6, y: 6 })
+  const box = (await drawing.boundingBox())!
+  await page.mouse.move(box.x + 6, box.y + 6)
+  await page.mouse.down()
+  await page.waitForTimeout(250)
+  const to = await point(page, "Last.", 4)
+  for (let step = 1; step <= 6; step++) await page.mouse.move(box.x + 6 + ((to.x - box.x - 6) * step) / 6, box.y + 6 + ((to.y - box.y - 6) * step) / 6)
+  await page.mouse.up()
+  await expect.poll(stored).toBe(moved)
+  await press(page, "ControlOrMeta+z")
+  await expect.poll(stored).toBe(note)
+  await press(page, "ControlOrMeta+Shift+z")
+  await expect.poll(stored).toBe(moved)
+  await expect(refused(page)).toHaveCount(0)
+})
