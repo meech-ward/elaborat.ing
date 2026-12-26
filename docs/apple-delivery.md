@@ -8,8 +8,9 @@ and upgrade comparisons. Swift Lab is an isolated guest experiment.
 ## Acceptance record
 
 The [mobile preview](https://mobile-preview.elaborat.ing) runs the editor
-from `81075c9e`. The [Swift candidate](#rendering-a-long-comment-on-iphone)
-includes [comment draft recovery](#comment-drafts-when-posting-is-unavailable),
+from `81075c9e`. The [Swift candidate](#clearing-project-search)
+includes [long comments on iPhone](#rendering-a-long-comment-on-iphone),
+[comment draft recovery](#comment-drafts-when-posting-is-unavailable),
 [embedded drawings and Escape](#embedded-drawings-and-accessibility-escape),
 the [Duo changes](#duo-display-changes), the
 [previous fixes](#candidate-f447b0b7), the
@@ -31,8 +32,10 @@ support, the [Source tap fix](#source-taps-during-menu-changes) and
 The [guest update check](#updating-a-guest-workspace-and-reopening-it-offline)
 covers the web cache.
 TestFlight still distributes React Native 0.2.0 (4).
-Swift 0.3.0 (5) has a verified App Store export built from `6dfc32db`,
-including [named actions on short toolbars](#named-actions-on-short-toolbars).
+Swift 0.3.0 (5) from `85b02cd4` passed local archive verification.
+Distribution signing is pending. The previous verified App Store
+export from `6dfc32db` predates the search changes.
+Both builds include [named actions on short toolbars](#named-actions-on-short-toolbars).
 The [remaining checks](#remaining-release-checks) distinguish a simulator
 upgrade from the distributed app.
 
@@ -44,7 +47,8 @@ upgrade from the distributed app.
 - [x] Give each window a native navigation history. Check folder anchors across
   pagination, global search, external links, reordered lists and interactive Back.
 - [x] Verify project selection, categories, inline filtering, live row reordering
-  and replacing a synthetic account while search is active.
+  and replacing a synthetic account while search is active. Test
+  [clearing a pending filter](#clearing-project-search) and the search limit.
 - [x] Surface [project invitations and deletion notices](#invitations-and-deleted-projects)
   and verify recovery ZIP contents using a synthetic service.
 - [ ] Verify creation and account changes with a hosted test account.
@@ -2299,6 +2303,49 @@ SHA-256 is
 `0b0792dd3a3155e7b79ab3eaf525428a5c9e932a9833a62a4b90d869dd379954`.
 The mobile preview and the existing TestFlight distribution stayed
 unchanged during this work.
+
+### Clearing project search
+
+On iPhone, type **G** in the library fixture and clear it while Garden
+plans says Updating. The original app compared the field with the last
+page returned by WebKit. Both were empty, so it skipped the reset. When
+the delayed response arrived, only Garden plans remained. Tapping Cancel
+reproduced the same failure. [Projects](../apple/App/Projects.swift) now
+tracks the requested query until the matching page arrives. An account
+change discards that pending query.
+
+A long paste could also leave the previous rows visible. Projects and
+folder search now keep the query editable and show a length notice
+in place of those rows. Both use
+the [same limit](../apple/WorkspaceKit/Sources/WorkspaceKit/SearchLimit.swift)
+as the workbench. A globe emoji counts once. Swift and both command
+handlers accepted 200 of them and rejected one extra character.
+
+The [simulator tests](../apple/UITests/Journeys.swift) exercised the
+native search controls against a delayed account fixture and the guest
+file browser. All seven checks passed on the iPhone 16 Pro Max with
+iOS 18.6 and the iPhone 18 Pro Max with iOS 27.3. All six iPad mini
+checks passed on iPadOS 27.3, including project and file searches across
+rotation. The first iPad run looked for the phone's Cancel button in
+five tests. The corrected tests tap Clear text in the integrated toolbar.
+After the last rotation XCTest waited 60 seconds for an animation
+notification both before and after the tap. A simulator screenshot during
+the second wait showed the complete list. Recheck the response time by
+hand on iPad.
+
+Strict Swift formatting and bridge decoding passed. All 26 package tests
+passed in debug and release. TypeScript, lint on the edited tests and the
+mobile parity inventory passed. The repository suite passed 2,004 tests.
+All 13 optional D2 checks passed separately with the compiler enabled.
+The mobile suite passed 64 tests.
+
+The development-signed archive from `85b02cd4` passed the app identity,
+host and signing checks. The debug symbols match the executable. Xcode
+could not read its Apple account while the laptop was locked and had no
+local distribution certificate. [Retry the export](../apple/README.md#export-without-uploading)
+from `apple/build/archives/Elaborating-0.3.0-5-85b02cd4.xcarchive`.
+The last verified IPA is `6dfc32db`. The preview and TestFlight stayed
+unchanged.
 
 ### Remaining release checks
 
