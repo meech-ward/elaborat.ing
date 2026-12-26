@@ -2531,6 +2531,23 @@ the code can still be selected and copied. Escape selects the block, Down on
 the last line goes to the text under it and Mod-Enter to a new line there. Each
 keeps the code: undo takes it back.
 
+**Decision: text being typed in a field is part of the note.** Code goes to the
+note at each pause in its typing, and a component's text, title, strings and
+numbers when their field is left. Save, a change of view and the comment keys
+first send what the field with the keyboard holds, which until then counts as
+unsaved (`src/preview/sourceDrafts.ts`). The version of the note made with that
+text never takes the field away: while the change is text typed in one of the
+note's objects, each object on screen is the one that was in its place, whatever
+its source now is (`src/preview/islandKeys.ts`), and a note that is read-only
+only until its next version is ready keeps its fields open (`preparing`). What
+is typed meanwhile goes on in the new version. All the code typed in one stay in
+a block is one step to undo from outside it.
+
+**Decision: undo goes to what it changed.** The caret goes back to where the
+edit was made. When that was a drawing, a table or another block that holds no
+caret, or a line beside one that is gone again, the block is selected, and
+typing goes on after it. With nothing left to undo, the caret stays.
+
 **Decision: an underscore inside a word is a letter of it.** `MY_ENV_VAR` and
 addresses are typed as they are, by the same rule in the note's text and in a
 cell (`src/features/document/formattingMarks.ts`): formatting typed as marks

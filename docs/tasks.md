@@ -783,9 +783,12 @@ matters.
   text or component field that is being typed in, and say so: the text goes into
   the copy, and the keyboard is not given back. Opening the same place in the
   version taken would let typing go on.
-- Text in an open code block, callout or component field is stored once the
-  field is left, not while it is typed, so closing the page before that loses
-  it. Table cells and prose are stored as they are typed.
+- Text typed in a component, and its title and other fields, goes in the note
+  when it is saved or left. Until then the note says it is unsaved, and only
+  the browser's own question stands between closing the page and losing it.
+  Prose, table cells and code are stored as they are typed. Sending that text
+  at a pause too needs an answer for line breaks, which can make it several
+  paragraphs under the caret.
 - Under Playwright's Android profile, Enter in Source followed at once by Ctrl+S
   can lose the new line (19 of 40 runs): the key seems to reach the text after
   Save has begun. Check it on a phone with a keyboard, and take keys still on
@@ -971,8 +974,13 @@ matters.
 - Letters typed right after a click on a task's checkbox in a note's Rendered
   view go nowhere: the checkbox has the keyboard. Put the caret in the task's
   text.
-- In a note's Rendered view, text typed in a component is saved when it is left,
-  and Escape there takes it back. A table cell and a code block keep it.
+- In a note's Rendered view, Escape in a component's text takes back what was
+  typed there since it was last saved or left. A table cell and a code block
+  keep it.
+- A code block's editor closes when its browser window loses the keyboard. Its
+  code is kept, but typing does not go on there when the person comes back.
+- Lines added to a note with Windows line ends get plain ones, so the note has
+  both kinds.
 - Paste in a note's Rendered view: pasted Markdown shows as escaped text, a
   pasted web table loses its cells, `<pre>` becomes one line of inline code,
   and in Chromium plain text that starts with blank lines, or has several in a

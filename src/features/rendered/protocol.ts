@@ -406,6 +406,8 @@ export const renderMessageSchema = z.object({
   fluid: z.optional(fluidRenderSchema),
   /** The person can read the document but not change it (a viewer, or an archived project). */
   readOnly: z.optional(z.boolean()),
+  /** It is read-only just until a newer version of it shows: what is typed in its fields waits for that one. */
+  preparing: z.optional(z.boolean()),
   /** Presentation-only focus continuity for an exact preparation handoff. */
   focusHandoff: z.optional(savedFocusHandoffSchema),
   /**
@@ -452,6 +454,7 @@ export const renderAckMessageSchema = z.strictObject({
     ),
   }),
   readOnly: z.optional(z.boolean()),
+  preparing: z.optional(z.boolean()),
   focusHandoff: z.optional(savedFocusHandoffSchema),
   authoring: z.optional(z.strictObject(authoringFields)),
 });
@@ -698,6 +701,9 @@ const frameRectSchema = z.strictObject({
 export type FrameRect = z.infer<typeof frameRectSchema>;
 
 /** Child -> parent: result or edit messages. */
+/** The edit's field is still open: one that came too late for its version of the note is sent again for the next. */
+const stillOpenField = z.optional(z.boolean());
+
 export const childMessageSchema = z.discriminatedUnion("kind", [
   z.strictObject({kind: z.literal('component-reveal-result'), session: z.string().check(z.minLength(8)),
     revision: whole, epoch: whole, request: snapshotRequestId, visible: z.boolean(), pendingLayout: z.optional(z.literal(true)), child: z.optional(snapshotId), top: whole}),
@@ -961,6 +967,9 @@ export const childMessageSchema = z.discriminatedUnion("kind", [
     value: z.string(),
     shortcut: z.optional(z.boolean()),
     caret: z.optional(whole),
+    /** Edits with the same number are one stay in a code block's editor: one step to undo. */
+    stay: z.optional(whole),
+    open: stillOpenField,
   }),
   z.object({
     kind: z.literal("prop-edit"),
@@ -974,6 +983,7 @@ export const childMessageSchema = z.discriminatedUnion("kind", [
     from: whole,
     to: whole,
     expected: z.string(),
+    open: stillOpenField,
   }),
   z.strictObject({
     kind: z.literal('component-value-edit'),
@@ -983,6 +993,7 @@ export const childMessageSchema = z.discriminatedUnion("kind", [
     slot: whole,
     prop: z.enum(['title', 'ratio']),
     value: z.string().check(z.maxLength(32_000)),
+    open: stillOpenField,
   }),
   z.object({
     kind: z.literal("edit-resource"),
@@ -1068,6 +1079,9 @@ export function staleChildMessage(kind: ChildMessage["kind"]): "status" | "drop"
       return "lost-edit";
   }
 }
+
+/** The edit comes again by itself, for the version of the note on its way. */
+export const comesAgain = (message: ChildMessage): boolean => "open" in message && message.open === true;
 
 export type CheckResult =
   { ok: true; message: ChildMessage } | { ok: false; error: string };

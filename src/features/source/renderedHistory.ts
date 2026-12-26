@@ -3,9 +3,12 @@ import type { Node as PMNode } from "prosemirror-model";
 /** Source offsets, not a second editor's history or serialized document. */
 export type SourceSelection = { anchor: number; head: number };
 export type RenderedPatchOptions = {
+  /** Edits in a row with the same group are one step to undo. */
   group?: string;
   before?: SourceSelection;
   after?: SourceSelection;
+  /** The rendered view does not show the edit yet: code typed in a block's editor shows once it is projected. */
+  unshown?: boolean;
 };
 export type SourceHistoryResult = { text: string; selection: SourceSelection };
 /**
