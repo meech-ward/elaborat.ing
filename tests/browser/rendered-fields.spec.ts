@@ -73,18 +73,18 @@ async function write(page: Page, text: string, more: string) {
   await expect(line(page, `${text}${more}`)).toBeVisible()
 }
 
-/** Hold the note's newer versions on their way to the frame, until `release`. */
-async function holdNote(page: Page) {
-  await page.addInitScript(() => {
+/** Hold the note's newer versions on their way to the frame, until `release`: whole ones, or `kind`. */
+async function holdNote(page: Page, kind = "render") {
+  await page.addInitScript((kind) => {
     if (window !== window.top) return
     const gate = { closed: false, held: [] as Array<() => void> }
     Object.assign(window, { gate })
     const send = MessagePort.prototype.postMessage as (this: MessagePort, ...args: unknown[]) => void
     MessagePort.prototype.postMessage = function (this: MessagePort, ...args: unknown[]) {
-      if (gate.closed && (args[0] as { kind?: unknown } | null)?.kind === "render") gate.held.push(() => send.apply(this, args))
+      if (gate.closed && (args[0] as { kind?: unknown } | null)?.kind === kind) gate.held.push(() => send.apply(this, args))
       else send.apply(this, args)
     }
-  })
+  }, kind)
   type Gated = Window & { gate: { closed: boolean; held: Array<() => void> } }
   return {
     close: () => page.evaluate(() => { (window as unknown as Gated).gate.closed = true }),
@@ -498,6 +498,29 @@ test("undo in a component's text says nothing of an interrupted edit when a line
   await save(page)
   await expect.poll(stored).toBe(NOTE.replace("Body", "Body line \nsecond more"))
 })
+
+for (const [field, was] of [["component's body", "Body"], ["table's cell", "cell"]] as const) {
+  test(`Save stores what was typed in a ${field} while an edit of the text beside it was on its way`, async ({ page }) => {
+    const source = NOTE.replace("Second", TABLE), held = await holdNote(page, "render-ack")
+    const { stored } = await open(page, source)
+    const target = field === "table's cell" ? note(page).getByRole("textbox", { name: "Edit prose in source" }).filter({ hasText: was }) : body(page)
+    await line(page, "End").click()
+    await press(page, "End")
+    await held.close()
+    await page.keyboard.insertText(" one")
+    await held.waiting()
+    await target.click()
+    await press(page, "End")
+    await page.keyboard.type("5")
+    await save(page)
+    // What the page is asked by then waits there.
+    await page.waitForTimeout(100)
+    await held.release()
+    await expect.poll(stored).toBe(source.replace("End", "End one").replace(new RegExp(`(?<=[ >])${was}(?=[ <])`), `${was}5`))
+    await expect(note(page).getByText("An edit was interrupted")).toHaveCount(0)
+    await expect(page.getByText(/not applied/i)).toHaveCount(0)
+  })
+}
 
 test("bold and italics from the keyboard are written in a table's cell, and leave a component's plain text alone", async ({ page }) => {
   const source = NOTE.replace("Second", "| one two | b |\n| - | - |\n| three | d |")

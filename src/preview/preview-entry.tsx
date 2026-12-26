@@ -35,7 +35,7 @@ import {
 } from "react";
 import { createRoot } from "react-dom/client";
 import { createPortal, flushSync } from "react-dom";
-import { captureSourceDrafts, finishSourceDraftRender, onSourceDraftsIdle, queueComponentValueEdit, queueRangeEdit, sendOpenField, setSourceDraftContext, settleSourceDraft, sourceDraftsBusy, takenText, type DraftRegion } from './sourceDrafts';
+import { captureSourceDrafts, finishSourceDraftRender, queueComponentValueEdit, queueRangeEdit, sendOpenField, setSourceDraftContext, settleSourceDraft, sourceDraftsBusy, takeTurnsWith, takenText, type DraftRegion } from './sourceDrafts';
 import { historyKey, holdKeyboard, leaveForHistory, returnFromHistory } from './fieldHistory';
 import { FluidEditor } from "./fluidEditor";
 import { clickToWrite } from "./blankClick";
@@ -1022,7 +1022,7 @@ async function renderDocument(pending: PendingRender): Promise<void> {
           },
           leave: (element, where) => editor.leaveObject(element, where),
         });
-        onSourceDraftsIdle(() => editor.resume());
+        takeTurnsWith(editor);
       }
       if (!fluidContent || runtimeKey !== pending.fluid.runtimeKey) {
         const modules = pending.modules ?? [];
