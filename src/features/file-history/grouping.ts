@@ -43,6 +43,11 @@ export function formatHistoryTimestamp(timestamp: string): string {
   }).format(new Date(timestamp))
 }
 
+/** Whether some of these came about while a note was edited live. Their numbers and names then need more words. */
+export function writtenLive(versions: readonly Pick<FileVersion, "origin" | "started_at">[]): boolean {
+  return versions.some(({ origin, started_at }) => Boolean(started_at) || (origin !== undefined && origin !== "save"))
+}
+
 /** What made a version other than an ordinary save, in a few words. */
 export function historyOrigin({ origin, origin_version }: Pick<FileVersion, "origin" | "origin_version">): string | null {
   if (origin === "automatic") return "Typed live"

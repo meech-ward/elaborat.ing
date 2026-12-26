@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { formatHistoryDay, formatHistoryTimestamp, groupVersions, historyAuthorName, historyAuthorNames, historyDay, historyOrigin, HISTORY_TIME_ZONE } from "./grouping"
+import { formatHistoryDay, formatHistoryTimestamp, groupVersions, historyAuthorName, historyAuthorNames, historyDay, historyOrigin, writtenLive, HISTORY_TIME_ZONE } from "./grouping"
 import type { FileVersion } from "./remote"
 
 const FILE = "10000000-0000-4000-8000-000000000001"
@@ -68,6 +68,14 @@ describe("UTC daily history", () => {
     expect(historyOrigin({ origin: "restore", origin_version: 4 })).toBe("Restored version 4")
     expect(historyOrigin({ origin: "revert", origin_version: 5 })).toBe("Undid version 5")
     expect(historyOrigin({ origin: "review" })).toBe("Accepted suggestions")
+  })
+
+  test("tells a history with live typing from one of ordinary saves", () => {
+    expect(writtenLive([])).toBe(false)
+    expect(writtenLive([{}, { origin: "save", started_at: null }])).toBe(false)
+    expect(writtenLive([{}, { origin: "review", started_at: null }])).toBe(true)
+    // Typed live, and then saved by hand.
+    expect(writtenLive([{ origin: "save", started_at: "2026-11-12T10:00:00Z" }])).toBe(true)
   })
 
   test("names everyone who typed in a version, whoever typed last first", () => {

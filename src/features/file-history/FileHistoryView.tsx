@@ -11,7 +11,7 @@ import { byteLength } from "../project-storage/model"
 import { editorLanguageForPath } from "../workbench/session"
 import type { WorkspaceFileRef } from "../workbench/workspaceStore"
 import type { FileHistoryViewProps } from "./context"
-import { formatHistoryDay, formatHistoryTimestamp, groupVersions, historyAuthorNames, historyOrigin, HISTORY_TIME_ZONE } from "./grouping"
+import { formatHistoryDay, formatHistoryTimestamp, groupVersions, historyAuthorNames, historyOrigin, writtenLive, HISTORY_TIME_ZONE } from "./grouping"
 import { SupabaseFileHistoryRemote, type DeletedFile, type FileHistoryAuthor, type FileHistoryPage, type FileHistoryRemote, type FileVersion, type FileVersionContent } from "./remote"
 import { recoverDeletedVersion, restoreBlocked, restoreVersion } from "./restore"
 
@@ -65,6 +65,7 @@ export function FileHistoryView({ workspace, projectId, path, compact, readOnly,
   const [current, setCurrent] = useState<WorkspaceFileRef | undefined>()
   const [authors, setAuthors] = useState<FileHistoryAuthor[]>([])
   const [authorsFailed, setAuthorsFailed] = useState(false)
+  const [byAgents, setByAgents] = useState<ReadonlySet<number>>(new Set())
   const [problem, setProblem] = useState<string | null>(null)
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading")
   const [attempt, setAttempt] = useState(0)
@@ -130,6 +131,14 @@ export function FileHistoryView({ workspace, projectId, path, compact, readOnly,
   }, [workspace, baseline])
 
   const days = page ? groupVersions(page.versions, page.previous) : []
+  const live = writtenLive(page?.versions ?? [])
+  useEffect(() => {
+    if (!live || !remote || !fileId) return
+    let active = true
+    // Asked again with more versions. Without an answer the names stay as they are.
+    void remote.agentVersions(projectId, fileId).then(versions => { if (active) setByAgents(new Set(versions)) }, () => {})
+    return () => { active = false }
+  }, [live, remote, projectId, fileId, page])
   const latest = page?.versions.reduce((version, row) => Math.max(version, row.version), 0)
   const baselineVersion = page?.versions.find(version => version.version === baseline?.server?.version) ?? page?.versions[0]
   let blocked = baselineVersion ? restoreBlocked(current, baselineVersion, readOnly, isDirty(current?.path ?? path)) : "This file has not synced yet."
@@ -178,7 +187,9 @@ export function FileHistoryView({ workspace, projectId, path, compact, readOnly,
         <SheetClose render={<Button variant="ghost" size="icon" className="ml-auto" aria-label="Close version history" />}><X aria-hidden="true" /></SheetClose>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4">
-        <SheetDescription className="mb-3 break-all">{current?.path ?? path}. Days and timestamps use {HISTORY_TIME_ZONE}. {page?.versions.some(version => version.started_at) ? "Text typed live is saved as it grows, in versions of up to ten minutes." : "Every underlying save is kept."}</SheetDescription>
+        <SheetDescription className="mb-3"><span className="break-all">{current?.path ?? path}</span>. Days and timestamps use {HISTORY_TIME_ZONE}. {live
+          ? "Text typed live is saved as it grows, in versions of up to ten minutes. Version numbers count the changes in the whole project, so some are missing here."
+          : "Every underlying save is kept."}</SheetDescription>
         {deleted ? <>
           <p className="mb-3 text-xs text-muted-foreground">Deleted in version {deleted.version}. Recover a saved version as a new file. Previous sharing and discussions stay with the deleted file.</p>
           {!readOnly && <label className="mb-3 block text-sm">Recover to path<Input value={destination} disabled={restoring !== null || restored} onChange={event => setDestination(event.target.value)} /></label>}
@@ -199,7 +210,7 @@ export function FileHistoryView({ workspace, projectId, path, compact, readOnly,
             return <details key={day.day} open={expandedDays.has(day.day)}
               onToggle={event => { const open = event.currentTarget.open; setExpandedDays(values => toggle(values, day.day, open)) }}
               className="rounded-panel border border-border">
-              <summary className="cursor-pointer rounded-panel px-3 py-3 font-semibold focus-visible:outline-2 focus-visible:outline-ring">{formatHistoryDay(day.day)} · {day.versions.length} {day.versions.length === 1 ? "save" : "saves"}</summary>
+              <summary className="cursor-pointer rounded-panel px-3 py-3 font-semibold focus-visible:outline-2 focus-visible:outline-ring">{formatHistoryDay(day.day)} · {day.versions.length} {live ? "version" : "save"}{day.versions.length === 1 ? "" : "s"}</summary>
               {expandedDays.has(day.day) && <div className="flex flex-col gap-4 px-3 pb-3">
                 {!compact && combined}
                 <div className="flex flex-col gap-2" aria-label={`Individual saves on ${formatHistoryDay(day.day)}`}>
@@ -207,7 +218,7 @@ export function FileHistoryView({ workspace, projectId, path, compact, readOnly,
                     onToggle={event => { const open = event.currentTarget.open; setExpandedSaves(values => toggle(values, version.version, open)) }}
                     className="rounded-tool border border-border">
                     <summary className="cursor-pointer px-3 py-2 focus-visible:outline-2 focus-visible:outline-ring">
-                      <span className="font-semibold">Version {version.version}</span> · {historyAuthorNames(version, authors)} · <time dateTime={version.created_at}>{formatHistoryTimestamp(version.created_at)}</time>{historyOrigin(version) && ` · ${historyOrigin(version)}`}
+                      <span className="font-semibold">Version {version.version}</span> · {historyAuthorNames(version, authors)}{live && byAgents.has(version.version) && " (by an agent)"} · <time dateTime={version.created_at}>{formatHistoryTimestamp(version.created_at)}</time>{historyOrigin(version) && ` · ${historyOrigin(version)}`}
                     </summary>
                     {expandedSaves.has(version.version) && <div className="flex flex-col gap-3 px-3 pb-3">
                       <p className="m-0 break-all text-xs text-muted-foreground">Saved at {version.path}{version.deleted ? " (deleted)" : ""}</p>

@@ -237,6 +237,36 @@ test("a server edit after history opens conflicts instead of being overwritten b
   expect(fake.server.projects.get(id)!.files.get(PATH)!.version).toBe(revision + 1)
 })
 
+test("a note edited live says what was typed, what an agent wrote and why numbers are missing, and how to restore after it changed", async ({ page }) => {
+  const { fake, id, rows } = await openProject(page)
+  Object.assign(rows[3], { origin: "automatic", started_at: "2026-11-12T23:52:00.000Z", first_version: 4 })
+  Object.assign(rows[2], { origin: "save" })
+  await page.route("**/rest/v1/rpc/list_agent_versions", route => route.fulfill({ json: [3], headers: { "access-control-allow-origin": "*" } }))
+  const dialog = await openHistory(page)
+  await expect(dialog).toContainText("Version numbers count the changes in the whole project, so some are missing here.")
+  await expect(day(dialog, "November 12, 2026").locator(":scope > summary")).toContainText("2 versions")
+  await expect(version(dialog, 4).locator(":scope > summary")).toContainText("Typed live")
+  await expect(version(dialog, 4).locator(":scope > summary")).not.toContainText("agent")
+  await expect(version(dialog, 3).locator(":scope > summary")).toContainText("Grace and Ada (by an agent) ·")
+  // Only the path may break inside a word.
+  const breaks = await dialog.locator('[data-slot="sheet-description"]').evaluate(text => [text, text.querySelector("span")!].map(one => getComputedStyle(one).wordBreak))
+  expect(breaks).toEqual(["normal", "break-all"])
+
+  // Someone's typing arrives while the version is being restored.
+  await expand(version(dialog, 3))
+  await expect(version(dialog, 3).locator(".editor.modified")).toContainText("Intermediate save.")
+  await fake.server.remote(person.id).saveFiles(id, crypto.randomUUID(), [{ op: "put", path: PATH, content: "# Plan\n\nTyped since.\n", base_version: 4 }])
+  fake.signal(id, fake.server.projects.get(id)!.revision)
+  const restore = version(dialog, 3).getByRole("button", { name: "Restore version 3", exact: true })
+  await expect(restore).toBeDisabled({ timeout: 15_000 })
+  await expect(dialog).toContainText("This file changed since history loaded. Close and reopen history before restoring.")
+  await page.keyboard.press("Escape")
+  const again = await openHistory(page)
+  await expand(day(again, "November 12, 2026"))
+  await expand(version(again, 3))
+  await expect(version(again, 3).getByRole("button", { name: "Restore version 3", exact: true })).toBeEnabled()
+})
+
 test("a viewer can read history but cannot restore a save", async ({ page }) => {
   const { fake } = await openProject(page, true)
   const dialog = await openHistory(page)

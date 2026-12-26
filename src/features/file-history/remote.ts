@@ -62,6 +62,8 @@ export interface FileHistoryRemote {
   /** The actual previous revision, even if transaction timestamps cross midnight out of order. */
   predecessor(projectId: string, fileId: string, version: number): Promise<FileVersion | null>
   authors(projectId: string): Promise<FileHistoryAuthor[]>
+  /** The versions of the file that agents saved. */
+  agentVersions(projectId: string, fileId: string): Promise<number[]>
 }
 
 // These columns are explicitly granted in files.sql. In particular, selecting
@@ -181,5 +183,11 @@ export class SupabaseFileHistoryRemote implements FileHistoryRemote {
     z.uuid().parse(projectId)
     return z.array(RemoteMember).parse(await this.read(this.supabase.rpc("list_members", { project_id: projectId })))
       .map(({ user_id, email, name }) => ({ user_id, email, name }))
+  }
+
+  async agentVersions(projectId: string, fileId: string): Promise<number[]> {
+    z.uuid().parse(projectId)
+    z.uuid().parse(fileId)
+    return z.array(Version).parse(await this.read(this.supabase.rpc("list_agent_versions", { project_id: projectId, file_id: fileId })))
   }
 }

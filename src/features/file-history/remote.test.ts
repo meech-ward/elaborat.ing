@@ -67,6 +67,12 @@ describe("existing immutable file version reads", () => {
     expect(requests[0].searchParams.get("select")).toContain("coauthors:file_version_coauthors(user_id)")
   })
 
+  test("reads which versions agents saved", async () => {
+    const { remote, requests } = server([], url => url.pathname.endsWith("/rpc/list_agent_versions") ? Response.json([7, 3]) : undefined)
+    expect(await remote.agentVersions(PROJECT, FILE)).toEqual([7, 3])
+    expect(requests).toHaveLength(1)
+  })
+
   test("preserves every save across busy days, equal timestamps, moves, deletions, and multiple pages", async () => {
     const rows = [row(1, "2026-11-10T10:00:00Z"), ...Array.from({ length: 70 }, (_, i) => row(i + 2, "2026-11-11T10:00:00Z")), ...Array.from({ length: 250 }, (_, i) => row(i + 72, "2026-11-12T10:00:00Z", i === 249 ? { content: null, deleted: true, path: "renamed.md" } : {}))]
     const { remote, requests } = server(rows)
