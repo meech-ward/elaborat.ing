@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { baseKeymap, chainCommands } from "prosemirror-commands";
 import { Fragment, Slice, type Node as PMNode } from "prosemirror-model";
 import { liftListItem, sinkListItem, splitListItem, wrapInList } from "prosemirror-schema-list";
-import { EditorState, NodeSelection, TextSelection, type Command, type Selection, type Transaction } from "prosemirror-state";
+import { EditorState, TextSelection, type Command, type Selection, type Transaction } from "prosemirror-state";
 import { ReplaceStep } from "prosemirror-transform";
 import type { DocumentFormat } from "../document";
 import { emptyListBackspace, keepingEmptyParagraphs, liftItem, listItemBackspace, headingFrom, lineBreakEnter, nestedStartEnter, quoteStartEnter } from "./fluidCommands";
@@ -310,6 +310,33 @@ for (const format of ["md", "mdx"] as const) {
     expect((await bullet(caret(await note("Para\n\nc", format), "c", 0), "+")).text).toBe("Para\n\n+ c");
   });
 
+  test(`${format}: a number typed with a bracket at the start of a line marks only the list it makes`, async () => {
+    const number = async (n: Note, delimiter: "." | ")") => {
+      n = await type(n, `3${delimiter}`);
+      const state = EditorState.create({ doc: n.projection.doc, selection: n.selection });
+      const tr = state.tr.delete(state.selection.from - 2, state.selection.from);
+      if (delimiter === ")") tr.setMeta("fluidSyntax", { marker: ")" });
+      wrapInList(nodes.ordered_list, { order: 3 })(state.apply(tr), (next) => {
+        for (const step of next.steps) tr.step(step);
+      });
+      return (await write(n, tr)).text;
+    };
+    expect(await number(caret(await note("Para\n\nc", format), "c", 0), ")")).toBe("Para\n\n3) c");
+    expect(await number(caret(await note("Para\n\nc", format), "c", 0), ".")).toBe("Para\n\n3. c");
+    // Beside a numbered list, the new one takes the other mark. In an item it goes under the one above.
+    expect(await number(caret(await note("1) a\n\nc", format), "c", 0), ")")).toBe("1) a\n\n3. c");
+    expect(await number(caret(await note("1. a\n\nc", format), "c", 0), ")")).toBe("1. a\n\n3) c");
+    expect(await number(caret(await note("- a\n- c", format), "c", 0), ")")).toBe("- a\n\n  3) c");
+    // A bullet's mark is not a number's, nor the other way round.
+    const n = await type(caret(await note("Para\n\nc", format), "c", 0), "-");
+    const state = EditorState.create({ doc: n.projection.doc, selection: n.selection });
+    const tr = state.tr.delete(state.selection.from - 1, state.selection.from).setMeta("fluidSyntax", { marker: ")" });
+    wrapInList(nodes.bullet_list)(state.apply(tr), (next) => {
+      for (const step of next.steps) tr.step(step);
+    });
+    expect((await write(n, tr)).text).toBe("Para\n\n- c");
+  });
+
   test(`${format}: Enter or Shift+Tab on an empty middle item splits the list around an empty paragraph`, async () => {
     for (const [list, split] of [
       ["- a\n- \n- c", "- a\n\n\n\n* c"],
@@ -357,12 +384,10 @@ for (const format of ["md", "mdx"] as const) {
     // The image's edges have source offsets, as text does.
     const image = await note("Hello ![x](a.png)", format);
     expect(fluidSourceOffsetForPosition(image.projection, 8)).toBe("Hello ![x](a.png)".length);
-    // Typing over a selected image is still refused.
-    const selected = { ...image, selection: NodeSelection.create(image.projection.doc, 7) };
-    await refused(selected, (state, dispatch) => {
-      dispatch?.(state.tr.insertText("z"));
-      return true;
-    }, /protected/);
+    // Text over a selection with an image in it takes the image's place. With
+    // only the image selected, the frame types after it (`afterSelected`).
+    const selected = { ...image, selection: TextSelection.create(image.projection.doc, 5, 8) };
+    expect((await type(selected, "z")).text).toBe("Hellz");
   });
 
   test(`${format}: Enter, Tab and Shift+Tab around a code block in a list move it as written`, async () => {
@@ -399,12 +424,13 @@ for (const format of ["md", "mdx"] as const) {
       expect((await press(caret(await note(list, format), block, offset), command)).text, list).toBe(joined);
     // A fence its item's end closes would take in any line after it.
     await refused(caret(await note("- a\n  ```js\n  x\n- b", format), "b", 0), backspace, "Unsupported structural endpoint");
-    // Deleting across the code block is still refused.
-    await refused(caret(await note(fenced, format), "a", 0, undefined, 0), (state, dispatch) => {
+    // A delete from the one item's text to the end of the other's takes out the code block between.
+    const across = await press(caret(await note(fenced, format), "a", 0, undefined, 0), (state, dispatch) => {
       const b = state.doc.content.size - 3;
       dispatch?.(state.tr.delete(state.selection.from, b));
       return true;
-    }, /protected/);
+    });
+    expect(across.text).toBe("- ");
   });
 }
 
@@ -530,6 +556,18 @@ for (const format of ["md", "mdx"] as const)
     const spaced = await type(caret(await note("one\ntwo\n", format), "one\ntwo", 3), " ");
     expect(spaced.text).toBe("one&#32;\ntwo\n");
     expect((await type(spaced, "more words")).text).toBe("one more words\ntwo\n");
+    // Also where the source has a space nobody sees at that line's end, after formatting or a link too.
+    for (const [text, held, written] of [
+      ["one \ntwo\n", "one&#32;\ntwo\n", "one x\ntwo\n"],
+      ["- one\t\n  two\n", "- one&#32;\n  two\n", "- one x\n  two\n"],
+      ["> [one](a) \n> two\n", "> [one](a)&#32;\n> two\n", "> [one](a) x\n> two\n"],
+      ["> **one**\n> two\n", "> **one&#32;**\n> two\n", "> **one x**\n> two\n"],
+    ]) {
+      const n = await note(text, format);
+      const held1 = await type({ ...n, selection: TextSelection.create(n.projection.doc, TextSelection.atStart(n.projection.doc).$from.start() + 3) }, " ");
+      expect(held1.text).toBe(held);
+      expect((await type(held1, "x")).text).toBe(written);
+    }
     // Typed fast, a few keys go as one edit.
     let burst = caret(await note("one\ntwo\n", format), "one\ntwo", 3);
     for (const keys of [" ", "more ", "  ", "words"])
@@ -549,6 +587,22 @@ for (const format of ["md", "mdx"] as const)
     for (let key = 0; key < 3; key++) made = await press(made, backspace);
     expect(made.text).toBe("one&#32;\nthree\n");
     expect((await type(made, "x")).text).toBe("one x\nthree\n");
+  });
+
+for (const format of ["md", "mdx"] as const)
+  test(`${format}: a block written again in a list or a quote keeps the lines of its other text as they are`, async () => {
+    const at = async (text: string, offset: number) => {
+      const n = await note(text, format);
+      return { ...n, selection: TextSelection.create(n.projection.doc, TextSelection.atStart(n.projection.doc).$from.start() + offset) };
+    };
+    for (const [prefix, later] of [["- ", "  "], ["1. ", "   "], ["- [ ] ", "  "], ["> ", "> "], ["> - ", ">   "], ["> > ", "> > "], ["- ", "\t"], ["- ", "      "]]) {
+      const text = `${prefix}**one**\n${later}two **three**\n${later}four\n`;
+      // Typing at the end of the bold text, a letter at a time.
+      expect((await type(await at(text, 3), "xy")).text, text).toBe(text.replace("one", "onexy"));
+    }
+    // Enter in it.
+    expect((await press(await at("> **one** a\n> two\n", 1), enter)).text).toBe("> **o**\n> \n> **ne** a\n> two\n");
+    expect((await press(await at("- **one** a **b**\n  two\n", 1), enter)).text).toBe("- **o**\n- **ne** a **b**\n  two\n");
   });
 
 test("a paragraph of several lines becomes a heading of one", async () => {

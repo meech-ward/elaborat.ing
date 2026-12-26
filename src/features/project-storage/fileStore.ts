@@ -1,8 +1,11 @@
+import { editedBatch } from "./conflictCopies"
 import type { ProjectDatabase, StorageTransaction } from "./database"
 import {
   byteLength,
   canEdit,
+  companionPaths,
   contentToken,
+  isDirty,
   isValidProjectPath,
   MAX_ENTRIES,
   MAX_FILE_BYTES,
@@ -37,6 +40,10 @@ export type FileRef = {
   unsynced: boolean
   /** A save of this file was refused because the server copy changed; see the sync layer to resolve. */
   conflict: boolean
+  /** With `conflict`, what the server has in the way. */
+  conflictWith?: ConflictWith
+  /** With "moved": the name the file has on the server now. */
+  movedTo?: string
   /**
    * The server's id for the file and the version of the copy this device
    * last got from it, or null when the server has no such file yet. The id
@@ -50,6 +57,25 @@ export type StoredFile = FileRef & {
   content: string
   /** The saved copy, or null when there is none. Present so a draft can be compared or discarded. */
   savedContent: string | null
+  /** With unsaved edits: the revision of the saved copy they started from, or "" when there was none. */
+  draftRevision?: string
+}
+
+/**
+ * What a conflicted file met on the server: another version, the same version,
+ * a file made there with the name of one made here, nothing (it was deleted
+ * there), the same file under another name ("moved"), or another file or
+ * folder where it was moved or made. "gone": no longer there under its name,
+ * and this device has not heard yet whether it was deleted or moved.
+ */
+export type ConflictWith = "version" | "same" | "created" | "nothing" | "moved" | "gone" | "path"
+
+function conflictWith(file: LocalFile): ConflictWith {
+  const { pathTaken, current } = file.conflict!
+  if (pathTaken) return "path"
+  if (current === null) return file.base === null ? "nothing" : file.base.path === file.path ? "gone" : "moved"
+  if (!file.draft && current.content === file.content && (current.asset?.id ?? null) === (file.asset?.id ?? null)) return "same"
+  return file.base ? "version" : "created"
 }
 
 /** A file's two versions while its sync conflict waits for a choice. */
@@ -186,8 +212,10 @@ export class ProjectFileStore {
       revision: await savedToken(file),
       size: file.kind === "image" ? (file.draft?.asset ?? file.asset)?.byte_length ?? 0 : byteLength(content),
       draft: file.draft !== null,
+      ...(file.draft ? { draftRevision: file.draft.token ?? "" } : {}),
       unsynced: file.base === null ? saved !== null : saved !== file.base.content || file.path !== file.base.path || (file.asset?.id ?? null) !== (file.base.asset?.id ?? null),
       conflict: file.conflict !== null,
+      ...(file.conflict ? { conflictWith: conflictWith(file), ...(conflictWith(file) === "moved" ? { movedTo: file.base!.path } : {}) } : {}),
       server: file.base === null ? null : { id: file.base.id, version: file.base.version },
     }
   }
@@ -205,9 +233,10 @@ export class ProjectFileStore {
     for (const file of files) {
       const stored = await this.ref(file)
       if (!stored) continue
-      const { content: _content, savedContent: _saved, ...ref } = stored
+      const { content: _content, savedContent: _saved, draftRevision: _from, ...ref } = stored
       void _content
       void _saved
+      void _from
       refs.push(ref)
     }
     const explicit = folders.filter((folder) => folder.local).map((folder) => folder.path)
@@ -368,22 +397,30 @@ export class ProjectFileStore {
     })
   }
 
-  /** Both versions of a file whose sync conflicts, or null when it has no conflict. */
+  /**
+   * Both versions of a file whose sync conflicts, or null when it has no
+   * conflict. A diagram's three files conflict together: one of them that
+   * changed on one side only is compared too, and one that did not change is not.
+   */
   async conflictCopies(path: string): Promise<ConflictCopies | null> {
     checkPath(path)
-    const file = await this.db.transaction(this.partition, "readonly", async (tx) => {
+    return this.db.transaction(this.partition, "readonly", async (tx) => {
       await this.project(tx)
-      return tx.getFile(this.projectId, path)
+      const file = await tx.getFile(this.projectId, path)
+      if (!file) return null
+      let conflicted = file.conflict !== null
+      if (!conflicted && isDirty(file)) for (const name of companionPaths(path)) conflicted ||= Boolean((await tx.getFile(this.projectId, name))?.conflict)
+      if (!conflicted) return null
+      const theirs = file.conflict ? file.conflict.current : file.base
+      return {
+        mine: file.content,
+        theirs: theirs?.content ?? null,
+        ...(file.kind === "image" || theirs?.kind === "image" ? {
+          mineAsset: file.content !== null ? file.asset ?? null : null,
+          theirsAsset: theirs?.asset ?? null,
+        } : {}),
+      }
     })
-    if (!file?.conflict) return null
-    return {
-      mine: file.content,
-      theirs: file.conflict.current?.content ?? null,
-      ...(file.kind === "image" || file.conflict.current?.kind === "image" ? {
-        mineAsset: file.content !== null ? file.asset ?? null : null,
-        theirsAsset: file.conflict.current?.asset ?? null,
-      } : {}),
-    }
   }
 
   /** Save one file on this device. */
@@ -515,7 +552,7 @@ export class ProjectFileStore {
             ...file,
             ...(change.kind === "asset" ? { kind: "image" as const, asset: change.asset, asset_id: change.asset.id } : {}),
             content: change.kind === "asset" ? "" : change.content,
-            batch: batch ?? file.batch,
+            batch: batch ?? editedBatch(file.batch),
             // This save supersedes a draft made on the same saved copy (or one it matches).
             draft:
               file.draft && (change.kind === "asset" ? file.draft.asset?.id === change.asset.id : file.draft.content === change.content || file.draft.token === change.expectedRevision) ? null : file.draft,
@@ -543,7 +580,7 @@ export class ProjectFileStore {
             path: change.to,
             ...(change.asset ? { kind: "image" as const, asset: change.asset, asset_id: change.asset.id } : {}),
             content: change.asset ? "" : change.content ?? source.content,
-            batch: batch ?? source.batch,
+            batch: batch ?? editedBatch(source.batch),
             draft: null,
             // Moving is how a file whose path was taken on the server gets a free one.
             conflict: source.conflict?.pathTaken ? null : source.conflict,
@@ -673,6 +710,44 @@ export class ProjectFileStore {
       await tx.putFile({ ...file, path: to })
     })
     this.emit()
+  }
+
+  /**
+   * Unsaved edits follow files that moved elsewhere while they were open:
+   * the draft kept at each `from` goes onto the file now at `to`, still based
+   * on the saved copy it started from, and takes the new images only it uses.
+   */
+  async moveDrafts(moves: ReadonlyArray<{ from: string; to: string }>): Promise<void> {
+    if (!moves.length) return
+    await this.flushDrafts()
+    for (const { from, to } of moves) {
+      checkPath(from)
+      checkPath(to)
+    }
+    await this.db.transaction(this.partition, "readwrite", async (tx) => {
+      await this.project(tx)
+      const taken: Array<{ to: string; draft: NonNullable<LocalFile["draft"]> }> = []
+      for (const { from, to } of moves) {
+        const file = await tx.getFile(this.projectId, from)
+        if (!file?.draft) continue
+        taken.push({ to, draft: file.draft })
+        if (file.content === null && file.base === null) await tx.deleteFile(this.projectId, from)
+        else await tx.putFile({ ...file, draft: null })
+      }
+      for (const { to, draft } of taken) {
+        const file = await tx.getFile(this.projectId, to)
+        await tx.putFile(file
+          ? { ...file, draft: draft.content === file.content ? null : draft }
+          : { partition: this.partition, projectId: this.projectId, localId: crypto.randomUUID(), path: to, base: null, content: null, batch: null, draft, conflict: null })
+      }
+      const moved = new Map(moves.map(({ from, to }) => [from, to]))
+      for (const file of await tx.listFiles(this.projectId)) {
+        const note = file.draft?.asset?.draft_note
+        const to = note === undefined ? undefined : moved.get(note)
+        if (to !== undefined) await tx.putFile({ ...file, draft: { ...file.draft!, asset: { ...file.draft!.asset!, draft_note: to } } })
+      }
+    })
+    this.emit("unsaved")
   }
 
   async discardDraft(path: string): Promise<void> {

@@ -743,18 +743,16 @@ See the scope for exact evidence and remaining host-specific checks.
 
 - "Wide drawings and diagrams" does not widen a project image on a line of its
   own. It needs a mark on those paragraphs from the renderer, not CSS alone.
-- A drawing's or diagram's own link page has no zoom, so a very wide one is hard
-  to read on a phone.
 - A reader inside an embedded document loses their place when a reading
   setting changes: its frame is as tall as its content, so it cannot tell what
   is in the window. The outer note would have to scroll by what the embedded
   frame says its text moved (`holdReadingPlace`, `src/preview/readingPosition.ts`).
-- After a part of the app fails to download, Try again asks again only in
-  Firefox. Chromium and WebKit remember the failure until the page reloads
-  (`src/lib/moduleLoader.ts`). Seen with the shared file viewer.
+- In a chat's panel, Try again after a part of the app failed to download asks
+  again only in Firefox. Chromium and WebKit remember the failure until the
+  page reloads; the app's own page then does (`src/lib/moduleLoader.ts`), and a
+  panel, which is a frame of the chat, does not.
 - The phone apps' own Display sheet does not offer full-height drawings or wide
   code blocks, and calls the wide setting "Wide images and diagrams".
-- Two open tabs do not follow each other's appearance and reading settings.
 - Measure hosted supersession/disconnect-to-browser-cleanup timing with
   `enable_request_signal`. Keep the distinction between two database leases
   and actual provider browser overlap explicit.
@@ -770,12 +768,36 @@ See the scope for exact evidence and remaining host-specific checks.
 Found while doing other tasks; each is small or rare. Make one a task when it
 matters.
 
+- Show in the files panel which files changed in two places. The project says
+  so, and the choice shows once the file is open.
+- A file only renamed on one device and only changed on another still asks whose
+  version to keep. Both changes could be kept without asking: the text changed
+  here, under the name it has there.
+- A copy of this device's version that found no room in a full project waits on
+  the device. The project says so once each time it is opened, and the files
+  panel does not mark the file.
+- A key pressed in Rendered in the few milliseconds between the end of a
+  conflict choice and the frame showing the version taken is refused, with a
+  notice. The frame would have to hold its input until the new version is in.
+- In Rendered, Keep theirs and Keep both close a code block, table cell, callout
+  text or component field that is being typed in, and say so: the text goes into
+  the copy, and the keyboard is not given back. Opening the same place in the
+  version taken would let typing go on.
+- Text typed in a component, and its title and other fields, goes in the note
+  when it is saved or left. Until then the note says it is unsaved, and only
+  the browser's own question stands between closing the page and losing it.
+  Prose, table cells and code are stored as they are typed. Sending that text
+  at a pause too needs an answer for line breaks, which can make it several
+  paragraphs under the caret.
+- Under Playwright's Android profile, Enter in Source followed at once by Ctrl+S
+  can lose the new line (19 of 40 runs): the key seems to reach the text after
+  Save has begun. Check it on a phone with a keyboard, and take keys still on
+  their way before a save.
+- Keep theirs and Keep both now do the same: both keep the other version in
+  the file and leave a copy of this device's. Remove one when no supported
+  app's tests use it.
 - On a computer, a day's combined comparison in a file's version history still
   moves the saves below it as it loads. On a phone it comes after them.
-- Return MDX syntax diagnostics to agents from note-writing tools. Saves
-  currently accept invalid MDX, and ordinary note preview failures do not
-  reach the model. Cover replacement, append and atomic batch writes with
-  the app's syntax rules, including literal `<` and `{` in prose.
 - Investigate multiline composition insertion in Firefox's Source editor.
   Playwright's `keyboard.insertText` can insert the same text twice after
   returning from Rendered: one caret, a composition end followed by an
@@ -790,24 +812,12 @@ matters.
   shown; the global error event currently reports that shown tree's epoch.
   Keep late background errors from revoking a newer healthy projection.
 
-- Consider an explicit local sign-out and account-switch flow. The current
-  Sign out action uses Supabase's default global scope, which signs out
-  other devices too. Cover session scope and account switching with tests
-  so a reviewer account can be used without revoking personal sessions.
 - Investigate intermittent browser checks: the animated image's
   reduced-motion Play/Pause check passed on retry during the sharing release,
   and `typing-errors.spec.ts`'s press of Canvas right after typing JSON that
   is not a drawing failed once under parallel load (it passed 16 runs alone).
   Keep the assertions and use their traces to distinguish readiness races from
   application regressions.
-- Under Bun 1.3.10 on a Mac, Shiki does not read end-of-line JavaScript
-  comments as comments, so their annotations (`// [!code focus]`) are ignored
-  and `codeHighlight.test.ts`'s "comment annotations highlight ranges, focus
-  and show diffs without changing input" fails every time; under the pinned
-  Bun 1.4.2, as on CI, it passes. If it fails under Bun 1.4, preserve the
-  annotation assertions and find why before changing Shiki's regex engine or
-  tokenization budget.
-
 - The chat-card build audit retains its original direct `eval`, `new Function`
   and request checks, now ignoring JavaScript literals and comments. A broader
   audit should first handle the bundled UMD global-detection fallbacks: bare
@@ -848,16 +858,10 @@ matters.
   elsewhere could still be lost before the browser reports that click:
   `adoptDOMCaret` in `src/preview/fluidEditor.ts` leaves node selections
   alone. Not reproduced.
-- If the first click into a note is reported more than 20 ms late,
-  ProseMirror's check after focus writes the old selection back over it; the
-  workaround catches up only when keys were pressed since focus.
 - A code fence typed at the end of a note whose source ends in a line break
   leaves an empty line above the new code block in Rendered.
   `codeFenceFromParagraph` in `src/features/rendered/fluidProjection.ts` could
   drop the extra line break as `componentFromParagraph` does.
-- Every Document inserted in a note is titled "Details", because the catalog's
-  template says so. Without a title its header shows the file's path
-  (`src/preview/DocumentEmbed.tsx`), which says more.
 - A delete or a format change in a note's Rendered view that leaves italics
   or bold ending in a quote or other punctuation right before a letter writes
   that letter as a numeric reference (`*"*&#116;hese`, `**(two)**&#116;hree`):
@@ -866,10 +870,6 @@ matters.
 - A delete in a note's Rendered view from plain text into italics that leaves
   them starting with a space writes it as a reference (`*&#32;italic*`), which
   holds it exactly; ` *italic*` would read better.
-- Enter at the start of a later paragraph of a quote whose earlier paragraph
-  spans several lines now writes the empty paragraph between the two quotes
-  (`> one\n> two\n\n\n\n> three`), but no test covers it. Add one through
-  `prepareFluidTransaction`, in md and mdx.
 - In a note's Rendered view, Enter right before a space inside italics or
   bold writes the space as a reference (`*&#32;two*`), which holds it exactly;
   `*two*` would read better, but the editor would then take a document
@@ -880,9 +880,6 @@ matters.
   "Rejected stale view request; source has changed." (`onError` in
   `src/features/rendered/RenderedEditor.tsx`); the plain "Edit not applied:"
   notice is for edits.
-- Switching a note from Source or Rendered to Split doesn't carry the caret
-  or the text at the top to the pane that appears, as switching between
-  Source and Rendered does (WorkspaceSession's `showMode`).
 - An edit that would move a multi-line island (a code block, a component) in
   a quoted list, or in a list item indented with a tab, is refused:
   `islandCopy` (`src/features/rendered/fluidProjection.ts`) has no exact copy
@@ -903,17 +900,6 @@ matters.
   `- alpha\n\n  - beta\n\n- gamma` becomes `alpha\n\n- beta\n- gamma`, since
   the style comes from the one-item nested list. Keep it loose when the
   original list was.
-- A line break inside bold or italics is written by closing the formatting
-  around it (`**alpha**\\\n**bravo**`, `inlineSource` in
-  `fluidProjection.ts`), where `**alpha\\\nbravo**` reads back the same. A
-  line break has no formatting either, so Shift+Enter inside a link that
-  spans a soft line break makes two links.
-- **Done.** Typing in Rendered preserves soft line breaks entered in Source,
-  including inside bold text. Chromium and Firefox saved and reopened the
-  original newline. Browser checks also cover CRLF, explicit hard breaks,
-  multiline plain-text paste and formatted HTML paste.
-- Typing right after a soft line break that has a space before it can make
-  it a hard break, and the edit is refused.
 - After a held line break (Shift+Enter at the end of a line), Home, PageUp
   and the arrow keys with Alt, Ctrl or Meta take the break out, then move from
   the end of the line above.
@@ -921,21 +907,6 @@ matters.
   quote (HTML, a table, JSX, math) beside a paragraph in a list item writes a
   blank line between them, which makes the list loose (`followsTightly` in
   `fluidProjection.ts`).
-- Bold, italics or strikethrough over a selection that includes an inline
-  island (an image, a component) is refused by the range check on format
-  steps. Decide whether formatting may be written around islands; if so,
-  allow it in `prepareFluidTransaction`, with tests.
-- Pasting text that ends in a space and a `#` at the end of an ATX heading
-  (`x #`) is refused: `encodeProseText` (`src/features/document/index.ts`)
-  escapes a block marker only at the start of an inserted string, so the `#`
-  reads as the heading's closing sequence. Escape a trailing `#` run after a
-  space when an insert ends a heading; the frame's `#` exception in
-  `typedTogether` can then go.
-- Two Ctrl+Z presses with no wait between them in Rendered can drop the
-  second undo (about 1 run in 4): `FluidEditor` posts the second
-  `fluid-history` before the first one's reset render arrives, with the old
-  epoch, and the app ignores it. Hold history requests in the frame until the
-  reset arrives, or let the app take one from the epoch it just replaced.
 - In Chromium, Home or ArrowLeft before an image at the start of a line puts
   the caret inside the image island's hidden controls, so typing there does
   nothing. Keep the caret out of an island's inactive controls in the frame.
@@ -955,17 +926,16 @@ matters.
   the regions in a registry in the frame, and give the controls of Counter,
   Callout and custom components a slot selector that ignores offsets, which
   they need only to commit.
-- In a note's Rendered view, a selection of text that includes a drawing, table
-  or component cannot be deleted or typed over, and one inside a list or a quote
-  cannot be deleted. The notice says to change it in Source. Decide whether a
-  whole selection should go, as one undo step.
-- In a note's Rendered view, Enter at the end of a second paragraph of a list
-  item that has a nested list under it is refused.
-- Letters typed right after a click on a task's checkbox in a note's Rendered
-  view go nowhere: the checkbox has the keyboard. Put the caret in the task's
-  text.
-- In a note's Rendered view, text typed in a component is saved when it is left,
-  and Escape there takes it back. A table cell and a code block keep it.
+- In a note's Rendered view, a drawing, table, component or code block cannot be
+  cut, alone or in a selection: a copy holds only its place. Put its source on
+  the clipboard, so that it can be copied, cut and pasted.
+- In a note's Rendered view, Escape in a component's text takes back what was
+  typed there since it was last saved or left. A table cell and a code block
+  keep it.
+- A code block's editor closes when its browser window loses the keyboard. Its
+  code is kept, but typing does not go on there when the person comes back.
+- Lines added to a note with Windows line ends get plain ones, so the note has
+  both kinds.
 - In a note's Rendered view, a link with inline code or a line break in its
   words cannot be edited there, only opened: the editor holds it in parts. Two
   links side by side that go to the same place are edited as one.
@@ -977,16 +947,10 @@ matters.
   pasted web table loses its cells, `<pre>` becomes one line of inline code,
   and in Chromium plain text that starts with blank lines, or has several in a
   row, is refused whole. Fix the refusal first.
-- In a note's Rendered view, `## ` typed in front of a heading's words, `[ ] `
-  in a plain paragraph, `1) ` and `# ` in a list item stay as typed. They could
-  be shortcuts too.
 - In a note's Rendered view, bold beside italics that end in punctuation, with
   no space between (`**a?***b*`), refuses some edits at the place they touch.
-- Enter at the end of a note whose source ends in a line break drops that line
-  break, and a line added above the first block leaves blank lines at the top.
-  Only Source shows it.
-- Pasting text with line breaks into a table cell is refused, as a cell is
-  one line of the note; the frame could turn the line breaks into spaces.
+- A line added above a note's first block leaves blank lines at the top of its
+  source. Only Source shows it.
 - After an image is inserted, and after a reload straight into Rendered, the
   workbench reads the pixels after the note's first render, so the picture
   still pushes the note down when they come: a whole render carries sizes
@@ -994,11 +958,6 @@ matters.
   preview over with the edit, keep previews across a reload, or give sizes
   from the image file's metadata (`WorkspaceSession.tsx`,
   `RenderedEditor.tsx`).
-- When `WorkspaceSession`'s image effect fails (for example
-  `parseImageReferences` throws on MDX that does not parse while Source is
-  typed in), it gives the rendered view an empty image set, and the frame's
-  pictures go, keeping their boxes, until the note parses again. Keep the
-  last pixels instead.
 - An embedded document's header gets its Open separately and Save document
   buttons only at the first expansion, which reflows the header row
   (`src/preview/DocumentEmbed.tsx`).
@@ -1063,10 +1022,6 @@ matters.
   `RenderedEditor` with it, once more after each one. Place the threads in a
   child that the deferral renders alone, or keep the comments prop the same
   while the marks are.
-- Once Rendered has shown, its hidden editor keeps projecting every Source
-  keystroke (`RenderedEditor`'s projection effect does not check `active`),
-  so typing in Source compiles the note three times a key. Pause the
-  projection while it is hidden, and project once when it shows.
 - Keys typed in Rendered while an edit is being checked wait in the frame, as
   one edit, until the app answers, so a forced reload or a crash loses them
   (leaving a note with unsaved changes asks first). Flush them on `pagehide`,
@@ -1077,14 +1032,6 @@ matters.
   other paragraph. Rebase waiting rendered edits over a Source change, and
   leave a focused Source editor's selection alone (`applyExternalPatches` in
   `src/features/source/MonacoSourceEditor.tsx`).
-- An embedded document's unsaved draft has no unsaved marker in the explorer
-  when the document has no tab of its own: `ExplorerTree`'s `isDirty` reads
-  only the tabs. Let it also read the listed file's draft or the published
-  embed state.
-- After a remote move or deletion, an open file with unsaved edits still
-  needs explicit moved/deleted conflict recovery rather than appearing as
-  an ordinary file at its old path. Preserve the dirty recovery draft.
-  Clean note, drawing and diagram sessions no longer recreate vanished paths.
 - A Split-view click 2 px inside the source pane's right edge once raised an
   uncaught "Matching panels not found" (`SplitPanes`, next to the resize
   handle), and it did not happen again. Check the handle's hit area.
@@ -1105,6 +1052,57 @@ matters.
   as does a click by someone who can only read the note.
   `rendered-links.spec.ts` covers it in Chromium, Firefox and on a phone.
 
+- What is typed or pasted in Rendered is in the source as it is, without
+  backslashes, where Markdown reads it as text. Fewer edits are refused: bold,
+  italics, strikethrough and Heading go over a line break, formatting goes over
+  an image in a line, Code goes on a web address and on wrapped text, an emoji
+  goes beside bold text that ends in "!", and the empty line under a table takes
+  a heading or a list. Shift+Enter and formatting keep a list's indentation and a
+  quote's markers on the next line. What is written at a note's end leaves no
+  blank line and keeps the last line break. The first click into a note places the
+  caret also when the browser is late to report it; the caret went back to the top.
+  `fluidProjection.test.ts` covers the edits in md and mdx,
+  `rendered-editing.spec.ts` the typing and the click.
+
+- Rendered takes Enter at either end of a line the source wraps, and over text
+  beside one, and a space at the end of a line that already ended in one. A
+  quote or list written again keeps the lines of its other text as they are:
+  Enter in a wrapped quote with bold text was refused, and each letter typed at
+  the end of bold text in a wrapped list item indented its next line further.
+  Undo and redo pressed faster than a long note is checked each take a step.
+  Text pasted into a table cell goes in as one line. The pane Split adds shows
+  the text the other one is at, and a note's pictures stay while its source does
+  not parse for a moment. `fluidLists.test.ts` covers the edits in md and mdx;
+  the rendered editing, undo, place and smoothness browser tests and
+  `images.spec.ts` cover the rest.
+
+- A note opens in Rendered when a list or a quote wraps inline code onto another
+  line, or a quote's wrapped line starts with an escaped ">". Before, it showed
+  only an error. The reader finds where each wrapped line's text starts from what
+  the parser read (`decodedBoundaries.ts`). `fluidProjection.test.ts` and
+  `rendered-editing.spec.ts` cover it.
+
+- Drawings, diagrams and images shared on their own open whole, and can be
+  zoomed and moved around. Open tabs share the appearance and reading settings.
+  Try again loads a part of the app that did not download, with its styles, and
+  a part that stays missing stops no other. The browser asks before a half-typed
+  comment or message to the assistant is lost with the page. What a person does
+  to a project stands when a list from before it arrives late, and someone
+  invited to a project again has the copy on their device back. Deleting an
+  account clears every setting its device kept. `file-sharing-display.spec.ts`,
+  `settings.spec.ts`, `library.test.ts` and `account-deletion.spec.ts` cover
+  them.
+
+- Open files follow moves and deletes made by other people, agents and other
+  devices. A moved file's tab goes to the new path with its view and unsaved
+  edits; a deleted file's tab closes, or stays as a file not saved yet when it
+  has unsaved edits. A note with suggestions the project does not have yet stays
+  put until they are settled. Edits kept on the device while a newer version was
+  saved say so when the file opens again, and Save asks first. An embedded
+  document's unsaved edits have the explorer's unsaved mark without a tab, and a
+  renamed note keeps its view. `tests/browser/followed-files.spec.ts` covers the
+  journeys; unit tests cover the stored drafts, the tabs and the follow plan.
+
 - Writing in Rendered loses fewer keys: an empty line stays open under its
   block when a newer version of the note arrives, names and addresses keep their
   underscores, a table cell keeps the keyboard after a space or formatting and
@@ -1119,6 +1117,18 @@ matters.
   own device from Display. Drawings in notes are the same size on every screen;
   they were twice as large on high-density ones. See
   [file sharing](file-sharing.md).
+
+- Sign out signs out this device only, and Settings > Account signs out the
+  others. A page that stays open looks for a new version about once an hour, and
+  the first press of Update ready now reloads into it also in the visit that
+  installed the app. `auth.spec.ts`, `settings.spec.ts` and `offline.spec.ts`
+  cover them.
+
+- Agents are told when an MDX note they saved will not render: `write_file`,
+  `save_files`, `append_to_note`, `create_and_show` and `update_and_show` name
+  the note, the place and how to write a literal `<` or `{`. The save is kept as
+  it was sent. `noteSyntax.test.ts` and each tool's own tests cover it.
+
 - Project categories can be inside each other, up to five levels. A category's
   page shows the categories in it and links back up, and New category, Move
   category, archive and restore work on whole groups. Apps from before this

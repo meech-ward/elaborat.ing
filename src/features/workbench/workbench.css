@@ -53,7 +53,7 @@ html[data-embed] .wb-app { height: 100%; }
 .wb-app [hidden] {
   display: none !important;
 }
-.wb-session > [role="alert"] {
+.wb-session > :is([role="alert"], [data-slot="alert"]) {
   flex-shrink: 0;
   max-height: 180px;
   overflow: auto;
@@ -157,36 +157,6 @@ html[data-embed] .wb-app { height: 100%; }
 .wb-move-preview { min-width: 0; }
 .wb-move-preview ul { padding-left: 1.2rem; }
 .wb-move-preview li { overflow-wrap: anywhere; }
-/* Compare a conflicted file: a wide dialog with a diff or two pictures
-above the choices. */
-.wb-compare {
-  width: min(72rem, calc(100vw - 24px));
-  max-width: none;
-  overflow-wrap: anywhere;
-}
-.wb-compare-note { margin: 0; font-size: 12px; }
-.wb-compare-pictures {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr));
-  gap: 12px;
-}
-.wb-compare-pictures figure {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-  margin: 0;
-}
-.wb-compare-pictures figcaption { font-size: 12px; font-weight: 600; }
-.wb-compare-pictures img {
-  width: 100%;
-  max-height: 50dvh;
-  object-fit: contain;
-  background: var(--bg);
-  border: 1px solid var(--panel-border);
-  border-radius: var(--radius-tool);
-}
-
 /* Phones and small landscape screens (one query sets data-compact): files
    and projects are a screen of their own, and an open file fills the screen
    with floating controls. */

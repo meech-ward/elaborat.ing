@@ -40,7 +40,7 @@ user's files through MCP, on the hosted Supabase project.
    70 pgTAP tests, passing on the hosted project.
 2. **Deploys from GitHub.** Done: `.github/workflows/deploy.yml` runs
    `supabase functions deploy --use-api`, `supabase db push`, then
-   `supabase config diff` and `supabase config push` with Supabase CLI 2.118.0,
+   `supabase config diff` and `supabase config push` with Supabase CLI 3.6.0,
    two scoped tokens and no `supabase link`, on merge to `main` (see Deploys
    in `architecture.md`). (The pull request check that fails when committed
    migrations are out of date with `supabase/schemas/` is done: the
@@ -53,9 +53,10 @@ user's files through MCP, on the hosted Supabase project.
    MCP Server block, with tools that wrap the core database functions, served
    at https://elaborat.ing/mcp through the site's Worker. A `show_file` tool
    shows a file in the chat as an MCP Apps view.
-5. **Prove it with real clients.** Done with ChatGPT: it registered itself,
-   the person consented, its Auth session carries its OAuth client id, and it
-   created and edited a project's notes and a drawing. Still to do: Claude.
+5. **Prove it with real clients (done).** ChatGPT registered itself, the person
+   consented, its Auth session carries its OAuth client id, and it created and
+   edited a project's notes and a drawing. Claude did the same work on a computer
+   and a phone ([hosted checks](platform-notes.md#hosted-checks-on-2026-12-02)).
 6. **Hybrid search (built).** Passages per heading, the documented
    `hybrid_search` function, automatic embeddings with the built-in `gte-small`
    model, a `search` function for query embeddings, and an MCP search tool.
@@ -119,7 +120,8 @@ this repository once the steps before them have landed.
 10. **Notes open in tabs, edit in source and rendered views, and save (done)**
     with drafts and conflict recovery (keep mine, keep theirs, keep both, after
     comparing the two versions: a diff for text and D2 code, pictures and
-    element counts for drawings), and leaving a project or signing out keeps
+    element counts for drawings; the version not chosen stays in the project
+    as a copy), and leaving a project or signing out keeps
     unsaved edits first. Drawings and
     diagrams got their views in steps 13 and 14, and renaming and moving came
     with step 12. The rendered view keeps its place and focus across a Source

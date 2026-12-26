@@ -215,7 +215,7 @@ test.describe("in the harness", () => {
     expect(await sent(page)).toBe(before)
     await page.keyboard.type("next line")
     await accepted(page, mark)
-    await expect.poll(() => source(page)).toBe("alpha\\\nbravo\n\n- item one\\\nnext line\n- item two\n")
+    await expect.poll(() => source(page)).toBe("alpha\\\nbravo\n\n- item one\\\n  next line\n- item two\n")
     await expect(page.getByText(NOT_APPLIED)).toHaveCount(0)
   })
 
@@ -261,7 +261,7 @@ test.describe("in the harness", () => {
     await press(page, "Shift+Enter")
     await page.keyboard.type("x")
     await accepted(page, mark)
-    await expect.poll(() => source(page)).toBe("- item one\\\nx\n- item two\n")
+    await expect.poll(() => source(page)).toBe("- item one\\\n  x\n- item two\n")
     // The letter goes; the break stays on screen, and the note has neither.
     mark = await revision(page)
     await press(page, "Backspace")
@@ -272,7 +272,7 @@ test.describe("in the harness", () => {
     mark = await revision(page)
     await page.keyboard.type("yz")
     await accepted(page, mark)
-    await expect.poll(() => source(page)).toBe("- item one\\\nyz\n- item two\n")
+    await expect.poll(() => source(page)).toBe("- item one\\\n  yz\n- item two\n")
     // Both letters out at once, then the caret leaves: the break goes too.
     mark = await revision(page)
     await press(page, "Shift+ArrowLeft", 2)

@@ -14,8 +14,8 @@ export type Revision = { session: string; revision: number }
 declare global {
   interface Window {
     frameMessages: FrameMessage[]
-    /** When enabled, the frame's edit transactions are held back from the editor. */
-    transactionGate: { enabled: boolean; held: { port: MessagePort; data: unknown }[] }
+    /** When enabled, the frame's edit transactions (with `everything`, all it sends on its port) are held back from the editor. */
+    transactionGate: { enabled: boolean; everything?: boolean; held: { port: MessagePort; data: unknown }[] }
     /** In the frame: the port the page gave it, to hear what the page sends. */
     pagePort?: MessagePort
   }
@@ -51,7 +51,8 @@ export async function recordFrameMessages(page: Page) {
         const port = this.port1
         port.addEventListener("message", (event) => {
           const data = event.data
-          if (window.transactionGate.enabled && data?.kind === "fluid-transaction") {
+          // Only what a frame says: React's scheduler has a channel of its own.
+          if (window.transactionGate.enabled && (data?.kind === "fluid-transaction" || (window.transactionGate.everything && typeof data?.kind === "string"))) {
             event.stopImmediatePropagation()
             window.transactionGate.held.push({ port, data })
             return
@@ -101,6 +102,31 @@ export const pasteText = (target: Locator, text: string) =>
     Object.defineProperty(event, "clipboardData", { value: clipboard })
     element.dispatchEvent(event)
   }, text)
+
+/**
+ * Hold back what tells the editor in the frame that the selection changed, as
+ * Chromium can until after the next keys, until the function it gives is called.
+ */
+export async function holdSelection(page: Page): Promise<() => Promise<void>> {
+  const body = frameOf(page).locator("body")
+  await body.evaluate(() => {
+    const held = { on: true, any: false }
+    window.addEventListener(
+      "selectionchange",
+      (event) => {
+        if (!held.on) return
+        held.any = true
+        event.stopPropagation()
+      },
+      true,
+    )
+    ;(window as unknown as { releaseSelection: () => void }).releaseSelection = () => {
+      held.on = false
+      if (held.any) document.dispatchEvent(new Event("selectionchange"))
+    }
+  })
+  return () => body.evaluate(() => (window as unknown as { releaseSelection: () => void }).releaseSelection())
+}
 
 /** Wait for the frame to acknowledge a revision newer than `mark` in the same session. */
 export async function accepted(page: Page, mark: Revision) {

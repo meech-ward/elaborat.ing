@@ -146,8 +146,13 @@ test.describe("in a note", () => {
     ["## Plan", "## Plan"],
     ["- one", "- one"],
     ["1. one", "1. one"],
+    ["1) one", "1) one"],
     ["> said", "> said"],
     ["- [ ] do", "- [ ] do"],
+    ["[ ] do", "- [ ] do"],
+    ["[] do", "- [ ] do"],
+    ["[x] done", "- [x] done"],
+    ["> [ ] do", "> - [ ] do"],
   ] as const) {
     test(`"${typed}" typed on the new line is Markdown`, async ({ page }) => {
       await show(page, `${TABLE}\n`)
@@ -157,6 +162,26 @@ test.describe("in a note", () => {
       await expect(refused(page)).toHaveCount(0)
     })
   }
+
+  test("marks typed in front of a heading's words, or on a heading with none, set its level", async ({ page }) => {
+    const heading = (level: number) => frameOf(page).getByRole("heading", { level })
+    await load(page, "# Plan *now* or not\n\nBody.\n", "mdx", "Body.")
+    await heading(1).click()
+    await press(page, "Home")
+    await page.keyboard.type("### ")
+    await expect(heading(3)).toHaveText("Plan now or not")
+    await page.keyboard.type("The ")
+    await expect.poll(() => source(page)).toBe("### The Plan *now* or not\n\nBody.\n")
+    // Marks further on are text.
+    await press(page, "End")
+    await page.keyboard.type(" # 1")
+    await expect.poll(() => source(page)).toMatch(/^### The Plan \*now\* or not \\?# 1\n/)
+    await show(page, `${TABLE}\n`)
+    await clickUnder(page)
+    await page.keyboard.type("# ## Later")
+    await expect.poll(() => source(page)).toBe(`${TABLE}\n\n## Later\n`)
+    await expect(refused(page)).toHaveCount(0)
+  })
 
   test("Enter after a heading goes to the empty line under it", async ({ page }) => {
     const note = "# Title\n\n\n\nBody.\n"

@@ -1,22 +1,24 @@
 import { useEffect, useState } from "react";
 import { Banner } from "@/features/design-system";
 import type { ImageAsset } from "@/features/images/types";
-import type { ConflictChoice } from "@/features/project-storage/sync";
+import type { ConflictChoice, ConflictResolution } from "@/features/project-storage/sync";
 import { ConflictBanner } from "./ConflictBanner";
+import type { DocumentConflict } from "./conflictWords";
 import type { WorkspaceStore } from "./workspaceStore";
 
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 /** Image files keep their resolution feedback and cached previews in their own chunk. */
-export function ImageConflictBanner({ path, client, draft, onResolveConflict }: {
+export function ImageConflictBanner({ path, conflict, client, draft, onResolveConflict }: {
   path: string;
+  conflict: DocumentConflict;
   client: Pick<WorkspaceStore, "readConflict" | "readImageAsset">;
   draft: boolean;
-  onResolveConflict?: (choice: ConflictChoice) => Promise<void>;
+  onResolveConflict?: (choice: ConflictChoice) => Promise<ConflictResolution | void>;
 }) {
   const [notice, setNotice] = useState<string | null>(null);
   return <div className="px-4">
-    {onResolveConflict ? <ConflictBanner name={path.split("/").at(-1) ?? path} path={path} client={client}
+    {onResolveConflict ? <ConflictBanner name={path.split("/").at(-1) ?? path} path={path} conflict={conflict} client={client}
       compareAs={{ kind: "custom", description: "The image on the server and on this device. Choose which version to keep.", render: copies => <div className="wb-compare-pictures">
         <ImageComparison asset={copies.theirsAsset} readImageAsset={client.readImageAsset} caption="On the server" />
         <ImageComparison asset={copies.mineAsset} readImageAsset={client.readImageAsset} caption="On this device" />

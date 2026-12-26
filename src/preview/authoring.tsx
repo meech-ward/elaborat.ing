@@ -12,7 +12,7 @@ import { blockFiles, ordinary } from "../features/rendered/blockOptions";
 import type { ParentMessage, RenderMessage } from "../features/rendered/protocol";
 import { EditableCodeFence } from '../features/rendered/codeFence';
 import { hasFormatting } from '../features/document/formattingMarks';
-import { captureSourceDraft, getSourceDraft, queueRangeEdit, restoreSourceDraft, startSourceDraft, writtenText } from './sourceDrafts';
+import { addCodeRegion, captureSourceDraft, drawingSourceDrafts, getSourceDraft, goingSourceDraft, onSendField, queueRangeEdit, restoreSourceDraft, sendField, sendOpenField, startSourceDraft, writtenText } from './sourceDrafts';
 import { useReadOnly } from './readOnly';
 import { postToParent as post } from './parentPort';
 import { imageFilePayloads } from '../features/images/transport';
@@ -58,6 +58,8 @@ let objectHooks: {
 export function setObjectHooks(hooks: typeof objectHooks) {
   objectHooks = hooks;
 }
+/** Undo the note's last edit, asked for from a field with nothing typed in it to undo. */
+export const undoInNote = () => objectHooks.history("undo");
 /** The page's answer to an edit a text sent itself (not through the draft store) that changed nothing or was refused. */
 type DirectEditSettled = Extract<ParentMessage, { kind: "edit-settled" }>;
 type DirectEditTarget = DirectEditSettled["target"];
@@ -178,6 +180,10 @@ export function SourceLeaf(props: {
     />
   );
 }
+/** How long a pause in the typing of code is before the note gets it. */
+const CODE_PAUSE_MS = 350;
+/** How many times a code block's editor was opened. */
+let stays = 0;
 /** Compiler-only component: source ownership is revalidated in the parent. */
 export function SourceCode(props: { from: number; to: number; expected: string; value: string; language: string }): ReactNode {
   const { session, revision, metadata } = useSyncExternalStore(subscribe, getAuthoringContext);
@@ -191,25 +197,65 @@ export function SourceCode(props: { from: number; to: number; expected: string; 
     startSourceDraft(props, "", props.value);
     return true;
   });
-  const openMade = (element: HTMLTextAreaElement) => {
-    restoreSourceDraft(element);
-    const typed = objectHooks.typed();
-    if (!typed) return;
-    element.setRangeText(typed, element.selectionStart, element.selectionEnd, "end");
-    captureSourceDraft(element);
+  const { from, to, expected, value } = props;
+  useLayoutEffect(() => addCodeRegion({ from, to, expected, baseline: value }), [from, to, expected, value]);
+  // The code's editor while it is open. It outlives the versions of the note
+  // made with what is typed in it, which are one step to undo: its `stay`.
+  const editor = useRef<{ element: HTMLTextAreaElement; stay: number; composing: boolean } | null>(null);
+  const timer = useRef<number | undefined>(undefined);
+  /** The code goes to the note as it is now, unless it is there or on its way. */
+  const send = () => {
+    window.clearTimeout(timer.current);
+    timer.current = undefined;
+    const open = editor.current;
+    if (!open || open.composing) return;
+    const typed = open.element.value;
+    if (typed === (goingSourceDraft({ from, to, expected }) ?? value)) return;
+    queueRangeEdit({ kind: "prose-edit", session, revision, from, to, expected, value: typed, stay: open.stay });
   };
-  return <EditableCodeFence value={props.value} language={props.language} sourceRegion={props} readOnly={readOnly}
-    onUndo={made ? () => objectHooks.history("undo") : undefined}
+  const sendSoon = (element: HTMLTextAreaElement) => {
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => sendField(element), CODE_PAUSE_MS);
+  };
+  const typedIn = (element: HTMLTextAreaElement, composing = false) => {
+    captureSourceDraft(element);
+    if (editor.current) editor.current.composing = composing;
+    if (composing) window.clearTimeout(timer.current);
+    else sendSoon(element);
+  };
+  const opened = (element: HTMLTextAreaElement) => {
+    editor.current = { element, stay: ++stays, composing: false };
+    onSendField(element, send);
+    restoreSourceDraft(element);
+    const typed = made ? objectHooks.typed() : "";
+    if (typed) element.setRangeText(typed, element.selectionStart, element.selectionEnd, "end");
+    if (element.value !== value) typedIn(element);
+  };
+  useLayoutEffect(() => {
+    if (editor.current) onSendField(editor.current.element, send);
+  });
+  // A new version of the note, by this editor's edit or another: what the
+  // editor holds and the note has not goes next.
+  useLayoutEffect(() => {
+    const open = editor.current;
+    if (open && !open.composing && open.element.value !== value && timer.current === undefined) sendSoon(open.element);
+  }, [revision, value]);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const draft = getSourceDraft(props, value);
+  return <EditableCodeFence value={value} language={props.language} sourceRegion={props} readOnly={readOnly}
+    onUndo={made ? () => {
+      sendOpenField();
+      objectHooks.history("undo");
+    } : undefined}
     onLeave={(element, where) => objectHooks.leave(element, where)}
-    draft={getSourceDraft(props)} onEditorInput={captureSourceDraft} onEditorMount={made ? openMade : restoreSourceDraft} onCommit={value => {
-    if (value === props.value) return;
-    queueRangeEdit({ kind: 'prose-edit', session, revision, from: props.from, to: props.to, expected: props.expected, value });
-  }} />;
-}
-/** A component's text without the line breaks typed at its ends: its tag there closes on the text's own line, or the text would not be the component's. */
-function withoutOuterBreaks(text: string, was: string): string {
-  const start = /^\s*\n/.test(was) ? text : text.replace(/^[ \t]*(?:\r?\n[ \t]*)+/, "");
-  return /\n\s*$/.test(was) ? start : start.replace(/(?:[ \t]*\r?\n)+[ \t]*$/, "");
+    draft={draft?.focused ? draft : undefined} onEditorInput={typedIn} onEditorMount={opened}
+    onCommit={element => {
+      if (drawingSourceDrafts()) return;
+      captureSourceDraft(element);
+      if (editor.current) editor.current.composing = false;
+      send();
+      editor.current = null;
+    }} />;
 }
 function EditableText(props: {
   value: string;
@@ -220,6 +266,8 @@ function EditableText(props: {
 }): ReactNode {
   const ref = useRef<HTMLSpanElement>(null);
   const cell = !!props.leaf && !props.literal;
+  /** A component's text, which the drafts send (sourceDrafts.ts). */
+  const literal = props.leaf && props.literal ? { from: props.from, to: props.leaf.to, expected: props.leaf.expected } : null;
   const composing = useRef(false);
   // While an edit this text sent waits for the page's answer, it sends no
   // other. The answer is a new revision, or (for an edit that changed
@@ -292,11 +340,22 @@ function EditableText(props: {
         shortcut: action === "shortcut",
         caret,
       };
-      if (cell || (props.literal && action === 'commit')) queueRangeEdit({ kind: 'prose-edit', ...message }, value);
-      else post({ kind: 'prose-edit', ...message });
+      queueRangeEdit({ kind: 'prose-edit', ...message }, value, true);
     }
     return true;
   };
+  /** A component's text goes to the note as it is now, unless it is there or on its way: with Save's key, and when it is left. */
+  const sendLiteral = () => {
+    const element = ref.current;
+    if (!element || !literal || composing.current) return;
+    const value = element.textContent ?? "", written = writtenText(element), going = goingSourceDraft(literal);
+    if (going === undefined ? written === props.value : value === going) return;
+    captureSourceDraft(element);
+    queueRangeEdit({ kind: "prose-edit", session, revision, ...literal, value: written, caret: caretOffset(element) }, value);
+  };
+  useLayoutEffect(() => {
+    if (ref.current && props.literal) onSendField(ref.current, sendLiteral);
+  });
   /** A cell's text is sent as typed, with its formatting when the person typed the marks of some. */
   const submitCell = () => submit(cell && hasFormatting(ref.current?.textContent ?? "") && !hasFormatting(props.value) ? "shortcut" : "commit");
   const scheduleCell = () => {
@@ -321,9 +380,10 @@ function EditableText(props: {
   // its text wherever the click is, and selects nothing.
   useLayoutEffect(() => { ref.current?.closest('a')?.setAttribute('draggable', 'false'); });
   if (readOnly)
-    return <span data-source-text={`${props.from}:${props.leaf?.to ?? props.from + props.value.length}`}>{props.value}</span>;
+    return <span key="shown" data-source-text={`${props.from}:${props.leaf?.to ?? props.from + props.value.length}`}>{props.value}</span>;
   return (
     <span
+      key="edited"
       ref={ref}
       data-source-text={`${props.from}:${props.leaf?.to ?? props.from + props.value.length}`}
       data-authoring-from={props.from}
@@ -353,19 +413,21 @@ function EditableText(props: {
       }}
       onCompositionEnd={event => {
         composing.current = false;
-        if (cell) { captureSourceDraft(event.currentTarget); scheduleCell(); }
+        if (cell || props.literal) captureSourceDraft(event.currentTarget);
+        if (cell) scheduleCell();
       }}
       onBlur={event => {
         // Replacing this island can blur the old DOM during the new render.
         // Its text was already captured and rebased before replacement.
-        if (session !== context.session || revision !== context.revision) return;
+        if (drawingSourceDrafts() || session !== context.session || revision !== context.revision) return;
         // Spaces around a cell's words, and line breaks at the ends of a
         // component's text, are not in the note.
         const text = event.currentTarget.textContent ?? '';
-        const kept = cell ? writtenText(event.currentTarget) : props.literal ? withoutOuterBreaks(text, props.value) : text;
+        const kept = writtenText(event.currentTarget);
         if (kept !== text && (props.literal || kept === props.value)) event.currentTarget.textContent = kept;
         if (props.literal || cell) captureSourceDraft(event.currentTarget);
-        submitCell();
+        if (props.literal) sendLiteral();
+        else submitCell();
       }}
       onInput={(event) => {
         if (props.literal || cell) captureSourceDraft(event.currentTarget);
@@ -394,7 +456,7 @@ function EditableText(props: {
         const key = event.key.toLowerCase();
         if ((event.metaKey || event.ctrlKey) && !event.altKey && (key === "z" || key === "y") && !props.block) {
           const element = event.currentTarget;
-          if (waiting.current || (cell ? writtenText(element) : element.textContent ?? "") !== props.value) return;
+          if (waiting.current || (literal && goingSourceDraft(literal) !== undefined) || writtenText(element) !== props.value) return;
           event.preventDefault();
           clear();
           objectHooks.history(key === "z" && !event.shiftKey ? "undo" : "redo", element);
@@ -433,7 +495,7 @@ function EditableText(props: {
           clear();
           // A cell saves itself as it is typed in, so it keeps its text here too.
           if (ref.current && !cell) {
-            ref.current.textContent = props.value;
+            ref.current.textContent = (literal && goingSourceDraft(literal)) ?? props.value;
             if (props.literal) captureSourceDraft(ref.current);
           }
           ref.current?.blur();
@@ -446,7 +508,10 @@ function EditableText(props: {
         clear();
         const selection = window.getSelection();
         if (!selection?.rangeCount) return;
-        const text = event.clipboardData.getData("text/plain");
+        const pasted = event.clipboardData.getData("text/plain");
+        // A cell is one line of the note: pasted lines join with a space, and
+        // the line break a spreadsheet puts after a copied cell goes.
+        const text = cell ? pasted.replace(/^[\r\n]+|[\r\n]+$/g, "").replace(/[ \t]*[\r\n]+[ \t]*/g, " ") : pasted;
         const node = document.createTextNode(text);
         const range = selection.getRangeAt(0);
         range.deleteContents();

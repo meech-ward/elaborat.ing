@@ -1,5 +1,6 @@
 import {
   applySourcePatches,
+  blockMarkerIn,
   encodeProseText,
   type DocumentFormat,
   type DocumentSnapshot,
@@ -10,6 +11,7 @@ import {
   Step,
   StepMap,
   Transform,
+  ReplaceAroundStep,
   ReplaceStep,
   AddMarkStep,
   RemoveMarkStep,
@@ -23,11 +25,11 @@ import {
   type ComponentSlot,
   type Instrumentation,
 } from "./instrumentation";
-import { gapOffset } from "./blocks";
+import { gapOffset, lastGap } from "./blocks";
 import { decodedBoundaries } from "./decodedBoundaries";
 import { fluidSchema } from "./fluidSchema";
 import { codeFenceOpener, typedComponent } from "./fluidCommands";
-import { changeTo, markdownForm, rebaseSteps, sameMarkdownForm } from "./nearestForm";
+import { changeTo, heldBreaks, markdownForm, rebaseSteps, sameMarkdownForm } from "./nearestForm";
 import { prepareComponentEnvironment, type ComponentEnvironment } from '../document/componentModules';
 import { COMPONENT_CATALOG } from '../document/componentCatalog';
 export interface FluidIsland {
@@ -171,9 +173,17 @@ function islandCopy(text: string, from: number, to: number, column: number | nul
  * such as a paragraph's lazy line, keeps what it has.
  */
 function detached(text: string, from: number, to: number): string {
-  const start = text.lastIndexOf("\n", from - 1) + 1;
-  const prefix = text.slice(start, from).replace(/[^\s>]/g, " ");
-  const source = text.slice(from, to);
+  return withoutPrefix(text, from, text.slice(from, to));
+}
+/** What later lines of the node that starts at `from` have before it: a list marker takes up as many spaces. */
+const linePrefix = (text: string, from: number) => text.slice(text.lastIndexOf("\n", from - 1) + 1, from).replace(/[^\s>]/g, " ");
+/**
+ * `source`, from the node that starts at `from` in `text`, without that node's
+ * prefix on its later lines. In `prose`, a tab for the rest of it is only
+ * indentation too.
+ */
+function withoutPrefix(text: string, from: number, source: string, prose = false): string {
+  const prefix = linePrefix(text, from);
   if (!prefix) return source;
   return source
     .split("\n")
@@ -181,6 +191,7 @@ function detached(text: string, from: number, to: number): string {
       if (!i) return line;
       let at = 0;
       while (at < prefix.length && line[at] === prefix[at]) at++;
+      if (prose && at < prefix.length && line[at] === "\t") at++;
       return line.slice(at);
     })
     .join("\n");
@@ -580,7 +591,10 @@ export async function projectFluidSource(
       }
       node = built;
     } else return island(ast, false, pos, root, [], column);
-    nodes.push({ node, ast, from, to, pos, end: pos + node.nodeSize, root });
+    // In a quote, the parser ends a list after the blank lines under it.
+    const last = ast.type === "list" || ast.type === "listItem" ? nodes.at(-1)!.to : to;
+    const ends = /^[ \t]*\n[\s>]*$/.test(text.slice(last, to)) ? last : to;
+    nodes.push({ node, ast, from, to: ends, pos, end: pos + node.nodeSize, root });
     return node;
   };
   // One parse: the instrumentation is read from the same compile, before its
@@ -650,9 +664,9 @@ export async function projectFluidSource(
       }
       if (
         !content.length ||
-        (/(?:\r?\n){2}[ \t]*$/.test(text) && roots.at(-1)?.from !== text.length)
+        (/(?:\r?\n){2}[ \t]*$/.test(text) && roots.at(-1)?.from !== lastGap(text))
       ) {
-        const offset = text.length;
+        const offset = content.length ? lastGap(text) : text.length;
         const ast: Ast = {
           type: "paragraph",
           children: [],
@@ -798,10 +812,26 @@ export function fluidSourceOffsetForPosition(
   if (leaf) return leaf.boundaries[position - leaf.pos] ?? null;
   return islandEdge(projection, position, assoc === 1 ? "start" : "end")?.raw ?? null;
 }
-export function fluidPositionForSourceOffset(
+/**
+ * A selection in the note's source: text, or a whole block that holds no
+ * caret (a drawing, a table). Null where the source has no place for it, as
+ * on a line the note does not have yet.
+ */
+export function fluidSourceSelection(
+  projection: FluidProjection,
+  { anchor, head }: { anchor: number; head: number },
+): { anchor: number; head: number } | null {
+  const pos = Math.min(anchor, head), end = Math.max(anchor, head);
+  const block = projection.mapping.nodes.find((entry) => entry.node.isBlock && entry.node.isAtom && entry.pos === pos && entry.end === end);
+  if (block) return { anchor: block.from, head: block.to };
+  const from = fluidSourceOffsetForPosition(projection, anchor), to = fluidSourceOffsetForPosition(projection, head);
+  return from === null || to === null ? null : { anchor: from, head: to };
+}
+/** The place in the note's text nearest to `offset` in its source, and how far from it. */
+function nearestText(
   projection: FluidProjection,
   offset: number,
-): number | null {
+): { distance: number; position: number } | undefined {
   let nearest: { distance: number; position: number } | undefined;
   for (const leaf of projection.mapping.leaves) {
     for (let i = 0; i < leaf.boundaries.length; i++) {
@@ -812,7 +842,31 @@ export function fluidPositionForSourceOffset(
         nearest = { distance, position: leaf.pos + i };
     }
   }
-  return nearest?.position ?? null;
+  return nearest;
+}
+export function fluidPositionForSourceOffset(
+  projection: FluidProjection,
+  offset: number,
+): number | null {
+  return nearestText(projection, offset)?.position ?? null;
+}
+/**
+ * What undo or redo of an edit at `offset` in the source selects: the caret in
+ * the text there, or a block that holds none (a drawing, a table) when the
+ * edit was in it or right beside it, rather than text somewhere else.
+ */
+export function fluidSelectionForSourceOffset(
+  projection: FluidProjection,
+  offset: number,
+): { anchor: number; head: number } | null {
+  const text = nearestText(projection, offset);
+  let nearest = text && { distance: text.distance, anchor: text.position, head: text.position };
+  for (const { node, from, to, pos, end } of projection.mapping.nodes) {
+    if (!node.isBlock || !node.isAtom) continue;
+    const distance = Math.max(from - offset, offset - to, 0);
+    if (!nearest || distance < nearest.distance) nearest = { distance, anchor: pos, head: end };
+  }
+  return nearest ? { anchor: nearest.anchor, head: nearest.head } : null;
 }
 
 /**
@@ -833,11 +887,19 @@ export function fluidBlockPositionFrom(
   return first;
 }
 
+/**
+ * How changed text is written: with the marks the person typed. `plain` leaves
+ * punctuation as it is where Markdown may read it as itself. `afresh` writes
+ * all of a changed block's text again with its escapes, and its delimiters
+ * where Markdown reads them (`flanked`), for text the source had that would
+ * read as something else now.
+ */
+type Writing = { delimiter?: string; marker?: string; plain?: boolean; afresh?: boolean };
 function canonicalFrame(
   mark: Mark,
-  hint?: FluidSyntaxHint,
+  hint?: Writing,
 ): Pick<Frame, "mark" | "open" | "close"> {
-  const delimiter = hint && "delimiter" in hint ? hint.delimiter : undefined;
+  const delimiter = hint?.delimiter;
   const syntax = (
     {
       strong: delimiter === "__" ? ["__", "__"] : ["**", "**"],
@@ -859,6 +921,8 @@ function canonicalFrame(
   }
   throw new Error("Unsupported inline mark");
 }
+/** White space as references, which Markdown keeps where it would drop or change the characters themselves. */
+const references = (space: string) => Array.from(space, (char) => `&#${char.codePointAt(0)};`).join("");
 type SyntaxFrame = Pick<Frame, "mark" | "open" | "close">;
 /** Where in the source `frame`'s link goes, inside its own `[…](…)`; null for a link written another way. */
 function destinationIn({ to, open, close }: Frame): { from: number; to: number; angle: boolean } | null {
@@ -905,7 +969,7 @@ function linkDestinationPatch(projection: FluidProjection, { from, to, mark }: A
  * stays that way where the new one is such an address too. Where it is not
  * (a file's path), the link gets brackets, as any new link does (`inlinePatch`).
  */
-function linkAddressPatch(projection: FluidProjection, step: ReplaceStep): SourcePatch | null {
+function linkAddressPatch(projection: FluidProjection, step: ReplaceStep, hint: Writing): SourcePatch | null {
   const text = step.slice.content.childCount === 1 ? step.slice.content.firstChild! : null;
   const link = text?.isText ? text.marks.find((mark) => mark.type === fluidSchema.marks.link) : undefined;
   const frame = link && linkFrame(projection, step.from, step.to);
@@ -913,11 +977,11 @@ function linkAddressPatch(projection: FluidProjection, step: ReplaceStep): Sourc
   const { format } = projection;
   const patch = (from: number, to: number, insert: string) => ({ from, to, insert, expected: projection.text.slice(from, to) });
   if (frame.open !== "[")
-    return patch(frame.from, frame.to, encodeProseText(text.text!, format, text.marks.length > 1 ? "marks" : undefined));
+    return patch(frame.from, frame.to, encodeProseText(text.text!, format, text.marks.length > 1 ? "marks" : undefined, hint.plain));
   const place = destinationIn(frame);
   if (!place) return null;
   const label = frame.from + frame.open.length, end = frame.to - frame.close.length;
-  return patch(label, place.to, encodeProseText(text.text!, format, "brackets") + projection.text.slice(end, place.from) + destinationSource(String(link.attrs.href), place.angle));
+  return patch(label, place.to, encodeProseText(text.text!, format, "brackets", hint.plain) + projection.text.slice(end, place.from) + destinationSource(String(link.attrs.href), place.angle));
 }
 /** A delimiter `inlineSource` wrote: where in its output, and whether it opens a mark. */
 type Delimiter = { at: number; text: string; opens: boolean };
@@ -927,12 +991,20 @@ function inlineSource(
   start: SyntaxFrame[] = [],
   end: SyntaxFrame[] = [],
   preserve?: FluidProjection,
-  hint?: FluidSyntaxHint,
+  hint?: Writing,
   delimiters?: Delimiter[],
   flank = false,
+  leads?: (line: number) => string,
 ): string {
   let active = start,
-    output = "";
+    output = "",
+    line = 0;
+  /** Where the white space starts that ends the text written last. */
+  let space: number | null = null;
+  /** Lines after the first start with `leads`, or as the block's writer says. */
+  const put = (text: string) => {
+    output += leads ? text.replace(/\n/g, () => `\n${leads(line++)}`) : text;
+  };
   const write = (text: string, opens: boolean) => {
     delimiters?.push({ at: output.length, text, opens });
     output += text;
@@ -945,10 +1017,25 @@ function inlineSource(
       active[shared].mark.eq(next[shared].mark)
     )
       shared++;
+    if (space !== null && active.length > shared) output = output.slice(0, space) + references(output.slice(space));
+    space = null;
     for (let i = active.length - 1; i >= shared; i--) write(active[i].close, false);
     for (let i = shared; i < next.length; i++) write(next[i].open, true);
     active = [...active.slice(0, shared), ...next.slice(shared)];
+    return next.length > shared;
   };
+  /** The note's own text that `node` is, as it is written there. */
+  const leafOf = (node: PMNode) =>
+    node.isText
+      ? preserve?.mapping.leaves.find(
+          (leaf) =>
+            leaf.value === node.text &&
+            Mark.sameSet(
+              Mark.setFrom(leaf.frames.map((frame) => frame.mark)),
+              node.marks,
+            ),
+        )
+      : undefined;
   /**
    * The marks of child `index`, outermost first: what is open stays open, and
    * of the rest the one that goes on longest is outside. So bold inside
@@ -968,17 +1055,25 @@ function inlineSource(
   };
   content.forEach((node, _, index) => {
     if (node.type.name === "hard_break") {
-      transition([]);
-      output += "\\\n";
+      // Formatting and a link go on over a line break when the text after it has
+      // them too: in one piece in the source, or not in it yet. Code is on one line.
+      let after = index + 1;
+      while (content.maybeChild(after)?.type === node.type) after++;
+      const next = content.maybeChild(after);
+      const kept = next ? leafOf(next)?.frames : undefined;
+      const marks = next ? next.marks : end.map((frame) => frame.mark);
+      const ends = active.findIndex((frame) => frame.mark.type.name === "code" || !(kept ? (kept as SyntaxFrame[]).includes(frame) : frame.mark.isInSet(marks)));
+      transition(ends < 0 ? active : active.slice(0, ends));
+      put("\\\n");
       return;
     }
     if (node.type === fluidSchema.nodes.inline_object && preserve) {
-      // An island the note already has, as it is written there.
+      // An island the note already has, as it is written there. Code holds none.
       const known = islandEntry(preserve, node);
       transition(
         Mark.sameSet(known.node.marks, node.marks) && known.frames
           ? known.frames
-          : nested(node.marks, index).map(
+          : nested(fluidSchema.marks.code.removeFromSet(node.marks), index).map(
               (mark) =>
                 [...active, ...start, ...end].find((frame) => frame.mark.eq(mark)) ??
                 canonicalFrame(mark, hint),
@@ -989,14 +1084,9 @@ function inlineSource(
     }
     if (!node.isText)
       throw new Error("Inline mutation touches a protected object");
-    const original = preserve?.mapping.leaves.find(
-      (leaf) =>
-        leaf.value === node.text &&
-        Mark.sameSet(
-          Mark.setFrom(leaf.frames.map((frame) => frame.mark)),
-          node.marks,
-        ),
-    );
+    const original = leafOf(node);
+    // Code is on one line.
+    const code = node.marks.some((mark) => mark.type.name === "code") ? node.text!.replace(/\r\n?|\n/g, " ") : null;
     const frames =
       original?.frames ??
       nested(node.marks, index).map((mark) => {
@@ -1004,48 +1094,51 @@ function inlineSource(
           frame.mark.eq(mark),
         );
         if (known) return known;
-        if (mark.type.name === "code") {
+        if (code !== null && mark.type.name === "code") {
           const ticks = "`".repeat(
             Math.max(
               0,
               ...Array.from(
-                node.text!.matchAll(/`+/g),
+                code.matchAll(/`+/g),
                 (match) => match[0].length,
               ),
             ) + 1,
           );
           const padding =
-            /^`|`$/.test(node.text!) ||
-            (/^ .* $/.test(node.text!) && /[^ ]/.test(node.text!))
+            /^`|`$/.test(code) ||
+            (/^ .* $/.test(code) && /[^ ]/.test(code))
               ? " "
               : "";
           return { mark, open: ticks + padding, close: padding + ticks };
         }
         return canonicalFrame(mark, hint);
       });
-    transition(frames);
-    let encoded = node.marks.some((mark) => mark.type.name === "code")
-      ? node.text!
+    const opened = transition(frames);
+    let encoded = code !== null
+      ? code
       : encodeProseText(
           node.text!,
           format,
           node.marks.some((mark) => mark.type.name === "link") ? "brackets" : flank ? "tight" : node.marks.length ? "marks" : undefined,
+          hint?.plain,
         );
-    if (
-      preserve &&
-      node.marks.length &&
-      !node.marks.some((mark) => mark.type.name === "code")
-    ) {
-      // Markdown delimiter edges cannot contain literal whitespace. Numeric
-      // references retain the exact projected characters and marks instead of
-      // dropping a typed space or silently removing its formatting.
-      encoded = encoded.replace(/^\s+|\s+$/g, (spaces) =>
-        Array.from(spaces, (char) => `&#${char.codePointAt(0)};`).join(""),
-      );
+    // White space right after a delimiter that opens, or before one that closes
+    // (`transition`), would keep it from doing so. Numeric references retain the
+    // exact projected characters and marks instead of dropping a typed space or
+    // silently removing its formatting.
+    const guarded = preserve && node.marks.length && code === null;
+    if (guarded && opened) encoded = encoded.replace(/^\s+/, references);
+    const source = original && !hint?.afresh ? preserve!.text.slice(original.from, original.to) : null;
+    // Code on more than one line goes on one: it keeps spaces at the start of
+    // a line, and its list or quote may put others before each when written.
+    if (source !== null && !(code !== null && /[\r\n]/.test(source))) {
+      // Its later lines without what its list or quote puts before them: the writer adds that again.
+      const block = source.includes("\n") && preserve!.mapping.nodes.find((entry) => entry.node.isTextblock && entry.from <= original!.from && original!.to <= entry.to);
+      output += block ? withoutPrefix(preserve!.text, block.from, source, true) : source;
+    } else {
+      put(encoded);
+      if (guarded) space = output.length - /\s*$/.exec(encoded)![0].length;
     }
-    output += original
-      ? preserve!.text.slice(original.from, original.to)
-      : encoded;
   });
   transition(end);
   return output;
@@ -1089,7 +1182,7 @@ function islandSource(entry: MappedNode): string {
   if (entry.copy === undefined) throw new Error("Selection crosses a protected object");
   return entry.copy;
 }
-const islandsOf = (doc: PMNode) => {
+const islandsOf = (doc: PMNode | Fragment) => {
   const found: PMNode[] = [];
   doc.descendants((node) => {
     if (node.type === fluidSchema.nodes.object || node.type === fluidSchema.nodes.inline_object)
@@ -1101,12 +1194,13 @@ const islandsOf = (doc: PMNode) => {
  * A change that moves blocks (Enter, Tab, joining items) may move islands
  * with them, which the serializer writes as they are, but keeps every one,
  * in the same order and with the same formatting: it never drops, copies,
- * makes, reorders or formats one.
+ * makes, reorders or formats one. Only bold or another format over the text
+ * around an island (`formatted`) is written around it too.
  */
-function assertIslandsKept(before: PMNode, after: PMNode) {
+function assertIslandsKept(before: PMNode, after: PMNode, formatted = false) {
   const kept = islandsOf(before),
     now = islandsOf(after);
-  if (kept.length !== now.length || kept.some((node, i) => !node.eq(now[i])))
+  if (kept.length !== now.length || kept.some((node, i) => !(formatted ? node.hasMarkup(now[i].type, now[i].attrs, node.marks) : node.eq(now[i]))))
     throw new Error("Selection crosses a protected object");
 }
 /**
@@ -1136,6 +1230,26 @@ function removedIslandPatches(projection: FluidProjection, step: Step): SourcePa
   // Source the note does not show stays.
   return spans.filter((span) => !(projection.text.slice(span[0], from) + projection.text.slice(to, span[1])).trim()).map((span) => cut(...span));
 }
+/**
+ * Whether `step` takes out islands that are all of them in what it replaces,
+ * as when a selection with a drawing or a table in it is deleted or typed
+ * over. What it puts there may hold some of them, in the order they had.
+ */
+function takesIslands(before: PMNode, step: Step): boolean {
+  if (!(step instanceof ReplaceStep || step instanceof ReplaceAroundStep)) return false;
+  // What is in the gap of a step around it stays.
+  const gap = step instanceof ReplaceAroundStep ? { from: step.gapFrom, to: step.gapTo } : null;
+  const inside: PMNode[] = [];
+  before.nodesBetween(step.from, step.to, (node, pos) => {
+    if ((node.type === fluidSchema.nodes.object || node.type === fluidSchema.nodes.inline_object) && !(gap && pos >= gap.from && pos < gap.to)) inside.push(node);
+  });
+  const put = islandsOf(step.slice.content);
+  let at = 0;
+  return put.length < inside.length && put.every((node) => {
+    while (at < inside.length && !inside[at].eq(node)) at++;
+    return at++ < inside.length;
+  });
+}
 /** `doc` with its islands numbered as its source would number them: one fewer of several alike gives those after it other names. */
 function numberedIslands(doc: PMNode): PMNode {
   const counts = new Map<string, number>();
@@ -1164,10 +1278,11 @@ function assertUnprotected(
   projection: FluidProjection,
   from: number,
   to: number,
+  islands = ["object", "inline_object"],
 ) {
   for (const entry of projection.mapping.nodes) {
     if (
-      ["object", "inline_object"].includes(entry.node.type.name) &&
+      islands.includes(entry.node.type.name) &&
       from < entry.end &&
       to > entry.pos
     )
@@ -1195,21 +1310,27 @@ function assertRenderedBetween(
 const LINE_START = /^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?)*/;
 /**
  * `patch`, which leaves spaces right before a line break, with those spaces as
- * references: Markdown drops plain ones there. Null when it leaves none.
+ * references: Markdown drops plain ones there. Null when it leaves none. One
+ * the source had there already, which nobody sees, goes: beside another it
+ * would make a break of its own. After a link or formatting it is before the
+ * place `patch` types at, where it looks like one that is `seen`.
  */
-function holdingSpace(text: string, patch: SourcePatch): SourcePatch | null {
-  if (!/^\r?\n/.test(text.slice(patch.to, patch.to + 2))) return null;
+function holdingSpace(text: string, patch: SourcePatch, seen: boolean): SourcePatch | null {
+  const unseen = /^[ \t]*(?=\r?\n)/.exec(text.slice(patch.to))?.[0].length;
+  if (unseen === undefined) return null;
   const line = text.slice(text.lastIndexOf("\n", patch.from - 1) + 1, patch.from);
   const written = line + patch.insert;
   const kept = written.replace(/[ \t]+$/, "");
   if (kept === written || kept.length < LINE_START.exec(line)![0].length) return null;
   const from = Math.min(patch.from, patch.from - line.length + kept.length);
-  const held = Array.from(written.slice(kept.length), (char) => `&#${char.codePointAt(0)};`).join("");
+  const spaces = seen ? written.slice(kept.length) : /[ \t]*$/.exec(patch.insert)![0];
+  const to = patch.to + unseen;
   return {
     ...patch,
     from,
-    expected: text.slice(from, patch.to),
-    insert: kept.slice(line.length - (patch.from - from)) + held,
+    to,
+    expected: text.slice(from, to),
+    insert: kept.slice(line.length - (patch.from - from)) + references(spaces),
   };
 }
 const HELD_BREAK = "&#10;";
@@ -1238,6 +1359,19 @@ function afterHeldSpace(text: string, patch: SourcePatch): SourcePatch | null {
   if (!held || !patch.insert.trim()) return null;
   return { ...patch, from: patch.from - held.length, expected: held + patch.expected, insert: " ".repeat(held.length / 5) + patch.insert };
 }
+/**
+ * What later lines of text put in place of the source from `from` to `to`
+ * start with (list indentation, quote markers): what the replaced lines do,
+ * then what their block's first line has before it.
+ */
+function lineLeads({ text, mapping }: FluidProjection, from: number, to: number): (line: number) => string {
+  const replaced = Array.from(text.slice(from, to).matchAll(/\n([ \t>]*)/g), ([, lead]) => lead);
+  const block = mapping.nodes.find((entry) => entry.node.isTextblock && entry.from <= from && to <= entry.to);
+  const own = block ? linePrefix(text, block.from) : "";
+  return (line) => replaced[line] ?? own;
+}
+/** `insert` without what its last line starts with, when nothing comes after that: a line break cannot end a paragraph. */
+const withoutBareLead = (insert: string, after: string) => (/^[ \t]*(?:\r?\n|$)/.test(after) ? insert.replace(/(\\\n)[ \t>]+$/, "$1") : insert);
 /** Formatting written with `*`, `_` or `~` delimiters. */
 const DELIMITED = ["em", "strong", "strike"];
 /**
@@ -1251,17 +1385,18 @@ function inlinePatch(
   to: number,
   content: Fragment,
   split = false,
-  hint?: FluidSyntaxHint,
+  hint?: Writing,
   flank = false,
 ): SourcePatch {
-  assertUnprotected(projection, from, to);
-  // Text typed at the end of bold italic text, and bold italic too, goes in it.
-  // Beside it, `***a******b***` reads as the two together, where bold beside
-  // bold (`**a****b**`) does not and is written another way.
-  const marks = content.childCount === 1 ? content.firstChild!.marks : [];
-  const ended = from === to && !split && marks.length > 1 ? leafAt(projection, from, -1) : undefined;
-  const within = ended && ended.end === from && Mark.sameSet(Mark.setFrom(ended.frames.map((frame) => frame.mark)), marks);
-  const start = endpoint(projection, from, within ? "end" : "start", from !== to);
+  // Text typed where formatting starts or ends goes in the place that has the
+  // text's own: in what ends there or starts there, or outside either.
+  const marks = from === to && !split ? content.firstChild?.marks : undefined;
+  const start =
+    (marks &&
+      ([["start", false], ["end", false], ["start", true], ["end", true]] as const)
+        .map(([side, outside]) => endpoint(projection, from, side, outside))
+        .find(({ frames }) => Mark.sameSet(Mark.setFrom(frames.map((frame) => frame.mark)), marks))) ??
+    endpoint(projection, from, "start", from !== to);
   const end = from === to ? start : endpoint(projection, to, "end", true);
   let insert: string;
   let sourceTo = end.raw;
@@ -1281,6 +1416,13 @@ function inlinePatch(
     // store. In a code span or a link's text they are kept, as written.
     if (start.frames.every((frame) => DELIMITED.includes(frame.mark.type.name)))
       sourceTo += /^[ \t]*/.exec(projection.text.slice(start.raw))![0].length;
+    // What follows may start a list, a quote or a heading on a line of its own.
+    const line = /^.*/.exec(projection.text.slice(sourceTo))![0];
+    const marker = hint?.plain || start.frames.length ? null : /^\*(?:[ \t]|$)/.test(line) ? 0 : blockMarkerIn(line);
+    if (marker !== null) {
+      insert += line.slice(0, marker) + "\\";
+      sourceTo += marker;
+    }
   } else
     insert = inlineSource(
       content,
@@ -1291,7 +1433,9 @@ function inlinePatch(
       hint,
       delimiters,
       flank,
+      lineLeads(projection, start.raw, end.raw),
     );
+  insert = withoutBareLead(insert, projection.text.slice(sourceTo));
   let lead = 0;
   if (start.leaf?.pad && insert && !split) {
     insert = start.leaf.pad + insert;
@@ -1348,7 +1492,7 @@ function inlinePatch(
  * as does a letter typed right after such text, and a space at its edge
  * belongs outside it. `after` is the step's document.
  */
-function formattedPatch(projection: FluidProjection, after: PMNode, from: number, to: number, hint?: FluidSyntaxHint): SourcePatch | null {
+function formattedPatch(projection: FluidProjection, after: PMNode, from: number, to: number, hint?: Writing): SourcePatch | null {
   const $from = projection.doc.resolve(from), $to = projection.doc.resolve(to);
   const block = $from.parent;
   if (!block.isTextblock || !$from.sameParent($to)) return null;
@@ -1364,6 +1508,37 @@ function formattedPatch(projection: FluidProjection, after: PMNode, from: number
   const size = after.resolve($from.start()).parent.content.size;
   const content = form.doc.slice(at($from.start() + start, -1), at($from.start() + size - (block.content.size - end), 1)).content;
   return inlinePatch(projection, $from.start() + start, $from.start() + end, content, false, hint, true);
+}
+
+/**
+ * The format changes from `index` on that are one change with the first, and
+ * the range of text they change: those on the same text, or text next to it.
+ * What the first few leave need not be a form Markdown has, as a web address
+ * without its link is not before Code on it is there. `queue` gets them in a
+ * row: a format change moves nothing, so others can wait.
+ */
+function formatChange(doc: PMNode, queue: Step[], index: number): { count: number; from: number; to: number } | null {
+  const isFormat = (step: Step | undefined): step is AddMarkStep | RemoveMarkStep => step instanceof AddMarkStep || step instanceof RemoveMarkStep;
+  const first = queue[index];
+  if (!isFormat(first)) return null;
+  let { from, to } = first;
+  const alone = { count: 1, from, to };
+  let last = index;
+  while (isFormat(queue[last + 1])) last++;
+  const run = queue.slice(index, last + 1) as Array<AddMarkStep | RemoveMarkStep>;
+  const taken = new Set([first]);
+  for (let size = 0; size !== taken.size; ) {
+    size = taken.size;
+    for (const step of run)
+      if (!taken.has(step) && step.from <= to && step.to >= from) {
+        taken.add(step);
+        from = Math.min(from, step.from);
+        to = Math.max(to, step.to);
+      }
+  }
+  if (to > doc.content.size || !doc.resolve(from).sameParent(doc.resolve(to))) return alone;
+  queue.splice(index, run.length, ...run.filter((step) => taken.has(step)), ...run.filter((step) => !taken.has(step)));
+  return { count: taken.size, from, to };
 }
 
 /** A link Markdown makes of an address by itself (`https://example.com`, `<https://example.com>`), so it goes where its text says. */
@@ -1419,7 +1594,7 @@ function addressPatch(
   after: PMNode,
   word: { from: number; to: number },
   map: Mappable,
-  hint?: FluidSyntaxHint,
+  hint?: Writing,
   flank = false,
 ): SourcePatch | null {
   const from = map.map(word.from, -1), to = map.map(word.to, 1);
@@ -1470,10 +1645,13 @@ function blankBeforeEmptyItem(
   return { from: before.to, to: after.from, insert: `${lines[0]}\n${lines.at(-1)}` };
 }
 
-/** How Markdown's parser sees a character next to `*`, `_` or `~` (micromark's classifyCharacter). */
+/**
+ * How Markdown's parser sees a character next to `*`, `_` or `~` (micromark's
+ * classifyCharacter). It reads half of an emoji there, which is no punctuation.
+ */
 function flankClass(char: string | undefined): "space" | "punctuation" | "other" {
   if (char === undefined || /\s/.test(char)) return "space";
-  return /\p{P}|\p{S}/u.test(char) ? "punctuation" : "other";
+  return char.length === 1 && /\p{P}|\p{S}/u.test(char) ? "punctuation" : "other";
 }
 
 /**
@@ -1486,14 +1664,15 @@ function flankClass(char: string | undefined): "space" | "punctuation" | "other"
 function flanks(
   before: string | undefined,
   after: string | undefined,
-  run: { opens: boolean; closes: boolean; underscore: boolean },
+  run: { opens: boolean; closes: boolean; char: string },
 ): boolean {
   const left = flankClass(before),
     right = flankClass(after);
   const open = right === "other" || (right === "punctuation" && left !== "other");
   const close = left === "other" || (left === "punctuation" && right !== "other");
-  const opens = run.underscore ? open && (left !== "other" || !close) : open;
-  const closes = run.underscore ? close && (right !== "other" || !open) : close;
+  const inWords = run.char === "_";
+  const opens = inWords ? open && (left !== "other" || !close) : open;
+  const closes = inWords ? close && (right !== "other" || !open) : close;
   return (!run.opens || opens) && (!run.closes || closes);
 }
 
@@ -1515,64 +1694,77 @@ function flanked(
   delimiters: readonly Delimiter[],
 ): SourcePatch {
   let out = text.slice(0, patch.from) + patch.insert + text.slice(patch.to);
-  // Touching delimiters are one run to the parser.
-  const runs: { from: number; to: number; opens: boolean; closes: boolean; underscore: boolean }[] = [];
+  // Delimiters that touch, and in them each run of one character, which the
+  // parser reads by itself with the characters beside it.
+  type Run = { length: number; char: string; opens: boolean; closes: boolean };
+  const touching: Array<{ from: number; to: number; runs: Run[] }> = [];
   for (const delimiter of delimiters) {
     if (!/^[*_~]+$/.test(delimiter.text)) continue;
     const from = patch.from + delimiter.at,
-      to = from + delimiter.text.length,
-      last = runs.at(-1);
-    const run = last?.to === from ? last : { from, to, opens: false, closes: false, underscore: false };
-    if (run !== last) runs.push(run);
-    run.to = to;
+      char = delimiter.text[0];
+    let group = touching.at(-1);
+    if (group?.to !== from) touching.push((group = { from, to: from, runs: [] }));
+    let run = group.runs.at(-1);
+    if (run?.char !== char) group.runs.push((run = { length: 0, char, opens: false, closes: false }));
+    group.to += delimiter.text.length;
+    run.length += delimiter.text.length;
     run.opens ||= delimiter.opens;
     run.closes ||= !delimiter.opens;
-    run.underscore ||= delimiter.text.includes("_");
   }
   let changed = false;
-  // Right to left, so a reference written or a space moved after a run never moves one before it.
-  for (const run of runs.reverse()) {
-    const before = () => Array.from(out.slice(Math.max(0, run.from - 2), run.from)).at(-1);
-    const after = () => Array.from(out.slice(run.to, run.to + 2))[0];
+  // Right to left, so a reference written or a space moved after one never moves another before it.
+  for (const group of touching.reverse()) {
+    const opens = group.runs.some((run) => run.opens),
+      closes = group.runs.some((run) => run.closes);
+    const before = () => Array.from(out.slice(Math.max(0, group.from - 2), group.from)).at(-1);
+    const after = () => Array.from(out.slice(group.to, group.to + 2))[0];
+    const read = () => {
+      let at = group.from;
+      return group.runs.every((run) => {
+        const from = at;
+        at += run.length;
+        return flanks(from === group.from ? before() : out[from - 1], at === group.to ? after() : out[at], run);
+      });
+    };
     const encode = (side: "before" | "after") => {
       const char = side === "before" ? before() : after();
       if (char === undefined) return;
       const reference = `&#${char.codePointAt(0)};`;
       changed = true;
       if (side === "after") {
-        out = out.slice(0, run.to) + reference + out.slice(run.to + char.length);
+        out = out.slice(0, group.to) + reference + out.slice(group.to + char.length);
         return;
       }
-      out = out.slice(0, run.from - char.length) + reference + out.slice(run.from);
-      run.from += reference.length - char.length;
-      run.to += reference.length - char.length;
+      out = out.slice(0, group.from - char.length) + reference + out.slice(group.from);
+      group.from += reference.length - char.length;
+      group.to += reference.length - char.length;
     };
-    if (flanks(before(), after(), run)) continue;
-    // Spaces or tabs just inside a run that only closes, or only opens, go
-    // just outside it, out of the formatting. One typed there was written as
+    if (read()) continue;
+    // Spaces or tabs just inside delimiters that only close, or only open, go
+    // just outside them, out of the formatting. One typed there was written as
     // a reference (inlineSource).
-    if (run.closes !== run.opens) {
-      const from = run.closes ? run.from - /(?:[ \t]|&#(?:32|9);)*$/.exec(out.slice(0, run.from))![0].length : run.from;
-      const to = run.closes ? run.to : run.to + /^(?:[ \t]|&#(?:32|9);)*/.exec(out.slice(run.to))![0].length;
-      const spaces = (out.slice(from, run.from) + out.slice(run.to, to)).replace(/&#(\d+);/g, (_, code: string) => String.fromCharCode(Number(code)));
+    if (closes !== opens) {
+      const from = closes ? group.from - /(?:[ \t]|&#(?:32|9);)*$/.exec(out.slice(0, group.from))![0].length : group.from;
+      const to = closes ? group.to : group.to + /^(?:[ \t]|&#(?:32|9);)*/.exec(out.slice(group.to))![0].length;
+      const spaces = (out.slice(from, group.from) + out.slice(group.to, to)).replace(/&#(\d+);/g, (_, code: string) => String.fromCharCode(Number(code)));
       if (spaces) {
-        const delimiter = out.slice(run.from, run.to);
-        out = out.slice(0, from) + (run.closes ? delimiter + spaces : spaces + delimiter) + out.slice(to);
-        run.from = run.closes ? from : from + spaces.length;
-        run.to = run.from + delimiter.length;
+        const written = out.slice(group.from, group.to);
+        out = out.slice(0, from) + (closes ? written + spaces : spaces + written) + out.slice(to);
+        group.from = closes ? from : from + spaces.length;
+        group.to = group.from + written.length;
         changed = true;
       }
-      if (flanks(before(), after(), run)) continue;
+      if (read()) continue;
     }
-    // A space or tab where a run that closes and opens may not have one:
+    // A space or tab where delimiters that close and open may not have one:
     // written as a reference, it reads as punctuation.
-    if (run.closes && /^[ \t]$/.test(before() ?? "")) encode("before");
-    if (run.opens && /^[ \t]$/.test(after() ?? "")) encode("after");
-    if (flanks(before(), after(), run)) continue;
+    if (closes && /^[ \t]$/.test(before() ?? "")) encode("before");
+    if (opens && /^[ \t]$/.test(after() ?? "")) encode("after");
+    if (read()) continue;
     // Punctuation on one side and a letter on the other (or letters on both
     // sides of `_`): the letter as a reference, so both sides are punctuation.
-    if (run.closes && flankClass(after()) === "other") encode("after");
-    if (run.opens && flankClass(before()) === "other") encode("before");
+    if (closes && flankClass(after()) === "other") encode("after");
+    if (opens && flankClass(before()) === "other") encode("before");
   }
   if (!changed) return patch;
   // The patch is the change from the text to the result.
@@ -1839,7 +2031,7 @@ function itemSource(
   list: PMNode,
   index: number,
   projection: FluidProjection,
-  hint: FluidSyntaxHint | undefined,
+  hint: Writing | undefined,
   style: ListStyle,
   stays: ReadonlySet<PMNode>,
 ): string {
@@ -1896,7 +2088,7 @@ function blockSource(
   projection: FluidProjection,
   stays: ReadonlySet<PMNode>,
   reuse = true,
-  hint?: FluidSyntaxHint,
+  hint?: Writing,
   style: ListStyle = TIGHT,
   avoid: readonly string[] = [],
 ): string {
@@ -1907,17 +2099,25 @@ function blockSource(
     const entry = islandEntry(projection, node);
     return entry.copy ?? detached(projection.text, entry.from, entry.to);
   }
-  const old = reuse && !avoid.length ? sourceOf(projection, node, stays) : undefined;
+  const old = reuse && !avoid.length && !(hint?.afresh && node.isTextblock) ? sourceOf(projection, node, stays) : undefined;
   if (old) return detached(projection.text, old.from, old.to);
   // Markdown drops spaces and tabs at the start of a paragraph or heading, so
   // they are not written (the editor takes the document without them).
-  const text = () =>
-    inlineSource(node.content, projection.format, [], [], projection, hint).replace(/^[ \t]+/, "");
+  const text = (content = node.content) => {
+    const delimiters: Delimiter[] = [];
+    const written = inlineSource(content, projection.format, [], [], projection, hint, delimiters, hint?.afresh);
+    const source = hint?.afresh ? flanked("", { from: 0, to: 0, insert: written, expected: "" }, delimiters).insert : written;
+    return source.replace(/^[ \t]+/, "");
+  };
   switch (node.type.name) {
     case "paragraph":
-      return text();
-    case "heading":
-      return "#".repeat(node.attrs.level) + " " + text();
+      // Spaces right before a line break, and a break with no text before it, which would make a blank line (`holdingSpace`, `holdingBreak`).
+      return text().replace(/[ \t]+(?=\n)|(?<=^|\n)\n+/g, references);
+    case "heading": {
+      // On one line, where a last "#" after a space would close it.
+      const line = heldBreaks(fluidSchema.node("doc", null, [node])).doc.firstChild!;
+      return "#".repeat(node.attrs.level) + " " + text(line.content).replace(/(?<=^|[ \t])#+$/, "\\$&");
+    }
     case "horizontal_rule":
       return "---";
     case "blockquote": {
@@ -1958,21 +2158,22 @@ function blockSource(
           (entry) => isList(entry.node) && entry.node.content.content.includes(kept.node),
         );
       const spaced = original ? listStyle(projection, original.node, style) : style;
-      // A bullet typed at the start of a line (`hint`) marks the list it
-      // makes, whose items are all new; other lists keep their own.
-      const made =
-        node.type === fluidSchema.nodes.bullet_list &&
-        !node.content.content.some((item) => projection.mapping.nodes.some((entry) => entry.node === item));
-      const marker = made && hint && "marker" in hint ? hint.marker : spaced.marker;
+      // A bullet or a number typed at the start of a line (`hint`) marks the
+      // list it makes, whose items are all new; other lists keep their own.
+      const made = !node.content.content.some((item) => projection.mapping.nodes.some((entry) => entry.node === item));
+      const typed = made && hint?.marker;
+      const numbered = node.type === fluidSchema.nodes.ordered_list;
+      const marker = typed && typed !== ")" && !numbered ? typed : spaced.marker;
+      const delimiter = typed === ")" && numbered ? typed : spaced.delimiter;
       // Beside a list of its kind, another bullet or delimiter keeps the two apart.
       const own = {
         ...spaced,
         marker: avoid.includes(marker)
           ? (["-", "*", "+"].find((bullet) => !avoid.includes(bullet)) ?? marker)
           : marker,
-        delimiter: avoid.includes(spaced.delimiter)
-          ? ([".", ")"].find((delimiter) => !avoid.includes(delimiter)) ?? spaced.delimiter)
-          : spaced.delimiter,
+        delimiter: avoid.includes(delimiter)
+          ? ([".", ")"].find((other) => !avoid.includes(other)) ?? delimiter)
+          : delimiter,
       };
       const parts: string[] = [];
       node.forEach((_, __, index) => {
@@ -1999,7 +2200,7 @@ function listItemsPatch(
   previous: PMNode,
   next: PMNode,
   stays: ReadonlySet<PMNode>,
-  hint?: FluidSyntaxHint,
+  hint?: Writing,
 ): SourcePatch | null {
   const text = projection.text;
   let context = TIGHT;
@@ -2144,7 +2345,7 @@ function blockSources(
   first: number,
   end: number,
   style: ListStyle,
-  hint?: FluidSyntaxHint,
+  hint?: Writing,
 ): string[] {
   const stays = blocksOf(next);
   const chunks: string[] = [];
@@ -2187,7 +2388,7 @@ function blockSources(
 function structuralPatch(
   projection: FluidProjection,
   next: PMNode,
-  hint?: FluidSyntaxHint,
+  hint?: Writing,
   separate = false,
 ): SourcePatch | null {
   let prefix = 0;
@@ -2263,6 +2464,10 @@ function structuralPatch(
     following = oldEnd < projection.doc.childCount;
   const first = content.firstChild,
     last = content.lastChild;
+  // In a note that shows nothing yet, its frontmatter, exports or definitions
+  // may be right above.
+  if (!prefix && isBlank(previous) && first && !isBlank(first) && projection.text.slice(0, from).trim())
+    insert = "\n".repeat(Math.max(0, 2 - before)) + insert;
   // An empty paragraph is blank lines, four line breaks between blocks
   // (blankParagraphPatch): at the start of the change, or at its end before
   // a block, the source around it gives the rest.
@@ -2323,13 +2528,13 @@ function insertedBlocksPatch(projection: FluidProjection, index: number, sources
 /**
  * The blank lines between two blocks written again, for a change among the
  * note's empty paragraphs that its exact patch cannot write: text typed in
- * one, or one or a block beside one taken out. The note shows at most one
- * empty paragraph between two blocks and two at its end, however many blank
- * lines the source has, so the change can leave more of them than it shows.
- * Only white space, and the source of blocks taken out, is replaced: null
- * when any other source would be.
+ * one, one made a heading or a list, or one or a block beside one taken out.
+ * The note shows at most one empty paragraph between two blocks and two at
+ * its end, however many blank lines the source has, so the change can leave
+ * more of them than it shows. Only white space, and the source of blocks
+ * taken out, is replaced: null when any other source would be.
  */
-function blankLinesPatch(projection: FluidProjection, next: PMNode): SourcePatch | null {
+function blankLinesPatch(projection: FluidProjection, next: PMNode, hint?: Writing): SourcePatch | null {
   const { doc, text, mapping } = projection;
   let first = 0,
     oldEnd = doc.childCount,
@@ -2347,7 +2552,6 @@ function blankLinesPatch(projection: FluidProjection, next: PMNode): SourcePatch
   }
   const before = doc.content.content.slice(first, oldEnd),
     after = next.content.content.slice(first, newEnd);
-  if (after.some((node) => node.type !== fluidSchema.nodes.paragraph)) return null;
   if (!before.every(isBlank) && !after.every(isBlank)) return null;
   const from = first ? mapping.roots[first - 1].to : 0,
     following = oldEnd < doc.childCount,
@@ -2357,8 +2561,7 @@ function blankLinesPatch(projection: FluidProjection, next: PMNode): SourcePatch
     if (text.slice(at, root.from).trim()) return null;
     at = root.to;
   }
-  const stays = blocksOf(next);
-  const lines = after.map((node) => blockSource(node, projection, stays));
+  const lines = blockSources(projection, next, Fragment.fromArray(after), first, oldEnd, TIGHT, hint);
   // Before the first block, an empty paragraph is four line breaks.
   const lead = first || lines[0] === "" ? "\n\n" : "";
   const insert = lines.length
@@ -2487,7 +2690,8 @@ export function componentFromParagraph(
   // after three of them. Beside a block the third shows as an empty line, so
   // it goes, unless an empty line already shows there.
   const above = doc.resolve(pos).nodeBefore;
-  const extra = above && !blank(above) && text.slice(0, root.from).endsWith(newline.repeat(3)) ? newline.length : 0;
+  const third = /(?:\r\n|\n|\r(?!\n)){2}(\r\n|\n|\r)$/.exec(text.slice(0, root.from))?.[1] ?? "";
+  const extra = above && !blank(above) ? third.length : 0;
   const from = root.from - extra;
   const block = markup.replace(/\r\n|\r|\n/g, newline);
   // Then the caret's empty line, in place of the blank lines there: two line
@@ -2534,13 +2738,13 @@ export async function prepareFluidTransaction(
   projection: FluidProjection;
   nearest: ((pos: number) => number) | null;
 }> {
-  const hint =
+  const typed =
     syntaxHint === undefined
-      ? undefined
+      ? {}
       : z
           .union([
             z.strictObject({ delimiter: z.enum(["*", "_", "**", "__"]) }),
-            z.strictObject({ marker: z.enum(["-", "*", "+"]) }),
+            z.strictObject({ marker: z.enum(["-", "*", "+", ")"]) }),
           ])
           .parse(syntaxHint, english);
   if (
@@ -2556,20 +2760,23 @@ export async function prepareFluidTransaction(
   );
   // The steps still to write, made on `candidate.doc`: the editor's own until
   // one is taken in its nearest form, then redone on that.
-  let queue = proposed;
+  let queue = [...proposed];
   let candidate = projection;
   let nearest = false;
-  for (let index = 0; index < queue.length; index++) {
+  for (let index = 0, count = 1; index < queue.length; index += count) {
     const step = queue[index];
     // Each text this step's attempts wrote, projected once. The format and the
     // component environment stay the same through the transaction, so the text
     // decides it. Kept for one step only: a transaction can have hundreds of
     // steps, and each projection holds the whole note.
     const projections = new Map<string, Promise<FluidProjection>>();
-    const { from, to } = step as unknown as { from: number; to: number };
+    const format = formatChange(candidate.doc, queue, index);
+    count = format?.count ?? 1;
+    const { from, to } = format ?? (step as unknown as { from: number; to: number });
     if (from > to || to > candidate.doc.content.size)
       throw new Error("Invalid projection step range");
-    const result = step.apply(candidate.doc);
+    let result = queue[index].apply(candidate.doc);
+    for (let next = index + 1; next < index + count && result.doc; next++) result = queue[next].apply(result.doc);
     if (result.failed || !result.doc)
       throw new Error(result.failed ?? "Invalid projection step");
     const heading = protectedHeadingPatch(candidate, result.doc);
@@ -2593,26 +2800,32 @@ export async function prepareFluidTransaction(
     const word = { from: wordEdge(candidate.doc, from, -1), to: wordEdge(candidate.doc, to, 1) };
     const written = withoutLinks(result.doc, addresses.filter((link) => link.pos <= word.to && link.end >= word.from), map);
     const removed = heading || task ? null : removedIslandPatches(candidate, step);
-    // Typing, a delete or a format change over an island would change it;
-    // a change that moves blocks may move islands, which are written as
-    // they are, but must keep every one of them.
+    // A change takes out the islands in what it replaces whole, and no other.
+    // One that moves blocks, or formats a line around the islands in it,
+    // writes them as they are, and must keep every one of them.
+    const taken = !heading && !task && !removed && takesIslands(candidate.doc, step);
     if (!heading && !task && !removed) {
-      if (inline || formatted) assertUnprotected(candidate, from, to);
+      if (inline && !taken) assertUnprotected(candidate, from, to);
       else {
-        assertRenderedBetween(candidate, from, to);
-        assertIslandsKept(candidate.doc, result.doc);
+        if (formatted) assertUnprotected(candidate, from, to, ["object"]);
+        else assertRenderedBetween(candidate, from, to);
+        if (!taken) assertIslandsKept(candidate.doc, result.doc, formatted);
       }
     }
-    // An attempt that does not apply to this step gives null.
-    const attempts: Array<() => SourcePatch | null> = [];
+    // The document its source reads as: without some of its islands, others alike have other names.
+    const wanted = removed || taken ? numberedIslands(result.doc) : result.doc;
+    // An attempt that does not apply to this step gives null. Each is made
+    // with punctuation as it is first, and escaped when that reads differently.
+    // When none will do, text the source had is escaped again as well.
+    const attempts: Array<(hint: Writing) => SourcePatch | null> = [];
     if (step instanceof AddMarkStep) attempts.push(() => linkDestinationPatch(candidate, step));
-    if (step instanceof ReplaceStep && inline) attempts.push(() => linkAddressPatch(candidate, step));
+    if (step instanceof ReplaceStep && inline) attempts.push((hint) => linkAddressPatch(candidate, step, hint));
     if (heading) attempts.push(() => heading);
     if (task) attempts.push(() => task);
     for (const patch of removed ?? []) attempts.push(() => patch);
     // Typing beside a space or line break held as a reference: the two are plain text now.
     if (inline?.size && from === to)
-      attempts.push(() => {
+      attempts.push((hint) => {
         const patch = inlinePatch(candidate, from, to, inline, false, hint);
         return afterHeldSpace(candidate.text, patch) ?? beforeHeldBreak(candidate.text, patch);
       });
@@ -2634,14 +2847,14 @@ export async function prepareFluidTransaction(
         step.slice.content.childCount === 2 &&
         !step.slice.content.textBetween(0, step.slice.content.size);
       if (inline || split)
-        attempts.push(() =>
+        attempts.push((hint) =>
           joined(candidate.text, [
             inlinePatch(candidate, from, to, step.slice.content, split, hint),
             ...countingOn(candidate, from, to),
           ]),
         );
       if (inline)
-        attempts.push(() => {
+        attempts.push((hint) => {
           const patch = addressPatch(candidate, written, word, map, hint);
           return patch && joined(candidate.text, [patch, ...countingOn(candidate, from, to)]);
         });
@@ -2649,14 +2862,14 @@ export async function prepareFluidTransaction(
     // Bold, italics or another format added or taken off: the text with its new formatting.
     const marked = formatted ? result.doc.slice(from, to).content : null;
     if (marked)
-      attempts.push(() => inlinePatch(candidate, from, to, marked, false, hint));
-    attempts.push(() => structuralPatch(candidate, written, hint));
+      attempts.push((hint) => inlinePatch(candidate, from, to, marked, false, hint));
+    attempts.push((hint) => structuralPatch(candidate, written, hint));
     // Then a delete, typing or format change that leaves a formatting
     // delimiter where Markdown would not read it as one, with the spaces
     // beside it moved out of the formatting or the letter a reference (`flanked`),
     // or an address right against it written so that it ends there.
     if (inline ?? marked)
-      attempts.push(() =>
+      attempts.push((hint) =>
         joined(candidate.text, [
           (inline && addressPatch(candidate, written, word, map, hint, true)) ??
             inlinePatch(candidate, from, to, (inline ?? marked)!, false, hint, true),
@@ -2665,29 +2878,35 @@ export async function prepareFluidTransaction(
       );
     // Last, the changed blocks set apart by a blank line from a block on the
     // line next to them, which they would otherwise run into.
-    attempts.push(() => structuralPatch(candidate, written, hint, true));
+    attempts.push((hint) => structuralPatch(candidate, written, hint, true));
     // Typing or a delete in formatted text or beside it, with all of that text
     // written again (`formattedPatch`).
     if (inline)
-      attempts.push(() => {
+      attempts.push((hint) => {
         const patch = formattedPatch(candidate, written, from, to, hint);
         return patch && joined(candidate.text, [patch, ...countingOn(candidate, from, to)]);
       });
     // An edit that leaves a space at the end of a line the source wraps, or nothing before its break.
     if (inline)
-      attempts.push(() => {
-        const patch = inlinePatch(candidate, from, to, inline, false, hint);
-        return holdingSpace(candidate.text, afterHeldSpace(candidate.text, patch) ?? patch) ?? holdingBreak(candidate.text, patch);
-      });
+      for (const seen of [true, false])
+        attempts.push((hint) => {
+          const patch = inlinePatch(candidate, from, to, inline, false, hint);
+          return holdingSpace(candidate.text, afterHeldSpace(candidate.text, patch) ?? patch, seen) ?? holdingBreak(candidate.text, patch);
+        });
     // Or a change among empty paragraphs, with the blank lines around it written again.
-    attempts.push(() => blankLinesPatch(candidate, written));
+    attempts.push((hint) => blankLinesPatch(candidate, written, hint));
     let accepted: FluidProjection | undefined,
       near: FluidProjection | undefined,
       plain: PMNode | undefined,
       failure: unknown;
-    for (const attempt of attempts) {
+    const ways = [
+      ...attempts.flatMap((attempt) => [{ attempt, plain: true }, { attempt }]),
+      ...attempts.map((attempt) => ({ attempt, afresh: true })),
+    ] as Array<{ attempt: (typeof attempts)[number]; plain?: boolean; afresh?: boolean }>;
+    for (const { attempt, ...way } of ways) {
+      if (way.afresh && near) break;
       try {
-        const patch = attempt();
+        const patch = attempt({ ...typed, ...way });
         if (!patch) continue;
         assertIslandsWhole(candidate, patch);
         const updated = applySourcePatches(
@@ -2705,12 +2924,14 @@ export async function prepareFluidTransaction(
           projections.set(updated.text, projecting);
         }
         const projected = await projecting;
-        if (projected.doc.eq(result.doc)) {
+        if (projected.doc.eq(wanted)) {
           accepted = projected;
           break;
         }
+        // Only escapes can settle a near reading, as where an address ends.
+        if (way.plain) continue;
         const read = formatted ? projected.doc : withoutLinks(projected.doc, addressesIn(projected));
-        plain ??= withoutLinks(removed ? numberedIslands(result.doc) : result.doc, addresses, map);
+        plain ??= withoutLinks(wanted, addresses, map);
         if (read.eq(plain)) {
           // Only the links Markdown makes of addresses differ, as they would in any other way of writing it.
           near = projected;
@@ -2727,12 +2948,14 @@ export async function prepareFluidTransaction(
     if (!accepted) {
       accepted = sameMarkdownForm(candidate.doc, result.doc) ? candidate : near;
       if (!accepted) throw failure ?? new Error("Unsupported source transaction");
+    }
+    if (!accepted.doc.eq(result.doc)) {
       nearest = true;
       // The editor made the steps after this one on its own document.
-      const rest = rebaseSteps(queue.slice(index + 1), result.doc, accepted.doc);
+      const rest = rebaseSteps(queue.slice(index + count), result.doc, accepted.doc);
       if (!rest)
         throw new Error("Source projection differs from proposed editor transaction");
-      queue = [...queue.slice(0, index + 1), ...rest.steps];
+      queue = [...queue.slice(0, index + count), ...rest.steps];
     }
     candidate = accepted;
   }

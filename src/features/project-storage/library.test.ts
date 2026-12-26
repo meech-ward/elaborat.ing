@@ -140,6 +140,22 @@ test("a second tab's already-synced files and folders are discovered without ano
   stop()
 })
 
+test("an open project hears that a file in conflict was renamed on another device", async () => {
+  const server = new FakeProjectServer()
+  const { db, library: here } = library(server)
+  const id = await here.create("Renamed there")
+  const store = new ProjectFileStore(db, partition, id)
+  await put(store, "a.md", "original")
+  await here.syncProject(id)
+  await put(store, "a.md", "changed here")
+  await server.remote(OWNER).saveFiles(id, crypto.randomUUID(), [{ op: "move", path: "a.md", to: "plans.md", base_version: server.projects.get(id)!.files.get("a.md")!.version }])
+  let listed: Promise<unknown> = Promise.resolve()
+  const stop = here.subscribeFiles(id, () => { listed = store.listEntries().then(({ files }) => files.map((file) => [file.conflictWith, file.movedTo])) })
+  await here.syncProject(id)
+  expect(await listed).toEqual([["moved", "plans.md"]])
+  stop()
+})
+
 test("the first update to a prepared empty project stays a background preparation", async () => {
   const server = new FakeProjectServer()
   const remote = server.remote(OWNER)
@@ -289,6 +305,156 @@ test("leaving a shared project removes it from the server's list and from this d
   expect(await db.transaction(partition, "readonly", (tx) => tx.listFiles(id))).toEqual([])
   await here.refresh()
   expect(here.getState().entries).toEqual([])
+})
+
+/** The account's remote, whose lists can be held back after the server has answered. */
+function heldLists(server: FakeProjectServer) {
+  const mine = server.remote(OWNER)
+  const lists = { slow: false, answers: [] as Array<() => void> }
+  const hold = async <T,>(listed: T): Promise<T> => {
+    if (lists.slow) await new Promise<void>((resolve) => lists.answers.push(resolve))
+    return listed
+  }
+  const remote: typeof mine = {
+    ...mine,
+    listProjects: async (signal) => hold(await mine.listProjects(signal)),
+    listInvitations: async () => hold(await mine.listInvitations()),
+  }
+  /** Start `ask` and wait until its list has left the server; later lists come at once. */
+  const start = async (ask: () => Promise<void>) => {
+    lists.slow = true
+    const asked = ask()
+    while (lists.answers.length === 0) await new Promise((resolve) => setTimeout(resolve))
+    lists.slow = false
+    return async () => {
+      for (const answer of lists.answers.splice(0)) answer()
+      await asked
+    }
+  }
+  return { mine, remote, start }
+}
+
+for (const downloaded of [true, false]) {
+  test(`a list from before the person changed ${downloaded ? "projects on this device" : "projects not downloaded"} does not undo it`, async () => {
+    const server = new FakeProjectServer()
+    const { mine, remote, start } = heldLists(server)
+    const left = await othersProject(server, "Their notes")
+    server.share(left, OWNER, "editor")
+    const own = async (title: string) => {
+      const id = crypto.randomUUID()
+      await mine.createProject(id, title)
+      await mine.saveFiles(id, crypto.randomUUID(), [{ op: "put", path: "a.md", content: "a" }])
+      return id
+    }
+    const [archived, deleted, given, named] = [await own("Archived"), await own("Deleted"), await own("Given away"), await own("Old name")]
+    server.share(given, OTHER, "editor")
+    const here = new ProjectLibrary(new MemoryProjectDatabase(), remote, partition)
+    await here.refresh()
+    // Complete, so no download asks for a list of its own later. A rename needs its project here either way.
+    for (const id of downloaded ? [left, archived, deleted, given, named] : [named]) await here.openComplete(id)
+
+    const arrive = await start(() => here.refresh())
+    await here.leave(left)
+    await here.archive(archived)
+    await here.deletePermanently(deleted)
+    await here.transfer(given, OTHER)
+    await here.sync.rename(named, "New name")
+    await here.syncProject(named)
+    const shown = () => here.getState().entries.map(({ title, archived, role }) => [title, role, archived])
+    const expected = [["Archived", "owner", true], ["Given away", "editor", false], ["New name", "owner", false]]
+    expect(shown()).toEqual(expected)
+    await arrive()
+    expect(shown()).toEqual(expected)
+    await here.refresh()
+    expect(shown()).toEqual(expected)
+  })
+}
+
+for (const role of ["viewer", "commenter", "editor"] as const) {
+  test(`someone invited again as ${role} has the copy on this device back, also when a list from before arrives late`, async () => {
+    const server = new FakeProjectServer()
+    const { remote, start } = heldLists(server)
+    const id = await othersProject(server, "Their notes")
+    server.share(id, OWNER, role)
+    const here = new ProjectLibrary(new MemoryProjectDatabase(), remote, partition)
+    await here.refresh()
+    await here.openComplete(id)
+    const shown = () => here.getState().entries.map((entry) => [entry.role, entry.status])
+    await server.remote(OTHER).shareProject(id, OWNER, null)
+    await here.refresh()
+    expect(shown()).toEqual([[role, "stopped"]])
+
+    await server.remote(OTHER).shareProject(id, OWNER, role)
+    const arrive = await start(() => here.refresh())
+    await here.accept(id)
+    expect(shown()).toEqual([[role, "synced"]])
+    await arrive()
+    expect(shown()).toEqual([[role, "synced"]])
+    await here.refresh()
+    expect(shown()).toEqual([[role, "synced"]])
+  })
+}
+
+test("a list from after the person's change shows what someone else changed since", async () => {
+  const server = new FakeProjectServer()
+  const [mine, theirs] = [server.remote(OWNER), server.remote(OTHER)]
+  const id = await othersProject(server, "Old name")
+  server.share(id, OWNER, "editor")
+  const [archived, listed] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+  let held = false
+  const here = new ProjectLibrary(new MemoryProjectDatabase(), {
+    ...mine,
+    archiveProject: async (projectId) => {
+      const project = await mine.archiveProject(projectId)
+      held = true
+      await archived.promise
+      return project
+    },
+    listProjects: async (signal) => {
+      const list = await mine.listProjects(signal)
+      if (held) await listed.promise
+      return list
+    },
+  }, partition)
+  await here.refresh()
+
+  const archiving = here.archive(id)
+  while (!held) await new Promise((resolve) => setTimeout(resolve))
+  await theirs.unarchiveProject(id)
+  await theirs.renameProject(id, "New name")
+  const refreshing = here.refresh()
+  archived.resolve()
+  await archiving
+  listed.resolve()
+  await refreshing
+  expect(here.getState().entries).toMatchObject([{ title: "New name", archived: false }])
+})
+
+test("a list that arrives after a later one changes nothing", async () => {
+  const server = new FakeProjectServer()
+  const { remote, start } = heldLists(server)
+  server.share(await othersProject(server, "First"), OWNER, "editor")
+  const here = new ProjectLibrary(new MemoryProjectDatabase(), remote, partition)
+  const arrive = await start(() => here.refresh())
+  server.share(await othersProject(server, "Second"), OWNER, "editor")
+  await here.refresh()
+  const titles = () => here.getState().entries.map((entry) => entry.title)
+  expect(titles()).toEqual(["First", "Second"])
+  await arrive()
+  expect(titles()).toEqual(["First", "Second"])
+})
+
+test("an invitation accepted while the list of them is on its way stays accepted", async () => {
+  const server = new FakeProjectServer()
+  const { remote, start } = heldLists(server)
+  const [accepted, open] = [await othersProject(server, "Accepted"), await othersProject(server, "Open")]
+  server.invite(accepted, OWNER, "editor")
+  server.invite(open, OWNER, "viewer")
+  const here = new ProjectLibrary(new MemoryProjectDatabase(), remote, partition)
+  const arrive = await start(() => here.refreshInvitations())
+  await here.accept(accepted)
+  await arrive()
+  expect(here.getState().invitations.map((entry) => entry.title)).toEqual(["Open"])
 })
 
 test("leaving is refused, naming the files, while this device has changes the server does not", async () => {

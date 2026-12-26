@@ -5,6 +5,7 @@ import {
   clickAt,
   expectNoErrors,
   frameOf,
+  holdSelection,
   load,
   openHarness,
   paragraph,
@@ -163,6 +164,23 @@ test.describe("prose", () => {
     await commit(page, mark, original.replace(`${first}\n\n${second}`, `${first}${second}`))
   })
 
+  test("the first click into a note places the caret, also when the browser reports it late", async ({ page }) => {
+    const note = "# Title\n\nFirst paragraph.\n\nSecond paragraph.\n"
+    await load(page, note, "mdx", "Second paragraph.")
+    // As on a busy computer: the editor hears where the click went only after its own check of the new focus.
+    await frameOf(page).locator("body").evaluate(() => {
+      let until = 0
+      window.addEventListener("pointerdown", () => (until = performance.now() + 100), true)
+      window.addEventListener("selectionchange", (event) => {
+        if (performance.now() < until) event.stopImmediatePropagation()
+      }, true)
+    })
+    await clickAt(page, "Second paragraph.", "Second".length)
+    await page.waitForTimeout(150)
+    await page.keyboard.type(" short")
+    await expect.poll(() => source(page)).toBe(note.replace("Second", "Second short"))
+  })
+
   test("Enter straight after arrow keys splits at the caret, every time", async ({ page }) => {
     // Chromium can tell the editor about an arrow key's caret move only after
     // the next key, which once made Enter split where the caret had been
@@ -181,10 +199,10 @@ test.describe("prose", () => {
     }
   })
 
-  test("a selection across a component is refused and the source kept", async ({ page }) => {
+  test("a selection across a component is deleted with it, and the rest of the source kept", async ({ page }) => {
     await fresh(page)
     const from = await point(page, second, 0)
-    const to = await point(page, "Untouched tail.", 9)
+    const to = await point(page, "Untouched tail.", 10)
     await page.mouse.move(from.x, from.y)
     await page.mouse.down()
     await page.mouse.move(to.x, to.y, { steps: 16 })
@@ -193,8 +211,10 @@ test.describe("prose", () => {
     expect(selected).toContain("Second paragraph tail.")
     expect(selected).toContain("Untouched")
     await press(page, "Delete")
-    await expect(page.getByRole("alert").or(page.getByRole("status")).filter({ hasText: /rejected|unsupported|protected|This selection includes a drawing, table or component/i }).first()).toBeVisible()
-    expect(await source(page)).toBe(original)
+    await expect.poll(() => source(page)).toBe(`${prefix}${first}\n\ntail.\n`)
+    await page.keyboard.type("New ")
+    await expect.poll(() => source(page)).toBe(`${prefix}${first}\n\nNew tail.\n`)
+    await expect(page.getByText(/^Edit not applied:/)).toHaveCount(0)
   })
 })
 
@@ -269,7 +289,7 @@ test.describe("MDX documents", () => {
   })
 
   test("shortcuts next to computed text keep the exact source, and refusals are notices", async ({ page }) => {
-    const text = "Before.\n\n#Inline {2 + 2} text.\n\n-Inline {3 + 3} text.\n\nAfter."
+    const text = "Before.\n\n#Inline {2 + 2} text.\n\n-Inline {3 + 3} text.\n\nexport const unseen = 1\n\nAfter."
     const heading = text.replace("#Inline", "# Inline")
     await load(page, text, "mdx", /^Before\.$/)
     await frameOf(page).locator(".ProseMirror > p").filter({ hasText: /^#Inline 4 text\.$/ }).click()
@@ -288,20 +308,21 @@ test.describe("MDX documents", () => {
     await frameOf(page).locator(".ProseMirror li").filter({ hasText: /^Inline 6 text\.$/ }).waitFor()
     await expect.poll(() => source(page)).toBe(list)
 
-    // Bold across the computed text would change it.
+    // Bold across the computed text goes around it, and off again.
     await clickAt(page, "Inline 6 text.", 0)
     await press(page, "Shift+ArrowRight", "Inline 6 t".length)
     await press(page, "ControlOrMeta+b")
-    // The notice is the library's banner, a status, and says why in plain words.
-    const notice = page.getByRole("status").filter({ hasText: PROTECTED }).first()
-    await expect(notice).toBeVisible()
-    await expect(notice).toHaveText(/^Edit not applied:/)
-    expect(await source(page)).toBe(list)
+    await expect.poll(() => source(page)).toBe(list.replace("Inline {3 + 3} text", "**Inline {3 + 3} t**ext"))
+    await expect(frameOf(page).locator(".ProseMirror li strong").first()).toHaveText(/^Inline /)
+    await press(page, "ControlOrMeta+b")
+    await expect.poll(() => source(page)).toBe(list)
+    await expect(page.getByText(/^Edit not applied:/)).toHaveCount(0)
 
     await frameOf(page).locator(".ProseMirror > p").filter({ hasText: /^Before\.$/ }).click()
+    // Between the blocks is source the note does not show.
     await press(page, "ControlOrMeta+a")
     await press(page, "Backspace")
-    await expect(page.getByText(/This selection includes a drawing, table or component\. Change it in Source\./).first()).toBeVisible()
+    await expect(page.getByText(`Edit not applied: ${PROTECTED}`)).toBeVisible()
     expect(await source(page)).toBe(list)
     await expect(page.locator('iframe[title="Isolated document preview"]')).toBeVisible()
 
@@ -316,35 +337,19 @@ test.describe("MDX documents", () => {
     // Chromium can tell the editor about a click's caret only after the next
     // keys (a late selectionchange). The editor still had the whole note
     // selected from the refused edit, so those keys replaced the whole note,
-    // which its computed text refuses, and their characters were lost. The
+    // which its unseen source refuses, and their characters were lost. The
     // reports are held back here so that happens every time.
-    const text = "Before.\n\nInline {2 + 2} text.\n\nAfter."
+    const text = "Before.\n\nexport const unseen = 1\n\nAfter."
     await load(page, text, "mdx", /^Before\.$/)
     await paragraph(page, /^Before\.$/).click()
     await press(page, "ControlOrMeta+a")
     await press(page, "Backspace")
-    await expect(page.getByText(/This selection includes a drawing, table or component\. Change it in Source\./).first()).toBeVisible()
-    const body = frameOf(page).locator("body")
-    await body.evaluate(() => {
-      const held = { on: true, any: false }
-      window.addEventListener(
-        "selectionchange",
-        (event) => {
-          if (!held.on) return
-          held.any = true
-          event.stopPropagation()
-        },
-        true,
-      )
-      ;(window as unknown as { releaseSelection: () => void }).releaseSelection = () => {
-        held.on = false
-        if (held.any) document.dispatchEvent(new Event("selectionchange"))
-      }
-    })
+    await expect(page.getByText(`Edit not applied: ${PROTECTED}`)).toBeVisible()
+    const release = await holdSelection(page)
     await paragraph(page, /^After\.$/).click()
     await press(page, "End")
     await page.keyboard.type(" More")
-    await body.evaluate(() => (window as unknown as { releaseSelection: () => void }).releaseSelection())
+    await release()
     await expect.poll(() => source(page)).toBe(`${text} More`)
     await expect(page.getByText(/^Edit not applied:/)).toHaveCount(0)
   })
@@ -633,19 +638,37 @@ test.describe("edits Markdown has to write with care", () => {
     page.on("console", (message) => {
       if (message.type() === "warning") warnings.push(message.text())
     })
-    // A heading that ends in a space and "#" loses both: Markdown reads them
-    // as the heading's closing marks.
-    const note = "## Songs in\n\nMore text.\n"
+    // Bold opens only after a space or punctuation here, and the address before it ends in a letter.
+    const note = "See www.example.com.\n\nMore text.\n"
     await load(page, note, "mdx", "More text.")
-    const heading = frameOf(page).getByRole("heading", { name: "Songs in" })
-    await heading.click()
+    await clickAt(page, "See www.example.com.", 1)
     await press(page, "End")
-    await pasteText(frameOf(page).locator(".ProseMirror"), " C #")
+    await press(page, "Shift+ArrowLeft")
+    await press(page, "ControlOrMeta+b")
     const notice = page.getByRole("status").filter({ hasText: /^Edit not applied:/ })
     await expect(notice).toHaveText(`Edit not applied: ${UNWRITABLE}`)
-    await expect(heading).toHaveText("Songs in")
+    await expect(frameOf(page).locator("strong")).toHaveCount(0)
     expect(await source(page)).toBe(note)
     expect(warnings.join("\n")).toContain("Source projection differs from proposed editor transaction")
+  })
+
+  test("punctuation typed or pasted is in the source as it was typed", async ({ page }) => {
+    const note = "## Songs in\n\nFirst.\n"
+    let mark = await load(page, note, "mdx", "First.")
+    await clickAt(page, "First.", 2)
+    await press(page, "End")
+    await page.keyboard.type(" A well-known R&D note! [x] 5 * 3 = 15 | snake_case")
+    await accepted(page, mark)
+    await expect.poll(() => source(page)).toBe("## Songs in\n\nFirst. A well-known R&D note! [x] 5 * 3 = 15 | snake_case\n")
+    mark = await revision(page)
+    await frameOf(page).getByRole("heading", { name: "Songs in" }).click()
+    await press(page, "End")
+    // A "#" after a space at a heading's end would close it, so that one has its escape.
+    await pasteText(frameOf(page).locator(".ProseMirror"), " C #")
+    await accepted(page, mark)
+    await expect.poll(() => source(page)).toMatch(/^## Songs in C \\#\n/)
+    await expect(frameOf(page).getByRole("heading", { name: "Songs in C #" })).toBeVisible()
+    await expect(page.getByText(/^Edit not applied:/)).toHaveCount(0)
   })
 
   test("Enter at either end of a line the source wraps makes the two lines two paragraphs", async ({ page }) => {
@@ -689,6 +712,16 @@ test.describe("edits Markdown has to write with care", () => {
     await expect.poll(() => source(page)).toBe("First paragraph.\n\n\n\nZ\n\nSecond paragraph.\n")
     await expect(frameOf(page).locator(".ProseMirror > p")).toHaveText(["First paragraph.", "", "Z", "Second paragraph."])
     expect(await page.evaluate(() => (window as unknown as { seen: { notice: boolean } }).seen.notice)).toBe(false)
+  })
+
+  test("a note whose list or quote wraps code or an escaped mark onto another line opens, and is edited there", async ({ page }) => {
+    const mark = await load(page, "Intro.\n\n- Run `bun run\n  build` first\n\n> one\n> \\>two\n", "mdx", "Intro.")
+    await expect(frameOf(page).locator("li code")).toHaveText("bun run build")
+    await clickAt(page, "Run bun run build first", "Run ".length + 1)
+    await press(page, "End")
+    await page.keyboard.type(", then test")
+    await accepted(page, mark)
+    await expect.poll(() => source(page)).toBe("Intro.\n\n- Run `bun run\n  build` first, then test\n\n> one\n> \\>two\n")
   })
 
   test("Enter at the start of a line in a quote puts an empty paragraph just outside the quote, and typing goes on in the quote", async ({ page }) => {

@@ -2,7 +2,7 @@ import { NodeSelection, Selection, TextSelection, type Command, type Transaction
 import { Fragment, Slice, type Node as PMNode } from "prosemirror-model";
 import { canJoin, Mapping, ReplaceStep, Transform, type Step } from "prosemirror-transform";
 import { joinTextblockBackward, joinTextblockForward, setBlockType } from "prosemirror-commands";
-import { liftListItem } from "prosemirror-schema-list";
+import { liftListItem, wrapInList } from "prosemirror-schema-list";
 import { fluidSchema } from "./fluidSchema";
 import { changeTo } from "./nearestForm";
 
@@ -277,6 +277,26 @@ export function leftBreak(before: PMNode, after: PMNode): { steps: Step[]; base:
 }
 
 /**
+ * The spaces an edit leaves alone on the last line of a paragraph, as taking
+ * out the word before them does, or null. Markdown cannot write them, so they
+ * go with the word, which leaves the line break before them (`leftBreak`).
+ */
+export function loneSpaces(before: PMNode, after: PMNode): { from: number; to: number } | null {
+  const start = before.content.findDiffStart(after.content);
+  if (start === null || after.content.size >= before.content.size) return null;
+  const end = before.content.findDiffEnd(after.content)!.b;
+  let spaces: { from: number; to: number } | null = null;
+  after.nodesBetween(Math.min(start, end), Math.max(start, end), (node, pos) => {
+    if (!node.isTextblock) return true;
+    const text = node.textBetween(0, node.content.size, undefined, (leaf) => (leaf.type === fluidSchema.nodes.hard_break ? "\n" : "\ufffc"));
+    const lone = /(?<=\n)[ \t]+$/.exec(text);
+    if (lone) spaces = { from: pos + 1 + lone.index, to: pos + 1 + text.length };
+    return false;
+  });
+  return spaces;
+}
+
+/**
  * An edit made just after a held line break (`held`, the step that made it),
  * with it, as one step: another break, which is held too, or text, which
  * Markdown can write after the break. "spaces" for spaces alone, which
@@ -299,14 +319,11 @@ export function afterHeldBreak(held: ReplaceStep, steps: readonly Step[]): Repla
 }
 
 /** Two edits made one after the other, such as letters typed or deleted in
- * a row, as one step (ReplaceStep.merge); null when they are not one. A "#"
- * is sent alone: the parent escapes it only at the start of what an edit
- * inserts, and a heading's last "#" after a space would close the heading. */
+ * a row, as one step (ReplaceStep.merge); null when they are not one. */
 export function typedTogether(first: readonly Step[], next: readonly Step[]): Step | null {
   if (first.length !== 1 || next.length !== 1 || !(first[0] instanceof ReplaceStep) || !(next[0] instanceof ReplaceStep))
     return null;
-  const hash = (step: ReplaceStep) => step.slice.content.textBetween(0, step.slice.content.size, undefined, " ").includes("#");
-  return hash(first[0]) || hash(next[0]) ? null : first[0].merge(next[0]);
+  return first[0].merge(next[0]);
 }
 
 /**
@@ -394,6 +411,13 @@ export const headingFrom = (level: number): Command => (state, dispatch) =>
       tr.replaceWith(from, to, fluidSchema.text(" ", marks));
     }
     dispatch(tr);
+  }));
+
+/** The paragraph at the caret as a task, in a list of its own. */
+export const taskFrom = (checked: boolean): Command => (state, dispatch) =>
+  wrapInList(fluidSchema.nodes.bullet_list)(state, dispatch && ((tr) => {
+    const { $head } = tr.selection;
+    dispatch(tr.setNodeMarkup($head.before(-1), undefined, { ...$head.node(-1).attrs, checked }));
   }));
 
 /**
@@ -504,21 +528,20 @@ export const selectIsland =
 /**
  * Backspace or Delete with an island selected (a drawing, a table, a
  * component, a picture) takes it out of the note. The step's metadata
- * `removesIsland` says so, as no other edit may lose one: the place between
- * the note's blocks where it was, or -1 for one among words. An island in a
- * list or a quote stays.
+ * `removesIsland` says where it was: the place between two blocks of the
+ * note, a quote or a list item, for an empty line, or -1 for one among words.
  */
 export const removeIsland: Command = ({ selection, doc, tr }, dispatch) => {
   const { object, inline_object, paragraph } = fluidSchema.nodes;
   if (!(selection instanceof NodeSelection)) return false;
   const { $from, node, from, to } = selection;
   if (node.type !== object && node.type !== inline_object) return false;
-  if ($from.depth !== (node.type === object ? 0 : 1)) return false;
   // A picture alone in its paragraph is the whole block.
   const block = node.type === object ? { from, to } : $from.parent.childCount === 1 ? { from: $from.before(), to: $from.after() } : null;
   if (!block) dispatch?.(tr.delete(from, to).setMeta("removesIsland", -1).scrollIntoView());
   else {
-    if (doc.childCount === 1) tr.replaceWith(block.from, block.to, paragraph.create());
+    // The only block of the note, a quote or a list item leaves an empty line.
+    if (doc.resolve(block.from).parent.childCount === 1) tr.replaceWith(block.from, block.to, paragraph.create());
     else tr.delete(block.from, block.to);
     dispatch?.(tr.setMeta("removesIsland", block.from).scrollIntoView());
   }

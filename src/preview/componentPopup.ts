@@ -88,7 +88,8 @@ export function componentPopup(host: ComponentPopupHost): Plugin {
     note.className = "component-popup-note";
     popup.append(list, note);
     // Read out when the list opens. Outside the popover, which is not rendered
-    // while closed: a screen reader reads out a change to a status it knows.
+    // while closed: a screen reader reads out a change to a status it knows,
+    // so it is made as the text gets the keyboard, and not in a note only read.
     const status = document.createElement("div");
     status.className = "component-popup-status";
     // Without the status role, which a component in the note may use itself.
@@ -112,9 +113,8 @@ export function componentPopup(host: ComponentPopupHost): Plugin {
   }
 
   function show(view: EditorView, pos: number, { label, choices, total, loading }: Found, keep: boolean) {
-    if (!parts) return;
     shownIn = view;
-    const { popup, list, note, status } = parts;
+    const { popup, list, note, status } = (parts ??= build());
     const opening = !open || list.getAttribute("aria-label") !== label;
     // Files that arrive while it is open leave the active row the active one.
     const was = keep ? open?.choices[open.active] : undefined;
@@ -293,7 +293,6 @@ export function componentPopup(host: ComponentPopupHost): Plugin {
       apply: (tr, typing) => (tr.getMeta("nearest") ? typing : tr.docChanged ? tr.getMeta("uiEvent") === undefined : typing && !tr.selectionSet),
     },
     view: (view) => {
-      parts ??= build();
       // A new document replaces this view: an open list stays while its line does.
       read(view, open !== null);
       return {
@@ -316,6 +315,10 @@ export function componentPopup(host: ComponentPopupHost): Plugin {
         return true;
       },
       handleDOMEvents: {
+        focus() {
+          parts ??= build();
+          return false;
+        },
         // A click in the text is an Escape too: a phone has no such key.
         click() {
           if (open) dismissed = true;

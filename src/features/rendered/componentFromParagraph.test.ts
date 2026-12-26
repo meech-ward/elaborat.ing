@@ -26,6 +26,8 @@ describe("a typed component becomes its block", () => {
     ["alone", "\\<Drawing", `${DRAWING}\n\n`, ["block", "empty"]],
     ["after front matter", "---\ntitle: x\n---\n\n\\<Drawing", `---\ntitle: x\n---\n\n${DRAWING}\n\n`, null],
     ["with Windows line breaks", "First.\r\n\r\n\r\n\\<Drawing", `First.\r\n\r\n${DRAWING}\r\n\r\n`, ["First.", "block", "empty"]],
+    ["with Windows line breaks, on a new line the editor wrote", "First.\r\n\r\nLast.\n\n\r\n\\<Drawing", `First.\r\n\r\nLast.\n\n${DRAWING}\r\n\r\n`, ["First.", "Last.", "block", "empty"]],
+    ["with Windows line breaks, right after two of them", "First.\r\n\r\n\\<Drawing", `First.\r\n\r\n${DRAWING}\r\n\r\n`, ["First.", "block", "empty"]],
     ["after a letter of the file's name", "First.\n\n\\<Drawing fl\n", `First.\n\n${DRAWING}\n\n`, ["First.", "block", "empty"]],
   ] as const) test(label, async () => {
     const before = await projectFluidSource(text, "mdx");

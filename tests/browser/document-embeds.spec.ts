@@ -3,7 +3,7 @@ import { expect, test, type FrameLocator, type Page } from './fixtures.ts'
 import { fakeSupabase, person, signedIn } from './fake-supabase.ts'
 import { APP_URL } from './urls.ts'
 import { showView } from './views.ts'
-import { recordFrameMessages, releaseTransactions } from './rendered-support.ts'
+import { press, recordFrameMessages, releaseTransactions } from './rendered-support.ts'
 
 test.describe.configure({ timeout: 90_000 })
 
@@ -129,6 +129,25 @@ test('undo and Save shortcut from inside a child target that child', async ({pag
   expect(fake.server.content(id, PARENT)).toBe(source)
 })
 
+test('undo inside a child selects the table it puts back, and typing goes on there', async ({page}) => {
+  const table = '| A | B |\n| --- | --- |\n| 1 | 2 |'
+  const text = `# Details\n\nBefore.\n\n${table}\n\nAfter.\n`
+  const {fake, id} = await open(page, `# Parent\n\n<Document src="${CHILD}" />\n`, {[CHILD]:text})
+  const inner = child(root(page))
+  await inner.getByText('After.', {exact:true}).click()
+  await press(page, 'Home')
+  await press(page, 'Backspace')
+  await expect(inner.locator('.ProseMirror-selectednode table')).toBeVisible()
+  await press(page, 'Backspace')
+  await expect(inner.locator('table')).toHaveCount(0)
+  await press(page, 'ControlOrMeta+z')
+  await expect(inner.locator('.ProseMirror-selectednode table')).toBeVisible()
+  await page.keyboard.type('Q')
+  await expect(inner.getByText('Q', {exact:true})).toBeVisible()
+  await press(page, 'ControlOrMeta+s')
+  await expect.poll(() => fake.server.content(id, CHILD)).toBe(text.replace(`${table}\n`, `${table}\n\nQ\n`))
+})
+
 test('nested documents report cycles and missing files in place', async ({page}) => {
   const nested = 'notes/nested.mdx'
   const missing = 'notes/missing.md'
@@ -169,7 +188,8 @@ test('right-click inserts an existing document and omits the parent from choices
   await expect(paths.locator(`option[value="${PARENT}"]`)).toHaveCount(0)
   await paths.selectOption(CHILD)
   await dialog.getByRole('button', {name:'Insert', exact:true}).click()
-  await section(frame).getByRole('button', {name:'Details',exact:true}).click()
+  // Its header names the file, as it has no title.
+  await section(frame).getByRole('button', {name:CHILD,exact:true}).click()
   await expect(paragraph(child(frame))).toHaveText('Editable child paragraph.')
   await saveParent(page)
   await expect.poll(() => fake.server.content(id, PARENT)).toContain(`<Document src="${CHILD}"`)

@@ -570,10 +570,15 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
         });
         // The edit undone is the one that ended at this version; the one
         // redone ends at the version redo returns to.
-        const from = model.getAlternativeVersionId();
+        let from = model.getAlternativeVersionId();
         try {
-          if (!editor.getOption(monaco.editor.EditorOption.readOnly))
+          // A step that ended where it started (code typed and taken back in
+          // its block) shows nothing: the one before it goes, as in the buffer.
+          while (changes.length === 0 && !editor.getOption(monaco.editor.EditorOption.readOnly) && (direction === "undo" ? model.canUndo() : model.canRedo())) {
+            from = model.getAlternativeVersionId();
             void (direction === "undo" ? model.undo() : model.redo());
+            if (model.getAlternativeVersionId() === from) break;
+          }
         } finally {
           heard.dispose();
         }
