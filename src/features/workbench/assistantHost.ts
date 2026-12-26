@@ -45,6 +45,8 @@ export function makeAssistantHost(projectId: string, client: WorkspaceStore, lat
       throw error
     }
   }
+  /** What the assistant last read of a live note: its new text is a change of that, beside what was typed since. */
+  const readText = new Map<string, string>()
   const known = (path: string) => deps.latest().files.some((file) => file.path === path) || deps.tabs().some((tab) => tab.path === path)
   return {
     projectId: deps.projectId,
@@ -66,8 +68,10 @@ export function makeAssistantHost(projectId: string, client: WorkspaceStore, lat
       if (!known(path)) return null
       const read = await current(path)
       if (!read) return null
+      const live = deps.sessions().get(path)?.text?.()
+      if (live !== undefined) readText.set(path, live)
       const server = deps.latest().files.find((file) => file.path === path)?.server ?? null
-      return { path, content: read.content, kind: kindForPath(path), ...(read.kind === "image" ? { asset: read.asset } : {}), version: server?.version ?? null, unsaved: read.draft || read.savedContent === null }
+      return { path, content: live ?? read.content, kind: kindForPath(path), ...(read.kind === "image" ? { asset: read.asset } : {}), version: server?.version ?? null, unsaved: read.draft || read.savedContent === null }
     },
     async getImagePreview(path) {
       if (!known(path) || !client.readImage) return null;
@@ -132,6 +136,13 @@ export function makeAssistantHost(projectId: string, client: WorkspaceStore, lat
         const read = await current(path)
         if (!read) throw new Error(`${path} is not in this project.`)
         base = { revision: read.revision, savedContent: read.savedContent }
+      }
+      const live = deps.sessions().get(path)?.text?.()
+      if (live !== undefined) {
+        deps.reveal()
+        deps.land({ path, content, revision: base.revision, savedContent: readText.get(path) ?? live })
+        readText.set(path, content)
+        return { created }
       }
       // Kept on this device as the file's draft, then shown in its tab.
       await client.persistDrafts([{ path, content, baseRevision: base.revision }])

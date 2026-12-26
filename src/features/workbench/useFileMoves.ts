@@ -3,7 +3,7 @@ import { LocalConflictError } from "@/features/project-storage/fileStore";
 import type { FolderMoveRequest, MovePlan, MoveRequest, MoveSourceFile } from "./movePlan";
 import { holdsReferences } from "./moveRules";
 import { affectedMovePaths, moveSessionProblem } from "./moveSessions";
-import type { OperationSession } from "./operationSession";
+import { versionLiveNotes, type OperationSession, type ViewPlace } from "./operationSession";
 import { moveProjectView } from "./projectViews";
 import type { OpenTab, TabAction } from "./tabs";
 import type { WorkspaceStore } from "./workspaceStore";
@@ -83,6 +83,8 @@ export function useFileMoves({ client, tabs, sessions, busyRef, onBusy, dispatch
 
   /** Plan again from the files as they are now, and save it if it matches what the person saw. */
   const apply = useCallback(async (move: MoveRequest | FolderMoveRequest, previewed: MovePlan | null): Promise<MovePlan> => {
+    // References are rewritten in saved files, so what was typed in live notes is there first.
+    await versionLiveNotes(sessions.current, client.sharedReviews && (() => client.sharedReviews!.refresh()));
     const current = await planFor(move);
     if (previewed && planKey(previewed) !== planKey(current)) throw new StalePlanError(current);
     const blocker = current.blockers[0];
@@ -102,12 +104,18 @@ export function useFileMoves({ client, tabs, sessions, busyRef, onBusy, dispatch
       const moved = new Map(current.moves.map(entry => [entry.from, entry.to]));
       const updated = new Set(current.updates.map(update => update.path));
       const open = tabs.current.filter(tab => moved.has(tab.path) || updated.has(tab.path));
-      const files = await Promise.all(open.map(async tab => {
+      // A live note takes rewritten references in place, as any version saved outside.
+      const files = (await Promise.all(open.map(async tab => {
         const path = moved.get(tab.path) ?? tab.path;
+        const live = sessions.current.get(tab.path)?.state().live;
+        if (live && path === tab.path) return [];
         const read = await client.read(path);
+        const place: ViewPlace | null = live ? (await sessions.current.get(tab.path)?.place?.()) ?? null : null;
         if (path !== tab.path) moveProjectView(client.persistenceKey, tab.path, path);
-        return { from: tab.path, path, content: read.content, revision: read.revision };
-      }));
+        return [{ from: tab.path, path, content: read.content, revision: read.revision, ...(live ? { live, place } : {}) }];
+      }))).flat();
+      for (const file of files) if (file.live) await sessions.current.get(file.from)?.whenEditFinished?.();
+      for (const file of files) if (file.live) file.content = sessions.current.get(file.from)?.text?.() ?? file.content;
       dispatch({ type: "move-reconciled", files });
     } finally {
       for (const path of paths) sessions.current.get(path)?.release();

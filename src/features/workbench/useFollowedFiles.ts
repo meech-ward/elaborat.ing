@@ -83,7 +83,9 @@ export function useFollowedFiles({ client, files, open, tabsRef, isActive, sessi
       window.clearTimeout(pause.current);
       pause.current = window.setTimeout(() => setRound((count) => count + 1), EDITING_PAUSE_MS);
     };
-    const plan = { moved: found.moved.filter((move) => free(move.from) && !editing(move.from)), gone: found.gone.filter(free) };
+    // A live note that was deleted stays open with its text, to copy or export (LiveNotice.tsx).
+    const live = (path: string) => Boolean(sessionsRef.current.get(path)?.state().live);
+    const plan = { moved: found.moved.filter((move) => free(move.from) && !editing(move.from)), gone: found.gone.filter((path) => free(path) && !live(path)) };
     waiting.current = [...found.moved.map((move) => move.from), ...found.gone].some((path) => held(sessionsRef.current.get(path)));
     if (found.moved.some((move) => editing(move.from))) later();
     if (!plan.moved.length && !plan.gone.length) return;
@@ -112,7 +114,8 @@ export function useFollowedFiles({ client, files, open, tabsRef, isActive, sessi
         }
         session.freeze();
         frozen.push(session);
-        if (!session.state().dirty) continue;
+        // What is typed in a live note belongs to the file, whatever its name is.
+        if (!session.state().dirty || live(path)) continue;
         unsaved.add(path);
         await session.persistDraft?.();
       }
@@ -128,7 +131,9 @@ export function useFollowedFiles({ client, files, open, tabsRef, isActive, sessi
       }));
       const moved: Array<TabFile & { from: string }> = [];
       for (const { from, to } of moving) {
-        moved.push({ from, ...fileToOpen(to, await client.read(to)), place: places.get(from) });
+        const file = await client.read(to);
+        const text = live(from) ? sessionsRef.current.get(from)?.text : undefined;
+        moved.push(text ? { from, path: to, content: text(), revision: file.revision, live: true, place: places.get(from) } : { from, ...fileToOpen(to, file), place: places.get(from) });
         moveProjectView(client.persistenceKey, from, to);
       }
       const kept: Array<{ path: string; reopen: TabFile | null }> = [];

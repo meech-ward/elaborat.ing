@@ -15,6 +15,8 @@ export interface TabFile {
   arriving?: boolean;
   /** Where the person was in the note before it followed a move made elsewhere (useFollowedFiles.ts). */
   place?: ViewPlace | null;
+  /** `content` is the text of a live note that was open under another name. Nothing in it is an edit of this tab's own. */
+  live?: boolean;
 }
 /** The revision an arriving file shows empty at: no saved copy has it, so its saved version is newer. */
 export const ARRIVING_REVISION = "arriving";
@@ -65,14 +67,14 @@ export function tabTransition(state: TabState, action: TabAction): TabState {
     }
     case "move-reconciled": {
       const replacements = new Map(action.files.map(file => [file.from, file]));
-      if (state.tabs.some(tab => replacements.has(tab.path) && tab.dirty)) return state;
+      if (state.tabs.some(tab => tab.dirty && replacements.get(tab.path)?.live === undefined && replacements.has(tab.path))) return state;
       if (action.files.some(file => file.from !== file.path && state.tabs.some(tab => tab.path === file.path && !replacements.has(tab.path)))) return state;
       return {
         ...state,
         active: state.active ? replacements.get(state.active)?.path ?? state.active : null,
         tabs: state.tabs.map(tab => {
           const file = replacements.get(tab.path);
-          return file ? { path: file.path, content: file.content, revision: file.revision, dirty: false, generation: (tab.generation ?? 0) + 1 } : tab;
+          return file ? { path: file.path, content: file.content, revision: file.revision, ...(file.live ? { live: true, place: file.place } : {}), dirty: false, generation: (tab.generation ?? 0) + 1 } : tab;
         }),
       };
     }
@@ -189,7 +191,7 @@ export function tabTransition(state: TabState, action: TabAction): TabState {
       const place = (tab: OpenTab): OpenTab | null => {
         const generation = (tab.generation ?? 0) + 1;
         const to = moved.get(tab.path);
-        if (to) return staying.has(to.path) ? null : { path: to.path, content: to.content, revision: to.revision, savedContent: to.savedContent, place: to.place, dirty: tab.dirty, generation };
+        if (to) return staying.has(to.path) ? null : { path: to.path, content: to.content, revision: to.revision, savedContent: to.savedContent, place: to.place, ...(to.live ? { live: true } : {}), dirty: tab.dirty, generation };
         const own = kept.get(tab.path);
         if (own !== undefined) return own ? { ...own, dirty: true, generation } : { ...tab, revision: null, savedContent: null, dirty: true };
         return closed.has(tab.path) ? null : tab;

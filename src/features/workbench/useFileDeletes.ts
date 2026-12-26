@@ -2,7 +2,7 @@ import { useCallback, useRef, useState, type RefObject } from "react";
 import { LocalConflictError } from "@/features/project-storage/fileStore";
 import type { DeletePlan, DeleteRequest } from "./deletePlan";
 import { openFilesProblem } from "./moveSessions";
-import type { OperationSession } from "./operationSession";
+import { versionLiveNotes, type OperationSession } from "./operationSession";
 import type { OpenTab } from "./tabs";
 import { projectFiles } from "./useFileMoves";
 import type { WorkspaceStore } from "./workspaceStore";
@@ -59,10 +59,11 @@ export function useFileDeletes({ client, tabs, sessions, busyRef, onBusy, notify
   const planFor = useCallback(async (next: DeleteRequest) => {
     // An open editor's last draft write lands first, so the plan sees its unsaved edits.
     await client.flushLocalDrafts();
+    await versionLiveNotes(sessions.current, client.sharedReviews && (() => client.sharedReviews!.refresh()));
     // The planner, with the MDX parser that finds references, loads with the first delete.
     const [{ files, folders, explicit }, { planDelete }] = await Promise.all([projectFiles(client), import("./deletePlan")]);
     return planDelete(files, folders, explicit, next);
-  }, [client]);
+  }, [client, sessions]);
   // The plan's own blockers already say what to do; the open tabs are checked when there are none.
   const sessionProblem = (next: DeletePlan) => (next.blockers.length ? null : openFilesProblem(next.files, tabs.current, sessions.current));
 

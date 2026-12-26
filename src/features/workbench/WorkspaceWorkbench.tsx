@@ -839,7 +839,8 @@ export function WorkspaceWorkbench({
         await client.flushLocalDrafts();
         const taken = takenNames();
         const to = duplicatePath(path, [...taken.files, ...taken.dirs]);
-        const { content } = await client.read(path);
+        // A live note is copied as it is on screen.
+        const content = leaveSessions.current.get(path)?.text?.() ?? (await client.read(path)).content;
         const generated = kindForPath(path) === "diagram" ? companionPaths(path) : [];
         const copies = await Promise.all(generated.map(async (from, index) => ({ path: companionPaths(to)[index], file: await readDiagramCompanion(client, from) })));
         const saved = await client.save([
@@ -933,7 +934,8 @@ export function WorkspaceWorkbench({
       if (!tab) return;
       const retained = documentEmbeds.isEmbedded(path);
       const ownState = leaveSessions.current.get(path)?.state();
-      if (!retained && (ownState ? ownState.dirty || ownState.pending : tab.dirty) &&
+      // Live text is kept on this device and sent, whether its tab is open or not.
+      if (!retained && !ownState?.live && (ownState ? ownState.dirty || ownState.pending : tab.dirty) &&
           !await confirmAction(
             `Close ${path} and discard unsaved changes? Cancel to keep editing or save first.`,
             { confirmLabel: "Discard" },
@@ -956,7 +958,7 @@ export function WorkspaceWorkbench({
       }
       await client.flushLocalDrafts();
       if (!retained) {
-        await client.discardLocalDraft(path);
+        if (!ownState?.live) await client.discardLocalDraft(path);
         discarded = true;
         documentEmbeds.forget(path);
         if (stateRef.current.active === path) dispatch({ type: "request", sequence: ++sequence.current });
@@ -1130,7 +1132,8 @@ export function WorkspaceWorkbench({
     try {
       const entries = await client.listEntries();
       const file = entries.files.find(candidate => candidate.path === path);
-      const dirty = leaveSessions.current.get(path)?.state().dirty || stateRef.current.tabs.some(tab => tab.path === path && tab.dirty);
+      const session = leaveSessions.current.get(path)?.state();
+      const dirty = !session?.live && (session?.dirty || stateRef.current.tabs.some(tab => tab.path === path && tab.dirty));
       const problem = fileSharingProblem(file, dirty);
       if (problem) { setNotice(problem); return; }
       if (file) onShareFile(file);
@@ -1381,7 +1384,8 @@ export function WorkspaceWorkbench({
     <FileHistoryProvider workspace={client} enabled={!local} compact={narrow} readOnly={readOnly} deletedOpen={deletedHistory} onCloseDeleted={() => setDeletedHistory(false)}
       isDirty={path => {
         const session = leaveSessions.current.get(path)?.state();
-        return Boolean(session?.dirty || session?.pending || session?.saving || stateRef.current.tabs.some(tab => tab.path === path && tab.dirty));
+        // A version restored over live text comes in as an edit.
+        return !session?.live && Boolean(session?.dirty || session?.pending || session?.saving || stateRef.current.tabs.some(tab => tab.path === path && tab.dirty));
       }}>
     <CommentsGuestProvider
       value={

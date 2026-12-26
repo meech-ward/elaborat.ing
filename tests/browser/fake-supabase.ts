@@ -28,13 +28,16 @@ export const person = {
   user_metadata: {},
   created_at: "2026-09-26T00:00:00Z",
 }
-export const session = () => ({
+/** A second person of a test, for a page of their own. */
+export const somebodyElse: typeof person = { ...person, id: "7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f", email: "other@example.com" }
+const firstPerson = person
+export const session = (user: typeof person = person) => ({
   access_token: "header.eyJzdWIiOiIwYjZhNGE1MiJ9.signature",
   token_type: "bearer",
   expires_in: 3600,
   expires_at: Math.floor(Date.now() / 1000) + 3600,
   refresh_token: "refresh-token",
-  user: person,
+  user,
 })
 
 export const CORS = {
@@ -78,8 +81,14 @@ type Options = {
   unconfirmed?: boolean
   /** The session is over a day old, so a password change needs the emailed code (`otpCode`) first. */
   staleSession?: boolean
-  /** Live editing is switched on. ELABORATING_BROWSER_TEST_LIVE=1 switches it on for every test that does not say. */
-  live?: boolean
+  /**
+   * Live editing is switched on. ELABORATING_BROWSER_TEST_LIVE=1 switches it on
+   * for every test that does not say. With `manual`, every hosted note is live
+   * too, and what is typed stays a private draft until Save.
+   */
+  live?: boolean | "manual"
+  /** Who the page is signed in as: `person` unless given (sign in with `signedIn(page, session(somebodyElse))`). */
+  as?: typeof person
 }
 
 /** A passkey the stand-in Auth registered for `person`, with the browser's credential id. */
@@ -130,6 +139,7 @@ const errorCode: Record<RemoteError["kind"], string> = { network: "", access: "4
 
 /** Answer Supabase for `page`, as `person`. */
 export async function fakeSupabase(page: Page, options: Options = {}): Promise<FakeSupabase> {
+  const person = options.as ?? firstPerson
   const server = options.server ?? new FakeProjectServer()
   server.emails.set(person.id, person.email)
   const remote = server.remote(person.id)
@@ -166,7 +176,17 @@ export async function fakeSupabase(page: Page, options: Options = {}): Promise<F
       for (const socket of sockets) socket.send(JSON.stringify([null, null, `realtime:live:${fileId}`, "broadcast", { type: "broadcast", event, payload }]))
     },
   }
-  if (options.live ?? process.env.ELABORATING_BROWSER_TEST_LIVE === "1") fake.live.enabled = true
+  const { ELABORATING_BROWSER_TEST_LIVE: everywhere } = process.env
+  const live = options.live ?? (everywhere === "manual" ? "manual" : everywhere === "1")
+  if (live) fake.live.enabled = true
+  if (live === "manual")
+    // As if the person had chosen it for every note (src/features/collaboration/mode.ts).
+    await page.addInitScript(() => {
+      const { getItem } = Storage.prototype
+      Storage.prototype.getItem = function (key) {
+        return getItem.call(this, key) ?? (key.startsWith("live-mode:") ? "manual-live" : null)
+      }
+    })
   fake.live.pages.push(fake)
   const json = (route: Route, body: unknown, status = 200) =>
     route.fulfill({ status, headers: CORS, contentType: "application/json", body: JSON.stringify(body) })
@@ -207,7 +227,7 @@ export async function fakeSupabase(page: Page, options: Options = {}): Promise<F
           }
           if (options.unconfirmed) return json(route, { code: 400, error_code: "email_not_confirmed", msg: "Email not confirmed" }, 400)
         }
-        return json(route, { ...session(), user: me() })
+        return json(route, { ...session(person), user: me() })
       }
       // Auth's password rules, as supabase/config.toml sets them: 10 or more, letters and digits.
       const weak = (password: string) =>
@@ -284,7 +304,7 @@ export async function fakeSupabase(page: Page, options: Options = {}): Promise<F
         // Auth answers a credential it has no record of as a failed verification.
         if (!passkey) return json(route, { code: 400, error_code: "webauthn_verification_failed", msg: "Credential verification failed" }, 400)
         passkey.last_used_at = new Date().toISOString()
-        return json(route, session())
+        return json(route, session(person))
       }
       if (path.endsWith("/passkeys") && request.method() === "GET") {
         return json(route, fake.passkeys.map(({ id, friendly_name, created_at, last_used_at }) => ({ id, friendly_name, created_at, last_used_at })))
@@ -296,7 +316,7 @@ export async function fakeSupabase(page: Page, options: Options = {}): Promise<F
       }
       if (path.endsWith("/verify")) {
         const body = request.postDataJSON() ?? {}
-        if (body.email === person.email && body.token === otpCode || body.type === "email" && body.token_hash === emailTokenHash) return json(route, session())
+        if (body.email === person.email && body.token === otpCode || body.type === "email" && body.token_hash === emailTokenHash) return json(route, session(person))
         return json(route, { code: 403, error_code: "otp_expired", msg: "Token has expired or is invalid" }, 403)
       }
       // A provider sign-in starts with the browser going to Auth's authorize URL.

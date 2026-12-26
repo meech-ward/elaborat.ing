@@ -1,0 +1,143 @@
+import type { Browser } from "@playwright/test"
+import * as Y from "yjs"
+import { encodeBytes, hydrateLiveRoom, type LiveRead } from "../../shared/live-note.ts"
+import type { FakeProjectServer } from "../../src/features/project-storage/fakeServer.ts"
+import { fakeSupabase, person, session, signedIn, somebodyElse, type FakeSupabase } from "./fake-supabase.ts"
+import { expect, test, type Page } from "./fixtures.ts"
+import { APP_URL } from "./urls.ts"
+import { showView } from "./views.ts"
+
+// The ordinary note editor on live text, in the whole app: what one person or
+// agent types is with everyone else at once, and nothing typed is lost,
+// whatever happens to the network, the tab, the file or the person's role.
+// Someone else is a page of their own, or requests to the live-notes function.
+
+test.describe.configure({ timeout: 120_000 })
+
+const NOTE = "# Plan\n\nFirst paragraph.\n\nSecond paragraph.\n\nThird paragraph.\n"
+type Role = "viewer" | "commenter" | "editor"
+type Note = { fake: FakeSupabase; id: string; path: string }
+
+const source = (page: Page) => page.locator(".monaco-editor:visible .view-lines, .touch-source:visible .cm-content").first()
+const frame = (page: Page) => page.frameLocator('iframe[title="Isolated document preview"]:visible').first()
+const rendered = (page: Page) => frame(page).locator(".ProseMirror")
+
+async function project(page: Page, { live = true, content = NOTE, path = "note.md", role }: { live?: boolean | "manual"; content?: string; path?: string; role?: Role } = {}): Promise<Note> {
+  const fake = await fakeSupabase(page, { live })
+  const id = crypto.randomUUID()
+  // With a role, the project belongs to someone else, who shared it.
+  const owner = role ? somebodyElse.id : person.id
+  await fake.server.remote(owner).createProject(id, "Live notes")
+  await fake.server.remote(owner).saveFiles(id, crypto.randomUUID(), [{ op: "put", path, content }])
+  if (role) fake.server.share(id, person.id, role)
+  else fake.server.share(id, somebodyElse.id, "editor")
+  await signedIn(page)
+  return { fake, id, path }
+}
+const address = ({ id, path }: Note, to = path) => new URL(`projects/${id}/${to}`, APP_URL).href
+/** The page's note is on live text: someone has it open on the server. */
+const isLive = ({ fake, id, path }: Note, user: string = person.id) =>
+  expect.poll(async () => ((await fake.live.rpc(user, "read_live_note_presence", keys({ fake, id, path }))) as { actor_id: string }[]).some(({ actor_id }) => actor_id === user), { timeout: 30_000 }).toBe(true)
+const keys = ({ fake, id, path }: Note) => ({ project_id: id, file_id: fake.live.note(id, path).fileId })
+
+async function open(page: Page, note: Note, view = "Source") {
+  await page.goto(address(note))
+  await showView(page, view)
+  if (view !== "Rendered") await expect(source(page)).toContainText("Plan", { timeout: 30_000 })
+  if (view !== "Source") await expect(rendered(page)).toContainText("Plan", { timeout: 30_000 })
+}
+/** Another person at the same note, in a browser of their own. */
+async function join(browser: Browser, note: Note, view = "Source", as = somebodyElse) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+  const page = await context.newPage()
+  const fake = await fakeSupabase(page, { server: note.fake.server as FakeProjectServer, live: true, as })
+  await signedIn(page, session(as))
+  await open(page, { ...note, fake }, view)
+  await isLive(note, as.id)
+  return { page, fake, close: () => context.close() }
+}
+/** Someone else types without an app: the same function, with the same checks. */
+async function theyType(note: Note, before: string, words: string, user = somebodyElse.id) {
+  const at = keys(note)
+  const room = ((await note.fake.live.request(user, { action: "open", ...at })) as LiveRead).room!
+  const doc = hydrateLiveRoom(room), vector = Y.encodeStateVector(doc), text = doc.getText("source")
+  const place = text.toString().indexOf(before)
+  if (place < 0) throw new Error(`The note has no "${before}"`)
+  text.insert(place, words)
+  await note.fake.live.request(user, { action: "update", ...at, session_id: room.session_id, mutation_id: crypto.randomUUID(), update: encodeBytes(Y.encodeStateAsUpdate(doc, vector)) })
+}
+const shared = ({ fake, id, path }: Note) => fake.live.note(id, path).source()
+const file = ({ fake, id, path }: Note) => fake.server.content(id, path)
+
+/** Put the caret at the end of the line with these words. */
+async function caretAfter(page: Page, words: string) {
+  const edit = page.getByRole("button", { name: "Edit source", exact: true })
+  if (await edit.isVisible()) await edit.click()
+  if (await rendered(page).isVisible() && !await source(page).isVisible()) await rendered(page).getByText(words, { exact: false }).first().click()
+  else await source(page).getByText(words, { exact: false }).first().click()
+  await page.keyboard.press("End")
+}
+
+test("two people and an agent write in one note, in Source and in Rendered", async ({ page, browser }) => {
+  const note = await project(page)
+  await open(page, note)
+  await isLive(note)
+  const other = await join(browser, note, "Rendered")
+  await caretAfter(page, "First paragraph.")
+  await page.keyboard.type(" Mine.")
+  await expect(rendered(other.page)).toContainText("First paragraph. Mine.", { timeout: 10_000 })
+  await caretAfter(other.page, "Second paragraph.")
+  await other.page.keyboard.type(" Theirs.")
+  await expect(source(page)).toContainText("Second paragraph. Theirs.", { timeout: 10_000 })
+  await note.fake.live.note(note.id, note.path).agent("Third paragraph.", "Third paragraph, by an agent.")
+  await expect(source(page)).toContainText("Third paragraph, by an agent.", { timeout: 10_000 })
+  await expect(rendered(other.page)).toContainText("Third paragraph, by an agent.", { timeout: 10_000 })
+  const all = NOTE.replace("First paragraph.", "First paragraph. Mine.").replace("Second paragraph.", "Second paragraph. Theirs.").replace("Third paragraph.", "Third paragraph, by an agent.")
+  await expect.poll(() => shared(note)).toBe(all)
+  // Nobody saves: the file has it a moment after the typing stops.
+  await expect.poll(() => file(note), { timeout: 30_000 }).toBe(all)
+  await other.close()
+})
+
+for (const [mine, theirs] of [["Source", "Rendered"], ["Rendered", "Rendered"], ["Split", "Source"]] as const)
+  test(`two people type at once, one in ${mine} and one in ${theirs}, and every letter is there once`, async ({ page, browser }) => {
+    const seconds = Number(process.env.LIVE_SECONDS ?? 15)
+    test.setTimeout(120_000 + seconds * 3000)
+    const note = await project(page)
+    await open(page, note, mine)
+    await isLive(note)
+    const other = await join(browser, note, theirs)
+    const type = async (on: Page, after: string, letters: string) => {
+      await caretAfter(on, after)
+      const until = Date.now() + seconds * 1000
+      let typed = ""
+      while (Date.now() < until) {
+        const letter = letters[typed.length % letters.length]
+        await on.keyboard.type(letter)
+        typed += letter
+        await on.waitForTimeout(60)
+      }
+      return typed
+    }
+    const agent = async () => {
+      let count = 0
+      const until = Date.now() + seconds * 1000
+      while (Date.now() < until) {
+        await theyType(note, "Third", `(${++count}) `)
+        await page.waitForTimeout(700)
+      }
+      return Array.from({ length: count }, (_, index) => `(${index + 1}) `).join("")
+    }
+    const [one, two, three] = await Promise.all([type(page, "First paragraph.", " mineabcd"), type(other.page, "Second paragraph.", " theirsefg"), agent()])
+    expect(one.length).toBeGreaterThan(seconds * 2)
+    const all = NOTE.replace("First paragraph.", `First paragraph.${one.trimEnd()}`).replace("Second paragraph.", `Second paragraph.${two.trimEnd()}`).replace("Third", `${three}Third`)
+    // A space at the very end may still be held by the rendered view.
+    const plain = (text: string | null | undefined) => text?.replace(/ +$/gm, "")
+    await expect.poll(() => plain(shared(note)), { timeout: 30_000 }).toBe(all)
+    await expect.poll(() => plain(file(note)), { timeout: 30_000 }).toBe(all)
+    for (const [on, view] of [[page, mine], [other.page, theirs]] as const) {
+      if (view !== "Rendered") for (const words of [one, two]) await expect(source(on)).toContainText(words.trim().slice(-20))
+      if (view !== "Source") for (const words of [one, two, three]) await expect(rendered(on)).toContainText(words.trim())
+    }
+    await other.close()
+  })
