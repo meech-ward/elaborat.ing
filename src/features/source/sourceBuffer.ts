@@ -1,6 +1,9 @@
 import type { SourcePatch } from "@/features/document";
 import { formatMarkdown } from "./formatMarkdown";
 import { createModelDocumentSync, type TextModelLike } from "./modelSync";
+import { movedSelection } from "./movedOffset";
+import type { TypedEdit } from "@/lib/documentStore";
+import { textChanges, type TextChange } from "../../../shared/text-merge";
 import type { NotePlace, RenderedPatchOptions, SourceHistoryResult, SourceSelection } from "./renderedHistory";
 
 /**
@@ -36,10 +39,12 @@ export type SourceBuffer = TextModelLike & {
   history(direction: "undo" | "redo", readOnly: boolean): SourceHistoryResult;
   /** The whole text, formatted, as one undo step. */
   replaceAll(text: string): void;
+  /** A change of text whose history is kept elsewhere: the steps here start over. */
+  applyOutside(changes: readonly TextChange[], text: string, selection?: SourceSelection): void;
 };
 
-/** `onChange` hears every change of the text, as the editor reports its model's. */
-export function createSourceBuffer(initial: string, onChange: (text: string) => void): SourceBuffer {
+/** `onChange` hears every change of the text, as the editor reports its model's, and for an edit what it was. */
+export function createSourceBuffer(initial: string, onChange: (text: string, patches?: readonly SourcePatch[], typed?: TypedEdit) => void): SourceBuffer {
   let base = initial;
   let text = initial;
   let steps: BufferStep[] = [];
@@ -72,6 +77,18 @@ export function createSourceBuffer(initial: string, onChange: (text: string) => 
     text = applyPatches(text, forward);
     open.after = options?.after;
     if (options?.after) selection = options.after;
+    onChange(text, forward, options);
+  };
+
+  const startFrom = (value: string, place: SourceSelection) => {
+    base = value;
+    text = value;
+    steps = [];
+    done = [];
+    undone = [];
+    open = null;
+    group = undefined;
+    selection = place;
     onChange(text);
   };
 
@@ -79,15 +96,10 @@ export function createSourceBuffer(initial: string, onChange: (text: string) => 
     getValue: () => text,
     // An outside replacement (a file opened or reloaded): a new history.
     setValue(value) {
-      base = value;
-      text = value;
-      steps = [];
-      done = [];
-      undone = [];
-      open = null;
-      group = undefined;
-      selection = { anchor: 0, head: 0 };
-      onChange(text);
+      startFrom(value, { anchor: 0, head: 0 });
+    },
+    applyOutside(changes, next, place) {
+      startFrom(next, place ?? movedSelection(text, changes, selection));
     },
     base: () => base,
     steps: () => steps,
@@ -138,12 +150,23 @@ function applyPatches(text: string, patches: readonly SourcePatch[]): string {
   return result + text.slice(cursor);
 }
 
+/** The changes that turn what an editor shows into `text`. It shows `before`, unless other text was in it until just now (a proposal). */
+export const changesFrom = (shown: string, changes: readonly TextChange[], before: string, text: string): readonly TextChange[] =>
+  shown === before ? changes : textChanges(shown, text);
+
 export type SourceEditorApi = {
   /** Explicit Prettier format as one undoable edit. Throws on failure. */
   formatSource(): Promise<boolean>;
   /** Checked rendered-view patches as one undoable edit. */
   applyExternalPatches(patches: SourcePatch[], options?: RenderedPatchOptions): void;
   history(direction: "undo" | "redo"): SourceHistoryResult;
+  /**
+   * Text whose history is kept elsewhere changed from `before` to `text`:
+   * someone else's edit, one made in Rendered, or the result of Undo. The
+   * text changes in place; the caret, what is selected and the line being
+   * typed in stay where they are, unless `selection` says where to go.
+   */
+  applyOutside(changes: readonly TextChange[], before: string, text: string, selection?: SourceSelection): void;
   focus(): void;
   /** Scroll source[from, to) into view and flash it; `focus` puts the cursor at its start. */
   revealRange(from: number, to: number, focus: boolean): void;
@@ -163,13 +186,26 @@ export type SourceEditorApi = {
  * editor's own echoes, and the one API the parent holds, which sends each
  * call to the buffer until the code editor attaches and to the editor after.
  */
-export type SourceSurface = Pick<SourceEditorApi, "focus" | "revealRange" | "place" | "showPlace">;
+export type SourceSurface = Pick<SourceEditorApi, "focus" | "revealRange" | "place" | "showPlace" | "applyOutside">;
+/**
+ * Undo and Redo of text whose history is kept elsewhere: it returns what the
+ * text is now, or null when the editor's own steps are the ones to go back
+ * (an ordinary note, or a proposal over a live one). Asked at every call.
+ */
+export type HistoryOwner = (direction: "undo" | "redo") => SourceHistoryResult | null;
+/** The parent's latest callback for changed text, whether the file cannot be changed now (undo and redo do nothing then, as in the editor), and whose history it is. */
+type SourceParent = {
+  onChange: (text: string, patches?: SourcePatch[], typed?: TypedEdit) => void;
+  readOnly: boolean;
+  historyOwner?: HistoryOwner;
+};
 export type SourceHandoff = {
-  /** The parent's latest callback for changed text, and whether the file cannot be changed now (undo and redo do nothing then, as in the editor). */
-  connect(parent: { onChange: (text: string) => void; readOnly: boolean }): void;
+  connect(parent: SourceParent): void;
   buffer: SourceBuffer;
   documentSync: ReturnType<typeof createModelDocumentSync>;
   api: SourceEditorApi;
+  /** Undo or Redo by the history's owner; null when the editor's own steps are the ones to go back. */
+  owned: HistoryOwner;
   attached(): boolean;
   attach(editor: SourceEditorApi): void;
   /** A touch input can display the buffer while the buffer continues to own editing and history. */
@@ -178,11 +214,14 @@ export type SourceHandoff = {
 };
 
 export function createSourceHandoff(text: string, docId: number): SourceHandoff {
-  let parent: { onChange: (text: string) => void; readOnly: boolean } = { onChange: () => {}, readOnly: false };
+  let parent: SourceParent = { onChange: () => {}, readOnly: false };
+  const owned: HistoryOwner = (direction) => (parent.readOnly ? null : (parent.historyOwner?.(direction) ?? null));
   const documentSync = createModelDocumentSync({ text, docId });
-  const buffer = createSourceBuffer(text, (next) => {
+  const buffer = createSourceBuffer(text, (next, patches, typed) => {
     documentSync.emitted(next);
-    parent.onChange(next);
+    // Who keeps the history needs to know what was typed, and with what.
+    if (patches && parent.historyOwner) parent.onChange(next, [...patches], typed);
+    else parent.onChange(next);
   });
   let editor: SourceEditorApi | null = null;
   // Asked for before the editor showed: done when it attaches.
@@ -206,6 +245,7 @@ export function createSourceHandoff(text: string, docId: number): SourceHandoff 
     },
     buffer,
     documentSync,
+    owned,
     attached: () => editor !== null,
     attach(next) {
       editor = next;
@@ -233,7 +273,14 @@ export function createSourceHandoff(text: string, docId: number): SourceHandoff 
         else buffer.applyPatches(patches, options);
       },
       history(direction) {
-        return editor ? editor.history(direction) : buffer.history(direction, parent.readOnly);
+        return owned(direction) ?? (editor ? editor.history(direction) : buffer.history(direction, parent.readOnly));
+      },
+      applyOutside(changes, before, next, selection) {
+        if (editor) return editor.applyOutside(changes, before, next, selection);
+        const shown = buffer.getValue();
+        const exact = changesFrom(shown, changes, before, next);
+        buffer.applyOutside(exact, next, selection);
+        surface?.applyOutside(exact, shown, next, selection);
       },
       focus() {
         if (surface) surface.focus();

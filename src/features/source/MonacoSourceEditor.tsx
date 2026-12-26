@@ -5,7 +5,7 @@ import { getAppearanceTokens, useAppearance } from "@/features/appearance";
 import { completeSource } from "./completions";
 import { formatMarkdown } from "./formatMarkdown";
 import { DRAFT_MARK, isHeadingLine, type CommentMark, type NoteCommentRequest } from "@/features/comments";
-import { CommentActionButton, CommentMarker, commentHighlightClass } from "@/features/design-system";
+import { CommentActionButton, CommentMarker, commentHighlightClass, isApplePlatform } from "@/features/design-system";
 import { parseErrorPosition, type SourceEditorProps } from "./SourceEditor";
 import type { SourceEditorApi, SourceHandoff } from "./sourceBuffer";
 import type { RenderedPatchOptions, SourceSelection } from "./renderedHistory";
@@ -16,6 +16,10 @@ import { appendedFrom, mapThroughText } from "../document/writeIn";
 import { typeInSource, type SourceTypeIn } from "./sourceTypeIn";
 import { sourceChangePatches } from "./sourceChangePatches";
 import { mapReadingOffset } from "./readingOffset";
+import { changesFrom } from "./sourceBuffer";
+import { movedOffset, movedSelection } from "./movedOffset";
+import { createTypingSteps } from "./typingSteps";
+import { watchComposition } from "./composition";
 
 /**
  * VS Code-like Markdown/MDX source editor (Monaco, workers bundled locally).
@@ -75,6 +79,60 @@ function revealNearTop(editor: monaco.editor.IStandaloneCodeEditor, lineNumber: 
   editor.updateOptions({ smoothScrolling: true });
   editor.revealLineNearTop(lineNumber, monaco.editor.ScrollType.Smooth);
   editor.updateOptions({ smoothScrolling: false });
+}
+
+/** The parts of Monaco's suggestion list that its public API leaves out. */
+type SuggestController = monaco.editor.IEditorContribution & {
+  model: {
+    /** 0 while there is no list and none is being made. */
+    state: number;
+    onDidSuggest: monaco.IEvent<{ completionModel: { items: readonly unknown[] } }>;
+    onDidCancel: monaco.IEvent<{ retrigger: boolean }>;
+  };
+  widget: { value: { getFocusedItem(): { item: { completion: { label: string | { label: string } } } } | undefined; selectNext(): boolean } };
+};
+const suggestions = (editor: monaco.editor.IStandaloneCodeEditor) => editor.getContribution<SuggestController>("editor.contrib.suggestController");
+
+/** An open suggestion list counts as composing. */
+function suggesting(editor: monaco.editor.IStandaloneCodeEditor, composition: ReturnType<typeof watchComposition>): monaco.IDisposable {
+  const model = suggestions(editor)?.model;
+  const listeners = model && [
+    model.onDidSuggest(({ completionModel }) => {
+      if (completionModel.items.length) composition.active();
+    }),
+    model.onDidCancel(({ retrigger }) => {
+      if (!retrigger) composition.ended();
+    }),
+  ];
+  return { dispose: () => listeners?.forEach((listener) => listener.dispose()) };
+}
+
+/**
+ * Text that moves the caret closes an open suggestion list. When someone else's
+ * change did that, the returned function opens it again, with the same entry chosen.
+ */
+function keepSuggestions(editor: monaco.editor.IStandaloneCodeEditor): () => void {
+  const controller = suggestions(editor);
+  if (!controller?.model.state) return () => {};
+  const chosen = () => {
+    const label = controller.widget.value.getFocusedItem()?.item.completion.label;
+    return typeof label === "string" ? label : label?.label;
+  };
+  const before = chosen();
+  return () => {
+    if (controller.model.state) return;
+    const once = [
+      controller.model.onDidSuggest(() => {
+        for (const listener of once) listener.dispose();
+        const first = chosen();
+        while (before !== undefined && chosen() !== before && controller.widget.value.selectNext() && chosen() !== first);
+      }),
+      controller.model.onDidCancel(({ retrigger }) => {
+        if (!retrigger) for (const listener of once) listener.dispose();
+      }),
+    ];
+    editor.trigger("elaborating.outside", "editor.action.triggerSuggest", { auto: true });
+  };
 }
 
 export type MonacoSourceEditorProps = Omit<SourceEditorProps, "apiRef" | "initialText"> & { handoff: SourceHandoff };
@@ -187,6 +245,20 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
     // flushes. The next edit's ranges belong to the model just shown.
     let previousFileText = fileText(model);
     let previousBomLength = Number(fileText(model).startsWith("\ufeff"));
+    // For text whose history is kept elsewhere: the steps of Undo typing
+    // makes, and where the caret was before an edit. The caret moves after the
+    // model has said what changed.
+    const steps = createTypingSteps();
+    let placing = false;
+    let composing = false;
+    const caret = (): SourceSelection => {
+      const selection = editor.getSelection();
+      return selection
+        ? { anchor: offsetAt(model, selection.getSelectionStart()), head: offsetAt(model, selection.getPosition()) }
+        : { anchor: 0, head: 0 };
+    };
+    let caretBefore: SourceSelection = { anchor: 0, head: 0 };
+    const composition = watchComposition((on) => live.current.onComposing?.(on));
     const selectionAt = (selection: SourceSelection) => {
       const anchor = positionAt(model, selection.anchor);
       const head = positionAt(model, selection.head);
@@ -309,6 +381,26 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
         },
       }),
     );
+    // Undo and Redo of text whose history is kept elsewhere. Only in the text:
+    // in the Find box they undo what was typed there. When the owner has no
+    // answer, the key does what Monaco's own binding does.
+    if (live.current.historyOwner) {
+      const { KeyMod, KeyCode } = monaco;
+      const history = (direction: "undo" | "redo") => {
+        if (!handoff.owned(direction)) editor.trigger("keyboard", direction, null);
+      };
+      const inText = { keybindingContext: "editorTextFocus" };
+      disposables.push(
+        editor.addAction({ id: "elaborating.undo", label: "Undo", keybindings: [KeyMod.CtrlCmd | KeyCode.KeyZ], ...inText, run: () => history("undo") }),
+        editor.addAction({
+          id: "elaborating.redo",
+          label: "Redo",
+          keybindings: [KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.KeyZ, ...(isApplePlatform() ? [] : [KeyMod.CtrlCmd | KeyCode.KeyY])],
+          ...inText,
+          run: () => history("redo"),
+        }),
+      );
+    }
     // Comments: commented text as decorations, which move with edits until
     // the next marks arrive; markers and the Comment button follow them.
     const markDecorations = editor.createDecorationsCollection();
@@ -461,17 +553,44 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
         // here, after MonacoFile has applied that same change to the raw source.
         if (!applyingRendered) renderedGroup = undefined;
         const text = fileText(model);
-        const patches = live.current.captureChanges ? sourceChangePatches(previousFileText, text, previousBomLength, event) : undefined;
+        const owned = Boolean(live.current.historyOwner);
+        const patches = live.current.captureChanges || owned ? sourceChangePatches(previousFileText, text, previousBomLength, event) : undefined;
         previousFileText = text;
         previousBomLength = Number(fileText(model).startsWith("\ufeff"));
         if (replaying) return;
         documentSync.emitted(text);
-        live.current.onChange(text, patches);
+        if (composing) composition.active();
+        const before = caretBefore;
+        if (owned && patches?.length && !placing) live.current.onChange(text, patches, { group: steps.next(patches, before.head, composing), before });
+        else live.current.onChange(text, patches);
+        // A caret can keep its line and column while the text before it changes.
+        if (owned) queueMicrotask(() => {
+          if (!model.isDisposed()) caretBefore = caret();
+        });
         updateComments();
       }),
+      editor.onDidChangeCursorSelection((event) => {
+        caretBefore = caret();
+        // Typing moves the caret too. Anything else ends the step.
+        if (!placing && (event.reason === monaco.editor.CursorChangeReason.Explicit || event.source === "api")) steps.stop();
+      }),
+      editor.onDidCompositionStart(() => {
+        composing = true;
+        composition.active();
+      }),
+      editor.onDidCompositionEnd(() => {
+        composing = false;
+        composition.ended();
+      }),
+      editor.onDidBlurEditorText(composition.ended),
+      composition,
+      // A list to choose from is no moment for others' changes either: they
+      // would close it, or move what is chosen under the person's hand.
+      ...(live.current.onComposing ? [suggesting(editor, composition)] : []),
       editor.onDidFocusEditorText(() => {
         renderedGroup = undefined;
         editor.pushUndoStop();
+        steps.stop();
       }),
       editor.onDidChangeCursorPosition((event) => {
         live.current.onCursor(event.position.lineNumber, event.position.column);
@@ -604,6 +723,39 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
             head: selection ? offsetAt(model, selection.getPosition()) : 0,
           },
         };
+      },
+      applyOutside(changes, before, text, selection) {
+        const shown = fileText(model);
+        const exact = changesFrom(shown, changes, before, text);
+        const kept = (editor.getSelections() ?? []).map((value) =>
+          movedSelection(shown, exact, { anchor: offsetAt(model, value.getSelectionStart()), head: offsetAt(model, value.getPosition()) }),
+        );
+        // The line being typed in stays where it is on screen; without one, the first line in view.
+        const visible = editor.getVisibleRanges();
+        const position = editor.getPosition();
+        const line = editor.hasTextFocus() && position && visible.some((range) => range.containsPosition(position)) ? position : visible[0]?.getStartPosition();
+        const held = line && { offset: movedOffset(shown, exact, offsetAt(model, line)), inset: editor.getTopForPosition(line.lineNumber, line.column) - editor.getScrollTop() };
+        const reopenSuggestions = keepSuggestions(editor);
+        placing = applyingRendered = true;
+        try {
+          if (shown !== text) {
+            const projected = file.projectPatches(exact.map((change) => ({ ...change, expected: shown.slice(change.from, change.to) })));
+            const edits = projected.edits.map(({ from, to, insert }) => ({ range: monaco.Range.fromPositions(positionAt(model, from), positionAt(model, to)), text: insert }));
+            // `applyEdits` leaves the editor's own undo history alone.
+            file.withText(projected.next, () => model.applyEdits(edits));
+          }
+          const next = (selection ? [selection] : kept).map(selectionAt);
+          const current = editor.getSelections() ?? [];
+          if (next.length !== current.length || next.some((value, index) => !value.equalsSelection(current[index]))) editor.setSelections(next, "elaborating.outside");
+        } finally {
+          placing = applyingRendered = false;
+        }
+        if (selection) editor.revealRangeInCenterIfOutsideViewport(selectionAt(selection), monaco.editor.ScrollType.Immediate);
+        else if (held) {
+          const now = positionAt(model, held.offset);
+          editor.setScrollTop(editor.getTopForPosition(now.lineNumber, now.column) - held.inset, monaco.editor.ScrollType.Immediate);
+        }
+        reopenSuggestions();
       },
       focus() {
         editor.focus();

@@ -8,14 +8,20 @@ import { markdown } from "@codemirror/lang-markdown"
 import { javascript } from "@codemirror/lang-javascript"
 import { json } from "@codemirror/lang-json"
 import type { SourceEditorProps } from "./SourceEditor"
-import type { SourceHandoff } from "./sourceBuffer"
+import type { SourceHandoff, SourceSurface } from "./sourceBuffer"
 import { displayOffset, displayText, sourceOffset, touchEdit } from "./touchText"
 import type { SourceSelection } from "./renderedHistory"
 import { sourceReplacement } from "../../../shared/sourceText"
 import { mapReadingOffset } from "./readingOffset"
+import { movedOffset, movedSelection } from "./movedOffset"
+import { watchComposition } from "./composition"
+import { applyChanges, textChanges } from "../../../shared/text-merge"
 import { DRAFT_MARK, isHeadingLine, type NoteCommentRequest } from "@/features/comments"
 import { CommentActionButton } from "@/features/design-system/ui/CommentMarker"
 import { commentHighlightClass } from "@/features/design-system/ui/commentHighlightClass"
+
+/** The editor reads composed text from the page a moment after the composition ends. */
+const COMPOSED_READ_MS = 60
 
 const external = Annotation.define<boolean>()
 const replaceMarks = StateEffect.define<DecorationSet>()
@@ -96,11 +102,40 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
         annotations: external.of(true),
       })
     }
+    // Someone else's change, or the result of Undo kept elsewhere: the buffer has it already.
+    const applyOutside: SourceSurface["applyOutside"] = (changes, before, text, place) => {
+      const shown = editor.state.doc, shownText = shown.toString(), next = displayText(text)
+      const displayed = changes.map(({ from, to, insert }) => ({ from: displayOffset(before, from), to: displayOffset(before, to), insert: displayText(insert) }))
+      // A change between the two characters of a CRLF has no place of its own on screen.
+      const exact = applyChanges(shownText, displayed) === next ? displayed : textChanges(shownText, next)
+      const { anchor, head } = editor.state.selection.main
+      const selection = place ? { anchor: displayOffset(text, place.anchor), head: displayOffset(text, place.head) } : movedSelection(shownText, exact, { anchor, head })
+      // The line being typed in stays where it is on screen; without one, the first line in view.
+      const box = editor.scrollDOM.getBoundingClientRect(), caret = editor.hasFocus ? editor.coordsAtPos(head) : null
+      let held = head
+      if (!caret || caret.top < box.top || caret.bottom > box.bottom) {
+        let line = editor.lineBlockAtHeight(Math.max(0, editor.scrollDOM.scrollTop - editor.documentPadding.top))
+        while (line.top + editor.documentPadding.top < editor.scrollDOM.scrollTop && line.to < shown.length) line = editor.lineBlockAt(line.to + 1)
+        held = line.from
+      }
+      const inset = (editor.coordsAtPos(held)?.top ?? editor.documentTop + editor.lineBlockAt(held).top) - box.top
+      const moves = box.height > 0 && exact.some(({ from }) => from <= held)
+      if (typing.current) typing.current.head = selection.head
+      editor.dispatch({
+        changes: exact, selection, annotations: external.of(true),
+        effects: place ? EditorView.scrollIntoView(selection.head, { y: "center" })
+          : moves ? EditorView.scrollIntoView(movedOffset(shownText, exact, held), { y: "start", yMargin: inset, x: "nearest", xMargin: 0 }) : [],
+      })
+    }
     const history = (direction: "undo" | "redo") => {
       typing.current = null
       if (!current.current.readOnly) sync(handoff.api.history(direction).selection)
       return true
     }
+    const composition = watchComposition(on => current.current.onComposing?.(on), COMPOSED_READ_MS)
+    const composed = { compositionstart: composition.active, compositionupdate: composition.active, compositionend: composition.ended, focusout: composition.ended }
+    let keyboard: EventTarget | null = null
+    const updated = () => { if (editor.compositionStarted) composition.active() }
     const editor = new EditorView({
       parent: host.current,
       state: EditorState.create({ doc: displayText(handoff.buffer.getValue()), extensions: [
@@ -144,6 +179,12 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
           pointerdown() { used.current = true },
         }),
         EditorView.updateListener.of(update => {
+          // On Android, once it can be edited, the editor hears the keyboard through an EditContext and the page hears nothing.
+          const context = (update.view.contentDOM as HTMLElement & { editContext?: EventTarget | null }).editContext
+          if (context && context !== keyboard) {
+            keyboard = context
+            for (const [type, listener] of Object.entries({ ...composed, textupdate: updated })) context.addEventListener(type, listener)
+          }
           if (update.selectionSet) {
             const head = update.state.selection.main.head
             const line = update.state.doc.lineAt(head)
@@ -179,7 +220,9 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
         editor.focus()
       }
     }
+    for (const [type, listener] of Object.entries(composed)) editor.contentDOM.addEventListener(type, listener)
     const detach = handoff.attachSurface({
+      applyOutside,
       focus: () => reveal({ anchor: sourceOffset(handoff.buffer.getValue(), editor.state.selection.main.anchor), head: sourceOffset(handoff.buffer.getValue(), editor.state.selection.main.head) }, true, true),
       revealRange: (from, to, focus) => reveal({ anchor: from, head: to }, focus),
       place() {
@@ -195,7 +238,7 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
         reveal("selection" in place ? place.selection : { anchor: place.top, head: place.top })
       },
     })
-    return () => { detach(); editor.destroy(); view.current = null }
+    return () => { composition.dispose(); detach(); editor.destroy(); view.current = null }
     // The shared document sync handles replacements without destroying this view.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [handoff])
@@ -250,7 +293,9 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
     typing.current = null
     if (readOnly) return
     const result = handoff.api.history(direction)
-    view.current?.dispatch({ changes: { from: 0, to: view.current.state.doc.length, insert: displayText(result.text) },
+    const text = displayText(result.text)
+    // Undo kept elsewhere has put its change in place already.
+    view.current?.dispatch({ changes: view.current.state.doc.toString() === text ? [] : { from: 0, to: view.current.state.doc.length, insert: text },
       selection: { anchor: displayOffset(result.text, result.selection.anchor), head: displayOffset(result.text, result.selection.head) }, annotations: external.of(true) })
   }
   function toggleEditing() {
