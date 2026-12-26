@@ -18,14 +18,19 @@ export type ModuleLoader<T> = {
 export function moduleLoader<T extends object>(load: () => Promise<T>): ModuleLoader<T> {
   let loading: Promise<T> | null = null
   let module: T | null = null
+  /** The stylesheets that did not load with this part, which it does not show without. */
+  const styles = new Set<string>()
   const start = () => {
-    loading ??= (failedStyles.size ? loadStylesAgain().then(load) : load()).then(
+    if (loading) return loading
+    const before = new Set(failedStyles.keys())
+    loading = (failedStyles.size || askedAgain.size ? loadStylesAgain(styles).then(load) : load()).then(
       (value) => {
         module = value
         return value
       },
       (error: unknown) => {
         loading = null
+        for (const href of failedStyles.keys()) if (!before.has(href)) styles.add(href)
         throw error
       },
     )
@@ -41,24 +46,32 @@ export function moduleLoader<T extends object>(load: () => Promise<T>): ModuleLo
 }
 
 /**
- * Stylesheets that did not load. Vite asks for each only once, and then shows
- * the part that needs it without it, so the next part to load asks again first.
+ * The app's own stylesheets that did not load, by address. Vite asks for each
+ * only once, and then shows a part that needs it without it, so the next part
+ * to load asks again first. One that a note's author or a browser extension
+ * links to is theirs: no part needs it, and a note's frame may not load any.
  */
-const failedStyles = new Set<HTMLLinkElement>()
+const failedStyles = new Map<string, HTMLLinkElement>()
 if (typeof window !== "undefined") {
   window.addEventListener("error", ({ target }) => {
-    if (target instanceof HTMLLinkElement && target.rel === "stylesheet") failedStyles.add(target)
+    if (target instanceof HTMLLinkElement && target.rel === "stylesheet" && target.href.startsWith(`${window.origin}${import.meta.env.BASE_URL}assets/`)) failedStyles.set(target.href, target)
   }, true)
 }
 
-function loadStylesAgain(): Promise<unknown> {
-  return Promise.all([...failedStyles].map((link) => new Promise<void>((resolve, reject) => {
+/** The stylesheets asked for again now, for every part that starts to load meanwhile. */
+const askedAgain = new Map<string, Promise<void>>()
+/** Fails when one of `needed` still does not load. Any other is another part's: this one opens without it. */
+async function loadStylesAgain(needed: ReadonlySet<string>): Promise<void> {
+  for (const [href, link] of failedStyles) {
     const again = link.cloneNode() as HTMLLinkElement
-    again.onload = () => resolve()
-    again.onerror = () => reject(new Error(`Unable to preload CSS for ${link.href}`))
-    failedStyles.delete(link)
+    askedAgain.set(href, new Promise<void>((resolve, reject) => {
+      again.onload = () => resolve()
+      again.onerror = () => reject(new Error(`Unable to preload CSS for ${href}`))
+    }).finally(() => askedAgain.delete(href)))
+    failedStyles.delete(href)
     link.replaceWith(again)
-  })))
+  }
+  await Promise.all([...askedAgain].map(([href, asked]) => needed.has(href) ? asked : asked.catch(() => {})))
 }
 
 // As the page starts to leave for another document (a reload, another

@@ -119,6 +119,14 @@ test("a first visit is Supabase Green, following the device", async ({ page }) =
   await expect(page.locator("html")).not.toHaveClass(/dark/)
 })
 
+test("the loading screen is light for someone in light mode whose saved palette is gone", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" })
+  await page.addInitScript(() => localStorage.setItem("elaborating.appearance.v1", JSON.stringify({ theme: "studio", scheme: "light" })))
+  await page.route((url) => /\/assets\/.*\.js$/.test(url.pathname), (route) => route.abort())
+  await page.goto(APP_URL)
+  await expect(page.locator(".app-shell")).toHaveCSS("background-color", rgb(supabase.light.bg))
+})
+
 test("Settings opens from the home page", { tag: "@mobile-parity" }, async ({ page }) => {
   await fakeSupabase(page)
   await page.goto(APP_URL)
@@ -212,6 +220,21 @@ test("Try again brings a drawing's canvas with its styles when those did not dow
   const canvas = page.locator(".excalidraw").first()
   await expect(canvas).toBeVisible({ timeout: 20_000 })
   await expect(canvas).toHaveCSS("position", "relative")
+})
+
+test("a stylesheet that stays missing stops only the part of the app that needs it", async ({ page, appErrors }) => {
+  appErrors.expect(/could not (load|open)/)
+  await page.route((url) => /\/assets\/canvasViews-.*\.css$/.test(url.pathname), (route) => route.fulfill({ status: 404, body: "" }))
+  await openProject(page, { "flow.excalidraw": JSON.stringify({ type: "excalidraw", version: 2, elements: [], appState: {}, files: {} }), "plan.md": "# The plan\n" }, "flow.excalidraw")
+  const again = page.getByRole("button", { name: "Try again" })
+  await expect(again).toBeVisible({ timeout: 20_000 })
+  await page.getByRole("button", { name: "Look and theme" }).click()
+  await expect(page.getByRole("dialog", { name: "Settings" }).getByRole("switch", { name: "Wide tables" })).toBeVisible({ timeout: 20_000 })
+  await page.keyboard.press("Escape")
+  await page.getByRole("navigation", { name: "Workspace files" }).first().getByText("plan.md").first().click()
+  await showView(page, "Rendered")
+  await expect(page.frameLocator('iframe[title="Isolated document preview"]').getByRole("heading", { name: "The plan" })).toBeVisible({ timeout: 20_000 })
+  await expect(again).toHaveCount(0)
 })
 
 test("Settings signs the person out on their other devices, and this one stays signed in", async ({ page, appErrors }) => {
