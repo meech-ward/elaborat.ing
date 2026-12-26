@@ -35,9 +35,9 @@ import {
 } from "react";
 import { createRoot } from "react-dom/client";
 import { createPortal, flushSync } from "react-dom";
-import { captureSourceDrafts, finishSourceDraftRender, onSourceDraftsIdle, queueComponentValueEdit, queueRangeEdit, sendOpenField, sendTouchedField, setSourceDraftContext, settleSourceDraft, sourceDraftsBusy, type DraftRegion } from './sourceDrafts';
+import { captureSourceDrafts, finishSourceDraftRender, onSourceDraftsIdle, placeIn, queueComponentValueEdit, queueRangeEdit, sendOpenField, sendTouchedField, setSourceDraftContext, settleSourceDraft, sourceDraftsBusy, type DraftRegion } from './sourceDrafts';
 import { leaveFieldForHistory, returnToField } from './fieldHistory';
-import { FluidEditor } from "./fluidEditor";
+import { FluidEditor, sameWords, type LostWords } from "./fluidEditor";
 import { clickToWrite } from "./blankClick";
 import { typeIn, typeInPlugin, type TypeIn } from "./typeIn";
 import { componentPopup } from "./componentPopup";
@@ -1062,6 +1062,7 @@ async function renderDocument(pending: PendingRender): Promise<void> {
         whole && !whole.over && shownEpoch !== -1 && (whole.reset || whole.epoch !== shownEpoch) && !whole.selection
           ? captureReadingPosition(editor.view)
           : null;
+      const field = whole?.over ? editor.fieldPlace(document.activeElement) : null;
       const releasePlace = whole?.over && !whole.selection ? holdPlace(editor.view) : null;
       // What a newer saved version added, the first time this frame shows
       // it, writes in (typeIn.ts), from where the one before is still
@@ -1107,7 +1108,9 @@ async function renderDocument(pending: PendingRender): Promise<void> {
         if (restoreFocus && document.hasFocus() && (document.activeElement === document.body || document.activeElement === document.documentElement))
           editor.view.focus();
       } else if (!pending.focusHandoff?.capture) savedFocusLease.cancel();
-      finishSourceDraftRender(props);
+      finishSourceDraftRender(props, ({ value, baseline, start }) => field !== null && editor.goOn({ ...field, text: baseline, start }, value));
+      const lost = editor.takeLost();
+      if (lost && !focusFieldOf(lost)) editor.goOn(lost);
       // What undo, a paste or a new component did is seen: the page scrolls to the caret it left.
       if (whole?.selection && !returnToField(!editor.view.state.doc.eq(shown.doc))) editor.showCaret();
       restoreReadingPosition(editor.view, reading);
@@ -1245,6 +1248,15 @@ function receiveOffer(render: NonNullable<typeof offer>["render"]): void {
     offer = null;
     postToParent({ kind: "render-error", session: render.session, revision: activeRevision, epoch: render.fluid.epoch, message: error instanceof Error ? error.message : String(error) });
   });
+}
+
+/** The words the caret was in are a field's now, in a component someone put around them, or a table: the caret goes on in it. */
+function focusFieldOf({ text, start }: LostWords): boolean {
+  const [field, ...more] = [...document.querySelectorAll<HTMLElement>("[data-authoring-from][contenteditable]")].filter((element) => sameWords(element.dataset.authoringValue ?? "", text));
+  if (!field || more.length) return false;
+  field.focus();
+  document.getSelection()?.collapse(...placeIn(field, start));
+  return true;
 }
 
 /** Whether something is under way in the frame that a new document would break off, besides what the editor knows of (`takesOffer`). */

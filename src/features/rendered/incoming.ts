@@ -17,4 +17,6 @@ export type IncomingDocument = {
   readonly changes: readonly TextChange[];
   /** Where Undo or Redo puts the caret, in this text. */
   readonly selection?: SourceSelection;
+  /** With `selection`, when it holds more than Undo or Redo did: that alone, for a view that cannot show the rest yet. */
+  readonly undone?: IncomingDocument;
 };

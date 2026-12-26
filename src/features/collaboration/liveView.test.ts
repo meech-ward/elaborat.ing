@@ -78,16 +78,73 @@ describe("text both write at one place", () => {
 })
 
 describe("someone changes the words typed in", () => {
-  test("the paragraph is deleted: what is typed stays where it was", async () => {
+  test("the paragraph is deleted: what is typed stays there, on a line of its own", async () => {
     const note = open("One\n\nTwo| words\n\nThree\n")
     note.type("a")
     note.store.others([{ from: 5, to: 17, insert: "" }])
     note.type("bc")
-    expect(note.live()).toBe("One\n\nbcThree\n")
+    expect(note.live()).toBe("One\n\nbc\n\nThree\n")
     expect(note.shown()).toBe("One\n\nTwoabc words\n\nThree\n")
     await pause(REMOTE_SHOWN_MS + 20)
     note.take()
     expect(note.shown()).toBe(note.live())
+  })
+
+  const moves: [string, string, string, string][] = [
+    ["a paragraph moved down", "One\n\nTwo| words\n\nThree\n", "One\n\nThree\n\nTwo words\n", "One\n\nThree\n\nTwomine words\n"],
+    ["a paragraph moved up", "One\n\nThree\n\nTwo| words\n", "Two words\n\nOne\n\nThree\n", "Twomine words\n\nOne\n\nThree\n"],
+    ["a paragraph put in a component", "One\n\nTwo| words\n", "One\n\n<Note>\n\nTwo words\n\n</Note>\n", "One\n\n<Note>\n\nTwomine words\n\n</Note>\n"],
+    ["a list's item moved down", "- [ ] One|\n- [x] Two\n", "- [x] Two\n- [ ] One\n", "- [x] Two\n- [ ] Onemine\n"],
+    ["a list's item taken out", "- One\n- Two|\n- Three\n", "- One\n- Three\n", "- One\n- mine\n- Three\n"],
+    ["a list's only item taken out", "One\n\n- Two|\n\nThree\n", "One\n\nThree\n", "One\n\n- mine\n\nThree\n"],
+  ]
+  for (const [name, before, theirs, after] of moves)
+    for (const [ends, eol] of [["", "\n"], [", with CRLF", "\r\n"]])
+      test(`${name}${ends}: what is typed goes with it`, () => {
+        const [from, to, then] = [before, theirs, after].map((text) => text.replaceAll("\n", eol))
+        const note = open(from)
+        note.store.othersWrite(to)
+        note.type("mine")
+        expect(note.live()).toBe(then)
+        const { incoming, document } = note.view.snapshot()
+        expect(applyChanges(document.text, incoming!.changes)).toBe(then)
+        note.store.history("undo")
+        expect(note.live()).not.toContain("mine")
+      })
+
+  test("a table's row moved: what is typed in its cell goes with it", () => {
+    const store = createTestTextStore("| A |\n| - |\n| One |\n| Two |\n", "md")
+    const view = new LiveView(store)
+    store.othersWrite("| A |\n| - |\n| Two |\n| One |\n")
+    view.patch(1, [{ from: 14, to: 17, expected: "One", insert: "One mine" }], { field: true })
+    expect(store.snapshot().text).toBe("| A |\n| - |\n| Two |\n| One mine |\n")
+  })
+
+  test("all of a field is taken out: its text is refused, not written into what was around it", () => {
+    const fields: [string, string, string][] = [
+      ['<Note title="NAME">\n\nText\n\n</Note>\n', ' title="NAME"', '"NAME"'],
+      ["One\n\n<Note>\n\nText\n\n</Note>\n", "<Note>\n\nText\n\n</Note>\n", "Text"],
+      ["| A |\n| - |\n| One |\n| Two |\n", "| One |\n", "One"],
+    ]
+    for (const [text, gone, field] of fields) {
+      const store = createTestTextStore(text, "mdx")
+      const view = new LiveView(store)
+      const from = text.indexOf(field)
+      store.others([{ from: text.indexOf(gone), to: text.indexOf(gone) + gone.length, insert: "" }])
+      const left = store.snapshot().text
+      expect(() => view.patch(1, [{ from, to: from + field.length, expected: field, insert: `${field}x` }], { field: true })).toThrow("taken this text out")
+      expect(store.snapshot().text).toBe(left)
+      expect(view.snapshot().document).toMatchObject({ text, revision: 1 })
+    }
+  })
+
+  test("only the words of a field are taken out: what is typed goes in", () => {
+    const text = '<Note title="NAME">'
+    const store = createTestTextStore(text, "mdx")
+    const view = new LiveView(store)
+    store.others([{ from: 13, to: 17, insert: "" }])
+    view.patch(1, [{ from: 12, to: 18, expected: '"NAME"', insert: '"NAMEabc"' }], { field: true })
+    expect(store.snapshot().text).toBe('<Note title="abc">')
   })
 
   test("the paragraph is written again: what is typed stays beside the words that remain", () => {
@@ -273,6 +330,25 @@ describe("carets", () => {
     expect(note.view.snapshot().incoming).toBeNull()
   })
 
+  test("Undo is offered alone too, while others' changes wait as well", () => {
+    const note = open("First\n\nOne| two\n")
+    note.type("abc")
+    note.store.others([add(0, "<Broken\n\n")])
+    note.store.history("undo")
+    const { undone } = note.view.snapshot().incoming!
+    expect(undone).toMatchObject({ document: { text: "First\n\nOne two\n" }, changes: [{ from: 10, to: 13, insert: "" }], selection: { anchor: 10, head: 10 } })
+    note.view.taken(undone!)
+    expect(note.shown()).toBe("First\n\nOne two\n")
+    const { incoming } = note.view.snapshot()
+    expect(incoming).toMatchObject({ document: { text: "<Broken\n\nFirst\n\nOne two\n" }, changes: [add(0, "<Broken\n\n")] })
+    expect(incoming!.selection).toBeUndefined()
+    expect(incoming!.undone).toBeUndefined()
+    note.patch({ ...add(10, "de"), expected: "" })
+    expect(note.live()).toBe("<Broken\n\nFirst\n\nOnede two\n")
+    note.take()
+    expect(note.shown()).toBe(note.live())
+  })
+
   test("Undo's caret moves with what is typed before its text is shown", () => {
     const note = open("|One two\n")
     note.store.edit([add(7, "!")], { origin: "source", before: { anchor: 7, head: 7 } })
@@ -370,10 +446,11 @@ describe("thousands of edits from both sides", () => {
           } else if (what < 0.85) store.others([editOf(store.snapshot().text)])
           else {
             const { document, incoming } = view.snapshot()
-            if (incoming) {
-              expect(applyChanges(document.text, incoming.changes)).toBe(incoming.document.text)
-              view.taken(incoming)
-              expect(view.snapshot().document.text).toBe(incoming.document.text)
+            for (const offer of [incoming, incoming?.undone]) if (offer) expect(applyChanges(document.text, offer.changes)).toBe(offer.document.text)
+            const taken = next() < 0.3 ? (incoming?.undone ?? incoming) : incoming
+            if (taken) {
+              view.taken(taken)
+              expect(view.snapshot().document.text).toBe(taken.document.text)
             }
           }
         }

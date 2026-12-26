@@ -2685,9 +2685,27 @@ letter by letter with what others put in the same text (`besideOthers.ts`,
 
 Others see text in a component when it is saved, as before. Newer text that
 does not compile, or whose changed code is not checked yet, leaves the last one
-on screen to be edited, and after 3 seconds of not compiling the view says so
-and offers Source. `tests/browser/live-rendered.spec.ts` counts every letter of
+on screen to be edited, and after 3 seconds the view says so and offers Source.
+Undo still works there: what it did is offered alone (`undone` in
+`incoming.ts`). A hidden view takes newer text without its frame, once
+the frame has said that everything typed before was sent (`finish-edits`). `tests/browser/live-rendered.spec.ts` counts every letter of
 both sides.
+
+The caret stays with its words, not with their place, because a move is a
+deletion and an insertion:
+
+| Someone else | The caret and what is typed next |
+| --- | --- |
+| Moves the paragraph, list item or row, or puts a component around it | Go along with it (`followWords` in `fluidEditor.ts`, `placeByTyping` in `sourceDrafts.ts`) |
+| Formats or links a part of a field's text, or adds to it | Stay in the field, after the same letters |
+| Takes a component's tags or a code block's fences away and leaves the text | Go on in that text as the note's own |
+| Deletes the paragraph or item | Go on a line of their own where it was, never in the words next to it (`inBlockGone` in `liveView.ts`) |
+| Deletes the row, table, component, code or property | The keyboard goes to a line of its own there. What the field had not sent is in the recovery notice, never in a tag (`fieldGone`) |
+
+Undo in a field is ours once someone else has changed the note, by steps its
+draft keeps, because the browser forgets them each time the field is made anew.
+In WebKit it always is, in every note: its own undo is one list for the whole page, and one
+Undo in a cell took back words typed elsewhere before it.
 
 Rejected:
 

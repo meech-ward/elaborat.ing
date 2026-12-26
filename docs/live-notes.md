@@ -341,7 +341,9 @@ types live keeps both.
 
 `tests/browser/live-rendered.spec.ts` plays the rendered view on its own, in
 Chromium and Firefox, with someone else changing its text. `LIVE_LETTERS=299` and
-`LIVE_SECONDS=120` make it type longer. It does not use the library's session or a
+`LIVE_SECONDS=120` make it type longer. "someone changes the text typed in" and
+"undo while someone else writes" cover text that is formatted, moved or taken out
+under the caret. The spec does not use the library's session or a
 server, and it does not run on the phone profiles, which serve only the app.
 
 On December 25, 2026, 104 calls were made to a local database and to the fakes in

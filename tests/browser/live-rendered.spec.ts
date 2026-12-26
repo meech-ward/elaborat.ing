@@ -562,6 +562,237 @@ test.describe("typed while someone else writes", () => {
   })
 })
 
+const TABLE = "FIRST.\n\n| A | B |\n| - | - |\n| ONE | TWO |\n| THREE | FOUR |\n\nLAST.\n"
+const NOTED = 'FIRST.\n\n<Note title="NAME">\n\nBODY TEXT.\n\n</Note>\n\nLAST.\n'
+const FENCED = "FIRST.\n\n```js\nCODE ONE\nCODE TWO\n```\n\nLAST.\n"
+const LINES = "FIRST.\n\nTHE LINE HERE.\n\nLAST.\n"
+const cellOf = (word: string) => async (page: Page) => { await frameOf(page).locator("td").filter({ hasText: word }).click(); await press(page, "End") }
+const behind = (word: string) => async (page: Page) => { await clickAt(page, word, 1); await press(page, "End") }
+const inLine = (page: Page) => clickAt(page, "THE LINE", 6)
+const inBody = PLACES["a component's text"].enter
+async function inCode(page: Page) {
+  await frameOf(page).locator(".document-code").getByRole("button", { name: "Edit code" }).click()
+  await expect(codeEditor(page)).toBeFocused()
+  await press(page, "End")
+}
+async function inTitle(page: Page) {
+  await frameOf(page).getByRole("button", { name: "Edit Note title" }).click()
+  await press(page, "End")
+}
+/** Someone else writes `to` for what `from` finds in the live text. */
+const rewrite = (page: Page, from: RegExp, to: string) => page.evaluate(([from, to]) => {
+  const text = window.renderedHarness.liveText(), next = text.replace(new RegExp(from), to)
+  if (next === text) throw new Error(`nothing to change in ${text}`)
+  window.renderedHarness.othersWrite(next)
+}, [from.source, to] as const)
+/** Someone else puts `insert` behind what `place` finds, by exactly that change. */
+const addAt = (page: Page, place: RegExp, insert: string) => page.evaluate(([place, insert]) => {
+  const found = new RegExp(place).exec(window.renderedHarness.liveText())
+  if (!found) throw new Error("no such place")
+  const at = found.index + found[0].length
+  window.renderedHarness.others([{ from: at, to: at, insert }])
+}, [place.source, insert] as const)
+/** Type `text`, with `change` right after its fifth letter. */
+async function typeOver(page: Page, text: string, change: () => Promise<unknown>, delay = 110) {
+  for (const [index, letter] of [...text].entries()) {
+    await page.keyboard.type(letter)
+    if (index === 4) await change()
+    await page.waitForTimeout(delay)
+  }
+}
+/** What the recovery notice holds. */
+const retained = (page: Page) => interrupted(page).locator("textarea").evaluateAll((areas) => areas.map((area) => (area as HTMLTextAreaElement).value))
+/** The view shows all of the live text, and nothing waits. */
+const caughtUp = (page: Page) => expect.poll(() => page.evaluate(() => {
+  const { document, incoming } = window.renderedHarness.liveShown()
+  return incoming === null && document.text === window.renderedHarness.liveText() && !window.renderedHarness.state().pending
+}), { timeout: 15_000 }).toBe(true)
+
+test.describe("someone changes the text typed in", () => {
+  const KEYS = "abcdefghijklmnop"
+  type Case = [name: string, text: string, enter: (page: Page) => Promise<unknown>, change: (page: Page) => Promise<unknown>, after: string]
+  const cases: Case[] = [
+    // In the space around a field's text, which its new text takes in.
+    ["a word added behind a cell's text", TABLE, cellOf("THREE"), (page) => addAt(page, /THREE[a-z]* /, "NEW "), `| THREE${KEYS} NEW | FOUR |`],
+    ["a cell written again with one more word", TABLE, cellOf("THREE"), (page) => rewrite(page, /THREE/, "THREE NEW"), `| THREE${KEYS} NEW | FOUR |`],
+    ["a word added before a cell's text", TABLE, cellOf("THREE"), (page) => addAt(page, /\n\|(?= THREE)/, " NEW"), `| NEW THREE${KEYS} | FOUR |`],
+    ["a line added to a component's text", NOTED, inBody, (page) => addAt(page, /BODY TEXT\.\n/, "MORE\n"), `\nBODY TEXT.${KEYS}\nMORE\n`],
+    // The text is several, or the note's own.
+    ["another word of a component's text made bold", NOTED, inBody, (page) => rewrite(page, /BODY/, "**BODY**"), `**BODY** TEXT.${KEYS}\n`],
+    ["another word of a component's text made a link", NOTED, inBody, (page) => rewrite(page, /BODY/, "[BODY](https://example.com)"), `[BODY](https://example.com) TEXT.${KEYS}\n`],
+    ["the component taken away around its text", NOTED, inBody, (page) => rewrite(page, /<Note[^>]*>\n\n([^]*?)\n\n<\/Note>/, "$1"), `FIRST.\n\nBODY TEXT.${KEYS}\n\nLAST.`],
+    ["the fences taken away around code", FENCED, inCode, (page) => rewrite(page, /```js\n([^]*?)\n```/, "$1"), `CODE ONE${KEYS}\nCODE TWO\n\nLAST.`],
+    // The paragraph, item or row is somewhere else.
+    ["a component put around a paragraph", LINES, inLine, (page) => rewrite(page, /(THE[^]*HERE\.)/, '<Note title="T">\n\n$1\n\n</Note>'), `<Note title="T">\n\nTHE LI${KEYS}NE HERE.\n\n</Note>`],
+    ["a paragraph moved below the next one", LINES, inLine, (page) => rewrite(page, /(THE[^]*HERE\.)\n\nLAST\./, "LAST.\n\n$1"), `LAST.\n\nTHE LI${KEYS}NE HERE.\n`],
+    ["a list item moved below the next one", "- [ ] TASK AA\n- [x] TASK BB\n", behind("TASK AA"), (page) => rewrite(page, /(- \[ \] TASK AA[^\n]*)\n(- \[x\] TASK BB)/, "$2\n$1"), `- [x] TASK BB\n- [ ] TASK AA${KEYS}\n`],
+    ["a component put around a list", "FIRST.\n\n- ITEM AA\n- ITEM BB\n- ITEM CC\n", behind("ITEM BB"), (page) => rewrite(page, /(- ITEM AA[^]*?ITEM CC)/, "<Note>\n\n$1\n\n</Note>"), `- ITEM AA\n- ITEM BB${KEYS}\n- ITEM CC\n\n</Note>`],
+    ["a table's row moved below the next one", TABLE, cellOf("ONE"), (page) => rewrite(page, /(\| ONE.*\n)([^]*FOUR \|\n)/, "$2$1"), `| THREE | FOUR |\n| ONE${KEYS} | TWO |\n`],
+  ]
+  for (const [name, text, enter, change, after] of cases)
+    test(`${name}: every letter stays with it, and the caret too`, async ({ page }) => {
+      const errors = await openHarness(page)
+      await open(page, text)
+      await enter(page)
+      await typeOver(page, KEYS, () => change(page))
+      // A component's text goes to the note when it is left.
+      if (text.includes("FIRST")) await page.waitForTimeout(500).then(() => clickAt(page, "FIRST", 1))
+      await allShown(page)
+      expect(await source(page)).toContain(after)
+      expect(errors).toEqual([])
+    })
+
+  const gone: [string, string, (page: Page) => Promise<unknown>, RegExp][] = [
+    ["row", TABLE, cellOf("ONE"), /\| ONE.*\n/],
+    ["table", TABLE, cellOf("ONE"), /\| A [^]*FOUR \|\n\n/],
+    ["component", NOTED, inBody, /<Note[^]*<\/Note>\n\n/],
+    ["code block", FENCED, inCode, /```js[^]*```\n\n/],
+  ]
+  for (const [name, text, enter, what] of gone)
+    test(`a ${name} taken out under the caret loses no letter, and typing goes on in a line there`, async ({ page }) => {
+      await openHarness(page)
+      await open(page, text)
+      await enter(page)
+      await typeOver(page, KEYS, () => rewrite(page, what, ""))
+      await caughtUp(page)
+      const left = await source(page), kept = (await retained(page)).map(mine).join("")
+      // Every letter once: those the note had were taken out with the rest.
+      expect(KEYS.endsWith(kept + mine(left))).toBe(true)
+      expect(left).toMatch(/\n\n[f-p]+p\n\n(?!.*[a-p])/)
+      expect(left).toMatch(/^FIRST\.\n\n[^]*\n\nLAST\.\n$/)
+    })
+
+  test("a title someone takes out is not written into the tag", async ({ page }) => {
+    await openHarness(page)
+    await open(page, NOTED)
+    await inTitle(page)
+    await page.keyboard.type("abc", { delay: 60 })
+    await rewrite(page, / title="NAME"/, "")
+    await expect.poll(() => shown(page)).not.toContain("title=")
+    await page.keyboard.type("def", { delay: 60 })
+    await page.keyboard.press("Enter")
+    await caughtUp(page)
+    const text = await source(page)
+    expect(text).toContain("<Note>\n\nBODY TEXT.\n\n</Note>")
+    expect(await retained(page)).toEqual(["NAMEabc"])
+    expect(mine(text)).toBe("def")
+  })
+})
+
+test.describe("undo while someone else writes", () => {
+  test("undo takes back the person's own while newer text does not compile, and typing goes on there", async ({ page }) => {
+    await openHarness(page)
+    await open(page, LINES)
+    await clickAt(page, "THE LINE", 3)
+    await page.keyboard.type("abc")
+    await allShown(page)
+    await others(page, "<Broken\n\n", "FIRST")
+    await page.waitForTimeout(600)
+    await press(page, "ControlOrMeta+z")
+    await expect(editor(page)).not.toContainText("abc")
+    await page.keyboard.type("de")
+    await page.keyboard.press("Enter")
+    await page.keyboard.type("fg")
+    await pasteText(editor(page), "pq")
+    await expect(editor(page)).toContainText("fgpqLINE HERE.")
+    await clickAt(page, "LAST", 4)
+    await page.keyboard.type("rs")
+    await expect.poll(() => source(page)).toBe("<Broken\n\nFIRST.\n\nTHEde\n\nfgpqLINE HERE.\n\nLASTrs.\n")
+    await rewrite(page, /<Broken/, "OK")
+    await allShown(page)
+    await press(page, "ControlOrMeta+z")
+    await expect.poll(() => shown(page)).toBe("OK\n\nFIRST.\n\nTHEde\n\nfgpqLINE HERE.\n\nLAST.\n")
+  })
+
+  test("undo works while newer text waits for a component that cannot be loaded, which the view says", async ({ page }) => {
+    await openHarness(page)
+    await page.evaluate(() => window.renderedHarness.prepareModules({ "one.mdx": "export const One = () => <button>FROM ONE</button>" }, false))
+    await open(page, "import {One} from 'workspace:one.mdx'\n\nFIRST.\n\nTHE LINE HERE.\n\n<One />\n")
+    await clickAt(page, "THE LINE", 3)
+    await page.keyboard.type("abc")
+    await allShown(page)
+    await rewrite(page, /\n\nFIRST/, "\nimport {Two} from 'workspace:missing.mdx'\n\nFIRST")
+    await page.waitForTimeout(600)
+    await press(page, "ControlOrMeta+z")
+    await page.keyboard.type("defgh", { delay: 60 })
+    await expect(editor(page)).toContainText("THEdefgh LINE HERE.")
+    await expect.poll(() => source(page)).toContain("THEdefgh LINE HERE.")
+    await expect(page.getByText("Newer text can't be shown yet. Fix it in Source.")).toBeVisible({ timeout: 8_000 })
+  })
+
+  // WebKit has one list of undo for the whole page.
+  for (const [name, enter, held] of [["a component's text", inBody, "BODY TEXT."], ["a cell", cellOf("THREE"), "THREE"]] as const)
+    test(`one undo in ${name} takes back what was typed there, and nothing typed before it elsewhere`, async ({ page }) => {
+      await openHarness(page)
+      await open(page, name === "a cell" ? TABLE : NOTED)
+      await others(page, "THEIRS ", "LAST")
+      await allShown(page)
+      await clickAt(page, "FIRST", 5)
+      await page.keyboard.type("aaab", { delay: 60 })
+      await allShown(page)
+      await enter(page)
+      await page.keyboard.type("gaab", { delay: 60 })
+      await press(page, "ControlOrMeta+z")
+      await expect(editor(page)).not.toContainText("gaab")
+      await page.keyboard.type("z")
+      await expect(editor(page)).toContainText(`${held}z`)
+      await press(page, "ControlOrMeta+z")
+      await press(page, "ControlOrMeta+Shift+z")
+      await expect(editor(page)).toContainText(`${held}z`)
+      await clickAt(page, "LAST", 1)
+      await expect.poll(() => source(page)).toContain(`${held}z`)
+      expect(await source(page)).toContain("FIRSTaaab.")
+    })
+
+  test("one undo in code takes back what was typed there, and nothing typed before it elsewhere", async ({ page }) => {
+    await openHarness(page)
+    await open(page, FENCED)
+    await others(page, "THEIRS ", "LAST")
+    await allShown(page)
+    await clickAt(page, "FIRST", 5)
+    await page.keyboard.type("aaab", { delay: 60 })
+    await allShown(page)
+    await PLACES["a code block"].enter(page)
+    const before = await codeEditor(page).inputValue()
+    await page.keyboard.type("gaab", { delay: 60 })
+    // The code goes to the note while its editor stays open.
+    await expect.poll(() => source(page)).toContain("gaab")
+    await press(page, "ControlOrMeta+z")
+    await expect(codeEditor(page)).toHaveValue(before)
+    await press(page, "ControlOrMeta+Shift+z")
+    await expect(codeEditor(page)).toHaveValue(/gaab/)
+    await press(page, "ControlOrMeta+z")
+    await page.keyboard.type("z")
+    await clickAt(page, "LAST", 1)
+    await expect.poll(() => source(page)).toMatch(/^FIRSTaaab\.\n\n```js\n[^`]*z[^`]*```/)
+    expect(await source(page)).not.toContain("gaab")
+  })
+
+  for (const wait of [0, 1000])
+    test(`undo in a cell takes back what was typed there while rows are added${wait ? ", after a pause" : ""}`, async ({ page }) => {
+      await openHarness(page)
+      await open(page, TABLE)
+      await page.evaluate(() => {
+        let count = 0
+        const timer = setInterval(() => {
+          const text = window.renderedHarness.liveText(), at = text.indexOf("\n", text.indexOf("| - |")) + 1
+          window.renderedHarness.others([{ from: at, to: at, insert: `| R${count++} | X |\n` }])
+        }, 250)
+        Object.assign(window, { stopRows: () => clearInterval(timer) })
+      })
+      await cellOf("THREE")(page)
+      await page.keyboard.type("abcd efgh", { delay: 30 })
+      await page.waitForTimeout(wait)
+      if (wait) expect(await source(page)).toContain("| THREEabcd efgh |")
+      await press(page, "ControlOrMeta+z")
+      await page.keyboard.type("klmnop", { delay: 60 })
+      await page.waitForTimeout(900)
+      await page.evaluate(() => (window as unknown as { stopRows: () => void }).stopRows())
+      await allShown(page)
+      expect(await source(page)).toContain("| THREEklmnop | FOUR |")
+    })
+})
+
 test.describe("what the view shows", () => {
   test("newer text that does not compile waits, and the note can be edited", async ({ page }) => {
     await openHarness(page)
@@ -608,6 +839,25 @@ test.describe("what the view shows", () => {
     await page.keyboard.type("END")
     await allShown(page)
     expect(await source(page)).toContain(`THE LINE${typed}END.`)
+  })
+
+  test("what is typed just before the view is hidden is not refused because someone else changed the note", async ({ page }) => {
+    await openHarness(page)
+    await open(page, "FIRST.\n\nTHE LINE.\n")
+    await clickAt(page, "THE LINE", 3)
+    // The page has not heard of the keys yet when the view is hidden.
+    await page.evaluate(() => { window.transactionGate = { enabled: true, everything: true, held: [] } })
+    await page.keyboard.type("abc")
+    await page.waitForFunction(() => window.transactionGate.held.some(({ data }) => (data as { kind: string }).kind === "fluid-transaction"))
+    await page.evaluate(() => window.renderedHarness.setActive(false))
+    await others(page, "ONE. ", "FIRST")
+    await page.waitForTimeout(500)
+    await releaseTransactions(page)
+    await allShown(page)
+    expect(await source(page)).toBe("ONE. FIRST.\n\nTHEabc LINE.\n")
+    await page.evaluate(() => window.renderedHarness.setActive(true))
+    await expect(editor(page)).toContainText("ONE. FIRST.")
+    await expect(editor(page)).toContainText("THEabc LINE.")
   })
 
   test("a hidden view shows the newest text when it is shown again", async ({ page }) => {
