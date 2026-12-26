@@ -2,6 +2,7 @@ import type { McpServer } from 'npm:@modelcontextprotocol/server@2.0.0'
 import { z } from 'npm:zod@4.4.3'
 
 import { applyChanges, findLiveEdits } from '../../../../shared/text-merge.ts'
+import { noteSyntaxProblems, withSyntaxAdvice } from './noteSyntax.ts'
 import { mutationId, path, projectId } from './projects.ts'
 import { errorResult, jsonResult, runtimeErrorResult } from './result.ts'
 import { idFor, isNote, saveClient } from './saveMerging.ts'
@@ -61,33 +62,38 @@ export function registerLiveNotes(server: McpServer, { supabase }: ToolContext):
         if (error) throw error
         if (!file) return errorResult(`No file at ${path} in this project. Use list_files to see what exists.`)
         const client = saveClient(supabase, project_id)
+        /** The version an edit made, and why the note will not render now. A text that cannot be read is not checked. */
+        const saved = async (version: number, content?: string) => {
+          const text = /\.mdx$/i.test(path) ? (content ?? (await client.textAt(file.id, version).catch(() => null))) : null
+          return withSyntaxAdvice(jsonResult({ path, version }), text === null ? [] : noteSyntaxProblems([{ path, content: text }]))
+        }
         // A call that saved and is sent again, also when live editing was switched on or off in between.
         const mutation = mutation_id ? await idFor(mutation_id, { path, edits }) : crypto.randomUUID()
         const [earlier] = mutation_id ? await client.savedBy(mutation) : []
-        if (earlier) return jsonResult({ path, version: earlier.version })
+        if (earlier) return await saved(earlier.version)
         const body = { action: 'edit', project_id, file_id: file.id, edits, mutation_id: mutation, ...(label ? { label } : {}) }
         const { data: edited, error: refused } = await supabase.functions.invoke('live-notes', { body })
-        if (!refused) return jsonResult({ path, version: edited.version })
+        if (!refused) return await saved(edited.version)
         const response = 'context' in refused && refused.context instanceof Response ? refused.context : null
         const failure = failureSchema.safeParse(await response?.json().catch(() => null))
         if (!failure.success && response?.status !== 404) throw refused
         if (failure.success && failure.data.code !== 'off') return errorResult(failure.data.error)
 
         // Live editing is off here: the same edits to the saved file, with write_file's version check.
-        let saved = { content: String(file.content ?? ''), version: Number(file.version) }
+        let current = { content: String(file.content ?? ''), version: Number(file.version) }
         for (let attempt = 1; ; attempt++) {
           let content: string
           try {
-            content = applyChanges(saved.content, findLiveEdits(saved.content, edits))
+            content = applyChanges(current.content, findLiveEdits(current.content, edits))
           } catch (error) {
             return errorResult(error instanceof Error ? error.message : String(error))
           }
-          const answer = await client.save(mutation, [{ op: 'put', path, content, base_version: saved.version }])
-          if (answer.status === 'saved') return jsonResult({ path, version: answer.changes[0]?.version })
+          const answer = await client.save(mutation, [{ op: 'put', path, content, base_version: current.version }])
+          if (answer.status === 'saved') return await saved(Number(answer.changes[0]?.version), content)
           // Someone saved it in between. The passages are looked for in what they saved.
-          const current = answer.conflicts[0]?.current
-          if (!current || attempt === ATTEMPTS) return jsonResult(answer)
-          saved = current
+          const theirs = answer.conflicts[0]?.current
+          if (!theirs || attempt === ATTEMPTS) return jsonResult(answer)
+          current = theirs
         }
       } catch (error) {
         return runtimeErrorResult(error)

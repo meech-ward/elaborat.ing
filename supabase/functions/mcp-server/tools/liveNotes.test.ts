@@ -26,7 +26,9 @@ async function editNote(
   answer: { version: number } | Failure,
   saved: { version: number; mutation_id: string }[] = [],
   /** What someone else saves just before each of the first saves here. */
-  between: string[] = []
+  between: string[] = [],
+  /** The text of each version. */
+  texts: Record<number, string> = {}
 ) {
   const requests: unknown[] = []
   const saves: Save[] = []
@@ -37,8 +39,13 @@ async function editNote(
         select: () => builder,
         eq: (key: string, value: unknown) => ((eq[key] = value), builder),
         maybeSingle: () => {
+          if (table === 'file_versions') {
+            assertEquals([eq.project_id, eq.file_id], [PROJECT, FILE])
+            const content = texts[Number(eq.version)]
+            return Promise.resolve({ data: content === undefined ? null : { content }, error: null })
+          }
           assertEquals([table, eq.project_id], ['project_files', PROJECT])
-          return Promise.resolve({ data: eq.path === 'note.md' ? { id: FILE, content: 'One.\n\nTwo.\n', version: 3 } : null, error: null })
+          return Promise.resolve({ data: /^note\.mdx?$/.test(String(eq.path)) ? { id: FILE, content: 'One.\n\nTwo.\n', version: 3 } : null, error: null })
         },
         then: (resolve: (value: unknown) => void) => {
           assertEquals([table, eq.project_id], ['file_versions', PROJECT])
@@ -130,6 +137,19 @@ Deno.test('edit_note works on a server without the live-notes function, and besi
   const gone = await editNote({}, OFF, [], ['Someone rewrote it.\n'])
   assert(gone.result.isError)
   assertEquals(gone.saves.length, 1)
+})
+
+Deno.test('edit_note says when the note will not render with the edit in it', async () => {
+  const advice = ({ content }: CallToolResult) => content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).filter((text) => text.includes('will not render'))
+  const edits = [{ expected: 'One.', insert: 'One <b.' }]
+  // The whole text as it is now decides, with what people typed at the same time.
+  const live = await editNote({ path: 'note.mdx', edits }, { version: 7 }, [], [], { 7: 'One <b.\n\nTwo and more.\n' })
+  assertEquals(live.result.structuredContent, { path: 'note.mdx', version: 7 })
+  assertStringIncludes(advice(live.result)[0], 'Saved, but note.mdx will not render. Invalid MDX:')
+  const off = await editNote({ path: 'note.mdx', edits }, OFF)
+  assertEquals(advice(off.result).length, 1)
+  for (const [path, texts] of [['note.mdx', { 7: 'One. Agent.\n' }], ['note.mdx', {}], ['note.md', { 7: 'One <b.\n' }]] as const)
+    assertEquals(advice((await editNote({ path, edits }, { version: 7 }, [], [], texts)).result), [])
 })
 
 Deno.test('edit_note passes on why an edit was refused, and saves nothing', async () => {
