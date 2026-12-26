@@ -2,6 +2,20 @@ import { expect, test } from "bun:test";
 import { emptyNavigationTabs, navigationTabTransition as transition } from "./navigationTabs";
 
 const file = (path: string) => ({ path, content: `# ${path}`, revision: "saved" });
+test("returning to Files keeps a dirty tab, rejects the pending read and pushes when reopened", () => {
+  let state = transition(emptyNavigationTabs, { type: "opened", sequence: 0, file: file("log.md") });
+  state = transition(state, { type: "dirty", path: "log.md", dirty: true });
+  state = transition(state, { type: "request", sequence: 1 });
+  const files = transition(state, { type: "show-files", sequence: 2 });
+  expect(files.active).toBeNull();
+  expect(files.tabs).toBe(state.tabs);
+  expect(files.locationCommand).toBeNull();
+  expect(transition(files, { type: "opened", sequence: 1, file: file("late.md") })).toBe(files);
+  const reopened = transition(files, { type: "select", path: "log.md" });
+  expect(reopened.tabs[0].dirty).toBe(true);
+  expect(reopened.locationCommand).toMatchObject({ path: "log.md", replace: false });
+});
+
 test("renaming, moving or closing a parked document keeps the folder onscreen", () => {
   const state = transition(emptyNavigationTabs, { type: "restored", files: [file("a.md"), file("b.md")], activePath: "a.md", fromLocation: true });
   const renamed = transition(state, { type: "move-reconciled", files: [{ ...file("notes/main.md"), from: "a.md" }], preserveLocation: true });

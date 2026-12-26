@@ -45,6 +45,29 @@ for (const refuse of [false, true]) test(`a sign-in return waits for the backgro
   }
 })
 
+test("only an explicit return Home replaces the initial Android link", () => {
+  const page = new class extends EventTarget {
+    get top() { return this }
+    readonly history = { state: null, replaceState() { throw Error("unexpected replacement") } }
+    readonly location = { origin: "https://elaborat.ing", pathname: "/projects/local", search: "", assign() {}, reload() {} }
+    alert() { throw Error("unexpected alert") }
+  }()
+  const visits: unknown[] = []
+  installMobileNavigation({ navigate: async options => { visits.push(options) } }, page)
+  function open(path: string, replace?: boolean) {
+    const detail = { action: "open", url: page.location.origin + path, replace }
+    page.dispatchEvent(new CustomEvent("elaborating:navigate:v1", { cancelable: true, detail }))
+  }
+  open("/", true)
+  open("/projects/local", true)
+  open("/")
+  expect(visits).toEqual([
+    { href: "/", replace: true },
+    { href: "/projects/local", replace: false },
+    { href: "/", replace: false },
+  ])
+})
+
 test("a native open starts the destination while the initial route is loading before RouterProvider subscribes", async () => {
   const startedHome = Promise.withResolvers<void>()
   const releaseHome = Promise.withResolvers<void>()

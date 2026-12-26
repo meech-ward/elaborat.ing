@@ -94,6 +94,19 @@ explains how native input and shared document operations work together.
 The [Mac proposal](macos-plan.md) applies that principle to SwiftUI windows
 and a shared editor pane. It is an option for future work.
 
+**Android history.** React Native WebView 14.0.1 emits its load-start
+notification from `doUpdateVisitedHistory`, including a file switch within
+the same page. While a preview frame loads, WebView progress can drop below
+100 percent. Treating that as a document load stranded the next incoming
+link waiting for a load completion. The [Android patch](../mobile/patches/react-native-webview@14.0.1.patch)
+keeps those history reports and derives their loading flag from
+[main frame callbacks](https://developer.android.com/reference/android/webkit/WebViewClient#onPageStarted(android.webkit.WebView,%20java.lang.String,%20android.graphics.Bitmap)).
+An incoming link can also add a router entry while the Android WebView
+still reports that it cannot go back. In that case the app follows one
+history entry when the bridge has seen the previous path and the current
+page still matches. Recheck the [running app and cold launch](../mobile/README.md#android-system-back)
+before removing the patch on an upgrade.
+
 **Native navigation and source in the Expo client.**
 The iPhone shell uses UIKit's `UINavigationController` for Projects, project
 files, folders and the open document, through a local Expo view module. UIKit owns the bar,

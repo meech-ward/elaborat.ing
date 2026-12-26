@@ -38,7 +38,10 @@ export function installMobileNavigation(router: Pick<AnyRouter, "navigate">, pag
     if (target && !["/sign-in", "/update-password"].includes(target.pathname)) {
       // The first route may still be loading before RouterProvider subscribes
       // to history. navigate also starts the route load in that interval.
-      void router.navigate({ href: target.pathname + target.search + target.hash })
+      // Leaving a cold app link for Home should not put the link behind
+      // Home again. A regular link still creates a new visit.
+      const replace = target.href === page.location.origin + "/" && "replace" in detail && detail.replace === true
+      void router.navigate({ href: target.pathname + target.search + target.hash, replace })
       return
     }
     replacing = true

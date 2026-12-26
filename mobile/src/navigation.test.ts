@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { runInNewContext } from "node:vm"
-import { historyScript, oauthReturn } from "./navigation"
+import { historyBackScript, historyScript, oauthReturn } from "./navigation"
 
 const site = "https://notes.example"
 const auth = "https://auth.example"
@@ -21,6 +21,25 @@ test("only the configured provider and exact workbench callback start a native a
     authorize(auth + "/another/path", site + "/sign-in"),
     "malformed",
   ]) expect(oauthReturn(address, auth, site)).toBeNull()
+})
+
+test("Android returns one router entry only in the expected top-level page", () => {
+  const path = "/projects/a/note.md"
+  const script = historyBackScript(site, path)
+  let moves = 0
+  const window = {}
+  const page = {
+    window, top: window, location: { origin: site, pathname: path },
+    history: { state: { __TSR_index: 1 }, back: () => moves++ },
+  }
+  runInNewContext(script, { ...page, top: {} })
+  runInNewContext(script, { ...page, location: { origin: site, pathname: "/" } })
+  runInNewContext(script, { ...page, location: { origin: auth, pathname: path } })
+  runInNewContext(script, { ...page, history: { ...page.history, state: { __TSR_index: 0 } } })
+  runInNewContext(script, { ...page, history: { ...page.history, state: null } })
+  expect(moves).toBe(0)
+  runInNewContext(script, page)
+  expect(moves).toBe(1)
 })
 
 test("history distinguishes Home from in-workbench returns without exposing search or auth values", () => {

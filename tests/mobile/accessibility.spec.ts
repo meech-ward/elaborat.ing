@@ -3,6 +3,31 @@ import { fakeSupabase, person, signedIn } from "../browser/fake-supabase.ts"
 import { APP_URL } from "../browser/urls.ts"
 import { reducedTransparencyScript } from "../../mobile/src/lifecycle.ts"
 
+test("Files controls fit a small phone and dismiss back to a directly linked document", async ({ page }) => {
+  const fake = await fakeSupabase(page)
+  const id = crypto.randomUUID()
+  const remote = fake.server.remote(person.id)
+  await remote.createProject(id, "Trip notes")
+  await remote.saveFiles(id, crypto.randomUUID(), [{ op: "put", path: "trip.md", content: "# Trip notes\n" }])
+  await signedIn(page)
+  await page.setViewportSize({ width: 320, height: 568 })
+  const url = new URL(`projects/${id}/trip.md`, APP_URL).href
+  await page.goto(url)
+  const back = page.getByRole("button", { name: "Back to files and projects", exact: true })
+  await back.tap()
+  const bar = page.getByRole("navigation", { name: "Workspace navigation" })
+  const close = bar.getByRole("button", { name: "Back to document" })
+  for (const control of [bar.getByRole("link", { name: "Home" }), bar.getByRole("link", { name: "Search everything" }), close]) {
+    await expect(control).toBeInViewport({ ratio: 1 })
+    const box = (await control.boundingBox())!
+    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(48)
+  }
+  await close.tap()
+  await expect(bar).toBeHidden()
+  await expect(back).toBeVisible()
+  await expect(page).toHaveURL(url)
+})
+
 test("reduced-motion dialogs retain focus and fit long mixed-direction file names", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
   const fake = await fakeSupabase(page)

@@ -267,6 +267,32 @@ bunx --no-install vite preview --host 127.0.0.1 --port 8468 --outDir mobile/buil
 Open `http://127.0.0.1:8468` and choose **Start writing**. The installed
 iPhone app uses a trusted HTTPS workbench as described below.
 
+### Android system Back
+
+Use a signed-out, disposable emulator with the Android app and matching
+workbench. The shared browser tests exercise history traversal. Use the
+system Back button or gesture on Android to check the installed app.
+
+1. Choose **Start writing**, then `welcome.mdx`. Back should show the
+   project's files and a second Back should show **Start writing**.
+2. Visit the same project and note again. Tap the document's arrow,
+   then use system Back. The list should appear once.
+3. With the app still running on **Start writing**, open
+   `elaborating://projects/6c0ca1a0-0000-4000-8000-000000000001/welcome.mdx`.
+   The editor must appear without a reload. Use Back twice and check
+   that you see Files, then **Start writing**.
+4. With the app stopped, open the same link in a new task.
+   Use Back to open Files, close it with the cross, then use Back twice.
+   The final screen should offer **Start writing**. Back from there
+   must not reopen the link.
+5. On a phone, Back in fullscreen first restores the document controls.
+   Back from a search result returns to Search. On a wide screen the
+   sidebar is part of the workspace and costs no extra Back step.
+
+The direct-link step requires the app and workbench to support the
+optional `filesDestination` field on the active editor. Older installations
+keep their existing system Back behaviour. UIKit owns the Swift stack.
+
 ### Test the installed candidate
 
 Run the [Maestro flows](.maestro/README.md) on a dedicated device with the

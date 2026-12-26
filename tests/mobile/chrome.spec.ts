@@ -126,8 +126,14 @@ test("Android web chrome clears the status area and restores file access after f
   await signedIn(page)
   const script = chromeInstallScript(phoneOrigin, capability, { top: 24, bottom: 24, left: 0, right: 0,
     safe: { top: 24, bottom: 24, left: 0, right: 0 }, regions: [] }, false)
+  let state: ReturnType<typeof readChromeReport> = null
+  await page.exposeFunction("receiveChrome", (raw: string) => {
+    const report = readChromeReport(phoneOrigin, capability, phoneOrigin, raw)
+    if (report?.type === "chrome-state") state = report
+  })
+  const headerState = () => state?.type === "chrome-state" ? state.state : undefined
   await page.addInitScript({ content: `if(window===top) {
-    window.ReactNativeWebView = {postMessage: () => {}};
+    window.ReactNativeWebView = {postMessage: raw => window.receiveChrome(raw)};
     const observer = new MutationObserver(() => {
       if(document.documentElement) { observer.disconnect(); ${script} }
     });
@@ -139,6 +145,12 @@ test("Android web chrome clears the status area and restores file access after f
   await expect(heading).toBeVisible()
   const headerBox = (await header.boundingBox())!
   expect((await heading.boundingBox())!.y).toBeGreaterThanOrEqual(headerBox.y + headerBox.height)
+  const phone = page.viewportSize()!
+  await expect.poll(() => headerState()?.filesDestination).toBe(true)
+  await page.setViewportSize({ width: 1024, height: 768 })
+  await expect.poll(() => headerState() && !headerState()?.filesDestination).toBe(true)
+  await page.setViewportSize(phone)
+  await expect.poll(() => headerState()?.filesDestination).toBe(true)
   await page.evaluate(chromeInstallScript(phoneOrigin, capability, { top: 24, bottom: 24, left: 0, right: 0,
     safe: { top: 24, bottom: 24, left: 0, right: 0 }, regions: [], textScale: 2 }, false))
   await expect(page.frameLocator('iframe[title="Isolated document preview"]').getByText("Read here.")).toHaveCSS("font-size", "32px")
@@ -159,6 +171,12 @@ test("Android web chrome clears the status area and restores file access after f
   await page.getByRole("button", { name: "File actions", exact: true }).tap()
   await page.getByRole("menuitem", { name: "Manage files", exact: true }).tap()
   await expect(page.getByRole("region", { name: "Files and projects" })).toBeVisible()
+  await expect.poll(headerState).toBeNull()
+  await page.getByRole("button", { name: "Back to document" }).tap()
+  await expect.poll(() => headerState()?.filesDestination).toBe(true)
+  await page.evaluate(chromeCommandScript(phoneOrigin, headerState()!.scope, "files"))
+  await expect(page.getByRole("region", { name: "Files and projects" })).toBeVisible()
+  await expect.poll(headerState).toBeNull()
 })
 
 test("Duo resize retains the document and clears native controls on either side", async ({ page }) => {

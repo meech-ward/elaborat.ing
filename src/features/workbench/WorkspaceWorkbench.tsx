@@ -25,8 +25,10 @@ import { SidebarProvider } from "@/components/ui/sidebar";
 import {
   ChevronLeft,
   Diamond,
+  House,
   Maximize2,
   Minimize2,
+  Search,
   Share2,
   X,
 } from "lucide-react";
@@ -98,6 +100,7 @@ import { useFileMoves } from "./useFileMoves";
 import { useFileDeletes } from "./useFileDeletes";
 import { emptyNavigationTabs, navigationTabTransition } from "./navigationTabs";
 import { useFileLocation } from "../navigation/useFileLocation";
+import { parseProjectLocation } from "../navigation/location";
 import {
   isMissingFileError,
   readPersistedTabs,
@@ -629,6 +632,19 @@ export function WorkspaceWorkbench({
   const canonicalComponentPath = componentId && files.find(file => file.server?.id === componentId)?.path;
   const conflictingIdentity = Boolean(componentId && target.kind === 'workspace' && files.some(file =>
     file.path === target.path && file.server && file.server.id !== componentId));
+  // Back and Forward keep this workbench mounted. Returning to the
+  // project's entry must reveal Files without closing the parked editors.
+  // An unsaved new file can also have a project URL, so ignore URL writes.
+  useLayoutEffect(() => {
+    if (!narrow || embedded || document.documentElement.dataset.nativeProjectBrowser === "1") return;
+    return router.history.subscribe(({ location, action }) => {
+      if (action.type === "PUSH" || action.type === "REPLACE") return;
+      const next = parseProjectLocation(location.href);
+      if (next.kind !== "project" || next.projectId !== projectId) return;
+      setCompactFiles(false);
+      if (!next.path) dispatch({ type: "show-files", sequence: ++sequence.current });
+    });
+  }, [router, narrow, projectId]);
   // Consume location changes once. Every new target invalidates outstanding reads,
   // including invalid links and a move back to a workspace with no file target.
   useLayoutEffect(() => {
@@ -1408,9 +1424,11 @@ export function WorkspaceWorkbench({
   const sidePanels = (
     <>
       {narrow && !embedded && <nav aria-label="Workspace navigation" className="flex items-center gap-2">
-        <Link to="/" className={buttonVariants({ variant: "secondary", size: "touch" })}>Home</Link>
-        <Link to="/search" className={buttonVariants({ variant: "ghost", size: "touch" })}>Search everything</Link>
-        {state.active && !hideSessions && <Button variant="ghost" size="touch" className="ml-auto" onClick={() => setSidebar(false)}>Back to document</Button>}
+        <Link to="/" aria-label="Home" className={cn(buttonVariants({ variant: "ghost", size: "icon-lg" }), "size-12")}><House /></Link>
+        <Link to="/search" aria-label="Search everything" className={cn(buttonVariants({ variant: "ghost", size: "icon-lg" }), "ml-auto size-12")}><Search /></Link>
+        {state.active && !hideSessions && (
+          <Button variant="ghost" size="icon-lg" className="size-12" aria-label="Back to document" onClick={() => setSidebar(false)}><X /></Button>
+        )}
       </nav>}
       <ProjectPanel
         ref={projectPanel}
@@ -1452,7 +1470,7 @@ export function WorkspaceWorkbench({
   // which shows when it is asked for or when no file is open.
   const backToOpener = () => {
     const opener = router.latestLocation.state.fileOpener;
-    if ((opener === "document" || opener === "search") && router.history.canGoBack()) router.history.back();
+    if ((opener === "document" || opener === "search" || opener === "files") && router.history.canGoBack()) router.history.back();
     else setCompactFiles(true);
   };
   const navigation = narrow ? <RoundIconButton label="Back to files and projects" onClick={backToOpener}><ChevronLeft /></RoundIconButton> : null;

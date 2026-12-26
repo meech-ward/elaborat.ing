@@ -22,8 +22,8 @@
     "name": "File explorer, commands, search and source editing",
     "delivery": "shared",
     "surfaces": ["src/features/workbench", "src/features/workspace", "src/features/source", "src/features/navigation", "src/routes/projects.$projectId.$.tsx"],
-    "checks": ["tests/mobile/file-actions.spec.ts", "tests/browser/workbench.spec.ts", "tests/browser/concurrent-updates.spec.ts", "tests/browser/source-update-continuity.spec.ts", "tests/browser/save-continuity.spec.ts", "tests/browser/side-panels.spec.ts", "tests/browser/new-files.spec.ts", "tests/browser/moves.spec.ts", "tests/browser/deletes.spec.ts", "tests/browser/duplicate.spec.ts", "tests/browser/focus.spec.ts", "tests/browser/navigation.spec.ts"],
-    "deviceCheck": "Locate a nested file, type with the software keyboard, save, and return to it through Back and Forward. Verify that changing apps while typing preserves the draft."
+    "checks": ["tests/mobile/file-actions.spec.ts", "tests/mobile/workbench.spec.ts", "tests/mobile/accessibility.spec.ts", "tests/mobile/chrome.spec.ts", "src/features/workbench/navigationTabs.test.ts", "src/lib/mobileNavigation.test.ts", "tests/browser/workbench.spec.ts", "tests/browser/concurrent-updates.spec.ts", "tests/browser/source-update-continuity.spec.ts", "tests/browser/save-continuity.spec.ts", "tests/browser/side-panels.spec.ts", "tests/browser/new-files.spec.ts", "tests/browser/moves.spec.ts", "tests/browser/deletes.spec.ts", "tests/browser/duplicate.spec.ts", "tests/browser/focus.spec.ts", "tests/browser/navigation.spec.ts"],
+    "deviceCheck": "Locate a nested file, type with the software keyboard, save, and return to it through Back and Forward. Verify that changing apps while typing preserves the draft. On Android, check system Back after a second visit and after opening links in both a stopped and a running app."
   },
   {
     "name": "File version history and revision-checked restore",

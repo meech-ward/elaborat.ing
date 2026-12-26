@@ -75,7 +75,7 @@ export function FileHeader({
   useFileActions(path, fileActions);
   const comments = useRef<HTMLDivElement>(null);
   const viewChanged = useRef(false);
-  const native = useNativeFileHeader({ path, active, view, save, status, canInsert, loading, actions: fileActions,
+  const native = useNativeFileHeader({ path, active, view, save, status, canInsert, loading, filesDestination: Boolean(navigation), actions: fileActions,
     comments: accessNotice ? undefined : () => comments.current?.querySelector<HTMLButtonElement>("[data-comments-toggle]")?.click() });
   const desktop = useDesktopFrame();
   const headerElement = useRef<HTMLDivElement>(null);

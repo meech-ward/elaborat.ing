@@ -1,6 +1,8 @@
 import { emptyTabs, tabTransition, type TabAction, type TabState } from "./tabs";
 
-export type NavigationTabAction = TabAction & { fromLocation?: boolean; preserveLocation?: boolean; push?: boolean };
+export type NavigationTabAction =
+  | (TabAction & { fromLocation?: boolean; preserveLocation?: boolean; push?: boolean })
+  | { type: "show-files"; sequence: number };
 export interface NavigationTabState extends TabState {
   locationVersion: number;
   locationCommand: { version: number; path: string | null; replace: boolean } | null;
@@ -13,6 +15,9 @@ export const emptyNavigationTabs: NavigationTabState = { ...emptyTabs, locationV
  * nothing for it.
  */
 export function navigationTabTransition(state: NavigationTabState, action: NavigationTabAction): NavigationTabState {
+  // Keep each editor mounted with its edits. The next selection opens a
+  // new history entry, even if the reader chooses the same file again.
+  if (action.type === "show-files") return { ...state, active: null, sequence: action.sequence, locationCommand: null };
   const next = tabTransition(state, action);
   // A folder command can rename or close a parked tab without opening its editor.
   if (action.fromLocation || action.preserveLocation) return next === state && state.locationCommand === null ? state : { ...state, ...next, locationCommand: null };

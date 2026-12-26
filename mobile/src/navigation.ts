@@ -1,6 +1,6 @@
 import { classifyLink } from "./links"
 
-export type NavigationIntent = { action: "open"; url: string } | { action: "reload" }
+export type NavigationIntent = { action: "open"; url: string; replace?: boolean } | { action: "reload" }
 
 /** The installed app can open a deployment from before the navigation adapter shipped. */
 export function navigationScript(origin: string, intent: NavigationIntent) {
@@ -15,6 +15,15 @@ export function navigationScript(origin: string, intent: NavigationIntent) {
     }
     if (detail.action === "reload") location.reload();
     else location.assign(detail.url);
+  })(); true;`
+}
+
+/** Follow one router entry, including links opened without a tap inside the WebView. */
+export function historyBackScript(origin: string, path: string) {
+  return `(() => {
+    if (window !== top || location.origin !== ${JSON.stringify(origin)} || location.pathname !== ${JSON.stringify(path)}) return;
+    const index = history.state?.__TSR_index;
+    if (Number.isSafeInteger(index) && index > 0) history.back();
   })(); true;`
 }
 

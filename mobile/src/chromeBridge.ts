@@ -7,6 +7,7 @@ const state = z.object({ scope: z.uuid(), path: z.string().check(z.maxLength(819
   status: z.optional(z.string().check(z.maxLength(120))),
   sourceInput: z.optional(z.boolean()),
   canInsert: z.optional(z.boolean()),
+  filesDestination: z.optional(z.boolean()),
 }) satisfies z.ZodMiniType<ChromeState>
 const report = z.union([
   z.object({ type: z.literal("chrome-overlay"), capability: z.string(), open: z.boolean(), focused: z.boolean() }),

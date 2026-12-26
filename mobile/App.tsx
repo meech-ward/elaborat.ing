@@ -18,7 +18,7 @@ import { createDownloads } from "./src/downloads"
 import { FileSwitcher, useFileSwitcher } from "./src/FileSwitcher"
 import { listenForWorkspaceLinks } from "./src/incomingLinks"
 import { classifyLink, shareableWorkbenchLink, workbenchLink } from "./src/links"
-import { historyScript, navigationScript, oauthReturn, type NavigationIntent } from "./src/navigation"
+import { historyBackScript, historyScript, navigationScript, oauthReturn, type NavigationIntent } from "./src/navigation"
 import { WorkspaceControls } from "./src/WorkspaceControls"
 import { Brand, Button, colors } from "./src/theme"
 import { CommentSheet } from "./src/CommentSheet"
@@ -180,9 +180,18 @@ function Workspace() {
     (chrome ? !chrome.dirty : currentUrl === origin + "/search")
   const goBack = useCallback(() => {
     if (NativeNavigation && projectRoute) navigate({ action: "open", url: origin + (documentVisible ? "/projects/" + projectRoute.projectId : "/") })
-    else if (hasPreviousEntry) browser.current?.goBack()
-    else navigate({ action: "open", url: origin + "/" })
-  }, [hasPreviousEntry, navigate, projectRoute, documentVisible])
+    // A direct link may have no Files entry. Use the same command as the
+    // document's own arrow. Opening Files withdraws the editor's commands,
+    // so the next press can leave the project through the usual draft guard.
+    else if (Platform.OS === "android" && documentVisible && chrome?.filesDestination
+      && (!hasPreviousEntry || pageHistory.backPath === "/")) {
+      inject(chromeCommandScript(origin, chrome.scope, "files"))
+    } else if (Platform.OS === "android" && !nativeHistory.back && pageHistory.back && pageHistory.backPath !== null) {
+      // An external link can push a router entry while WebView still reports canGoBack=false.
+      inject(historyBackScript(origin, new URL(currentUrl).pathname))
+    } else if (hasPreviousEntry) browser.current?.goBack()
+    else navigate({ action: "open", url: origin + "/", replace: Platform.OS === "android" })
+  }, [chrome, currentUrl, documentVisible, hasPreviousEntry, inject, nativeHistory.back, navigate, pageHistory, projectRoute])
   useEffect(() => {
     const handler = BackHandler.addEventListener("hardwareBackPress", () => {
       if (canvasOverlay) { inject(canvasBackScript(origin)); return true }
