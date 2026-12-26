@@ -919,6 +919,8 @@ export function WorkspaceSession({
         else window.open(link.url, "_blank", "noopener,noreferrer");
         return;
       }
+      // The note goes to its own headings itself, and asks only for one it does not have.
+      if (href.startsWith("#")) setNotice(`There's no heading ${href} in this note.`);
       if (link.kind !== "file") return;
       const file = linkedFile(link.path, workspacePaths);
       if (file) openPath(file);

@@ -38,7 +38,7 @@ import { createPortal, flushSync } from "react-dom";
 import { captureSourceDrafts, finishSourceDraftRender, onSourceDraftsIdle, queueComponentValueEdit, queueRangeEdit, sendOpenField, setSourceDraftContext, settleSourceDraft, sourceDraftsBusy, type DraftRegion } from './sourceDrafts';
 import { leaveFieldForHistory, returnToField } from './fieldHistory';
 import { FluidEditor } from "./fluidEditor";
-import { linkClicks, opensAtOnce, showLinkActions } from "./linkActions";
+import { headingFor, linkClicks, opensAtOnce, showLinkActions } from "./linkActions";
 import { clickToWrite } from "./blankClick";
 import { typeIn, typeInPlugin, type TypeIn } from "./typeIn";
 import { componentPopup } from "./componentPopup";
@@ -1938,6 +1938,8 @@ window.addEventListener("resize", scheduleMovedReport, { passive: true });
 // person can edit it, a click puts the caret in the link and offers Open link
 // and Edit link (linkActions.ts); with Command or Ctrl, in a table, a component
 // or another object, and in a note they only read, it opens the link at once.
+// So does a press by assistive technology, a click with no pointer
+// (`detail` is 0): nothing would tell the person that actions appeared.
 // Clicks a component handled itself (it called preventDefault) and selections
 // that end on a link are left alone.
 document.addEventListener("click", (event) => {
@@ -1946,7 +1948,7 @@ document.addEventListener("click", (event) => {
   if (!link) return;
   event.preventDefault();
   const href = link.getAttribute("href") ?? "";
-  if (opensAtOnce(event)) openLink(href);
+  if (opensAtOnce(event) || event.detail === 0) openLink(href);
   else if (!document.getSelection()?.isCollapsed) return;
   else if (fluidEditor?.takesText && inNoteText(link)) showLinkActions(fluidEditor.view, link, event.clientY, () => openLink(href));
   else openLink(href);
@@ -1959,8 +1961,11 @@ function openLink(href: string): void {
     } catch {
       // Use the id as written.
     }
-    (document.getElementById(id) ?? document.getElementsByName(id)[0])?.scrollIntoView({ block: "start" });
-    return;
+    const headings = (fluidEditor?.view.dom ?? document).querySelectorAll("h1, h2, h3, h4, h5, h6");
+    const place = headingFor(headings, id) ?? document.getElementById(id) ?? document.getElementsByName(id)[0];
+    place?.scrollIntoView({ block: "start" });
+    // The app says when there is none.
+    if (place || !id) return;
   }
   if (activeSession && href.trim()) postLinkToParent({ kind: "open-link", session: activeSession, revision: activeRevision, href: href.slice(0, 2048) });
 }

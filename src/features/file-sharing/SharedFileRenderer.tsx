@@ -279,6 +279,7 @@ function SharedNote({bundle, file, comments, apiRef, onOpenEmbedded, onRequestIm
   const openLink = (href: string) => {
     const link = resolveNoteLink(href, file.path)
     if (link.kind === 'web') window.open(link.url, '_blank', 'noopener,noreferrer')
+    else if (href.startsWith('#')) setNotice(`There's no heading ${href} in this note.`)
     else if (link.kind === 'file') setNotice('That link points to another project file. It needs its own share link.')
   }
   return <>

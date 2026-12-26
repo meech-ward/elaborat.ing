@@ -33,6 +33,7 @@ const END = 32;
 const LINE = 28;
 /** Blank space further than this from the link is not beside it. */
 const NEAR = 260;
+const meet = (a: Box, b: Box) => a.right > b.left && a.left < b.right && a.bottom > b.top && a.top < b.bottom;
 
 /**
  * Where the actions go, `width` by `height`, for a link at `link`: never on it
@@ -40,11 +41,13 @@ const NEAR = 260;
  * (`column` is its right edge) when they fit there, level with the link and
  * under the Comment button of a heading. Else in the nearest blank space at
  * the right that covers no words. Else, in dense text, a line away from the
- * link. `taken` is every line of text and every block without text on screen.
+ * link, where they cover no other link if there is such a place. `taken` is
+ * every line of text and every block without text on screen, and `links`
+ * every line of a link.
  */
 export function actionsPlace(
   link: Box,
-  { width, height, column, heading, taken, view }: { width: number; height: number; column: number; heading: boolean; taken: readonly Box[]; view: { width: number; height: number } },
+  { width, height, column, heading, taken, links, view }: { width: number; height: number; column: number; heading: boolean; taken: readonly Box[]; links: readonly Box[]; view: { width: number; height: number } },
 ): { left: number; top: number } {
   const middle = (link.top + link.bottom) / 2;
   if (view.width - column >= width + 2 * GAP) return { left: column + GAP, top: heading ? middle + 16 + GAP : middle - height / 2 };
@@ -58,7 +61,10 @@ export function actionsPlace(
     .sort((a, b) => Math.abs(a + height / 2 - middle) - Math.abs(b + height / 2 - middle));
   if (nearest !== undefined) return { left, top: nearest };
   const above = link.top - LINE - height;
-  return { left, top: above >= GAP ? above : link.bottom + LINE };
+  const below = link.bottom + LINE;
+  const sides = above < GAP ? [below] : below > lowest ? [above] : [above, below];
+  const spots = [left, GAP].flatMap((left) => sides.map((top) => ({ left, top })));
+  return spots.find((spot) => !links.some((box) => meet(box, { ...spot, right: spot.left + width, bottom: spot.top + height }))) ?? spots[0];
 }
 
 /** The lines of text on screen, and the blocks the caret cannot go in, such as a drawing. */
@@ -147,6 +153,7 @@ export function showLinkActions(view: EditorView, link: HTMLAnchorElement, y: nu
       column,
       heading: link.closest("h1,h2,h3,h4,h5,h6") !== null,
       taken: takenIn(view.dom),
+      links: [...view.dom.querySelectorAll("a[href]")].flatMap((other) => [...other.getClientRects()]),
       view: { width: innerWidth, height: innerHeight },
     });
     from = { left: spot.left, top: spot.top - at.top };
@@ -178,6 +185,26 @@ export function showLinkActions(view: EditorView, link: HTMLAnchorElement, y: nu
   window.addEventListener("resize", place, { signal });
   window.addEventListener("blur", close, { signal });
   changes.observe(view.dom, { childList: true, subtree: true, characterData: true });
+}
+
+/**
+ * The heading of the note a link to "#id" names, by GitHub's rule, as other
+ * Markdown renderers have it: the heading's text in small letters without its
+ * punctuation, with a hyphen for each space, and a number after a repeated one.
+ */
+export function headingFor<Heading extends { textContent: string | null }>(headings: Iterable<Heading>, id: string): Heading | undefined {
+  const seen = new Map<string, number>();
+  for (const heading of headings) {
+    const name = (heading.textContent ?? "").trim().toLowerCase().replace(/[^\p{L}\p{M}\p{N}\p{Pc} -]/gu, "").replace(/ /g, "-");
+    let own = name;
+    while (seen.has(own)) {
+      const times = seen.get(name)! + 1;
+      seen.set(name, times);
+      own = `${name}-${times}`;
+    }
+    seen.set(own, 0);
+    if (own === id.toLowerCase()) return heading;
+  }
 }
 
 /** What a link in a note can open: a file, a heading, an email link or a web page (src/features/workbench/noteLinks.ts). */

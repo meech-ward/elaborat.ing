@@ -239,6 +239,45 @@ test.describe("writing in and around a link", () => {
     await page.keyboard.press("Escape")
     await expect(dialog).toHaveCount(0)
   })
+
+  test("a press by assistive technology, which has no pointer, opens a link at once", async ({ page }) => {
+    await load(page, "Keep [my linked passage](other.md) here.\n", "md", "Keep")
+    await recordOpened(page)
+    // A click event with no pointer behind it, as a screen reader sends.
+    await harnessFrame(page).getByRole("link", { name: "my linked passage" }).dispatchEvent("click")
+    await expect.poll(() => opened(page)).toEqual(["other.md"])
+    await expect(actions(page)).toHaveCount(0)
+  })
+
+  test("Open link on a heading of the same note goes to it, and typing goes on in the link", async ({ page }) => {
+    const note = (words: string) => `Go [${words}](#deep--wide-again-1) now.\n\n${"Words between.\n\n".repeat(60)}## Deep & *wide*, again\n\nNot this one.\n\n${"Words between.\n\n".repeat(60)}## Deep & wide, again\n\nThe end.\n\n${"Words after.\n\n".repeat(60)}`.trimEnd() + "\n"
+    await load(page, note("down there"), "md", "Go")
+    await clickAt(page, "Go down there", "Go down".length)
+    await actions(page).getByRole("button", { name: "Open link" }).click()
+    const heading = harnessFrame(page).getByRole("heading", { name: "Deep & wide, again" })
+    await expect(heading.nth(1)).toBeInViewport()
+    await expect(heading.nth(0)).not.toBeInViewport()
+    await page.keyboard.type("!")
+    await expect.poll(() => source(page)).toBe(note("down! there"))
+  })
+
+  test("on a phone's width the actions in dense text cover no other link", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 800 })
+    const plain = "Some plain words to fill these lines with. ".repeat(12).trim()
+    // Whatever the width of the letters, one of these has a link where the actions would go first.
+    for (let words = 0; words < 8; words++) {
+      const near = `[${"linked words ".repeat(20)}${"and ".repeat(words)}more](near.md)`
+      await load(page, `Note ${words}.\n\n${near}, ${"then ".repeat(8)}[the one](other.md) ${plain}\n`, "md", `Note ${words}.`)
+      await harnessFrame(page).getByRole("link", { name: "the one" }).click()
+      await expect(actions(page)).toBeVisible()
+      const over = await actions(page).evaluate((panel) => {
+        const place = panel.getBoundingClientRect()
+        const covers = (box: DOMRect) => box.right > place.left && box.left < place.right && box.bottom > place.top && box.top < place.bottom
+        return [...document.querySelectorAll(".ProseMirror a")].filter((link) => [...link.getClientRects()].some(covers)).map((link) => link.textContent)
+      })
+      expect(over).toEqual([])
+    }
+  })
 })
 
 test.describe("in a project", () => {
@@ -366,6 +405,13 @@ test.describe("in a project", () => {
     await openNote(page, { role: "viewer" })
     await frameOf(page).getByRole("link", { name: "my", exact: true }).click()
     await expect(page.getByRole("tab", { name: "other.md" })).toHaveAttribute("aria-selected", "true")
+  })
+
+  test("Open link says when the note has no such heading", async ({ page }) => {
+    await openNote(page, { note: NOTE.replace("(other.md \"A title\")", "(#not-here)") })
+    await frameOf(page).getByRole("link", { name: "my", exact: true }).click()
+    await actions(page).getByRole("button", { name: "Open link" }).click()
+    await expect(page.getByText("There's no heading #not-here in this note.")).toBeVisible()
   })
 
   for (const width of [1280, 390])
