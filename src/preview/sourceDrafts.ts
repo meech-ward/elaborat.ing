@@ -1,12 +1,14 @@
 import type { ChildMessage } from '../features/rendered/protocol';
 import { postToParent } from './parentPort';
+import { besideOthers } from './besideOthers';
 
 export type DraftRegion = { from: number; to: number; expected: string };
 /** A text the note shows, or a property, with what the note has there. */
 export type FieldRegion = DraftRegion & { baseline?: string };
-/** `saved`: the text as it is written, when that is not `value` (a table cell's outer spaces are on screen only, and half a number is not one yet). */
-export type DraftValue = { value: string; start: number; end: number; focused: boolean; saved?: string };
-export type EditAck = { fromRevision: number; draftId?: number; patches: { from: number; to: number; insertLength: number }[] };
+/** `saved`: the text as it is written, when that is not `value` (a table cell's outer spaces are on screen only, and half a number is not one yet). `number`: it is one. */
+export type DraftValue = { value: string; start: number; end: number; focused: boolean; saved?: string; number?: boolean };
+/** `others`: the changes are someone else's, taken while nothing typed here is on its way (`fluid.over`). */
+export type EditAck = { fromRevision: number; draftId?: number; patches: { from: number; to: number; insertLength: number }[]; others?: boolean };
 export type DraftSlot = { index: number; element: string; supported: boolean };
 type RangeEdit = Extract<ChildMessage, { kind: 'prose-edit' | 'prop-edit' }>;
 type ComponentEdit = Extract<ChildMessage, { kind: 'component-value-edit' }>;
@@ -22,7 +24,7 @@ type Interrupted = { value: string; expected?: string; reason: string; sent?: bo
 const key = (region: DraftRegion) => `${region.from}:${region.to}:${region.expected}`;
 const regionOf = (message: Edit): DraftRegion | undefined => 'from' in message ? message : undefined;
 const pendingRegion = (pending: Pending): DraftRegion | undefined => pending.region ?? regionOf(pending.message);
-const inside = (region: DraftRegion, outer: { from: number; to: number }) => region.from >= outer.from && region.to <= outer.to;
+const inside = (region: { from: number; to: number }, outer: { from: number; to: number }) => region.from >= outer.from && region.to <= outer.to;
 /** Whether `region` of the new note holds a text just written to `range` of it: the very range, or `written` in it (a title, with the name it was given). */
 const holds = (region: DraftRegion, range: { from: number; to: number }, baseline: string | undefined, written: string) =>
   (region.from === range.from && region.to === range.to) || (inside(region, range) && baseline === written);
@@ -41,6 +43,42 @@ export function rebaseDraftRegion(region: DraftRegion, patches: EditAck['patches
   return { ...region, from: region.from + shift, to: region.to + shift };
 }
 
+/**
+ * What is left of `region` of the old source in the new one, when someone
+ * else's changes touch it: from the first letter they left to the last, and
+ * what they put there when they left none. Null when they do not touch it. A
+ * text of the new note that holds all of it is the one it was.
+ */
+function leftOf({ from, to }: DraftRegion, patches: EditAck['patches']): { from: number; to: number } | null {
+  let shift = 0, before = 0, start = from, touched = false;
+  let end: number | null = null;
+  for (const patch of patches) {
+    const at = patch.from + shift;
+    shift += patch.insertLength - (patch.to - patch.from);
+    if (patch.to >= from && patch.from <= to) {
+      touched = true;
+      // Taken out with what is around it: no text there is this one.
+      if (patch.from < from && patch.to > to && !patch.insertLength) return { from: 0, to: Infinity };
+      if (patch.to >= to) end ??= at;
+    }
+    if (patch.from <= from) start = patch.to >= from ? at + patch.insertLength : from + shift;
+    if (patch.to < to) before = shift;
+  }
+  if (!touched) return null;
+  end ??= to + before;
+  return { from: Math.min(start, end), to: Math.max(start, end) };
+}
+
+/** Where in the new source the part of a text is that the person changed. Null when its letters are not the source's own (an escaped one is two). */
+function typedIn({ from, to, expected, baseline, value }: Draft, patches: EditAck['patches']): { from: number; to: number } | null {
+  if (expected !== baseline) return null;
+  let head = 0, tail = 0;
+  while (head < baseline.length && baseline[head] === value[head]) head++;
+  while (tail < baseline.length - head && tail < value.length - head && baseline.at(-1 - tail) === value.at(-1 - tail)) tail++;
+  const typed = { from: from + head, to: to - tail, expected };
+  return leftOf(typed, patches) ?? rebaseDraftRegion(typed, patches);
+}
+
 /** Drafts are not authority. Only fresh compiled regions release rebased edits. */
 export class SourceDraftStore {
   private session = '';
@@ -48,6 +86,8 @@ export class SourceDraftStore {
   private drafts = new Map<string, Draft>();
   private pending: Pending[] = [];
   private accepted: AcceptedDraft | null = null;
+  /** Texts someone else changed while the person was in them: the new note's text that holds `from` to `to` takes over what was typed. */
+  private beside: (Draft & { typedAt: { from: number; to: number } | null })[] = [];
   private interrupted: Interrupted[] = [];
   private reportedPending = false;
   /** What the page does with an edit now: takes it, takes it once a newer version of the note shows, or refuses it (the note is read-only). */
@@ -60,16 +100,17 @@ export class SourceDraftStore {
 
   constructor(private readonly send: (message: Edit) => void, private readonly pendingChanged: (pending: boolean) => void = () => {}) {}
 
-  capture(region: DraftRegion, { value, start, end, focused, saved }: DraftValue, baseline: string, cell = false) {
+  capture(region: DraftRegion, { value, start, end, focused, saved, number }: DraftValue, baseline: string, cell = false) {
     const id = key(region), { from, to, expected } = region;
     if (value === baseline && !focused) this.drafts.delete(id);
-    else this.drafts.set(id, { from, to, expected, value, start, end, focused, saved, baseline, cell, settled: this.drafts.get(id)?.settled });
+    else this.drafts.set(id, { from, to, expected, value, start, end, focused, saved, number, baseline, cell, settled: this.drafts.get(id)?.settled });
     if (!this.rendering) this.reportPending();
   }
 
   /** The text typed for `region`, also when the note made with it is just being drawn: there it is known by the text saved, `baseline`. */
   get(region: DraftRegion, baseline?: string): DraftValue | undefined {
     const accepted = this.accepted;
+    if (baseline !== undefined) this.takeBeside(region, baseline, false);
     return this.drafts.get(key(region)) ?? (accepted && !accepted.cell && holds(region, accepted, baseline, accepted.baseline) ? accepted : undefined);
   }
 
@@ -87,7 +128,47 @@ export class SourceDraftStore {
       this.drafts.set(key(region), { ...region, value, start, end, focused, saved, baseline, cell: true });
       this.accepted = null;
     }
+    this.takeBeside(region, baseline, true);
     return this.get(region);
+  }
+
+  /** What was typed in a text someone else changed goes on in that text, `baseline` in the new note, beside what they wrote. */
+  private takeBeside(region: DraftRegion, baseline: string, cell: boolean) {
+    const draft = this.beside.find(draft => draft.cell === cell && inside(draft, region));
+    if (draft) this.place(draft, region, baseline);
+  }
+
+  /**
+   * A text that is several now, by formatting someone else gave a part of it:
+   * the one where the person typed takes over. `regions`: the texts of
+   * tables' cells there are, or the others. Returns the ones that did.
+   */
+  placeByTyping(regions: readonly FieldRegion[], cell: boolean): FieldRegion[] {
+    return this.beside.filter(draft => draft.cell === cell && unsaved(draft)).flatMap(draft => {
+      const region = draft.typedAt && regions.find(region => inside(draft.typedAt!, region) && !this.drafts.has(key(region)));
+      if (region) this.place(draft, region, region.baseline ?? region.expected);
+      return region ? [region] : [];
+    });
+  }
+
+  private place(taken: SourceDraftStore['beside'][number], region: DraftRegion, baseline: string) {
+    this.beside = this.beside.filter(other => other !== taken);
+    const { value, saved, start, end, ...draft } = taken;
+    const { text, places } = besideOthers(draft.baseline, value, baseline, [start, end]);
+    // Half a number of each is no number: the person's own is kept.
+    const own = draft.number && value !== draft.baseline;
+    this.drafts.set(key(region), { ...draft, from: region.from, to: region.to, expected: region.expected, baseline, settled: undefined,
+      ...(own ? { value, saved, start, end } : { value: text, start: places[0], end: places[1],
+        saved: saved === undefined ? undefined : besideOthers(draft.baseline, saved, baseline).text }) });
+  }
+
+  /**
+   * Whether changes someone else made to the note on screen touch a text with
+   * something typed in it that the note has not. Not a number: two put
+   * together would be another one, and the person's own is kept.
+   */
+  touched(patches: EditAck['patches']): boolean {
+    return [...this.drafts.values()].some(draft => !draft.number && unsaved(draft) && draft.value !== draft.settled && leftOf(draft, patches) !== null);
   }
 
   private retain(value: string | undefined, reason: string) {
@@ -173,8 +254,17 @@ export class SourceDraftStore {
     this.slots = slots;
     let own: 'text' | 'edit' | null = null;
     if (session === this.session && revision === this.revision) return own;
-    const chained = session === this.session && revision === this.revision + 1 && ack?.fromRevision === this.revision;
-    if (!chained || !ack) {
+    const chained = session === this.session && (revision === this.revision + 1 || ack?.others) && ack?.fromRevision === this.revision;
+    if (chained && ack?.others && !this.busy) {
+      const kept = new Map<string, Draft>();
+      for (const draft of this.drafts.values()) {
+        const left = leftOf(draft, ack.patches);
+        const region = left ? null : rebaseDraftRegion(draft, ack.patches);
+        if (left) this.beside.push({ ...draft, ...left, typedAt: typedIn(draft, ack.patches) });
+        else if (region) kept.set(key(region), { ...draft, ...region });
+      }
+      this.drafts = kept;
+    } else if (!chained || !ack) {
       const reason = 'A source update interrupted this draft.';
       for (const draft of this.drafts.values()) if (unsaved(draft)) this.interrupted.push({ value: draft.value, expected: draft.expected, reason });
       for (const entry of [...this.pending, ...(this.flight ? [this.flight] : [])])
@@ -250,6 +340,8 @@ export class SourceDraftStore {
         [...this.drafts.values()].some(draft => draft.focused && draft.value === value && draft.expected === expected);
       if (!kept) this.retain(value, reason);
     }
+    // No text of the new note is the one it was typed in: the person gets it back in the notice.
+    for (const draft of this.beside.splice(0)) this.lose(draft);
     const available = new Set(regions.map(key));
     for (const [id, draft] of this.drafts) {
       if (available.has(id)) continue;
@@ -381,7 +473,7 @@ export function captureSourceDraft(element: HTMLElement) {
   const focused = document.hasFocus() && document.activeElement === element;
   const typed = isInput(element) ? element.value : element.textContent ?? '';
   const saved = !isInput(element) ? writtenText(element) : element.hasAttribute('data-authoring-number') ? String(typedNumber(typed) ?? baseline) : undefined;
-  store.capture(region, { value: cell && !focused ? saved! : typed, ...selectionOf(element), focused, saved }, baseline, cell);
+  store.capture(region, { value: cell && !focused ? saved! : typed, ...selectionOf(element), focused, saved, number: element.hasAttribute('data-authoring-number') }, baseline, cell);
 }
 
 /**
@@ -432,6 +524,17 @@ function restoreSplit({ from, to, sent, caret, value, start, focused, baseline, 
 export function captureSourceDrafts() {
   for (const element of document.querySelectorAll<HTMLElement>(selector))
     if (element.isContentEditable || isInput(element)) captureSourceDraft(element);
+}
+
+/**
+ * Someone else changed a text the person is typing in: what is typed there
+ * goes to the note first, which puts the two together. False when nothing
+ * is on its way: a cell sends its text itself, once it is typed.
+ */
+export function sendTouchedField(patches: EditAck['patches']): boolean {
+  captureSourceDrafts();
+  if (store.touched(patches)) sendOpenField();
+  return store.busy;
 }
 
 /** What was typed for `region` and is not in the note's text there, `baseline`, or only just. */
@@ -514,6 +617,15 @@ export function finishSourceDraftRender(props: readonly FieldRegion[] = []) {
   const regions = [...props, ...codeRegions, ...[...document.querySelectorAll<HTMLElement>(selector)].flatMap(element => {
     const region = regionOfElement(element); return region ? [{ ...region, baseline: element.dataset.authoringValue }] : [];
   })];
+  for (const cell of [true, false]) {
+    const fields = [...document.querySelectorAll<HTMLElement>(selector)].filter(element => element.hasAttribute('data-authoring-cell') === cell);
+    const texts: FieldRegion[] = fields.map(element => ({ ...regionOfElement(element)!, baseline: element.dataset.authoringValue }));
+    for (const region of store.placeByTyping(texts, cell)) {
+      const field = fields[texts.indexOf(region)];
+      // As if typed there: it is saved as what is typed there is.
+      if (restoreSourceDraft(field)) field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' }));
+    }
+  }
   const split = store.takeSplit(regions);
   if (split && !restoreSplit(split)) store.lose(split);
   store.finishRender(regions);

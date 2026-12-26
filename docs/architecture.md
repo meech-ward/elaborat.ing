@@ -2651,6 +2651,49 @@ only until its next version is ready keeps its fields open (`preparing`). What
 is typed meanwhile goes on in the new version. All the code typed in one stay in
 a block is one step to undo from outside it.
 
+**Decision: the rendered view takes newer text in one step, and only while
+nothing of the person's is under way.** This is for live notes; the app gives
+the view no such text yet, and without it nothing below runs. An edit from the
+frame is of the exact document it was typed in, so newer text is not a new
+revision. The page projects it and sends it to the frame as an offer
+(`fluid.over` in `protocol.ts`): a whole render that takes the place of one
+epoch and operation. The frame draws it only while it still shows that
+document, all at once, so no key comes between looking and showing, and its
+`rendered` answer moves the page's authority to it. An edit sent first makes
+the offer out of date, and the page makes another. Nothing is refused, because
+no edit ever meets a document it was not made in.
+
+What the person has not sent goes along: a line or line break held for text,
+the caret and selection, the undo group, the component list with its row, and
+text in a cell, code, a component's text, its title or a field, which is merged
+letter by letter with what others put in the same text (`besideOthers.ts`,
+`sourceDrafts.ts`). A number both changed keeps the person's. Only this waits:
+
+| Waits | At most |
+| --- | --- |
+| An edit being checked, and those typed behind it | About 2 seconds and the time to project the note twice. The answer to an edit is then held and goes with the offer, and what was typed since goes on in the newer document (`carry` in `fluidEditor.ts`). A held line, or others changing the very same place, waits for the next pause |
+| Text typed in a field someone else changed: it is sent first | 2 seconds |
+| A paste, undo or insert being answered | Until the answer |
+| Composed text, a pressed pointer, an open menu or dialog, a component export | Until it ends |
+
+Others see text in a component when it is saved, as before. Newer text that
+does not compile, or whose changed code is not checked yet, leaves the last one
+on screen to be edited, and after 3 seconds of not compiling the view says so
+and offers Source. `tests/browser/live-rendered.spec.ts` counts every letter of
+both sides.
+
+Rejected:
+
+- **Merging newer text into the answer to each edit.** That projects the note
+  twice for each key, and keys already waiting in the frame are of a document
+  that is gone, so some could not be placed.
+- **A Yjs copy of the text for each view.** It needs the same arithmetic to place
+  an edit of a document that is behind, and would load Yjs with the editor.
+- **Refusing an edit where the same passage changed.** In a live note that is the
+  ordinary case, and it is a letter lost.
+- **Waiting until a field is left.** Someone who writes code for ten minutes
+  would see nobody else's words.
+
 **Decision: undo goes to what it changed.** The caret goes back to where the
 edit was made. When that was a drawing, a table or another block that holds no
 caret, or a line beside one that is gone again, the block is selected, and

@@ -210,6 +210,7 @@ comes next.
 | `journal.ts`, `recovery.ts` | Text that has not arrived, in IndexedDB, and how another tab or a later visit picks it up |
 | `remote.ts` | The calls to the function and the database |
 | `mode.ts` | Live, or a private draft until Save |
+| `liveView.ts` | What one rendered view shows, which can be behind the text, and where its edits go in the text as it is. Why it can be behind is in [Rendered editing](architecture.md#rendered-editing) |
 
 `session.test.ts` plays random games: several people and an agent type, lose
 requests and answers, reload and save from outside, and everyone must end with
@@ -277,6 +278,11 @@ reads those names when it loads; CI passes them.
 
 `tests/browser/live-notes.spec.ts` checks that a note opens and saves without any
 live request, and that a save beside someone who types live keeps both.
+
+`tests/browser/live-rendered.spec.ts` plays the rendered view on its own, in
+Chromium and Firefox, with someone else changing its text. `LIVE_LETTERS=299` and
+`LIVE_SECONDS=120` make it type longer. It does not use the library's session or a
+server, and it does not run on the phone profiles, which serve only the app.
 
 On December 25, 2026, 104 calls were made to a local database and to the fakes in
 the same order: reading, starting, typing, agent edits, presence, saves, moves,

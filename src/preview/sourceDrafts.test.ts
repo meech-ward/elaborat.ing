@@ -363,3 +363,76 @@ test('a title typed where there was none goes on in the property made for it', (
   expect(pending).toEqual([true]);
   expect(store.recovery).toEqual([]);
 });
+
+const others = (from: number, to: number, insertLength: number, fromRevision = 1) => ({ fromRevision, others: true, patches: [{ from, to, insertLength }] });
+/** A field at `region` with `typed` in it, open and with the caret at its end, as someone else's version of the note comes. */
+const typing = (typed: string, cell = false) => {
+  const sent: unknown[] = [], store = new SourceDraftStore(message => sent.push(message));
+  store.beginRender('session-test', 1); store.finishRender([region]);
+  store.capture(region, { value: typed, start: typed.length, end: typed.length, focused: true }, 'Body', cell);
+  return { store, sent };
+};
+
+test('what is typed in a field stays there when someone else changes the note around it', () => {
+  const { store } = typing('Body typed');
+  expect(store.touched(others(3, 3, 6).patches)).toBe(false);
+  store.beginRender('session-test', 2, others(3, 3, 6));
+  const moved = { ...region, from: 26, to: 30 };
+  expect(store.get(moved, 'Body')).toMatchObject({ value: 'Body typed', start: 10, focused: true });
+  store.finishRender([moved]);
+  expect(store.recovery).toEqual([]);
+});
+
+test('and beside what they write in the same field', () => {
+  for (const cell of [false, true]) {
+    const { store } = typing('Body typed', cell);
+    expect(store.touched(others(20, 20, 4).patches)).toBe(true);
+    store.beginRender('session-test', 2, others(20, 20, 4));
+    const now = { from: 20, to: 28, expected: 'New Body' };
+    // Asked twice, as React draws twice, it answers the same.
+    for (let time = 0; time < 2; time++)
+      expect(cell ? store.cell(now, 'New Body') : store.get(now, 'New Body')).toMatchObject({ value: 'New Body typed', start: 14, end: 14, focused: true });
+    store.finishRender([now]);
+    expect(store.recovery).toEqual([]);
+  }
+});
+
+test('a text beside it that they added is not the one it was typed in', () => {
+  const { store } = typing('Body typed', true);
+  // `x | ` put before the cell: both cells touch the place.
+  store.beginRender('session-test', 2, others(20, 20, 4));
+  const added = { from: 20, to: 21, expected: 'x' }, own = { from: 24, to: 28, expected: 'Body' };
+  expect(store.cell(added, 'x')).toBeUndefined();
+  expect(store.cell(own, 'Body')).toMatchObject({ value: 'Body typed' });
+  store.finishRender([added, own]);
+  expect(store.recovery).toEqual([]);
+});
+
+test('of a text that became several, the one typed in takes it', () => {
+  const { store } = typing('Body typed', true);
+  // `**Bo**dy`
+  store.beginRender('session-test', 2, { fromRevision: 1, others: true, patches: [{ from: 20, to: 20, insertLength: 2 }, { from: 22, to: 22, insertLength: 2 }] });
+  const first = { from: 22, to: 24, expected: 'Bo', baseline: 'Bo' }, second = { from: 26, to: 28, expected: 'dy', baseline: 'dy' };
+  expect(store.cell(first, 'Bo')).toBeUndefined();
+  expect(store.cell(second, 'dy')).toBeUndefined();
+  expect(store.placeByTyping([first, second], true)).toEqual([second]);
+  expect(store.get(second)).toMatchObject({ value: 'dy typed', start: 8 });
+  store.finishRender([first, second]);
+  expect(store.recovery).toEqual([]);
+});
+
+test('typed in a field someone else took out, it can be recovered', () => {
+  const { store } = typing('Body typed');
+  store.beginRender('session-test', 2, others(10, 40, 0));
+  expect(store.get({ from: 10, to: 14, expected: 'Next' }, 'Next')).toBeUndefined();
+  store.finishRender([{ from: 10, to: 14, expected: 'Next' }]);
+  expect(store.recovery.map(item => item.value)).toEqual(['Body typed']);
+});
+
+test('of a number both changed, the person keeps their own', () => {
+  const store = new SourceDraftStore(() => {});
+  store.beginRender('session-test', 1); store.finishRender([region]);
+  store.capture(region, { value: '125', start: 3, end: 3, focused: true, saved: '125', number: true }, '12');
+  store.beginRender('session-test', 2, others(20, 24, 2));
+  expect(store.get({ from: 20, to: 22, expected: '40' }, '40')).toMatchObject({ value: '125', saved: '125' });
+});

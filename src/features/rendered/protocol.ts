@@ -322,6 +322,8 @@ export const fluidSyntaxHintSchema = z.union([
   z.strictObject({ marker: z.enum(["-", "*", "+", ")"]) }),
 ]);
 export type FluidSyntaxHint = z.infer<typeof fluidSyntaxHintSchema>;
+/** The most changes an offer lists: closer ones are joined first (offer.ts). */
+export const MAX_OFFER_CHANGES = 256;
 export const fluidRenderSchema = z.object({
   epoch: whole,
   operation: whole,
@@ -358,6 +360,24 @@ export const fluidRenderSchema = z.object({
    * reduced motion. Display only.
    */
   writeIn: z.optional(whole),
+  /**
+   * An offer (offer.ts): newer text for the document of `epoch` after exactly
+   * `operation`. The frame takes it once nothing of its own is under way, and
+   * says so with `rendered` and this render's epoch. Until then what the
+   * person does is about the document on screen, and an edit makes the offer
+   * out of date. `moved`: each change's range in the document on screen and in
+   * this one, for the caret. `undone`: it holds what the frame's undo or redo
+   * did, and `selection` is for a frame that asked for one. `answers`: the
+   * edit `operation` is accepted with it, and the frame puts the edits it has
+   * waiting on top. Its `render-ack` follows, for a frame that cannot.
+   */
+  over: z.optional(z.strictObject({
+    epoch: whole,
+    operation: whole,
+    moved: z.array(z.tuple([whole, whole, whole, whole])).check(z.maxLength(MAX_OFFER_CHANGES)),
+    undone: z.optional(z.boolean()),
+    answers: z.optional(z.boolean()),
+  })),
 });
 
 /**
@@ -399,7 +419,9 @@ const authoringFields = {
       from: whole,
       to: whole,
       insertLength: whole,
-    })).check(z.maxLength(256)),
+    })).check(z.maxLength(MAX_OFFER_CHANGES)),
+    /** Someone else's changes, not the person's own: text typed in a field they are in is kept beside them. */
+    others: z.optional(z.boolean()),
   })),
 };
 

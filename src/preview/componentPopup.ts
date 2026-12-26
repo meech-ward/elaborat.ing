@@ -27,6 +27,8 @@ export type ComponentPopupHost = {
   loading: () => boolean;
   /** Put a component in place of the typed paragraph at `pos`. */
   insert: (pos: number, element: string, path?: string) => void;
+  /** Whether the document on screen is giving way to someone else's version of it: the row chosen stays chosen. */
+  keepsChoice?: () => boolean;
 };
 
 /** What the list offers for the text typed so far, or null when there is nothing to offer. */
@@ -294,7 +296,7 @@ export function componentPopup(host: ComponentPopupHost): Plugin {
     },
     view: (view) => {
       // A new document replaces this view: an open list stays while its line does.
-      read(view, open !== null);
+      read(view, open !== null, host.keepsChoice?.());
       return {
         update(view, before) {
           if (view.state.doc !== before.doc || !view.state.selection.eq(before.selection)) read(view, typingKey.getState(view.state) === true);

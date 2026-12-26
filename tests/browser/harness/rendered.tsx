@@ -12,6 +12,9 @@ import { RenderedEditor } from "../../../src/features/rendered/index.ts"
 import { createDocumentStore } from "../../../src/lib/documentStore.ts"
 import type { DocumentEmbedHost } from '../../../src/features/rendered/documentEmbeds.ts'
 import type { ImagePreview } from "../../../src/features/images/transport.ts"
+import { LiveView } from "../../../src/features/collaboration/liveView.ts"
+import { createTestTextStore, type TestTextStore } from "../../../src/features/collaboration/testTextStore.ts"
+import type { TextChange } from "../../../shared/text-merge.ts"
 import { useComponentEnvironment } from "../../../src/features/document/useComponentEnvironment.ts"
 
 // `?sandbox=<origin>` loads the frame's page from that origin (tests/browser/sandbox-server.ts).
@@ -26,7 +29,10 @@ let state = {
   componentsEnabled: false,
   componentGeneration: 0,
   active: true,
+  /** A live note: its text, which others change too, and what the view shows of it. */
+  live: null as { store: TestTextStore; view: LiveView } | null,
 }
+let sourceAsked = 0
 let beforeNextPatchPublish: (() => void) | undefined
 let pending = false
 let lastError: string | null = null
@@ -128,27 +134,35 @@ function AppearanceBridge() {
   return null
 }
 
+const notLive = { subscribe: () => () => {}, snapshot: () => null }
+
 function App() {
-  const { snapshot, resources, resourcePaths, resourcePathsLoading, images, componentsEnabled, componentGeneration, active } = useSyncExternalStore(subscribe, () => state)
+  const { snapshot: saved, live, resources, resourcePaths, resourcePathsLoading, images, componentsEnabled, componentGeneration, active } = useSyncExternalStore(subscribe, () => state)
+  const liveState = useSyncExternalStore((live?.view ?? notLive).subscribe, (live?.view ?? notLive).snapshot)
+  const snapshot: DocumentSnapshot = liveState?.document ?? saved
+  const { docId } = saved
+  const incoming = liveState?.incoming ?? null
   // Child layout effects have run here; passive effects for a new editor can still be pending.
   useLayoutEffect(() => {
     window.dispatchEvent(new Event("rendered-harness-document-mounted"))
-  }, [snapshot.docId])
-  const components = useComponentEnvironment(snapshot.text, componentsEnabled && snapshot.format === 'mdx', loadModule, componentGeneration, undefined, snapshot.docId)
+  }, [docId])
+  // A live note's view shows its text already: it typed it, or took it.
+  const components = useComponentEnvironment(snapshot.text, componentsEnabled && snapshot.format === 'mdx', loadModule, componentGeneration, undefined, docId, live !== null)
   useEffect(() => {
     componentPreparation = {catalog:components.catalog?.map(component => component.name) ?? [],pending:Boolean(components.pending),error:components.error ?? null,
       hasEnvironment:components.environment !== undefined,currentEnvironment:components.environment?.source === snapshot.text};
   },[components,snapshot.text]);
+  const incomingComponents = useComponentEnvironment(incoming?.document.text ?? "", componentsEnabled && incoming?.document.format === "mdx", loadModule, componentGeneration, undefined, docId)
   const [, setError] = useState<string | null>(null)
   return (
     <main style={{ height: "100vh", display: "flex", flexDirection: "column" }}>
       <h1 className="sr-only">Rendered note</h1>
       <AppearanceBridge />
       <RenderedEditor
-        key={snapshot.docId}
+        key={docId}
         document={snapshot}
         active={active}
-        documentId={snapshot.docId}
+        documentId={docId}
         documentPath="root.mdx"
         documentEmbedHost={embedHost}
         resources={resources}
@@ -167,8 +181,17 @@ function App() {
         componentPending={components.pending}
         componentError={components.error}
         sandboxOrigin={sandboxOrigin}
-        onPatch={(revision, patches) => {
+        incoming={incoming}
+        onIncoming={live ? (next) => live.view.taken(next) : undefined}
+        incomingEnvironment={incomingComponents.environment}
+        onShowSource={live ? () => { sourceAsked++ } : undefined}
+        onHistory={live ? (direction) => live.store.history(direction) : undefined}
+        onPatch={(revision, patches, options) => {
           try {
+            if (live) {
+              live.view.patch(revision, patches, options)
+              return true
+            }
             const next = store.applyPatches(revision, patches)
             const beforePublish = beforeNextPatchPublish
             if (beforePublish) {
@@ -210,12 +233,26 @@ const harness = {
   },
   releaseModules: () => releaseModules?.(),
   /** Open a note in a new editor, with the pixels its images have when it opens, if any. */
-  load: (text: string, format: DocumentSnapshot["format"], images?: Record<string, ImagePreview>) => publish({ snapshot: store.replaceDocument(text, format), resources: undefined, images }),
+  load: (text: string, format: DocumentSnapshot["format"], images?: Record<string, ImagePreview>) => publish({ snapshot: store.replaceDocument(text, format), live: null, resources: undefined, images }),
+  /** Open a live note, whose text others change too (`others`, `othersWrite`). */
+  loadLive: (text: string, format: DocumentSnapshot["format"]) => {
+    state.live?.view.dispose()
+    const live = createTestTextStore(text, format)
+    publish({ snapshot: store.replaceDocument(text, format), live: { store: live, view: new LiveView(live) }, resources: undefined, images: undefined })
+  },
+  others: (changes: readonly TextChange[]) => { state.live!.store.others(changes) },
+  othersWrite: (text: string) => { state.live!.store.othersWrite(text) },
+  /** The person's edit of a live note in its Source view. */
+  sourceEdit: (changes: readonly TextChange[]) => { state.live!.store.edit(changes, { origin: "source" }) },
+  /** The live text, and what the view shows of it. */
+  liveText: () => state.live!.store.snapshot().text,
+  liveShown: () => state.live!.view.snapshot(),
+  sourceAsked: () => sourceAsked,
   /** The person's edit in the Source view: the same note, so the same editor and frame. */
   edit: (text: string) => publish({ snapshot: store.setText(text) }),
   beforeNextPatchPublish: (callback: () => void) => { beforeNextPatchPublish = callback },
-  source: () => store.snapshot().text,
-  state: () => ({ revision: state.snapshot.revision, pending, error: lastError }),
+  source: () => (state.live?.store ?? store).snapshot().text,
+  state: () => ({ revision: (state.live?.view.snapshot().document ?? state.snapshot).revision, pending, error: lastError }),
   setResources: (resources: Record<string, string>) => publish({ resources }),
   /** The project files the note can show, as the workbench passes them. */
   setResourcePaths: (resourcePaths: readonly string[], resourcePathsLoading = false) => publish({ resourcePaths, resourcePathsLoading }),
