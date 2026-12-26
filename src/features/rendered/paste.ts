@@ -25,7 +25,7 @@ export async function pasteClip(
   { text, html, language, plain }: Clip,
   project: typeof projectFluidSource = projectFluidSource,
 ): Promise<Pasted | null> {
-  const put = (source: string, as: "markdown" | "text" | "either") => pasteMarkdown(snapshot, projection, range, source, as, project);
+  const put = (source: string, as: "markdown" | "text" | "either") => pasteMarkdown(snapshot, projection, range, source, as, project, text);
   const $from = projection.doc.resolve(range.from);
   const inCode = $from.parent.isTextblock && !!fluidSchema.marks.code.isInSet($from.marks());
   const copied = text.trim();

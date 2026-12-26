@@ -1,4 +1,4 @@
-import { Fragment, Slice, type Mark, type Node as PMNode } from "prosemirror-model";
+import { Fragment, Slice, type Mark, type Node as PMNode, type ResolvedPos } from "prosemirror-model";
 import { ReplaceStep, Transform } from "prosemirror-transform";
 import remarkGfm from "remark-gfm";
 import remarkMdx from "remark-mdx";
@@ -22,7 +22,7 @@ type Ast = {
   position?: { start: { offset?: number }; end: { offset?: number } };
 };
 type Catalog = ComponentEnvironment["catalog"];
-const { paragraph, object, inline_object, list_item, bullet_list, ordered_list } = fluidSchema.nodes;
+const { paragraph, object, inline_object, hard_break, list_item, bullet_list, ordered_list } = fluidSchema.nodes;
 const { code, link } = fluidSchema.marks;
 const isList = (node: PMNode) => node.type === bullet_list || node.type === ordered_list;
 
@@ -255,7 +255,8 @@ const inside = (node: PMNode, { read, written }: Blocks): Blocks => ({ read: [no
 class Paste {
   readonly sources = new Map<string, string>();
   readonly blocks: readonly PMNode[];
-  constructor(readonly projection: FluidProjection, readonly lines: boolean, readonly raw: "all" | "blocks" | "none") {
+  /** `lead`, `trail`: the space between what was copied and the text it goes on in or before. */
+  constructor(readonly projection: FluidProjection, readonly lines: boolean, readonly raw: "all" | "blocks" | "none", readonly lead: string, readonly trail: string) {
     this.blocks = projection.doc.children;
     for (const { node, copy } of projection.mapping.nodes)
       if (copy !== undefined && (node.type === object || node.type === inline_object)) this.sources.set(node.attrs.id, copy);
@@ -304,6 +305,13 @@ function endOf(node: PMNode): Proposal["end"] {
   return { node: last, offset: last.isTextblock ? last.content.size : null };
 }
 
+const spaces = (text: string) => (text ? Fragment.from(fluidSchema.text(text)) : Fragment.empty);
+/** The character before `at` (`side` -1) or after it, or nothing at that end of its text. */
+const beside = ({ parent, parentOffset }: ResolvedPos, side: -1 | 1) =>
+  parent.isTextblock
+    ? parent.textBetween(Math.max(0, parentOffset + Math.min(side, 0)), Math.min(parent.content.size, parentOffset + Math.max(side, 0)), null, (leaf) => (leaf.type === hard_break ? "\n" : "\ufffc"))
+    : "";
+
 /**
  * The note with the paste at `position`, as an editor puts it there: a
  * paragraph at its start or end goes on in the text there and every other
@@ -315,9 +323,10 @@ function endOf(node: PMNode): Proposal["end"] {
 function placed(doc: PMNode, position: number, paste: Paste): Proposal {
   const $at = doc.resolve(position);
   const own = $at.parent.isTextblock ? withoutAddresses($at.parent) : null;
-  const before = own ? own.content.cut(0, $at.parentOffset) : Fragment.empty,
-    after = own ? own.content.cut($at.parentOffset) : Fragment.empty;
   const { blocks } = paste;
+  const lead = blocks[0].type === paragraph ? paste.lead : "", trail = blocks.at(-1)!.type === paragraph ? paste.trail : "";
+  const before = own ? own.content.cut(0, $at.parentOffset).append(spaces(lead)) : Fragment.empty,
+    after = own ? spaces(trail).append(own.content.cut($at.parentOffset)) : Fragment.empty;
   const put = (from: number, to: number, { read, written }: Blocks, end: Proposal["end"]): Proposal => {
     const into = (nodes: PMNode[]) => new Transform(doc).replaceWith(from, to, nodes).doc;
     return { read: into(read), written: into(written), end };
@@ -337,7 +346,7 @@ function placed(doc: PMNode, position: number, paste: Paste): Proposal {
         const attrs = i ? { checked: item.attrs.checked === null ? null : false } : item.attrs;
         return inside(list_item.create(attrs), i === last ? joined(text, same(...rest)) : text);
       });
-      const end = { node: items[last].read[0].firstChild!, offset: blocks[last].content.size };
+      const end = { node: items[last].read[0].firstChild!, offset: blocks[last].content.size + trail.length };
       return whole(inside(list, joined(same(...above), ...items, same(...below))), end);
     }
     if (blocks.every(isList)) {
@@ -361,13 +370,13 @@ function placed(doc: PMNode, position: number, paste: Paste): Proposal {
   const goesOn = after.size > 0 && blocks[last].type === paragraph;
   if (blocks[0].type === paragraph && (before.size > 0 || own.type !== paragraph || (goesOn && !last))) {
     parts.push(paste.text(own, before, blocks[first++], last ? Fragment.empty : after));
-    if (!last) end = { node: parts[0].read[0], offset: before.size + blocks[0].content.size };
+    if (!last) end = { node: parts[0].read[0], offset: before.size + blocks[0].content.size + trail.length };
   } else if (before.size) parts.push(same(own.copy(before)));
   const closing = goesOn && last > 0 ? paste.text(paragraph.create(), Fragment.empty, blocks[last--], after) : after.size && (last > 0 || !goesOn) ? same(own.copy(after)) : null;
   parts.push(paste.run(first, last, $at.node(depth).type === list_item));
   if (closing) {
     parts.push(closing);
-    if (goesOn) end = { node: closing.read[0], offset: blocks.at(-1)!.content.size };
+    if (goesOn) end = { node: closing.read[0], offset: blocks.at(-1)!.content.size + trail.length };
     else if (end.offset === null) end = { node: closing.read[0], offset: 0 };
   } else if (last === 0 && first === 1 && blocks.length > 1) end = endOf(parts[0].read[0]);
   return put($at.before(), $at.after(), joined(...parts), end);
@@ -416,6 +425,9 @@ export type Pasted = { patches: SourcePatch[]; text: string; projection: FluidPr
  * text that is to stay as it is ("text"). What would run in an MDX note is
  * text there.
  *
+ * A space at either end of what was copied (`copied`) keeps the words there
+ * apart.
+ *
  * Each way to write it is read back, and the first in which the rest of the
  * note and all that was pasted read as they should is taken.
  */
@@ -426,6 +438,7 @@ export async function pasteMarkdown(
   text: string,
   as: "markdown" | "text" | "either" = "either",
   project: typeof projectFluidSource = projectFluidSource,
+  copied = text,
 ): Promise<Pasted> {
   if (snapshot.text !== projection.text || snapshot.format !== projection.format) throw new Error("Stale source projection");
   const { format, components, doc } = projection;
@@ -438,6 +451,8 @@ export async function pasteMarkdown(
   if (!tidied) throw new Error("Nothing to paste");
   const $from = doc.resolve(from);
   const around = $from.parent.isTextblock ? $from.marks() : [];
+  const lead = /^[ \t\xa0]+\S/.test(copied) && /\S/.test(beside($from, -1)) ? " " : "";
+  const next = beside(doc.resolve(to), 1), trail = /\S[ \t\xa0]+$/.test(copied) && !/\s/.test(next) ? " " : "";
   let failure: unknown = new Error("Source projection differs from proposed editor transaction");
 
   /** Text in a line changes only that line, as typing does. */
@@ -471,7 +486,8 @@ export async function pasteMarkdown(
     const only = pasted.doc.childCount === 1 && pasted.doc.firstChild!.type === paragraph ? withoutAddresses(pasted.doc.firstChild!) : null;
     if (only && !pasted.islands.length && $from.parent.isTextblock)
       try {
-        return await inline(Fragment.from(only.children.map((node) => node.mark(around.reduce((marks, mark) => mark.addToSet(marks), node.marks)))));
+        const line = spaces(lead).append(only.content).append(spaces(trail));
+        return await inline(Fragment.from(line.content.map((node) => node.mark(around.reduce((marks, mark) => mark.addToSet(marks), node.marks)))));
       } catch {
         // With its line written again, below.
       }
@@ -487,7 +503,7 @@ export async function pasteMarkdown(
         for (const raw of sources)
           for (const [hint, separate] of hints)
             try {
-              const paste = new Paste(pasted, lines, raw);
+              const paste = new Paste(pasted, lines, raw, lead, next && trail);
               const proposal = place(base.doc, position, paste);
               const patch = structuralPatch({ ...projection, pasted: paste.sources }, proposal.written, hint, separate);
               const result = patch && (await written(patch, proposal, exact));

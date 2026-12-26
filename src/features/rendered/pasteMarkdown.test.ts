@@ -37,6 +37,14 @@ const both: Array<[string, string, string, string]> = [
   // Text with no Markdown in it.
   ["lines of text are paragraphs", "|\n", "One\ntwo_three_\n2. three\n\n\n#four\n", "One\n\ntwo_three_\n\n2\\. three\n\n#four|\n"],
   ["one line is only text", "Say | now\n", "snake_case & 2*3*4 [y] #1", "Say snake_case & 2*3*4 [y] #1| now\n"],
+  // A space at either end of it.
+  ["a space copied before a word keeps it apart", "Hello|\n", " and *more*", "Hello and *more|*\n"],
+  ["so does one after it", "|Hello\n", "**Oh** ", "**Oh** |Hello\n"],
+  ["also at the end of a line, for what is typed next", "Say|\n", " *x* ", "Say *x* |\n"],
+  ["with more blocks", "## Hello|there\n", " and *more*\n\nnext ", "## Hello and *more*\n\nnext |there\n"],
+  ["with lines of text", "- Hello|there\n", " and more\nnext ", "- Hello and more\n- next |there\n"],
+  ["but none where one is already", "Hello | there|\n", " *a* ", "Hello *a* |\n"],
+  ["nor before a list", "Hello|\n", " - a\n - b ", "Hello\n\n- a\n- b|\n"],
   ["an address stays one", "See |.\n", "https://a.com/a_b*c", "See https://a.com/a_b*c|.\n"],
   ["Windows line breaks and shared spaces go", "|\n", "\r\n    # T\r\n\r\n    text\r\n", "# T\n\ntext|\n"],
   // Lists.
@@ -45,7 +53,7 @@ const both: Array<[string, string, string, string]> = [
   ["before the item the caret is at the start of", "- a\n- |b\n", "- one", "- a\n- one|\n- b\n"],
   ["between the parts of an item", "- a|b\n", "- one", "- a\n- one|\n- b\n"],
   ["a numbered list counts on", "1. a\n2. b|\n3. c\n", "- one\n- two", "1. a\n2. b\n3. one\n4. two|\n5. c\n"],
-  ["lines of text are items in a list", "- a\n- b|\n- c\n", " one\ntwo", "- a\n- bone\n- two|\n- c\n"],
+  ["lines of text are items in a list", "- a\n- b|\n- c\n", "one\ntwo", "- a\n- bone\n- two|\n- c\n"],
   ["and tasks in a list of tasks", "- [x] a\n- [ ] |\n", "one\ntwo", "- [x] a\n- [ ] one\n- [ ] two|\n"],
   ["code goes into an item with text", "1. a|\n2. b\n", `${fence}\nx\n\ny\n${fence}`, `1. a\n   ${fence}\n   x\n\n   y\n   ${fence}¦\n2. b\n`],
   ["and in place of an empty one, with the list going on", "1. a\n2. |\n3. b\n", code, `1. a\n\n${code}¦\n\n2. b\n`],

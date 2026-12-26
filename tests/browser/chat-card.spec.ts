@@ -3,6 +3,7 @@ import path from "node:path"
 import { expect, test, type FrameLocator, type Page } from "./fixtures.ts"
 import { FILE_VIEW_HTML } from "../../supabase/functions/mcp-server/tools/fileViewHtml.ts"
 import { recordReadiness } from "./readiness.ts"
+import { pasteText } from "./rendered-support.ts"
 
 // The show_file view (the chat card) in a stand-in MCP Apps host: a page that
 // frames the view the way Claude and ChatGPT do (sandboxed, under the policy
@@ -296,6 +297,32 @@ test("a note is edited in the chat card and saved with write_file, byte for byte
   expect(await violations(page)).toEqual([])
   // A host that offers no full screen is not asked for it.
   expect(await displayModes(page)).toEqual([])
+})
+
+test("Markdown pasted in the chat card comes in as blocks, is one step to undo, and is saved as it was copied", async ({ page }) => {
+  const card = await openHost(page, { tools: true, theme: "light", result: shown(4, SOURCE) })
+  await card.getByRole("button", { name: "Edit" }).click()
+  const editor = card.locator(".ProseMirror")
+  await editor.locator("li").nth(1).click()
+  await page.keyboard.press("End")
+  const pasted = "## Next\n\n* one\n\n| c |\n|:-:|\n| 3 |\n\nDone"
+  await page.keyboard.press("Enter")
+  await page.keyboard.press("Enter")
+  await pasteText(editor, pasted)
+  await expect(editor.getByRole("heading", { name: "Next" })).toBeVisible()
+  await expect(editor.locator("table")).toHaveCount(2)
+  await page.keyboard.type("!")
+  await expect(editor.getByText("Done!")).toBeVisible()
+  await page.keyboard.press("ControlOrMeta+z")
+  await page.keyboard.press("ControlOrMeta+z")
+  await expect(editor.getByRole("heading", { name: "Next" })).toHaveCount(0)
+  await page.keyboard.press("ControlOrMeta+Shift+z")
+  await expect(editor.getByRole("heading", { name: "Next" })).toBeVisible()
+  await page.keyboard.type(".")
+
+  await answer(page, "write_file", { content: [{ type: "text", text: "{}" }], structuredContent: { status: "saved", changes: [{ op: "put", path: PATH, version: 5 }] } })
+  await card.getByRole("button", { name: "Save" }).click()
+  await expect.poll(async () => (await calls(page))[0]?.arguments.content).toBe(SOURCE.replace("+ second item", `+ second item\n\n${pasted}.`))
 })
 
 test("where the host leaves _meta out of the card's calls, a saved note goes on from what was saved, never the text the card first showed", async ({ page }) => {

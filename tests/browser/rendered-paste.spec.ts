@@ -96,6 +96,13 @@ test.describe("in a note", () => {
     await expect.poll(() => source(page)).toMatch(/^Before \*\*t(?:h?a?)\+(?:h?a?t)\*\*, now/)
   })
 
+  test("a space copied at either end of a line keeps the words apart", async ({ page }) => {
+    await atEnd(page)
+    await paste(editor(page), { "text/plain": " and more ", "text/html": "<span> and </span><b>more</b><span> </span>" })
+    await page.keyboard.type("now")
+    await expect.poll(() => source(page)).toBe("Before and **more** now\n\nAfter\n")
+  })
+
   test("a component's tag comes in as the component, and what would run as text", async ({ page }) => {
     await atEnd(page)
     await pasteText(editor(page), '<Drawing src="a.excalidraw" />')

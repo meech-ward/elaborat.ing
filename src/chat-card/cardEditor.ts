@@ -237,6 +237,7 @@ export async function startCardEditor(options: CardEditorOptions): Promise<CardE
       },
     })
     fillIslands()
+    if (selection) editor.showCaret()
   }
 
   const settle = () => {
