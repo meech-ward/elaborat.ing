@@ -115,6 +115,8 @@ async function callTool(
   const calls: Call[] = []
   const supabase = {
     rpc(rpc: string, rpcArgs: Record<string, unknown>) {
+      // Reading a note saves what was typed in it first. One test below is about that; the others are not.
+      if (rpc === 'save_live_note' && !answers[rpc]) return Promise.resolve({ data: null, error: null })
       calls.push({ rpc, args: JSON.parse(JSON.stringify(rpcArgs)) })
       return Promise.resolve(answers[rpc]?.(rpcArgs) ?? { data: null, error: null })
     },
@@ -127,7 +129,7 @@ async function callTool(
         maybeSingle: () => {
           query.push(['maybeSingle'])
           const wanted = query.find((part) => part[0] === 'eq' && part[1] === 'path')?.[2]
-          return Promise.resolve({ data: FILES.find((file) => file.path === wanted) ?? null, error: null })
+          return Promise.resolve(answers[table]?.({ path: wanted }) ?? { data: FILES.find((file) => file.path === wanted) ?? null, error: null })
         },
       }
       return builder
@@ -183,6 +185,43 @@ async function addedAnchor(args: Record<string, unknown>): Promise<unknown> {
 
 Deno.test('add_comment anchors a unique quote with the app selectors', async () => {
   assertEquals(await addedAnchor({ path: 'notes/guide.md', quote: 'Intro text' }), noteAnchor('text', 'Intro text'))
+})
+
+Deno.test('a comment can quote what someone typed a moment ago', async () => {
+  let version = 4
+  const { result, calls } = await callTool(
+    'add_comment',
+    { project_id: PROJECT, path: 'notes/guide.md', body: 'Nice', quote: 'just typed' },
+    {
+      add_comment: addAnswer,
+      save_live_note: () => ({ data: { status: 'saved', version: (version = 5) }, error: null }),
+      project_files: () => ({ data: { ...FILES[0], version, content: version === 5 ? `${NOTE}\nAda just typed this.\n` : NOTE }, error: null }),
+    },
+  )
+  assert(!result.isError)
+  assertEquals(calls.map((call) => ('rpc' in call ? call.rpc : call.table)), ['project_files', 'save_live_note', 'project_files', 'add_comment'])
+  const added = calls.at(-1)
+  assert(added && 'rpc' in added)
+  assertEquals(added.args?.file_version, 5)
+})
+
+Deno.test('a comment is about the text its version number stays with, when someone types on meanwhile', async () => {
+  let version = 4
+  const { result, calls } = await callTool(
+    'add_comment',
+    { project_id: PROJECT, path: 'notes/guide.md', body: 'Nice', quote: 'just typed' },
+    {
+      add_comment: addAnswer,
+      save_live_note: () => ({ data: { status: 'saved', version: 5 }, error: null }),
+      project_files: () => ({ data: { ...FILES[0], version: version++ === 4 ? 4 : 6, content: NOTE }, error: null }),
+      file_versions: () => ({ data: { path: FILES[0].path, version: 5, content: `${NOTE}\nAda just typed this.\n` }, error: null }),
+    },
+  )
+  assert(!result.isError)
+  assertEquals(calls.map((call) => ('rpc' in call ? call.rpc : call.table)), ['project_files', 'save_live_note', 'project_files', 'file_versions', 'add_comment'])
+  const added = calls.at(-1)
+  assert(added && 'rpc' in added)
+  assertEquals(added.args?.file_version, 5)
 })
 
 Deno.test('add_comment refuses a quote that is not in the file', async () => {

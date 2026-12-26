@@ -3,8 +3,8 @@
  * says about that. `LiveSession` knows how; this decides when. One request runs
  * at a time, and nothing a person does waits for it.
  */
-import type { Clash } from "../../../shared/text-merge"
 import type { SyncMode } from "./journal"
+import type { Kept } from "./kept"
 import { LiveRemoteError, type LiveCode, type LiveSession } from "./session"
 
 export type LiveStatus = {
@@ -22,15 +22,15 @@ export type LiveStatus = {
   stored: boolean
   /** In Manual: newer shared text waits to be taken in. */
   incoming: boolean
-  kept: readonly Clash[]
+  kept: readonly Kept[]
   /** Where the note is now: someone may have moved it while it is open. Null until the server answered. */
   path: string | null
 }
 /** What a broadcast says is new: a change of the shared text, or a version saved outside it. Never any text. */
 export type LiveSignal = { session_id?: string; sequence?: number; version?: number }
 export interface LiveServer {
-  /** Makes what everyone typed so far a version, and returns the newest one. */
-  save(): Promise<number>
+  /** Makes what everyone typed so far a version, and returns the newest one. `chosen`: someone pressed Save, so it stays as it is. */
+  save(chosen?: boolean): Promise<number>
   subscribe(changed: (signal: LiveSignal) => void): () => void
 }
 export type LiveClock = { after(ms: number, work: () => void): () => void; random(): number }
@@ -216,9 +216,9 @@ export class LiveConnection {
     this.at("version-max", VERSION_MAX, () => this.ask({ version: true }))
   }
   /** Asks for a version of everything that has arrived so far. */
-  private async version(): Promise<number> {
+  private async version(chosen = false): Promise<number> {
     const { sent } = this,
-      version = await this.server.save()
+      version = await this.server.save(chosen)
     this.versioned = Math.max(this.versioned, sent)
     if (this.versioned === this.sent) this.cancel("version", "version-max")
     return version
@@ -234,7 +234,7 @@ export class LiveConnection {
     try {
       if (!(await sent)) throw new LiveRemoteError(this.session.stopped ?? "busy")
       this.arrived()
-      const version = await this.version()
+      const version = await this.version(true)
       this.connection = "online"
       return version
     } catch (error) {
@@ -264,7 +264,7 @@ export class LiveConnection {
     await this.session.discard().finally(() => this.publish())
   }
   /** The person settled a passage that both sides changed. */
-  settle(passage: Clash) {
+  settle(passage: Kept) {
     this.session.settle(passage)
     this.publish()
   }

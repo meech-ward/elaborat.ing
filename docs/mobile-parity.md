@@ -69,7 +69,8 @@ document can use these adapters. A custom MDX component keeps the web
 sandbox's existing permissions.
 
 [Live notes](live-notes.md) are not in the editor yet, on desktop or mobile. Notes
-keep their drafts on the device until Save on both. When the shared editor uses
+keep their drafts on the device until Save on both. The shared version history
+names versions that were typed live, on both. When the shared editor uses
 live text, phone browsers and installed devices need their own checks of
 composition, dictation, backgrounding and recovery.
 

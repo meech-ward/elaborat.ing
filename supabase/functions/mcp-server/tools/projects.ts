@@ -4,7 +4,7 @@ import { z } from 'npm:zod@4.4.3'
 import { noteSyntaxProblems, withSyntaxAdvice } from './noteSyntax.ts'
 import { completeFile, DrawError } from './drawingCompletion.ts'
 import { errorResult, jsonResult, runtimeErrorResult } from './result.ts'
-import { type Change, isNote, saveClient, saveMerging, textsNow } from './saveMerging.ts'
+import { type Change, isNote, readSaved, saveClient, saveMerging, textsNow } from './saveMerging.ts'
 import type { ToolContext } from './types.ts'
 
 // Tools for working in the signed-in user's projects. Every call goes through
@@ -150,13 +150,7 @@ export function registerProjectTools(server: McpServer, context: ToolContext): v
           if (error) throw error
           return data
         }
-        let data = await read()
-        if (data && isNote(path)) {
-          // What people typed a moment ago is saved as a version first, so this is the text they see.
-          // Reading works without it: the text is then at most two minutes old.
-          const { data: saved } = await supabase.rpc('save_live_note', { project_id, file_id: data.id })
-          if (saved && saved.version !== data.version) data = await read()
-        }
+        const data = await readSaved(supabase, project_id, path, 'path, content, kind, asset, version, updated_at:created_at', read)
         if (!data) return errorResult(`No file at ${path} in this project. Use list_files to see what exists.`)
         const { id: _id, ...file } = data
         if (file.kind === 'image') {

@@ -368,6 +368,34 @@ test("what was typed in Live still goes out after switching to Manual offline; w
   expect(db.room!.source).toContain(live)
   expect(db.room!.source).not.toContain(draft)
 })
+test("a write that failed is not forgotten because another one, started before it, succeeds", async () => {
+  const { db, disk } = await world(),
+    ada = new Tab(db, disk, "ada", "a", good)
+  await ada.start()
+  await ada.type()
+  await ada.session.send()
+  const journal = (ada.session as unknown as { journal: LiveJournal }).journal,
+    { append, replace, remember } = journal
+  let finish = () => {}
+  const slow = new Promise<void>((resolve) => (finish = resolve))
+  journal.remember = (document) => slow.then(() => remember.call(journal, document))
+  const other = ada.session.holdIncoming(false)
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  journal.append = journal.replace = () => Promise.reject(new Error("no space"))
+  const lost = await ada.type()
+  expect(ada.durable).not.toContain(lost)
+  Object.assign(journal, { append, replace, remember })
+  finish()
+  await other
+  expect(ada.session.stored).toBe(false)
+  // The next words come after those in the document, so without them they would be lost as well.
+  const word = await ada.type()
+  expect(ada.durable).toContain(word)
+  ada.crash()
+  await ada.start()
+  expect(ada.session.text()).toContain(word)
+  expect(ada.session.text()).toContain(lost)
+})
 const play =
   (modes: ("live" | "manual-live" | "manual")[], diskFails = 0) =>
   async () => {

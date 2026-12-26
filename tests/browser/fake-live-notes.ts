@@ -1,11 +1,13 @@
 import { createHash } from 'node:crypto'
 import type { FakeProjectServer } from '../../src/features/project-storage/fakeServer.ts'
-import { FakeLiveNotes, type FakeFile } from '../../supabase/functions/_shared/fakeLiveNotes.ts'
+import { FakeLiveNotes, type FakeFile, type Saved } from '../../supabase/functions/_shared/fakeLiveNotes.ts'
+import type { FakeNoteReviews } from '../../supabase/functions/_shared/fakeNoteReviews.ts'
 import { liveFailure, liveRequest } from '../../supabase/functions/_shared/liveNotes.ts'
+import { isDecision, liveDecision } from '../../supabase/functions/_shared/liveReviews.ts'
 
 /** A page of the test, as a device that Realtime reaches. */
 export type LivePage = {
-  signal(projectId: string, revision: number): void
+  signal(projectId: string, revision: number, quiet?: boolean): void
   liveSignal(fileId: string, event: string, payload?: object): void
 }
 type Peer = { peer_id: string; actor_id: string; agent: string | null; editing_until: number; expires_at: number }
@@ -17,13 +19,10 @@ class ServerFile implements FakeFile {
     private readonly server: FakeProjectServer,
     readonly projectId: string,
     readonly id: string,
-    private readonly written: (revision: number) => void,
+    private readonly written: () => void,
   ) {}
-  private get project() {
-    return this.server.projects.get(this.projectId)!
-  }
   private get entry() {
-    return [...this.project.files.values()].find((file) => file.id === this.id)
+    return [...this.server.projects.get(this.projectId)!.files.values()].find((file) => file.id === this.id)
   }
   get path() {
     return this.entry?.path ?? ''
@@ -34,17 +33,12 @@ class ServerFile implements FakeFile {
   get version() {
     return this.entry?.version ?? 0
   }
-  write(content: string | null, author: string | null) {
-    const { project, entry } = this
-    if (!entry || content === null) throw new Error('Only the text of a note that exists is saved here')
-    const version = ++project.revision
-    project.files.set(entry.path, { ...entry, content, version })
-    project.history.push({ fileId: entry.id, version, deleted: false })
-    if (author) this.server.editors.set(entry.id, author)
-    this.written(version)
+  get versions() {
+    return this.server.versionsOf(this.projectId, this.id)
   }
-  author() {
-    return { author: this.server.editors.get(this.id) ?? null, agent: null }
+  write(saved: Saved, grows = false) {
+    this.server.saveLiveText(this.projectId, this.id, saved, grows)
+    this.written()
   }
 }
 
@@ -61,11 +55,13 @@ class LiveNote extends FakeLiveNotes {
     fileId: string,
   ) {
     super(
-      new ServerFile(server, projectId, fileId, (revision) => {
+      new ServerFile(server, projectId, fileId, () => {
         this.checkpoints++
-        for (const page of owner.pages) page.signal(projectId, revision)
       }),
     )
+    this.revised = (quiet) => {
+      for (const page of owner.pages) page.signal(projectId, server.projects.get(projectId)!.revision, quiet)
+    }
     this.signal = (payload) => {
       if (typeof payload.sequence === 'number') this.updates++
       for (const page of owner.pages) page.liveSignal(fileId, 'changed', payload)
@@ -81,6 +77,7 @@ class LiveNote extends FakeLiveNotes {
       moved: (from) => this.moved(from),
       end: () => this.end(),
       saved: (version) => this.signal({ version }),
+      linked: (version) => void this.link(version),
     })
   }
   source() {
@@ -155,9 +152,11 @@ export class LostReply extends Error {}
  */
 export class FakeLiveServer {
   enabled = false
-  /** Lose the answer to the next edit that arrives. */
+  /** Lose the answer to the next edit or decision that arrives. */
   dropNextReply = false
   readonly pages: LivePage[] = []
+  /** The suggestions of a project, once there is a service for them. */
+  reviews: ((projectId: string) => FakeNoteReviews) | null = null
   private readonly notes = new Map<string, LiveNote>()
   constructor(private readonly server: FakeProjectServer) {}
   static handles(name: string) {
@@ -166,11 +165,13 @@ export class FakeLiveServer {
   note(projectId: string, path: string): LiveNote {
     return this.find(projectId, this.server.projects.get(projectId)!.files.get(path)!.id)
   }
-  private find(projectId: string, fileId: string): LiveNote {
+  /** The live side of a file, for the project's suggestions: with a room or without. */
+  find(projectId: string, fileId: string): LiveNote {
     const project = this.server.projects.get(projectId)
     if (!project || ![...project.files.values()].some(({ id }) => id === fileId)) throw refuse('42501', 'File unavailable')
     let note = this.notes.get(fileId)
     if (!note) this.notes.set(fileId, (note = new LiveNote(this, this.server, projectId, fileId)))
+    if (this.reviews) note.reviews = this.reviews(projectId)
     note.enabled = this.enabled
     note.archived = project.archivedAt !== null
     note.roles.clear()
@@ -188,8 +189,8 @@ export class FakeLiveServer {
   /** The live-notes Edge Function. */
   async request(user: string, body: Record<string, unknown>, agentClientId: string | null = null): Promise<unknown> {
     const note = this.find(String(body.project_id), String(body.file_id)),
-      result = await liveRequest(body, note.deps(user, agentClientId))
-    if (this.dropNextReply && body.action === 'update') {
+      result = await (isDecision(body) ? liveDecision : liveRequest)(body, note.deps(user, agentClientId))
+    if (this.dropNextReply && (body.action === 'update' || isDecision(body))) {
       this.dropNextReply = false
       throw new LostReply()
     }

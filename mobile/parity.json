@@ -2,8 +2,8 @@
   {
     "name": "Live notes client library, not in the app yet",
     "delivery": "shared",
-    "surfaces": ["src/features/collaboration"],
-    "checks": ["tests/browser/live-notes.spec.ts", "src/features/project-storage/liveNotes.test.ts", "src/features/collaboration/document.test.ts", "src/features/collaboration/session.test.ts"],
+    "surfaces": ["src/features/collaboration", "src/features/suggestions/liveSession.ts"],
+    "checks": ["tests/browser/live-notes.spec.ts", "src/features/project-storage/liveNotes.test.ts", "src/features/collaboration/document.test.ts", "src/features/collaboration/session.test.ts", "src/features/suggestions/liveSession.test.ts", "src/features/suggestions/liveGames.test.ts"],
     "deviceCheck": "Nothing to check until the note editor uses it. Then: marked text, dictation, Undo, reconnect, app backgrounding and recovery after relaunch while someone else edits another passage, on signed installations."
   },
   {

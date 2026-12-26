@@ -13,11 +13,12 @@ import {
   type LiveRoom,
 } from "../../../shared/live-note"
 import { holdsText, type Batch, type KnownRoom, type LiveJournal, type Stored, type SyncMode } from "./journal"
-import { mergeText, textChanges, type Clash, type Merge, type TextChange } from "../../../shared/text-merge"
+import { keptPassages, type Kept } from "./kept"
+import { mergeText, textChanges, type Merge, type TextChange } from "../../../shared/text-merge"
 
 /** The codes of supabase/functions/_shared/liveNotes.ts. */
 export type LiveCode =
-  "off" | "changed" | "writer" | "busy" | "passage" | "access" | "archived" | "limit" | "account-limit" | "too-large" | "invalid" | "failed"
+  "off" | "changed" | "review" | "writer" | "busy" | "passage" | "access" | "archived" | "limit" | "account-limit" | "too-large" | "invalid" | "failed"
 export class LiveRemoteError extends Error {
   constructor(
     readonly code: LiveCode | "network",
@@ -67,7 +68,7 @@ export class LiveSession {
   private server!: Y.Doc
   private known!: Omit<KnownRoom, "snapshot">
   /** Passages of this device that lost their place, until the person settles them. */
-  kept: Clash[] = []
+  kept: Kept[] = []
   /** In Manual, a document that replaced the known one waits here until the person asks for updates or saves. */
   private ahead: LiveRead | null = null
   /** In Manual, the shared document as the person last took it in. Their screen is this and their own edits. */
@@ -244,7 +245,7 @@ export class LiveSession {
   addDraft(name: string, base: string, text: string): Promise<void> {
     if (this.hasDraft(name)) return this.persist()
     const merge = mergeText(base, text, this.text())
-    this.kept = [...this.kept, ...merge.clashes]
+    this.kept = [...this.kept, ...keptPassages(merge)]
     this.drafts = [...this.drafts, name]
     this.whole = true
     this.change(merge.changes)
@@ -278,7 +279,7 @@ export class LiveSession {
   /** Roughly what the document weighs on the server. */
   size = 0
   /** The person decided what to do with a passage both sides changed. */
-  settle(passage: Clash) {
+  settle(passage: Kept) {
     this.kept = this.kept.filter((clash) => clash !== passage)
     void this.inTurn(() => this.store(() => this.journal.remember(this.document())))
   }
@@ -307,18 +308,22 @@ export class LiveSession {
   }
   /**
    * A write to the journal. When one fails, the text stays in memory and still
-   * goes out, and the next write puts everything there again.
+   * goes out, and the next write puts everything there again. Writes overlap:
+   * one that succeeds says nothing about another that failed meanwhile.
    */
   private async store(work: () => Promise<void>): Promise<void> {
-    const everything = !this.stored || this.whole
+    const everything = !this.stored || this.whole,
+      { failures } = this
     this.whole = false
     try {
       await (everything ? this.journal.replace(this.document(), this.unsent, this.batch) : work())
-      this.stored = true
+      if (everything && failures === this.failures) this.stored = true
     } catch {
+      this.failures++
       this.stored = false
     }
   }
+  private failures = 0
 
   private get unfit() {
     return this.stopped === "limit" || this.stopped === "too-large" || this.stopped === "invalid"
@@ -471,7 +476,7 @@ export class LiveSession {
     for (const [index, mine] of drafts.entries()) {
       const merge = mergeText(base, mine, text),
         known = Y.encodeStateVector(doc)
-      this.kept = [...this.kept, ...merge.clashes]
+      this.kept = [...this.kept, ...keptPassages(merge)]
       base = mine
       text = merge.text
       if (!merge.changes.length) continue
