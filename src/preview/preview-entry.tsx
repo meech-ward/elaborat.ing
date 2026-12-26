@@ -1902,6 +1902,13 @@ function reportSelection(): void {
   postToParent({ kind: "comment-selection", session: activeSession, revision: activeRevision, range: selected?.range ?? null, rect: selected?.rect ?? null, edge: selected?.edge ?? null });
 }
 
+function settleSelection(): void {
+  if (!selectionTimer) return;
+  window.clearTimeout(selectionTimer);
+  selectionTimer = 0;
+  reportSelection();
+}
+
 let hoveredHeading: Element | null = null;
 function reportHeading(heading: Element | null): void {
   if (!canComment() || !fluidEditor) return;
@@ -1933,10 +1940,12 @@ function resetCommentReports(): void {
 
 document.addEventListener("selectionchange", () => {
   window.clearTimeout(selectionTimer);
-  selectionTimer = window.setTimeout(() => {
-    selectionTimer = 0;
-    reportSelection();
-  }, 120);
+  selectionTimer = window.setTimeout(settleSelection, 120);
+});
+// Someone who goes on to the page around has made it: a Comment pressed there is about all of it.
+window.addEventListener("blur", settleSelection);
+document.documentElement.addEventListener("mouseleave", (event) => {
+  if (!event.buttons) settleSelection();
 });
 document.addEventListener("mouseover", (event) => {
   const heading = headingOf(event.target instanceof Node ? event.target : null);
