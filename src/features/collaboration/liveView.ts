@@ -103,11 +103,9 @@ export class LiveView implements LiveTextView {
     this.timer = undefined
     this.published = performance.now()
     const all = composed(this.log)
-    if (all?.empty && !this.selection) {
-      // What changed was changed back.
-      this.log = []
-      this.offers.clear()
-    }
+    // What changed was changed back. An offer made before that may be taken
+    // still, and is then of a text that needs one more.
+    if (all?.empty && !this.selection && !this.offers.size) this.log = []
     let incoming: IncomingDocument | null = null
     if (all && this.log.length) {
       const id = ++this.id

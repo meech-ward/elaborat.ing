@@ -217,6 +217,18 @@ describe("what waits to be shown", () => {
     expect(note.view.snapshot()).toMatchObject({ document: { text: "One two\n", revision: 1 }, incoming: null })
   })
 
+  test("an offer from before a change was changed back can still be taken", async () => {
+    const note = open("One two\n|")
+    note.store.others([add(0, "A")])
+    await pause(5)
+    const first = note.view.snapshot().incoming!
+    note.store.others([{ from: 0, to: 1, insert: "" }])
+    await pause(REMOTE_SHOWN_MS + 50)
+    expect(note.view.snapshot().incoming).toMatchObject({ document: { text: "One two\n" }, changes: [] })
+    note.view.taken(first)
+    expect(note.view.snapshot()).toMatchObject({ document: { text: "AOne two\n", revision: 2 }, incoming: { document: { text: "One two\n", revision: 3 } } })
+  })
+
   test("after dispose the view hears nothing", async () => {
     const note = open("One two\n|")
     let told = 0

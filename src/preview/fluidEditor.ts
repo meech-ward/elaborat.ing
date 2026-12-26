@@ -428,6 +428,28 @@ function keepsObjects(tr: Transaction, { doc, selection }: EditorState): boolean
   return before.every(({ id, pos }) => left.has(id) || (pos >= selection.from && pos < selection.to));
 }
 
+/**
+ * Where `position` is in the document that takes this one's place, when
+ * someone else changed the paragraph it is in: as far from the change beside
+ * it as it was. Null when nothing changed there, and the paragraph is found
+ * by what it says. `moved`: each change's range before and after (offer.ts).
+ */
+export function besideChange(before: PMNode, after: PMNode, moved: readonly (readonly [number, number, number, number])[], position: number): number | null {
+  const $at = before.resolve(Math.max(0, Math.min(position, before.content.size)));
+  if (!$at.parent.isTextblock) return null;
+  let next: number | null = null;
+  for (const [from, to, newFrom, newTo] of moved) {
+    if (to < $at.start() || from > $at.end()) continue;
+    if (to < position || (to === position && from < to)) next = newTo + position - to;
+    else {
+      next ??= from >= position ? newFrom - (from - position) : newFrom;
+      break;
+    }
+  }
+  if (next === null || next < 0 || next > after.content.size || !after.resolve(next).parent.isTextblock) return null;
+  return next;
+}
+
 /** What in the note takes a press itself, and the keys typed after it, rather than the text around it. */
 const OWN_PRESS = "button,input,select,textarea,[data-authoring-from],.task-list-box,.document-code";
 
@@ -446,6 +468,10 @@ export class FluidEditor {
   private sent: PMNode | null = null;
   private queue: Operation[] = [];
   private group = 0;
+  /** The epoch the groups are counted in: someone else's change does not end a step of undo. */
+  private groupEpoch = -1;
+  /** The last thing done here was undo or redo: the caret goes where that puts it. */
+  private stepping = false;
   private lastInput = 0;
   private keysSinceFocus = false;
   /** Until when Tab and Shift+Tab leave the text, after Escape (see `indenting`). */
@@ -1094,6 +1120,7 @@ export class FluidEditor {
   }
 
   private dispatch(tr: Transaction) {
+    if (tr.docChanged || tr.selectionSet) this.stepping = false;
     if (!tr.docChanged) {
       if (tr.selectionSet) this.group++;
       this.view.updateState(this.view.state.apply(tr));
@@ -1132,6 +1159,7 @@ export class FluidEditor {
     }
     const spaces = loneSpaces(tr.before, tr.doc);
     if (spaces) tr.delete(spaces.from, spaces.to);
+    this.stepping = false;
     let before = selectionOf(this.view.state);
     let steps: readonly Step[] = tr.steps;
     let line = this.heldLine();
@@ -1258,7 +1286,7 @@ export class FluidEditor {
     const after = beside ? { anchor: beside.anchor, head: beside.head } : left && holds ? atBreak(left.hold) : selectionOf(this.view.state);
     if (rest) this.holdLine(rest, after, false);
     if (left && holds) this.held = { step: left.hold, base: left.base, doc: this.view.state.doc, before: after, sent: true };
-    const group = `${this.epoch}:${this.group}`;
+    const group = `${this.groupEpoch}:${this.group}`;
     const syntax: FluidSyntaxHint | undefined = tr.getMeta("fluidSyntax");
     // Typing while an earlier edit is being checked waits as one edit, so
     // the parent checks a burst once, not once a key. An edit already sent
@@ -1472,6 +1500,18 @@ export class FluidEditor {
     this.view.updateState(state.apply(state.tr.step(held.step.invert(held.base))));
   }
 
+  /** A held line break, at the end of the paragraph the caret is in now; gone when the caret is no longer at one. */
+  private holdBreakAgain(held: HeldBreak) {
+    const { state } = this.view;
+    const { $from, empty } = state.selection;
+    if (!empty || !$from.parent.isTextblock || $from.parentOffset !== $from.parent.content.size) return;
+    const step = new ReplaceStep($from.pos, $from.pos, held.step.slice);
+    const shown = step.apply(state.doc).doc;
+    if (!shown || !trailingBreak([step], shown, state.doc)) return;
+    this.view.updateState(state.apply(state.tr.step(step)));
+    this.held = { ...held, step, base: state.doc, doc: this.view.state.doc, before: selectionOf(state) };
+  }
+
   /**
    * Take out of the document on screen the line break an edit left at the
    * end of its paragraph (`leftBreak`) with the caret away from it, where no
@@ -1501,6 +1541,7 @@ export class FluidEditor {
   }
 
   private history(direction: Direction) {
+    this.stepping = true;
     const { asked } = this;
     if (asked) {
       // A key held down asks faster than a long note can show each one.
@@ -1762,16 +1803,24 @@ export class FluidEditor {
       this.sent = null;
       this.queue = [];
       this.base = null;
-      this.group++;
+      const { over } = fluid;
+      if (!over) {
+        this.group++;
+        this.groupEpoch = fluid.epoch;
+      }
       const doc = fluidSchema.nodeFromJSON(fluid.doc);
       const line = fluid.selection ? null : this.heldLine();
+      // A line break held at a paragraph's end goes on in someone else's version of it.
+      const held = over && !fluid.selection ? this.heldBreak() : null;
+      if (over) this.dropBreak();
       this.closeLine();
       const previous = this.view.state;
       let state = EditorState.create({ doc, plugins: this.view.state.plugins });
       // An unchanged selected paragraph can sit between separate edits.
       // Mapping the whole changed stretch would collapse that selection to
       // one end even though its text still exists unchanged.
-      const map = (position: number) => mapReadingAnchor(readingAnchor(previous.doc, position), doc);
+      const map = (position: number) =>
+        (over && besideChange(previous.doc, doc, over.moved, position)) ?? mapReadingAnchor(readingAnchor(previous.doc, position), doc);
       const selection = fluid.selection ?? (preserveSelection ? {
         anchor: map(previous.selection.anchor), head: map(previous.selection.head),
       } : undefined);
@@ -1795,7 +1844,10 @@ export class FluidEditor {
           ),
         );
       }
+      // Bold chosen for what is typed next stays chosen.
+      if (over && previous.storedMarks && state.selection.empty) state = state.apply(state.tr.setStoredMarks(previous.storedMarks));
       this.view.updateState(state);
+      if (held && !isReadOnly()) this.holdBreakAgain(held);
       if (line && !isReadOnly()) this.reopen(line);
       // Text came into an empty note while the person was about to write in it: theirs goes after it.
       else if (!isReadOnly() && !fluid.selection && preserveSelection && (this.keptPreparing || this.view.hasFocus()) && blank(previous.doc) && !blank(doc)) this.openLine(doc.content.size);
@@ -1845,6 +1897,25 @@ export class FluidEditor {
   /** Scroll to the caret, or the selected drawing or table, if it is out of view. */
   showCaret() {
     this.view.updateState(this.view.state.apply(this.view.state.tr.scrollIntoView()));
+  }
+
+  /**
+   * Whether a document offered for this one, after `operation` in `epoch`,
+   * can take its place now, or `never`: an edit made since is about the text
+   * before the offer. Nothing of the editor's own is under way then but a
+   * line or a line break it holds, which go on in the new document. While an
+   * undo is asked for, only what it did (`undone`) answers it.
+   */
+  takesOffer({ epoch, operation, undone }: { epoch: number; operation: number; undone?: boolean }): "now" | "later" | "never" {
+    if (this.epoch !== epoch || this.operation !== operation) return this.epoch === epoch && this.operation < operation ? "later" : "never";
+    const { asked } = this;
+    const waits = asked ? !(undone && asked.sent && asked.history) : this.kept !== null || this.codeTyped !== null;
+    return waits || this.inFlight || this.queue.length > 0 || this.pressed || this.view.composing ? "later" : "now";
+  }
+
+  /** The caret goes where an undo asked for here put it: nothing else was done since. */
+  get takesUndoSelection(): boolean {
+    return this.stepping;
   }
 
   /** The note revision the document on screen was rendered from. */
