@@ -71,7 +71,7 @@ import type {
   TakenText,
 } from "../features/rendered/protocol";
 import { blockShape, isStructuralHistoryBoundary } from "../features/source/renderedHistory";
-import { isReadOnly } from "./readOnly";
+import { isReadOnly, isShownOnly } from "./readOnly";
 import { mapReadingAnchor, readingAnchor } from "./readingPosition";
 
 /** The editable DOM already contains Markdown's soft breaks as literal newlines. */
@@ -380,7 +380,7 @@ function listItemView(
   let current = node;
   const show = () => {
     box.checked = current.attrs.checked === true;
-    box.disabled = !view.editable;
+    box.disabled = isShownOnly();
     box.setAttribute("aria-label", current.firstChild?.textContent.trim() || "Task");
   };
   show();
@@ -400,7 +400,10 @@ function listItemView(
   });
   box.addEventListener("change", () => {
     const pos = getPos();
+    // Ticked while a newer version of the note is prepared: it waits for that (`settleRender`).
+    if (!view.editable && !isShownOnly()) return;
     if (!view.editable || pos === undefined) return show();
+    if (box.checked === (current.attrs.checked === true)) return;
     sendField();
     view.dispatch(view.state.tr.setNodeMarkup(pos, undefined, { ...current.attrs, checked: box.checked }).setMeta("uiEvent", "tick"));
   });
@@ -1637,8 +1640,9 @@ export class FluidEditor {
     this.flush();
   }
 
+  /** `taken` reads where the field is from the page, so it waits until a version just taken is drawn, at the end of this task. */
   private askHistory = ({ direction, taken }: HistoryStep) => {
-    this.post({ kind: "fluid-history", epoch: this.epoch, direction, taken: taken?.() ?? undefined });
+    queueMicrotask(() => this.post({ kind: "fluid-history", epoch: this.epoch, direction, taken: taken?.() ?? undefined }));
   };
 
   /** Undo in the note's history, as Ctrl+Z in the prose does. `taken`: what was typed in the field it was asked from, and taken back there. */
@@ -2031,12 +2035,12 @@ export class FluidEditor {
       this.keptPreparing = false;
       if (isReadOnly()) this.kept = null;
     }
-    if (this.view.editable === isReadOnly()) {
-      this.view.setProps({});
-      for (const box of this.view.dom.querySelectorAll<HTMLInputElement>(".task-list-check"))
-        box.disabled = !this.view.editable;
-    }
+    const boxes = this.view.editable === isReadOnly() ? [...this.view.dom.querySelectorAll<HTMLInputElement>(".task-list-check")] : [];
+    if (this.view.editable === isReadOnly()) this.view.setProps({});
+    for (const box of boxes) box.disabled = isShownOnly();
     this.post({ kind: "rendered" });
+    // The ones ticked while this version was prepared.
+    if (this.view.editable) for (const box of boxes) box.dispatchEvent(new Event("change"));
     if (!preserveSelection) {
       this.kept = this.codeTyped = null;
       this.later = [];
