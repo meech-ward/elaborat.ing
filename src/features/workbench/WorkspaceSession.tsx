@@ -877,7 +877,7 @@ export function WorkspaceSession({
         if (next) setSnapshot(next);
         // Typing in the rendered view (a transaction, in an undo group) is
         // shown by that view already; its other edits show once projected.
-        if (options?.group !== undefined) setRenderedEdit(localReview?.snapshot().document ?? next);
+        if (options?.group !== undefined && !options.unshown) setRenderedEdit(localReview?.snapshot().document ?? next);
         return true;
       } catch (error) {
         setPatchError(error instanceof Error ? error.message : String(error));

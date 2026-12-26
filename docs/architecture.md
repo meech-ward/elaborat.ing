@@ -2045,8 +2045,13 @@ for a window post as part of the click, but not its handler for a port
 message, so Safari blocked the new tab the app opened. The app takes those
 posts only from the frame's window and with the editor's session, which only
 the frame's first document was sent. Document actions and Save additionally
-require the current source revision and active user activation; port messages
-cannot authorize them. Save's key also goes over the port, and the app saves
+require active user activation, and Save the current source revision; port
+messages cannot authorize them. A press that names what it is about (a link's
+address, the code to copy, a file, an embedded document, a comment thread)
+counts whatever the note's revision is by then: it often comes right after
+typing in a code block, while the version with that code is on its way to the
+frame. A file or embedded document must still be one the current source
+refers to. Save's key also goes over the port, and the app saves
 once both have arrived: the two ways have no common order, and only the port's
 comes after everything typed before it. The frame is given nothing a component
 in it could not already see. A frame that loads a second time has navigated
@@ -2115,7 +2120,7 @@ Shiki's HTML or adds a streaming caret. Success is announced as "Copied";
 a refused clipboard write keeps the button available to retry and offers
 manual selection instead. Copy does not change document source or save it.
 The app and chat card perform clipboard writes on a person's activated
-click, checking the current frame/session/revision or preview run. Opaque
+click, checking the current frame and session or preview run. Opaque
 document frames send a bounded request and receive only success/failure;
 their sandbox and network policy stay unchanged. The outer MCP card declares
 the standard write-only [`clipboardWrite` permission](https://apps.extensions.modelcontextprotocol.io/api/interfaces/app.McpUiResourcePermissions.html),
@@ -2584,6 +2589,23 @@ letter or paste after a click in the code shown opens the editor at the click;
 the code can still be selected and copied. Escape selects the block, Down on
 the last line goes to the text under it and Mod-Enter to a new line there. Each
 keeps the code: undo takes it back.
+
+**Decision: text being typed in a field is part of the note.** Code goes to the
+note at each pause in its typing, and a component's text, title, strings and
+numbers when their field is left. Save, a change of view and the comment keys
+first send what the field with the keyboard holds, which until then counts as
+unsaved (`src/preview/sourceDrafts.ts`). The version of the note made with that
+text never takes the field away: while the change is text typed in one of the
+note's objects, each object on screen is the one that was in its place, whatever
+its source now is (`src/preview/islandKeys.ts`), and a note that is read-only
+only until its next version is ready keeps its fields open (`preparing`). What
+is typed meanwhile goes on in the new version. All the code typed in one stay in
+a block is one step to undo from outside it.
+
+**Decision: undo goes to what it changed.** The caret goes back to where the
+edit was made. When that was a drawing, a table or another block that holds no
+caret, or a line beside one that is gone again, the block is selected, and
+typing goes on after it. With nothing left to undo, the caret stays.
 
 **Decision: an underscore inside a word is a letter of it.** `MY_ENV_VAR` and
 addresses are typed as they are, by the same rule in the note's text and in a

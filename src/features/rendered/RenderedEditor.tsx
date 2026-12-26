@@ -61,7 +61,8 @@ import {
   prepareFluidTransaction,
   fluidBlockPositionFrom,
   fluidPositionForSourceOffset,
-  fluidSourceOffsetForPosition,
+  fluidSelectionForSourceOffset,
+  fluidSourceSelection,
   type FluidProjection,
 } from "./fluidProjection";
 import type {
@@ -77,6 +78,7 @@ import { fluidRangeForSource, sourceRangeForFluid } from "./commentMarks";
 import {
   blockBoundariesFor,
   checkChildMessage,
+  comesAgain,
   childMessageSchema,
   checkEditResource,
   checkPropEdit,
@@ -522,6 +524,8 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   // current projection is ready.
   const displayReadOnly = Boolean(readOnly || componentPending || componentFailure || exposed?.provisional || retainedSavedBuiltinPresentation ||
     exactCurrentPresentation && !currentProjectionReady || exposed && exposed.components.key !== (approvedEnvironmentKey ?? ''));
+  // Read-only just until the next projection: the note's fields stay open.
+  const preparing = displayReadOnly && !readOnly && !componentFailure;
   const currentPresentationRevision = exactCurrentPresentation && exposed !== null &&
     (exposed.provisional || !componentFailure && (document.format === 'md' || componentEnvironment !== undefined)) ? exposed.revision : undefined;
   const [editNotice, setEditNotice] = useState<string | null>(null);
@@ -592,16 +596,13 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     onOpenLink?.(checked.message.href);
   });
   const copyCode = useEffectEvent((event: MessageEvent, frame: Window) => {
-    const current = authority.current;
-    const snapshot = latestDocument.current;
     const port = portRef.current;
-    if (!port || !current || current.text !== snapshot.text || current.revision !== snapshot.revision) return;
+    if (!port) return;
     handleCodeCopyRequest({
       data: event.data,
       source: event.source,
       expectedSource: frame,
       session,
-      revision: current.revision,
       port,
       currentPort: () => portRef.current,
       activation: (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation,
@@ -621,29 +622,38 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     key.waiting = null;
     waiting.save();
   }, []);
+  const pendingLocalEdit = useRef<{
+    identity?: number; revision: number; text: string;
+    ack: NonNullable<NonNullable<RenderMessage['authoring']>['editAck']>;
+  } | null>(null);
+  /** The note is what the text of one of its own fields just made it, whose projection is on its way: saving waits for that (`onPendingChange`). */
+  const showsOwnEdit = () => {
+    const own = pendingLocalEdit.current, snapshot = latestDocument.current;
+    return own !== null && own.identity === documentId && own.revision === snapshot.revision && own.text === snapshot.text;
+  };
   const activatedDocumentAction = useEffectEvent((event: MessageEvent, frame: Window) => {
-    const current = authority.current;
-    const snapshot = latestDocument.current;
-    if (!current) return;
-    const checked = checkChildMessage({data:event.data,source:event.source,expectedSource:frame,session,revision:current.revision});
+    const checked = checkChildMessage({data:event.data,source:event.source,expectedSource:frame,session,revision:authority.current?.revision ?? -1});
     if (!checked.ok) return;
     const message = checked.message;
     const activation = (navigator as Navigator & {userActivation?:{isActive:boolean}}).userActivation;
     if (activation?.isActive !== true) return;
-    const matchesSnapshot = current.text === snapshot.text && current.revision === snapshot.revision;
     if (message.kind === 'document-embed-action') {
-      if (matchesSnapshot) embedController.current?.handle(message, true);
+      embedController.current?.handle(message, true);
       return;
     }
+    if (!authority.current && !showsOwnEdit()) return;
     if (message.kind !== 'shortcut' || message.key !== 's' || (!message.meta && !message.ctrl) || message.alt) return;
     const save = () => {
       const current = authority.current;
       const snapshot = latestDocument.current;
-      if (!active || !current || current.identity !== documentId || current.path !== documentPath || current.format !== snapshot.format) return;
-      if (current.text !== snapshot.text || current.revision !== snapshot.revision) {
-        const accepted = acceptedFrameEdit.current;
-        if (accepted?.projection !== current || accepted.base !== snapshot ||
-          accepted.port !== portRef.current || current.epoch !== epoch.current) return;
+      if (!active) return;
+      if (!showsOwnEdit()) {
+        if (!current || current.identity !== documentId || current.path !== documentPath || current.format !== snapshot.format) return;
+        if (current.text !== snapshot.text || current.revision !== snapshot.revision) {
+          const accepted = acceptedFrameEdit.current;
+          if (accepted?.projection !== current || accepted.base !== snapshot ||
+            accepted.port !== portRef.current || current.epoch !== epoch.current) return;
+        }
       }
       if (externalFrame) onSave?.();
       else frameRef.current?.dispatchEvent(new KeyboardEvent('keydown', {
@@ -745,7 +755,8 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     [session],
   );
   const errorId = useId();
-  const pendingFocus = useRef<{ revision: number; offset: number } | null>(
+  /** Where the caret goes in the note's next revision; `undone`: undo or redo made that, and a drawing or table there can be selected instead. */
+  const pendingFocus = useRef<{ revision: number; offset: number; undone?: boolean } | null>(
     null,
   );
   const hasExposed = exposed !== null;
@@ -763,10 +774,6 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   useLayoutEffect(() => {
     arrival.current = writeIn;
   }, [writeIn]);
-  const pendingLocalEdit = useRef<{
-    identity?: number; revision: number; text: string;
-    ack: NonNullable<NonNullable<RenderMessage['authoring']>['editAck']>;
-  } | null>(null);
   const rejectPendingDraft = useCallback((reason: string) => {
     const draftId = pendingLocalEdit.current?.ack.draftId;
     if (draftId !== undefined)
@@ -849,14 +856,9 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         if (cancelled) return;
         try {
           if (generation !== epoch.current) return;
-          const focus =
-            pendingFocus.current?.revision === document.revision
-              ? pendingFocus.current.offset
-              : undefined;
-          const position =
-            focus === undefined
-              ? null
-              : fluidPositionForSourceOffset(projection, focus);
+          const place = pendingFocus.current?.revision === document.revision ? pendingFocus.current : null;
+          const focus = place?.offset;
+          const position = !place || place.undone ? null : fluidPositionForSourceOffset(projection, place.offset);
           const next: Exposed = {
             ...projection,
             provisional,
@@ -867,8 +869,9 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
             operation: 0,
             reset: true,
             focus,
-            selection:
-              position == null
+            selection: place?.undone
+              ? fluidSelectionForSourceOffset(projection, place.offset) ?? undefined
+              : position == null
                 ? undefined
                 : { anchor: position, head: position },
             editAck: pendingLocalEdit.current?.identity === documentId &&
@@ -998,6 +1001,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         revision: exposed.revision,
         slots,
         readOnly: displayReadOnly || undefined,
+        preparing: preparing || undefined,
         ...(focusHandoff ? {focusHandoff} : {}),
         fluid: { epoch: exposed.epoch, operation: exposed.operation, runtimeKey: exposed.runtimeKey, islands },
         authoring,
@@ -1024,6 +1028,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         writeIn: writingIn.current?.exposed === exposed ? writingIn.current.position : undefined,
       },
       readOnly: displayReadOnly || undefined,
+      preparing: preparing || undefined,
       ...(focusHandoff ? {focusHandoff} : {}),
       slots,
       authoring: {
@@ -1042,7 +1047,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         ? [{ key, width: image.width, height: image.height }] : []).slice(0, 1024);
     port.postMessage(imageSizes.length ? { ...message, imageSizes } : message);
     frameHas.current = { port, readyTick, epoch: exposed.epoch, runtimeKey: exposed.runtimeKey, components: exposed.components, exposed };
-  }, [exposed, readOnly, componentPending, componentFailure, approvedEnvironmentKey, readyTick, renderRequests, session, retainedSavedBuiltinPresentation, presentationScope, approvedPreparingPresentation, currentProjectionReady, displayReadOnly]);
+  }, [exposed, readOnly, componentPending, componentFailure, approvedEnvironmentKey, readyTick, renderRequests, session, retainedSavedBuiltinPresentation, presentationScope, approvedPreparingPresentation, currentProjectionReady, displayReadOnly, preparing]);
 
   // The paths the note may embed, once the frame has a render (it takes
   // them only after one), and again only when they change.
@@ -1365,7 +1370,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         onActivity, onContentHeight, onEditResource, onError, onHistory, onInsertImage, onPatch, onPendingChange,
         onPendingChangeProp, onReadImage, onShown, rejectPendingDraft, currentPresentationRevision, resources,
       } = latest.current;
-      const commitLocalEdit = (revision: number, patches: SourcePatch[], draftId?: number) => {
+      const commitLocalEdit = (revision: number, patches: SourcePatch[], draftId?: number, options?: RenderedPatchOptions) => {
         // Keep a rebase lease only for the exact source result of this local
         // rendered edit. External Source/Undo/Reload receives no such lease.
         const next = applySourcePatches(document, revision, patches);
@@ -1373,7 +1378,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           identity: documentId, revision: next.revision, text: next.text,
           ack: { fromRevision: revision, draftId, patches: patches.map(({ from, to, insert }) => ({ from, to, insertLength: insert.length })) },
         };
-        if (onPatch(revision, patches) === false) {
+        if (onPatch(revision, patches, options) === false) {
           pendingLocalEdit.current = null;
           throw new Error('Source rejected the rendered edit.');
         }
@@ -1421,6 +1426,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         }
         const parsed = childMessageSchema.safeParse(event.data);
         const stale = checked.error.startsWith("Rejected stale frame message");
+        if (stale && parsed.success && parsed.data.session === session && comesAgain(parsed.data)) return;
         // A rejected rendered transaction resets the frame to the current document.
         const resetFrame = () => {
           const current = authority.current;
@@ -1663,22 +1669,6 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
               latestDocument.current.revision !== snapshot.revision
             )
               return;
-            const sourceSelection = (
-              projection: FluidProjection,
-              selection: { anchor: number; head: number },
-            ) => {
-              const anchor = fluidSourceOffsetForPosition(
-                projection,
-                selection.anchor,
-              );
-              const head = fluidSourceOffsetForPosition(
-                projection,
-                selection.head,
-              );
-              return anchor == null || head == null
-                ? undefined
-                : { anchor, head };
-            };
             const next: Exposed = {
               ...result.projection,
               identity: before.identity,
@@ -1697,8 +1687,8 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
             if (
               onPatch(before.revision, result.patches, {
                 group: `${session}:${message.group}`,
-                before: sourceSelection(before, message.before),
-                after: sourceSelection(result.projection, after),
+                before: fluidSourceSelection(before, message.before) ?? undefined,
+                after: fluidSourceSelection(result.projection, after) ?? undefined,
               }) === false
             ) {
               authority.current = before;
@@ -1737,18 +1727,13 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           const result = onHistory(message.direction);
           setEditNotice(null);
           if (result.text === before.text) {
-            const anchor =
-              fluidPositionForSourceOffset(before, result.selection.anchor) ??
-              1;
-            const head =
-              fluidPositionForSourceOffset(before, result.selection.head) ??
-              anchor;
+            // Nothing left to undo or redo: the caret stays where it is.
             const reset = {
               ...before,
               epoch: ++epoch.current,
               operation: 0,
               reset: true,
-              selection: { anchor, head },
+              selection: undefined,
             };
             authority.current = reset;
             setExposed(reset);
@@ -1757,6 +1742,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
             pendingFocus.current = {
               revision: before.revision + 1,
               offset: result.selection.head,
+              undone: true,
             };
           }
         } catch (error) {
@@ -1857,15 +1843,11 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
       }
       if (message.kind === "view-resource") {
         // Reading-only inspection: same sender/session checks as edits
-        // (via checkChildMessage above) plus an explicit current-revision
-        // check, the source-parsed allowlist, and the parent-owned pixels.
+        // (via checkChildMessage above) plus the allowlist parsed from the
+        // current source, and the parent-owned pixels.
         // The parent never fetches a path on a frame's word and never
         // inserts resource SVG as executable parent DOM.
         if (!viewerActive.current) return;
-        if (message.revision !== document.revision) {
-          onError?.("Rejected stale view request; source has changed.");
-          return;
-        }
         if (
           !checkViewResource(allowedResourcePaths ?? [], resources, message.path)
         ) {
@@ -1886,6 +1868,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
       }
       // An edit refused here says why in plain words, as every refusal does.
       const refuse = (reason: string) => {
+        if (reason.startsWith("Rejected stale rendered edit") && comesAgain(message)) return;
         const notice = notApplied(reason);
         setEditNotice(notice);
         settle(message, "rejected", notice);
@@ -2111,8 +2094,10 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           });
           return;
         }
-        // The caret stays in the text: the frame puts it back (sourceDrafts.ts).
-        commitLocalEdit(message.revision, [{ from, to, insert, expected }], message.draftId);
+        // The caret stays in the text (sourceDrafts.ts). Code typed in one
+        // stay in its block is one step to undo.
+        commitLocalEdit(message.revision, [{ from, to, insert, expected }], message.draftId,
+          message.stay === undefined ? undefined : { group: `code:${message.stay}`, unshown: true });
         setEditNotice(null);
         } catch (error) {
           const notice = notApplied(error instanceof Error ? error.message : String(error));

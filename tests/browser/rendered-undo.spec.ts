@@ -216,6 +216,43 @@ test("with the code editor loaded and hidden, undo takes away a new last line it
   await expect(blocks).toHaveText(before)
 })
 
+for (const loaded of [false, true]) {
+  test(`Ctrl+Z after a line typed under a last table selects the table, and typing goes on under it, with the code editor ${loaded ? "loaded" : "not loaded"}`, async ({ page }) => {
+    const note = "# Kid\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n"
+    const { fake, id } = await openNote(page, note, (page) => expect(frameOf(page).locator("td").first()).toHaveText("1", { timeout: 15_000 }))
+    if (loaded) {
+      await toSource(page)
+      await toRendered(page)
+    }
+    const lines = frameOf(page).locator(".ProseMirror > p")
+    const frame = (await page.locator(FRAME).boundingBox())!
+    await page.mouse.click(frame.x + frame.width / 2, frame.y + frame.height - 60)
+    await page.keyboard.type("Below")
+    await expect(lines).toHaveText(["Below"])
+    await press(page, "ControlOrMeta+z")
+    await expect(lines).toHaveCount(0)
+    await expect(frameOf(page).locator(".ProseMirror-selectednode table")).toBeVisible()
+    await page.keyboard.type("Q")
+    await expect(lines).toHaveText(["Q"])
+    await expect(frameOf(page).getByRole("heading", { level: 1 })).toHaveText("Kid")
+    expect(await saved(page, fake, id)).toBe(`${note}\nQ\n`)
+  })
+
+  test(`with nothing to undo, Ctrl+Z leaves the caret where it is, with the code editor ${loaded ? "loaded" : "not loaded"}`, async ({ page }) => {
+    await openNote(page)
+    if (loaded) {
+      await toSource(page)
+      await toRendered(page)
+    }
+    await second(page).click()
+    await press(page, "End")
+    await press(page, "ControlOrMeta+z")
+    await page.waitForTimeout(300)
+    await page.keyboard.type(" MORE")
+    await expect(second(page)).toHaveText(`${SECOND} MORE`)
+  })
+}
+
 test("a note opened in Rendered edits and undoes without loading the code editor, and Source takes its history over", async ({ page }) => {
   const { fake, id } = await openNote(page)
   // Opened again, the note shows Rendered, the view it was left in.
