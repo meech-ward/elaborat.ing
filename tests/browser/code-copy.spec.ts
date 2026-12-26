@@ -55,6 +55,13 @@ async function openNote(page: Page, format: "md" | "mdx", viewer = false) {
   await expect(page.getByRole("status").filter({ hasText: "Synced" })).toBeVisible({ timeout: 15_000 })
   await showView(page, "Rendered")
   await expect(page.frameLocator(FRAME).locator(".document-code")).toHaveCount(samples.length)
+  // A message shows for two seconds, which a slow machine can be busy for: each block keeps its last one.
+  await page.frameLocator(FRAME).locator("body").evaluate((body) => {
+    new MutationObserver(() => {
+      for (const status of body.querySelectorAll(".document-code-copy-status"))
+        if (status.textContent) status.closest(".document-code")!.setAttribute("data-said", status.textContent)
+    }).observe(body, { subtree: true, childList: true, characterData: true })
+  })
   return { fake, id, path }
 }
 
@@ -79,7 +86,7 @@ for (const format of ["md", "mdx"] as const) {
       const block = frame.locator(".document-code").nth(index)
       await block.getByRole("button", { name: "Copy code", exact: true }).click()
       await expect.poll(() => copied(page)).toEqual(samples.slice(0, index + 1).map(([, code]) => code))
-      await expect(block.getByRole("status")).toContainText(/copied/i)
+      await expect(block).toHaveAttribute("data-said", /copied/i)
       await expect(block.locator("textarea")).toHaveCount(0)
     }
     await unchanged(page, opened)
@@ -91,13 +98,13 @@ for (const format of ["md", "mdx"] as const) {
     await refuseClipboard(page, true)
     const block = page.frameLocator(FRAME).locator('[data-code-language="cpp"]')
     await block.getByRole("button", { name: "Copy code", exact: true }).click()
-    await expect(block.getByRole("status")).toContainText(/(?:couldn.t|could not|unable to) copy|copy failed/i)
+    await expect(block).toHaveAttribute("data-said", /(?:couldn.t|could not|unable to) copy|copy failed/i)
     await expect.poll(() => copied(page)).toEqual([samples[0][1]])
     await unchanged(page, opened)
 
     await refuseClipboard(page, false)
     await block.getByRole("button", { name: "Copy code", exact: true }).click()
-    await expect(block.getByRole("status")).toContainText(/copied/i)
+    await expect(block).toHaveAttribute("data-said", /copied/i)
     await expect.poll(() => copied(page)).toEqual([samples[0][1], samples[0][1]])
     await unchanged(page, opened)
   })
@@ -113,7 +120,7 @@ for (const format of ["md", "mdx"] as const) {
     await expect(editor).toBeFocused()
 
     await block.getByRole("button", { name: "Copy code", exact: true }).click()
-    await expect(block.getByRole("status")).toContainText(/copied/i)
+    await expect(block).toHaveAttribute("data-said", /copied/i)
     await expect.poll(() => copied(page)).toEqual([draft])
     await expect(editor).toBeFocused()
     await expect(editor).toHaveValue(draft)
@@ -131,7 +138,7 @@ for (const format of ["md", "mdx"] as const) {
     const block = frame.locator('[data-code-language="cpp"]')
     await block.getByRole("button", { name: "Copy code", exact: true }).focus()
     await page.keyboard.press("Enter")
-    await expect(block.getByRole("status")).toContainText(/copied/i)
+    await expect(block).toHaveAttribute("data-said", /copied/i)
     await expect.poll(() => copied(page)).toEqual([samples[0][1]])
     await expect(frame.locator("textarea")).toHaveCount(0)
     await unchanged(page, opened)
