@@ -33,6 +33,7 @@ const conflict = (page: Page) => page.getByRole("alert").filter({ hasText: /so i
 const source = (page: Page) => page.locator(".monaco-editor:visible .view-lines, .touch-source:visible .cm-content").first()
 const frame = (page: Page) => page.frameLocator('iframe[title="Isolated document preview"]')
 const saveButton = (page: Page) => page.getByRole("button", { name: "Save", exact: true })
+const tabs = (page: Page) => page.getByRole("tab").evaluateAll((all) => all.map((tab) => tab.getAttribute("aria-label") ?? tab.textContent))
 
 async function openProject(page: Page, files: Record<string, string>, file: string) {
   const fake = await fakeSupabase(page)
@@ -112,6 +113,20 @@ async function holdSaves(page: Page) {
     await route.fallback()
   })
   return { release, sending: () => expect.poll(() => waiting).toBeGreaterThan(0) }
+}
+
+/** What this device stores from now on under one name: whether it had a saved copy, and unsaved edits. */
+async function recordWrites(page: Page, path: string) {
+  await page.evaluate((path) => {
+    const written: string[] = []
+    const { put } = IDBObjectStore.prototype
+    IDBObjectStore.prototype.put = function (value: { path?: string; content?: string | null; draft?: unknown }, ...rest) {
+      if (this.name === "files" && value.path === path) written.push(`${value.draft ? "unsaved" : "saved"}, ${value.content === null ? "without" : "with"} a saved copy`)
+      return put.call(this, value, ...rest)
+    }
+    Object.assign(window, { written })
+  }, path)
+  return () => page.evaluate(() => (window as unknown as { written: string[] }).written)
 }
 
 /** Hold this device's file storage, so nothing the page stores finishes until `release`. */
@@ -342,6 +357,7 @@ for (const choice of ["Keep theirs", "Keep both"]) {
     await expect(saveButton(page)).toBeVisible()
     await reconnect(page, fake)
     await expect(conflict(page)).toContainText("sketch.excalidraw was deleted on another device and changed here, so its sync stopped.")
+    const written = await recordWrites(page, "sketch.excalidraw")
     await conflict(page).getByRole("button", { name: choice }).click()
     await expect(page.getByRole("tab", { name: /sketch\.excalidraw/ })).toHaveCount(0)
     await expect(page.locator(".wb-notice").filter({ hasText: "Your version is in sketch (my copy).excalidraw." })).toBeVisible()
@@ -349,6 +365,8 @@ for (const choice of ["Keep theirs", "Keep both"]) {
     // The copy has the shape that was not saved yet, still unsaved.
     expect(shapes(await textOf(page, "sketch (my copy).excalidraw"))).toHaveLength(3)
     expect((await stored(page)).map((file) => file.path).sort()).toEqual(["b.md", "sketch (my copy).excalidraw"])
+    // Nothing kept the unsaved shape under the old name once the choice had taken it, not even for a moment.
+    expect(await written()).not.toContain("unsaved, without a saved copy")
   })
 }
 
@@ -428,6 +446,23 @@ test("a note renamed on another device is said to be renamed, and to what", asyn
   await expect(conflict(page)).toHaveCount(0)
   await expect.poll(() => fake.server.content(id, "a.md")).toBe(`${NOTE}My line\n`)
   expect(fake.server.content(id, "plans.md")).toBe(NOTE)
+})
+
+test("Keep theirs on a note renamed on another device opens it under its new name", async ({ page }) => {
+  const { fake, id } = await openProject(page, { "a.md": NOTE, "b.md": "# B\n" }, "a.md")
+  await showView(page, "Source")
+  fake.offline = true
+  await typeAtEnd(page, "My line\n")
+  await expect.poll(() => textOf(page, "a.md")).toBe(`${NOTE}My line\n`)
+  await page.keyboard.press("ControlOrMeta+s")
+  await expect(page.getByRole("tab", { name: "a.md, unsaved changes" })).toHaveCount(0)
+  await moveOnServer(fake, id, { "a.md": "plans.md" })
+  await reconnect(page, fake)
+  await expect(conflict(page)).toContainText("a.md was renamed or moved to plans.md")
+  await conflict(page).getByRole("button", { name: "Keep theirs" }).click()
+  await expect.poll(() => tabs(page)).toEqual(["plans.md"])
+  await expect(page.locator(".wb-notice").filter({ hasText: "Your version is in a (my copy).md." })).toBeVisible()
+  await expect.poll(() => fake.server.paths(id)).toEqual(["a (my copy).md", "b.md", "plans.md"])
 })
 
 for (const { name, content } of [{ name: "note", content: NOTE }, { name: "drawing", content: SCENE }]) {
@@ -553,24 +588,36 @@ test.describe("in a diagram", () => {
     })
   }
 
-  test("a canvas left here by a diagram renamed on another device is settled on the diagram's tab, which then closes", async ({ page }) => {
-    const { fake, id } = await openProject(page, { "flow.d2": "a -> b\n", "b.md": "# B\n" }, "flow.d2")
-    await expect(status(page)).toContainText("Saved flow.d2 and its generated files.", { timeout: 60_000 })
-    await expect.poll(() => fake.server.content(id, "flow.excalidraw")).toBeDefined()
-    fake.offline = true
-    await page.getByRole("button", { name: "Canvas", exact: true }).click()
-    await drawRectangle(page, 200, 120)
-    await expect(saveButton(page)).toBeVisible()
-    await page.keyboard.press("ControlOrMeta+s")
-    await expect(saveButton(page)).toHaveCount(0)
-    await moveOnServer(fake, id, { "flow.d2": "plan.d2", "flow.excalidraw": "plan.excalidraw", "flow.d2.json": "plan.d2.json" })
-    await reconnect(page, fake)
-    await expect(conflict(page)).toContainText("renamed or moved to plan.excalidraw on another device")
-    await conflict(page).getByRole("button", { name: "Keep both" }).click()
-    await expect(conflict(page)).toHaveCount(0)
-    await expect(page.getByRole("tab", { name: /^flow\.d2/ })).toHaveCount(0)
-    await expect.poll(() => fake.server.paths(id)).toEqual(["b.md", "flow (my copy).excalidraw", "plan.d2", "plan.d2.json", "plan.excalidraw"])
-  })
+  for (const choice of ["Keep mine", "Keep both"]) {
+    test(`a canvas left here by a diagram renamed on another device is settled on the diagram's tab: ${choice}`, async ({ page }) => {
+      const { fake, id } = await openProject(page, { "flow.d2": "a -> b\n", "b.md": "# B\n" }, "flow.d2")
+      await expect(status(page)).toContainText("Saved flow.d2 and its generated files.", { timeout: 60_000 })
+      await expect.poll(() => fake.server.content(id, "flow.excalidraw")).toBeDefined()
+      const before = shapes(await textOf(page, "flow.excalidraw")).length
+      fake.offline = true
+      await page.getByRole("button", { name: "Canvas", exact: true }).click()
+      await drawRectangle(page, 200, 120)
+      await expect(saveButton(page)).toBeVisible()
+      await page.keyboard.press("ControlOrMeta+s")
+      await expect(saveButton(page)).toHaveCount(0)
+      await moveOnServer(fake, id, { "flow.d2": "plan.d2", "flow.excalidraw": "plan.excalidraw", "flow.d2.json": "plan.d2.json" })
+      // Longer than an open file waits before it follows a rename, so the tab would go too.
+      await page.waitForTimeout(1_200)
+      await reconnect(page, fake)
+      await expect(conflict(page)).toContainText("renamed or moved to plan.excalidraw on another device")
+      await page.waitForTimeout(1_200)
+      expect(await tabs(page)).toEqual(["flow.d2"])
+      await conflict(page).getByRole("button", { name: choice }).click()
+      await expect(conflict(page)).toHaveCount(0)
+      // What was kept or taken opens in place of the tab: the canvas, a drawing of its own now, or the diagram under its new name.
+      const mine = choice === "Keep mine" ? "flow.excalidraw" : "flow (my copy).excalidraw"
+      await expect.poll(() => tabs(page)).toEqual([choice === "Keep mine" ? mine : "plan.d2"])
+      await expect.poll(() => fake.server.paths(id)).toEqual(["b.md", mine, "plan.d2", "plan.d2.json", "plan.excalidraw"].sort())
+      expect(shapes(fake.server.content(id, mine)!)).toHaveLength(before + 1)
+      expect(shapes(fake.server.content(id, "plan.excalidraw")!)).toHaveLength(before)
+      await expect(page.getByRole("status").filter({ hasText: "Synced" })).toBeVisible()
+    })
+  }
 
   test("a taken name of the canvas alone is named, not the diagram's", async ({ page }) => {
     const { fake, id } = await openProject(page, { "x.d2": "a -> b\n" }, "x.d2")

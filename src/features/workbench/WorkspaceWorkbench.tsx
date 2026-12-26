@@ -576,8 +576,12 @@ export function WorkspaceWorkbench({
     }
     // The choice is made, whatever becomes of the list.
     await refreshFiles().catch(() => {});
-    // What was left of a diagram whose code went meanwhile is settled, so its tab has nothing to show.
-    if (choice === "mine" && !(await onDevice(path))) await closeSettled(path);
+    // What was left of a diagram whose code went meanwhile is settled, so its tab has nothing to show: its canvas opens as the drawing it is now.
+    if (choice === "mine" && !(await onDevice(path))) {
+      const canvas = companionPaths(path)[0];
+      if (canvas && (await onDevice(canvas))) renamedTo.current.set(path, canvas);
+      await closeSettled(path);
+    }
     return resolution;
   };
   const resolveImageConflict = async (path: string, choice: ConflictChoice) => {

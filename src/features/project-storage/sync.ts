@@ -729,13 +729,16 @@ export class ProjectSync {
       for (const member of members) {
         if (choice === "mine") {
           if (member.conflict) await keepMine(tx, projectId, member, member.conflict.current)
-        } else if (member.conflict) await takeTheirs(tx, projectId, member, member.conflict.current)
+        } else if (member.conflict) await takeTheirs(tx, projectId, member, isRenamedThere(member) ? member.base : member.conflict.current)
         // Changed only here: it goes back too, so the server's source never gets this device's layout.
         else if (isDirty(member) || member.draft) await takeTheirs(tx, projectId, member, member.base)
       }
+      if (choice === "mine") return retained
       const own = members.find((member) => member.path === path)
-      const now = own && choice !== "mine" && (await recordNow(tx, projectId, own))
-      return now && now.path !== path ? { ...retained, nowAt: now.path } : retained
+      const now = await recordNow(tx, projectId, own ?? members[0])
+      // A diagram's code can have gone to its new name ahead of what was changed here, which is there now too.
+      const nowAt = own || !now ? now?.path : companionPaths(now.path)[0]
+      return nowAt !== undefined && nowAt !== path && (await tx.getFile(projectId, nowAt)) ? { ...retained, nowAt } : retained
     })
     this.emit({ type: "changed", projectId })
     return resolution
@@ -855,6 +858,14 @@ function changeFor(file: LocalFile): SaveChange {
       throw new Error("A clean file has nothing to send.")
   }
 }
+
+/**
+ * This file has another name on the server now (pullFiles.ts finds out). The
+ * version there is taken as this device last had it, under that name: the
+ * next pull brings anything newer.
+ */
+const isRenamedThere = (file: LocalFile) =>
+  file.conflict !== null && file.conflict.current === null && !file.conflict.pathTaken && file.base !== null && file.base.path !== file.path
 
 /** The server's copy of a file: what it had when the save was refused, or what this device last saw. */
 const serverCopy = (file: LocalFile) => (file.conflict ? file.conflict.current : file.base)

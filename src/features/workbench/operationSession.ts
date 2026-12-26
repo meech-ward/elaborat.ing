@@ -17,6 +17,8 @@ export interface OperationState {
   reconciled: boolean;
   /** It holds suggestions that are not saved to the project: opening the note again would lose them. */
   suggesting?: boolean;
+  /** A choice between its two versions is being stored, which settles its unsaved edits and what becomes of the file. */
+  choosing?: boolean;
   /** The person changed it in the last EDITING_PAUSE_MS: opening it again now would interrupt them. */
   editing?: boolean;
 }

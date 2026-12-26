@@ -700,7 +700,7 @@ export function WorkspaceSession({
   useLayoutEffect(() => {
     onOperationSession?.(initial.path, {
       state: () => ({dirty:store.snapshot().dirty || heldSuggestions(localReview?.snapshot()), suggesting:heldSuggestions(localReview?.snapshot()), pending:renderedPendingRef.current || pendingOperation.current > 0 || Boolean(localReview?.snapshot().busy),
-          editing:performance.now() - editedAt.current < EDITING_PAUSE_MS, saving:savingRef.current || openFile.save.stage === "saving",
+          choosing:choosing.current, editing:performance.now() - editedAt.current < EDITING_PAUSE_MS, saving:savingRef.current || openFile.save.stage === "saving",
           reconciled:openFile.baseRevision !== null && openFile.save.stage !== "conflict" && openFile.serverChanged === null}),
       freeze: () => { frozen.current = true; },
       release: () => { frozen.current = locked; },

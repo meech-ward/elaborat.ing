@@ -519,8 +519,10 @@ file deleted here and edited elsewhere comes back with that edit, and one
 deleted on both devices goes: this device has no version of its own to choose.
 When the server has nothing under a changed file's name, the pull after it
 finds out whether the file was deleted or has another name there, and the
-choice says which. A diagram deleted elsewhere stays whole on the device while
-a part of it that changed here waits for the choice. An unsaved picture stays
+choice says which. Taking the version of a file renamed elsewhere brings it
+here at once under its new name, as this device last had it, and opens it
+there; the next pull brings anything newer. A diagram deleted elsewhere stays
+whole on the device while a part of it that changed here waits for the choice. An unsaved picture stays
 when another device saves one with its name, and is a choice once it is saved.
 
 Making a choice is one short transaction on the device, without the sync lock
@@ -607,7 +609,9 @@ the saved copy they started from. A file deleted elsewhere closes its tab, or
 stays as a file not saved yet when it has unsaved edits, so Save creates it
 again; a note's editor goes on as it is. One line says which. A note with
 suggestions the project does not have yet stays where it is until they are
-saved or settled, since opening it again would lose them. A moved file opens
+saved or settled, since opening it again would lose them. So does a file whose
+conflict choice is being stored, and a diagram whose canvas or layout changed
+here and is not synced yet: those are still under the old name. A moved file opens
 again at its new path, so its undo history starts over, as after a rename made
 here. The one on screen first waits for a pause of a second in the person's
 typing, and a note then puts them back where they were. One move, delete or

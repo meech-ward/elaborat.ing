@@ -770,6 +770,9 @@ matters.
 
 - Show in the files panel which files changed in two places. The project says
   so, and the choice shows once the file is open.
+- A file only renamed on one device and only changed on another still asks whose
+  version to keep. Both changes could be kept without asking: the text changed
+  here, under the name it has there.
 - A copy of this device's version that found no room in a full project waits on
   the device. The project says so once each time it is opened, and the files
   panel does not mark the file.
