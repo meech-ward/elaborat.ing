@@ -478,6 +478,9 @@ function EditableText(props: {
   );
 }
 
+/** Whether HTML has words of its own, not only a picture. */
+const hasText = (html = '') => !!new DOMParser().parseFromString(html,'text/html').body.textContent.trim();
+
 export function BlockPicker({ blockPositionAt, insertionPosition, openLine }: {
   /** The clicked top-level editor block, or -1 for space before the note. */
   blockPositionAt?: (event: MouseEvent | ClipboardEvent | DragEvent) => number | null;
@@ -515,6 +518,8 @@ export function BlockPicker({ blockPositionAt, insertionPosition, openLine }: {
     const ingest = (event: ClipboardEvent | DragEvent) => {
       const files = [...(event instanceof ClipboardEvent ? event.clipboardData?.files ?? [] : event.dataTransfer?.files ?? [])];
       if (!files.length || !files.some(file => file.type.startsWith('image/'))) return;
+      // A spreadsheet or Word copies a picture beside its text: the text is what to paste.
+      if (event instanceof ClipboardEvent && hasText(event.clipboardData?.getData('text/html'))) return;
       event.preventDefault();
       event.stopPropagation();
       if (readOnly || !blockPositionAt || !metadata) return;

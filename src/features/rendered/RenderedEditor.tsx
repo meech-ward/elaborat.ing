@@ -68,8 +68,10 @@ import type {
   NotePlace,
   RenderedPatchOptions,
   SourceHistoryResult,
+  SourceSelection,
 } from "../source/renderedHistory";
 import { acceptSourceTransaction } from "./sourceTransaction";
+import { pasteClip } from "./paste";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Banner, CommentActionButton, CommentMarker, LoadingLine, isApplePlatform, type Shortcut } from "@/features/design-system";
 import type { CommentMark, NoteCommentRequest } from "@/features/comments";
@@ -281,6 +283,13 @@ function fluidSelectionFor(projection: FluidProjection, { anchor, head }: { anch
 /** A comment action floating over the frame, at a place in the editor's box. */
 type CommentAction = { top: number; left: number; width?: number; compact: boolean; request: NoteCommentRequest; source: string };
 
+/** A selection in the rendered document as one in the note's source, where it has one. */
+function sourceSelection(projection: FluidProjection, selection: { anchor: number; head: number }): SourceSelection | undefined {
+  const anchor = fluidSourceOffsetForPosition(projection, selection.anchor);
+  const head = fluidSourceOffsetForPosition(projection, selection.head);
+  return anchor == null || head == null ? undefined : { anchor, head };
+}
+
 /**
  * The plain notice shown after "Edit not applied:" for an edit refused for
  * `reason`, the check's own message, which goes to the console for debugging.
@@ -344,6 +353,8 @@ type Exposed = FluidProjection & {
   selection?: { anchor: number; head: number };
   /** The frame's edit in flight was accepted in the nearest form Markdown can store: this document, which it takes. */
   nearest?: boolean;
+  /** This is in answer to the frame's paste. */
+  answersPaste?: boolean;
   editAck?: NonNullable<RenderMessage['authoring']>['editAck'];
 };
 
@@ -1013,6 +1024,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         doc: exposed.doc.toJSON(),
         selection: exposed.selection,
         nearest: !exposed.reset && exposed.nearest ? true : undefined,
+        answersPaste: exposed.answersPaste,
         islands,
         writeIn: writingIn.current?.exposed === exposed ? writingIn.current.position : undefined,
       },
@@ -1368,6 +1380,11 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           }
         } catch (error) {
           onError?.(error instanceof Error ? error.message : String(error));
+          const current = authority.current;
+          if (!current) return;
+          // The frame keeps what is typed until it hears back.
+          authority.current = { ...current, epoch: ++epoch.current, operation: 0, reset: true, selection: undefined };
+          setExposed(authority.current);
         }
       };
       const commitLocalEdit = (revision: number, patches: SourcePatch[], draftId?: number) => {
@@ -1427,10 +1444,10 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         const parsed = childMessageSchema.safeParse(event.data);
         const stale = checked.error.startsWith("Rejected stale frame message");
         // A rejected rendered transaction resets the frame to the current document.
-        const resetFrame = () => {
+        const resetFrame = (answersPaste?: boolean) => {
           const current = authority.current;
           if (!current) return;
-          const reset = { ...current, epoch: ++epoch.current, operation: 0, reset: true };
+          const reset = { ...current, epoch: ++epoch.current, operation: 0, reset: true, answersPaste };
           authority.current = reset;
           setExposed(reset);
           onPendingChange?.(false);
@@ -1463,6 +1480,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
             // Source invalidates authority before its replacement projection
             // arrives. That projection must not erase this rejected edit's
             // notice merely because there was no old tree left to reset.
+            if (message.kind === "fluid-paste") return resetFrame(); // It pastes again.
             if (!authority.current) keepNotice.current = true;
             setEditNotice(REFUSAL.stale);
             if (message.kind === "fluid-transaction") resetFrame();
@@ -1472,9 +1490,10 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         }
         // An edit that fails the check (such as one with more steps than a
         // message may carry) is refused in plain words, as every edit is.
-        if ((event.data as { kind?: unknown } | null)?.kind === "fluid-transaction") {
+        const refused = (event.data as { kind?: unknown } | null)?.kind;
+        if (refused === "fluid-transaction" || refused === "fluid-paste") {
           setEditNotice(notApplied(checked.error));
-          resetFrame();
+          resetFrame(refused === "fluid-paste");
           return;
         }
         onError?.(checked.error);
@@ -1665,22 +1684,6 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
               latestDocument.current.revision !== snapshot.revision
             )
               return;
-            const sourceSelection = (
-              projection: FluidProjection,
-              selection: { anchor: number; head: number },
-            ) => {
-              const anchor = fluidSourceOffsetForPosition(
-                projection,
-                selection.anchor,
-              );
-              const head = fluidSourceOffsetForPosition(
-                projection,
-                selection.head,
-              );
-              return anchor == null || head == null
-                ? undefined
-                : { anchor, head };
-            };
             const next: Exposed = {
               ...result.projection,
               identity: before.identity,
@@ -1724,6 +1727,49 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           setExposed(reset);
           setEditNotice(notApplied(error instanceof Error ? error.message : String(error)));
         });
+        return;
+      }
+      if (message.kind === "fluid-paste") {
+        const before = authority.current;
+        const snapshot = latestDocument.current;
+        // A newer note is on its way to the frame, which then pastes again.
+        if (!before || message.epoch !== before.epoch || message.epoch !== epoch.current || snapshot.text !== before.text || snapshot.revision !== before.revision) return;
+        const answer = (note: FluidProjection, revision: number, selection: Exposed["selection"]) =>
+          (authority.current = { ...note, identity: before.identity, path: before.path, revision, epoch: ++epoch.current, operation: 0, reset: true, selection, answersPaste: true });
+        const refuse = () => setExposed(answer(before, before.revision, message.before));
+        void acceptSourceTransaction({
+          snapshot,
+          epoch: before.epoch,
+          current: () => ({ snapshot: latestDocument.current, epoch: epoch.current }),
+          prepare: () => pasteClip(snapshot, before, message, message, projectForEditor),
+          commit: (made) => {
+            if (!made) return refuse();
+            const { patches, text, projection, selection } = made;
+            const base = latestDocument.current;
+            const next = answer(projection, before.revision + (text === before.text ? 0 : 1), selection);
+            // An undo step of its own, with the caret after what was pasted.
+            if (onPatch(before.revision, patches, { before: sourceSelection(before, message.before), after: sourceSelection(projection, selection) }) === false) {
+              authority.current = before;
+              throw new Error("Source rejected the rendered transaction.");
+            }
+            acceptedFrameEdit.current = latestDocument.current === base ? { base, projection: next, port } : null;
+            setExposed(next);
+            setEditNotice(null);
+            onError?.(null);
+          },
+        }).then(
+          (outcome) => {
+            // A new frame has nothing to paste.
+            if (outcome === "accepted" || portRef.current === port) return;
+            if (!authority.current) keepNotice.current = true;
+            setEditNotice(REFUSAL.stalePaste);
+          },
+          (error: unknown) => {
+            if (authority.current !== before) return;
+            refuse();
+            setEditNotice(notApplied(error instanceof Error ? error.message : String(error)));
+          },
+        );
         return;
       }
       if (message.kind === "fluid-history") {

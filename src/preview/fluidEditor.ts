@@ -57,6 +57,7 @@ import { textBeside } from "./blankClick";
 import { changeTo, rebaseSteps } from "../features/rendered/nearestForm";
 import type {
   RenderAckMessage,
+  Clip,
   RenderMessage,
   FluidSyntaxHint,
 } from "../features/rendered/protocol";
@@ -115,10 +116,57 @@ type HeldBreak = { step: ReplaceStep; base: PMNode; doc: PMNode; before: Selecti
  * undo takes back the edit before it.
  */
 type HeldLine = { step: ReplaceStep; base: PMNode; doc: PMNode; pos: number; before: Selection; clicked: boolean };
+/** A paste the parent puts in the note it has, in place of `from` to `to`. `before` is the selection undo goes back to. */
+type Paste = { clip: Clip; from: number; to: number; before: Selection };
+type Direction = "undo" | "redo";
+/**
+ * What the parent is asked for and answers with a whole new document: a code
+ * block in place of the opening typed in the paragraph at `pos`, a `component`
+ * in place of what is typed there, a `paste`, or steps in the note's
+ * `history`. Until then what is `typed` is kept here for the code block, or
+ * for after the rest, as the text on screen is not the one it goes in.
+ */
+type Asked = { pos: number; sent: boolean; typed: string; component?: { element: string; path?: string }; paste?: Paste; history?: Direction[] };
 /** Keys that move the caret or split text: they take a held break out first. */
 const LEAVING_KEYS = new Set(["Enter", "Tab", "Escape", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"]);
 /** Keys whose move, from the line a held break made, ends where taking the break out leaves the caret. */
 const BACK_KEYS = new Set(["ArrowLeft", "ArrowUp"]);
+/** The longest paste the parent takes (`MAX_PASTE_LENGTH`). */
+const LONGEST_PASTE = 2_097_152;
+/** What a line of text has when it may be Markdown: marks, a tag, or the start of a heading, a list, a quote or a table. */
+const MARKDOWN = /[*_`~]|\]\(|<\/?[a-z]|^\s*(?:#{1,6}\s|[-+>]\s|\d+[.)]\s|\|)/i;
+/** What is on the clipboard, for the parent to read, or null when it has no text or too much. */
+function clipOf({ clipboardData }: ClipboardEvent, plain: boolean): Clip | null {
+  const data = (type: string) => clipboardData?.getData(type) ?? "";
+  const text = data("text/plain") || data("text/uri-list");
+  const html = plain ? "" : data("text/html");
+  if (!(text.trim() || html.trim()) || text.length > LONGEST_PASTE) return null;
+  let language: unknown;
+  try {
+    language = JSON.parse(data("vscode-editor-data")).mode;
+  } catch {
+    // Not from a code editor that says so.
+  }
+  return {
+    text,
+    ...(html && html.length <= LONGEST_PASTE ? { html } : {}),
+    ...(!plain && typeof language === "string" && language.length <= 100 ? { language } : {}),
+    ...(plain ? { plain } : {}),
+  };
+}
+/** Formatting a page says in styles, which the slice of a paste does not have. */
+const STYLED = /font-weight:\s*(?:bold|[6-9]\d\d)|font-style:\s*italic|line-through/i;
+/** Whether a paste, read as `slice`, is one line of text with no formatting but what is `around` the caret, and nothing of Markdown's in it: it goes in as typed text does. */
+function isLineOfText({ content }: Slice, { text, html, plain }: Clip, around: readonly Mark[]): boolean {
+  const line = text.trim();
+  if (!line || /[\r\n]/.test(line) || content.childCount > 1 || (html && STYLED.test(html))) return false;
+  if (!plain && MARKDOWN.test(line) && !/^(?:https?:\/\/|www\.)\S+$/i.test(line)) return false;
+  let only = true;
+  content.descendants((node) => {
+    if ((!node.isText && node.type !== fluidSchema.nodes.paragraph) || node.marks.some((mark) => !around.includes(mark))) only = false;
+  });
+  return only;
+}
 /** The caret where a held break (the step that puts it in) goes. */
 const atBreak = (step: ReplaceStep): Selection => ({ anchor: step.from, head: step.from });
 /** Where the caret is just after a held break. */
@@ -388,8 +436,6 @@ export class FluidEditor {
   private queue: Operation[] = [];
   private group = 0;
   private lastInput = 0;
-  /** Undo and redo asked for while an edit is being checked, in order. */
-  private historyPending: Array<"undo" | "redo"> = [];
   private keysSinceFocus = false;
   /** Until when Tab and Shift+Tab leave the text, after Escape (see `indenting`). */
   private tabLeaves = 0;
@@ -404,16 +450,14 @@ export class FluidEditor {
   /** When the pointer last went up. */
   private released = -Infinity;
   private flashTimer = 0;
-  /**
-   * A typed code fence opening, or a typed `component`, the parent is making
-   * a block of (`pos` is its paragraph). Until the new document arrives,
-   * typed text is kept here for the code block, or for the line after the
-   * component, instead of going into the paragraph.
-   */
-  private fence: { pos: number; sent: boolean; typed: string; component?: { element: string; path?: string } } | null = null;
+  private asked: Asked | null = null;
+  /** Pasted or undone while something else was `asked`, each with what was typed after it: done one by one. */
+  private later: Array<{ then: Clip | Direction; typed: string }> = [];
+  /** Shift is down: what is pasted is only text. */
+  private shift = false;
   /** What was typed while the code block now shown was made, until its editor takes it (`takeTypedCode`); null when none was made. */
   private codeTyped: string | null = null;
-  /** What was typed while a component was made, until the text can be edited again (`typeKept`); null when none was. */
+  /** What was typed while anything else was `asked`, until the text can be edited again (`typeKept`); null when nothing was. */
   private kept: string | null = null;
   /** `kept` is for keys pressed while a newer version of the note was prepared (`settleRender`). */
   private keptPreparing = false;
@@ -503,7 +547,7 @@ export class FluidEditor {
                   !codeFenceOpener($from.parent)
                 )
                   return false;
-                this.fence = { pos: $from.before(), sent: false, typed: "" };
+                this.asked = { pos: $from.before(), sent: false, typed: "" };
                 this.group++;
                 this.flush();
                 return true;
@@ -598,13 +642,14 @@ export class FluidEditor {
       },
       // Runs before the keymap, so every key command sees the real caret.
       handleKeyDown: (view, event) => {
-        if (this.fence) {
-          // The code block is on its way: Enter and Backspace act on the
-          // text kept for it, and no other key edits the paragraph.
-          if (event.key === "Enter") this.fence.typed += "\n";
+        this.shift = event.shiftKey && event.key !== "Insert";
+        if (this.asked) {
+          // A new document is on its way: Enter and Backspace act on the
+          // text kept for it, undo comes after that, and no other key edits.
+          if (event.key === "Enter") this.keep((typed) => typed + "\n");
           else if (event.key === "Backspace")
-            this.fence.typed = this.fence.typed.slice(0, -1);
-          else if (!["Delete", "Tab"].includes(event.key) && !event.ctrlKey && !event.metaKey)
+            this.keep((typed) => typed.slice(0, -1));
+          else if (!["Delete", "Tab"].includes(event.key) && ((!event.ctrlKey && !event.metaKey) || /^[yz]$/i.test(event.key)))
             return false;
           return true;
         }
@@ -708,6 +753,10 @@ export class FluidEditor {
           view.dispatch(view.state.tr.insertText(text).scrollIntoView());
           return true;
         },
+        keyup: (_view, event) => {
+          if (event.key === "Shift") this.shift = false;
+          return false;
+        },
         // Firefox composes such text, with no key before it.
         compositionstart: (view) => {
           if (view.state.selection instanceof NodeSelection) this.afterSelected();
@@ -716,19 +765,33 @@ export class FluidEditor {
         blur: () => {
           this.group++;
           this.tabLeaves = 0;
+          this.shift = false;
           this.dropBreak();
           return false;
         },
       },
-      handlePaste: (_view, _event, slice) => {
+      handlePaste: (view, event, slice) => {
+        const clip = clipOf(event, this.shift);
+        if (this.asked) {
+          const { component, paste, history } = this.asked;
+          if (clip && (component || paste || history)) this.later.push({ then: clip, typed: "" });
+          else if (clip) this.asked.typed += clip.text.replace(/\r\n?/g, "\n");
+          return true;
+        }
+        const around = view.state.selection.$from.marks();
+        const inCode = clip?.html && fluidSchema.marks.code.isInSet(around);
+        if (clip && (inCode || !isLineOfText(slice, clip, around))) {
+          this.paste(clip);
+          return true;
+        }
         if (slice.size) this.afterSelected();
         return false;
       },
       handleTextInput: (view, from, to, text) => {
         const underscored = this.underscored;
         this.underscored = null;
-        if (this.fence) {
-          this.fence.typed += text;
+        if (this.asked) {
+          this.keep((typed) => typed + text);
           return true;
         }
         if (this.afterSelected()) {
@@ -894,30 +957,59 @@ export class FluidEditor {
   /**
    * While a component or a code block is made the text may not be editable
    * for a moment (the note's code is checked again), and the browser then
-   * types nowhere: the keys pressed are kept, as `fence` keeps those the text
+   * types nowhere: the keys pressed are kept, as `asked` keeps those the text
    * still takes. Chromium also takes the focus from text that is not editable
    * when it draws, and leaves it on the page once the text is editable again.
    */
   private keepKey = (event: KeyboardEvent) => {
-    if (!(this.fence || this.codeTyped !== null || this.kept !== null) || event.isComposing || event.ctrlKey || event.metaKey) return;
+    if (!(this.asked || this.codeTyped !== null || this.kept !== null) || event.isComposing || event.ctrlKey || event.metaKey) return;
     const focused = document.activeElement;
     if (focused === this.view.dom ? this.view.editable : focused && focused !== document.body) return;
     const typed = event.key === "Enter" ? "\n" : event.key.length === 1 ? event.key : "";
     if (!typed && event.key !== "Backspace") return;
     event.preventDefault();
-    const change = (text: string) => (typed ? text + typed : text.slice(0, -1));
-    if (this.fence) this.fence.typed = change(this.fence.typed);
-    else if (this.codeTyped !== null) this.codeTyped = change(this.codeTyped);
-    else this.kept = change(this.kept ?? "");
+    this.keep((text) => (typed ? text + typed : text.slice(0, -1)));
   };
 
-  /** Type what was kept, each key as it would have been: on the line after the component, or after the typed text the parent left as it was. */
+  /** Change what is kept of what was typed: after the last paste or undo that waits, if one does. */
+  private keep(change: (typed: string) => string) {
+    const last = this.later.at(-1) ?? this.asked;
+    if (last) last.typed = change(last.typed);
+    else if (this.codeTyped !== null) this.codeTyped = change(this.codeTyped);
+    else this.kept = change(this.kept ?? "");
+  }
+
+  /**
+   * Type what was kept, each key as it would have been: on the line after the
+   * component, after what was pasted, where undo left the caret, or after the
+   * typed text the parent left as it was. Then comes the paste or the undo
+   * that waited.
+   */
   private typeKept() {
+    if (!this.view.editable) return;
     const keys = this.kept;
-    if (keys === null || !this.view.editable) return;
     this.kept = null;
+    if (keys !== null) this.type(keys);
+    const next = this.asked ? undefined : this.later.shift();
+    if (!next) return;
+    if (typeof next.then !== "string") {
+      this.paste(next.then, next.typed);
+      return;
+    }
+    this.history(next.then);
+    if (this.asked) this.asked.typed = next.typed;
+    else {
+      this.kept = next.typed;
+      this.typeKept();
+    }
+  }
+
+  private type(keys: string) {
     const { view } = this;
     if (document.hasFocus() && document.activeElement === document.body) view.focus();
+    // What was pasted could not be put in: what was typed after it goes after the text it was for.
+    if (keys && !view.state.selection.empty && !(view.state.selection instanceof NodeSelection))
+      view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.selection.$to, -1)));
     for (const key of keys) {
       if (key === "\n") {
         view.someProp("handleKeyDown", (handle) => handle(view, new KeyboardEvent("keydown", { key: "Enter", keyCode: 13 })));
@@ -972,8 +1064,8 @@ export class FluidEditor {
       if (tr.selectionSet) this.leaveLine();
       return;
     }
-    if (this.fence) {
-      // Any other edit (a paste, an input method's) waits for the code block.
+    if (this.asked) {
+      // Any other edit (an input method's) would be of a document that goes.
       this.view.updateState(this.view.state);
       return;
     }
@@ -1166,7 +1258,7 @@ export class FluidEditor {
    * the document cannot be edited.
    */
   openLine(at: number): boolean {
-    if (!this.view.editable || this.fence) return false;
+    if (!this.view.editable || this.asked) return false;
     this.dropBreak();
     const { state } = this.view;
     const { nodeBefore, nodeAfter } = state.doc.resolve(at);
@@ -1364,7 +1456,15 @@ export class FluidEditor {
     return next;
   }
 
-  private history(direction: "undo" | "redo") {
+  private history(direction: Direction) {
+    const { asked } = this;
+    if (asked) {
+      // A key held down asks faster than a long note can show each one.
+      if (!asked.history || asked.typed || this.later.length) this.later.push({ then: direction, typed: "" });
+      else if (asked.sent) this.post({ kind: "fluid-history", epoch: this.epoch, direction });
+      else asked.history.push(direction);
+      return;
+    }
     // Undo takes a held line break out. One typed with Shift+Enter is all it
     // takes back, as the parent never had it; one the edit just sent left on
     // screen goes with that edit, which the note's history takes back.
@@ -1375,7 +1475,7 @@ export class FluidEditor {
     if (line) this.closeLine();
     if (direction === "undo" && (held ? !held.sent : line && !line.clicked)) return;
     this.group++;
-    this.historyPending.push(direction);
+    this.asked = { pos: 0, sent: false, typed: "", history: [direction] };
     this.flush();
   }
 
@@ -1412,7 +1512,7 @@ export class FluidEditor {
 
   /** What `busy` waited for is over: the edits held back go. */
   resume() {
-    if (this.queue.length || this.fence || this.historyPending.length) this.flush();
+    if (this.queue.length || this.asked) this.flush();
   }
 
   /**
@@ -1454,7 +1554,11 @@ export class FluidEditor {
     }
     const tr = state.tr.setMeta("nearest", true);
     for (const step of changeTo(state.doc, next).steps) tr.step(step);
-    if (this.fence) this.fence.pos = mapping.map(this.fence.pos);
+    if (this.asked) this.asked.pos = mapping.map(this.asked.pos);
+    if (this.asked?.paste) {
+      const { clip, from, to, before } = this.asked.paste;
+      this.asked.paste = { clip, from: mapping.map(from), to: mapping.map(to), before: mapSelection(before, mapping) };
+    }
     tr.setSelection(state.selection.map(tr.doc, mapping));
     // A space typed first in bold went outside it: what is typed next is still
     // bold. A link is only what the new document says: an address half changed
@@ -1492,8 +1596,28 @@ export class FluidEditor {
    * is checked first.
    */
   insertComponent(pos: number, element: string, path?: string) {
-    if (this.fence) return;
-    this.fence = { pos, sent: false, typed: "", component: path === undefined ? { element } : { element, path } };
+    if (this.asked) return;
+    this.asked = { pos, sent: false, typed: "", component: path === undefined ? { element } : { element, path } };
+    this.group++;
+    this.flush();
+  }
+
+  /**
+   * Ask the parent to put a paste in place of the selection: Markdown, rich
+   * text, code or several lines, which it reads into the note
+   * (src/features/rendered/paste.ts). As for a typed code fence, every
+   * earlier edit is checked first.
+   */
+  private paste(clip: Clip, typed = "") {
+    this.afterSelected();
+    const held = this.heldBreak(), line = this.heldLine();
+    // The note has no empty line there, nor one after a held line break:
+    // what is pasted goes where the line is, and under that paragraph.
+    const before = held?.before ?? line?.before ?? selectionOf(this.view.state);
+    if (held) this.dropBreak();
+    const { $from, from, to } = this.view.state.selection;
+    const at = held ? $from.after() : line?.pos;
+    this.asked = { pos: at ?? from, sent: false, typed, paste: { clip, from: at ?? from, to: at ?? to, before } };
     this.group++;
     this.flush();
   }
@@ -1513,8 +1637,9 @@ export class FluidEditor {
   }
 
   private flush() {
-    if (this.inFlight || this.epoch < 0) return;
-    if (this.busy() && (this.queue.length || this.historyPending.length || (this.fence && !this.fence.sent))) return;
+    const { asked } = this;
+    if (this.inFlight || this.epoch < 0 || asked?.sent) return;
+    if (this.busy() && (this.queue.length || asked)) return;
     const next = this.queue.shift();
     if (next) {
       const { doc, ...edit } = next;
@@ -1527,17 +1652,16 @@ export class FluidEditor {
         operation: ++this.operation,
         ...edit,
       });
-    } else if (this.fence && !this.fence.sent) {
-      // Every earlier edit is checked, so the parent has this paragraph too.
-      this.fence.sent = true;
-      this.post({ kind: "fluid-pending", pending: false });
-      const { pos, component } = this.fence;
-      this.post(component ? { kind: "fluid-component", epoch: this.epoch, pos, ...component } : { kind: "fluid-code-fence", epoch: this.epoch, pos });
-    } else if (this.historyPending.length) {
-      const directions = this.historyPending;
-      this.historyPending = [];
-      this.post({ kind: "fluid-pending", pending: false });
-      for (const direction of directions) this.post({ kind: "fluid-history", epoch: this.epoch, direction });
+    } else if (asked) {
+      // Every earlier edit is checked, so the parent has this document too.
+      asked.sent = true;
+      const { pos, component, paste, history } = asked;
+      this.post({ kind: "fluid-pending", pending: paste !== undefined || history !== undefined });
+      if (paste) {
+        const { clip, ...place } = paste;
+        this.post({ kind: "fluid-paste", epoch: this.epoch, ...place, ...clip });
+      } else if (history) for (const direction of history) this.post({ kind: "fluid-history", epoch: this.epoch, direction });
+      else this.post(component ? { kind: "fluid-component", epoch: this.epoch, pos, ...component } : { kind: "fluid-code-fence", epoch: this.epoch, pos });
     } else {
       this.post({ kind: "fluid-pending", pending: false });
     }
@@ -1559,7 +1683,7 @@ export class FluidEditor {
     this.session = message.session;
     this.revision = message.revision;
     const preparing = "preparing" in message && message.preparing === true;
-    const waiting = this.queue.length > 0 || this.historyPending.length > 0 || (this.fence !== null && !this.fence.sent);
+    const waiting = this.queue.length > 0 || (this.asked !== null && !this.asked.sent);
     if (reset && "own" in message && message.own && waiting && !this.inFlight && !fluid.selection) {
       // Typed while the text of a table or a component was on its way.
       this.epoch = fluid.epoch;
@@ -1570,17 +1694,21 @@ export class FluidEditor {
       this.settleRender(preparing);
       return;
     }
-    // The new document has the block, if the parent made one.
-    const made = reset ? this.fence : null;
+    // The new document has what was asked for, if the parent made it.
+    let made = reset ? this.asked : null;
     if (reset) {
-      this.fence = null;
+      this.asked = null;
+      if (made?.paste && !fluid.answersPaste) {
+        // Another change came first: the paste goes into this document.
+        this.later.unshift({ then: made.paste.clip, typed: made.typed });
+        made = null;
+      }
       this.epoch = fluid.epoch;
       this.operation = fluid.operation;
       this.inFlight = false;
       this.sent = null;
       this.queue = [];
       this.base = null;
-      this.historyPending = [];
       this.group++;
       const doc = fluidSchema.nodeFromJSON(fluid.doc);
       const line = fluid.selection ? null : this.heldLine();
@@ -1599,10 +1727,13 @@ export class FluidEditor {
           Math.max(0, Math.min(value, doc.content.size));
         // A selected drawing or table stays selected: what is typed goes after it.
         const was = !fluid.selection && previous.selection instanceof NodeSelection ? previous.selection.node : null;
-        const at = clamp(Math.min(selection.anchor, map(previous.selection.from)));
+        // So is one the parent selects whole, as a drawing just pasted.
+        const whole = fluid.selection && doc.nodeAt(clamp(selection.anchor));
+        const selects = whole && whole.isBlock && whole.isAtom && selection.head === selection.anchor + whole.nodeSize;
+        const at = selects ? selection.anchor : clamp(Math.min(selection.anchor, map(previous.selection.from)));
         state = state.apply(
           state.tr.setSelection(
-            was && doc.nodeAt(at)?.type === was.type
+            selects || (was && doc.nodeAt(at)?.type === was.type)
               ? NodeSelection.create(doc, at)
               : TextSelection.between(
                   doc.resolve(clamp(selection.anchor)),
@@ -1629,7 +1760,7 @@ export class FluidEditor {
   }
 
   /** The document is taken: the rest of the page follows it, and the edits waiting go on. */
-  private settleRender(preparing: boolean, made: FluidEditor["fence"] = null, preserveSelection = true) {
+  private settleRender(preparing: boolean, made: Asked | null = null, preserveSelection = true) {
     // The render may have changed whether the document is read-only. While a
     // newer version is prepared it is, for a moment: an open line stays, and
     // keys pressed meanwhile are kept (`keepKey`).
@@ -1647,11 +1778,13 @@ export class FluidEditor {
         box.disabled = !this.view.editable;
     }
     this.post({ kind: "rendered" });
-    this.flush();
-    if (!preserveSelection) this.kept = this.codeTyped = null;
-    else if (made?.component) this.kept = made.typed;
+    if (!preserveSelection) {
+      this.kept = this.codeTyped = null;
+      this.later = [];
+    } else if (made && (made.component || made.paste || made.history)) this.kept = made.typed;
     else if (made) this.codeTyped = made.typed;
     this.typeKept();
+    this.flush();
     // The code block's editor opens as the page renders, which follows at once.
     if (this.codeTyped !== null) window.setTimeout(() => this.typeUntakenCode());
   }
@@ -1663,7 +1796,7 @@ export class FluidEditor {
 
   /** Source boundary metadata describes only edits the parent has confirmed. */
   get hasPendingEdits(): boolean {
-    return this.inFlight || this.queue.length > 0 || this.fence !== null || this.heldBreak() !== null;
+    return this.inFlight || this.queue.length > 0 || this.asked !== null || this.heldBreak() !== null;
   }
 
   /** Mark commented text: every mark is replaced. */

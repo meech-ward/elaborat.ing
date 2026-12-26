@@ -400,6 +400,7 @@ describe('staleChildMessage', () => {
       'fluid-history': 'history',
       'fluid-code-fence': 'lost-edit',
       'fluid-component': 'lost-edit',
+      'fluid-paste': 'lost-edit',
       'prose-enter': 'lost-edit',
       'block-edit': 'lost-edit',
       'insert-block': 'lost-edit',

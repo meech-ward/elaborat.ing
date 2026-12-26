@@ -51,7 +51,8 @@ export async function recordFrameMessages(page: Page) {
         const port = this.port1
         port.addEventListener("message", (event) => {
           const data = event.data
-          if (window.transactionGate.enabled && (window.transactionGate.everything || data?.kind === "fluid-transaction")) {
+          // Only what a frame says: React's scheduler has a channel of its own.
+          if (window.transactionGate.enabled && (data?.kind === "fluid-transaction" || (window.transactionGate.everything && typeof data?.kind === "string"))) {
             event.stopImmediatePropagation()
             window.transactionGate.held.push({ port, data })
             return
@@ -91,16 +92,19 @@ export async function revision(page: Page): Promise<Revision> {
   return page.evaluate(() => window.frameMessages.filter((message) => message.kind === "rendered").at(-1) as Revision)
 }
 
-/** Paste plain text where the keyboard is in an element of the frame. */
-export const pasteText = (target: Locator, text: string) =>
-  target.evaluate((element, text) => {
+/** Paste what a page or an app puts on the clipboard, by type, where the keyboard is in an element of the frame. */
+export const paste = (target: Locator, clip: Record<string, string>) =>
+  target.evaluate((element, clip) => {
     const clipboard = new DataTransfer()
-    clipboard.setData("text/plain", text)
+    for (const [type, data] of Object.entries(clip)) clipboard.setData(type, data)
     const event = new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: clipboard })
     // Firefox leaves the data out of an event a page makes.
     Object.defineProperty(event, "clipboardData", { value: clipboard })
     element.dispatchEvent(event)
-  }, text)
+  }, clip)
+
+/** Paste plain text where the keyboard is in an element of the frame. */
+export const pasteText = (target: Locator, text: string) => paste(target, { "text/plain": text })
 
 /** Wait for the frame to acknowledge a revision newer than `mark` in the same session. */
 export async function accepted(page: Page, mark: Revision) {

@@ -380,15 +380,41 @@ function following(doc: PMNode, position: number, paste: Paste): Proposal {
   return { read: new Transform(doc).insert(at, read).doc, written: new Transform(doc).insert(at, written).doc, end: endOf(paste.blocks.at(-1)!) };
 }
 
-/** What a paste made of the note, and where writing goes on in it: at `position`, or with the block there selected. */
-export type Pasted = { patches: SourcePatch[]; text: string; projection: FluidProjection; position: number; selected: boolean };
+/** The parts of `doc` that are more than paragraphs of text: kinds of blocks, and formatting. */
+export function markdownIn(doc: PMNode, sources: ReadonlyMap<string, string>): Set<string> {
+  const found = new Set<string>();
+  withoutAddresses(doc).descendants((node) => {
+    const source = node.attrs.id === undefined ? undefined : (sources.get(node.attrs.id) ?? "");
+    if (source !== undefined) found.add(/^\s*\|/.test(source) ? "table" : /^\s*(?:`{3}|~{3})/.test(source) ? "code block" : "component");
+    else if (node.type === list_item && node.attrs.checked !== null) found.add("task");
+    else if (!node.isText && node.type !== paragraph && node.type !== list_item) found.add(node.type.name);
+    for (const mark of node.marks) found.add(mark.type.name);
+  });
+  return found;
+}
+
+/** What `text` holds when it is read as Markdown a note of this format can have, or null when it cannot be. */
+export async function readMarkdown(text: string, { format, components }: FluidProjection, project = projectFluidSource): Promise<{ doc: PMNode; found: Set<string> } | null> {
+  const source = noteSource(tidy(text), format, components.catalog);
+  if (!source) return null;
+  try {
+    const { doc, mapping } = await project(source, format, components);
+    return { doc, found: markdownIn(doc, new Map(mapping.nodes.flatMap(({ node, copy }) => (copy === undefined ? [] : [[node.attrs.id, copy]])))) };
+  } catch {
+    return null;
+  }
+}
+
+/** What a paste made of the note, and where writing goes on in it: at the end of what came in, or with its last block selected. */
+export type Pasted = { patches: SourcePatch[]; text: string; projection: FluidProjection; selection: { anchor: number; head: number } };
 
 /**
  * Markdown pasted into the rendered note, in place of what is between `from`
  * and `to`: headings, lists, tables, code and formatting come in as what they
  * are, with their source as it was copied. Text with no Markdown in it is a
- * paragraph for each line, unless it is known to be Markdown (`markdown`).
- * What would run in an MDX note is text there.
+ * paragraph for each line, unless it is known to be Markdown (`as`), and so is
+ * text that is to stay as it is ("text"). What would run in an MDX note is
+ * text there.
  *
  * Each way to write it is read back, and the first in which the rest of the
  * note and all that was pasted read as they should is taken.
@@ -398,7 +424,7 @@ export async function pasteMarkdown(
   projection: FluidProjection,
   { from, to }: { from: number; to: number },
   text: string,
-  markdown = false,
+  as: "markdown" | "text" | "either" = "either",
   project: typeof projectFluidSource = projectFluidSource,
 ): Promise<Pasted> {
   if (snapshot.text !== projection.text || snapshot.format !== projection.format) throw new Error("Stale source projection");
@@ -418,8 +444,8 @@ export async function pasteMarkdown(
   const inline = async (content: Fragment): Promise<Pasted> => {
     const step = new ReplaceStep(from, to, new Slice(content, 0, 0));
     const next = await prepareFluidTransaction(snapshot, projection, [step.toJSON()], undefined, project);
-    const position = from + content.size;
-    return { patches: next.patches, text: next.text, projection: next.projection, position: next.nearest?.(position) ?? position, selected: false };
+    const end = from + content.size, at = next.nearest?.(end) ?? end;
+    return { patches: next.patches, text: next.text, projection: next.projection, selection: { anchor: at, head: at } };
   };
   // In code, all of it is code.
   if (code.isInSet(around)) return inline(Fragment.from(fluidSchema.text(tidied.replace(/\s*\n\s*/g, " "), around)));
@@ -432,7 +458,8 @@ export async function pasteMarkdown(
       if (exact ? !one.eq(two) : !sameBlocks(one, two)) return null;
       const { node: last, offset } = proposal.end;
       const { node, pos } = blocksIn(made.doc)[blocksIn(proposal.read).findIndex(({ node }) => node === last)];
-      return { patches: [patch], text: next.text, projection: made, position: offset === null ? pos : pos + 1 + Math.min(offset, node.content.size), selected: offset === null };
+      const at = pos + 1 + Math.min(offset ?? 0, node.content.size);
+      return { patches: [patch], text: next.text, projection: made, selection: offset === null ? { anchor: pos, head: pos + node.nodeSize } : { anchor: at, head: at } };
     };
     // Into a note with nothing in it, all of it goes as it is, with what only Source shows.
     if (!projection.text.replace("\ufeff", "").trim()) {
@@ -450,11 +477,14 @@ export async function pasteMarkdown(
       }
     const base = new Transform(doc);
     if (from < to) base.deleteRange(from, to);
-    const position = base.mapping.map(from);
+    // With all of the note selected, what is left is the empty line to paste on.
+    const position = from < to && base.doc.childCount === 1 && base.doc.firstChild!.type === paragraph && !base.doc.firstChild!.content.size ? 1 : base.mapping.map(from);
     const hints: Array<[Writing, boolean]> = [[{ plain: true }, false], [{}, false], [{ afresh: true }, false], [{}, true]];
+    // Lines of text are written as typed text is: only what was copied as Markdown has its own source.
+    const sources = lines ? (["none", "all", "blocks"] as const) : (["all", "blocks", "none"] as const);
     for (const place of [placed, ...(base.doc.resolve(position).depth ? [following] : [])])
       for (const exact of [true, false])
-        for (const raw of ["all", "blocks", "none"] as const)
+        for (const raw of sources)
           for (const [hint, separate] of hints)
             try {
               const paste = new Paste(pasted, lines, raw);
@@ -469,9 +499,9 @@ export async function pasteMarkdown(
   };
 
   // As Markdown, or as lines of text when it has none, or no way to write it here.
-  const source = noteSource(tidied, format, components.catalog);
+  const source = as === "text" ? null : noteSource(tidied, format, components.catalog);
   const pasted = source === null ? null : await read(source).catch(() => null);
-  const made = pasted && (markdown || !isPlain(pasted.doc)) ? await put(pasted, false) : null;
+  const made = pasted && (as === "markdown" || !isPlain(pasted.doc)) ? await put(pasted, false) : null;
   const lines = () => tidied.split(/\s*\n\s*/).map((line) => lineSource(line.trim(), format)).join("\n\n");
   const result = made ?? (await put(await read(lines()), true));
   if (!result) throw failure;

@@ -12,6 +12,8 @@ export const REFUSAL = {
     "This part of the note comes from code or isn't shown here, so it can't be changed in Rendered. Change it in Source.",
   /** The note changed (an agent's save, an edit in Source) before the edit was written. */
   stale: "The note changed while you were typing, so this change was undone. Try again.",
+  /** The note changed while what was pasted was read. */
+  stalePaste: "The note changed while you were pasting. Paste again.",
 } as const;
 
 /** The plain sentence for a refused edit's `reason`. */

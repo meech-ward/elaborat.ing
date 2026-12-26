@@ -4,15 +4,16 @@ import { fluidPositionForSourceOffset, fluidSourceOffsetForPosition, projectFlui
 import { pasteMarkdown } from "./pasteMarkdown";
 
 /** Pastes into `note` at its "|", or over what is between two of them. The result has "|" where writing goes on, or "¦" after the block that is selected. */
-async function paste(note: string, text: string, format: DocumentFormat, markdown?: boolean): Promise<string> {
+async function paste(note: string, text: string, format: DocumentFormat, as?: "markdown" | "text"): Promise<string> {
   const [before, over, after] = note.split("|");
   const source = after === undefined ? before + over : before + over + after;
   const projection = await projectFluidSource(source, format);
   const place = (offset: number) => fluidPositionForSourceOffset(projection, offset)!;
   const from = place(before.length), to = after === undefined ? from : place(before.length + over.length);
-  const made = await pasteMarkdown({ text: source, format, revision: 1 }, projection, { from, to }, text, markdown);
-  const node = made.selected && made.projection.doc.nodeAt(made.position);
-  const at = node ? made.projection.mapping.nodes.find((entry) => entry.node === node)!.to : fluidSourceOffsetForPosition(made.projection, made.position)!;
+  const made = await pasteMarkdown({ text: source, format, revision: 1 }, projection, { from, to }, text, as);
+  const { anchor, head } = made.selection;
+  const node = head > anchor && made.projection.doc.nodeAt(anchor);
+  const at = node ? made.projection.mapping.nodes.find((entry) => entry.node === node)!.to : fluidSourceOffsetForPosition(made.projection, anchor)!;
   return `${made.text.slice(0, at)}${node ? "¦" : "|"}${made.text.slice(at)}`;
 }
 
@@ -78,7 +79,7 @@ test.each([
 
 test("what is known to be Markdown is read as it even with none in it", async () => {
   expect(await paste("|\n", "one\ntwo \\* three", "mdx")).toBe("one\n\ntwo \\\\* three|\n");
-  expect(await paste("|\n", "one\ntwo \\* three", "mdx", true)).toBe("one\ntwo \\* three|\n");
+  expect(await paste("|\n", "one\ntwo \\* three", "mdx", "markdown")).toBe("one\ntwo \\* three|\n");
 });
 
 test("frontmatter and code of the note stay, and those of the copied text come only into an empty note", async () => {

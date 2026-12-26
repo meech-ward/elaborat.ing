@@ -1362,15 +1362,15 @@ function inlinePatch(
     sourceTo = emptyRoot.to;
     insert += "\n\n";
   }
-  // A byte order mark alone is not a block to separate from.
-  const before = projection.text.slice(0, start.raw).replace(/^﻿/, "");
-  if (
-    emptyRoot &&
-    before !== "" &&
-    !/(?:\r?\n){2}[ \t]*$/.test(before)
-  ) {
-    insert = "\n\n" + insert;
-    lead += 2;
+  const before = projection.text.slice(0, start.raw);
+  const blankNote = emptyRoot && insert ? blankLinesOnly(projection.text) : null;
+  if (blankNote) {
+    ({ from: sourceFrom, to: sourceTo } = blankNote);
+    insert += blankNote.end;
+  } else if (emptyRoot && !/(?:\r?\n){2}[ \t]*$/.test(before)) {
+    const space = before.replace("\ufeff", "") ? (/\n[ \t]*$/.test(before) ? "\n" : "\n\n") : "";
+    insert = space + insert;
+    lead += space.length;
   }
   const patch = {
     from: sourceFrom,
@@ -2365,6 +2365,8 @@ export function structuralPatch(
   assertRenderedBetween(projection, affected[0].pos, affected.at(-1)!.end);
   const chunks = blockSources(projection, next, content, prefix, oldEnd, style, hint);
   if (!projection.text.slice(0, affected[0].from).trim()) chunks[0] = opening(chunks[0]);
+  const blankNote = content.content.every(isBlank) ? null : blankLinesOnly(projection.text);
+  if (blankNote) return { from: blankNote.from, to: blankNote.to, insert: chunks.join("\n\n") + blankNote.end, expected: projection.text.slice(blankNote.from) };
   const from = affected[0].from,
     to = affected.at(-1)!.to;
   // The space `plainStart` puts first is not put there again.
@@ -2395,6 +2397,12 @@ export function structuralPatch(
     insert,
     expected: projection.text.slice(from, to),
   };
+}
+
+/** What the first text of a note with nothing in it takes the place of: all its blank lines, but for the last line's end. */
+function blankLinesOnly(text: string): { from: number; to: number; end: string } | null {
+  const from = text.startsWith("\ufeff") ? 1 : 0;
+  return text.slice(from).trim() ? null : { from, to: text.length, end: text.includes("\n") ? "\n" : "" };
 }
 
 /**
