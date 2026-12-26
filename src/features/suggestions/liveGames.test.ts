@@ -23,8 +23,7 @@ const random = (below: number) => Math.floor(Math.random() * below)
 const PEOPLE = { ada: "owner", bob: "editor", cat: "commenter", dan: "commenter" } as const
 type Name = keyof typeof PEOPLE
 const never = () => new Promise<never>(() => {})
-const BASE = Array.from({ length: 24 }, (_, n) => `Paragraph ${n} says word${n}a and word${n}b, then word${n}c.\n`).join("\n")
-const WORD = () => `word${random(24)}${"abc"[random(3)]}`
+const noteOf = (paragraphs: number) => Array.from({ length: paragraphs }, (_, n) => `Paragraph ${n} says word${n}a and word${n}b, then word${n}c.\n`).join("\n")
 
 /** What a browser keeps when its page is gone. */
 class Browser {
@@ -135,8 +134,9 @@ class Page {
   }
 }
 
-async function game(speed: number) {
-  const db = new FakeLiveNotes(BASE)
+async function game(speed: number, paragraphs: number) {
+  const db = new FakeLiveNotes(noteOf(paragraphs))
+  const anyWord = () => `word${random(paragraphs)}${"abc"[random(3)]}`
   let now = Date.UTC(2026, 0, 5, 12)
   db.now = () => now
   const ids = Object.fromEntries(Object.keys(PEOPLE).map((name) => [name, crypto.randomUUID()])) as Record<Name, string>
@@ -180,7 +180,7 @@ async function game(speed: number) {
     for (let step = 0; step < 24; step++) {
       const { live, review } = page,
         kind = random(20),
-        at = WORD()
+        at = anyWord()
       let work: Promise<unknown> = Promise.resolve()
       if (page.edits && kind < 7) {
         const from = live.text().indexOf(at),
@@ -243,7 +243,7 @@ async function game(speed: number) {
         db.fold()
       } else if (kind < 8) {
         const token = `typed${n++}q`,
-          at = WORD(),
+          at = anyWord(),
           keys = { action: "edit", project_id: db.projectId, file_id: db.fileId, mutation_id: crypto.randomUUID() }
         const edit = liveRequest({ ...keys, edits: [{ expected: at, insert: `${at} ${token}` }] }, db.deps(ids.ada, "agent"))
         if (
@@ -343,7 +343,9 @@ test("everyone at once: typing, suggesting, deciding, crashes, lost answers and 
   const until = Date.now() + Number(process.env.LIVE_GAMES_MS ?? 2_000)
   const totals: Record<string, number> = { games: 0 }
   do {
-    for (const [name, count] of Object.entries(await game(Math.random() * 2))) totals[name] = (totals[name] ?? 0) + count
+    // In a short note people meet far more often: most faults showed there.
+    const paragraphs = totals.games! % 2 ? 24 : 4
+    for (const [name, count] of Object.entries(await game(Math.random() * 2, paragraphs))) totals[name] = (totals[name] ?? 0) + count
     totals.games!++
   } while (Date.now() < until)
   if (process.env.LIVE_GAMES_MS) console.log(totals)

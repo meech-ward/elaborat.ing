@@ -73,8 +73,10 @@ it before the person has looked again.
 The change signal of a save that holds only typing has `quiet: true`. Nobody
 reads it yet. An app that ignores it pulls the newer text, as after any save.
 
-Not measured yet: how many versions an hour of several people writing makes, and
-that each of them restores to its text.
+On December 26, 2026, a simulated hour of three people writing without a break
+made 7 versions on a local database, and 6 with pauses. With agents, saves by
+hand, accepted suggestions and large deletions in between it made 29. Each version
+restored to its exact text and named exactly the people who typed in it.
 
 ### Counting
 
@@ -301,9 +303,10 @@ requests and answers, reload and save from outside, and everyone must end with
 the same text and every word. `LIVE_GAMES_MS=120000 bun test ./src/features/collaboration`
 plays each of
 the three kinds for two minutes. `liveGames.test.ts` in the suggestions folder
-does the same with suggestions, Accept and Decline, and also checks that no
-suggestion disappears without a decision and that each version names exactly the
-people who typed in it.
+does the same with suggestions, Accept and Decline, in a long note and a short one
+by turns, and also checks that no suggestion disappears without a decision, that
+an accepted one is in the text once and that each version names exactly the people
+who typed in it.
 Two minutes are about 150 of those games. That is too few after a change to
 `liveSession.ts`, `liveReview.ts` or `unsent.ts`: the faults it found last showed
 in one game of a thousand or more. Play for ten minutes in several processes then.
@@ -347,9 +350,11 @@ On December 25, 2026, 104 calls were made to a local database and to the fakes i
 the same order: reading, starting, typing, agent edits, presence, saves, moves,
 deletes, archiving, the switch, and people without access. The answers were the
 same, field by field. The project sync of the app before this change, with its
-own tests, also ran against the new server. That comparison is from before versions of
-typing and live suggestions. The fakes follow the SQL for those, but were not
-compared with a database call by call.
+own tests, also ran against the new server. On December 26, 108 more calls were
+compared the same way, with the same answers: versions of typing, reviews, accepting
+and declining, restoring and undoing. The review and history code of the app before
+this change also worked against that database. It cannot open a version that took
+newer text after its list was loaded, until the list is loaded again.
 
 Not checked yet: the deployed function on a hosted project, real Realtime
 delivery, and phones. The first build's staging results do not count for this one.
