@@ -11,7 +11,7 @@ import { byteLength } from "../project-storage/model"
 import { editorLanguageForPath } from "../workbench/session"
 import type { WorkspaceFileRef } from "../workbench/workspaceStore"
 import type { FileHistoryViewProps } from "./context"
-import { formatHistoryDay, formatHistoryTimestamp, groupVersions, historyAuthorName, HISTORY_TIME_ZONE } from "./grouping"
+import { formatHistoryDay, formatHistoryTimestamp, groupVersions, historyAuthorNames, HISTORY_TIME_ZONE } from "./grouping"
 import { SupabaseFileHistoryRemote, type DeletedFile, type FileHistoryAuthor, type FileHistoryPage, type FileHistoryRemote, type FileVersion, type FileVersionContent } from "./remote"
 import { recoverDeletedVersion, restoreBlocked, restoreVersion } from "./restore"
 
@@ -205,7 +205,7 @@ export function FileHistoryView({ workspace, projectId, path, compact, readOnly,
                     onToggle={event => { const open = event.currentTarget.open; setExpandedSaves(values => toggle(values, version.version, open)) }}
                     className="rounded-tool border border-border">
                     <summary className="cursor-pointer px-3 py-2 focus-visible:outline-2 focus-visible:outline-ring">
-                      <span className="font-semibold">Version {version.version}</span> · {historyAuthorName(version.author_id, authors)} · <time dateTime={version.created_at}>{formatHistoryTimestamp(version.created_at)}</time>
+                      <span className="font-semibold">Version {version.version}</span> · {historyAuthorNames(version, authors)} · <time dateTime={version.created_at}>{formatHistoryTimestamp(version.created_at)}</time>
                     </summary>
                     {expandedSaves.has(version.version) && <div className="flex flex-col gap-3 px-3 pb-3">
                       <p className="m-0 break-all text-xs text-muted-foreground">Saved at {version.path}{version.deleted ? " (deleted)" : ""}</p>

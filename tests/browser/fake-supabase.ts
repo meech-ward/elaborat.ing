@@ -5,6 +5,7 @@ import { FakeProjectServer } from "../../src/features/project-storage/fakeServer
 import { RemoteError } from "../../src/features/project-storage/remote.ts"
 import { FakeAgentChanges } from "./fake-agent-changes.ts"
 import { FakeComments } from "./fake-comments.ts"
+import { FakeLiveServer, liveNotesFor, LostReply } from "./fake-live-notes.ts"
 import { FakeProjectCategories } from "./fake-project-categories.ts"
 import { FakeNoteReviewError, FakeNoteReviews, noteReviewsFor } from "./fake-note-reviews.ts"
 import { inspectImage } from "../../src/features/images/format.ts"
@@ -77,6 +78,8 @@ type Options = {
   unconfirmed?: boolean
   /** The session is over a day old, so a password change needs the emailed code (`otpCode`) first. */
   staleSession?: boolean
+  /** Live editing is switched on. ELABORATING_BROWSER_TEST_LIVE=1 switches it on for every test that does not say. */
+  live?: boolean
 }
 
 /** A passkey the stand-in Auth registered for `person`, with the browser's credential id. */
@@ -100,6 +103,8 @@ export type FakeSupabase = {
   agentChanges: FakeAgentChanges
   /** Database-backed note reviews shared by every page using this server. */
   reviews: FakeNoteReviews
+  /** Live editing, shared by every page using this server; `live.note(project, path)` is one note with its room. */
+  live: FakeLiveServer
   requests: Request[]
   /** Requests refused while offline. */
   refused: Request[]
@@ -113,6 +118,7 @@ export type FakeSupabase = {
   accountDeleted: boolean
   /** Push a change signal for a project over Realtime. */
   signal(projectId: string, revision: number): void
+  liveSignal(fileId: string, event?: string, payload?: object): void
   /** The Realtime topics the page has left, such as `realtime:project:<id>`. */
   left: string[]
   /** A new pass for the app in a chat's panel, as the MCP server mints one for `person`; redeem_panel_pass takes it once. */
@@ -138,6 +144,7 @@ export async function fakeSupabase(page: Page, options: Options = {}): Promise<F
     categories: new FakeProjectCategories(server),
     agentChanges: new FakeAgentChanges(server),
     reviews: noteReviewsFor(server),
+    live: liveNotesFor(server),
     requests: [],
     refused: [],
     passkeys: [],
@@ -155,7 +162,12 @@ export async function fakeSupabase(page: Page, options: Options = {}): Promise<F
         socket.send(JSON.stringify([null, null, `realtime:project:${projectId}`, "broadcast", { type: "broadcast", event: "changed", payload: { revision } }]))
       }
     },
+    liveSignal(fileId, event = "changed", payload = {}) {
+      for (const socket of sockets) socket.send(JSON.stringify([null, null, `realtime:live:${fileId}`, "broadcast", { type: "broadcast", event, payload }]))
+    },
   }
+  if (options.live ?? process.env.ELABORATING_BROWSER_TEST_LIVE === "1") fake.live.enabled = true
+  fake.live.pages.push(fake)
   const json = (route: Route, body: unknown, status = 200) =>
     route.fulfill({ status, headers: CORS, contentType: "application/json", body: JSON.stringify(body) })
 
@@ -325,6 +337,15 @@ export async function fakeSupabase(page: Page, options: Options = {}): Promise<F
       if (rpc === "rename_project") return answer(route, () => remote.renameProject(body.project_id, body.title))
       if (rpc === "save_files") return answer(route, () => remote.saveFiles(body.project_id, body.mutation_id, body.changes))
       if (FakeNoteReviews.handles(rpc)) return answer(route, () => fake.reviews.call(person.id, rpc, body))
+      if (FakeLiveServer.handles(rpc)) {
+        try {
+          return await json(route, await fake.live.rpc(person.id, rpc, body))
+        } catch (error) {
+          const { code, message, details } = error as { code?: string; message: string; details?: string | null }
+          if (!code) throw error
+          return json(route, { code, message, details, hint: null }, code === "42501" ? 403 : 400)
+        }
+      }
       if (rpc === "read_image_upload") return answer(route, async () => {
         const status = await remote.imageUploadStatus!(body.project_id, body.asset_id)
         return body.include_status ? status : status.status === "available" ? status.asset : null
@@ -378,6 +399,16 @@ export async function fakeSupabase(page: Page, options: Options = {}): Promise<F
       } catch (error) {
         if (!(error instanceof RemoteError)) throw error
         return json(route, { message: error.message }, errorStatus[error.kind])
+      }
+    }
+
+    if (path === "/functions/v1/live-notes") {
+      try {
+        return await json(route, await fake.live.request(person.id, request.postDataJSON()))
+      } catch (error) {
+        if (error instanceof LostReply) return route.abort("failed")
+        const { status, body } = fake.live.failure(error)
+        return json(route, body, status)
       }
     }
 

@@ -4,6 +4,7 @@ import { z } from 'npm:zod@4.4.3'
 import { noteSyntaxProblems, withSyntaxAdvice } from './noteSyntax.ts'
 import { completeFile, DrawError } from './drawingCompletion.ts'
 import { errorResult, jsonResult, runtimeErrorResult } from './result.ts'
+import { type Change, isNote, saveClient, saveMerging, textsNow } from './saveMerging.ts'
 import type { ToolContext } from './types.ts'
 
 // Tools for working in the signed-in user's projects. Every call goes through
@@ -69,16 +70,15 @@ export function registerProjectTools(server: McpServer, context: ToolContext): v
   const { supabase } = context
 
   /** Saves, and says which of the notes in it (`written`) will not render: a save is never refused for that. */
-  const save = async (id: string, changes: unknown[], mutation?: string, written: { path: string; content: string }[] = []) => {
-    const result = await rpc('save_files', {
-      project_id: id,
-      mutation_id: mutation ?? crypto.randomUUID(),
-      changes,
-    })
-    const saved = result.structuredContent as { status?: string } | undefined
-    if (saved?.status !== 'saved') return result
-    const problems = noteSyntaxProblems(written)
-    return problems.length ? withSyntaxAdvice(jsonResult({ ...saved, syntax_errors: problems }), problems) : result
+  const save = async (id: string, changes: Change[], mutation?: string, written: { path: string; content: string }[] = []) => {
+    try {
+      const saved = await saveMerging(saveClient(supabase, id), changes, mutation)
+      if (saved?.status !== 'saved') return jsonResult(saved)
+      const problems = noteSyntaxProblems(await textsNow(supabase, id, saved.merged ?? [], written))
+      return problems.length ? withSyntaxAdvice(jsonResult({ ...saved, syntax_errors: problems }), problems) : jsonResult(saved)
+    } catch (error) {
+      return runtimeErrorResult(error)
+    }
   }
 
   server.registerTool(
@@ -132,7 +132,7 @@ export function registerProjectTools(server: McpServer, context: ToolContext): v
     'read_file',
     {
       description:
-        'Read one file: text content or image metadata, and its version. Image bytes are not returned.',
+        'Read a file: text content or image metadata, and its version. In a note people are typing in, this includes what they typed so far. Image bytes are not returned.',
       inputSchema: z.object({ project_id: projectId, path }),
       annotations: { title: 'Read file', readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       // update_and_show's card reads the file as saved before the change, to show what stays.
@@ -140,19 +140,30 @@ export function registerProjectTools(server: McpServer, context: ToolContext): v
     },
     async ({ project_id, path }) => {
       try {
-        const { data, error } = await supabase
-          .from('project_files')
-          .select('path, content, kind, asset, version, updated_at')
-          .eq('project_id', project_id)
-          .eq('path', path)
-          .maybeSingle()
-        if (error) throw error
+        const read = async () => {
+          const { data, error } = await supabase
+            .from('project_files')
+            .select('id, path, content, kind, asset, version, updated_at')
+            .eq('project_id', project_id)
+            .eq('path', path)
+            .maybeSingle()
+          if (error) throw error
+          return data
+        }
+        let data = await read()
+        if (data && isNote(path)) {
+          // What people typed a moment ago is saved as a version first, so this is the text they see.
+          // Reading works without it: the text is then at most two minutes old.
+          const { data: saved } = await supabase.rpc('save_live_note', { project_id, file_id: data.id })
+          if (saved && saved.version !== data.version) data = await read()
+        }
         if (!data) return errorResult(`No file at ${path} in this project. Use list_files to see what exists.`)
-        if (data.kind === 'image') {
-          const { content: _content, ...metadata } = data
+        const { id: _id, ...file } = data
+        if (file.kind === 'image') {
+          const { content: _content, ...metadata } = file
           return jsonResult(metadata)
         }
-        return jsonResult(data)
+        return jsonResult(file)
       } catch (error) {
         return runtimeErrorResult(error)
       }
@@ -185,7 +196,9 @@ export function registerProjectTools(server: McpServer, context: ToolContext): v
       description:
         'Create or replace one text file. Existing image files cannot be overwritten as text. ' +
         'An omitted base_version creates a new file; replacing an existing file requires its current version. ' +
-        'A stale base_version returns a conflict without saving changes.',
+        'A stale base_version returns a conflict without saving changes. ' +
+        'The exception is a note people are typing in: what they changed since base_version is kept beside the new content, ' +
+        'merged in the result names the note, and only a passage changed on both sides is a conflict.',
       inputSchema: z.object({
         project_id: projectId,
         path,
@@ -216,7 +229,8 @@ export function registerProjectTools(server: McpServer, context: ToolContext): v
         'Apply several changes to a project at once. Either every change is saved or none is. ' +
         'Each change is {"op":"put","path","content","base_version"?}, {"op":"delete","path","base_version"}, ' +
         '{"op":"move","path","to","base_version"}, {"op":"mkdir","path"} or {"op":"rmdir","path"}. ' +
-        'Related files, such as a D2 diagram and its generated canvas, can change in the same atomic save.',
+        'Related files, such as a D2 diagram and its generated canvas, can change in the same atomic save. ' +
+        'A stale base_version is a conflict. In a note people are typing in, what they changed since base_version is kept instead, and merged names the note.',
       inputSchema: z.object({
         project_id: projectId,
         changes: z
@@ -252,7 +266,7 @@ export function registerProjectTools(server: McpServer, context: ToolContext): v
   server.registerTool(
     'move_file',
     {
-      description: 'Move or rename a file at its current version. A stale base_version returns a conflict without moving it.',
+      description: 'Move or rename a file at its current version. A stale base_version returns a conflict without moving it. A note people are typing in moves with what they typed.',
       inputSchema: z.object({ project_id: projectId, path, to: path, base_version: baseVersion, mutation_id: mutationId }),
       annotations: { title: 'Move file', readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },

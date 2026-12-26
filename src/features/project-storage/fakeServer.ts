@@ -33,6 +33,20 @@ type ServerProject = {
   members: Map<string, { role: MemberRole; invitedAt: string; acceptedAt: string | null }>
 }
 
+/** What save_files does for a note people type in live, whose newest text is in its room (live_notes.sql). */
+export interface LiveRoomRules {
+  /** Live editing is on and the note has a room. */
+  readonly open: boolean
+  /** Make what was typed so far a version. */
+  saveLive(): void
+  /** The file got another name and kept its text. */
+  moved(from: number): void
+  /** The file was deleted or became an image. */
+  end(): void
+  /** The file has a new version: tell everyone who has the note open. */
+  saved(version: number): void
+}
+
 const ancestors = (path: string) => {
   const parts = path.split("/")
   return parts.slice(0, -1).map((_, index) => parts.slice(0, index + 1).join("/"))
@@ -55,6 +69,8 @@ export class FakeProjectServer {
   readonly names = new Map<string, string>()
   /** Who last changed each file, by file id, as `project_files.updated_by` holds it. */
   readonly editors = new Map<string, string>()
+  /** The rooms of live notes, by file id. Tests add them. */
+  readonly live = new Map<string, LiveRoomRules>()
   /** Projects deleted while each person was in them, by person, as `deleted_projects` holds them. */
   readonly deletions = new Map<string, Set<string>>()
 
@@ -293,6 +309,7 @@ export class FakeProjectServer {
   private setArchived(user: string, projectId: string, archived: boolean): RemoteProject {
     const project = this.editable(user, projectId)
     if ((project.archivedAt !== null) !== archived) {
+      if (archived) for (const file of project.files.values()) this.live.get(file.id)?.saveLive()
       project.archivedAt = archived ? new Date().toISOString() : null
       project.revision++
     }
@@ -384,9 +401,15 @@ export class FakeProjectServer {
     if (project.archivedAt) throw new RemoteError("archived", "Project is archived")
     if (changes.length < 1 || changes.length > 4096) throw new RemoteError("invalid", "Changes must be a list of 1 to 4096 items")
 
+    for (const change of changes) {
+      const replaces = change.op === "put" || change.op === "asset" || change.op === "delete" || (change.op === "move" && (change.content !== undefined || change.asset_id !== undefined))
+      const file = replaces && project.files.get(change.path)
+      if (file) this.live.get(file.id)?.saveLive()
+    }
     const touched = new Set<string>()
-    const conflicts: Array<{ path: string; base_version: number | null; current: Omit<RemoteFile, "path"> | null }> = []
-    const currentOf = (file: ServerFile | undefined) => (file ? { id: file.id, version: file.version, content: file.content, ...(file.kind === "image" ? { kind: "image" as const, asset_id: file.asset_id, asset: file.asset } : {}) } : null)
+    const conflicts: Array<{ path: string; base_version: number | null; current: (Omit<RemoteFile, "path"> & { live?: boolean }) | null }> = []
+    const currentOf = (file: ServerFile | undefined) => (file ? { id: file.id, version: file.version, content: file.content, kind: file.kind ?? "text", asset_id: file.asset_id ?? null, asset: file.asset ?? null } : null)
+    const liveOf = (file: ServerFile | undefined) => (file && this.live.get(file.id)?.open ? { live: true } : {})
     for (const change of changes) {
       if (!isValidProjectPath(change.path)) throw new RemoteError("invalid", `Invalid path: ${change.path}`)
       if (touched.has(change.path)) throw new RemoteError("invalid", `A save can change each path only once: ${change.path}`)
@@ -395,7 +418,8 @@ export class FakeProjectServer {
         const base = "base_version" in change ? (change.base_version ?? null) : null
         const file = project.files.get(change.path)
         if ((base === null && file) || (base !== null && file?.version !== base)) {
-          conflicts.push({ path: change.path, base_version: base, current: currentOf(file) })
+          const current = currentOf(file)
+          conflicts.push({ path: change.path, base_version: base, current: current && { ...current, ...liveOf(file) } })
         }
       }
       if (change.op === "move") {
@@ -471,6 +495,16 @@ export class FakeProjectServer {
     project.history.push(...history)
     for (const change of applied) if (change.id && change.op !== "delete") this.editors.set(change.id, user)
     project.revision = revision
+    for (const [index, change] of changes.entries()) {
+      const id = applied[index].id
+      const room = id && this.live.get(id)
+      if (!room) continue
+      if (change.op === "delete" || change.op === "asset" || (change.op === "move" && change.asset_id)) room.end()
+      else {
+        if (change.op === "move" && change.content === undefined) room.moved(change.base_version)
+        room.saved(revision)
+      }
+    }
     const result: SaveResult = { status: "saved", project: { id: project.id, revision }, changes: applied }
     project.savedResults.set(mutationId, { user, payload, result })
     return result

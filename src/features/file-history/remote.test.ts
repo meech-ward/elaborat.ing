@@ -36,7 +36,7 @@ function server(rows: FileVersionContent[], respond?: (url: URL) => Response | u
       const chronological = url.searchParams.get("order")?.startsWith("created_at")
       found.sort((a, b) => chronological ? Date.parse(b.created_at) - Date.parse(a.created_at) || b.version - a.version : b.version - a.version)
       found = found.slice(0, Number(url.searchParams.get("limit") ?? found.length))
-      const columns = url.searchParams.get("select")?.split(",") ?? []
+      const columns = url.searchParams.get("select")?.split(",").map(column => column.replace(":file_version_coauthors(user_id)", "")) ?? []
       const selected = found.map(row => Object.fromEntries(columns.map(column => [column, row[column as keyof FileVersionContent]])))
       return Response.json(new Headers(init?.headers).get("Accept")?.includes("vnd.pgrst.object") ? selected[0] ?? null : selected)
     }) as typeof fetch },
@@ -58,6 +58,12 @@ describe("existing immutable file version reads", () => {
     expect(requests[0].searchParams.get("limit")).toBe("100")
     expect(requests[0].searchParams.get("select")?.split(",")).not.toContain("content")
     expect(requests[0].searchParams.get("select")?.split(",")).not.toContain("agent_client_id")
+  })
+
+  test("reads who else typed in a version saved from live editing", async () => {
+    const { remote, requests } = server([row(1), row(2, undefined, { coauthors: [{ user_id: FILE }, { user_id: null }] })])
+    expect((await remote.list(PROJECT, FILE)).versions.map(row => row.coauthors)).toEqual([[{ user_id: FILE }, { user_id: null }], undefined])
+    expect(requests[0].searchParams.get("select")).toContain("coauthors:file_version_coauthors(user_id)")
   })
 
   test("preserves every save across busy days, equal timestamps, moves, deletions, and multiple pages", async () => {

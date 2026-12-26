@@ -79,6 +79,34 @@ create policy "People can read file history in their projects"
   to authenticated
   using (project_id in (select private.readable_project_ids()));
 
+-- Who else wrote a version, when several people typed in a live note before it
+-- was saved (live_notes.sql). `author_id` above is the one who typed last. A
+-- version by one person has no rows here.
+create table public.file_version_coauthors (
+  file_id uuid not null,
+  version bigint not null,
+  -- Counts from 1, in the order they last typed. A deleted account leaves its place empty.
+  place integer not null check (place > 0),
+  project_id uuid not null references public.projects (id) on delete cascade,
+  user_id uuid references auth.users (id) on delete set null,
+  primary key (file_id, version, place),
+  foreign key (file_id, version) references public.file_versions (file_id, version) on delete cascade
+);
+
+create index file_version_coauthors_project_id_idx on public.file_version_coauthors (project_id);
+create index file_version_coauthors_user_id_idx on public.file_version_coauthors (user_id);
+
+alter table public.file_version_coauthors enable row level security;
+
+revoke all on table public.file_version_coauthors from anon, authenticated;
+grant select on table public.file_version_coauthors to authenticated;
+
+create policy "People can read who wrote file versions in their projects"
+  on public.file_version_coauthors
+  for select
+  to authenticated
+  using (project_id in (select private.readable_project_ids()));
+
 -- Folders that exist on their own, such as empty ones. Folders that contain
 -- files exist implicitly through the file paths.
 create table public.project_folders (

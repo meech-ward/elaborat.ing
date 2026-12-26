@@ -79,7 +79,9 @@ export const SaveResult = z.discriminatedUnion("status", [
     conflicts: z.array(z.object({
       path: ProjectPath,
       base_version: z.nullable(Version),
-      current: z.nullable(z.object({ id: z.uuid(), version: Version, content: z.string(), ...imageFields })),
+      current: z.nullable(z.object({ id: z.uuid(), version: Version, content: z.string(), ...imageFields,
+        /** People edit this note together, so both sides' changes can be put together (sync.ts). */
+        live: z.optional(z.boolean()) })),
     })),
   }),
 ])

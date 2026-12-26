@@ -21,6 +21,8 @@ const fields = {
   deleted: z.boolean(),
   author_id: z.nullable(z.uuid()),
   created_at: Timestamp,
+  /** Who else typed in it, when several people wrote in a live note before it was saved. */
+  coauthors: z.optional(z.array(z.object({ user_id: z.nullable(z.uuid()) }))),
 }
 
 export const FileVersion = z.object(fields).check(
@@ -55,7 +57,7 @@ export interface FileHistoryRemote {
 
 // These columns are explicitly granted in files.sql. In particular, selecting
 // * would include agent_client_id, which readers must never receive.
-const COLUMNS = "file_id,version,path,kind,asset,deleted,author_id,created_at"
+const COLUMNS = "file_id,version,path,kind,asset,deleted,author_id,created_at,coauthors:file_version_coauthors(user_id)"
 const PAGE = 100
 type Response = PromiseLike<{ data: unknown; error: { code?: string; message?: string; details?: string | null } | null }>
 

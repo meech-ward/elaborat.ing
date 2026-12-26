@@ -6,7 +6,7 @@ client) working on your projects.
 
 The app is a static site. The core services are Supabase: Auth, Postgres with
 row-level security, Realtime and Edge Functions (`mcp-server`, `embed`,
-`search`, `share`, `delete-account`, `send-events`, `images`). Optional agent
+`search`, `share`, `delete-account`, `send-events`, `images`, `live-notes`). Optional agent
 visual previews use a Cloudflare Worker browser binding; other operations
 work without it. [Architecture](architecture.md)
 explains the design; this page is the steps.
@@ -258,6 +258,10 @@ select vault.create_secret('<the secret key>', 'embed_secret_key');
 -- To change one that exists:
 select vault.update_secret((select id from vault.secrets where name = 'embed_secret_key'), '<new key>');
 ```
+
+**Live editing.** It is installed switched off, and the app's editor does not use it
+yet, so there is nothing to set. [Live notes](live-notes.md#turning-it-on-and-off)
+has the SQL that turns it on and off later.
 
 **Image storage.** `bun scripts/provision-image-bucket.ts` provisions only the
 private `project-images` bucket from `config.toml` using the existing
