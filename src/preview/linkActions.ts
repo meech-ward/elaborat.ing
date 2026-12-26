@@ -1,4 +1,4 @@
-import { Plugin } from "prosemirror-state";
+import { Plugin, TextSelection } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
 import { AddMarkStep } from "prosemirror-transform";
 import { linkRange, typedDestination, type LinkRange } from "../features/rendered/linkRange";
@@ -15,11 +15,28 @@ const APPLE = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAg
 /** Whether a click opens a link at once. */
 export const opensAtOnce = (event: MouseEvent) => (APPLE ? event.metaKey : event.ctrlKey);
 
-/** A click that opens a link selects nothing: ProseMirror would select the paragraph, and the next key replace it. */
+const onLink = (event: MouseEvent) => event.target instanceof Element && event.target.closest("a[href]") !== null;
+
+/**
+ * A click that opens a link selects nothing: ProseMirror would select the
+ * paragraph, and the next key replace it. One with Shift selects up to where it
+ * is, as on any other word: browsers leave that out for a link.
+ */
 export const linkClicks = () =>
   new Plugin({
     props: {
-      handleClick: (_view, _pos, event) => opensAtOnce(event) && event.target instanceof Element && event.target.closest("a[href]") !== null,
+      handleClick: (_view, _pos, event) => opensAtOnce(event) && onLink(event),
+      handleDOMEvents: {
+        mousedown: (view, event) => {
+          if (!event.shiftKey || event.button !== 0 || opensAtOnce(event) || !view.editable || !view.hasFocus() || !onLink(event)) return false;
+          const at = view.posAtCoords({ left: event.clientX, top: event.clientY });
+          if (!at) return false;
+          event.preventDefault();
+          const { doc, selection, tr } = view.state;
+          view.dispatch(tr.setSelection(TextSelection.between(selection.$anchor, doc.resolve(at.pos))));
+          return true;
+        },
+      },
     },
   });
 
@@ -43,18 +60,20 @@ const meet = (a: Box, b: Box) => a.right > b.left && a.left < b.right && a.botto
  * the right that covers no words. Else, in dense text, a line away from the
  * link, where they cover no other link if there is such a place. `taken` is
  * every line of text and every block without text on screen, and `links`
- * every line of a link.
+ * every line of a link. Always in `view`, the part of the frame on screen.
  */
 export function actionsPlace(
   link: Box,
-  { width, height, column, heading, taken, links, view }: { width: number; height: number; column: number; heading: boolean; taken: readonly Box[]; links: readonly Box[]; view: { width: number; height: number } },
+  { width, height, column, heading, taken, links, view }: { width: number; height: number; column: number; heading: boolean; taken: readonly Box[]; links: readonly Box[]; view: { width: number; top: number; bottom: number } },
 ): { left: number; top: number } {
   const middle = (link.top + link.bottom) / 2;
-  if (view.width - column >= width + 2 * GAP) return { left: column + GAP, top: heading ? middle + 16 + GAP : middle - height / 2 };
+  const highest = view.top + GAP;
+  const lowest = view.bottom - height - GAP;
+  const within = (top: number) => Math.max(highest, Math.min(top, lowest));
+  if (view.width - column >= width + 2 * GAP) return { left: column + GAP, top: within(heading ? middle + 16 + GAP : middle - height / 2) };
   const left = Math.max(GAP, view.width - width - GAP);
-  const lowest = view.height - height - GAP;
   const free = (top: number) =>
-    top >= GAP && top <= lowest && Math.abs(top + height / 2 - middle) <= NEAR &&
+    top >= highest && top <= lowest && Math.abs(top + height / 2 - middle) <= NEAR &&
     ![...taken, link].some((box) => box.right + END > left && box.left < left + width && box.bottom + 1 > top && box.top - 1 < top + height);
   const [nearest] = [middle - height / 2, ...taken.flatMap((box) => [box.bottom + 2, box.top - height - 2])]
     .filter(free)
@@ -62,15 +81,32 @@ export function actionsPlace(
   if (nearest !== undefined) return { left, top: nearest };
   const above = link.top - LINE - height;
   const below = link.bottom + LINE;
-  const sides = above < GAP ? [below] : below > lowest ? [above] : [above, below];
+  const sides = above < highest ? [within(below)] : below > lowest ? [above] : [above, below];
   const spots = [left, GAP].flatMap((left) => sides.map((top) => ({ left, top })));
   return spots.find((spot) => !links.some((box) => meet(box, { ...spot, right: spot.left + width, bottom: spot.top + height }))) ?? spots[0];
 }
 
-/** The lines of text on screen, and the blocks the caret cannot go in, such as a drawing. */
-function takenIn(dom: HTMLElement): Box[] {
+const embedded = () => document.documentElement.dataset.embeddedDocument !== undefined;
+
+/**
+ * Tell which part of this frame is on screen. An embedded note's frame is as
+ * tall as its text, and the note around it shows a part, which only the
+ * browser can say: a moment later.
+ */
+function whenSeen(tell: (part: { top: number; bottom: number }) => void) {
+  const whole = { top: 0, bottom: innerHeight };
+  if (!embedded()) return tell(whole);
+  const observer = new IntersectionObserver(([{ intersectionRect: { top, bottom } }]) => {
+    observer.disconnect();
+    tell(bottom > top ? { top, bottom } : whole);
+  });
+  observer.observe(document.documentElement);
+}
+
+/** The lines of text in view, and the blocks the caret cannot go in, such as a drawing. */
+function takenIn(dom: HTMLElement, view: { top: number; bottom: number }): Box[] {
   const island = "[data-fluid-object]";
-  const onScreen = ({ top, bottom }: Box) => bottom > 0 && top < innerHeight;
+  const onScreen = ({ top, bottom }: Box) => bottom > view.top && top < view.bottom;
   const boxes: Box[] = [];
   const range = document.createRange();
   for (const block of dom.children) {
@@ -135,7 +171,8 @@ export function showLinkActions(view: EditorView, link: HTMLAnchorElement, y: nu
   const line = Math.max(0, lines.findIndex((box) => y >= box.top && y <= box.bottom));
   const box = () => link.getClientRects()[line] ?? link.getBoundingClientRect();
   let from = { left: 0, top: 0 };
-  const place = () => {
+  const place = () => whenSeen((seen) => {
+    if (!panel.isConnected) return;
     let block: Element = link;
     while (block.parentElement && block.parentElement !== view.dom) block = block.parentElement;
     const at = box();
@@ -152,19 +189,21 @@ export function showLinkActions(view: EditorView, link: HTMLAnchorElement, y: nu
       height: panel.offsetHeight,
       column,
       heading: link.closest("h1,h2,h3,h4,h5,h6") !== null,
-      taken: takenIn(view.dom),
+      taken: takenIn(view.dom, seen),
       links: [...view.dom.querySelectorAll("a[href]")].flatMap((other) => [...other.getClientRects()]),
-      view: { width: innerWidth, height: innerHeight },
+      view: { width: innerWidth, ...seen },
     });
     from = { left: spot.left, top: spot.top - at.top };
+    panel.style.visibility = "";
     follow();
-  };
+  });
   const follow = () => {
     const at = box();
     if (!link.isConnected || at.bottom < 0 || at.top > innerHeight) return close();
     panel.style.left = `${from.left}px`;
     panel.style.top = `${Math.max(GAP, Math.min(at.top + from.top, innerHeight - panel.offsetHeight - GAP))}px`;
   };
+  panel.style.visibility = "hidden"; // Until it has its place.
   page().append(panel);
   panel.showPopover();
   place();
@@ -244,6 +283,11 @@ function editLink(view: EditorView, range: LinkRange, before: EditorView["state"
   about.textContent = "The link's text is its address, so both change.";
   const problem = document.createElement("p");
   problem.setAttribute("role", "alert");
+  /** Say why not. The dialog is taller with it, and stays whole on screen. */
+  const refuse = (why: string) => {
+    problem.textContent = why;
+    if (embedded()) reveal();
+  };
   const actions = document.createElement("div");
   actions.className = "authoring-actions";
   /**
@@ -270,22 +314,14 @@ function editLink(view: EditorView, range: LinkRange, before: EditorView["state"
     // Left as it was: how it would read, typed anew, does not matter.
     if (input.value === opened) return close();
     const typed = input.value.trim();
-    if (!isDestination(typed)) {
-      problem.textContent = "Enter a file path, heading, email link or web address.";
-      return;
-    }
+    const next = typedDestination(typed);
+    if (!isDestination(next?.href ?? typed)) return refuse("Enter a file path, heading, email link or web address.");
     // The note may have changed since, for example by an agent's edit: the link is where it moved to.
     const { doc, tr } = view.state;
     const now = doc === before ? range : linkRange(doc, mapReadingAnchor(readingAnchor(before, range.from + 1), doc));
-    if (!view.editable || !now?.mark.eq(mark) || doc.textBetween(now.from, now.to) !== words) {
-      problem.textContent = "The note changed. Close this and choose the link again.";
-      return;
-    }
-    const next = typedDestination(typed);
-    if (!next) {
-      problem.textContent = "Enter each email address in full, such as me@example.com, with a comma between two.";
-      return;
-    }
+    if (!view.editable || !now?.mark.eq(mark) || doc.textBetween(now.from, now.to) !== words)
+      return refuse("The note changed. Close this and choose the link again.");
+    if (!next) return refuse("Enter each email address in full, such as me@example.com, with a comma between two.");
     const text = address ? next.text : words;
     const changed = mark.type.create({ href: next.href, title: mark.attrs.title });
     if (address && text !== words) {
@@ -311,27 +347,33 @@ function editLink(view: EditorView, range: LinkRange, before: EditorView["state"
     close();
   });
   dialog.addEventListener("close", close);
+  // A press beside its controls, such as the second of a double click on Edit link, leaves the keyboard in the field.
+  dialog.addEventListener("mousedown", (event) => {
+    if (event.target instanceof Element && !event.target.closest("input,button,label")) event.preventDefault();
+  });
   page().append(dialog);
   // As a dialog closes, the browser gives the keyboard back to what had it, in
   // Firefox with the caret at the text's start, which the editor would take as
   // the person's. So nothing has it here, and `close` alone gives it back.
   view.dom.blur();
-  dialog.showModal();
   // An embedded note's frame is as tall as its text: beside the link, not in the
   // frame's middle, and the frame grows to hold it, also as a message makes it taller.
   const hold = () => {
     if (!dialog.isConnected) return;
     const top = link.isConnected ? Math.round(link.getBoundingClientRect().bottom + GAP) : parseFloat(dialog.style.marginTop);
     dialog.style.marginTop = `${top}px`;
-    document.body.style.minHeight = `${top + dialog.offsetHeight + GAP}px`;
+    if (dialog.open) document.body.style.minHeight = `${top + dialog.offsetHeight + GAP}px`;
   };
+  // In its place before it opens: the browser scrolls to the field that gets the keyboard.
+  if (embedded()) hold();
+  dialog.showModal();
   // After the observer's own turn: the page's height is watched too, and one that changes in it is an error.
   const sized = new ResizeObserver(() => requestAnimationFrame(hold));
   // The frame grows a moment later, and part of the dialog can then be under the window's edge.
   const reveal = () => dialog.scrollIntoView({ block: "nearest" });
   input.focus();
   input.select();
-  if (document.documentElement.dataset.embeddedDocument !== undefined) {
+  if (embedded()) {
     hold();
     sized.observe(dialog);
     window.addEventListener("resize", reveal);

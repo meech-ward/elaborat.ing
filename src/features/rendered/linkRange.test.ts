@@ -71,6 +71,13 @@ test("an email address typed for a link is one, with or without mailto: before i
   expect(typedDestination("www.example.org")).toEqual({ href: "http://www.example.org", text: "www.example.org" })
 })
 
+test("a web address typed without https:// is one, and a file's name is not", () => {
+  for (const typed of ["google.com", "google.com/maps?q=a#b", "en.wikipedia.org/wiki/Link.md", "example.com:8080", "elaborat.ing", "münchen.de"])
+    expect(typedDestination(typed)).toEqual({ href: `https://${typed}`, text: `https://${typed}` })
+  for (const typed of ["plan.md", "plan.md#goals", "my.plan.mdx", "photo.png", "Chart.tsx", "data.json", "notes/example.com", "./example.com", "../a.md", "v1.2", "v1.2/plan.md", "README", "a b.com", ".com", "a..b"])
+    expect(typedDestination(typed)).toEqual({ href: typed, text: typed })
+})
+
 const firstLink = (projection: FluidProjection) => {
   let at = 0
   projection.doc.descendants((node, pos) => {

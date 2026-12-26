@@ -1,7 +1,7 @@
 import { expect, test, type Dialog, type Locator, type Page } from "./fixtures.ts"
 import { fakeSupabase, person, signedIn } from "./fake-supabase.ts"
 import { holdStorage } from "./held-storage.ts"
-import { frameOf, pasteText, press } from "./rendered-support.ts"
+import { frameOf, holdNote, pasteText, press } from "./rendered-support.ts"
 import { APP_URL } from "./urls.ts"
 import { showView } from "./views.ts"
 
@@ -71,30 +71,6 @@ async function write(page: Page, text: string, more: string) {
   // All of it at once: on a slow computer typing key by key can become two undo steps.
   await page.keyboard.insertText(more)
   await expect(line(page, `${text}${more}`)).toBeVisible()
-}
-
-/** Hold the note's newer versions on their way to the frame, until `release`. */
-async function holdNote(page: Page) {
-  await page.addInitScript(() => {
-    if (window !== window.top) return
-    const gate = { closed: false, held: [] as Array<() => void> }
-    Object.assign(window, { gate })
-    const send = MessagePort.prototype.postMessage as (this: MessagePort, ...args: unknown[]) => void
-    MessagePort.prototype.postMessage = function (this: MessagePort, ...args: unknown[]) {
-      if (gate.closed && (args[0] as { kind?: unknown } | null)?.kind === "render") gate.held.push(() => send.apply(this, args))
-      else send.apply(this, args)
-    }
-  })
-  type Gated = Window & { gate: { closed: boolean; held: Array<() => void> } }
-  return {
-    close: () => page.evaluate(() => { (window as unknown as Gated).gate.closed = true }),
-    waiting: () => expect.poll(() => page.evaluate(() => (window as unknown as Gated).gate.held.length)).toBeGreaterThan(0),
-    release: () => page.evaluate(() => {
-      const { gate } = window as unknown as Gated
-      gate.closed = false
-      for (const go of gate.held.splice(0)) go()
-    }),
-  }
 }
 
 test("Save pressed again while the first save is being stored stores what was typed between them", async ({ page }) => {

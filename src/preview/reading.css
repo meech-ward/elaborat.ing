@@ -252,7 +252,7 @@ html[data-embedded-document] .component-popup { max-height: 320px; }
 }
 /* The browser keeps a dialog shorter than its window, which here grows to hold
    it, and Chromium does not scroll the page to a fixed one in a frame. */
-html[data-embedded-document] .document-link-editor { position: absolute; max-height: none; }
+html[data-embedded-document] .document-link-editor { position: absolute; max-height: none; scroll-margin-block: 8px; }
 .document-link-editor::backdrop {
   background: color-mix(in srgb, var(--bg) 70%, transparent);
 }
@@ -296,6 +296,8 @@ html[data-embedded-document] .document-link-editor { position: absolute; max-hei
 @media (pointer: coarse) {
   /* Above a phone's keyboard, which covers the lower half. */
   .document-link-editor { margin-top: 72px; }
+  /* And above Insert block, which floats at the bottom there. */
+  html[data-embedded-document] .document-link-editor { scroll-margin-bottom: 72px; }
   .document-link-editor :is(button, input) { height: 40px; }
 }
 .authoring-actions {

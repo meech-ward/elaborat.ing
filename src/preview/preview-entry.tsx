@@ -1129,6 +1129,8 @@ async function renderDocument(pending: PendingRender): Promise<void> {
         typing = typeIn(editor.view, start, keepWritingInView);
       }
       showPlace();
+      // One reported for the revision before went nowhere if this one was made already.
+      if (reportedSelection !== "null") reportSelection();
       snapshotRender = {session: pending.session, revision: pending.revision, epoch: projection.epoch, sequence: seq};
       return;
     }
@@ -1886,10 +1888,13 @@ function commentTarget(): { from: number; to: number } | null {
 }
 
 let reportedSelection = "null";
+let selectionTimer = 0;
+/** Tell the parent what is selected, once that rests: while it is still being made, a part of it is not what the person means. */
 function reportSelection(): void {
-  if (!canComment()) return;
+  if (!canComment() || selectionTimer) return;
   const selected = selectedText();
-  const key = JSON.stringify(selected);
+  // The parent takes a place in the note only for the revision it has.
+  const key = JSON.stringify(selected && [selected, activeRevision]);
   if (key === reportedSelection) return;
   reportedSelection = key;
   postToParent({ kind: "comment-selection", session: activeSession, revision: activeRevision, range: selected?.range ?? null, rect: selected?.rect ?? null, edge: selected?.edge ?? null });
@@ -1924,10 +1929,12 @@ function resetCommentReports(): void {
   hoveredHeading = null;
 }
 
-let selectionTimer = 0;
 document.addEventListener("selectionchange", () => {
   window.clearTimeout(selectionTimer);
-  selectionTimer = window.setTimeout(reportSelection, 120);
+  selectionTimer = window.setTimeout(() => {
+    selectionTimer = 0;
+    reportSelection();
+  }, 120);
 });
 document.addEventListener("mouseover", (event) => {
   const heading = headingOf(event.target instanceof Node ? event.target : null);

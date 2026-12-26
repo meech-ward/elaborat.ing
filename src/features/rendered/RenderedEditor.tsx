@@ -1426,6 +1426,14 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         saveKeyReached((event.data as {press?:unknown}).press);
         return;
       }
+      // Comment on section stays a while once the pointer leaves its heading,
+      // to be reached from the heading's far end: in the margin it is in nobody's way.
+      const leaveHeading = () => {
+        window.clearTimeout(headingHold.current.timer);
+        headingHold.current.timer = window.setTimeout(() => {
+          if (!headingHold.current.hovered) setHeadingAction(null);
+        }, HEADING_HOLD);
+      };
       // The answer to an edit that changed nothing or was refused: a draft
       // hears of it by its id, and a text that sent its edit itself (a leaf
       // or a block of the note) by the range or block the edit named, so it
@@ -1486,6 +1494,9 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           const message = parsed.data;
           // Where the person is in an older revision says nothing about this one.
           if (message.kind === "place") placeAnswer.current?.(null);
+          // But nothing selected or pointed at holds in any, and the frame says it once.
+          if (message.kind === "comment-selection" && !message.range) setSelectionAction(null);
+          if (message.kind === "comment-heading" && message.pos === null) leaveHeading();
           const outcome = staleChildMessage(message.kind);
           if (outcome === "status" && message.kind === "fluid-pending") onPendingChange?.(message.pending);
           if (outcome === "refusal" && message.kind === "edit-rejected") setEditNotice(message.message);
@@ -1647,12 +1658,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         const place = caret && frame && message.rect ? actionPlace(frame, message.rect, message.edge, "heading") : null;
         if (current && caret && place) {
           setHeadingAction({ ...place, request: { kind: "section", offset: caret.from }, source: current.text });
-        } else {
-          // Leave it a while, so the pointer can reach it from the far end of the heading: in the margin it is in nobody's way.
-          headingHold.current.timer = window.setTimeout(() => {
-            if (!headingHold.current.hovered) setHeadingAction(null);
-          }, HEADING_HOLD);
-        }
+        } else leaveHeading();
         return;
       }
       if (message.kind === 'source-draft-pending') {

@@ -1,4 +1,4 @@
-import { press } from "./rendered-support.ts"
+import { holdNote, press } from "./rendered-support.ts"
 import { expect, test, type Locator, type Page } from "./fixtures.ts"
 import { sectionAnchor, textAnchor } from "../../src/features/comments/placement.ts"
 import { FakeProjectServer } from "../../src/features/project-storage/fakeServer.ts"
@@ -183,6 +183,30 @@ test("the Comment button sits beside the selection, on its line, clear of the ot
   const source = (await commentButton(page).boundingBox())!
   expect(source.x).toBeGreaterThanOrEqual(line.x + line.width)
   expect(Math.abs(source.y + source.height / 2 - (line.y + line.height / 2))).toBeLessThan(6)
+})
+
+test("the Comment button goes when the selection is typed over, and comes with a new one, also while the note is being made", async ({ page }) => {
+  const held = await holdNote(page)
+  await seeded(page, { threads: false, view: "Rendered" })
+  const words = frameOf(page).getByText("How a customer moves")
+  await words.click({ position: { x: 1, y: 6 } })
+  await press(page, "Shift+ArrowRight", 3)
+  await expect(commentButton(page)).toBeVisible()
+  // The note says that nothing is selected before it has the version with the letters.
+  await held.close()
+  await page.keyboard.type("Why")
+  await held.waiting()
+  await page.waitForTimeout(300)
+  await held.release()
+  await expect(commentButton(page)).toHaveCount(0)
+
+  await held.close()
+  await page.keyboard.type("!")
+  await held.waiting()
+  await press(page, "Shift+ArrowLeft", 2)
+  await page.waitForTimeout(300)
+  await held.release()
+  await expect(commentButton(page)).toBeVisible()
 })
 
 const sectionButton = (page: Page) => page.getByRole("button", { name: "Comment on section", exact: true })

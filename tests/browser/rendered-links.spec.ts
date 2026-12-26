@@ -2,7 +2,7 @@ import type { Locator } from "@playwright/test"
 import AxeBuilder from "./axe.ts"
 import { expect, test, type Page } from "./fixtures.ts"
 import { fakeSupabase, person, quiet, signedIn } from "./fake-supabase.ts"
-import { clickAt, expectNoErrors, frameOf as harnessFrame, load, openHarness, paragraph, point, press, selection, settled, source } from "./rendered-support.ts"
+import { clickAt, expectNoErrors, frameOf as harnessFrame, load, openHarness, paragraph, point, pointIn, press, selection, settled, source } from "./rendered-support.ts"
 import { APP_URL } from "./urls.ts"
 import { showView } from "./views.ts"
 
@@ -262,6 +262,19 @@ test.describe("writing in and around a link", () => {
     await expect.poll(() => source(page)).toBe(note("down! there"))
   })
 
+  test("a click with Shift on a link selects up to it, as on any other word", async ({ page }) => {
+    await load(page, "Plain words here.\n\nKeep [my linked words](other.md) in this.\n", "md", "Plain words here.")
+    await clickAt(page, "Plain words here.", 6)
+    await page.waitForTimeout(600)
+    const at = await pointIn(page, harnessFrame(page).getByRole("link", { name: "my linked words" }), 3)
+    await page.keyboard.down("Shift")
+    await page.mouse.click(at.x, at.y)
+    await page.keyboard.up("Shift")
+    await expect(actions(page)).toHaveCount(0)
+    await page.keyboard.insertText("and ")
+    await expect.poll(() => source(page)).toBe("Plain and [linked words](other.md) in this.\n")
+  })
+
   test("on a phone's width the actions in dense text cover no other link", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 800 })
     const plain = "Some plain words to fill these lines with. ".repeat(12).trim()
@@ -477,6 +490,90 @@ test.describe("in a project", () => {
     await actionsIn(child).getByRole("button", { name: "Open link" }).click()
     await expect(page.getByText("There's no heading #not-here in this note.").filter({ visible: true })).toBeVisible()
   })
+
+  test("a web address needs no https:// in Edit link, and a double click on Edit link leaves the keyboard in its field", async ({ page }) => {
+    const note = "# Links\n\nKeep [my words](other.md) here.\n\nGo https://e.org/page now.\n"
+    const { fake, id } = await openNote(page, { path: "sites.md", files: { "sites.md": note } })
+    for (const [name, typed] of [["my words", "google.com"], ["https://e.org/page", "google.com/maps"]]) {
+      await frameOf(page).getByRole("link", { name, exact: true }).click()
+      await actions(page).getByRole("button", { name: "Edit link" }).dblclick()
+      const dialog = frameOf(page).getByRole("dialog", { name: "Edit link" })
+      await expect(dialog.getByRole("textbox")).toBeFocused()
+      await page.keyboard.press("ControlOrMeta+a")
+      await page.keyboard.type(typed)
+      await page.keyboard.press("Enter")
+      await expect(dialog).toHaveCount(0)
+    }
+    await expect(frameOf(page).getByRole("link", { name: "https://google.com/maps" })).toBeVisible()
+    await page.getByRole("button", { name: "Save", exact: true }).click()
+    await expect.poll(() => fake.server.content(id, "sites.md")).toBe("# Links\n\nKeep [my words](https://google.com) here.\n\nGo https://google.com/maps now.\n")
+  })
+
+  for (const [width, touch] of [[390, true], [1024, false]] as const)
+    test.describe(`in a long embedded note, ${width} wide`, () => {
+      test.use({ viewport: { width, height: 844 }, hasTouch: touch })
+      const outer = (page: Page) => page.locator(`${FRAME}:visible`).first()
+      /** Open it, and scroll until a link in the middle of it is `down` under the top of what shows the note. */
+      async function openLong(page: Page) {
+        const lines = Array.from({ length: 40 }, (_, i) => `Line ${i} has [link ${i}](nowhere${i}.md) in it, and more words ${"after it ".repeat(12)}here.`)
+        await openNote(page, { path: "parent.mdx", files: { "parent.mdx": '# Parent\n\n<Document src="child.md" title="Child" />\n\nAfter.\n', "child.md": `${lines.join("\n\n")}\n` } })
+        const child = frameOf(page).locator('[data-document-embed="child.md"] iframe').contentFrame()
+        await expect(child.locator(".ProseMirror")).toHaveAttribute("contenteditable", "true", { timeout: 20_000 })
+        const link = child.getByRole("link", { name: "link 25", exact: true })
+        const scrollTo = async (down: number) => {
+          const off = async () => (await boxOf(link)).y - (await boxOf(outer(page))).y - down
+          for (let tries = 0; tries < 10 && Math.abs(await off()) > 2; tries++) {
+            await frameOf(page).locator("html").evaluate((_, by) => { document.scrollingElement!.scrollTop += by }, await off())
+            await page.waitForTimeout(100)
+          }
+          expect(Math.abs(await off())).toBeLessThanOrEqual(2)
+          // Two clicks at one place in a moment are a double click.
+          await page.waitForTimeout(600)
+        }
+        return { child, link, scrollTo }
+      }
+      const whole = async (page: Page, part: Locator) => {
+        const [box, shown] = [await boxOf(part), await boxOf(outer(page))]
+        return box.y >= shown.y && box.y + box.height <= shown.y + shown.height
+      }
+
+      test("the actions of a link near an edge of the window are on screen", { tag: touch ? "@mobile-parity" : [] }, async ({ page }) => {
+        const { child, link, scrollTo } = await openLong(page)
+        const { height } = await boxOf(outer(page))
+        for (const down of [6, 40, 300, height - 90, height - 40]) {
+          await scrollTo(down)
+          await (touch ? link.tap() : link.click())
+          await expect(actionsIn(child)).toBeVisible()
+          expect([down, await whole(page, actionsIn(child))]).toEqual([down, true])
+          await page.keyboard.press("Escape")
+          await expect(actionsIn(child)).toHaveCount(0)
+        }
+      })
+
+      test("Edit link opens under its link and shows whole, also with its message", async ({ page, appErrors }) => {
+        appErrors.expect("Enter a file path, heading, email link or web address.")
+        const { child, link, scrollTo } = await openLong(page)
+        const { height } = await boxOf(outer(page))
+        const dialog = child.getByRole("dialog", { name: "Edit link" })
+        for (const down of [200, height - 60]) {
+          await scrollTo(down)
+          const before = (await boxOf(link)).y
+          await (touch ? link.tap() : link.click())
+          const button = actionsIn(child).getByRole("button", { name: "Edit link" })
+          await (touch ? button.tap() : button.click())
+          await expect(dialog.getByRole("textbox")).toBeFocused()
+          await expect.poll(() => whole(page, dialog)).toBe(true)
+          // With room for it there, the page stays where it was.
+          if (down === 200) expect(Math.abs((await boxOf(link)).y - before)).toBeLessThanOrEqual(1)
+          await dialog.getByRole("textbox").fill("javascript:x")
+          await page.keyboard.press("Enter")
+          await expect(dialog.getByRole("alert")).not.toHaveText("")
+          await expect.poll(() => whole(page, dialog)).toBe(true)
+          await page.keyboard.press("Escape")
+          await expect(dialog).toHaveCount(0)
+        }
+      })
+    })
 
   test("Apply link with the destination left as it was changes nothing", async ({ page }) => {
     // Typed anew, these would read as email addresses.

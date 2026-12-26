@@ -15,15 +15,19 @@ export function addressHref(address: string): string {
 
 /** A name no email address ends like, as in "logo@2x.png". */
 const FILE = /\.(png|jpe?g|gif|webp|avif|svg|pdf|excalidraw|d2|mdx|json|txt)$/i
+/** Nor a web site that anyone types: "plan.md" is a note, though Moldova's sites end so. */
+const NAMED = /\.(md|[jt]sx?|css|html?|csv|docx?|xlsx?|pptx?|zip|ya?ml)$/i
+/** A web site's name first, as in "example.com/page": words with dots between them, the last of letters. */
+const SITE = /^(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?\.)+\p{L}{2,}(?=(?::\d+)?(?:[/?#]|$))/iu
 /** As Markdown can write it: a backslash or an angle bracket in an address is a code. */
 const coded = (text: string) => text.replace(/[\\<>]/g, encodeURIComponent)
 
 /**
  * Where a link goes when a person types `typed` for it, and how that reads as
  * the link's own text. An email address is one with or without "mailto:", or
- * as mail apps copy it, "Name <address>"; a file whose name looks like one is
- * written "./name". Null for an address with something else beside it, or
- * "mailto:" without one.
+ * as mail apps copy it, "Name <address>"; a web address can come without
+ * "https://". A file whose name looks like one of them is written "./name". Null
+ * for an email address with something else beside it, or "mailto:" without one.
  */
 export function typedDestination(typed: string): { href: string; text: string } | null {
   const [, mailto, written, query] = /^(mailto:)?([^?]*)(.*)$/is.exec(typed)!
@@ -36,7 +40,8 @@ export function typedDestination(typed: string): { href: string; text: string } 
     return { href: `mailto:${text}`, text: each.length > 0 ? text : `mailto:${text}` }
   }
   if (mailto || (!file && !typed.includes("/") && /[^\s@]@[^\s@]+\.[^\s@]/.test(written))) return null
-  const text = coded(typed)
+  const site = /^www\./i.test(typed) ? undefined : SITE.exec(typed)?.[0]
+  const text = coded(site && !FILE.test(site) && !NAMED.test(site) ? `https://${typed}` : typed)
   return { href: file ? text : addressHref(text), text }
 }
 
