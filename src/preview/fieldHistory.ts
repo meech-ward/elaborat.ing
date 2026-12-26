@@ -20,18 +20,22 @@ export function leaveFieldForHistory(field: HTMLElement) {
   asked = { object: objects().indexOf(object), cell: cell ? cells(object).indexOf(cell) : -1, field: fields(scope).indexOf(field), text: scope.textContent ?? '' };
 }
 
-/** The note that undo or redo made is on the page: `changed`, or as it was, with nothing left to undo. */
-export function returnToField(changed: boolean) {
+/**
+ * The note that undo or redo made is on the page: `changed`, or as it was,
+ * with nothing left to undo. Whether the keyboard went back to a field.
+ */
+export function returnToField(changed: boolean): boolean {
   const place = asked;
   asked = null;
-  if (!place) return;
+  if (!place) return false;
   const object = objects()[place.object];
   const scope = object && (place.cell < 0 ? object : cells(object)[place.cell]);
-  if (!scope || (changed && scope.textContent === place.text)) return;
+  if (!scope || (changed && scope.textContent === place.text)) return false;
   const within = fields(scope);
   const field = within[Math.min(Math.max(place.field, 0), within.length - 1)];
-  if (!field) return;
+  if (!field) return false;
   field.focus();
   document.getSelection()?.selectAllChildren(field);
   document.getSelection()?.collapseToEnd();
+  return true;
 }

@@ -1789,6 +1789,11 @@ export class FluidEditor {
     if (this.codeTyped !== null) window.setTimeout(() => this.typeUntakenCode());
   }
 
+  /** Scroll to the caret, or the selected drawing or table, if it is out of view. */
+  showCaret() {
+    this.view.updateState(this.view.state.apply(this.view.state.tr.scrollIntoView()));
+  }
+
   /** The note revision the document on screen was rendered from. */
   get shownRevision(): number {
     return this.revision;

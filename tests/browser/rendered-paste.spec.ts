@@ -108,6 +108,15 @@ test.describe("in a note", () => {
     expect(await frameOf(page).locator("body").evaluate(() => "ran" in window)).toBe(false)
   })
 
+  test("the end of a long paste is in view, where typing goes on", async ({ page }) => {
+    await atEnd(page)
+    const long = `${MARKDOWN}\n\n${Array.from({ length: 60 }, (_, i) => `Paragraph **${i}** of a long paste.`).join("\n\n")}\n\nThe end`
+    await pasteText(editor(page), long)
+    await expect(frameOf(page).getByText("The end")).toBeInViewport()
+    await page.keyboard.type("ing")
+    await expect.poll(() => source(page)).toBe(`Before\n\n${long}ing\n\nAfter\n`)
+  })
+
   test("with Shift held, only the text goes in, a paragraph for each line", async ({ page }) => {
     await atEnd(page)
     await page.keyboard.down("Shift")

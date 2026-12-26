@@ -1113,7 +1113,8 @@ async function renderDocument(pending: PendingRender): Promise<void> {
           editor.view.focus();
       } else if (!pending.focusHandoff?.capture) savedFocusLease.cancel();
       finishSourceDraftRender(pending.slots.flatMap(slot => [...slot.props, ...(slot.titleInsertion ? [slot.titleInsertion] : [])]));
-      if (whole?.selection) returnToField(!editor.view.state.doc.eq(shown.doc));
+      // What undo, a paste or a new component did is seen: the page scrolls to the caret it left.
+      if (whole?.selection && !returnToField(!editor.view.state.doc.eq(shown.doc))) editor.showCaret();
       restoreReadingPosition(editor.view, reading);
       // Writing in stops with the document it was writing into.
       if (editor.view.state.doc !== shown.doc) {
