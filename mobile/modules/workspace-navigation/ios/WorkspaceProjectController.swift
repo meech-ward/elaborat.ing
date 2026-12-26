@@ -104,6 +104,7 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
   }
 
   private var unfilteredScroll = Position(distance: 0)
+  private var unfilteredHeights = [String: CGFloat]()
   private var pendingScroll: Position? = Position(distance: 0)
   private let search = UISearchController(searchResultsController: nil)
   private let transfer = SearchTransfer()
@@ -222,12 +223,19 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
     let nextQuery = data.query
     let nextRows = data.rows
     let rowsChanged = rows != nextRows
+    let layoutChanged = query.isEmpty != nextQuery.isEmpty
     let nextBusy = data.busy
     let loadingChanged = nextBusy != busy
     if nextQuery != query {
-      measuredHeights.removeAll(keepingCapacity: true)
-      if !hasQuery { unfilteredScroll = position }
+      // Search results include a folder subtitle. Estimates from those taller
+      // rows would move the saved file as UIKit measures the original list.
+      if !hasQuery {
+        unfilteredScroll = position
+        unfilteredHeights = measuredHeights
+      }
       query = nextQuery
+      measuredHeights = hasQuery ? [:] : unfilteredHeights
+      if !hasQuery { unfilteredHeights = [:] }
       pendingScroll = hasQuery ? Position(distance: 0) : unfilteredScroll
     }
     else if rowsChanged && visible && pendingScroll == nil && !tableView.isDragging {
@@ -253,7 +261,7 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
       search.searchBar.text = query
       applyingState = false
     }
-    if rows.isEmpty || rowsChanged || tableView.numberOfRows(inSection: 0) != rowCount {
+    if rows.isEmpty || rowsChanged || layoutChanged || tableView.numberOfRows(inSection: 0) != rowCount {
       tableView.reloadData()
     }
     else if loadingChanged && hasMore {
@@ -393,7 +401,7 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
       // In search results show the containing folder only. Repeating a
       // top-level filename on both lines obscures which row is which.
       let parent = path.split(separator: "/").dropLast().joined(separator: "/")
-      content.secondaryText = search.isActive && !parent.isEmpty ? parent : nil
+      content.secondaryText = hasQuery && !parent.isEmpty ? parent : nil
       let (symbol, type) =
         switch kind {
         case "folder": ("folder", "folder")
@@ -443,13 +451,9 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
       return
     }
     let path = rows[indexPath.row].path
-    let isFolder = rows[indexPath.row].kind == "folder"
     action?(.open(path))
-    // Dismissing a search can send an empty query synchronously. Commit
-    // the selected row first so that query cannot replace the selection.
-    if search.isActive {
-      search.searchBar.resignFirstResponder()
-      if isFolder { search.isActive = false }
-    }
+    // Back needs the parent's visible query even after opening a subfolder.
+    // Keep the search active and put away only the keyboard.
+    if search.isActive { search.searchBar.resignFirstResponder() }
   }
 }

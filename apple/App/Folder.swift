@@ -15,6 +15,7 @@ final class Folder: UIViewController {
   private var projectTitle: String { catalog?.title ?? status?.title ?? initialTitle }
   private var query = ""
   private var listing = FileListing()
+  private var beforeSearch: FileListing?
   private var activeKey: UUID?
   private var loadingMore = false
   private var loading: Task<Void, Never>?
@@ -101,12 +102,35 @@ final class Folder: UIViewController {
     )
   }
 
+  private func cancelLoading() {
+    loading?.cancel()
+    loading = nil
+    activeKey = nil
+  }
+
+  private func filter(_ text: String) {
+    guard text != query else { return }
+    if query.isEmpty && beforeSearch == nil { beforeSearch = listing }
+    cancelLoading()
+    loadingMore = false
+    problem = nil
+    query = text
+    // The saved scroll anchor can be several pages down. Reuse its rows
+    // only while the workbench confirms the same inventory.
+    if text.isEmpty, let beforeSearch, beforeSearch.isCurrent(catalog?.version) {
+      listing = beforeSearch
+      self.beforeSearch = nil
+    }
+    else {
+      listing = FileListing()
+    }
+    refresh()
+  }
+
   func refresh(more: Bool = false, force: Bool = false) {
     guard isViewLoaded else { return }
     guard let catalog, searchLimitNotice(for: query) == nil else {
-      loading?.cancel()
-      loading = nil
-      activeKey = nil
+      cancelLoading()
       render()
       return
     }
@@ -122,9 +146,11 @@ final class Folder: UIViewController {
     activeKey = catalog.key
     loadingMore = nextPage
     problem = nil
-    loading = Task { [weak self, workspace, path, listing, query] in
+    // A changed inventory needs fresh names through the last loaded page.
+    let previous = query.isEmpty ? beforeSearch ?? listing : listing
+    loading = Task { [weak self, workspace, path, previous, query] in
       do {
-        let current = try await listing.refreshed(version: catalog.version, more: nextPage) { offset in
+        let current = try await previous.refreshed(version: catalog.version, more: nextPage) { offset in
           try await workspace.request(
             "files",
             [
@@ -134,7 +160,10 @@ final class Folder: UIViewController {
           )
         }
         guard let self, !Task.isCancelled else { return }
-        if self.catalog?.key == catalog.key { self.listing = current }
+        if self.catalog?.key == catalog.key {
+          self.listing = current
+          if query.isEmpty { beforeSearch = nil }
+        }
       }
       catch {
         guard let self, !Task.isCancelled else { return }
@@ -165,12 +194,7 @@ final class Folder: UIViewController {
       else {
         workspace.navigation?.openFile(row.path, project: project)
       }
-    case .search(let text):
-      guard text != query else { return }
-      query = text
-      listing = FileListing()
-      loadingMore = false
-      refresh(force: true)
+    case .search(let text): filter(text)
     case .more: refresh(more: true)
     case .reload:
       if catalog == nil {

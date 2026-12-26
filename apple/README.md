@@ -287,11 +287,20 @@ Run `testTabletBrowser` to check that opening a filtered file and clearing
 the selection preserves the search. A full-screen iPad mini also checks
 the query and results through both changes of navigation bar. On that iPad,
 `testTabletDraftRotation` moves a Source draft between the two layouts,
-saves it and verifies the text on reopen. For the long list journeys, use
-a fresh synthetic guest seeded with `Research/note-000.mdx` through
+saves it and verifies the text on reopen.
+
+On a compact screen, run `testFilteredFileBack`, `testFilteredFolderBack`
+and `testRenameWhileFiltering`. After opening a result, Back must show
+the active search and its reset button. Rename a matching folder and
+clear the search. Only the new name should appear.
+
+For long lists, use `bash QA/build-guest.sh --large-simulator` in place
+of `--simulator` and install on a fresh disposable simulator. The starter
+files only run on first use. This adds `Research/note-000.mdx` through
 `Research/note-149.mdx` alongside the normal welcome files. Run
 `testSidebarSelection`, `testTabletNestedSearch` and `testSecondPageInFolder`
-to check nested Back, replacing a filtered detail and the visible row.
+on an iPad mini. Check nested Back, replacing a filtered detail and the
+position of the same row after returning from a file and clearing search.
 
 With the simulator guest built above, run `bash QA/test-scenes.sh` from
 this directory. Keep `GUEST_DERIVED_DATA` set to the same directory.

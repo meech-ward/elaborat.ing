@@ -140,6 +140,13 @@ shared search commands. A longer query stays editable and replaces the
 rows with a length notice until the query is shortened or cleared.
 [Search checks](../apple/UITests/Journeys.swift) cover all three actions.
 
+In the Swift file browser, Back from a search result keeps the filter
+visible for both a file and a folder. Resetting search returns to the
+same visible row, including on later pages. If a name changed during
+search, reload through the previous page before restoring the position.
+The [large simulator guest](../apple/README.md) includes 150 notes for
+this check.
+
 UIKit owns the Projects navigation stack, bar, menus and interactive
 back gesture. The Swift project folder uses the native Add menu and Files picker.
 A long press on a writable entry offers rename, move, duplicate for files,

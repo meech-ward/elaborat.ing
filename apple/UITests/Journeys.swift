@@ -102,6 +102,13 @@ final class Journeys: XCTestCase {
     return field
   }
 
+  private func openFileSearch() -> XCUIElement {
+    app.buttons["Search"].firstMatch.tap()
+    let field = app.searchFields["Search project files"]
+    XCTAssertTrue(field.waitForExistence(timeout: 8))
+    return field
+  }
+
   private func resetSearch() {
     // The integrated iPad toolbar keeps search inline without a Cancel button.
     if UIDevice.current.userInterfaceIdiom == .pad, app.buttons["Clear text"].exists {
@@ -192,9 +199,7 @@ final class Journeys: XCTestCase {
 
   func testFileSearchLimit() {
     enter()
-    app.buttons["Search"].firstMatch.tap()
-    let field = app.searchFields["Search project files"]
-    XCTAssertTrue(field.waitForExistence(timeout: 8))
+    let field = openFileSearch()
     checkSearchLimit(field, list: "files", first: file("welcome.mdx"))
   }
 
@@ -819,9 +824,7 @@ final class Journeys: XCTestCase {
     back(in: app.navigationBars.firstMatch)
     XCTAssertTrue(file(folder).waitForExistence(timeout: 10))
     XCTAssertEqual(file(folder).label, "\(folder), folder")
-    app.buttons["Search"].firstMatch.tap()
-    let search = app.searchFields["Search project files"]
-    XCTAssertTrue(search.waitForExistence(timeout: 8))
+    let search = openFileSearch()
     search.typeText(renamed)
     let result = file(renamed)
     XCTAssertTrue(result.waitForExistence(timeout: 10))
@@ -1198,6 +1201,81 @@ final class Journeys: XCTestCase {
     }
   #endif
 
+  func testFilteredFileBack() throws {
+    enter()
+    try XCTSkipUnless(app.windows.firstMatch.frame.width < 820)
+    let search = openFileSearch()
+    search.typeText("welcome")
+    let other = file("sketch.excalidraw")
+    XCTAssertTrue(other.waitForNonExistence(timeout: 8))
+    open("welcome.mdx")
+    backFromEditor()
+    let first = file("welcome.mdx")
+    XCTAssertTrue(first.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    capture("compact-search-return")
+    XCTAssertFalse(other.exists, "Back discarded the query")
+    XCTAssertTrue(search.isHittable, "A filtered list needs a visible way to clear it")
+    XCTAssertEqual(search.value as? String, "welcome")
+    resetSearch()
+    XCTAssertTrue(other.wait(for: \.isHittable, toEqual: true, timeout: 8))
+    capture("compact-search-reset")
+  }
+
+  func testFilteredFolderBack() throws {
+    enter()
+    try XCTSkipUnless(app.windows.firstMatch.frame.width < 820)
+    let name = "Group " + UUID().uuidString.prefix(5)
+    createItem("New folder", name: name, submitWithReturn: true)
+    let folder = file(name)
+    XCTAssertTrue(folder.waitForExistence(timeout: 10))
+    let search = openFileSearch()
+    search.typeText(name)
+    let other = file("welcome.mdx")
+    XCTAssertTrue(other.waitForNonExistence(timeout: 8))
+    folder.staticTexts[name].tap()
+    let nested = app.navigationBars[name]
+    XCTAssertTrue(nested.waitForExistence(timeout: 8))
+    capture("search-open-folder")
+    back(in: nested)
+    XCTAssertTrue(folder.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    capture("folder-search-return")
+    XCTAssertFalse(other.exists)
+    XCTAssertTrue(search.isHittable)
+    XCTAssertEqual(search.value as? String, name)
+    resetSearch()
+    XCTAssertTrue(other.wait(for: \.isHittable, toEqual: true, timeout: 8))
+    capture("folder-search-reset")
+  }
+
+  func testRenameWhileFiltering() throws {
+    enter()
+    try XCTSkipUnless(app.windows.firstMatch.frame.width < 820)
+    let original = "List " + UUID().uuidString.prefix(5)
+    let renamed = original + " revised"
+    createItem("New folder", name: original, submitWithReturn: true)
+    let row = file(original)
+    XCTAssertTrue(row.waitForExistence(timeout: 10))
+    let search = openFileSearch()
+    search.typeText(original)
+    let welcome = file("welcome.mdx")
+    XCTAssertTrue(welcome.waitForNonExistence(timeout: 8))
+    row.press(forDuration: 1)
+    let rename = app.buttons["Rename"].firstMatch
+    XCTAssertTrue(rename.waitForExistence(timeout: 8))
+    rename.tap()
+    let input = app.alerts.textFields.firstMatch
+    XCTAssertTrue(input.waitForExistence(timeout: 8))
+    input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: original.count) + renamed + "\n")
+    let updated = file(renamed)
+    XCTAssertTrue(updated.waitForExistence(timeout: 10))
+    XCTAssertFalse(welcome.exists)
+    resetSearch()
+    XCTAssertTrue(welcome.waitForExistence(timeout: 8))
+    XCTAssertTrue(updated.isHittable)
+    XCTAssertFalse(row.exists, "Restoring an earlier page must not bring back a renamed folder")
+    capture("renamed-after-search")
+  }
+
   func testTabletBrowser() throws {
     try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad && !usesAccessibilityText)
     enter()
@@ -1212,9 +1290,7 @@ final class Journeys: XCTestCase {
     let center = sidebar.midX < window.midX ? (sidebar.maxX + window.maxX) / 2 : (window.minX + sidebar.minX) / 2
     XCTAssertEqual(detail.frame.midX, center, accuracy: 12)
     capture("browser-empty")
-    app.buttons["Search"].firstMatch.tap()
-    let search = app.searchFields["Search project files"]
-    XCTAssertTrue(search.waitForExistence(timeout: 8))
+    let search = openFileSearch()
     search.typeText("welcome")
     XCTAssertTrue(file("sketch.excalidraw").waitForNonExistence(timeout: 8))
     open("welcome.mdx")
@@ -1369,9 +1445,7 @@ final class Journeys: XCTestCase {
     enter()
     try XCTSkipUnless(file("Research").exists, "Requires the large guest fixture.")
     rotateWindow(to: .landscapeLeft)
-    let search = app.searchFields["Search project files"]
-    app.buttons["Search"].firstMatch.tap()
-    XCTAssertTrue(search.waitForExistence(timeout: 8))
+    let search = openFileSearch()
     search.typeText("note-00")
     let first = file("note-000.mdx")
     let second = file("note-001.mdx")
@@ -1422,6 +1496,18 @@ final class Journeys: XCTestCase {
     let returned = table.staticTexts["note-100.mdx"]
     XCTAssertTrue(returned.waitForExistence(timeout: 12))
     capture("second-page-after-back")
+    XCTAssertEqual(y, returned.frame.midY, accuracy: 6)
+    XCTAssertTrue(returned.isHittable)
+
+    let search = openFileSearch()
+    search.typeText("note-00")
+    XCTAssertTrue(returned.waitForNonExistence(timeout: 8))
+    XCTAssertTrue(file("note-000.mdx").wait(for: \.isHittable, toEqual: true, timeout: 8))
+    resetSearch()
+    let hide = app.keyboards.buttons["Hide keyboard"].firstMatch
+    if hide.exists && hide.isHittable { hide.tap() }
+    capture("second-page-after-search")
+    XCTAssertTrue(returned.waitForExistence(timeout: 10))
     XCTAssertEqual(y, returned.frame.midY, accuracy: 6)
     XCTAssertTrue(returned.isHittable)
     returned.tap()

@@ -141,7 +141,7 @@
     "delivery": "native",
     "surfaces": ["apple/App/Folder.swift", "apple/App/FolderActions.swift", "apple/App/MoveLocation.swift", "src/features/workbench/mobileFileActions.ts", "mobile/src/FileSwitcher.tsx", "mobile/src/fileList.ts", "src/features/workbench/mobileFiles.ts", "src/features/workbench/mobileWorkspaceInput.ts"],
     "checks": ["tests/mobile/apple-workbench.spec.ts", "src/features/workbench/mobileFileActions.test.ts", "tests/mobile/source.spec.ts", "mobile/src/fileList.test.ts", "src/features/workbench/mobileFiles.test.ts", "tests/browser/focus.spec.ts"],
-    "deviceCheck": "On the Swift host run testFileManagement and testFileSearchLimit in apple/UITests/Journeys.swift. Shorten a 201-character search by one and confirm the limit notice clears. Verify import from Files, collision refusal and cancelled deletion. From a project, open Files, filter by a nested path, and select a match. Confirm the shared editor opens the selected file while preserving the previous tab's draft."
+    "deviceCheck": "On the Swift host run testFileManagement and testFileSearchLimit in apple/UITests/Journeys.swift. Run testFilteredFileBack, testFilteredFolderBack and testRenameWhileFiltering on a compact screen. Back should retain the visible query. Clearing it must keep a rename. Use the large simulator guest for testSecondPageInFolder to check the scroll position after search. Verify import from Files, collision refusal and cancelled deletion. From a project, open Files, filter by a nested path, and select a match. Confirm the shared editor opens the selected file while preserving the previous tab's draft."
   },
   {
     "name": "iPhone project library",
