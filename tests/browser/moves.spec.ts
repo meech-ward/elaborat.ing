@@ -241,6 +241,43 @@ test("a link from a note's own folder opens its file after a rename and a move, 
   await other.getByRole("button", { name: "Cancel" }).click()
 })
 
+test("a link with a bare percent sign, in a table or in text, is listed on a delete and opens its file after the note moves", async ({ page }) => {
+  const note = (path: string) => `Read [the text](<${path}>).\n\n| Plans |\n| --- |\n| [the cell](<${path}>) |\n`
+  const { fake, id } = await openProject(page, { "notes/100% done.md": "# Done\n", "notes/a.md": note("100% done.md") }, ["archive"], "notes/a.md")
+  await showView(page, "Rendered")
+  const frame = page.locator('iframe[title="Isolated document preview"]:visible').contentFrame()
+  const target = "notes/100% done.md"
+  const opensFrom = async (path: string) => {
+    for (const name of ["the cell", "the text"]) {
+      await (await explorer(page)).getByRole("button", { name: path, exact: true }).click()
+      await expect(page.getByRole("tab", { name: path, exact: true })).toHaveAttribute("aria-selected", "true")
+      await frame.getByRole("link", { name }).click()
+      if (name === "the text") await frame.getByRole("group", { name: "Link actions" }).getByRole("button", { name: "Open link" }).click()
+      await expect(page.getByRole("tab", { name: target, exact: true })).toHaveAttribute("aria-selected", "true")
+    }
+  }
+  await opensFrom("notes/a.md")
+
+  const files = await explorer(page)
+  await files.getByRole("button", { name: `Actions for ${target}`, exact: true }).click()
+  await page.getByRole("menuitem", { name: "Delete" }).click()
+  const goes = page.getByRole("alertdialog", { name: `Delete ${target}` })
+  await expect(goes.getByText("notes/a.md")).toBeVisible()
+  await expect(goes.getByText(`Line 1: ${target}`, { exact: true })).toBeVisible()
+  await expect(goes.getByText(`Line 5: ${target}`, { exact: true })).toBeVisible()
+  await goes.getByRole("button", { name: "Cancel" }).click()
+
+  await fileAction(page, "notes/a.md", "Move to folder")
+  const move = page.getByRole("dialog", { name: "Move to folder" })
+  await chooseFolder(move, "archive")
+  await move.getByRole("button", { name: "Preview move" }).click()
+  await move.getByRole("button", { name: "Move", exact: true }).click()
+  await expect(move).toBeHidden()
+  await expect.poll(() => fake.server.content(id, "archive/a.md")).toBe(note("../notes/100%25%20done.md"))
+  await (await explorer(page)).getByRole("button", { name: "archive", exact: true, expanded: false }).or((await explorer(page)).getByRole("button", { name: "archive/a.md", exact: true })).first().click()
+  await opensFrom("archive/a.md")
+})
+
 test("a D2 diagram moves with its generated files, after a preview that lists what changes", async ({ page }) => {
   const files = {
     "flow.d2": "a -> b\n",

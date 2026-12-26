@@ -52,6 +52,8 @@ describe("deleting a file", () => {
     const lines = (path: string) => planDelete(files, [], [], { path }).references.map((entry) => [entry.path, ...entry.references.map(({ line }) => line)])
     expect(lines("notes/plan.md")).toEqual([["notes/a.md", 1, 2], ["notes/b.mdx", 1, 3], ["other/c.md", 1]])
     expect(lines("plan.md")).toEqual([["notes/a.md", 4, 4], ["other/c.md", 2]])
+    const percent = [file("notes/100% done.md", ""), file("notes/a.md", "| t |\n| --- |\n| [cell](<100% done.md>) |\n")]
+    expect(planDelete(percent, [], [], { path: "notes/100% done.md" }).references).toEqual([{ path: "notes/a.md", references: [{ to: "notes/100% done.md", line: 3 }] }])
   })
 
   test("a diagram's generated files go with it, and cannot go on their own", () => {

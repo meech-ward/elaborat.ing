@@ -652,7 +652,9 @@ without a scheme is a path from the note's folder, or from the project's root
 when it starts with "/" (`openedFile` in `src/features/workspace/noteLinks.ts`).
 When nothing is there from the folder and a file is there from the root, the
 link means that file, since agents write paths from the root, as
-`<Drawing src>` takes them. A file in the folder always wins. A move writes a
+`<Drawing src>` takes them. A file in the folder always wins. A "%" that two
+letters or digits do not follow, as in `<100% done.md>`, is part of the name, as
+it is where the page encodes the address. A move writes a
 link again only when, as it is, it would no longer open the same file, so a
 folder that moves changes no link between its own files. The link keeps its
 style: "/", "./", a path from the root, or a name without its extension, where

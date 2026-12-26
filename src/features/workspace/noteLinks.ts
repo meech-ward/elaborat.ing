@@ -21,7 +21,8 @@ export function resolveNoteLink(href: string, notePath: string): NoteLink {
   }
   let path: string
   try {
-    path = decodeURIComponent(value.split(/[?#]/)[0])
+    // A bare "%" stands for itself, as in a table, whose link has it encoded unless two letters or digits follow it.
+    path = decodeURIComponent(value.split(/[?#]/)[0].replace(/%(?![\da-z]{2})/gi, "%25"))
   } catch {
     return { kind: "none" }
   }

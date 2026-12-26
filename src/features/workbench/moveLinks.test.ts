@@ -152,7 +152,16 @@ describe("what is around a link's path stays as written", () => {
   test("a name that is an encoding of another's still stops the move", () => {
     const files = { "notes/a.md": "[x](a%20b.md)", "notes/a b.md": "", "notes/a%20b.md": "" }
     for (const path of ["notes/a b.md", "notes/a%20b.md"]) expect(planned(files, { path, name: "c.md" }).blockers[0]?.reason).toContain("Ambiguous")
-    expect(planned({ "a.md": "[x](<100% done.md>)", "100% done.md": "" }, { path: "100% done.md", name: "c.md" }).blockers[0]?.reason).toContain("malformed percent")
+    // Not an encoding of anything, and not a bare percent sign either: a click opens nothing.
+    expect(planned({ "a.md": "[x](50%off.md)", "50%off.md": "" }, { path: "50%off.md", name: "c.md" }).blockers[0]?.reason).toContain("malformed percent")
+  })
+
+  test("a bare percent sign is part of the name, as it is for a click, in a table and out of one", () => {
+    const table = (path: string) => `[x](<${path}#h>)\n\n| t |\n| --- |\n| [cell](<${path}>) |\n`
+    const project = { "notes/a.md": table("100% done.md"), "notes/100% done.md": "" }
+    expect(text(project, { path: "notes/a.md", folder: "archive" }, "archive/a.md", ["archive"])).toBe(table("../notes/100%25%20done.md"))
+    expect(text(project, { path: "notes/100% done.md", name: "goals.md" }, "notes/a.md")).toBe(table("goals.md"))
+    expect(text(project, { folder: "notes", name: "ideas" }, "ideas/a.md")).toBe(table("100% done.md"))
   })
 })
 
@@ -177,9 +186,10 @@ test("in random projects, every link opens the file it opened before a random mo
       const shared = path.split("/").slice(0, -1).join("/")
       const near = shared && target.startsWith(`${shared}/`) ? target.slice(shared.length + 1) : [...up, target].join("/")
       const styled = encoded(pick([near, near, `./${near}`, target, `/${target}`, target.split("/").at(-1)!]))
+      const bare = below(2) ? styled.replaceAll("%25", "%") : styled
       const [before, after, mdxOnly] = pick(SHAPES)
       const end = pick(["", "", "#h", "?q=p.md", "?a&amp;b#p%20q"])
-      return mdxOnly && !path.endsWith(".mdx") ? { before: "[x](", dest: styled + end, after: ")" } : { before, dest: (below(4) ? styled : styled.replace(/\.mdx?$/, "")) + end, after }
+      return mdxOnly && !path.endsWith(".mdx") ? { before: "[x](", dest: bare + end, after: ")" } : { before, dest: (below(4) ? bare : bare.replace(/\.mdx?$/, "")) + end, after }
     })]))
     const line = pick(["\n", "\r\n"]), start = pick(["", "\ufeff"])
     // Each definition its own name.
