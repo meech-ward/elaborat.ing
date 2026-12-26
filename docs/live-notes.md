@@ -285,7 +285,8 @@ one change. `useLiveNote.ts` attaches it.
   person's own edits, in the steps the editor makes: a word in the code editor, a
   second's pause on a phone. The caret goes back to where it was, held by the
   text beside it, so others' edits in between do not move it to other words.
-  When the note was started again, Undo starts new.
+  When the note was started again, Undo starts new. What was typed in the moment
+  before a note went live is one step, and what was undone then cannot be redone.
 - Others' changes wait while text is being composed or a suggestion is being
   chosen (`onComposing`), until that ends or for 5 seconds without a key.
 - What someone else adds at the end writes itself in, as a newer saved version

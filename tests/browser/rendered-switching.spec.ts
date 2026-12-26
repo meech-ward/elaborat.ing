@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "./fixtures.ts"
-import { fakeSupabase, liveEverywhere, person, quiet, signedIn } from "./fake-supabase.ts"
+import { fakeSupabase, person, quiet, signedIn } from "./fake-supabase.ts"
 import { APP_URL } from "./urls.ts"
 
 // Typing in a note's Rendered and Source views in turn. The frame keeps
@@ -57,8 +57,8 @@ test("typing in Rendered and Source in turn shows no render error, and saves exa
     await page.keyboard.press("ControlOrMeta+End")
     await page.keyboard.type(` s${round}abcdefgh`)
     await page.getByRole("button", { name: "Rendered" }).click()
-    // A live note's view stays the same one, so clicks half a second apart would be a double and a triple click.
-    if (liveEverywhere) await page.waitForTimeout(500)
+    // Three clicks on one spot, each within half a second, select the paragraph.
+    await page.waitForTimeout(500)
     await first.click()
     await page.keyboard.press("End")
     await page.keyboard.type(` r${round}`)

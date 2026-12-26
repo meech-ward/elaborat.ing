@@ -131,7 +131,7 @@ test("in a live note, own code runs, an agent's code asks although the person ha
     await page.keyboard.type(words)
   }
   await type("\nProse.\n\n{(() => ['mine', 'ran', String(6 * 7)].join('-'))()}\n")
-  await expect.poll(() => live.source(), { timeout: 20_000 }).toContain("'mine'")
+  await expect.poll(() => live.source(), { timeout: 20_000 }).toContain("join('-'))()}")
   await expect(note.getByText("mine-ran-42", { exact: true })).toBeVisible({ timeout: 15_000 })
   await expect(notice(page)).toHaveCount(0)
 

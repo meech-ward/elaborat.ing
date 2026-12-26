@@ -1033,7 +1033,7 @@ matters.
   `supabase/functions/mcp-server/tools/componentSources.ts`); where those fit
   in the chat card, its preview says the next file is missing, not that the
   files pass 2 MiB.
-- Three browser tests fail now and then, for reasons of their own. In
+- Four browser tests fail now and then, for reasons of their own. In
   `tests/browser/document-embeds.spec.ts`, "renaming an expanded child" can end
   with `renamed.md.md`: the name is filled in while the dialog still adds the
   extension. In `tests/mobile/source.spec.ts`, "native actions respect the
@@ -1041,7 +1041,9 @@ matters.
   file switcher and the native source editor (about 1 run in 50). In
   `tests/browser/typing-errors.spec.ts`, "pressing Canvas" and "pressing Save"
   can read what the click showed before the timer that notes it has run (about
-  1 run in 3).
+  1 run in 3). In `tests/browser/rendered-undo.spec.ts`, "undo and redo show the
+  place they changed" can find the page scrolled away again right after Undo
+  brought the place into view (about 1 run in 50). That one may be the app's.
 
 ## Done
 
