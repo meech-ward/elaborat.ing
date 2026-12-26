@@ -1150,10 +1150,10 @@ test("a list typed under one of its kind in a quote stays a list of its own", as
     const next = doc.copy(Fragment.from(quote.copy(quote.content.replaceChild(1, fluidSchema.nodes[list].create(null, item)))));
     return (await edit(text, changeTo(doc, next).steps.map((step) => step.toJSON()))).text;
   };
-  expect(await typed("> - one\n>\n> x", "bullet_list")).toMatch(/^> - one\n(> \n)+> \* two$/);
-  expect(await typed("> 1. one\n>\n> x", "ordered_list")).toMatch(/^> 1\. one\n(> \n)+> 1\) two$/);
+  expect(await typed("> - one\n>\n> x", "bullet_list")).toBe("> - one\n> \n> * two");
+  expect(await typed("> 1. one\n>\n> x", "ordered_list")).toBe("> 1. one\n> \n> 1) two");
   // The list after it keeps its marker.
-  expect(await typed("> - one\n>\n> x\n>\n> + three", "bullet_list")).toMatch(/^> - one\n(> \n)+> \* two\n(> \n)+> \+ three$/);
+  expect(await typed("> - one\n>\n> x\n>\n> + three", "bullet_list")).toBe("> - one\n> \n> * two\n> \n> + three");
 });
 
 test("Enter right before a space splits there, and the new paragraph or heading starts with the next word", async () => {
@@ -1183,6 +1183,20 @@ test("Enter right before a space splits there, and the new paragraph or heading 
   // A split Markdown holds exactly is written as before: after the space, or in a code span.
   expect(await enter("First. Second.", "First. ".length)).toMatchObject({ text: "First. \n\nSecond.", nearest: false });
   expect(await enter("A `b c` d", "A `b".length)).toMatchObject({ text: "A `b`\n\n` c` d", nearest: false });
+});
+
+test("a list in a quote has one blank line under it, however often the quote is written again", async () => {
+  for (const under of ["last", "# T", "```js\nlet a\n```", "| a | b |\n| - | - |\n| 1 | 2 |"]) {
+    const quoted = (...more: string[]) => `${["p", "- a\n  - b\n- c", under, ...more].join("\n\n").replace(/^/gm, "> ")}\n\nAfter\n`;
+    let text = quoted();
+    for (const typed of [["one"], ["one", "two"]]) {
+      const { doc } = await projectFluidSource(text, "mdx");
+      const line = fluidSchema.nodes.paragraph.create(null, fluidSchema.text(typed.at(-1)!));
+      const end = doc.firstChild!.nodeSize - 1;
+      ({ text } = await edit(text, [new ReplaceStep(end, end, new Slice(Fragment.from(line), 0, 0)).toJSON()]));
+      expect(text).toBe(quoted(...typed));
+    }
+  }
 });
 
 test("Enter at the start of a line in a quote puts an empty paragraph just outside the quote, above that line", async () => {

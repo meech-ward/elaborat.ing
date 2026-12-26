@@ -591,7 +591,10 @@ export async function projectFluidSource(
       }
       node = built;
     } else return island(ast, false, pos, root, [], column);
-    nodes.push({ node, ast, from, to, pos, end: pos + node.nodeSize, root });
+    // In a quote, the parser ends a list after the blank lines under it.
+    const last = ast.type === "list" || ast.type === "listItem" ? nodes.at(-1)!.to : to;
+    const ends = /^[ \t]*\n[\s>]*$/.test(text.slice(last, to)) ? last : to;
+    nodes.push({ node, ast, from, to: ends, pos, end: pos + node.nodeSize, root });
     return node;
   };
   // One parse: the instrumentation is read from the same compile, before its
