@@ -43,6 +43,7 @@ import {
   headingFrom,
   taskFrom,
   lineBreakEnter,
+  loneSpaces,
   nestedStartEnter,
   quoteStartEnter,
   removeEmptyLine,
@@ -996,6 +997,8 @@ export class FluidEditor {
       });
       return;
     }
+    const spaces = loneSpaces(tr.before, tr.doc);
+    if (spaces) tr.delete(spaces.from, spaces.to);
     let before = selectionOf(this.view.state);
     let steps: readonly Step[] = tr.steps;
     let line = this.heldLine();
