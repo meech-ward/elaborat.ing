@@ -25,7 +25,7 @@ import {
   type ComponentSlot,
   type Instrumentation,
 } from "./instrumentation";
-import { gapOffset } from "./blocks";
+import { gapOffset, lastGap } from "./blocks";
 import { decodedBoundaries } from "./decodedBoundaries";
 import { fluidSchema } from "./fluidSchema";
 import { codeFenceOpener, typedComponent } from "./fluidCommands";
@@ -669,9 +669,9 @@ export async function projectFluidSource(
       }
       if (
         !content.length ||
-        (/(?:\r?\n){2}[ \t]*$/.test(text) && roots.at(-1)?.from !== text.length)
+        (/(?:\r?\n){2}[ \t]*$/.test(text) && roots.at(-1)?.from !== lastGap(text))
       ) {
-        const offset = text.length;
+        const offset = content.length ? lastGap(text) : text.length;
         const ast: Ast = {
           type: "paragraph",
           children: [],
@@ -887,6 +887,8 @@ function canonicalFrame(
   }
   throw new Error("Unsupported inline mark");
 }
+/** White space as references, which Markdown keeps where it would drop or change the characters themselves. */
+const references = (space: string) => Array.from(space, (char) => `&#${char.codePointAt(0)};`).join("");
 type SyntaxFrame = Pick<Frame, "mark" | "open" | "close">;
 /** A delimiter `inlineSource` wrote: where in its output, and whether it opens a mark. */
 type Delimiter = { at: number; text: string; opens: boolean };
@@ -906,7 +908,6 @@ function inlineSource(
     line = 0;
   /** Where the white space starts that ends the text written last. */
   let space: number | null = null;
-  const references = (spaces: string) => Array.from(spaces, (char) => `&#${char.codePointAt(0)};`).join("");
   /** Lines after the first start with `leads`, or as the block's writer says. */
   const put = (text: string) => {
     output += leads ? text.replace(/\n/g, () => `\n${leads(line++)}`) : text;
@@ -1232,14 +1233,13 @@ function holdingSpace(text: string, patch: SourcePatch, seen: boolean): SourcePa
   if (kept === written || kept.length < LINE_START.exec(line)![0].length) return null;
   const from = Math.min(patch.from, patch.from - line.length + kept.length);
   const spaces = seen ? written.slice(kept.length) : /[ \t]*$/.exec(patch.insert)![0];
-  const held = Array.from(spaces, (char) => `&#${char.codePointAt(0)};`).join("");
   const to = patch.to + unseen;
   return {
     ...patch,
     from,
     to,
     expected: text.slice(from, to),
-    insert: kept.slice(line.length - (patch.from - from)) + held,
+    insert: kept.slice(line.length - (patch.from - from)) + references(spaces),
   };
 }
 const HELD_BREAK = "&#10;";
@@ -1297,7 +1297,6 @@ function inlinePatch(
   hint?: Writing,
   flank = false,
 ): SourcePatch {
-  assertUnprotected(projection, from, to);
   // Text typed where formatting starts or ends goes in the place that has the
   // text's own: in what ends there or starts there, or outside either.
   const marks = from === to && !split ? content.firstChild?.marks : undefined;
@@ -2021,7 +2020,8 @@ function blockSource(
   };
   switch (node.type.name) {
     case "paragraph":
-      return text();
+      // Spaces right before a line break, and a break with no text before it, which would make a blank line (`holdingSpace`, `holdingBreak`).
+      return text().replace(/[ \t]+(?=\n)|(?<=^|\n)\n+/g, references);
     case "heading": {
       // On one line, where a last "#" after a space would close it.
       const line = heldBreaks(fluidSchema.node("doc", null, [node])).doc.firstChild!;
@@ -2384,6 +2384,10 @@ export function structuralPatch(
     following = oldEnd < projection.doc.childCount;
   const first = content.firstChild,
     last = content.lastChild;
+  // In a note that shows nothing yet, its frontmatter, exports or definitions
+  // may be right above.
+  if (!prefix && isBlank(previous) && first && !isBlank(first) && projection.text.slice(0, from).trim())
+    insert = "\n".repeat(Math.max(0, 2 - before)) + insert;
   // An empty paragraph is blank lines, four line breaks between blocks
   // (blankParagraphPatch): at the start of the change, or at its end before
   // a block, the source around it gives the rest.

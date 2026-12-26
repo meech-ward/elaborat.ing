@@ -292,6 +292,33 @@ test.describe("in a note", () => {
     await expect(refused(page)).toHaveCount(0)
   })
 
+  test("taking out the last word of a line that ends in a space leaves the line to type on, and a selected picture there goes too", async ({ page }) => {
+    await show(page, "Words.\n")
+    await clickAt(page, "Words.", 5)
+    await press(page, "End")
+    await press(page, "Shift+Enter")
+    await page.keyboard.type("b ")
+    await expect.poll(() => source(page)).toContain("b")
+    await press(page, "ArrowLeft")
+    await press(page, "Backspace")
+    await expect.poll(() => source(page)).not.toContain("b")
+    await page.keyboard.type("new")
+    await expect.poll(() => source(page)).toBe("Words.\\\nnew\n")
+    await expect(refused(page)).toHaveCount(0)
+
+    await show(page, "Words\n![A](a.png)\nand more.\n\nOne\n![B](b.png)\n")
+    for (const left of ["![B]", "and more."]) {
+      const picture = frameOf(page).locator(".ProseMirror [data-fluid-object]").first()
+      await picture.click()
+      await expect(picture).toHaveClass(/ProseMirror-selectednode/)
+      await press(page, "Delete")
+      await expect(frameOf(page).locator(".ProseMirror [data-fluid-object]")).toHaveCount(left === "![B]" ? 1 : 0)
+      await expect.poll(() => source(page)).not.toContain(left === "![B]" ? "![A]" : "![B]")
+      expect(await source(page)).toContain(left)
+    }
+    await expect(refused(page)).toHaveCount(0)
+  })
+
   test("Select All, then a letter, a paste or Backspace, takes the whole note, with its drawings, tables and code", async ({ page }) => {
     const note = `${DRAWING}\n\n# Plan\n\n${TABLE}\n\n- one\n\n  \`\`\`js\n  a\n  \`\`\`\n\nWords.\n\n${DRAWING}\n`
     const body = frameOf(page).locator(".ProseMirror")

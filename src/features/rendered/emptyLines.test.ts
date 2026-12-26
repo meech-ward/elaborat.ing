@@ -4,7 +4,7 @@ import { baseKeymap, chainCommands, wrapIn } from "prosemirror-commands";
 import { splitListItem, wrapInList } from "prosemirror-schema-list";
 import type { Node as PMNode } from "prosemirror-model";
 import { Transform, type Step } from "prosemirror-transform";
-import { addsOnlyEmptyLines, awaitsText, emptyNestedItemEnter, headingBackspace, removeEmptyLine, removeIsland, selectIsland, taskFrom } from "./fluidCommands";
+import { addsOnlyEmptyLines, awaitsText, emptyNestedItemEnter, headingBackspace, leftBreak, loneSpaces, removeEmptyLine, removeIsland, selectIsland, taskFrom } from "./fluidCommands";
 import { prepareFluidTransaction, projectFluidSource, type FluidProjection } from "./fluidProjection";
 import { fluidSchema } from "./fluidSchema";
 import { changeTo } from "./nearestForm";
@@ -27,6 +27,13 @@ const BLOCKS = {
 };
 type Name = keyof typeof BLOCKS;
 const names = Object.keys(BLOCKS) as Name[];
+/** An edit as the editor sends it: without a line break it leaves at the end of a paragraph, and the spaces after that. */
+const sent = (tr: Transaction): { steps: readonly Step[]; doc: PMNode } => {
+  const spaces = loneSpaces(tr.before, tr.doc);
+  if (spaces) tr.delete(spaces.from, spaces.to);
+  const left = leftBreak(tr.before, tr.doc);
+  return left ? { steps: left.steps, doc: left.base } : tr;
+};
 /** The block `below` under `above`: a list under one of its kind has other markers, or Markdown reads the two as one. */
 const under = (above: Name, below: Name) =>
   above !== below ? BLOCKS[below] : BLOCKS[below].replace(/^- /gm, "* ").replace(/^(\d)\./gm, "$1)");
@@ -247,6 +254,39 @@ test("Enter at the end of an item's second paragraph makes an item of what is un
   }
 });
 
+test("what is written after the last line is a blank line below it, and the note's last line break stays its last", async () => {
+  for (const above of ["Top\n\nEnd", "# End", "- one\n- two\n\nEnd"])
+    for (const end of ["", "\n"]) {
+      let text = above + end, projection = await projectFluidSource(text, "mdx"), at = projection.doc.content.size - 1;
+      for (const key of ["Enter", "x", "Enter", "y"]) {
+        const state = caret(projection.doc, at);
+        const tr = key === "Enter" ? run(state, baseKeymap.Enter) : state.tr.insertText(key);
+        text = await write(text, projection, tr.steps, tr.doc);
+        projection = await projectFluidSource(text, "mdx");
+        at = tr.selection.from;
+      }
+      expect(text).toBe(`${above}\n\nx\n\ny${end}`);
+    }
+});
+
+test("the first block of a note that shows nothing keeps a blank line from the source above it", async () => {
+  const { heading, bullet_list, list_item, paragraph } = nodes;
+  const words = fluidSchema.text("x");
+  const blocks = {
+    "# x": heading.create({ level: 1 }, words),
+    "# ": heading.create({ level: 1 }),
+    "- x": bullet_list.create(null, list_item.create(null, paragraph.create(null, words))),
+  };
+  for (const above of ["---\ntitle: x\n---", "[1]: https://example.com", "export const a = 1", "{/* a comment */}"])
+    for (const end of ["", "\n", "\n\n"])
+      for (const [source, block] of Object.entries(blocks)) {
+        const text = `${above}${end}`;
+        const projection = await projectFluidSource(text, "mdx");
+        const { steps, doc } = new Transform(projection.doc).replaceWith(0, projection.doc.content.size, block);
+        expect(await write(text, projection, steps, doc)).toBe(`${above}\n\n${source}`);
+      }
+});
+
 describe("a selected drawing, table, component or picture is deleted", () => {
   const { object, inline_object } = nodes;
   const select = (doc: PMNode, nth = 0) => {
@@ -282,6 +322,22 @@ describe("a selected drawing, table, component or picture is deleted", () => {
     expect(await remove("One ![A](a.png) two.\n")).toBe("One  two.\n");
     expect(await remove(`Top\n\n${BLOCKS.drawing}\n\nexport const a = 1\n\nEnd\n`)).toContain("export const a = 1");
   });
+  test("a picture on a line of wrapped text goes, wherever it is on the line", async () => {
+    for (const [note, left] of [
+      ["One ![A](a.png)\ntwo.\n", "One&#32;\ntwo.\n"],
+      ["One\n![A](a.png) two.\n", "One\n two.\n"],
+      ["- One **![A](a.png)**\n  two.\n- three\n", "- One&#32;\n  two.\n- three\n"],
+      // Alone on its line, as badges are, it leaves the line, or at the end none.
+      ["![A](a.png)\n![B](b.png)\n", "&#10;![B](b.png)\n"],
+      ["> One\n> ![A](a.png)\n> two.\n", "> One\n> &#10;two.\n"],
+      ["One\n![A](a.png)\n", "One\n"],
+      ["One\n![A](a.png) \n\nEnd.\n", "One\n\nEnd.\n"],
+    ]) {
+      const projection = await projectFluidSource(note, "mdx");
+      const { steps } = sent(run(select(projection.doc), removeIsland));
+      expect((await prepareFluidTransaction({ text: note, format: "mdx", revision: 0 }, projection, steps.map((step) => step.toJSON()))).text, note).toBe(left);
+    }
+  });
   test("one in a list or a quote goes, and the rest of it stays", async () => {
     for (const [note, left] of [
       ["> ```js\n> a\n> ```\n", "> \n"],
@@ -308,6 +364,7 @@ describe("a selection with drawings, tables, code or pictures in it", () => {
     list: "Top.\n\n- one\n\n  ```js\n  a\n  ```\n- two\n  - deep\n\n    ![A](a.png)\n\n    after\n- three\n\nEnd.\n",
     quote: "Top.\n\n> before\n>\n> ```js\n> a\n> ```\n>\n> after\n\nEnd.\n",
     pictures: "One ![A](a.png) two **bold ![B](b.png) more** end.\n\n![C](c.png)\n\nLast.\n",
+    wrapped: "One ![A](a.png)\ntwo *it* ![B](b.png) more\nend.\n\n![C](c.png)\nLast\nline.\n",
     alike: `A\n\n${drawing}\n\nB\n\n${drawing}\n\nC\n\n${drawing}\n\nD\n`,
   };
   for (const [name, text] of Object.entries(NOTES))
@@ -332,13 +389,15 @@ describe("a selection with drawings, tables, code or pictures in it", () => {
           else tr.deleteSelection();
           // The editor keeps an empty line Markdown has no form for to itself.
           if (awaitsText(tr)) continue;
-          const next = await prepareFluidTransaction({ text, format: "mdx", revision: 0 }, projection, tr.steps.map((step) => step.toJSON()));
+          const { steps, doc: wanted } = sent(tr);
+          const next = await prepareFluidTransaction({ text, format: "mdx", revision: 0 }, projection, steps.map((step) => step.toJSON()));
           const { $from, $to } = selection;
           const before = $from.depth ? text.slice(0, mapping.roots[$from.index(0)].from).trimEnd() : "";
           const after = $to.depth ? text.slice(mapping.roots[$to.index(0)].to).trimEnd() : "";
           expect(next.text.startsWith(before) && next.text.trimEnd().endsWith(after), `${JSON.stringify(typed)} over ${selection.from} to ${selection.to}: ${JSON.stringify(next.text)}`).toBe(true);
-          // As in the editor, but for the names of islands alike after one that went.
-          expect(next.projection.doc.textBetween(0, next.projection.doc.content.size, "\n", "*")).toBe(tr.doc.textBetween(0, tr.doc.content.size, "\n", "*"));
+          // As in the editor, but for the names of islands alike after one that went, and spaces at the start of a line, which Markdown drops.
+          const words = (doc: PMNode) => doc.textBetween(0, doc.content.size, "\n", "*").replace(/^[ \t]+/gm, "");
+          expect(words(next.projection.doc)).toBe(words(wanted));
           made++;
         }
       expect(made).toBeGreaterThan(20);

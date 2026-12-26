@@ -277,6 +277,26 @@ export function leftBreak(before: PMNode, after: PMNode): { steps: Step[]; base:
 }
 
 /**
+ * The spaces an edit leaves alone on the last line of a paragraph, as taking
+ * out the word before them does, or null. Markdown cannot write them, so they
+ * go with the word, which leaves the line break before them (`leftBreak`).
+ */
+export function loneSpaces(before: PMNode, after: PMNode): { from: number; to: number } | null {
+  const start = before.content.findDiffStart(after.content);
+  if (start === null || after.content.size >= before.content.size) return null;
+  const end = before.content.findDiffEnd(after.content)!.b;
+  let spaces: { from: number; to: number } | null = null;
+  after.nodesBetween(Math.min(start, end), Math.max(start, end), (node, pos) => {
+    if (!node.isTextblock) return true;
+    const text = node.textBetween(0, node.content.size, undefined, (leaf) => (leaf.type === fluidSchema.nodes.hard_break ? "\n" : "\ufffc"));
+    const lone = /(?<=\n)[ \t]+$/.exec(text);
+    if (lone) spaces = { from: pos + 1 + lone.index, to: pos + 1 + text.length };
+    return false;
+  });
+  return spaces;
+}
+
+/**
  * An edit made just after a held line break (`held`, the step that made it),
  * with it, as one step: another break, which is held too, or text, which
  * Markdown can write after the break. "spaces" for spaces alone, which
