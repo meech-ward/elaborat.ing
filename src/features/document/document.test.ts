@@ -179,6 +179,8 @@ describe('encodeProseText', () => {
       // What means something else first is escaped, and with it the address's own mark.
       ['https://example.com/a|b_c', 'https:/\\/example.com/a\\|b\\_c'],
       ['https://example.com/&copy;', 'https:/\\/example.com/&amp;copy;'],
+      // The next address in the same word is one of its own.
+      ['<a href="https://a.com/b">https://a.com/b</a>', '\\<a href="https:/\\/a.com/b">https:/\\/a.com/b\\</a>'],
     ]) expect(encodeProseText(text, 'md')).toBe(written);
     // Between brackets Markdown makes no address a link; a mark after one would be read as closing the text's own.
     expect(encodeProseText('https://example.com/_a_', 'md', 'brackets')).toBe('https://example.com/\\_a\\_');
