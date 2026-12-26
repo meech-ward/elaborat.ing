@@ -8,3 +8,10 @@ import WorkspaceKit
   #expect(CommentInput(full).canPost)
   #expect(!CommentInput(full + "!").canPost)
 }
+
+@Test func draftTransferCountsScalarsUpToTwiceThePostingLimit() {
+  let draft = "🌍" + String(repeating: "a", count: CommentInput.limit * 2 - 1)
+  #expect(!CommentInput(draft).canPost)
+  #expect(CommentInput(draft).canTransferDraft)
+  #expect(!CommentInput(draft + "!").canTransferDraft)
+}

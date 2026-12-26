@@ -28,8 +28,10 @@ struct CommentField: UIViewRepresentable {
   }
 
   func updateUIView(_ view: UITextView, context: Context) {
-    if view.isEditable != context.environment.isEnabled {
-      view.isEditable = context.environment.isEnabled
+    let editable = context.environment.isEnabled && comments.discussion?.canWrite == true
+    if view.isEditable != editable {
+      view.isEditable = editable
+      view.isSelectable = true
     }
     if !view.text.utf8.elementsEqual(comments.text.utf8), view.markedTextRange == nil {
       view.text = comments.text

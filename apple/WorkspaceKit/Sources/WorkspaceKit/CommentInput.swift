@@ -7,6 +7,8 @@ public struct CommentInput: Sendable {
   public let count: Int
   public let canPost: Bool
   public var remaining: Int { Self.limit - count }
+  /// The editor accepts drafts up to twice the posting limit, also in Unicode scalars.
+  public var canTransferDraft: Bool { count <= Self.limit * 2 }
 
   public init(_ text: String) {
     self.text = text

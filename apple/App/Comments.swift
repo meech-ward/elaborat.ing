@@ -134,12 +134,22 @@ final class Comments: NSObject, ObservableObject, UISheetPresentationControllerD
 
   func leave(_ action: String) {
     guard let discussion, !busy else { return }
-    busy = true
     let draft = text
+    var command = ["action": action]
+    if CommentInput(draft).canTransferDraft {
+      command["draft"] = draft
+    }
+    else if action == "web" {
+      failure = "Shorten your draft before opening the full discussion."
+      return
+    }
+    // Close and Reveal need only the discussion identity. Keep an oversized
+    // draft and its selection in this window until the discussion reopens.
+    busy = true
     let submission = submissions[discussion.key]?.id
     Task {
       do {
-        _ = try await workspace.command("comment", scope: discussion.scope, ["action": action, "draft": draft])
+        _ = try await workspace.command("comment", scope: discussion.scope, command)
         // More actions hands the draft and any pending send to the full discussion.
         // Respect subsequent edits, cancellation and posting in that composer.
         if action == "web", drafts[discussion.key]?.text == draft, submissions[discussion.key]?.id == submission {
@@ -267,6 +277,9 @@ private struct CommentSheet: View {
           .focused($composing)
           .onChange(of: composing) { comments.setComposing($0) }
           .disabled(comments.busy || comments.retry)
+          .onChange(of: thread.canWrite) { writable in
+            if !writable { composing = false }
+          }
           .accessibilityIdentifier("comment-composer")
           .accessibilityLabel(newComment ? "Comment" : "Reply")
         Button {
@@ -281,13 +294,20 @@ private struct CommentSheet: View {
           .frame(width: 44, height: 44)
           .contentShape(Rectangle())
         }
-        .disabled(comments.busy || !input.canPost)
+        .disabled(comments.busy || !thread.canWrite || !input.canPost)
       }
       .padding(2)
       .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 24))
-      if input.remaining <= 10_000 {
-        Text("\(input.remaining.formatted()) characters remaining")
-          .font(.footnote).foregroundStyle(input.remaining < 0 ? Color.red : Color.secondary)
+      if input.remaining < 0 {
+        Text("^[\(-input.remaining) character](inflect: true) over the limit")
+          .font(.footnote).foregroundStyle(.red)
+        if !input.canTransferDraft {
+          Text("This draft stays in this window until you shorten it.")
+            .font(.footnote).foregroundStyle(.secondary)
+        }
+      }
+      else if input.remaining <= 10_000 {
+        Text("^[\(input.remaining) character](inflect: true) remaining").font(.footnote).foregroundStyle(.secondary)
       }
     }
     .layoutPriority(1)
@@ -314,7 +334,7 @@ private struct CommentSheet: View {
             .scrollDismissesKeyboard(.interactively)
           }
           if let message = comments.failure { Text(message).font(.callout).foregroundStyle(.red) }
-          if thread.canWrite { composer(for: thread) }
+          if thread.canWrite || !comments.text.isEmpty { composer(for: thread) }
         }
         .padding(.horizontal)
         .padding(.vertical, heightClass == .compact ? 4 : 16)

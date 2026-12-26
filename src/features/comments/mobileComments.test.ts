@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { COMMENT_SHEET_LIMIT, type CommentCommand, type CommentResult, type CommentSheetState } from "../../../shared/commentContract"
+import { COMMENT_MAX_LENGTH, COMMENT_SHEET_LIMIT, type CommentCommand, type CommentResult, type CommentSheetState } from "../../../shared/commentContract"
 import { CommentsController } from "./controller"
 import { CommentSubmissions } from "./commentSubmissions"
 import { installMobileComments } from "./mobileComments"
@@ -254,5 +254,25 @@ test("closing a native draft retains its text, anchor and stable key for reopeni
   env.refresh()
   expect(env.state.sheet).toMatchObject({ draftKey: initial.draftKey, draft: "Unfinished comment", quote: initial.quote })
   expect(env.state.sheet?.scope).not.toBe(initial.scope)
+  env.dispose()
+})
+
+test("a native composer can close without transferring an oversized draft or clearing the last shared text", async () => {
+  const env = setup(), selected = request()
+  const draft = "🌍" + "a".repeat(COMMENT_MAX_LENGTH * 2 - 1)
+  env.controller.requestComment(selected)
+  env.support()
+  expect(await env.send({ scope: env.state.sheet!.scope, id: crypto.randomUUID(), action: "close", draft })).toEqual({ ok: true })
+  env.controller.setPanelOpen(true)
+  env.refresh()
+  const { scope, draftKey } = env.state.sheet!
+  expect((await env.send({ scope, id: crypto.randomUUID(), action: "close", draft: draft + "!" })).ok).toBe(false)
+  expect(env.controller.getState().panelOpen).toBe(true)
+  expect(await env.send({ scope, id: crypto.randomUUID(), action: "close" })).toEqual({ ok: true })
+  expect(env.state.sheet).toBeNull()
+  env.controller.setPanelOpen(true)
+  env.refresh()
+  expect(env.state.sheet?.draftKey).toBe(draftKey)
+  expect(env.state.sheet?.draft === draft).toBe(true)
   env.dispose()
 })

@@ -245,9 +245,16 @@ final class Journeys: XCTestCase {
     capture("comment-caret-after")
     XCTAssertEqual(input.value as? String, "Check the maps again.")
 
+    let close = app.buttons["Close discussion"]
+    let position = close.frame
     input.typeKey(.leftArrow, modifierFlags: [.shift])
+    // On iPad the simulated hardware key briefly collapses the keyboard,
+    // moving the entire sheet while XCTest is calculating the tap.
+    if UIDevice.current.userInterfaceIdiom == .pad {
+      XCTAssertTrue(close.wait(for: \.frame, toEqual: position, timeout: 6))
+    }
     capture("comment-selection-before")
-    app.buttons["Close discussion"].tap()
+    close.tap()
     XCTAssertTrue(input.waitForNonExistence(timeout: 6))
     passage.tap()
     XCTAssertTrue(input.waitForExistence(timeout: 8))
@@ -301,12 +308,67 @@ final class Journeys: XCTestCase {
     XCTAssertFalse(app.buttons["Retry"].exists)
     XCTAssertTrue(input.isEnabled)
     input.tap()
-    input.typeKey("a", modifierFlags: .command)
+    _ = softwareKeyboard()
+    input.tap(withNumberOfTaps: 3, numberOfTouches: 1)
     input.typeText("Short")
     XCTAssertEqual(input.value as? String, "Short")
     XCTAssertFalse(target("Shorten the comment.").exists)
     app.buttons["Post comment"].tap()
     XCTAssertTrue(app.staticTexts["Short"].waitForExistence(timeout: 8), app.debugDescription)
+  }
+
+  func testOfflineCommentDraft() throws {
+    let (passage, input) = try openComment()
+    input.tap()
+    input.typeText("Offline draft")
+    let post = app.buttons["Post comment"]
+    post.tap()
+    XCTAssertTrue(target("Comments need a connection.").waitForExistence(timeout: 8))
+    capture("comment-offline")
+    XCTAssertTrue(input.exists)
+    XCTAssertEqual(input.value as? String, "Offline draft")
+    XCTAssertFalse(post.exists && post.isEnabled)
+    input.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.5)).press(forDuration: 1)
+    XCTAssertTrue(target("Copy").waitForExistence(timeout: 5))
+    capture("comment-copy")
+    input.tap()
+    app.buttons["Close discussion"].tap()
+    XCTAssertTrue(input.waitForNonExistence(timeout: 8))
+    passage.tap()
+    XCTAssertTrue(input.waitForExistence(timeout: 8))
+    XCTAssertEqual(input.value as? String, "Offline draft")
+    XCTAssertTrue(post.wait(for: \.isEnabled, toEqual: true, timeout: 8))
+    input.tap()
+    input.typeText(" restored")
+    XCTAssertEqual(input.value as? String, "Offline draft restored")
+    post.tap()
+    XCTAssertTrue(app.staticTexts["Offline draft restored"].waitForExistence(timeout: 8))
+    capture("comment-online")
+  }
+
+  func testLongCommentDraft() throws {
+    try fixture("comments")
+    let open = app.buttons["Open long draft"]
+    XCTAssertTrue(open.waitForExistence(timeout: 20))
+    open.tap()
+    let input = app.textViews["comment-composer"]
+    XCTAssertTrue(input.waitForExistence(timeout: 15))
+    input.typeText("!")
+    let expected = String(repeating: "A", count: 200_000) + "!"
+    XCTAssertTrue(input.value as? String == expected)
+    XCTAssertFalse(app.buttons["Post comment"].isEnabled)
+    app.buttons["Comment actions"].tap()
+    app.buttons["More actions"].tap()
+    XCTAssertTrue(target("Shorten your draft before opening the full discussion.").waitForExistence(timeout: 8))
+    XCTAssertTrue(input.value as? String == expected)
+    app.buttons["Close discussion"].tap()
+    XCTAssertTrue(input.waitForNonExistence(timeout: 8))
+    app.buttons["Comment on passage"].tap()
+    XCTAssertTrue(input.waitForExistence(timeout: 15))
+    XCTAssertTrue(input.value as? String == expected)
+    input.typeText("?")
+    XCTAssertTrue(input.value as? String == expected + "?")
+    capture("comment-long-restored")
   }
 
   func testCommentRetry() throws {
