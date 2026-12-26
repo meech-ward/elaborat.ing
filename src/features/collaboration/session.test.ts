@@ -368,6 +368,21 @@ test("what was typed in Live still goes out after switching to Manual offline; w
   expect(db.room!.source).toContain(live)
   expect(db.room!.source).not.toContain(draft)
 })
+test("an edit whose write failed is not taken for kept because a write beside it succeeded", async () => {
+  const { db, disk } = await world(),
+    tab = new Tab(db, disk, "ada", "a", { lost: () => null })
+  await tab.start()
+  // The edit's own write fails while another one, begun before that was known, is under way.
+  let writes = 0
+  tab.diskFails = () => writes++ === 0
+  tab.session.change([{ from: 0, to: 0, insert: "kept " }])
+  await tab.session.holdIncoming(false)
+  expect(writes).toBe(2)
+  await tab.session.persist()
+  tab.crash()
+  await tab.start()
+  expect(tab.session.text()).toStartWith("kept ")
+})
 const play =
   (modes: ("live" | "manual-live" | "manual")[], diskFails = 0) =>
   async () => {

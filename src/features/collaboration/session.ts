@@ -88,6 +88,8 @@ export class LiveSession {
   private writing: Promise<void> = Promise.resolve()
   /** The journal holds everything typed here. False while this browser's storage fails: keep the page open. */
   stored = true
+  /** Writes to the journal that failed. */
+  private failures = 0
   private turn: Promise<unknown> = Promise.resolve()
   private last = ""
   /** Why the server takes nothing from here until something changes. The text typed here is kept. */
@@ -312,15 +314,18 @@ export class LiveSession {
   }
   /**
    * A write to the journal. When one fails, the text stays in memory and still
-   * goes out, and the next write puts everything there again.
+   * goes out, and the next write puts everything there again. One that was
+   * under way when another failed does not have that one's text, so it says nothing.
    */
   private async store(work: () => Promise<void>): Promise<void> {
-    const everything = !this.stored || this.whole
+    const everything = !this.stored || this.whole,
+      { failures } = this
     this.whole = false
     try {
       await (everything ? this.journal.replace(this.document(), this.unsent, this.batch) : work())
-      this.stored = true
+      if (failures === this.failures) this.stored = true
     } catch {
+      this.failures++
       this.stored = false
     }
   }
