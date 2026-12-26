@@ -140,6 +140,8 @@ const textOf = (doc: PMNode) => doc.textBetween(0, doc.content.size, undefined, 
 export const SELECTION_REFUSED = "This selection includes a drawing, table or component. Change it in Source.";
 /** The document `tr` makes without the empty line its caret is on. */
 const withoutLine = ({ doc, selection: { $from } }: Transaction) => new Transform(doc).delete($from.before(), $from.after()).doc;
+/** Whether a document has nothing in it but one empty line. */
+const blank = (doc: PMNode) => doc.childCount === 1 && doc.firstChild!.type === fluidSchema.nodes.paragraph && !doc.firstChild!.content.size;
 /** How many list items a document has. */
 function bullets(doc: PMNode): number {
   let count = 0;
@@ -1566,6 +1568,8 @@ export class FluidEditor {
       }
       this.view.updateState(state);
       if (line && !isReadOnly()) this.reopen(line);
+      // Text came into an empty note while the person was about to write in it: theirs goes after it.
+      else if (!isReadOnly() && !fluid.selection && preserveSelection && (this.keptPreparing || this.view.hasFocus()) && blank(previous.doc) && !blank(doc)) this.openLine(doc.content.size);
       if (fluid.selection) this.view.focus();
     } else if (fluid.operation === this.operation && fluid.epoch === this.epoch) {
       // The optimistic document and selection are already ahead during a

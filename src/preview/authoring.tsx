@@ -431,9 +431,10 @@ function EditableText(props: {
         if (event.key === "Escape") {
           event.preventDefault();
           clear();
-          if (ref.current) {
+          // A cell saves itself as it is typed in, so it keeps its text here too.
+          if (ref.current && !cell) {
             ref.current.textContent = props.value;
-            if (props.literal || cell) captureSourceDraft(ref.current);
+            if (props.literal) captureSourceDraft(ref.current);
           }
           ref.current?.blur();
           // The keyboard goes to the note, with the table or component selected.

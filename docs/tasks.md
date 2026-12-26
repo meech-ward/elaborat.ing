@@ -959,6 +959,13 @@ matters.
   or component cannot be deleted or typed over, and one inside a list or a quote
   cannot be deleted. The notice says to change it in Source. Decide whether a
   whole selection should go, as one undo step.
+- In a note's Rendered view, Enter at the end of a second paragraph of a list
+  item that has a nested list under it is refused.
+- Letters typed right after a click on a task's checkbox in a note's Rendered
+  view go nowhere: the checkbox has the keyboard. Put the caret in the task's
+  text.
+- In a note's Rendered view, text typed in a component is saved when it is left,
+  and Escape there takes it back. A table cell and a code block keep it.
 - Paste in a note's Rendered view: pasted Markdown shows as escaped text, a
   pasted web table loses its cells, `<pre>` becomes one line of inline code,
   and in Chromium plain text that starts with blank lines, or has several in a

@@ -83,6 +83,18 @@ test.describe("in a note", () => {
     }
   })
 
+  test("Escape in a table's cell keeps what was typed and selects the table", async ({ page }) => {
+    await show(page, `Top\n\n${TABLE}\n\nEnd\n`)
+    await inCell(page, 0)
+    await page.keyboard.type(" alpha")
+    await page.keyboard.press("Escape")
+    await expect(blocks(page).nth(1)).toHaveClass(/ProseMirror-selectednode/)
+    await expect.poll(() => rows(page)).toEqual([["one alpha", "two"]])
+    await page.keyboard.type("Under")
+    await expect.poll(() => source(page)).toMatch(/\n\nUnder\n\nEnd\n$/)
+    await expect(refused(page)).toHaveCount(0)
+  })
+
   test("a word deleted from a table's cell leaves its space to write on after", async ({ page }) => {
     await show(page, `Top\n\n| a | b |\n| - | - |\n| one two | x |\n\nEnd\n`)
     await inCell(page, 0)
@@ -361,7 +373,7 @@ test.describe("in the app", () => {
     ["between two tables", `Top\n\n${TABLE}\n\n***\n\n${TABLE}\n\nEnd\n`, "after 1", `Top changed\n\n${TABLE}\n\n***\n\n${TABLE}\n\nEnd\n`, `Top changed\n\n${TABLE}\n\nMine\n\n***\n\n${TABLE}\n\nEnd\n`],
     ["at the end of a quote", "Top\n\n> said\n\nEnd\n", "quote", "Top changed\n\n> said\n\nEnd\n", "Top changed\n\n> said\n> \n> Mine\n\nEnd\n"],
   ] as const) {
-    test(`a line open ${name} stays open when a save arrives from elsewhere, and what is typed goes on it`, async ({ page }) => {
+    test(`a line open ${name} stays open when a save arrives from elsewhere, and what is typed goes on it`, line === "under" ? { tag: "@mobile-parity" } : {}, async ({ page }) => {
       const { elsewhere, saved } = await open(page, note)
       if (line === "under") await clickUnder(page)
       else if (line === "quote") {
@@ -418,6 +430,17 @@ test.describe("in the app", () => {
     await press(page, "ControlOrMeta+z")
     await expect.poll(saved).toBe(note)
     await expect(blocks(page)).toHaveCount(3)
+    await expect(refused(page)).toHaveCount(0)
+  })
+
+  test("text that arrives in an empty note goes above what the person there is about to type", async ({ page }) => {
+    const { elsewhere, saved } = await open(page, "")
+    await clickUnder(page)
+    await expect(frameOf(page).locator(".ProseMirror")).toBeFocused()
+    await elsewhere("Theirs.\n")
+    await expect(frameOf(page).getByText("Theirs.")).toBeVisible()
+    await page.keyboard.type("Mine")
+    await expect.poll(saved).toBe("Theirs.\n\nMine\n")
     await expect(refused(page)).toHaveCount(0)
   })
 
