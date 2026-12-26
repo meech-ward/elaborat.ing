@@ -76,3 +76,71 @@ test("the same passage changed live and here asks which to keep, and what was ty
   await expect(page.getByRole("alert").filter({ hasText: "was changed on another device too" })).toBeVisible({ timeout: 15_000 })
   expect(fake.server.content(id, "note.md")).toBe(NOTE.replace("First paragraph.", "First paragraph. Theirs."))
 })
+
+test("version history names stretches of typing, agents' edits, restores and accepted suggestions, and follows a version that grew", async ({ page }) => {
+  const { fake, id } = await openNote(page, true)
+  fake.server.names.set(OTHER, "Grace")
+  const note = fake.live.note(id, "note.md"),
+    keys = { project_id: id, file_id: note.fileId },
+    versions = () => fake.server.versionsOf(id, note.fileId).map((row) => row.version)
+  // After the first version, which has the time of the test.
+  let now = Date.UTC(2100, 10, 12, 10)
+  note.now = () => now
+  const save = () => fake.live.rpc(OTHER, "save_live_note", keys)
+  await typeLive(fake, id, "First", "One. ")
+  await save()
+  now += 60_000
+  await typeLive(fake, id, "First", "Two. ")
+  await save()
+  const typed = versions().at(-1)!
+  await note.agent("Second", "Another", OTHER)
+  const agents = versions().at(-1)!
+  await fake.live.request(OTHER, { action: "restore", ...keys, mutation_id: crypto.randomUUID(), version: typed })
+  const restored = versions().at(-1)!
+  const review = crypto.randomUUID(),
+    base = fake.server.content(id, "note.md")!,
+    from = base.indexOf("Second")
+  await note.deps(OTHER).rpc("save_note_review", {
+    ...keys, review_id: review, mutation_id: crypto.randomUUID(), expected_version: null, base_version: restored,
+    payload: { base, suggestions: [{ id: "one", from, to: from + 6, expected: "Second", insert: "Suggested" }] },
+  })
+  await fake.live.request(OTHER, { action: "accept", ...keys, mutation_id: crypto.randomUUID(), review_id: review, review_version: 1, suggestion_ids: ["one"] })
+  const accepted = versions().at(-1)!
+  now += 60_000
+  await typeLive(fake, id, "First", "Three. ")
+  await save()
+  const growing = versions().at(-1)!
+  // The typing is one version, which has the number it got last.
+  expect(versions().slice(1)).toEqual([typed, agents, restored, accepted, growing])
+  // More is typed after the list loads and before the text does: the version has another number and newer text by then.
+  let more: Promise<unknown> | null = null
+  await page.route("**/rest/v1/file_versions?**", async (route) => {
+    if (new URL(route.request().url()).searchParams.get("version") === `eq.${growing}`)
+      await (more ??= (async () => {
+        now += 60_000
+        await typeLive(fake, id, "First", "Four. ")
+        await save()
+      })())
+    await route.fallback()
+  })
+
+  await page.getByRole("button", { name: "File actions", exact: true }).click()
+  await page.getByRole("menuitem", { name: "Version history", exact: true }).click()
+  const dialog = page.getByRole("dialog", { name: "Version history", exact: true })
+  const version = (at: number) => dialog.locator("summary").filter({ hasText: new RegExp(`^Version ${at}\\b`) })
+  await expect(version(growing)).toHaveText(/ · Grace · .* · Typed live$/)
+  await expect(version(typed)).toHaveText(/ · Grace · .* · Typed live$/)
+  await expect(version(agents)).toHaveText(/ · Grace · .* UTC$/)
+  await expect(version(restored)).toHaveText(new RegExp(` · Restored version ${typed}$`))
+  await expect(version(accepted)).toHaveText(/ · Accepted suggestions$/)
+  await expect(dialog).toContainText("Text typed live is saved as it grows")
+  await version(typed).click()
+  await expect(version(typed).locator("..")).toContainText("Typed live from Nov 12, 2100, 10:00:00 AM UTC to Nov 12, 2100, 10:01:00 AM UTC")
+  await expect(version(typed).locator("..").locator(".editor.modified")).toContainText("One. Two. First paragraph.")
+
+  await version(growing).click()
+  const open = version(growing).locator("..")
+  await expect(open).toContainText(`Version ${growing} took newer text while people were typing. It is version ${versions().at(-1)} now.`)
+  expect(versions().at(-1)).toBeGreaterThan(growing)
+  await expect(open.locator(".editor.modified")).toContainText("Three. Four. First paragraph.")
+})

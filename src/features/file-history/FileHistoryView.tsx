@@ -11,7 +11,7 @@ import { byteLength } from "../project-storage/model"
 import { editorLanguageForPath } from "../workbench/session"
 import type { WorkspaceFileRef } from "../workbench/workspaceStore"
 import type { FileHistoryViewProps } from "./context"
-import { formatHistoryDay, formatHistoryTimestamp, groupVersions, historyAuthorNames, HISTORY_TIME_ZONE } from "./grouping"
+import { formatHistoryDay, formatHistoryTimestamp, groupVersions, historyAuthorNames, historyOrigin, HISTORY_TIME_ZONE } from "./grouping"
 import { SupabaseFileHistoryRemote, type DeletedFile, type FileHistoryAuthor, type FileHistoryPage, type FileHistoryRemote, type FileVersion, type FileVersionContent } from "./remote"
 import { recoverDeletedVersion, restoreBlocked, restoreVersion } from "./restore"
 
@@ -47,6 +47,7 @@ function Comparison({ remote, projectId, fileId, first, after, contents }: {
   const afterText = end.content ?? ""
   return <div className="flex flex-col gap-2">
     <p className="m-0 text-xs text-muted-foreground">{before ? `Before: version ${before.version} at ${before.path}` : "Before: the file did not exist"}. After: version {end.version} at {end.path}{end.deleted ? " (deleted)" : ""}.</p>
+    {end.version !== after.version && <p className="m-0 text-xs text-muted-foreground">Version {after.version} took newer text while people were typing. It is version {end.version} now.</p>}
     {before?.kind === "image" || end.kind === "image"
       ? <ImageVersions projectId={projectId} before={before?.deleted ? null : before?.asset ?? null} after={end.deleted ? null : end.asset} />
       : byteLength(beforeText) + byteLength(afterText) > DIFF_LIMIT
@@ -151,6 +152,7 @@ export function FileHistoryView({ workspace, projectId, path, compact, readOnly,
     setRestoring(version.version)
     try {
       const value = await contents(version)
+      if (value.version !== version.version) throw new Error("This version has newer text now. Close and reopen history, and look at it again before restoring it.")
       if (deleted) await recoverDeletedVersion({ workspace, projectId, deleted, version: value, destination, readOnly, isDirty })
       else if (baseline) await restoreVersion({ workspace, projectId, file: baseline, version, content: value.content, readOnly, isDirty })
       const message = deleted ? `Version ${version.version} recovered to ${destination} on this device. Sync will create a new file.` :
@@ -176,7 +178,7 @@ export function FileHistoryView({ workspace, projectId, path, compact, readOnly,
         <SheetClose render={<Button variant="ghost" size="icon" className="ml-auto" aria-label="Close version history" />}><X aria-hidden="true" /></SheetClose>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4">
-        <SheetDescription className="mb-3 break-all">{current?.path ?? path}. Days and timestamps use {HISTORY_TIME_ZONE}. Every underlying save is kept.</SheetDescription>
+        <SheetDescription className="mb-3 break-all">{current?.path ?? path}. Days and timestamps use {HISTORY_TIME_ZONE}. {page?.versions.some(version => version.started_at) ? "Text typed live is saved as it grows, in versions of up to ten minutes." : "Every underlying save is kept."}</SheetDescription>
         {deleted ? <>
           <p className="mb-3 text-xs text-muted-foreground">Deleted in version {deleted.version}. Recover a saved version as a new file. Previous sharing and discussions stay with the deleted file.</p>
           {!readOnly && <label className="mb-3 block text-sm">Recover to path<Input value={destination} disabled={restoring !== null || restored} onChange={event => setDestination(event.target.value)} /></label>}
@@ -205,10 +207,11 @@ export function FileHistoryView({ workspace, projectId, path, compact, readOnly,
                     onToggle={event => { const open = event.currentTarget.open; setExpandedSaves(values => toggle(values, version.version, open)) }}
                     className="rounded-tool border border-border">
                     <summary className="cursor-pointer px-3 py-2 focus-visible:outline-2 focus-visible:outline-ring">
-                      <span className="font-semibold">Version {version.version}</span> · {historyAuthorNames(version, authors)} · <time dateTime={version.created_at}>{formatHistoryTimestamp(version.created_at)}</time>
+                      <span className="font-semibold">Version {version.version}</span> · {historyAuthorNames(version, authors)} · <time dateTime={version.created_at}>{formatHistoryTimestamp(version.created_at)}</time>{historyOrigin(version) && ` · ${historyOrigin(version)}`}
                     </summary>
                     {expandedSaves.has(version.version) && <div className="flex flex-col gap-3 px-3 pb-3">
                       <p className="m-0 break-all text-xs text-muted-foreground">Saved at {version.path}{version.deleted ? " (deleted)" : ""}</p>
+                      {version.started_at && <p className="m-0 text-xs text-muted-foreground">Typed live from <time dateTime={version.started_at}>{formatHistoryTimestamp(version.started_at)}</time> to <time dateTime={version.created_at}>{formatHistoryTimestamp(version.created_at)}</time></p>}
                       <Comparison remote={remote} projectId={projectId} fileId={fileId} first={version} after={version} contents={contents} />
                       {!readOnly && !version.deleted && <Button variant="secondary" className="self-start" size={compact ? "touch" : "sm"}
                         disabled={Boolean(blocked) || (!deleted && Boolean(restoreBlocked(current, version, readOnly, isDirty(current?.path ?? path)))) || restoring !== null || version.version === baseline?.server?.version}

@@ -23,6 +23,14 @@ const fields = {
   created_at: Timestamp,
   /** Who else typed in it, when several people wrote in a live note before it was saved. */
   coauthors: z.optional(z.array(z.object({ user_id: z.nullable(z.uuid()) }))),
+  /** How it came about: typed live, or brought back, undone or accepted in a live note. */
+  origin: z.optional(z.enum(["save", "automatic", "restore", "revert", "review"])),
+  /** The version that was brought back or undone. */
+  origin_version: z.optional(z.nullable(Version)),
+  /** When the typing began that this version holds. */
+  started_at: z.optional(z.nullable(Timestamp)),
+  /** While people type live, the newest version takes the newer text and a newer number. It had every number from here to `version`. */
+  first_version: z.optional(z.nullable(Version)),
 }
 
 export const FileVersion = z.object(fields).check(
@@ -49,6 +57,7 @@ export type DeletedFile = z.infer<typeof DeletedFile>
 export interface FileHistoryRemote {
   /** Complete calendar days, newest first; before excludes that UTC day and every later day. */
   list(projectId: string, fileId: string, before?: string): Promise<FileHistoryPage>
+  /** Has a higher number than asked for when the version took newer text since. */
   content(projectId: string, fileId: string, version: number): Promise<FileVersionContent>
   /** The actual previous revision, even if transaction timestamps cross midnight out of order. */
   predecessor(projectId: string, fileId: string, version: number): Promise<FileVersion | null>
@@ -57,7 +66,7 @@ export interface FileHistoryRemote {
 
 // These columns are explicitly granted in files.sql. In particular, selecting
 // * would include agent_client_id, which readers must never receive.
-const COLUMNS = "file_id,version,path,kind,asset,deleted,author_id,created_at,coauthors:file_version_coauthors(user_id)"
+const COLUMNS = "file_id,version,path,kind,asset,deleted,author_id,created_at,origin,origin_version,started_at,first_version,coauthors:file_version_coauthors(user_id)"
 const PAGE = 100
 type Response = PromiseLike<{ data: unknown; error: { code?: string; message?: string; details?: string | null } | null }>
 
@@ -158,11 +167,13 @@ export class SupabaseFileHistoryRemote implements FileHistoryRemote {
     z.uuid().parse(projectId)
     z.uuid().parse(fileId)
     Version.parse(version)
-    const row = FileVersionContent.parse(await this.read(
-      this.supabase.from("file_versions").select(`${COLUMNS},content`).eq("project_id", projectId).eq("file_id", fileId).eq("version", version).single(),
-    ))
+    const select = () => this.supabase.from("file_versions").select(`${COLUMNS},content`).eq("project_id", projectId).eq("file_id", fileId)
+    const found = await this.read(select().eq("version", version).maybeSingle())
+      ?? await this.read(select().gte("version", version).order("version").limit(1).maybeSingle())
+    if (!found) throw new RemoteError("unavailable", "This saved version is not available.")
+    const row = FileVersionContent.parse(found)
     this.checkIdentity(row, projectId, fileId)
-    if (row.version !== version) throw new RemoteError("invalid", "The requested saved version did not load.")
+    if (row.version !== version && !(row.version > version && row.first_version && row.first_version <= version)) throw new RemoteError("invalid", "The requested saved version did not load.")
     return row
   }
 

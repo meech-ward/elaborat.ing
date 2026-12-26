@@ -43,6 +43,15 @@ export function formatHistoryTimestamp(timestamp: string): string {
   }).format(new Date(timestamp))
 }
 
+/** What made a version other than an ordinary save, in a few words. */
+export function historyOrigin({ origin, origin_version }: Pick<FileVersion, "origin" | "origin_version">): string | null {
+  if (origin === "automatic") return "Typed live"
+  if (origin === "restore") return `Restored version ${origin_version}`
+  if (origin === "revert") return `Undid version ${origin_version}`
+  if (origin === "review") return "Accepted suggestions"
+  return null
+}
+
 /** Membership supplies names, but absence from today's member list is not a deleted account. */
 export function historyAuthorName(authorId: string | null, authors: readonly FileHistoryAuthor[]): string {
   if (authorId === null) return "Deleted account"

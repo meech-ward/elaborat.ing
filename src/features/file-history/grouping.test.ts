@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { formatHistoryDay, formatHistoryTimestamp, groupVersions, historyAuthorName, historyAuthorNames, historyDay, HISTORY_TIME_ZONE } from "./grouping"
+import { formatHistoryDay, formatHistoryTimestamp, groupVersions, historyAuthorName, historyAuthorNames, historyDay, historyOrigin, HISTORY_TIME_ZONE } from "./grouping"
 import type { FileVersion } from "./remote"
 
 const FILE = "10000000-0000-4000-8000-000000000001"
@@ -59,6 +59,15 @@ describe("UTC daily history", () => {
     expect(historyAuthorName(AUTHOR, [{ user_id: AUTHOR, email: "ada@example.test", name: null }])).toBe("ada@example.test")
     expect(historyAuthorName(AUTHOR, [])).toBe(`Account (${AUTHOR})`)
     expect(historyAuthorName(null, [])).toBe("Deleted account")
+  })
+
+  test("says what made a version other than an ordinary save", () => {
+    expect(historyOrigin({})).toBeNull()
+    expect(historyOrigin({ origin: "save", origin_version: null })).toBeNull()
+    expect(historyOrigin({ origin: "automatic" })).toBe("Typed live")
+    expect(historyOrigin({ origin: "restore", origin_version: 4 })).toBe("Restored version 4")
+    expect(historyOrigin({ origin: "revert", origin_version: 5 })).toBe("Undid version 5")
+    expect(historyOrigin({ origin: "review" })).toBe("Accepted suggestions")
   })
 
   test("names everyone who typed in a version, whoever typed last first", () => {
