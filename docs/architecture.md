@@ -2358,7 +2358,10 @@ prosemirror-collab rebases steps not yet confirmed). The reset a refusal uses
 would drop those keys. Ignoring whitespace altogether would accept a lost
 space between words; and only the app can say what the source holds (a space
 kept as `&#32;` reads back exactly), so the frame does not normalize its own
-document.
+document. Where a delete takes a line's first word, the space after it is one the
+note drops. The frame remembers it (`Dropped` in `src/preview/fluidEditor.ts`)
+until something else is edited, and what is typed there next gets it back, so
+the words do not run together.
 
 **Decision: text typed in the rendered note is written without escapes where
 Markdown reads it as text.** So the source holds "well-known", "R&D" and
@@ -2584,6 +2587,12 @@ each step of an edit on its own, and a lift's first steps can pass through
 documents it cannot write, so a lift of more than one step goes as one step
 from the document before to the one after (`changeTo` in `nearestForm.ts`).
 
+**Decision: two lists of one kind that an edit leaves side by side become one.**
+Markdown reads them as one list, so there is no source for two. A delete, a key
+typed over a selection or Enter that would leave them so joins them in the same
+step (`listsJoined` in `src/features/rendered/fluidCommands.ts`), and undo brings
+both back.
+
 **Decision: keys typed while an edit is being checked wait as one edit.** The
 frame sends one edit at a time. It merges the last waiting edit with the next
 when `ReplaceStep.merge` makes one step of them, in the same undo group and with
@@ -2693,7 +2702,11 @@ and redo with nothing unsaved in the cell are the note's.
 kinds of edit change the note, by different ways. While one made in a cell, a
 component or a code block is on its way, the frame holds the edits of the note's
 own text (`busy` in `src/preview/fluidEditor.ts`), and maps them onto the note
-that comes back. A component's text on more than one line is written only as the
+that comes back. After an edit in a field, a note that holds code prepares its
+components again, and the page takes no edit until it has. One sent just then is
+left unanswered, and the frame sends it again if the note is still the same
+(`again` in `protocol.ts`); a task ticked then is ticked after. A save alone
+prepares nothing. A component's text on more than one line is written only as the
 note still parses, with the tags on their own lines when it takes that, and a
 line break left at its end is dropped.
 
@@ -2728,7 +2741,9 @@ browser has one undo history for the whole frame and does not say whose step is
 next, so past a field's own typing its undo would change text elsewhere, unseen
 by the note. In a cell, a component's text or property, or a code block's editor,
 undo is the browser's while that field has typing to take back, and the note's
-once its text is one it began with or sent. Redo goes back the same way. On a
+once its text is one it began with or sent. What was typed in the field and taken
+back there then goes into the note's history as a step already undone
+(`src/features/rendered/takenText.ts`), so redo brings it back too. On a
 button or shown code both are always the note's (`src/preview/fieldHistory.ts`).
 What the app puts in a field for the person, such as Tab in code or a paste,
 goes in as typing does, so undo takes it back.

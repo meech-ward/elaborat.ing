@@ -934,6 +934,21 @@ matters.
   key, then cut and paste it.
 - Lines added to a note with Windows line ends get plain ones, so the note has
   both kinds.
+- Text pasted into a note's Rendered view that is code, but does not say so, such
+  as a YAML list from a Copy button, comes in as text or a list. Offer it as a
+  code block. A link's address given on a line of its own (`[name]: https://…`)
+  is dropped when no link in the paste names it.
+- Moving or renaming a note leaves links behind. A click reads `[x](plan.md)` from
+  the note's folder (`resolveNoteLink`), but `src/features/workspace/moveRefs.ts`
+  reads it from the project's root, so links between notes in a folder stop working
+  without a word, and a link to another file can be written again by mistake. One
+  that starts with `./` or `../` stops the move instead. Read them as a click does
+  and write them again, as copied text has it (`relinked` in
+  `src/features/rendered/paste.ts`).
+- The Source editor can log "Token length and text length do not match!" when a
+  line is emptied, typed in and joined to the one above before it is coloured
+  again. It is Monaco's: `ContiguousTokensEditing.insert` leaves such a line
+  marked as empty. The text and its colours are right. Report it there.
 - In a note's Rendered view, a link with inline code or a line break in its
   words cannot be edited there, only opened: the editor holds it in parts. Two
   links side by side that go to the same place are edited as one.
