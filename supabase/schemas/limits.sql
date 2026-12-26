@@ -25,6 +25,8 @@ as $$
     ('project_category_levels', 5, null, 'levels of categories'),
     ('category_changes_per_minute', 300, interval '1 minute', 'category changes a minute'),
     ('saves_per_minute', 300, interval '1 minute', 'saves a minute'),
+    ('live_requests_per_minute', 900, interval '1 minute', 'live editing requests a minute'),
+    ('live_presence_per_minute', 360, interval '1 minute', 'document activity updates a minute'),
     ('image_uploads_per_minute', 30, interval '1 minute', 'image uploads a minute'),
     ('searches_per_minute', 120, interval '1 minute', 'searches a minute'),
     ('tool_calls_per_minute', 300, interval '1 minute', 'agent tool calls a minute'),
@@ -73,13 +75,13 @@ $$;
 revoke all on function private.limit_wait(interval) from public, anon;
 grant execute on function private.limit_wait(interval) to authenticated;
 
--- Count one use of `name` by `user_id` in the current window, and refuse it
--- when that makes more than max_count uses in the window. The upsert locks
+-- Count `amount` uses of `name` by `user_id` in the current window, and refuse
+-- them when that makes more than max_count uses in the window. The upsert locks
 -- the counter row until the transaction ends, so concurrent uses by the same
 -- user are counted one after another and never slip past the limit together.
 -- A refused use rolls back with the rest of its transaction, so it does not
 -- count. Only other functions call this: it trusts its user_id.
-create function private.count_use(user_id uuid, name text, max_count integer, window_length interval, what text)
+create function private.count_use(user_id uuid, name text, max_count integer, window_length interval, what text, amount integer default 1)
 returns void
 language plpgsql
 security definer
@@ -90,9 +92,9 @@ declare
   counted private.limit_counters;
 begin
   insert into private.limit_counters as c (user_id, name, window_start, uses)
-  values (count_use.user_id, count_use.name, this_window, 1)
+  values (count_use.user_id, count_use.name, this_window, count_use.amount)
   on conflict on constraint limit_counters_pkey do update
-    set uses = case when c.window_start >= excluded.window_start then c.uses + 1 else 1 end,
+    set uses = case when c.window_start >= excluded.window_start then c.uses + excluded.uses else excluded.uses end,
         window_start = greatest(c.window_start, excluded.window_start)
   returning * into counted;
   if counted.uses > count_use.max_count then
@@ -104,31 +106,49 @@ begin
 end;
 $$;
 
-revoke all on function private.count_use(uuid, text, integer, interval, text) from public, anon, authenticated;
+revoke all on function private.count_use(uuid, text, integer, interval, text, integer) from public, anon, authenticated;
 
--- Count one use of a limit from private.limits() by the signed-in caller.
-create function private.check_limit(name text)
+-- Count `amount` uses of a limit from private.limits() by `user_id`, for the
+-- functions the service calls for a person. An amount of 0 counts nothing and
+-- only takes the person's counter: a function that counts after it has locked a
+-- project does that first. Everyone takes the counter before the project, so
+-- two requests of one person cannot wait for each other.
+create function private.count_limit(user_id uuid, name text, amount integer)
 returns void
 language plpgsql
 security definer
 set search_path = ''
 as $$
 declare
-  uid uuid := private.require_user();
   found_limit record;
 begin
   select * into found_limit
   from private.limits() l
-  where l.name = check_limit.name and l.window_length is not null;
+  where l.name = count_limit.name and l.window_length is not null;
   if not found then
-    raise exception 'Unknown limit: %', check_limit.name using errcode = '22023';
+    raise exception 'Unknown limit: %', count_limit.name using errcode = '22023';
   end if;
-  perform private.count_use(uid, found_limit.name, found_limit.max_count, found_limit.window_length, found_limit.what);
+  perform private.count_use(count_limit.user_id, found_limit.name, found_limit.max_count, found_limit.window_length, found_limit.what,
+    greatest(count_limit.amount, 0));
 end;
 $$;
 
-revoke all on function private.check_limit(text) from public, anon;
-grant execute on function private.check_limit(text) to authenticated;
+revoke all on function private.count_limit(uuid, text, integer) from public, anon, authenticated;
+
+-- Count one use, or `amount`, of a limit by the signed-in caller.
+create function private.check_limit(name text, amount integer default 1)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  perform private.count_limit(private.require_user(), check_limit.name, check_limit.amount);
+end;
+$$;
+
+revoke all on function private.check_limit(text, integer) from public, anon;
+grant execute on function private.check_limit(text, integer) to authenticated;
 
 -- The MCP server calls this before every tool call, so an agent's calls count
 -- against its user's limit whichever tool they use.

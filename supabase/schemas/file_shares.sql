@@ -385,7 +385,9 @@ begin
     ) then return jsonb_build_object('thread', private.file_share_thread_json(t)); end if;
     raise exception 'Comment unavailable' using errcode = '42501';
   end if;
-  if not exists (select 1 from public.project_files f where f.id = s.file_id and f.project_id = s.project_id and f.version = add_file_share_comment.file_version) then
+  -- While people type in a note, its page is always a moment behind. The anchor's words are looked for in the newer text.
+  if not exists (select 1 from public.project_files f where f.id = s.file_id and f.project_id = s.project_id
+    and (f.version = add_file_share_comment.file_version or f.version > add_file_share_comment.file_version and private.is_live(f.project_id, f.id))) then
     raise exception 'The file changed. Refresh before commenting.' using errcode = '40001';
   end if;
   perform private.check_file_share_body(s.id, body);
