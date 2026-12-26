@@ -159,7 +159,7 @@ test("a new link opens with the owner's settings, and the owner can change that 
   await expect(dialog).toContainText("With settings of its own.")
   expect(sharing.row!.token).toBe(token)
   // Their own settings are as they were.
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("elaborating.reading.v1")!) as unknown)).toEqual(own)
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("elaborating.reading.v1")!) as unknown)).toEqual(reading)
   const axe = await new AxeBuilder({ page }).include('[role="dialog"]').analyze()
   expect(axe.violations.map(violation => ({ id: violation.id, nodes: violation.nodes.map(node => node.target) }))).toEqual([])
 

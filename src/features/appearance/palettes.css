@@ -101,7 +101,7 @@
     color-scheme: light;
   }
 }
-:root[data-theme="supabase-green"][data-scheme="light"] {
+:root[data-scheme="light"] {
   --bg: #F6F8F7;
   --dot: #CED5D1;
   --panel: #FFFFFF;

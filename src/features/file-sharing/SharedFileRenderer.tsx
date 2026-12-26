@@ -10,11 +10,14 @@ import { isDocumentPath } from '@/features/document/documentPaths'
 import type { RenderedComments, RenderedEditorApi, RenderedEditorProps } from '@/features/rendered'
 import { parseImageReferences } from '@/features/images/referenceParser'
 import type { ImagePreview } from '@/features/images/transport'
+import { darkPicture } from '@/features/drawings/presentation'
+import { pictureSize } from '@/features/rendered/resourceViewer'
 import { drawingSvgForContent, diagramSvgForWorkspace } from '@/features/workbench/resources'
 import { MissingFileError } from '@/features/workbench/workspaceStore'
 import { parseSourceRefs } from '@/features/workbench/refs'
 import { prepareVisibleAssets } from '@/features/workbench/progressiveAssets'
 import { SharedResourcePixels, type ResourceTarget, type ResourceSnapshot } from './resourcePixels'
+import { ZoomablePicture } from './ZoomablePicture'
 import type { SharedBundle, SharedFile } from './publicRemote'
 
 type Attached = Parameters<DocumentEmbedHost['attach']>[0] & {active?: boolean}
@@ -98,17 +101,11 @@ export function SharedFileRenderer(props: Props) {
   const pendingImage = props.bundle.pendingImages?.find(i => i.path === props.file.path)
   if (pendingImage && !image) return props.bundle.imageErrors?.includes(props.file.path)
     ? <Banner tone="warn">This image could not load.</Banner> : <LoadingLine label="Loading shared image" />
-  if (image) return <figure className="h-full min-h-0 p-4" style={{paddingBottom: 16 + (props.bottomInset ?? 0)}}><img src={image.dataURL} alt={props.file.path.split('/').pop() ?? 'Shared image'} width={image.width} height={image.height} className="h-full w-full object-contain" /></figure>
+  if (image) return <ZoomablePicture label="Shared image" alt={props.file.path.split('/').pop() ?? 'Shared image'} src={image.dataURL} width={image.width} height={image.height} bottomInset={props.bottomInset} />
   if (/\.(?:excalidraw(?:\.md)?|d2)$/i.test(props.file.path)) {
     if (!pixels) return <LoadingLine label="Rendering drawing" />
     const svg = pixels.pixels[props.file.path]
-    const picture = {alt: `Shared drawing ${props.file.path}`, src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg ?? '')}`}
-    const style = {paddingBottom: 16 + (props.bottomInset ?? 0)}
-    // Full height: its own size, at most the page's width, from the top, and the page scrolls. Otherwise all of it fits the window.
-    if (svg && fullHeightDrawings) return <div role="group" aria-label="Shared drawing" tabIndex={0} className="grid h-full justify-items-center overflow-y-auto p-4 [align-content:safe_center] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring" style={style}>
-      <img {...picture} className="block h-auto max-w-full" />
-    </div>
-    return svg ? <img {...picture} className="h-full w-full object-contain p-4" style={style} />
+    return svg ? <SharedDrawing key={String(fullHeightDrawings)} path={props.file.path} svg={svg} fullHeight={fullHeightDrawings} bottomInset={props.bottomInset} />
       : pixels.failedPaths.includes(props.file.path) ? <Banner tone="danger">The drawing could not render.</Banner>
       : <LoadingLine label="Rendering drawing" />
   }
@@ -116,6 +113,14 @@ export function SharedFileRenderer(props: Props) {
   return <div className="flex h-full min-h-0 flex-col">{pixels?.error ? <Banner tone="warn">{pixels.error}</Banner> : null}
     <SharedNote {...props} budget={budget} />
   </div>
+}
+
+/** A drawing or diagram on its own page: in dark, as its canvas shows it. */
+function SharedDrawing({path, svg, fullHeight, bottomInset}: {path: string; svg: string; fullHeight?: boolean; bottomInset?: number}) {
+  const dark = useAppearance().appearance.scheme === 'dark'
+  const src = useMemo(() => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(dark ? darkPicture(svg) : svg)}`, [dark, svg])
+  const size = useMemo(() => pictureSize(svg) ?? {width: 800, height: 600}, [svg])
+  return <ZoomablePicture label="Shared drawing" alt={`Shared drawing ${path}`} src={src} {...size} fullHeight={fullHeight} bottomInset={bottomInset} />
 }
 
 function SharedNote({bundle, file, comments, apiRef, onOpenEmbedded, onRequestImages, onReadFile, onPress, budget, embed, bottomInset = 0, place, onPlaceShown, registerSnapshot}: Props & {

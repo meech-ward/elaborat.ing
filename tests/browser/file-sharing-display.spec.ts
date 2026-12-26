@@ -434,6 +434,10 @@ for (const density of [1, 2, 3]) {
   })
 }
 
+const width = async (image: Locator) => Math.round((await image.boundingBox())!.width)
+/** How wide a picture can be in its area: some systems keep a place for the scrollbar. */
+const room = (area: Locator) => area.evaluate(element => element.clientWidth - 32)
+
 for (const [device, size] of [['computer', { width: 1280, height: 800 }], ['phone', { width: 390, height: 800 }]] as const) {
   test(`a tall drawing's own link on a ${device} fits the window, or shows whole and scrolls`, async ({ page }) => {
     await page.setViewportSize(size)
@@ -448,7 +452,7 @@ for (const [device, size] of [['computer', { width: 1280, height: 800 }], ['phon
     await popup.getByRole('switch', { name: 'Full-height drawings and diagrams' }).click()
     const area = page.getByRole('group', { name: 'Shared drawing', exact: true })
     await expect(area).toBeVisible()
-    await expect.poll(async () => Math.round((await image.boundingBox())!.width)).toBe(Math.min(520, size.width - 32))
+    await expect.poll(async () => await width(image) === Math.min(520, await room(area))).toBe(true)
     await page.keyboard.press('Escape')
     await area.focus()
     await page.keyboard.press('End')
@@ -456,3 +460,164 @@ for (const [device, size] of [['computer', { width: 1280, height: 800 }], ['phon
     expect(await area.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
   })
 }
+
+/** 4920 x 580 once drawn: a thin strip on a phone. */
+const WIDE = scene(...Array.from({ length: 12 }, (_, index) => ({ ...box(`a${index}`, (index % 3) * 180, 300, 200), x: index * 420 })))
+/** The part of the picture's width at a place across the window: 0 to 1. Its height still fits, so it stays in the middle. */
+const at = (image: Locator, x: number) => image.evaluate((element, x) => {
+  const box = element.getBoundingClientRect()
+  return Math.round((x - box.x) / box.width * 100) / 100
+}, x)
+
+for (const full of [false, true])
+  test(`a wide drawing's own link on a phone opens whole and zooms in${full ? ', also at full height' : ''}`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 800 })
+    await setup(page, { path: 'wide.excalidraw', content: WIDE, view: { fullHeightDrawings: full } })
+    await page.goto(link())
+    const image = page.getByRole('img', { name: 'Shared drawing wide.excalidraw' })
+    const area = page.getByRole('group', { name: 'Shared drawing', exact: true })
+    const zoom = page.getByRole('group', { name: 'Zoom', exact: true })
+    await expect(image).toBeVisible({ timeout: 20_000 })
+    const whole = await room(area)
+    await expect.poll(() => width(image)).toBe(whole)
+    await expect(zoom.getByRole('button', { name: 'Zoom out' })).toBeDisabled()
+    expect(await area.evaluate(element => [element.scrollWidth > element.clientWidth, element.scrollHeight > element.clientHeight])).toEqual([false, false])
+    // The middle stays in the middle, and the browser scrolls to the rest.
+    for (let step = 0; step < 8; step++) await zoom.getByRole('button', { name: 'Zoom in' }).click()
+    await expect.poll(() => width(image)).toBeGreaterThan(2000)
+    expect(await at(image, whole / 2 + 16)).toBe(0.5)
+    await area.evaluate(element => element.scrollTo({ left: 0 }))
+    expect((await image.boundingBox())!.x).toBeGreaterThanOrEqual(0)
+    // With Ctrl held the wheel zooms where the pointer is.
+    await page.mouse.move(120, 330)
+    const before = await at(image, 120)
+    const small = await width(image)
+    await page.keyboard.down('Control')
+    await page.mouse.wheel(0, -40)
+    await page.keyboard.up('Control')
+    await expect.poll(() => width(image)).toBeGreaterThan(small)
+    expect(await at(image, 120)).toBe(before)
+    expect(await new AxeBuilder({ page }).analyze().then(result => result.violations)).toEqual([])
+    await zoom.getByRole('button', { name: 'Fit', exact: true }).click()
+    await expect.poll(() => width(image)).toBe(whole)
+    await expect(area).toBeVisible()
+    await area.focus()
+    await page.keyboard.press('+')
+    await expect.poll(() => width(image)).toBeGreaterThan(400)
+    await page.keyboard.press('0')
+    await expect.poll(() => width(image)).toBe(whole)
+  })
+
+test.describe('with two fingers', () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 800 } })
+  test('a pinch zooms a shared drawing where the fingers are, and one finger scrolls it', async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', 'Playwright cannot send a pinch to Firefox')
+    await setup(page, { path: 'wide.excalidraw', content: WIDE, view: {} })
+    await page.goto(link())
+    const image = page.getByRole('img', { name: 'Shared drawing wide.excalidraw' })
+    await expect(image).toBeVisible({ timeout: 20_000 })
+    const area = page.getByRole('group', { name: 'Shared drawing', exact: true })
+    await expect.poll(async () => await width(image) === await room(area)).toBe(true)
+    const session = await page.context().newCDPSession(page)
+    const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', ...points: [number, number][]) =>
+      session.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) })
+    const before = await at(image, 100)
+    await touch('touchStart', [90, 330], [110, 330])
+    for (let apart = 20; apart <= 160; apart += 10) await touch('touchMove', [100 - apart / 2, 330], [100 + apart / 2, 330])
+    await touch('touchEnd')
+    await expect.poll(() => width(image)).toBeGreaterThan(2500)
+    expect(await at(image, 100)).toBe(before)
+    // The page itself did not zoom.
+    expect(await page.evaluate(() => visualViewport!.scale)).toBe(1)
+    const left = await area.evaluate(element => element.scrollLeft)
+    await touch('touchStart', [300, 330])
+    for (let x = 290; x >= 100; x -= 10) await touch('touchMove', [x, 330])
+    await touch('touchEnd')
+    await expect.poll(() => area.evaluate(element => element.scrollLeft)).toBeGreaterThan(left + 100)
+  })
+})
+
+test.describe('on a computer', () => {
+  const NORMAL = scene(box('a0', 0, 300), { ...box('a1', 500, 300), x: 700 })
+  async function openDrawing(page: Page, path = 'normal.excalidraw') {
+    await setup(page, { path, content: NORMAL })
+    await page.goto(link())
+    const image = page.getByRole('img', { name: `Shared drawing ${path}` })
+    await expect(image).toBeVisible({ timeout: 20_000 })
+    return { image, area: page.getByRole('group', { name: 'Shared drawing', exact: true }), zoom: page.getByRole('group', { name: 'Zoom', exact: true }) }
+  }
+
+  test('a drawing zoomed as far as it goes stays where it is scrolled to, and the keys go on working on its buttons', async ({ page }) => {
+    await page.emulateMedia({ colorScheme: 'light' })
+    const { image, area, zoom } = await openDrawing(page)
+    const largest = zoom.getByRole('button', { name: 'Zoom in' })
+    await largest.focus()
+    for (let press = 0; press < 14; press++) await page.keyboard.press('Enter')
+    await expect(largest).toBeDisabled()
+    await expect(largest).toBeFocused()
+    await page.keyboard.press('+')
+    await area.evaluate(element => element.scrollTo(0, 0))
+    const source = await image.getAttribute('src')
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await expect(image).not.toHaveAttribute('src', source!)
+    expect(await area.evaluate(element => [element.scrollLeft, element.scrollTop])).toEqual([0, 0])
+    await page.keyboard.press('0')
+    await expect.poll(() => area.evaluate(element => element.scrollHeight <= element.clientHeight)).toBe(true)
+  })
+
+  test('a drawing zoomed all the way out still fits after the window gets smaller, and can be seen in a very low one', async ({ page }) => {
+    await page.setViewportSize({ width: 800, height: 1000 })
+    const { image, area, zoom } = await openDrawing(page)
+    await zoom.getByRole('button', { name: 'Zoom in' }).click()
+    await zoom.getByRole('button', { name: 'Zoom out' }).click()
+    await expect(zoom.getByRole('button', { name: 'Zoom out' })).toBeDisabled()
+    await page.setViewportSize({ width: 500, height: 600 })
+    await expect.poll(() => area.evaluate(element => [element.scrollWidth <= element.clientWidth, element.scrollHeight <= element.clientHeight])).toEqual([true, true])
+    // A small screen at 400% zoom.
+    await page.setViewportSize({ width: 320, height: 150 })
+    await expect.poll(async () => (await image.boundingBox())!.height).toBeGreaterThan(100)
+  })
+
+  for (const width of [860, 1000, 1280])
+    test(`a long file name leaves the zoom buttons free at ${width} px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 })
+      const { zoom } = await openDrawing(page, 'plans/Customer onboarding and billing with every error path, second revision after the review.excalidraw')
+      await zoom.getByRole('button', { name: 'Zoom in' }).click()
+      await expect(zoom.getByRole('button', { name: 'Zoom out' })).toBeEnabled()
+      expect(await zoom.evaluate(group => [...group.querySelectorAll('button')].map(button => {
+        const { x, y, width, height } = button.getBoundingClientRect()
+        return button.contains(document.elementFromPoint(x + 2, y + height / 2)) && button.contains(document.elementFromPoint(x + width - 2, y + height / 2))
+      }))).toEqual([true, true, true, true])
+    })
+
+  test('a pinch on a trackpad in Safari zooms a drawing', async ({ page }) => {
+    const { image, area } = await openDrawing(page)
+    const before = await width(image)
+    // Only Safari sends these events, so the test makes them.
+    await area.evaluate(element => {
+      const { x, y } = element.querySelector('img')!.getBoundingClientRect()
+      for (const [type, scale] of [['gesturestart', 1], ['gesturechange', 1.5], ['gesturechange', 2]] as const)
+        element.dispatchEvent(Object.assign(new Event(type, { bubbles: true, cancelable: true }), { scale, clientX: x + 10, clientY: y + 10 }))
+    })
+    await expect.poll(async () => Math.abs(await width(image) - before * 2)).toBeLessThan(3)
+  })
+})
+
+test('a shared drawing is dark in dark mode, as its canvas is', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'light' })
+  await setup(page, { path: 'tall.excalidraw', content: TALL, view: {} })
+  await page.goto(link())
+  const image = page.getByRole('img', { name: 'Shared drawing tall.excalidraw' })
+  await expect(image).toBeVisible({ timeout: 20_000 })
+  /** The brightness, 0 to 255, of the empty part between its boxes. */
+  const paper = () => image.evaluate(async (element: HTMLImageElement) => {
+    await element.decode()
+    const canvas = Object.assign(document.createElement('canvas'), { width: 52, height: 212 })
+    const context = canvas.getContext('2d')!
+    context.drawImage(element, 0, 0, 52, 212)
+    return context.getImageData(26, 50, 1, 1).data[0]
+  })
+  await expect.poll(paper).toBeGreaterThan(240)
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await expect.poll(paper).toBeLessThan(40)
+})

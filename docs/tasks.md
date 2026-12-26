@@ -743,18 +743,16 @@ See the scope for exact evidence and remaining host-specific checks.
 
 - "Wide drawings and diagrams" does not widen a project image on a line of its
   own. It needs a mark on those paragraphs from the renderer, not CSS alone.
-- A drawing's or diagram's own link page has no zoom, so a very wide one is hard
-  to read on a phone.
 - A reader inside an embedded document loses their place when a reading
   setting changes: its frame is as tall as its content, so it cannot tell what
   is in the window. The outer note would have to scroll by what the embedded
   frame says its text moved (`holdReadingPlace`, `src/preview/readingPosition.ts`).
-- After a part of the app fails to download, Try again asks again only in
-  Firefox. Chromium and WebKit remember the failure until the page reloads
-  (`src/lib/moduleLoader.ts`). Seen with the shared file viewer.
+- In a chat's panel, Try again after a part of the app failed to download asks
+  again only in Firefox. Chromium and WebKit remember the failure until the
+  page reloads; the app's own page then does (`src/lib/moduleLoader.ts`), and a
+  panel, which is a frame of the chat, does not.
 - The phone apps' own Display sheet does not offer full-height drawings or wide
   code blocks, and calls the wide setting "Wide images and diagrams".
-- Two open tabs do not follow each other's appearance and reading settings.
 - Measure hosted supersession/disconnect-to-browser-cleanup timing with
   `enable_request_signal`. Keep the distinction between two database leases
   and actual provider browser overlap explicit.
@@ -1075,6 +1073,17 @@ matters.
   files pass 2 MiB.
 
 ## Done
+
+- Drawings, diagrams and images shared on their own open whole, and can be
+  zoomed and moved around. Open tabs share the appearance and reading settings.
+  Try again loads a part of the app that did not download, with its styles, and
+  a part that stays missing stops no other. The browser asks before a half-typed
+  comment or message to the assistant is lost with the page. What a person does
+  to a project stands when a list from before it arrives late, and someone
+  invited to a project again has the copy on their device back. Deleting an
+  account clears every setting its device kept. `file-sharing-display.spec.ts`,
+  `settings.spec.ts`, `library.test.ts` and `account-deletion.spec.ts` cover
+  them.
 
 - Open files follow moves and deletes made by other people, agents and other
   devices. A moved file's tab goes to the new path with its view and unsaved
