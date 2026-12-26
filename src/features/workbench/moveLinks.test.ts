@@ -156,6 +156,11 @@ describe("what is around a link's path stays as written", () => {
     expect(planned({ "a.md": "[x](50%off.md)", "50%off.md": "" }, { path: "50%off.md", name: "c.md" }).blockers[0]?.reason).toContain("malformed percent")
   })
 
+  test("a path on the next line, also of a quote", () => {
+    const note = (path: string) => `[x](\n${path})\n\n> [x](\n> ${path})\n>\n> > [y]:\n> > ${path}\n> >\n> > [y]\n`
+    expect(text({ "notes/a.md": note("plan.md"), "notes/plan.md": "" }, { path: "notes/plan.md", name: "goals.md" }, "notes/a.md")).toBe(note("goals.md"))
+  })
+
   test("a bare percent sign is part of the name, as it is for a click, in a table and out of one", () => {
     const table = (path: string) => `[x](<${path}#h>)\n\n| t |\n| --- |\n| [cell](<${path}>) |\n`
     const project = { "notes/a.md": table("100% done.md"), "notes/100% done.md": "" }

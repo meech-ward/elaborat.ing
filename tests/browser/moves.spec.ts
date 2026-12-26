@@ -125,7 +125,7 @@ test("renaming a folder moves everything in it and rewrites references to it, in
 test("moving a folder into another one previews the folder and its files, and cannot pick itself", async ({ page }) => {
   const { fake, id } = await openProject(
     page,
-    { "docs/a.md": "# A\n", "docs/deep/b.md": "# B\n", "index.md": "[A](docs/a.md)\n" },
+    { "docs/a.md": "# A\n", "docs/deep/b.md": "# B\n\n[Index](../../index.md)\n", "index.md": "[A](docs/a.md)\n" },
     ["archive"],
     "index.md",
   )
@@ -139,11 +139,13 @@ test("moving a folder into another one previews the folder and its files, and ca
   await expect(preview.getByText("docs → archive/docs", { exact: true })).toBeVisible()
   await expect(preview.getByText("docs/deep/b.md → archive/docs/deep/b.md", { exact: true })).toBeVisible()
   await expect(preview.getByText("Line 1: docs/a.md → archive/docs/a.md", { exact: true })).toBeVisible()
+  await expect(preview.getByText("Line 3: the path to index.md", { exact: true })).toBeVisible()
   await dialog.getByRole("button", { name: "Move", exact: true }).click()
   await expect(dialog).toBeHidden()
   await expect(page.getByText("Moved docs to archive/docs with the 2 files in it. Updated references in 1 file.")).toBeVisible()
   await expect.poll(() => fake.server.paths(id)).toEqual(["archive/docs/a.md", "archive/docs/deep/b.md", "index.md"])
   expect(fake.server.content(id, "index.md")).toBe("[A](archive/docs/a.md)\n")
+  expect(fake.server.content(id, "archive/docs/deep/b.md")).toBe("# B\n\n[Index](../../../index.md)\n")
 })
 
 test("renaming a note rewrites the links to it, in one save that reaches the server", async ({ page }) => {

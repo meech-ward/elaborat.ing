@@ -77,7 +77,8 @@ function destinationRange(source: string, node: Node, delta = 0): { from: number
   if (depth) return null;
   while (whitespace(source[cursor])) cursor++;
   if (source[cursor++] !== (node.type === "definition" ? ":" : "(")) return null;
-  while (whitespace(source[cursor])) cursor++;
+  // On the next line of a quote, the quote's mark comes first.
+  for (let below = false; whitespace(source[cursor]) || (below && source[cursor] === ">"); cursor++) below ||= source[cursor] === "\n";
   const angle = source[cursor] === "<";
   if (angle) cursor++;
   const from = cursor;
