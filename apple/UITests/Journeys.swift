@@ -358,10 +358,14 @@ final class Journeys: XCTestCase {
     app.buttons["Close discussion"].tap()
   }
 
-  private func back(in bar: XCUIElement) {
+  private var sideBackButton: XCUIElement {
     // UIKit can move Back to the Duo side toolbar, leaving only the title above the content.
-    let side = app.toolbars.buttons.matching(NSPredicate(format: "identifier == 'BackButton' OR label == 'Back'"))
-    let button = side.firstMatch.exists ? side.firstMatch : bar.buttons.element(boundBy: 0)
+    app.toolbars.buttons.matching(NSPredicate(format: "identifier == 'BackButton' OR label == 'Back'")).firstMatch
+  }
+
+  private func back(in bar: XCUIElement) {
+    let side = sideBackButton
+    let button = side.exists ? side : bar.buttons.element(boundBy: 0)
     XCTAssertTrue(button.waitForExistence(timeout: 10), app.debugDescription)
     button.tap()
   }
@@ -1449,6 +1453,38 @@ final class Journeys: XCTestCase {
     app.navigationBars.descendants(matching: .any).matching(
       NSPredicate(format: "label ENDSWITH %@", ", " + status)
     ).firstMatch
+  }
+
+  func testExportPanelBack() throws {
+    try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
+    enter()
+    open("welcome.mdx")
+    let actions = app.buttons["File actions"]
+    let fullScreen = app.buttons["Full screen"]
+    XCTAssertTrue(actions.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+    capture("export-before")
+    choose("Export to Google Docs")
+
+    // The web dialog owns dismissal. Neither Back nor its gesture may
+    // take the reader away from the document underneath it.
+    let prepare = target("Prepare export")
+    XCTAssertTrue(prepare.waitForExistence(timeout: 15), app.debugDescription)
+    XCTAssertTrue(actions.waitForNonExistence(timeout: 8))
+    XCTAssertEqual(app.navigationBars.buttons.count, 0, app.debugDescription)
+    XCTAssertFalse(sideBackButton.exists, app.debugDescription)
+    XCTAssertFalse(fullScreen.exists)
+    capture("export-dialog")
+    dragBack(to: 0.85)
+    XCTAssertTrue(prepare.exists)
+    XCTAssertFalse(file("welcome.mdx").exists)
+
+    app.webViews.buttons["Cancel"].firstMatch.tap()
+    XCTAssertTrue(prepare.waitForNonExistence(timeout: 10))
+    XCTAssertTrue(actions.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    XCTAssertTrue(fullScreen.exists)
+    capture("export-dismissed")
+    backFromEditor()
+    XCTAssertTrue(file("welcome.mdx").waitForExistence(timeout: 10))
   }
 
   func testOneTapViewSwitch() {

@@ -166,6 +166,11 @@ existing installation may need to accept Update ready first.
 - `testInsertDrawing` searches for Drawing, checks that Insert requires an
   eligible file and inspects the selected path in Source.
 
+Run `testExportPanelBack` in portrait on a phone. It opens the Google Docs
+export dialog and tries an edge swipe. The dialog owns dismissal until
+Cancel restores the native controls. Back must then return to the file list.
+The test does not prepare or send an export.
+
 With `testNestedDocumentLinks`, the runner creates a folder and a note, opens
 the note using the installed scheme after termination and again during
 editing, then checks the native parent lists. This tests content routing

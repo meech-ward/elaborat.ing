@@ -7,12 +7,13 @@ and upgrade comparisons. Swift Lab is an isolated guest experiment.
 
 ## Acceptance record
 
-The [local review follow-up](#local-review-follow-up) covers the changes
-after the signed candidate. Its simulator builds and unsigned archive
-have no effect on the hosted editor or TestFlight.
-
 The [mobile preview](https://mobile-preview.elaborat.ing) runs the editor
-from `ae1bdc4`. It includes [keyboard formatting in Source](#keyboard-formatting-in-source),
+from `f447b0b7`. The [current candidate](#candidate-f447b0b7) includes the
+[review follow-up](#local-review-follow-up) and
+[persistent iPad browser](#persistent-ipad-browsing). Older iOS clients
+share this web origin. Their native controls change only with a new binary.
+
+The editor includes [keyboard formatting in Source](#keyboard-formatting-in-source),
 [returning to a linked draft](#back-from-a-link-inside-a-note),
 [stable controls at the end of a note](#scrolling-to-the-end-of-a-note),
 [stable version rows](#version-history-and-removed-passages),
@@ -26,7 +27,7 @@ support, the [Source tap fix](#source-taps-during-menu-changes) and
 The [guest update check](#updating-a-guest-workspace-and-reopening-it-offline)
 covers the web cache.
 TestFlight still distributes React Native 0.2.0 (4).
-Swift 0.3.0 (5) has a development-signed archive built from `d9f4562`,
+Swift 0.3.0 (5) has a development-signed archive built from `f447b0b7`,
 including [named actions on short toolbars](#named-actions-on-short-toolbars).
 The [remaining checks](#remaining-release-checks) distinguish a simulator
 upgrade from the distributed app.
@@ -2023,6 +2024,75 @@ journeys. A clean Duo simulator passed the short-window Insert and view
 switch journeys. The Swift package passed 24 tests in both configurations.
 Both the simulator build and the unsigned device archive passed the
 local checks. These results do not cover a new deployment or signing.
+
+### Candidate f447b0b7
+
+**Opening files.** An unfinished read disabled the Back gesture. A completed
+swipe now cancels just that read. Cancelling the swipe keeps it active. An
+error that arrives during the push waits until UIKit finishes the transition
+and appears only on the surviving screen. The iPhone simulator checked both
+swipes, Keep waiting, an error and a successful retry against a delayed
+IndexedDB result. Linked-note Back, draft retention and the workspace
+accessibility audit also passed.
+
+**Text size.** The Source gutter remained at 12 pixels when the text doubled.
+Line numbers now scale with the editor. WebKit and Chromium measured 24 pixels
+beside 32-pixel text, with rows aligned after switching fullscreen and back.
+The iPhone simulator also showed the pending save status at Accessibility
+Extra Large in portrait and landscape.
+
+**In-place upgrade.** On an iOS 18.6 Pro Max simulator, the React Native client
+from `323a6575` signed into a local HTTPS test service. Its simulator metadata
+reports build 1 even though the code is from build 4. Swift replaced the app
+without clearing the container. The pending note and session survived the
+outage. Reconnecting produced one write with the expected text and no
+second sign-in. A separate conflict preserved the remote note and the local
+copy. Revoking membership while backgrounded left a visible local-only
+warning and removed Comments. Viewers received fresh text without editable
+controls. These tests used simulated accounts.
+
+**Restoration.** Terminating the foreground process immediately after Back
+could reopen the last backgrounded document. After going Home, terminating
+and relaunching, the app returned to the expected folder or Projects.
+The system saves a scene during backgrounding. The restoration checks do
+not promise that the latest navigation survives a foreground crash.
+
+**Checks before publishing.** The mobile suite passed 208 cases. The
+compatibility run passed 104 cases against the older controllers. Four
+browser runs switched from the previous preview cache to this build,
+then reopened, edited and saved a multilingual note offline. The web
+tests passed 2,001 cases with 13 skips on rerun after one timeout building
+third-party notices. Lint, type checking, bundle budgets, strict Swift
+formatting, the bridge check, seven release-verifier tests and 24 Swift
+package tests in each configuration passed.
+
+**Preview and archive.** Only the mobile preview changed. All 178 changed
+responses, including the entry page and service worker, matched the candidate
+byte for byte. Its app association and the archive passed the release check.
+The arm64 executable and crash symbols have the same UUID. Local export of
+the preceding candidate found no matching distribution identity and private
+key on this Mac. The current archive is development-signed. No upload was made.
+
+The hosted Swift simulator reopened an unsaved guest note across the preview
+change, chose Leave and keep draft, reopened it, relaunched and saved locally.
+The earlier launch had quit before its offline cache finished installing,
+so this path loaded the new editor directly.
+
+On a second Pro Max simulator, a local HTTPS server served the previous
+preview files. We checked that WebKit had registered the previous service
+worker by comparing its hash, then created and reopened an unsaved note.
+After the server switched to the candidate, Update ready appeared above
+the fullscreen control. The exact text and Unsaved status survived the
+update and a cold launch. After saving, we checked the new worker hash
+and stopped the server. The app opened again offline, accepted another
+edit, saved locally and showed the edited text after another relaunch.
+
+**Back during a dialog.** On the hosted Release app, `testExportPanelBack`
+opened Export to Google Docs. The Pro Max on iOS 18.6 hid the native
+navigation buttons and the Duo on iOS 27.1 cleared the side toolbar.
+An edge swipe left the dialog in place. Cancel restored the controls,
+then Back returned to the file list. The test did not send a document.
+The Duo check used the outer display in portrait.
 
 ### Remaining release checks
 
