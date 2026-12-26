@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { linkedFile, resolveNoteLink } from "./noteLinks"
+import { linkedFile, openedFile, resolveNoteLink } from "./noteLinks"
 
 describe("resolveNoteLink", () => {
   test("a path is relative to the note's folder", () => {
@@ -47,5 +47,27 @@ describe("linkedFile", () => {
   test("nothing for a file the project doesn't have", () => {
     expect(linkedFile("brainstorm/missing.mdx", files)).toBeNull()
     expect(linkedFile("brainstorm", files)).toBeNull()
+  })
+})
+
+describe("openedFile", () => {
+  const files = ["plan.md", "top.mdx", "notes/a.md", "notes/plan.md", "art/flow.d2"]
+  const opens = (href: string, note = "notes/a.md") => openedFile(href, note, (path) => files.includes(path))?.path ?? null
+
+  test("the note's own folder wins, with or without the extension", () => {
+    expect(opens("plan.md")).toBe("notes/plan.md")
+    expect(opens("plan#goals")).toBe("notes/plan.md")
+    expect(opens("../plan.md")).toBe("plan.md")
+    expect(opens("/plan.md")).toBe("plan.md")
+  })
+
+  test("a path from the project's root opens its file when the folder has none there", () => {
+    expect(opens("art/flow.d2")).toBe("art/flow.d2")
+    expect(opens("notes/plan.md?x=1")).toBe("notes/plan.md")
+    expect(opens("top")).toBe("top.mdx")
+  })
+
+  test("nothing for a missing file, a heading, a web page or a path out of the project", () => {
+    for (const href of ["gone.md", "#plan", "https://example.com/plan.md", "//plan.md", "../../plan.md", "100%.md"]) expect(opens(href)).toBeNull()
   })
 })

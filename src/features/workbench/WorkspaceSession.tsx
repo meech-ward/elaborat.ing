@@ -55,7 +55,7 @@ import {
   saveTarget,
   type OpenFile,
 } from "./session";
-import { linkedFile, resolveNoteLink } from "./noteLinks";
+import { openedFile, resolveNoteLink } from "./noteLinks";
 import { useSettledError, useTyping } from "@/lib/settledError";
 import { LazyNotionExportDialog } from "@/features/exports/LazyNotionExportDialog";
 import type { DocumentExportFormat } from "@/features/exports/NotionExportDialog";
@@ -934,8 +934,8 @@ export function WorkspaceSession({
       // The note goes to its own headings itself, and asks only for one it does not have.
       if (href.startsWith("#")) say(`There's no heading ${href} in this note.`);
       if (link.kind !== "file") return;
-      const file = linkedFile(link.path, workspacePaths);
-      if (file) openPath(file);
+      const file = openedFile(href, initial.path, (path) => workspacePaths.includes(path));
+      if (file) openPath(file.path);
       else say(`There's no ${link.path} in this project.`);
     },
     [initial.path, workspacePaths, openPath, active, onNotice],

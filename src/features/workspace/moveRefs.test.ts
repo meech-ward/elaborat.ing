@@ -134,14 +134,16 @@ test("refuses relevant unsupported resource tags while permitting known unrelate
   }
 });
 
-test("refuses relevant images, HTML and JSX links and moved-note relative destinations", () => {
-  for (const source of ['![x](old/a.excalidraw)', '![x][resource]\n\n[resource]: old/a.excalidraw', '<a href="old/a.excalidraw">x</a>', '<img src="old/a.excalidraw" />']) {
+test("refuses relevant images, HTML and JSX destinations and a moved note's unsafe image", () => {
+  for (const source of ['![x](old/a.excalidraw)', '![x][resource]\n\n[resource]: old/a.excalidraw', '<a href={"old/a.excalidraw"}>x</a>', '<Card href="old/a.excalidraw" />', '<img src="old/a.excalidraw" />']) {
     expect(one(source).blockers.length, source).toBeGreaterThan(0);
+  }
+  for (const source of ['![x](old/a.excalidraw)', '![x][resource]\n\n[resource]: old/a.excalidraw', '<a href="old/a.excalidraw">x</a>', '<img src="old/a.excalidraw" />']) {
     expect(one(source, "note.md").blockers.length, source).toBeGreaterThan(0);
   }
-  for (const source of ['[x](../photo.png)', '<img src="../photo.png" />']) {
-    expect(one(source, "note.md", "note.md", "new/note.md").blockers.length, source).toBeGreaterThan(0);
-  }
+  expect(one('<img src="../photo.png" />', "note.md", "note.md", "new/note.md").blockers.length).toBeGreaterThan(0);
+  // From the top level this link leads out of the project: it opened nothing, so it stops nothing.
+  expect(one("[x](../photo.png)", "note.md", "note.md", "new/note.md")).toEqual({ updates: [], blockers: [] });
   const outside = one('[x](https://x.test/a) [y](#part)', "note.md", "note.md", "new/note.md");
   expect(outside).toEqual({ updates: [], blockers: [] });
 });
