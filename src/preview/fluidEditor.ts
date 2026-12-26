@@ -892,7 +892,27 @@ export class FluidEditor {
     const hasFocus = this.view.hasFocus.bind(this.view);
     this.view.hasFocus = () => this.view.dom.ownerDocument.getSelection() !== null && hasFocus();
     window.addEventListener("keydown", this.keepKey, true);
+    this.view.dom.addEventListener("mousedown", this.selectLine);
   }
+
+  /**
+   * ProseMirror selects a line for three clicks, each within half a second of
+   * the last. The browser counts by the system's own setting, and goes on
+   * after three. What it selects then ends at the start of the next line, and
+   * a key would take that line in. So select this line's text here too.
+   */
+  private selectLine = (event: MouseEvent) => {
+    const { view } = this;
+    if (event.button || event.detail < 3 || event.defaultPrevented) return;
+    if (event.target instanceof Element && event.target.closest(`[data-fluid-object],${OWN_PRESS}`)) return;
+    const at = view.posAtCoords({ left: event.clientX, top: event.clientY });
+    const line = at && view.state.doc.resolve(at.pos);
+    if (!line?.parent.inlineContent) return;
+    event.preventDefault();
+    const [from, to] = [view.domAtPos(line.start()), view.domAtPos(line.end())];
+    // While the pointer is down ProseMirror takes the page's selection, not the other way round.
+    view.dom.ownerDocument.getSelection()?.setBaseAndExtent(from.node, from.offset, to.node, to.offset);
+  };
 
   /**
    * While a component or a code block is made the text may not be editable
