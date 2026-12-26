@@ -13,7 +13,15 @@ struct CommentField: UIViewRepresentable {
   func makeCoordinator() -> Coordinator { Coordinator(comments: comments, scope: scope) }
 
   func makeUIView(context: Context) -> UITextView {
-    let view = UITextView()
+    let view: UITextView
+    if #available(iOS 26, *) {
+      view = UITextView()
+    }
+    else {
+      // On iOS 18, TextKit 2 can show only a caret for a very long paragraph.
+      // Choose the layout engine before typing so the selection never moves.
+      view = UITextView(usingTextLayoutManager: false)
+    }
     view.font = .preferredFont(forTextStyle: .body)
     view.adjustsFontForContentSizeCategory = true
     view.backgroundColor = .clear

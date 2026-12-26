@@ -369,6 +369,32 @@ final class Journeys: XCTestCase {
     input.typeText("?")
     XCTAssertTrue(input.value as? String == expected + "?")
     capture("comment-long-restored")
+    try checkDraftRendering(input)
+  }
+
+  // A blank field can still expose every character and its caret to VoiceOver.
+  // The repeated letters must produce contrast across the field in either appearance.
+  private func checkDraftRendering(_ input: XCUIElement) throws {
+    let image = try XCTUnwrap(input.screenshot().image.cgImage)
+    let width = 128
+    let height = 48
+    var pixels = [UInt8](repeating: 0, count: width * height)
+    try pixels.withUnsafeMutableBytes { bytes in
+      let context = try XCTUnwrap(
+        CGContext(
+          data: bytes.baseAddress,
+          width: width,
+          height: height,
+          bitsPerComponent: 8,
+          bytesPerRow: width,
+          space: CGColorSpaceCreateDeviceGray(),
+          bitmapInfo: CGImageAlphaInfo.none.rawValue
+        )
+      )
+      context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+    }
+    let edges = zip(pixels, pixels.dropFirst()).filter { abs(Int($0) - Int($1)) > 32 }
+    XCTAssertGreaterThan(edges.count, width, "The draft has text but the field looks blank.")
   }
 
   func testCommentRetry() throws {
