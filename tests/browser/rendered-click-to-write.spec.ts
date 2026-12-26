@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "./fixtures.ts"
 import { fakeSupabase, person, signedIn } from "./fake-supabase.ts"
-import { accepted, clickAt, frameOf, load, openHarness, press, revision, selection, source } from "./rendered-support.ts"
+import { accepted, clickAt, frameOf, load, openHarness, point, press, revision, selection, source } from "./rendered-support.ts"
 import { APP_URL } from "./urls.ts"
 import { showView } from "./views.ts"
 
@@ -289,6 +289,26 @@ test.describe("in a note", () => {
     await expect.poll(() => source(page)).not.toContain("Words.")
     await page.keyboard.type("New.")
     await expect.poll(() => source(page)).toBe(`${DRAWING}\n\nNew.\n\n\n\nMore.\n`)
+    await expect(refused(page)).toHaveCount(0)
+  })
+
+  test("three slow clicks, or four quick ones, select one line's text and nothing of the next", async ({ page }) => {
+    await load(page, "One.\n\nTwo words.\n\nThree.\n", "md", "Two words.")
+    const at = await point(page, "Two words.", 1)
+    await page.mouse.move(at.x, at.y)
+    // As where the system waits longer than ProseMirror does for the next click.
+    for (const clickCount of [1, 2, 3]) {
+      if (clickCount > 1) await page.waitForTimeout(600)
+      await page.mouse.down({ clickCount })
+      await page.mouse.up({ clickCount })
+    }
+    await page.keyboard.type("Slow.")
+    await expect.poll(() => source(page)).toBe("One.\n\nSlow.\n\nThree.\n")
+    await page.mouse.click(at.x, at.y, { clickCount: 4 })
+    await press(page, "Backspace")
+    await expect.poll(() => source(page)).not.toContain("Slow.")
+    await page.keyboard.type("Quick.")
+    await expect.poll(() => source(page)).toBe("One.\n\nQuick.\n\nThree.\n")
     await expect(refused(page)).toHaveCount(0)
   })
 
