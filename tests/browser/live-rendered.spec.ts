@@ -694,14 +694,14 @@ test.describe("undo while someone else writes", () => {
     await page.keyboard.press("Enter")
     await page.keyboard.type("fg")
     await pasteText(editor(page), "pq")
-    await expect(editor(page)).toContainText("fgpqLINE HERE.")
+    await expect(editor(page)).toContainText("fgpq LINE HERE.")
     await clickAt(page, "LAST", 4)
     await page.keyboard.type("rs")
-    await expect.poll(() => source(page)).toBe("<Broken\n\nFIRST.\n\nTHEde\n\nfgpqLINE HERE.\n\nLASTrs.\n")
+    await expect.poll(() => source(page)).toBe("<Broken\n\nFIRST.\n\nTHEde\n\nfgpq LINE HERE.\n\nLASTrs.\n")
     await rewrite(page, /<Broken/, "OK")
     await allShown(page)
     await press(page, "ControlOrMeta+z")
-    await expect.poll(() => shown(page)).toBe("OK\n\nFIRST.\n\nTHEde\n\nfgpqLINE HERE.\n\nLAST.\n")
+    await expect.poll(() => shown(page)).toBe("OK\n\nFIRST.\n\nTHEde\n\nfgpq LINE HERE.\n\nLAST.\n")
   })
 
   test("undo works while newer text waits for a component that cannot be loaded, which the view says", async ({ page }) => {

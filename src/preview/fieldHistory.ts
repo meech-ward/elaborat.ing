@@ -1,5 +1,5 @@
 import { flushSync } from 'react-dom';
-import { ownsFieldUndo, placeIn, selectionOf, stepField } from './sourceDrafts';
+import { ownsFieldUndo, placeIn, selectionOf, stepField, textNow, textPlace, type TextPlace } from './sourceDrafts';
 
 /**
  * Whose undo is next in a field (a table cell's text, a component's text or
@@ -127,6 +127,8 @@ const [TEXT, FIELD, CODE, CONTROL] = KINDS;
 type Place = {
   /** How many objects the note has, which one this is, and which cell of it when it is a table. */
   objects: number; object: number; cell: number;
+  /** A text's place in the note, which stays its own while others add rows or objects before it. */
+  at: TextPlace | null;
   kind: string; index: number; name: string;
   /** What the object, or the table's cell, holds. */
   holds: string;
@@ -154,13 +156,16 @@ function placeOf(element: Element | null): Place | null {
   const scope = cell && object.contains(cell) ? cell : object;
   return {
     objects: shown.length, object: shown.indexOf(object), cell: scope === object ? -1 : cells(object).indexOf(scope),
+    at: kind === TEXT ? textPlace(target) : null,
     kind, index: all(scope, kind).indexOf(target), name: nameOf(target), holds: holdsNow(scope),
     open: isField(target), text: textOf(target), ...(kind === CONTROL ? { start: 0, end: 0 } : selectionOf(target)),
   };
 }
 
-/** The object, or the table's cell, `place` is in, on the page now: null when the note has more or fewer objects. */
+/** The object, or the table's cell, `place` is in, on the page now: null when its text is gone, or the note has more or fewer objects. */
 function scopeOf(place: Place): Element | null {
+  const text = place.at ? textNow(place.at) : undefined;
+  if (text !== undefined) return text?.closest(place.cell < 0 ? '[data-fluid-object]' : 'td,th') ?? null;
   const shown = objects(), object = shown.length === place.objects ? shown[place.object] : undefined;
   return (object && (place.cell < 0 ? object : cells(object)[place.cell])) ?? null;
 }

@@ -505,6 +505,8 @@ export class SourceDraftStore {
 }
 
 let browserSession = '', browserRevision = -1;
+/** What each of the last versions of the note changed in the one before it, `from`, while that is known. */
+let trail: { from: number; patches: EditAck['patches'] }[] = [];
 let onIdle = () => {};
 /** `idle` runs when no edit of a text inside a table or a component is on its way any more (`sourceDraftsBusy`). */
 export function onSourceDraftsIdle(idle: () => void) { onIdle = idle; }
@@ -566,6 +568,32 @@ function regionOfElement(element: HTMLElement): DraftRegion | null {
   const from = Number(element.dataset.authoringFrom), to = Number(element.dataset.authoringTo);
   const expected = element.dataset.authoringExpected;
   return expected !== undefined && Number.isInteger(from) && from >= 0 && Number.isInteger(to) && to >= from ? { from, to, expected } : null;
+}
+
+/** Where a text on the page is in the note, and in which version of it. */
+export type TextPlace = { from: number; to: number; revision: number };
+export function textPlace(element: HTMLElement): TextPlace | null {
+  const region = regionOfElement(element);
+  return region && { from: region.from, to: region.to, revision: browserRevision };
+}
+
+/**
+ * What shows the text of `place` now, wherever the changes made since moved
+ * it. Null when it was taken out, and undefined when the note was made anew
+ * since, by changes that are not known.
+ */
+export function textNow({ from, to, revision }: TextPlace): HTMLElement | null | undefined {
+  if (revision !== browserRevision && !trail.some(step => step.from === revision)) return undefined;
+  let place: Range | null = { from, to };
+  for (const step of trail) {
+    if (!place || step.from < revision) continue;
+    const region: DraftRegion = { ...place, expected: '' }, left = leftOf(region, step.patches);
+    place = left ? (left.gone ? null : left) : rebaseDraftRegion(region, step.patches);
+  }
+  return (place && [...document.querySelectorAll<HTMLElement>(selector)].find(element => {
+    const region = regionOfElement(element);
+    return region !== null && inside(region, place);
+  })) ?? null;
 }
 
 /** `text`, typed in `field` and taken back there, with the place in the note it was typed for. */
@@ -751,6 +779,8 @@ export function restoreSourceDraft(element: HTMLElement): boolean | undefined {
  * one did: `text` when it was code or a component's text, typed in place.
  */
 export function setSourceDraftContext(session: string, revision: number, takes: 'edits' | 'later' | 'none', ack?: EditAck, slots: readonly DraftSlot[] = []): 'text' | 'edit' | null {
+  if (session !== browserSession || revision !== browserRevision)
+    trail = session === browserSession && ack?.fromRevision === browserRevision ? [...trail.slice(-MAX_STEPS), { from: browserRevision, patches: ack.patches }] : [];
   browserSession = session; browserRevision = revision;
   store.setTakes(takes);
   if (ack?.others) sawOthersChange = true;
