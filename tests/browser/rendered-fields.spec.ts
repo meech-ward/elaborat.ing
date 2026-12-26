@@ -332,3 +332,128 @@ test("loading the saved version asks first about text still being typed in a com
   await expect(body(page)).toHaveText("Body")
   await expect(note(page).locator("#source-draft-recovery")).toHaveCount(0)
 })
+
+const TABS = '<Tabs>\n  <Tab label="One">\n\n    Tab words\n\n  </Tab>\n</Tabs>'
+for (const [name, block, was] of [
+  ["a note", '<Note title="Nt">\n\nNote body\n\n</Note>', "Note body"],
+  ["a tab", TABS, "Tab words"],
+  ["a callout", '<Callout tone="info">\nCallout words\n\n</Callout>', "Callout words"],
+] as const) {
+  test(`what is typed in ${name} whose text was cleared and saved stands where that text was`, async ({ page }) => {
+    const source = `Top\n\n${block}\n\nEnd\n`
+    const { stored } = await open(page, source)
+    await expect(body(page)).toHaveText(was)
+    await body(page).click()
+    await press(page, "ControlOrMeta+a")
+    await page.keyboard.press("Backspace")
+    await save(page)
+    await expect.poll(stored).toBe(source.replace(was, ""))
+    await page.keyboard.type("new words")
+    await expect(body(page)).toHaveText("new words")
+    await save(page)
+    await expect.poll(stored).toBe(source.replace(was, "new words"))
+
+    // Cleared, left, and typed in later.
+    await press(page, "ControlOrMeta+a")
+    await page.keyboard.press("Backspace")
+    await line(page, "Top").click()
+    await body(page).click()
+    await page.keyboard.type("later")
+    await save(page)
+    await expect.poll(stored).toBe(source.replace(was, "later"))
+    await expect(body(page)).toHaveText("later")
+    await expect(note(page).locator("#source-draft-recovery")).toHaveCount(0)
+  })
+}
+
+test("text typed in a component that had none is on a line of its own where its tags are on theirs", async ({ page }) => {
+  const source = 'Top\n\n<Note title="A">\n\n</Note>\n\n<Note title="B">\n</Note>\n\n<Note title="C"></Note>\n\n- item\n\n  <Note title="D">\n\n  </Note>\n\nEnd\n'
+  const { stored } = await open(page, source)
+  await expect(body(page)).toHaveCount(4)
+  for (const [index, text] of ["one", "two", "three", "four"].entries()) {
+    await body(page).nth(index).click()
+    await page.keyboard.type(text)
+  }
+  await save(page)
+  await expect.poll(stored).toBe('Top\n\n<Note title="A">\none\n</Note>\n\n<Note title="B">\ntwo\n</Note>\n\n<Note title="C">three</Note>\n\n- item\n\n  <Note title="D">\n  four\n  </Note>\n\nEnd\n')
+  await expect(body(page)).toHaveText(["one", "two", "three", "four"])
+})
+
+const TABLE = "| a | b |\n| - | - |\n| cell | d |"
+for (const [field, was] of [["title", "Heading"], ["body", "Body"], ["number", "7"], ["code", "const a = 1"], ["cell", "cell"]] as const) {
+  test(`redo brings back what was typed in a component's ${field} after undo went on to the edit before it`, async ({ page }) => {
+    const { stored } = await open(page, NOTE.replace("Second", TABLE))
+    await write(page, "Middle", " part")
+    const target = { title, body, number, code: codeEditor, cell: (page: Page) => note(page).getByRole("textbox", { name: "Edit prose in source" }).filter({ hasText: "cell" }) }[field](page)
+    if (field === "cell") {
+      await target.click()
+      await press(page, "End")
+    } else await edit(page, field)
+    await page.keyboard.type("55")
+    const written = NOTE.replace("Second", TABLE).replace("Middle", "Middle part").replace(new RegExp(`(?<=[ "{>\n])${was}(?=[ "}<\n])`), `${was}55`)
+    for (let i = 0; i < 5 && await line(page, "Middle part").count(); i++) {
+      await undo(page)
+      await page.waitForTimeout(300)
+    }
+    await expect(line(page, /^Middle$/)).toBeVisible()
+    for (let i = 0; i < 4; i++) {
+      await redo(page)
+      await page.waitForTimeout(300)
+    }
+    await expect(line(page, "Middle part")).toBeVisible()
+    await save(page)
+    await expect.poll(stored).toBe(written)
+    await expect(note(page).locator("#source-draft-recovery")).toHaveCount(0)
+  })
+}
+
+test("a second paragraph typed in a component's text is there once, and each is written on in its own place", async ({ page }) => {
+  const source = 'Top\n\n<Note title="Nt">\n\nNote body\n\n</Note>\n\nEnd\n'
+  const { stored } = await open(page, source)
+  await edit(page, "body")
+  await press(page, "Enter")
+  await press(page, "Enter")
+  await page.keyboard.type("para")
+  await save(page)
+  await expect.poll(stored).toBe(source.replace("body", "body\n\npara"))
+  await expect(body(page)).toHaveText(["Note body", "para"])
+  await expect(body(page).nth(1)).toBeFocused()
+  await page.keyboard.type("graph")
+  await save(page)
+  await expect.poll(stored).toBe(source.replace("body", "body\n\nparagraph"))
+  await body(page).nth(0).click()
+  await press(page, "End")
+  await page.keyboard.type(" too")
+  await line(page, "End").click()
+  await press(page, "End")
+  await page.keyboard.type(" more")
+  await save(page)
+  await expect.poll(stored).toBe(source.replace("body", "body too\n\nparagraph").replace("End", "End more"))
+  await expect(body(page)).toHaveText(["Note body too", "paragraph"])
+  await expect(note(page).locator("#source-draft-recovery")).toHaveCount(0)
+})
+
+test("undo in a component's text says nothing of an interrupted edit when a line of it ended in a space", async ({ page }) => {
+  const { stored } = await open(page)
+  await edit(page, "body")
+  await page.keyboard.type(" line ")
+  await press(page, "Shift+Enter")
+  await page.keyboard.type("second")
+  await save(page)
+  await expect.poll(stored).toBe(NOTE.replace("Body", "Body line \nsecond"))
+  await page.keyboard.type(" more")
+  await save(page)
+  await expect.poll(stored).toBe(NOTE.replace("Body", "Body line \nsecond more"))
+  for (let i = 0; i < 4; i++) {
+    await undo(page)
+    await page.waitForTimeout(300)
+    await expect(note(page).locator("#source-draft-recovery")).toHaveCount(0)
+  }
+  for (let i = 0; i < 4; i++) {
+    await redo(page)
+    await page.waitForTimeout(300)
+  }
+  await expect(note(page).locator("#source-draft-recovery")).toHaveCount(0)
+  await save(page)
+  await expect.poll(stored).toBe(NOTE.replace("Body", "Body line \nsecond more"))
+})

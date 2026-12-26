@@ -94,6 +94,7 @@ import {
   type FrameRect,
   type RenderAckMessage,
   type RenderMessage,
+  type TakenText,
   type ResourcesMessage,
   type ImagesMessage,
 } from "./protocol";
@@ -111,6 +112,7 @@ import { imageFilesFromPayloads, type ImagePreview } from '../images/transport';
 import { MAX_IMAGE_PIXELS } from '../images/types';
 import type { ComponentEnvironment } from '../document/componentModules';
 import { encodeTextLeaf } from './instrumentation';
+import { onOwnLines, takenPatch } from './takenText';
 import { componentValuePatch } from './componentValueEdit';
 import { applySourcePatches } from '../document';
 import { appendedFrom, type WriteIn } from '../document/writeIn';
@@ -1361,17 +1363,25 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
       // frame's document, so each one counts: also while the note the last
       // one made is still being projected (a held Ctrl+Z asks faster than a
       // long note projects), and while the note does not compile.
-      const stepHistory = (direction: 'undo' | 'redo') => {
+      const stepHistory = (direction: 'undo' | 'redo', taken?: TakenText) => {
         try {
           if (!onHistory) throw new Error('Source history is unavailable.');
           const known = stepped.current && stepped.current.revision > latestDocument.current.revision ? stepped.current : latestDocument.current;
+          let { revision } = known;
+          // Typed in a field and taken back there: a step already undone.
+          const patch = taken && exposed && known.text === exposed.text && known.revision === exposed.revision
+            ? takenPatch(exposed.text, exposed.format, exposed.instrumentation.leaves, exposed.slots, taken) : null;
+          if (patch && onPatch(revision, [patch]) !== false) {
+            onHistory('undo');
+            revision += 2;
+          }
           const result = onHistory(direction);
           setEditNotice(null);
           const before = authority.current;
           if (result.text !== known.text) {
-            stepped.current = { revision: known.revision + 1, text: result.text };
+            stepped.current = { revision: revision + 1, text: result.text };
             ++epoch.current;
-            pendingFocus.current = { revision: known.revision + 1, offset: result.selection.head, undone: true };
+            pendingFocus.current = { revision: revision + 1, offset: result.selection.head, undone: true };
           } else if (before && before.epoch === epoch.current && before.text === result.text) {
             // Nothing left to undo or redo: the caret stays where it is.
             const reset = { ...before, epoch: ++epoch.current, operation: 0, reset: true, selection: undefined };
@@ -1382,13 +1392,13 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           onError?.(error instanceof Error ? error.message : String(error));
         }
       };
-      const commitLocalEdit = (revision: number, patches: SourcePatch[], draftId?: number, options?: RenderedPatchOptions) => {
+      const commitLocalEdit = (revision: number, patches: SourcePatch[], draftId?: number, options?: RenderedPatchOptions, around?: [number, number]) => {
         // Keep a rebase lease only for the exact source result of this local
         // rendered edit. External Source/Undo/Reload receives no such lease.
         const next = applySourcePatches(document, revision, patches);
         pendingLocalEdit.current = {
           identity: documentId, revision: next.revision, text: next.text,
-          ack: { fromRevision: revision, draftId, patches: patches.map(({ from, to, insert }) => ({ from, to, insertLength: insert.length })) },
+          ack: { fromRevision: revision, draftId, patches: patches.map(({ from, to, insert }) => ({ from, to, insertLength: insert.length, around })) },
         };
         if (onPatch(revision, patches, options) === false) {
           pendingLocalEdit.current = null;
@@ -1726,7 +1736,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         return;
       }
       if (message.kind === "fluid-history") {
-        stepHistory(message.direction);
+        stepHistory(message.direction, message.taken);
         return;
       }
       if (message.kind === "fluid-code-fence" || message.kind === "fluid-component") {
@@ -2046,13 +2056,15 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           : encodeTextLeaf(leaf, message.value, document.format);
         if (insert === leaf.expected) { settle(message, 'noop'); return; }
         const { from, to, expected } = message;
+        // The lines a component's first text takes are the note's, not the text's.
+        const around: [number, number] | undefined = leaf.around && message.value ? [leaf.around[0].length, leaf.around[1].length] : undefined;
         if (leaf.literal && /[\r\n]/.test(insert)) {
           // A component's text on several lines: only as the note still reads.
           // With an empty line in it, the component's tags need their own lines.
-          const inTags = document.text[from - 1] === '>' && document.text.startsWith('</', to);
+          const wrapped = around?.some(Boolean) ? null : onOwnLines(document.text, message, insert);
           const commitLines = async () => {
             let failure: unknown;
-            for (const lines of inTags ? [insert, `\n${insert}\n`] : [insert]) {
+            for (const lines of wrapped && wrapped !== insert ? [insert, wrapped] : [insert]) {
               const patch = { from, to, insert: lines, expected };
               try {
                 await projectForEditor(applySourcePatches(document, message.revision, [patch]).text, document.format, exposed.components);
@@ -2062,7 +2074,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
               }
               if (portRef.current !== port || authority.current !== exposed || latestDocument.current.text !== document.text || latestDocument.current.revision !== document.revision)
                 throw new Error('Rejected stale rendered edit; source has changed.');
-              commitLocalEdit(message.revision, [patch], message.draftId);
+              commitLocalEdit(message.revision, [patch], message.draftId, undefined, lines === insert ? around : [1, 1]);
               setEditNotice(null);
               return;
             }
@@ -2076,7 +2088,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         // The caret stays in the text (sourceDrafts.ts). Code typed in one
         // stay in its block is one step to undo.
         commitLocalEdit(message.revision, [{ from, to, insert, expected }], message.draftId,
-          message.stay === undefined ? undefined : { group: `code:${message.stay}`, unshown: true });
+          message.stay === undefined ? undefined : { group: `code:${message.stay}`, unshown: true }, around);
         setEditNotice(null);
         } catch (error) {
           const notice = notApplied(error instanceof Error ? error.message : String(error));

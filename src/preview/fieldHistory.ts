@@ -13,27 +13,29 @@ export class FieldSteps {
   private last: 'none' | 'typed' | 'undone' = 'none';
   /** The texts the field began with or sent to the note: once undone to one of them, what came before is in the note's history. */
   private noted: Set<string>;
-  /** How many of the note's steps were undone from here: redo brings those back before the field's own. */
-  private below = 0;
+  /** The field's text with all that was typed, which the browser's redo leads back to. */
+  private typed: string;
   /** The field's text, as last heard or shown. */
   text: string;
 
   constructor(text: string) {
     this.text = text;
+    this.typed = text;
     this.noted = new Set([text]);
   }
 
   /** The browser changed the field's text to `text`, by typing, a paste, undo or redo. */
   heard(event: Event, text: string) {
-    this.last = (event as InputEvent).inputType === 'historyUndo' ? 'undone' : 'typed';
-    this.below = 0;
+    const { inputType } = event as InputEvent;
+    this.last = inputType === 'historyUndo' ? 'undone' : 'typed';
+    if (inputType !== 'historyUndo' && inputType !== 'historyRedo') this.typed = text;
     this.text = text;
   }
 
   /** The field's text went to the note. */
   sent() {
     this.last = 'none';
-    this.below = 0;
+    this.typed = this.text;
     this.noted.add(this.text);
   }
 
@@ -41,27 +43,26 @@ export class FieldSteps {
   shows(text: string) {
     if (text === this.text) return;
     this.last = 'none';
-    this.below = 0;
     this.text = text;
+    this.typed = text;
     this.noted = new Set([text]);
-  }
-
-  /** The note had nothing to undo after all. */
-  notUndone() {
-    if (this.below) this.below--;
   }
 
   /** Whose step undo or redo is now. `send`: the note's, once it has the field's text, if it has not. */
   next(direction: 'undo' | 'redo'): 'browser' | 'note' | 'send' {
     if (this.last === 'none') return 'send';
-    if (direction === 'undo') {
-      if (this.last === 'typed' || !this.noted.has(this.text)) return 'browser';
-      this.below++;
-      return 'note';
-    }
-    if (!this.below) return 'browser';
-    this.below--;
-    return 'note';
+    return direction === 'undo' && this.last === 'undone' && this.noted.has(this.text) ? 'note' : 'browser';
+  }
+
+  /**
+   * Undo goes on to the note's steps, and the keyboard with it. What was
+   * typed here and taken back, or null, is for the note's history to bring
+   * back now (takenText.ts): the browser's redo is out of reach.
+   */
+  leave(): string | null {
+    const { typed } = this;
+    this.sent();
+    return typed === this.text ? null : typed;
   }
 }
 
@@ -167,18 +168,17 @@ function focusPlace(place: Place, scope: Element, end: boolean) {
  * the table's cell, it goes back there, and when it changed another place,
  * that is where it goes, as from the note's own text.
  */
-let asked: { place: Place | null; steps?: FieldSteps } | null = null;
+let asked: { place: Place | null } | null = null;
 
 /** Note the place of what has the keyboard: undo or redo is about to be asked for from there. */
-export function leaveForHistory(element: Element | null, steps?: FieldSteps) {
-  asked = { place: placeOf(element), steps };
+export function leaveForHistory(element: Element | null) {
+  asked = { place: placeOf(element) };
 }
 
 /** The note that undo or redo made is on the page: `changed`, or as it was, with nothing left to undo. */
 export function returnFromHistory(changed: boolean) {
-  const { place, steps } = asked ?? { place: null };
+  const place = asked?.place;
   asked = null;
-  if (!changed) steps?.notUndone();
   const scope = place && scopeOf(place);
   if (scope && !(changed && holdsNow(scope) === place.holds)) focusPlace(place, scope, changed);
 }

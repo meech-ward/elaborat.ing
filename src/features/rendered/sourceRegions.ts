@@ -27,13 +27,15 @@ export function codeRegion(source: string, from: number, to: number, value: stri
 
 /** The parent chooses encoding from its own instrumentation, never from the frame. */
 export function encodeTextLeaf(
-  leaf: { expected: string; code?: CodeRegion; within?: ProseWithin; tight?: boolean },
+  leaf: { expected: string; code?: CodeRegion; within?: ProseWithin; tight?: boolean; around?: readonly [string, string] },
   value: string,
   format: DocumentFormat,
 ): string {
   if (!leaf.code) {
     const [letter = ''] = leaf.tight ? /^[\p{L}\p{N}]/u.exec(value) ?? [] : [];
-    return (letter && `&#${letter.codePointAt(0)};`) + encodeProseText(value.slice(letter.length), format, leaf.within);
+    const text = (letter && `&#${letter.codePointAt(0)};`) + encodeProseText(value.slice(letter.length), format, leaf.within);
+    if (!leaf.around) return text;
+    return text ? leaf.around.join(text) : leaf.expected;
   }
   const region = leaf.code;
   if (value === region.value) return leaf.expected;

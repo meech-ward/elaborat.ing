@@ -33,7 +33,7 @@ export { encodeTextLeaf } from './sourceRegions';
 export type SourceRange = { from: number; to: number };
 
 /** An editable run of prose with its exact source range. */
-export type TextLeaf = SourceRange & { expected: string; literal?: boolean; code?: CodeRegion; within?: ProseWithin };
+export type TextLeaf = SourceRange & { expected: string; literal?: boolean; code?: CodeRegion; within?: ProseWithin; around?: readonly [string, string] };
 
 export type { LiteralPropKind };
 
@@ -319,10 +319,8 @@ function collectMdx(tree: unknown, source: string, catalog: readonly ComponentDe
       ...(components.some(component => component.editableChildren && range.from >= component.from && range.to <= component.to) ? { literal: true } : {}),
     }));
   for (const component of components.filter(entry => entry.editableChildren)) {
-    const insertion = emptyChildInsertion(source, component);
-    if (insertion !== undefined && !insideUnsupported({ from: insertion, to: insertion })) {
-      leaves.push({ from: insertion, to: insertion, expected: '', literal: true });
-    }
+    const empty = emptyContent(source, component);
+    if (empty && !insideUnsupported(empty)) leaves.push({ ...empty, literal: true, around: aroundText(empty.expected) });
   }
 
   const blockMap = collectBlocks(tree, source);
@@ -420,17 +418,33 @@ function openCells(source: string, table: unknown): { cell: { children: unknown[
   }));
 }
 
-function emptyChildInsertion(source: string, component: SourceRange): number | undefined {
+/** The space between the tags of a component with nothing in it, which its first text takes. */
+function emptyContent(source: string, component: SourceRange): (SourceRange & { expected: string }) | undefined {
   const raw = source.slice(component.from, component.to);
   const close = /<\/[\w.:-]+\s*>$/.exec(raw);
   if (!close) return undefined;
   // A conservative first delimiter avoids mistaking a nested child's closing
   // tag for this element's opener. An attribute containing `>` simply does not
-  // get an empty-child insertion target (nonempty children still work).
-  const openingEnd = raw.indexOf('>');
-  return openingEnd >= 0 && /^\s*$/.test(raw.slice(openingEnd + 1, close.index))
-    ? component.from + close.index
+  // get a place for text (nonempty children still work).
+  const opened = raw.indexOf('>') + 1, expected = raw.slice(opened, close.index);
+  return opened && !expected.trim()
+    ? { from: component.from + opened, to: component.from + close.index, expected }
     : undefined;
+}
+
+/**
+ * What stands before and after a text written in `space`, all there is
+ * between a component's tags. A closing tag on a line of its own ends the
+ * component only below its text: the text takes the middle line between the
+ * tags, where one that was deleted stood, or a new one, as far in as the
+ * tag is.
+ */
+function aroundText(space: string): [string, string] {
+  const lines = space.split(/(\r?\n)/), breaks = (lines.length - 1) / 2;
+  if (!breaks) return ['', ''];
+  const at = 2 * Math.max(1, Math.floor(breaks / 2)), last = lines.at(-1)!;
+  const indent = lines[at].length < last.length ? last : lines[at];
+  return [lines.slice(0, at).join('') + indent, lines.slice(at + 1).join('') || lines[1] + last];
 }
 
 /**
@@ -717,14 +731,12 @@ function markPlugin(
             ? (slotByRange.get(`${from}:${to}`) ?? slotCursor)
             : slotCursor;
         const slot = slots.find(entry => entry.index === index);
-        const insertion = slot?.editableChildren && !insideUnsupported(slot.from, slot.to)
-          ? emptyChildInsertion(source, slot)
-          : undefined;
-        if (insertion !== undefined) {
+        const empty = slot?.editableChildren && !insideUnsupported(slot.from, slot.to) ? emptyContent(source, slot) : undefined;
+        if (empty) {
           typed.children = [{ type: 'mdxJsxTextElement', name: 'SourceText', attributes: [
-            { type: 'mdxJsxAttribute', name: 'from', value: expressionLiteral(String(insertion)) },
-            { type: 'mdxJsxAttribute', name: 'to', value: expressionLiteral(String(insertion)) },
-            { type: 'mdxJsxAttribute', name: 'expected', value: '' },
+            { type: 'mdxJsxAttribute', name: 'from', value: expressionLiteral(String(empty.from)) },
+            { type: 'mdxJsxAttribute', name: 'to', value: expressionLiteral(String(empty.to)) },
+            { type: 'mdxJsxAttribute', name: 'expected', value: empty.expected },
             { type: 'mdxJsxAttribute', name: 'literal', value: null },
           ], children: [] }];
         }

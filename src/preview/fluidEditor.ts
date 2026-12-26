@@ -60,6 +60,7 @@ import type {
   RenderAckMessage,
   RenderMessage,
   FluidSyntaxHint,
+  TakenText,
 } from "../features/rendered/protocol";
 import { blockShape, isStructuralHistoryBoundary } from "../features/source/renderedHistory";
 import { isReadOnly } from "./readOnly";
@@ -391,8 +392,8 @@ export class FluidEditor {
   private queue: Operation[] = [];
   private group = 0;
   private lastInput = 0;
-  /** Undo and redo asked for while an edit is being checked, in order. */
-  private historyPending: Array<"undo" | "redo"> = [];
+  /** Undo and redo asked for while an edit is being checked, in order. `taken`: what a field held before its own undo, for redo. */
+  private historyPending: Array<{ direction: "undo" | "redo"; taken?: () => TakenText | null }> = [];
   private keysSinceFocus = false;
   /** Until when Tab and Shift+Tab leave the text, after Escape (see `indenting`). */
   private tabLeaves = 0;
@@ -1403,7 +1404,7 @@ export class FluidEditor {
     return next;
   }
 
-  private history(direction: "undo" | "redo") {
+  private history(direction: "undo" | "redo", taken?: () => TakenText | null) {
     // Undo takes a held line break out. One typed with Shift+Enter is all it
     // takes back, as the parent never had it; one the edit just sent left on
     // screen goes with that edit, which the note's history takes back.
@@ -1414,13 +1415,13 @@ export class FluidEditor {
     if (line) this.closeLine();
     if (direction === "undo" && (held ? !held.sent : line && !line.clicked)) return;
     this.group++;
-    this.historyPending.push(direction);
+    this.historyPending.push({ direction, taken });
     this.flush();
   }
 
-  /** Undo in the note's history, as Ctrl+Z in the prose does. */
-  undo() {
-    this.history("undo");
+  /** Undo in the note's history, as Ctrl+Z in the prose does. `taken`: what was typed in the field it was asked from, and taken back there. */
+  undo(taken?: () => TakenText | null) {
+    this.history("undo", taken);
   }
 
   redo() {
@@ -1573,10 +1574,10 @@ export class FluidEditor {
       const { pos, component } = this.fence;
       this.post(component ? { kind: "fluid-component", epoch: this.epoch, pos, ...component } : { kind: "fluid-code-fence", epoch: this.epoch, pos });
     } else if (this.historyPending.length) {
-      const directions = this.historyPending;
+      const steps = this.historyPending;
       this.historyPending = [];
       this.post({ kind: "fluid-pending", pending: this.keepsKeys });
-      for (const direction of directions) this.post({ kind: "fluid-history", epoch: this.epoch, direction });
+      for (const { direction, taken } of steps) this.post({ kind: "fluid-history", epoch: this.epoch, direction, taken: taken?.() ?? undefined });
     } else {
       this.post({ kind: "fluid-pending", pending: this.keepsKeys });
     }
