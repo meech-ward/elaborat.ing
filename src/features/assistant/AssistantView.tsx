@@ -6,6 +6,7 @@ import { connectPlan, KeeperError, watchPlanStatus } from "./api"
 import { chatFor } from "./chat"
 import { statusOf, type Connection } from "./status"
 import type { AssistantProps } from "./LazyAssistant"
+import { useAskBeforeLeaving } from "@/lib/useAskBeforeLeaving"
 import { cn } from "@/lib/utils"
 import { liveDriver } from "./live"
 
@@ -38,6 +39,7 @@ export function AssistantView({ host, compact, open, onOpenChange, onBusyChange,
   const [connection, setConnection] = useState<Connection>({ kind: "loading" })
   const [attempt, setAttempt] = useState(0)
   const [draft, setDraft] = useState("")
+  useAskBeforeLeaving(draft.trim() !== "")
   const [connecting, setConnecting] = useState(false)
   const [chosen, setChosen] = useState<string | null>(() => readStored(MODEL_KEY))
   const [welcomed, setWelcomed] = useState(() => readStored(WELCOMED_KEY) === "1")
