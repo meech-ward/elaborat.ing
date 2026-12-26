@@ -8,8 +8,10 @@ and upgrade comparisons. Swift Lab is an isolated guest experiment.
 ## Acceptance record
 
 The [mobile preview](https://mobile-preview.elaborat.ing) runs the editor
-from `81075c9e`. The [Swift candidate](#embedded-drawings-and-accessibility-escape)
-includes the [Duo changes](#duo-display-changes), the
+from `81075c9e`. The [Swift candidate](#rendering-a-long-comment-on-iphone)
+includes [comment draft recovery](#comment-drafts-when-posting-is-unavailable),
+[embedded drawings and Escape](#embedded-drawings-and-accessibility-escape),
+the [Duo changes](#duo-display-changes), the
 [previous fixes](#candidate-f447b0b7), the
 [review follow-up](#local-review-follow-up) and
 [persistent iPad browser](#persistent-ipad-browsing). Older iOS clients
@@ -29,7 +31,7 @@ support, the [Source tap fix](#source-taps-during-menu-changes) and
 The [guest update check](#updating-a-guest-workspace-and-reopening-it-offline)
 covers the web cache.
 TestFlight still distributes React Native 0.2.0 (4).
-Swift 0.3.0 (5) has a verified App Store export built from `be57ad17`,
+Swift 0.3.0 (5) has a verified App Store export built from `6dfc32db`,
 including [named actions on short toolbars](#named-actions-on-short-toolbars).
 The [remaining checks](#remaining-release-checks) distinguish a simulator
 upgrade from the distributed app.
@@ -2221,6 +2223,82 @@ editor. A normal export dialog remained centered and kept Back from
 navigating away beneath it. WebKit contained the new entry module and
 no copy of the prior entry. This tested a guest cache update within one
 Swift simulator installation.
+
+### Comment drafts when posting is unavailable
+
+The editor can keep a discussion readable while posting is unavailable.
+Swift used to remove the whole composer when that happened, hiding any
+unsent text. A nonempty draft now stays selectable. Posting and editing
+wait for write access to return. An empty read-only discussion still has
+no composer.
+
+A separate failure prevented closing the sheet with a very long draft.
+The editor accepts 100,000 Unicode scalars for posting and 200,000 for
+draft transfer. A longer draft used to produce a misleading message that
+the discussion had changed. Close and Show passage now omit that optional
+field. More actions asks the author to shorten the text before handing it
+to the full discussion. The counter shows how far over the limit it is.
+
+The extra text and selection stay in memory in the same window for the
+same account, project, file and comment request or thread. Copy or shorten
+the text before leaving that context. A different selection creates a
+different request. This is separate from the persistent document journal.
+
+The [two new tests](../apple/UITests/Journeys.swift) reproduced both
+failures on the iPad Pro 13-inch with iPadOS 27.3 before the fixes.
+Seven journeys then passed on that simulator. They covered copying a
+draft offline and sending after reconnect, closing and reopening a long
+draft, retry without a duplicate, editing a refused post, rotation,
+selection and two unfiltered accessibility audits. The fixture simulates
+the change in write access. The [editor tests](../src/features/comments/mobileComments.test.ts)
+also check the transfer boundary with an emoji and reopening without
+overwriting a prior draft. Swift passed 25 tests in each configuration.
+The comment and release suites passed all 100 tests.
+
+Earlier iPad audits flagged potentially inaccessible text without naming
+an element. Centering the synthetic page kept its text from being cut off
+behind the sheet. The audits passed with the same app binary. An iPad
+test now waits for the sheet to return to position after a simulated
+hardware key briefly collapses the software keyboard.
+
+A separate iPadOS 27.3 keyboard run accepted Command-A in a system text
+field. Synthetic Escape left both the system alert and the fullscreen
+editor open. The Source formatting test did not observe bold Markdown.
+Verify keyboard dispatch, Escape and Source formatting with a physical
+keyboard. The accessibility action test exercises a different path.
+
+### Rendering a long comment on iPhone
+
+The value test missed a display failure. On an iPhone 16 Pro Max running
+iOS 18.6, the default UITextView displayed a caret with no letters in
+a 200,000-character paragraph. The full text was present before and
+after editing, closing and reopening. Waiting and scrolling did not make
+the letters appear. The same field using TextKit 1 rendered the paragraph
+in each state. [CommentField](../apple/App/CommentField.swift) selects
+that engine at creation on systems before iOS 26. Later systems keep the
+default. No renderer switch takes place during editing.
+
+The [test](../apple/UITests/Journeys.swift) now checks the exact text
+and looks for the repeated letters' contrast in a small grayscale image
+of the input. The original build failed the visual check with only a
+caret visible. The revised build passed on the iPhone 16 Pro Max and
+iPad Pro 13-inch. Both displayed the full field with the caret after
+appending another character to the restored draft.
+
+All seven phone journeys passed across three runs of the revised build.
+Some simulator launches timed out and the system keyboard was sometimes
+offscreen. The first audit on a fresh phone identified an unnamed element
+in SystemInputAssistantView, the system keyboard's suggestion row.
+Both audits passed on another fresh simulator with no filters.
+The minimum deployment target is 16.4. The oldest runtime tested here
+was 18.6.
+
+The local archive and App Store export from `6dfc32db` passed the host,
+signing and build checks. The binary and debug symbols match. The IPA
+SHA-256 is
+`0b0792dd3a3155e7b79ab3eaf525428a5c9e932a9833a62a4b90d869dd379954`.
+The mobile preview and the existing TestFlight distribution stayed
+unchanged during this work.
 
 ### Remaining release checks
 
