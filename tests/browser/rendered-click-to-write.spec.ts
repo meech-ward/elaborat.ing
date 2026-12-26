@@ -249,8 +249,8 @@ test.describe("in a note", () => {
       ["- one\n  - deep\n", "deep", 2, "- more", /^- one\n {2}- deep\n {2}- more\n$/],
       ["1. one\n   - deep\n", "deep", 2, "- more", /^1\. one\n {3}- deep\n {3}- more\n$/],
       ["- one\n  1. deep\n", "deep", 2, "1. more", /^- one\n {2}1\. deep\n {2}2\. more\n$/],
-      ["1. one\n2. two\n3. three\n", "one", 2, "1. more", /^1\. one\n2\. more\n\n1\) two\n2\) three\n$/],
-      ["> - one\n", "one", 2, "- more", /^> - one\n(> \n)+> \* more\n$/],
+      ["1. one\n2. two\n3. three\n", "one", 2, "1. more", /^1\. one\n2\. more\n3\. two\n4\. three\n$/],
+      ["> - one\n", "one", 2, "- more", /^> - one\n> - more\n$/],
       ["> One.\n>\n> Two.\n", "One.", 1, "- more", /^> One\.\n> ?\n> - more\n> ?\n> Two\.\n$/],
     ] as const) {
       await load(page, note, "mdx", text)

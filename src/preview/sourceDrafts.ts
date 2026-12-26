@@ -131,7 +131,16 @@ export class SourceDraftStore {
   private slots: readonly DraftSlot[] = [];
   readonly recovery: { value: string; reason: string }[] = [];
 
-  constructor(private readonly send: (message: Edit) => void, private readonly pendingChanged: (pending: boolean) => void = () => {}) {}
+  /**
+   * `noteSends`: an edit of the note's own text (a tick, typed prose) is on its
+   * way. The page would refuse one of a field made for the version before it,
+   * so that waits for the answer.
+   */
+  constructor(
+    private readonly send: (message: Edit) => void,
+    private readonly pendingChanged: (pending: boolean) => void = () => {},
+    private readonly noteSends: () => boolean = () => false,
+  ) {}
 
   capture(region: DraftRegion, { value, start, end, focused, saved, number, code }: DraftValue, baseline: string, cell = false) {
     const id = key(region), { from, to, expected } = region, { accepted } = this;
@@ -497,7 +506,7 @@ export class SourceDraftStore {
 
   private flush() {
     this.reportPending();
-    if (this.rendering || this.takes === 'later' || this.flight || !this.pending.length) return;
+    if (this.rendering || this.takes === 'later' || this.flight || !this.pending.length || this.noteSends()) return;
     this.flight = this.pending.shift()!;
     const region = pendingRegion(this.flight), draft = region && this.drafts.get(key(region));
     this.send(draft && !draft.cell && draft.focused ? { ...this.flight.message, open: true } : this.flight.message);
@@ -507,15 +516,16 @@ export class SourceDraftStore {
 let browserSession = '', browserRevision = -1;
 /** What each of the last versions of the note changed in the one before it, `from`, while that is known. */
 let trail: { from: number; patches: EditAck['patches'] }[] = [];
-let onIdle = () => {};
-/** `idle` runs when no edit of a text inside a table or a component is on its way any more (`sourceDraftsBusy`). */
-export function onSourceDraftsIdle(idle: () => void) { onIdle = idle; }
+let note = { resume: () => {}, sending: false };
+/** The editor of the note's own text: its edits and those of the texts inside tables and components take turns (`sourceDraftsBusy`). */
+export function takeTurnsWith(editor: typeof note) { note = editor; }
 export const sourceDraftsBusy = () => store.busy;
 const store = new SourceDraftStore(
   message => postToParent(message),
   pending => {
     if (browserRevision >= 0) postToParent({ kind: 'source-draft-pending', session: browserSession, revision: browserRevision, pending });
   },
+  () => note.sending,
 );
 const selector = '[data-authoring-from][data-authoring-to][data-authoring-expected][data-authoring-value]';
 /** The note's code blocks: also with its editor closed, code typed in one may be on its way. */
@@ -793,7 +803,7 @@ export function queueComponentValueEdit(message: ComponentEdit, region?: DraftRe
 export function settleSourceDraft(draftId: number, outcome: 'noop' | 'rejected', reason?: string) {
   const settled = store.settle(draftId, outcome, reason);
   renderRecoveryNotice();
-  if (!store.busy) onIdle();
+  if (!store.busy) note.resume();
   return settled;
 }
 
@@ -828,7 +838,7 @@ export function finishSourceDraftRender(props: readonly FieldRegion[] = [], land
   store.finishRender(regions);
   if (interrupted) for (const element of document.querySelectorAll(selector)) if (again || element !== document.activeElement) sendField(element);
   renderRecoveryNotice();
-  if (!store.busy) onIdle();
+  if (!store.busy) note.resume();
 }
 
 function renderRecoveryNotice() {

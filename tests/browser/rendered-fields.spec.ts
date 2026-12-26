@@ -518,6 +518,29 @@ test("undo in a component's text says nothing of an interrupted edit when a line
   await expect.poll(stored).toBe(NOTE.replace("Body", "Body line \nsecond more"))
 })
 
+for (const [field, was] of [["component's body", "Body"], ["table's cell", "cell"]] as const) {
+  test(`Save stores what was typed in a ${field} while an edit of the text beside it was on its way`, async ({ page }) => {
+    const source = NOTE.replace("Second", TABLE), held = await holdNote(page)
+    const { stored } = await open(page, source)
+    const target = field === "table's cell" ? note(page).getByRole("textbox", { name: "Edit prose in source" }).filter({ hasText: was }) : body(page)
+    await line(page, "End").click()
+    await press(page, "End")
+    await held.close()
+    await page.keyboard.insertText(" one")
+    await held.waiting()
+    await target.click()
+    await press(page, "End")
+    await page.keyboard.type("5")
+    await save(page)
+    // What the page is asked by then waits there.
+    await page.waitForTimeout(100)
+    await held.release()
+    await expect.poll(stored).toBe(source.replace("End", "End one").replace(new RegExp(`(?<=[ >])${was}(?=[ <])`), `${was}5`))
+    await expect(note(page).getByText("An edit was interrupted")).toHaveCount(0)
+    await expect(page.getByText(/not applied/i)).toHaveCount(0)
+  })
+}
+
 test("bold and italics from the keyboard are written in a table's cell, and leave a component's plain text alone", async ({ page }) => {
   const source = NOTE.replace("Second", "| one two | b |\n| - | - |\n| three | d |")
   const { stored } = await open(page, source)
