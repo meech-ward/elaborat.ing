@@ -165,17 +165,17 @@ test.describe("in a note", () => {
 
   test("marks typed in front of a heading's words, or on a heading with none, set its level", async ({ page }) => {
     const heading = (level: number) => frameOf(page).getByRole("heading", { level })
-    await load(page, "# Plan *now*\n\nBody.\n", "mdx", "Body.")
+    await load(page, "# Plan *now* or not\n\nBody.\n", "mdx", "Body.")
     await heading(1).click()
     await press(page, "Home")
     await page.keyboard.type("### ")
-    await expect(heading(3)).toHaveText("Plan now")
+    await expect(heading(3)).toHaveText("Plan now or not")
     await page.keyboard.type("The ")
-    await expect.poll(() => source(page)).toBe("### The Plan *now*\n\nBody.\n")
+    await expect.poll(() => source(page)).toBe("### The Plan *now* or not\n\nBody.\n")
     // Marks further on are text.
     await press(page, "End")
     await page.keyboard.type(" # 1")
-    await expect.poll(() => source(page)).toMatch(/^### The Plan \*now\* \\?# 1\n/)
+    await expect.poll(() => source(page)).toMatch(/^### The Plan \*now\* or not \\?# 1\n/)
     await show(page, `${TABLE}\n`)
     await clickUnder(page)
     await page.keyboard.type("# ## Later")
