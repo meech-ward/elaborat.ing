@@ -16,6 +16,10 @@ import { OpenNotes } from "./openNotes"
 const liveCode = moduleLoader(() => import("./openLive"))
 const openNotes = new OpenNotes()
 
+/** How soon a note that could not go live tries again. */
+const AGAIN_FIRST = 5_000
+const AGAIN_MAX = 5 * 60_000
+
 /** The same name for the same draft: a page that closes halfway adds it once. */
 function draftName(revision: string, text: string): string {
   let a = 0xdeadbeef,
@@ -78,9 +82,9 @@ export function useLiveNote({ client, path, server, wanted, reads, store, openin
   const [left, setLeft] = useState<readonly Clash[]>(NO_CLASHES)
   const binding = held?.binding ?? null
   const shown = useSyncExternalStore(binding?.shown.subscribe ?? never, () => binding?.shown.snapshot() ?? null)
-  /** A failed start is tried again when the network or the window comes back. */
+  /** A failed start is tried again after a while, and at once when the network or the window comes back. */
   const [attempt, setAttempt] = useState(0)
-  const failed = useRef(false)
+  const failed = useRef(0)
   /** The draft is from before this visit until something was saved. */
   const fromBefore = useRef(opening.savedContent !== undefined && opening.content !== (opening.savedContent ?? ""))
   const crossing = useRef<Promise<void> | null>(null)
@@ -182,16 +186,21 @@ export function useLiveNote({ client, path, server, wanted, reads, store, openin
         done()
       }
     }
-    failed.current = false
+    let again: ReturnType<typeof setTimeout> | undefined
     void goLive()
+      .then(() => {
+        failed.current = 0
+      })
       .catch(() => {
-        failed.current = true
+        if (gone) return
+        again = setTimeout(() => setAttempt((count) => count + 1), Math.min(AGAIN_FIRST * 2 ** failed.current++, AGAIN_MAX))
       })
       .finally(() => {
         if (joined) openNotes.leave(key)
       })
     return () => {
       gone = true
+      clearTimeout(again)
     }
   }, [attempt, base, binding, client, enter, fileId, key, opening, path, projectId, reads, scope, store, version, wanted])
 
@@ -241,7 +250,7 @@ export function useLiveNote({ client, path, server, wanted, reads, store, openin
   useEffect(() => {
     const back = () => {
       if (binding) binding.refresh()
-      else if (failed.current) setAttempt((count) => count + 1)
+      else if (failed.current > 0) setAttempt((count) => count + 1)
     }
     const hidden = () => {
       if (document.visibilityState === "hidden") binding?.flush()
