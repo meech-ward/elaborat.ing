@@ -394,6 +394,8 @@ test("a note renamed elsewhere and here while someone types keeps its text and i
   await page.keyboard.type(" Then renamed here.")
   await menu(page, "plans.md", "Rename")
   const name = page.getByRole("dialog").getByLabel("New file name")
+  // Its first focus selects the name without its ending.
+  await expect(name).toBeFocused()
   await name.fill("final.md")
   await name.press("Enter")
   await expect(page.getByRole("tab", { name: "final.md" })).toBeVisible({ timeout: 20_000 })

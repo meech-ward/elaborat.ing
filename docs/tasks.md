@@ -1033,12 +1033,15 @@ matters.
   `supabase/functions/mcp-server/tools/componentSources.ts`); where those fit
   in the chat card, its preview says the next file is missing, not that the
   files pass 2 MiB.
-- Two browser tests fail now and then, for reasons of their own. In
+- Three browser tests fail now and then, for reasons of their own. In
   `tests/browser/document-embeds.spec.ts`, "renaming an expanded child" can end
   with `renamed.md.md`: the name is filled in while the dialog still adds the
   extension. In `tests/mobile/source.spec.ts`, "native actions respect the
   visible file" can ask what is open just before an opened dialog has closed the
-  file switcher and the native source editor (about 1 run in 50).
+  file switcher and the native source editor (about 1 run in 50). In
+  `tests/browser/typing-errors.spec.ts`, "pressing Canvas" and "pressing Save"
+  can read what the click showed before the timer that notes it has run (about
+  1 run in 3).
 
 ## Done
 

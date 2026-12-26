@@ -240,7 +240,12 @@ Yjs. `openLive.ts` and everything that needs Yjs loads when a note goes live.
 
 What works with saved files asks for a version first
 (`versionLiveNotes` in `operationSession.ts`): moves, deletes and folders. It
-refuses only when typed text could not reach the server.
+refuses only when typed text could not reach the server. A project's download
+asks for them too (`openVersions.ts`), and says how many open notes still have
+text that is in no version, such as a private draft.
+
+An image put in a live note is on this device until Save, as in any note: until
+then others see its place without a picture.
 
 ## The client library
 
@@ -283,6 +288,8 @@ one change. `useLiveNote.ts` attaches it.
   When the note was started again, Undo starts new.
 - Others' changes wait while text is being composed or a suggestion is being
   chosen (`onComposing`), until that ends or for 5 seconds without a key.
+- What someone else adds at the end writes itself in, as a newer saved version
+  does, for whoever has pressed no key in the last three seconds.
 - An edit is refused, whole, only when the note would grow past 2 MB or holds a
   character that cannot be stored. The store throws and keeps its text, and
   whoever passed the edit on puts the editor's text back.
@@ -317,8 +324,10 @@ The stand-in for Supabase in the browser tests (`tests/browser/fake-supabase.ts`
 code. They are off as on a server. `fakeSupabase(page, { live: true })` turns them
 on for one test, and `ELABORATING_BROWSER_TEST_LIVE=1` for every test that does
 not say. With `"manual"`, every note is live and what is typed stays private until
-Save, which is how the tests of the ordinary editor run on live text. `as` signs a
-page in as a second person. The function's Deno tests need
+Save, which is how the tests of the ordinary editor run on live text. With 1, a test
+tagged `@private-draft` runs that way too, because it is about unsaved text. One
+tagged `@ordinary-editor` is about what only a note that is not live does, such as
+the choice between two versions. `as` signs a page in as a second person. The function's Deno tests need
 `--allow-env=PRODUCTION,NODE_ENV,FORCE_COLOR,NO_COLOR,COLORTERM,TERM`, because Yjs
 reads those names when it loads; CI passes them.
 
