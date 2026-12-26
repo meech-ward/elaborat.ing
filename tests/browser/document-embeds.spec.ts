@@ -169,7 +169,8 @@ test('right-click inserts an existing document and omits the parent from choices
   await expect(paths.locator(`option[value="${PARENT}"]`)).toHaveCount(0)
   await paths.selectOption(CHILD)
   await dialog.getByRole('button', {name:'Insert', exact:true}).click()
-  await section(frame).getByRole('button', {name:'Details',exact:true}).click()
+  // Its header names the file, as it has no title.
+  await section(frame).getByRole('button', {name:CHILD,exact:true}).click()
   await expect(paragraph(child(frame))).toHaveText('Editable child paragraph.')
   await saveParent(page)
   await expect.poll(() => fake.server.content(id, PARENT)).toContain(`<Document src="${CHILD}"`)
