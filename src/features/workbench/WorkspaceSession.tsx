@@ -1,5 +1,5 @@
 import {LazyComponentTargetNotice} from '../component-links/LazyComponentTargetNotice';
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type ComponentProps } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { EDITING_PAUSE_MS, type OperationSession, type ViewPlace } from "./operationSession";
 import type { DocumentEmbedSessions, EmbeddedDocumentView } from "./documentEmbeds";
 import { Banner, BannerAction, EDITOR_VIEWS, SplitPanes, commandShortcut, confirmAction, isApplePlatform, type EditorView, type MenuEntry } from "@/features/design-system";
@@ -19,7 +19,9 @@ import type { SourcePatch } from "@/features/document";
 import { isDocumentPath } from "../document/documentPaths";
 import { hideGeneratedFiles } from "./folderTree";
 import type { WriteIn } from "@/features/document/writeIn";
-import { LazyRenderedEditor, preloadRenderedEditor } from "./LazyRenderedEditor";
+import { preloadRenderedEditor } from "./LazyRenderedEditor";
+import { EmbeddedNoteView, NoteView } from "./NoteView";
+import { createNoteStore } from "./noteStore";
 import type { NotePlace, RenderedPatchOptions } from "../source/renderedHistory";
 import { LocalConflictError } from "@/features/project-storage/fileStore";
 import type { ConflictChoice, ConflictResolution } from "@/features/project-storage/sync";
@@ -186,7 +188,7 @@ export function WorkspaceSession({
       formatForFilename(initial.path),
     );
     if ((!opening.revision && opening.content) || opening.savedContent !== undefined) store.setText(opening.content);
-    return store;
+    return createNoteStore(store);
   });
   const [snapshot, setSnapshot] = useState<StoreState>(() => store.snapshot());
   // The document as the rendered view's last typing left it: that view shows
@@ -1946,7 +1948,7 @@ export function WorkspaceSession({
               {componentGate.kind === "ask" ? (
                 <CustomCodeNotice files={componentGate.files} onRun={componentGate.run} onShowSource={() => switchMode("source")} />
               ) : null}
-              <LazyRenderedEditor
+              <NoteView
                 document={viewDocument}
                 active={active && inRendered}
                 documentId={viewDocument.docId}
@@ -2000,7 +2002,7 @@ export function WorkspaceSession({
     {/* A nested engine accepts its private port once. Keep that connection
         across the consent prompt; pending stops projection and clears edit
         authority until the checked environment is allowed to run. */}
-    {embeddedViews.map(embed => <EmbeddedDocumentEditor
+    {embeddedViews.map(embed => <EmbeddedNoteView
       key={embed.id}
       embed={embed}
       onViewPending={handleViewPending}
@@ -2041,15 +2043,4 @@ export function WorkspaceSession({
 function conflictMessage(file: OpenFile, notice: string | null): string | null {
   if (file.save.stage === "conflict" || file.serverChanged) return `${file.path ?? "This document"} changed elsewhere. Open it separately to review the conflict.`;
   return notice && /^(?:Save failed:|Save conflict:|Could not save )/.test(notice) ? notice : null;
-}
-
-/** A mounted view shares its file's source buffer and undo history. */
-function EmbeddedDocumentEditor({ embed, onViewPending, ...props }: Omit<ComponentProps<typeof LazyRenderedEditor>, "onPendingChange" | "onContentHeight"> & {
-  embed: EmbeddedDocumentView;
-  onViewPending: (id: string, pending: boolean) => void;
-}) {
-  const pending = useCallback((value: boolean) => onViewPending(embed.id, value), [embed.id, onViewPending]);
-  const height = useCallback((value: number) => embed.onState({ height: value }), [embed]);
-  useEffect(() => () => onViewPending(embed.id, false), [embed.id, onViewPending]);
-  return <LazyRenderedEditor {...props} onPendingChange={pending} onContentHeight={height} />;
 }
