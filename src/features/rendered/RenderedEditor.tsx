@@ -250,9 +250,10 @@ export type RenderedEditorApi = {
   /**
    * Has the frame send what is typed in an open code block, table cell or
    * component text. Resolves once those edits are here, or announced as
-   * pending (`onPendingChange`).
+   * pending (`onPendingChange`), with whether that closed a text someone was
+   * typing in.
    */
-  finishEdits(): Promise<void>;
+  finishEdits(): Promise<boolean>;
 };
 
 /** How long `place` waits for the frame's answer. */
@@ -1206,7 +1207,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   }, [componentFileId, externalFrame, readyTick, session, active]);
   // The frame's answer to the place request being waited for.
   const placeAnswer = useRef<((found: FramePlace | null) => void) | null>(null);
-  const finishAnswers = useRef<Array<() => void>>([]);
+  const finishAnswers = useRef<Array<(closed?: boolean) => void>>([]);
   useEffect(() => {
     if (!apiRef) return;
     apiRef.current = {
@@ -1299,14 +1300,14 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
       },
       finishEdits() {
         const port = portRef.current;
-        if (!port || !authority.current) return Promise.resolve();
+        if (!port || !authority.current) return Promise.resolve(false);
         return new Promise((resolve) => {
-          const answer = () => {
+          const answer = (closed = false) => {
             window.clearTimeout(timer);
             finishAnswers.current = finishAnswers.current.filter((waiting) => waiting !== answer);
-            resolve();
+            resolve(closed);
           };
-          const timer = window.setTimeout(answer, FINISH_WAIT_MS);
+          const timer = window.setTimeout(() => answer(), FINISH_WAIT_MS);
           finishAnswers.current.push(answer);
           port.postMessage({ kind: "finish-edits", session });
         });
@@ -1504,7 +1505,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         return;
       }
       if (message.kind === "edits-finished") {
-        finishAnswers.current[0]?.();
+        finishAnswers.current[0]?.(message.closed);
         return;
       }
       if (message.kind === "shortcut") {

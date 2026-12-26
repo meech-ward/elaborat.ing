@@ -1,5 +1,5 @@
 import { FileStatusContext } from "./fileStatus";
-import { documentConflict, NO_ROOM } from "./conflictWords";
+import { documentConflict, nowAtWords, NO_ROOM, TYPING_STOPPED } from "./conflictWords";
 import {
   useCallback,
   useEffect,
@@ -464,22 +464,6 @@ export function WorkspaceWorkbench({
       }
     } else savedSessions.current.delete(path);
   }, [projectId]);
-  const resolveConflict = async (path: string, choice: ConflictChoice) => {
-    // The editor has finished and stored its edits (settleChoice), and goes on taking new ones.
-    await client.flushLocalDrafts();
-    const resolution = await onResolveConflict?.(path, choice);
-    const copy = resolution?.retainedPaths[0];
-    setConflictCopy(copy ? { path: copy, text: `${choice === "mine" ? "The other" : "Your"} version is in ${copy}.` }
-      : resolution?.inHistory ? { path: null, text: NO_ROOM } : null);
-    // The choice is made, whatever becomes of the list.
-    await refreshFiles().catch(() => {});
-    return resolution;
-  };
-  const resolveImageConflict = async (path: string, choice: ConflictChoice) => {
-    const resolution = await resolveConflict(path, choice);
-    if (!(await client.listEntries()).files.some((file) => file.path === path)) closeDeleted([path]);
-    return resolution;
-  };
   // Drafts on this device are durable, so leaving keeps them rather than refusing.
   useLayoutEffect(() => {
     onLeaveGuard?.(() => prepareProjectLeave(leaveSessions.current, true, () => client.flushLocalDrafts()));
@@ -547,6 +531,43 @@ export function WorkspaceWorkbench({
     },
     [client, selectFolder],
   );
+  // A choice can give a file another name, as when the one it was given here is taken. It is opened again under that.
+  const renamedTo = useRef(new Map<string, string>());
+  const closeSettled = async (path: string) => {
+    const now = renamedTo.current.get(path);
+    renamedTo.current.delete(path);
+    // Opened first: closing the last tab changes the location, which stops a file being opened.
+    if (now) await openPath(now);
+    closeDeleted([path]);
+  };
+  const onDevice = async (path: string) => (await client.listEntries()).files.some((file) => file.path === path);
+  const resolveConflict = async (path: string, choice: ConflictChoice, typingStopped = false) => {
+    // The editor has finished and stored its edits (settleChoice), and goes on taking new ones.
+    await client.flushLocalDrafts();
+    const resolution = await onResolveConflict?.(path, choice);
+    const copy = resolution?.retainedPaths[0];
+    const words = [
+      copy ? `${choice === "mine" ? "The other" : "Your"} version is in ${copy}.` : resolution?.inHistory ? NO_ROOM : resolution?.nowAt ? nowAtWords(resolution.nowAt) : "",
+      typingStopped ? TYPING_STOPPED : "",
+    ].filter(Boolean).join(" ");
+    setConflictCopy(words ? { path: copy ?? null, text: words } : null);
+    renamedTo.current.delete(path);
+    if (resolution?.nowAt) {
+      renamedTo.current.set(path, resolution.nowAt);
+      // "Renamed a.md to b.md." is no longer so.
+      setNotice(null);
+    }
+    // The choice is made, whatever becomes of the list.
+    await refreshFiles().catch(() => {});
+    // What was left of a diagram whose code went meanwhile is settled, so its tab has nothing to show.
+    if (choice === "mine" && !(await onDevice(path))) await closeSettled(path);
+    return resolution;
+  };
+  const resolveImageConflict = async (path: string, choice: ConflictChoice) => {
+    const resolution = await resolveConflict(path, choice);
+    if (!(await onDevice(path))) await closeSettled(path);
+    return resolution;
+  };
   useLayoutEffect(() => { documentEmbeds.setOpen(path => { void openPath(path); }); }, [documentEmbeds, openPath]);
   const componentId = componentRoot?.hash === componentHash ? componentRoot.id : undefined;
   const canonicalComponentPath = componentId && files.find(file => file.server?.id === componentId)?.path;
@@ -1494,7 +1515,7 @@ export function WorkspaceWorkbench({
                             savedRevision={files.find((file) => file.path === tab.path)?.revision}
                             syncConflict={documentConflict(files, tab.path)}
                             onResolveConflict={onResolveConflict ? (choice) => resolveConflict(tab.path, choice) : undefined}
-                            onDeletedElsewhere={() => closeDeleted([tab.path])}
+                            onDeletedElsewhere={() => void closeSettled(tab.path)}
                             onDuplicate={readOnly ? undefined : () => void duplicateFile(tab.path)}
                             readOnly={readOnly}
                           />
@@ -1509,7 +1530,7 @@ export function WorkspaceWorkbench({
                             savedRevision={files.find((file) => file.path === tab.path)?.revision}
                             syncConflict={documentConflict(files, tab.path)}
                             onResolveConflict={onResolveConflict ? (choice) => resolveConflict(tab.path, choice) : undefined}
-                            onDeletedElsewhere={() => closeDeleted([tab.path])}
+                            onDeletedElsewhere={() => void closeSettled(tab.path)}
                             onDuplicate={readOnly ? undefined : () => void duplicateFile(tab.path)}
                             readOnly={readOnly}
                           />
@@ -1535,8 +1556,8 @@ export function WorkspaceWorkbench({
                             savedRevision={files.find((file) => file.path === tab.path)?.revision}
                             server={files.find((file) => file.path === tab.path)?.server ?? null}
                             syncConflict={documentConflict(files, tab.path)}
-                            onResolveConflict={onResolveConflict ? (choice) => resolveConflict(tab.path, choice) : undefined}
-                            onDeletedElsewhere={() => closeDeleted([tab.path])}
+                            onResolveConflict={onResolveConflict ? (choice, typingStopped) => resolveConflict(tab.path, choice, typingStopped) : undefined}
+                            onDeletedElsewhere={() => void closeSettled(tab.path)}
                             onDuplicate={readOnly ? undefined : () => void duplicateFile(tab.path)}
                             readOnly={readOnly}
                             onActivity={follow ? markUsed : undefined}

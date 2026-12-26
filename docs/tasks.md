@@ -764,6 +764,13 @@ matters.
 - A key pressed in Rendered in the few milliseconds between the end of a
   conflict choice and the frame showing the version taken is refused, with a
   notice. The frame would have to hold its input until the new version is in.
+- In Rendered, Keep theirs and Keep both close a code block, table cell, callout
+  text or component field that is being typed in, and say so: the text goes into
+  the copy, and the keyboard is not given back. Opening the same place in the
+  version taken would let typing go on.
+- Text in an open code block, callout or component field is stored once the
+  field is left, not while it is typed, so closing the page before that loses
+  it. Table cells and prose are stored as they are typed.
 - Under Playwright's Android profile, Enter in Source followed at once by Ctrl+S
   can lose the new line (19 of 40 runs): the key seems to reach the text after
   Save has begun. Check it on a phone with a keyboard, and take keys still on

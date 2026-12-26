@@ -509,12 +509,18 @@ source, canvas and layout are one choice and one copy, because the explorer
 shows only the source: a conflict in any of the three shows on the diagram. A
 file deleted here and edited elsewhere comes back with that edit, and one
 deleted on both devices goes: this device has no version of its own to choose.
+When the server has nothing under a changed file's name, the pull after it
+finds out whether the file was deleted or has another name there, and the
+choice says which. A diagram deleted elsewhere stays whole on the device while
+a part of it that changed here waits for the choice. An unsaved picture stays
+when another device saves one with its name, and is a choice once it is saved.
 
 Making a choice is one short transaction on the device, without the sync lock
 and without waiting for the server: the next sync sends it, and an answer to a
-save made before the choice cannot undo it. The editor first finishes edits
-still on their way (an open code block, table cell or canvas label) and stores
-its text, and goes on taking edits. What is typed after that is not in the
+save made before the choice cannot undo it. For a choice that copies this
+device's version, the editor first finishes edits still on their way (an open
+code block, table cell or canvas label), and says so when that closed a field
+of a note. It stores its text, and goes on taking edits. What is typed after that is not in the
 copy: it stays in the editor as unsaved edits over the version taken, or as a
 new file when the version taken is a deletion.
 
@@ -528,10 +534,14 @@ another name, so Keep both is the one choice. One server file is one file on
 the device: an older record of it goes when nothing changed in it, and any
 unsaved edits it has stay as a new file.
 
-Two known gaps: swapping two files' paths offline
-cannot sync (the server takes each path once per save), and a pulled file can
-briefly sit under a local file of the same name until the push marks the path
-as taken.
+The server takes each path once per save. When files saved together use a name
+twice (one leaves it and another gets it), the first save sends those that
+wait for nothing, and the rest follows. Files that swapped names have no first:
+one of them goes by a temporary name on the server for a save.
+
+Two known gaps: files that swapped names in separate local saves can still
+meet a choice, and a pulled file can briefly sit under a local file of the same
+name until the push marks the path as taken.
 
 **Progressive first open (T56):** a targeted authenticated read publishes the
 requested file before the full metadata and image pull completes. A durable

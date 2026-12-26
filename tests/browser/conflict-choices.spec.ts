@@ -14,7 +14,7 @@ test.describe.configure({ timeout: 90_000 })
 
 // Each test makes the conflict on purpose: its banners, and the sync status.
 test.beforeEach(({ appErrors }) => {
-  appErrors.expect(/on another device|Another device made a file|The project already has another file/)
+  appErrors.expect(/on another device|Another device made a file|this diagram is kept in|The project already has another file/)
   appErrors.expect("Changed in two places: choose which version to keep")
   appErrors.expect(/was changed elsewhere while you were editing|was saved somewhere else while you were editing|changed after you started editing/)
 })
@@ -217,9 +217,10 @@ for (const choice of ["Keep mine", "Keep theirs", "Keep both"]) {
 test.describe("with touch", () => {
   test.use({ hasTouch: true })
 
-  const places: Array<{ name: string; edit: (page: Page) => Promise<void> }> = [
+  const places: Array<{ name: string; open?: true; edit: (page: Page) => Promise<void> }> = [
     {
       name: "a code block",
+      open: true,
       edit: async (page) => {
         await frame(page).getByRole("button", { name: "Edit code" }).click()
         await frame(page).locator("textarea").click()
@@ -245,9 +246,9 @@ test.describe("with touch", () => {
       },
     },
   ]
-  for (const { name, edit } of places) {
+  for (const { name, open, edit } of places) {
     for (const choice of ["Keep mine", "Keep both"]) {
-      test(`${choice} finishes what is typed in ${name} first`, { tag: "@mobile-parity" }, async ({ page }) => {
+      test(`${choice} ${choice === "Keep mine" ? "goes on with" : "finishes"} what is typed in ${name}${choice === "Keep mine" ? "" : " first"}`, { tag: "@mobile-parity" }, async ({ page }) => {
         const { fake } = await noteInConflict(page)
         await showView(page, "Rendered")
         await expect(frame(page).getByText("Shared line")).toBeVisible({ timeout: 30_000 })
@@ -256,11 +257,28 @@ test.describe("with touch", () => {
         // A tap takes the choice without the open text losing the keyboard first.
         await conflict(page).getByRole("button", { name: choice }).dispatchEvent("click")
         await expect(conflict(page)).toHaveCount(0)
-        await expect.poll(() => textOf(page, choice === "Keep mine" ? "a.md" : "a (my copy).md")).toContain("+ 41")
+        if (choice === "Keep mine") {
+          // The choice changes nothing here, so the next keys go where the ones before went.
+          await page.keyboard.insertText(" + 1")
+          // An open code block sends its text when it is left.
+          if (open) await frame(page).getByText("Shared line").click()
+          // Prose escapes a plus sign.
+          await expect.poll(() => textOf(page, "a.md")).toMatch(/\+ 41 \\?\+ 1/)
+          await expect(frame(page).locator("#source-draft-recovery")).toHaveCount(0)
+          await expect(page.getByText("The text you were typing in was closed.")).toHaveCount(0)
+          return
+        }
+        await expect.poll(() => textOf(page, "a (my copy).md")).toContain("+ 41")
         await expect(frame(page).locator("#source-draft-recovery")).toHaveCount(0)
-        if (choice === "Keep mine") return
         await expect.poll(() => textOf(page, "a.md")).toBe(`${NOTE}Their line\n`)
         await expect(frame(page).getByText("Their line")).toBeVisible()
+        const stopped = page.getByText("The text you were typing in was closed. Open it again to type on.")
+        if (name === "prose") return expect(stopped).toHaveCount(0)
+        await expect(stopped).toBeVisible()
+        // Keys that come after it land nowhere, not in another paragraph.
+        await page.keyboard.type("stray")
+        await expect.poll(() => textOf(page, "a.md")).toBe(`${NOTE}Their line\n`)
+        await expect(frame(page).getByText("stray")).toHaveCount(0)
       })
     }
   }
@@ -317,7 +335,7 @@ for (const choice of ["Keep theirs", "Keep both"]) {
     await drawRectangle(page, -60, 90)
     await expect(saveButton(page)).toBeVisible()
     await reconnect(page, fake)
-    await expect(conflict(page)).toContainText("sketch.excalidraw was deleted on another device after it was changed here, so its sync stopped.")
+    await expect(conflict(page)).toContainText("sketch.excalidraw was deleted on another device and changed here, so its sync stopped.")
     await conflict(page).getByRole("button", { name: choice }).click()
     await expect(page.getByRole("tab", { name: /sketch\.excalidraw/ })).toHaveCount(0)
     await expect(page.locator(".wb-notice").filter({ hasText: "Your version is in sketch (my copy).excalidraw." })).toBeVisible()
@@ -371,6 +389,59 @@ test("a name taken on the server offers Keep both, which keeps this file under a
   await expect.poll(() => fake.server.content(id, "deep (my copy).mdx")).toContain("Deep words")
   await expect(conflict(page)).toHaveCount(0)
 })
+
+async function rename(page: Page, path: string, to: string) {
+  await page.getByRole("navigation", { name: "Workspace files" }).first().getByRole("button", { name: `Actions for ${path}`, exact: true }).click()
+  await page.getByRole("menuitem", { name: "Rename" }).click()
+  const name = page.getByRole("dialog").getByLabel("New file name")
+  await name.fill(to)
+  await name.press("Enter")
+}
+
+/** Move files on the server, as another device would. */
+async function moveOnServer(fake: FakeSupabase, id: string, moves: Record<string, string>) {
+  const known = fake.server.projects.get(id)!.files
+  await fake.server.remote(person.id).saveFiles(id, crypto.randomUUID(), Object.entries(moves).map(([path, to]) => ({ op: "move" as const, path, to, base_version: known.get(path)!.version })))
+}
+
+test("a note renamed on another device is said to be renamed, and to what", async ({ page }) => {
+  const { fake, id } = await openProject(page, { "a.md": NOTE }, "a.md")
+  await showView(page, "Source")
+  fake.offline = true
+  await typeAtEnd(page, "My line\n")
+  await expect.poll(() => textOf(page, "a.md")).toBe(`${NOTE}My line\n`)
+  await page.keyboard.press("ControlOrMeta+s")
+  await expect(page.getByRole("tab", { name: "a.md, unsaved changes" })).toHaveCount(0)
+  await moveOnServer(fake, id, { "a.md": "plans.md" })
+  await reconnect(page, fake)
+  await expect(conflict(page)).toContainText("a.md was renamed or moved to plans.md on another device and changed here")
+  await expect(conflict(page)).not.toContainText("deleted")
+  await conflict(page).getByRole("button", { name: "Compare" }).click()
+  await expect(page.getByRole("dialog")).toContainText("On another device, a.md was renamed or moved to plans.md. Your version is still on this device.")
+  await page.getByRole("dialog").getByRole("button", { name: "Keep mine" }).click()
+  await expect(conflict(page)).toHaveCount(0)
+  await expect.poll(() => fake.server.content(id, "a.md")).toBe(`${NOTE}My line\n`)
+  expect(fake.server.content(id, "plans.md")).toBe(NOTE)
+})
+
+for (const { name, content } of [{ name: "note", content: NOTE }, { name: "drawing", content: SCENE }]) {
+  test(`Keep both on a ${name} that was only renamed opens it under its name on the server, and says so`, async ({ page }) => {
+    const [from, to] = name === "note" ? ["a.md", "taken.md"] : ["a.excalidraw", "taken.excalidraw"]
+    const { fake, id } = await openProject(page, { [from]: content }, from)
+    await expect(page.getByRole("tab", { name: from })).toBeVisible()
+    fake.offline = true
+    await rename(page, from, to)
+    await expect(page.getByRole("tab", { name: to })).toBeVisible()
+    await onServer(fake, id, { [to]: name === "note" ? "# Theirs\n" : THEIR_SCENE })
+    await reconnect(page, fake)
+    await conflict(page).getByRole("button", { name: "Keep both" }).click()
+    await expect(page.getByRole("tab", { name: from })).toBeVisible()
+    await expect(page.getByText(`Your file is ${from} now, its name on the server.`)).toBeVisible()
+    await expect(page.getByText(`Renamed ${from} to ${to}.`)).toHaveCount(0)
+    await expect.poll(() => fake.server.paths(id)).toEqual([from, to])
+    expect(await textOf(page, from)).toBe(content)
+  })
+}
 
 test("Keep mine in a full project says where the other version is", async ({ page }) => {
   const { fake, id } = await noteInConflict(page)
@@ -450,5 +521,63 @@ test.describe("in a diagram", () => {
     await expect.poll(() => fake.server.content(id, "flow (other copy).excalidraw")).toBe(THEIR_SCENE)
     await expect.poll(() => fake.server.content(id, "flow.d2")).toBeDefined()
     expect(fake.server.content(id, "flow.excalidraw")).not.toBe(THEIR_SCENE)
+  })
+
+  for (const choice of ["Keep mine", "Keep theirs", "Keep both"]) {
+    test(`${choice} settles a diagram deleted on another device after its canvas changed here`, async ({ page }) => {
+      const { fake, id } = await openProject(page, { "flow.d2": "a -> b\n", "b.md": "# B\n" }, "flow.d2")
+      await expect(status(page)).toContainText("Saved flow.d2 and its generated files.", { timeout: 60_000 })
+      await expect.poll(() => fake.server.content(id, "flow.excalidraw")).toBeDefined()
+      const before = shapes(fake.server.content(id, "flow.excalidraw")!).length
+      fake.offline = true
+      await page.getByRole("button", { name: "Canvas", exact: true }).click()
+      await drawRectangle(page, 200, 120)
+      await expect(saveButton(page)).toBeVisible()
+      await page.keyboard.press("ControlOrMeta+s")
+      await expect(saveButton(page)).toHaveCount(0)
+      await onServer(fake, id, { "flow.d2": null, "flow.excalidraw": null, "flow.d2.json": null })
+      await reconnect(page, fake)
+      await expect(conflict(page)).toContainText("was deleted on another device and changed here")
+      await conflict(page).getByRole("button", { name: choice }).click()
+      await expect(conflict(page)).toHaveCount(0)
+      const name = choice === "Keep mine" ? "flow" : "flow (my copy)"
+      await expect.poll(() => fake.server.paths(id)).toEqual(["b.md", `${name}.d2`, `${name}.d2.json`, `${name}.excalidraw`])
+      expect(shapes(fake.server.content(id, `${name}.excalidraw`)!)).toHaveLength(before + 1)
+      await expect(page.getByRole("tab", { name: /^flow\.d2/ })).toHaveCount(choice === "Keep mine" ? 1 : 0)
+    })
+  }
+
+  test("a canvas left here by a diagram renamed on another device is settled on the diagram's tab, which then closes", async ({ page }) => {
+    const { fake, id } = await openProject(page, { "flow.d2": "a -> b\n", "b.md": "# B\n" }, "flow.d2")
+    await expect(status(page)).toContainText("Saved flow.d2 and its generated files.", { timeout: 60_000 })
+    await expect.poll(() => fake.server.content(id, "flow.excalidraw")).toBeDefined()
+    fake.offline = true
+    await page.getByRole("button", { name: "Canvas", exact: true }).click()
+    await drawRectangle(page, 200, 120)
+    await expect(saveButton(page)).toBeVisible()
+    await page.keyboard.press("ControlOrMeta+s")
+    await expect(saveButton(page)).toHaveCount(0)
+    await moveOnServer(fake, id, { "flow.d2": "plan.d2", "flow.excalidraw": "plan.excalidraw", "flow.d2.json": "plan.d2.json" })
+    await reconnect(page, fake)
+    await expect(conflict(page)).toContainText("renamed or moved to plan.excalidraw on another device")
+    await conflict(page).getByRole("button", { name: "Keep both" }).click()
+    await expect(conflict(page)).toHaveCount(0)
+    await expect(page.getByRole("tab", { name: /^flow\.d2/ })).toHaveCount(0)
+    await expect.poll(() => fake.server.paths(id)).toEqual(["b.md", "flow (my copy).excalidraw", "plan.d2", "plan.d2.json", "plan.excalidraw"])
+  })
+
+  test("a taken name of the canvas alone is named, not the diagram's", async ({ page }) => {
+    const { fake, id } = await openProject(page, { "x.d2": "a -> b\n" }, "x.d2")
+    await expect(status(page)).toContainText("Saved x.d2 and its generated files.", { timeout: 60_000 })
+    await expect.poll(() => fake.server.content(id, "x.d2.json")).toBeDefined()
+    fake.offline = true
+    await rename(page, "x.d2", "y.d2")
+    await expect(page.getByRole("tab", { name: "y.d2" })).toBeVisible()
+    await onServer(fake, id, { "y.excalidraw": THEIR_SCENE })
+    await reconnect(page, fake)
+    await expect(conflict(page)).toContainText("Part of this diagram is kept in y.excalidraw, and the project already has another file or folder with that name")
+    await conflict(page).getByRole("button", { name: "Keep both" }).click()
+    await expect(conflict(page)).toHaveCount(0)
+    await expect.poll(() => fake.server.content(id, "y.excalidraw")).toBe(THEIR_SCENE)
   })
 })
