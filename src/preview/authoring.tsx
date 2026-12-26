@@ -12,10 +12,10 @@ import { blockFiles, ordinary } from "../features/rendered/blockOptions";
 import type { ParentMessage, RenderMessage } from "../features/rendered/protocol";
 import { EditableCodeFence } from '../features/rendered/codeFence';
 import { hasFormatting } from '../features/document/formattingMarks';
-import { addCodeRegion, captureSourceDraft, drawingSourceDrafts, getSourceDraft, goingSourceDraft, onSendField, queueRangeEdit, restoreSourceDraft, sendField, sendOpenField, startSourceDraft, writtenText } from './sourceDrafts';
+import { addCodeRegion, captureSourceDraft, drawingSourceDrafts, getSourceDraft, goingSourceDraft, onSendField, placeIn, queueRangeEdit, restoreSourceDraft, selectionOf, sendField, sendOpenField, startSourceDraft, writtenText } from './sourceDrafts';
 import { useReadOnly } from './readOnly';
 import { postToParent as post } from './parentPort';
-import { FieldSteps, historyKey, typeLineBreak, typeText } from './fieldHistory';
+import { FieldSteps, formattingKey, historyKey, typeLineBreak, typeText } from './fieldHistory';
 import { imageFilePayloads } from '../features/images/transport';
 
 let context: {
@@ -362,11 +362,43 @@ function EditableText(props: {
     steps.sent();
     queueRangeEdit({ kind: "prose-edit", session, revision, ...literal, value: written, caret: caretOffset(element) }, value);
   };
-  useLayoutEffect(() => {
-    if (ref.current && props.literal) onSendField(ref.current, sendLiteral);
-  });
   /** A cell's text is sent as typed, with its formatting when the person typed the marks of some. */
   const submitCell = () => submit(cell && hasFormatting(ref.current?.textContent ?? "") && !hasFormatting(props.value) ? "shortcut" : "commit");
+  useLayoutEffect(() => {
+    if (ref.current && (props.literal || cell)) onSendField(ref.current, props.literal ? sendLiteral : submitCell);
+  });
+  /**
+   * Bold (`**`) or italics (`*`) from a key or the browser's menu, which
+   * would be on screen only. In a cell the selected words get their marks, as
+   * if typed. A component's text is plain, and has none.
+   */
+  const format = useEffectEvent((mark: string | undefined) => {
+    const element = ref.current;
+    if (!element || !cell || !mark || element.closest("strong,em,del,code,a")) return;
+    const text = element.textContent ?? "", { start, end } = selectionOf(element);
+    const from = Math.min(start, end), selected = text.slice(from, Math.max(start, end)), words = selected.trim();
+    if (!words) return;
+    const at = from + selected.indexOf(words);
+    document.getSelection()?.setBaseAndExtent(...placeIn(element, at), ...placeIn(element, at + words.length));
+    typeText(`${mark}${words}${mark}`);
+  });
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const formats = (event: Event) => {
+      const mark = event instanceof KeyboardEvent ? formattingKey(event)
+        : { formatBold: "**", formatItalic: "*" }[(event as InputEvent).inputType] ?? ((event as InputEvent).inputType.startsWith("format") ? "" : null);
+      if (mark === null) return;
+      event.preventDefault();
+      format(mark);
+    };
+    element.addEventListener("beforeinput", formats);
+    element.addEventListener("keydown", formats);
+    return () => {
+      element.removeEventListener("beforeinput", formats);
+      element.removeEventListener("keydown", formats);
+    };
+  }, [readOnly]);
   const scheduleCell = () => {
     clear();
     if (!composing.current) timer.current = setTimeout(submitCell, 350);

@@ -68,6 +68,7 @@ import type {
   Clip,
   RenderMessage,
   FluidSyntaxHint,
+  TakenText,
 } from "../features/rendered/protocol";
 import { blockShape, isStructuralHistoryBoundary } from "../features/source/renderedHistory";
 import { isReadOnly } from "./readOnly";
@@ -129,6 +130,8 @@ type Paste = { clip: Clip; from: number; to: number; cut?: { from: number; to: n
 /** The spaces an edit left at the start of a line, at `pos`, which Markdown dropped, while nothing else is edited (`spaced`). */
 type Dropped = { doc: PMNode; pos: number; spaces: Fragment };
 type Direction = "undo" | "redo";
+/** A step in the note's history. `taken`: what a field held before its own undo, for redo to bring back. */
+type HistoryStep = { direction: Direction; taken?: () => TakenText | null };
 /**
  * What the parent is asked for and answers with a whole new document: a code
  * block in place of the opening typed in the paragraph at `pos`, a `component`
@@ -136,7 +139,7 @@ type Direction = "undo" | "redo";
  * `history`. Until then what is `typed` is kept here for the code block, or
  * for after the rest, as the text on screen is not the one it goes in.
  */
-type Asked = { pos: number; sent: boolean; typed: string; component?: { element: string; path?: string }; paste?: Paste; history?: Direction[] };
+type Asked = { pos: number; sent: boolean; typed: string; component?: { element: string; path?: string }; paste?: Paste; history?: HistoryStep[] };
 /** Keys that move the caret or split text: they take a held break out first. */
 const LEAVING_KEYS = new Set(["Enter", "Tab", "Escape", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"]);
 /** Keys whose move, from the line a held break made, ends where taking the break out leaves the caret. */
@@ -357,6 +360,7 @@ function listItemView(
   view: EditorView,
   getPos: () => number | undefined,
   history: (direction: "undo" | "redo") => void,
+  sendField: () => void,
 ): NodeView {
   const dom = document.createElement("li");
   if (node.attrs.checked === null)
@@ -380,20 +384,25 @@ function listItemView(
     box.setAttribute("aria-label", current.firstChild?.textContent.trim() || "Task");
   };
   show();
-  // Ticked with the pointer while someone writes, the box leaves them the
-  // keyboard, and their caret where it was.
+  // Ticked with the pointer while someone writes, in the note's text or in a
+  // field of one of its objects, the box leaves them the keyboard, and their
+  // caret where it was.
   let writing = false;
   holder.addEventListener("mousedown", (event) => {
-    writing = view.hasFocus();
+    writing = !!document.activeElement?.matches("[contenteditable=true],textarea,input:not([type=checkbox],[type=radio],[type=button])");
     if (writing) event.preventDefault();
+  });
+  holder.addEventListener("click", (event) => {
+    if (!writing || event.target === box) return;
+    // A click beside the box would focus it all the same.
+    event.preventDefault();
+    box.click();
   });
   box.addEventListener("change", () => {
     const pos = getPos();
     if (!view.editable || pos === undefined) return show();
+    sendField();
     view.dispatch(view.state.tr.setNodeMarkup(pos, undefined, { ...current.attrs, checked: box.checked }).setMeta("uiEvent", "tick"));
-    // A click beside the box focuses it all the same.
-    if (writing && !view.hasFocus()) view.focus();
-    writing = false;
   });
   // Undo and redo work from the box as from the text.
   box.addEventListener("keydown", (event) => {
@@ -454,8 +463,8 @@ export class FluidEditor {
   private epoch = -1;
   private operation = 0;
   private inFlight = false;
-  /** The document the edit in flight made here. */
-  private sent: PMNode | null = null;
+  /** The edit in flight, with the document it made here and the one it was made on. */
+  private sent: (Operation & { on: PMNode }) | null = null;
   private queue: Operation[] = [];
   private group = 0;
   private lastInput = 0;
@@ -480,7 +489,7 @@ export class FluidEditor {
   private flashTimer = 0;
   private asked: Asked | null = null;
   /** Pasted or undone while something else was `asked`, each with what was typed after it: done one by one. */
-  private later: Array<{ then: Clip | Direction; typed: string }> = [];
+  private later: Array<{ then: Clip | HistoryStep; typed: string }> = [];
   /** Shift is down: what is pasted is only text. */
   private shift = false;
   /** What was typed while the code block now shown was made, until its editor takes it (`takeTypedCode`); null when none was made. */
@@ -504,20 +513,22 @@ export class FluidEditor {
    * type-in (typeIn.ts). While `busy` says so, edits wait here: text typed in
    * a table's cell or a code block is on its way to the note, by another way,
    * and an edit sent meanwhile would be about the note before it (`resume`).
+   * `sendField` sends what the field with the keyboard holds, for an edit made
+   * without leaving it.
    */
   constructor(
     mount: HTMLElement,
     notifyIslands: () => void,
     send: (message: object) => void,
-    { format, codeFences = false, plugins = [], busy = () => false }: { format: () => DocumentFormat; codeFences?: boolean; plugins?: readonly Plugin[]; busy?: () => boolean },
+    { format, codeFences = false, plugins = [], busy = () => false, sendField = () => {} }: { format: () => DocumentFormat; codeFences?: boolean; plugins?: readonly Plugin[]; busy?: () => boolean; sendField?: () => void },
   ) {
     this.busy = busy;
     this.notifyIslands = notifyIslands;
     this.send = send;
     const requestHistory =
-      (direction: "undo" | "redo"): Command =>
+      (direction: Direction): Command =>
       () => {
-        this.history(direction);
+        this.history({ direction });
         return true;
       };
     const nodes = fluidSchema.nodes;
@@ -691,7 +702,7 @@ export class FluidEditor {
         object: (node) => this.objectView(node, false),
         inline_object: (node) => this.objectView(node, true),
         list_item: (node, view, getPos) =>
-          listItemView(node, view, getPos, (direction) => this.history(direction)),
+          listItemView(node, view, getPos, (direction) => this.history({ direction }), sendField),
       },
       // Runs before the keymap, so every key command sees the real caret.
       handleKeyDown: (view, event) => {
@@ -1071,7 +1082,7 @@ export class FluidEditor {
     if (keys !== null) this.type(keys);
     const next = this.asked ? undefined : this.later.shift();
     if (!next) return;
-    if (typeof next.then !== "string") {
+    if (!("direction" in next.then)) {
       this.paste(next.then, next.typed);
       return;
     }
@@ -1603,13 +1614,13 @@ export class FluidEditor {
     return next;
   }
 
-  private history(direction: Direction) {
+  private history(step: HistoryStep) {
     const { asked } = this;
     if (asked) {
       // A key held down asks faster than a long note can show each one.
-      if (!asked.history || asked.typed || this.later.length) this.later.push({ then: direction, typed: "" });
-      else if (asked.sent) this.post({ kind: "fluid-history", epoch: this.epoch, direction });
-      else asked.history.push(direction);
+      if (!asked.history || asked.typed || this.later.length) this.later.push({ then: step, typed: "" });
+      else if (asked.sent) this.askHistory(step);
+      else asked.history.push(step);
       return;
     }
     // Undo takes a held line break out. One typed with Shift+Enter is all it
@@ -1620,19 +1631,23 @@ export class FluidEditor {
     const line = this.heldLine();
     if (held) this.dropBreak();
     if (line) this.closeLine();
-    if (direction === "undo" && (held ? !held.sent : line && !line.clicked)) return;
+    if (step.direction === "undo" && (held ? !held.sent : line && !line.clicked)) return;
     this.group++;
-    this.asked = { pos: 0, sent: false, typed: "", history: [direction] };
+    this.asked = { pos: 0, sent: false, typed: "", history: [step] };
     this.flush();
   }
 
-  /** Undo in the note's history, as Ctrl+Z in the prose does. */
-  undo() {
-    this.history("undo");
+  private askHistory = ({ direction, taken }: HistoryStep) => {
+    this.post({ kind: "fluid-history", epoch: this.epoch, direction, taken: taken?.() ?? undefined });
+  };
+
+  /** Undo in the note's history, as Ctrl+Z in the prose does. `taken`: what was typed in the field it was asked from, and taken back there. */
+  undo(taken?: () => TakenText | null) {
+    this.history({ direction: "undo", taken });
   }
 
   redo() {
-    this.history("redo");
+    this.history({ direction: "redo" });
   }
 
   /**
@@ -1839,15 +1854,19 @@ export class FluidEditor {
     if (this.busy() && (this.queue.length || asked)) return;
     const next = this.queue.shift();
     if (next) {
-      const { doc, ...edit } = next;
+      const { steps, before, after, group, syntax, doc } = next;
       this.inFlight = true;
-      this.sent = doc;
+      this.sent = { ...next, on: this.base ?? this.view.state.doc };
       this.base = doc;
       this.post({
         kind: "fluid-transaction",
         epoch: this.epoch,
         operation: ++this.operation,
-        ...edit,
+        steps,
+        before,
+        after,
+        group,
+        syntax,
       });
     } else if (asked) {
       // Every earlier edit is checked, so the parent has this document too.
@@ -1857,7 +1876,7 @@ export class FluidEditor {
       if (paste) {
         const { clip, ...place } = paste;
         this.post({ kind: "fluid-paste", epoch: this.epoch, ...place, ...clip });
-      } else if (history) for (const direction of history) this.post({ kind: "fluid-history", epoch: this.epoch, direction });
+      } else if (history) history.forEach(this.askHistory);
       else this.post(component ? { kind: "fluid-component", epoch: this.epoch, pos, ...component } : { kind: "fluid-code-fence", epoch: this.epoch, pos });
     } else {
       this.post({ kind: "fluid-pending", pending: this.keepsKeys });
@@ -1894,6 +1913,15 @@ export class FluidEditor {
     // An answer to the frame's own edit has none new.
     if ("doc" in fluid) this.sources = new Map(fluid.islands.map(({ id, source }) => [contentOf(id), source ?? ""]));
     const preparing = "preparing" in message && message.preparing === true;
+    if (reset && "again" in fluid && fluid.again && preserveSelection && !fluid.selection && this.goOn(fluid)) {
+      const { asked } = this;
+      // The parent takes steps in the note's history whatever it prepares: there were none left.
+      const made = asked?.sent && asked.history ? asked : null;
+      if (made) this.asked = null;
+      else if (asked) asked.sent = false;
+      this.settleRender(preparing, made);
+      return;
+    }
     const waiting = this.queue.length > 0 || (this.asked !== null && !this.asked.sent);
     if (reset && "own" in message && message.own && waiting && !this.inFlight && !fluid.selection) {
       // Typed while the text of a table or a component was on its way.
@@ -1963,11 +1991,31 @@ export class FluidEditor {
       // burst. An ack only advances authority; it never overwrites that view,
       // except with the nearest form Markdown can store of the edit in flight.
       if ("doc" in fluid && fluid.nearest && this.inFlight && this.sent)
-        this.takeNearest(fluidSchema.nodeFromJSON(fluid.doc), this.sent);
+        this.takeNearest(fluidSchema.nodeFromJSON(fluid.doc), this.sent.doc);
       this.inFlight = false;
       this.sent = null;
     }
     this.settleRender(preparing, made, preserveSelection);
+  }
+
+  /**
+   * The note is the one here, with its components prepared again: what is on
+   * screen stays, and the edit the parent left unanswered goes again, before
+   * those made since. False when it is another document after all.
+   */
+  private goOn({ doc, epoch, operation }: NonNullable<RenderMessage["fluid"]>): boolean {
+    const { sent } = this;
+    const had = sent?.on ?? (this.queue.length ? this.base : null) ?? this.heldLine()?.base ?? this.heldBreak()?.base ?? this.view.state.doc;
+    if (!fluidSchema.nodeFromJSON(doc).eq(had)) return false;
+    this.epoch = epoch;
+    this.operation = operation;
+    this.inFlight = false;
+    this.sent = null;
+    if (sent) {
+      this.queue.unshift(sent);
+      this.base = sent.on;
+    }
+    return true;
   }
 
   /** The document is taken: the rest of the page follows it, and the edits waiting go on. */

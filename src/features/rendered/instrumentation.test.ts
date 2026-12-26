@@ -56,6 +56,34 @@ describe('instrumentMdxSource', () => {
     expect(texts).toContain('Some prose');
   });
 
+  test('a component with nothing in it has a place for text, on a line of its own where its tags have theirs', async () => {
+    const written = async (source: string, text = 'New') => {
+      const { leaves } = await instrumentMdxSource(source);
+      const leaf = leaves.find((entry) => entry.literal)!;
+      expect(source.slice(leaf.from, leaf.to)).toBe(leaf.expected);
+      const next = source.slice(0, leaf.from) + encodeTextLeaf(leaf, text, 'mdx') + source.slice(leaf.to);
+      const again = (await instrumentMdxSource(next)).leaves.find((entry) => entry.literal)!;
+      expect(next.slice(again.from, again.to)).toBe(text || leaf.expected);
+      return next;
+    };
+    expect(await written('<Note></Note>')).toBe('<Note>New</Note>');
+    expect(await written('<Note>\n</Note>\n')).toBe('<Note>\nNew\n</Note>\n');
+    // Where a text stood that was cleared, the next one goes.
+    expect(await written('<Note>\n\n\n\n</Note>\n')).toBe('<Note>\n\nNew\n\n</Note>\n');
+    expect(await written('<Note>\r\n\r\n\r\n\r\n</Note>\r\n')).toBe('<Note>\r\n\r\nNew\r\n\r\n</Note>\r\n');
+    expect(await written('- item\n\n  <Note>\n  </Note>\n')).toBe('- item\n\n  <Note>\n  New\n  </Note>\n');
+    expect(await written('<Note>\n\n</Note>\n', '')).toBe('<Note>\n\n</Note>\n');
+  });
+
+  test('a component\'s text goes on to the end of its line, with the spaces typed there', async () => {
+    const texts = async (source: string) => (await instrumentMdxSource(source)).leaves.map((leaf) => leaf.expected);
+    expect(await texts('Prose \n\n<Note>\n\nOne  \n\n## Two \n\n- three \n- **four** \n\n</Note>\n')).toEqual(['Prose', 'One  ', 'Two ', 'three ', 'four']);
+    expect(await texts('<Note>\n\nOne **two** three\t\r\n</Note>\r\n')).toEqual(['One ', 'two', ' three\t']);
+    const code = await compileForPreview('<Note>\n\nOne \n\n</Note>\n', [{ index: 0, element: 'Note', from: 0, to: 20, props: [], supported: true, editableChildren: true }], 'mdx');
+    expect(code).toContain('expected: "One "');
+    expect(code).toContain('children: "One "');
+  });
+
   test('an empty table cell has a place for text, where the text would start', async () => {
     const written = async (source: string, instrument: typeof instrumentMdxSource) =>
       (await instrument(source)).leaves.filter((leaf) => leaf.from === leaf.to && leaf.expected === '')

@@ -164,6 +164,12 @@ for (const format of ["md", "mdx"] as const) {
     expect(await keys("x\n", "-", start)).toBe("-x\n");
     expect(await keys("x\n", "- ", start)).toBe("\\- x\n");
     expect(await keys("[a](b)\n", "!", start)).toBe("\\![a](b)\n");
+    // A mark alone on its line is a list's or a heading's; with a letter right after it, it is text.
+    for (const [line, words, written] of [
+      ["\\+", "1 or 2", "+1 or 2"], ["\\-", "5", "-5"], ["\\#", "tag", "#tag"], ["\\##", "x", "##x"], ["1\\.", "5", "1.5"], ["2\\)", "a", "2)a"],
+      ["- \\+", "1", "- +1"], ["> \\#", "a", "> #a"], ["\\+", " 1", "\\+ 1"], ["\\#", " a", "\\# a"], ["Go\n\\-", "-", "Go\n-\\-"], ["\\--", "-", "\\---"],
+    ])
+      expect(await keys(`${line}\n`, words)).toBe(`${written}\n`);
   });
 
   test(`text that reads as something else in its new place is escaped there, in ${format}`, async () => {

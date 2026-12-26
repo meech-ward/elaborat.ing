@@ -35,7 +35,7 @@ import {
 } from "react";
 import { createRoot } from "react-dom/client";
 import { createPortal, flushSync } from "react-dom";
-import { captureSourceDrafts, finishSourceDraftRender, onSourceDraftsIdle, queueComponentValueEdit, queueRangeEdit, sendOpenField, setSourceDraftContext, settleSourceDraft, sourceDraftsBusy, type DraftRegion } from './sourceDrafts';
+import { captureSourceDrafts, finishSourceDraftRender, onSourceDraftsIdle, queueComponentValueEdit, queueRangeEdit, sendOpenField, setSourceDraftContext, settleSourceDraft, sourceDraftsBusy, takenText, type DraftRegion } from './sourceDrafts';
 import { historyKey, holdKeyboard, leaveForHistory, returnFromHistory } from './fieldHistory';
 import { FluidEditor } from "./fluidEditor";
 import { headingFor, linkClicks, opensAtOnce, showLinkActions } from "./linkActions";
@@ -1004,6 +1004,7 @@ async function renderDocument(pending: PendingRender): Promise<void> {
             format: noteFormat,
             codeFences: true,
             busy: sourceDraftsBusy,
+            sendField: sendOpenField,
             plugins: [
               typeInPlugin,
               linkClicks(),
@@ -1019,8 +1020,9 @@ async function renderDocument(pending: PendingRender): Promise<void> {
         setObjectHooks({
           typed: () => editor.takeTypedCode(),
           history: (direction, field, steps) => {
-            leaveForHistory(field, steps);
-            editor[direction]();
+            const taken = direction === "undo" ? steps.leave() : null;
+            leaveForHistory(field);
+            editor[direction](taken === null ? undefined : () => takenText(field, taken));
           },
           leave: (element, where) => editor.leaveObject(element, where),
         });

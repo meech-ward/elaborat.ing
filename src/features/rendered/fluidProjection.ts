@@ -1367,6 +1367,13 @@ function afterHeldSpace(text: string, patch: SourcePatch): SourcePatch | null {
   if (!held || !patch.insert.trim()) return null;
   return { ...patch, from: patch.from - held.length, expected: held + patch.expected, insert: " ".repeat(held.length / 5) + patch.insert };
 }
+/** `patch`, typing right after a mark a backslash holds as text at a line's start, as in `\\#` or `1\\.`, with the mark plain: `#tag` and `1.5` start no block. Null when there is none. */
+function afterHeldMark(text: string, patch: SourcePatch): SourcePatch | null {
+  const line = text.slice(text.lastIndexOf("\n", patch.from - 1) + 1, patch.from);
+  const held = /^(?:\\(?:[-+]|#{1,6})|\d{1,9}\\[.)])$/.exec(line.slice(LINE_START.exec(line)![0].length))?.[0];
+  if (!held || !/^\S/.test(patch.insert)) return null;
+  return { ...patch, from: patch.from - held.length, expected: held + patch.expected, insert: held.replace("\\", "") + patch.insert };
+}
 /**
  * What later lines of text put in place of the source from `from` to `to`
  * start with (list indentation, quote markers): what the replaced lines do,
@@ -2889,11 +2896,11 @@ export async function prepareFluidTransaction(
     if (heading) attempts.push(() => heading);
     if (task) attempts.push(() => task);
     for (const patch of removed ?? []) attempts.push(() => patch);
-    // Typing beside a space or line break held as a reference: the two are plain text now.
+    // Typing beside a space, line break or mark held as text: the two are plain text now.
     if (inline?.size && from === to)
       attempts.push((hint) => {
         const patch = inlinePatch(candidate, from, to, inline, false, hint);
-        return afterHeldSpace(candidate.text, patch) ?? beforeHeldBreak(candidate.text, patch);
+        return afterHeldSpace(candidate.text, patch) ?? beforeHeldBreak(candidate.text, patch) ?? afterHeldMark(candidate.text, patch);
       });
     if (step instanceof ReplaceStep && !step.slice.size && result.doc.childCount === candidate.doc.childCount - 1) {
       const gap = candidate.mapping.roots.find((root) =>
