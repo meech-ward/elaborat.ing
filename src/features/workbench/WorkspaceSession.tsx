@@ -124,6 +124,7 @@ export function WorkspaceSession({
   onOpen,
   refreshList,
   onState,
+  onNotice,
   onOperationSession,
   blocked = false,
   navigation,
@@ -150,6 +151,8 @@ export function WorkspaceSession({
   onOpen: (path: string) => void;
   refreshList: () => Promise<void>;
   onState: (path: string, dirty: boolean, notice: string | null) => void;
+  /** Says something above the open file, for a note shown inside it. */
+  onNotice?: (notice: string) => void;
   onOperationSession?: (path: string, session: OperationSession | null) => void;
   blocked?: boolean;
   navigation?: ReactNode;
@@ -919,14 +922,15 @@ export function WorkspaceSession({
         else window.open(link.url, "_blank", "noopener,noreferrer");
         return;
       }
+      const say = active || !onNotice ? setNotice : onNotice;
       // The note goes to its own headings itself, and asks only for one it does not have.
-      if (href.startsWith("#")) setNotice(`There's no heading ${href} in this note.`);
+      if (href.startsWith("#")) say(`There's no heading ${href} in this note.`);
       if (link.kind !== "file") return;
       const file = linkedFile(link.path, workspacePaths);
       if (file) openPath(file);
-      else setNotice(`There's no ${link.path} in this project.`);
+      else say(`There's no ${link.path} in this project.`);
     },
-    [initial.path, workspacePaths, openPath],
+    [initial.path, workspacePaths, openPath, active, onNotice],
   );
 
   // Notes compile-check while Source shows (same pipeline as Rendered): its

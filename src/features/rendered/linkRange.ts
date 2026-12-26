@@ -13,21 +13,31 @@ export function addressHref(address: string): string {
   return /^[^\s/@?,]+@[^\s/@?,]+(,[^\s/@?,]+@[^\s/@?,]+)*(\?\S*)?$/.test(address) ? `mailto:${address}` : address
 }
 
+/** A name no email address ends like, as in "logo@2x.png". */
+const FILE = /\.(png|jpe?g|gif|webp|avif|svg|pdf|excalidraw|d2|mdx|json|txt)$/i
+/** As Markdown can write it: a backslash or an angle bracket in an address is a code. */
+const coded = (text: string) => text.replace(/[\\<>]/g, encodeURIComponent)
+
 /**
  * Where a link goes when a person types `typed` for it, and how that reads as
- * the link's own text. An email address is one with or without "mailto:"; a
- * file whose name looks like one is written "./name". Null for a "mailto:"
- * with something after it that is no address.
+ * the link's own text. An email address is one with or without "mailto:", or
+ * as mail apps copy it, "Name <address>"; a file whose name looks like one is
+ * written "./name". Null for an address with something else beside it, or
+ * "mailto:" without one.
  */
 export function typedDestination(typed: string): { href: string; text: string } | null {
-  const [, mailto, people, query] = /^(mailto:)?([^?]*)(.*)$/is.exec(typed)!
+  const [, mailto, written, query] = /^(mailto:)?([^?]*)(.*)$/is.exec(typed)!
+  const people = written.replace(/(?:"[^"]*"|[^"<>,;])*<\s*([^\s@<>]+@[^\s@<>]+)\s*>/g, " $1 ")
   const each = people.split(/[\s,;]+/).filter(Boolean)
   const known = each.every((one) => (mailto ? /^[^\s@]+(@|%40)[^\s@]+$/i : /^[^\s/@]+@[^\s/@]+$/).test(one))
-  if (known && (each.length > 0 || (mailto && query))) {
-    const text = each.join(",") + query.replace(/\s/g, "%20")
+  const file = !mailto && FILE.test(written)
+  if (known && !file && (each.length > 0 || (mailto && query))) {
+    const text = coded(each.join(",") + query.replace(/%(?![\da-f]{2})/gi, "%25").replace(/#/g, "%23").replace(/\s/g, "%20"))
     return { href: `mailto:${text}`, text: each.length > 0 ? text : `mailto:${text}` }
   }
-  return mailto ? null : { href: addressHref(typed), text: typed }
+  if (mailto || (!file && !typed.includes("/") && /[^\s@]@[^\s@]+\.[^\s@]/.test(written))) return null
+  const text = coded(typed)
+  return { href: file ? text : addressHref(text), text }
 }
 
 /**

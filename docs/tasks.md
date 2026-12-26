@@ -949,6 +949,9 @@ matters.
   there: the editor holds it as an object.
 - A link to a heading in another file (`plan.md#goals`) opens the file at its
   top. Go to the heading, as a link to one in the same note does.
+- On an iPhone, Open link on a heading of an embedded document does not move the
+  page: Safari does not scroll a page from inside a frame. Tell the outer page
+  where the heading is.
 - Paste in a note's Rendered view: pasted Markdown shows as escaped text, a
   pasted web table loses its cells, `<pre>` becomes one line of inline code,
   and in Chromium plain text that starts with blank lines, or has several in a

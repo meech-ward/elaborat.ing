@@ -2343,11 +2343,13 @@ the person that they appeared.
   elsewhere, and with the link.
 - Open link on a heading of the same note (`#deep-part`) scrolls to it, by the
   name GitHub gives a heading (`headingFor`), and the caret stays in the link.
-  Where the note has no such heading, the app says so, as for a missing file.
+  Where the note has no such heading, the app says so, as for a missing file,
+  also when the link is in an embedded document.
 - Edit link takes the keyboard from the text before it opens and gives it back
   itself as it closes. Left to the browser, the text gets the keyboard before
   the dialog's `close` event, in Firefox with the caret at the note's start,
-  where the next letters went.
+  where the next letters went. In an embedded document it opens under the link:
+  the document's frame grows to hold it, and the page scrolls to show it whole.
 - Edit link changes only the destination in the source. The words, their
   formatting and the title stay as written (`linkDestinationPatch` in
   `fluidProjection.ts`). An agent's edit made meanwhile moves the link, and the
@@ -2357,8 +2359,10 @@ the person that they appeared.
   where Markdown links all of the new one, and gets brackets where it does not,
   such as for a file's path (`linkAddressPatch`).
 - An email address typed there is one whatever the link was before, with or
-  without `mailto:`, also with a subject or with another address after a comma
-  (`typedDestination`). A file whose name looks like one is written `./name`.
+  without `mailto:`, also as mail apps copy it (`Name <address>`), with a subject
+  or with another address after a comma (`typedDestination`). A file whose name
+  looks like one is written `./name`; `logo@2x.png` and other names with a file's
+  ending are files as they are. A destination left as it was changes nothing.
 - A link with inline code or a line break in its words offers only Open link: the
   editor holds such a link in parts.
 

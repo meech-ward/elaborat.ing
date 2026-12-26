@@ -232,7 +232,8 @@ function editLink(view: EditorView, range: LinkRange, before: EditorView["state"
   label.textContent = address ? "Address" : "Link destination";
   const input = document.createElement("input");
   input.type = "text";
-  input.value = address ? words : href;
+  const opened = address ? words : href;
+  input.value = opened;
   input.maxLength = 2048;
   input.autocomplete = "off";
   input.autocapitalize = "off";
@@ -254,6 +255,7 @@ function editLink(view: EditorView, range: LinkRange, before: EditorView["state"
     dialog.close();
     dialog.remove();
     sized.disconnect();
+    window.removeEventListener("resize", reveal);
     document.body.style.minHeight = "";
     view.focus();
   };
@@ -265,6 +267,8 @@ function editLink(view: EditorView, range: LinkRange, before: EditorView["state"
     actions.append(control);
   };
   const apply = () => {
+    // Left as it was: how it would read, typed anew, does not matter.
+    if (input.value === opened) return close();
     const typed = input.value.trim();
     if (!isDestination(typed)) {
       problem.textContent = "Enter a file path, heading, email link or web address.";
@@ -277,8 +281,7 @@ function editLink(view: EditorView, range: LinkRange, before: EditorView["state"
       problem.textContent = "The note changed. Close this and choose the link again.";
       return;
     }
-    // As Markdown can write it: a backslash or an angle bracket in an address is a code.
-    const next = typedDestination(typed.replace(/[\\<>]/g, encodeURIComponent));
+    const next = typedDestination(typed);
     if (!next) {
       problem.textContent = "Enter each email address in full, such as me@example.com, with a comma between two.";
       return;
@@ -324,10 +327,14 @@ function editLink(view: EditorView, range: LinkRange, before: EditorView["state"
   };
   // After the observer's own turn: the page's height is watched too, and one that changes in it is an error.
   const sized = new ResizeObserver(() => requestAnimationFrame(hold));
+  // The frame grows a moment later, and part of the dialog can then be under the window's edge.
+  const reveal = () => dialog.scrollIntoView({ block: "nearest" });
+  input.focus();
+  input.select();
   if (document.documentElement.dataset.embeddedDocument !== undefined) {
     hold();
     sized.observe(dialog);
+    window.addEventListener("resize", reveal);
+    reveal();
   }
-  input.focus();
-  input.select();
 }

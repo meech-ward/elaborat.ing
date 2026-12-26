@@ -1577,6 +1577,7 @@ export function WorkspaceWorkbench({
                             onOpen={openPath}
                             refreshList={refreshFiles}
                             onState={onState}
+                            onNotice={setNotice}
                             onOperationSession={registerSession}
                             savedRevision={files.find((file) => file.path === tab.path)?.revision}
                             server={files.find((file) => file.path === tab.path)?.server ?? null}

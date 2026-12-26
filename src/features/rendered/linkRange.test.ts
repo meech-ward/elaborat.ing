@@ -54,13 +54,20 @@ test("an email address typed for a link is one, with or without mailto: before i
     ["a@b.org?subject=a/b", "a@b.org?subject=a/b"],
     ["c@d.org,e@f.org", "c@d.org,e@f.org"],
     ["mailto:c@d.org; e@f.org", "c@d.org,e@f.org"],
+    // As mail apps copy them, and with what an address needs a code for.
+    ["Sam Smith <s@m.org>", "s@m.org"],
+    ['mailto:"Smith, Sam" <s@m.org>, Ann <a@b.org>; c@d.org', "s@m.org,a@b.org,c@d.org"],
+    ["<s@m.org>", "s@m.org"],
+    ["c@d.org?subject=50% off #1", "c@d.org?subject=50%25%20off%20%231"],
+    ["c@d.org?subject=a%20b", "c@d.org?subject=a%20b"],
   ])
     expect(typedDestination(typed)).toEqual({ href: `mailto:${text}`, text })
   expect(typedDestination("mailto:?subject=Hi there")).toEqual({ href: "mailto:?subject=Hi%20there", text: "mailto:?subject=Hi%20there" })
-  for (const typed of ["mailto:", "mailto:me", "mailto:Sam a@b.org", "mailto:a@b.org,c"]) expect(typedDestination(typed)).toBeNull()
+  for (const typed of ["mailto:", "mailto:me", "mailto:Sam a@b.org", "mailto:a@b.org,c", "c@d.org, not one", "a@b.org and c.md"]) expect(typedDestination(typed)).toBeNull()
   // All else is a web address, a heading or a file's path.
-  for (const typed of ["notes/me@example.md", "./me@example.md", "me @ home.md", "a@b.org and c.md", "#goals", "https://me@example.com/x y", "?a=b", "a new place.md"])
+  for (const typed of ["notes/me@example.md", "./me@example.md", "me @ home.md", "logo@2x.png", "logo@2x copy.png", "#goals", "https://me@example.com/x y", "?a=b", "a new place.md"])
     expect(typedDestination(typed)).toEqual({ href: typed, text: typed })
+  expect(typedDestination("a<b>.md")).toEqual({ href: "a%3Cb%3E.md", text: "a%3Cb%3E.md" })
   expect(typedDestination("www.example.org")).toEqual({ href: "http://www.example.org", text: "www.example.org" })
 })
 

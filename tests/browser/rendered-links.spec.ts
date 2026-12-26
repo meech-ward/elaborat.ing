@@ -329,6 +329,8 @@ test.describe("in a project", () => {
     await expect(actions(page)).toHaveCount(0)
     await scroll(0)
 
+    // Somewhere else first: two quick clicks on the link are a double click, which takes a word.
+    await frameOf(page).getByText("Paragraph 0.").click()
     await link.click()
     await expect(actions(page)).toBeVisible()
     await page.keyboard.type("!")
@@ -444,6 +446,60 @@ test.describe("in a project", () => {
       await dialog.getByRole("button", { name: "Cancel" }).click()
       await expect.poll(async () => (await boxOf(embed)).height).toBe(before)
     })
+
+  test("Edit link opens on screen for a link low in a long embedded note, and that note's missing heading is said", async ({ page }) => {
+    const lines = Array.from({ length: 40 }, (_, i) => `Line ${i} has [link ${i}](#not-here).`).join("\n\n")
+    await openNote(page, { path: "parent.mdx", files: { "parent.mdx": '# Parent\n\n<Document src="child.md" title="Child" />\n\nAfter.\n', "child.md": `${lines}\n` } })
+    const child = frameOf(page).locator('[data-document-embed="child.md"] iframe').contentFrame()
+    await expect(child.locator(".ProseMirror")).toHaveAttribute("contenteditable", "true", { timeout: 20_000 })
+    const height = page.viewportSize()!.height
+    // The last link with room for the pointer above the window's edge.
+    const link = child.getByRole("link", { name: "link 30", exact: true })
+    await link.scrollIntoViewIfNeeded()
+    const low = async () => height - (await boxOf(link)).y - (await boxOf(link)).height
+    await page.mouse.move(400, height / 2)
+    for (let tries = 0; tries < 40 && Math.abs((await low()) - 12) > 8; tries++) {
+      const before = await low()
+      await page.mouse.wheel(0, 12 - before)
+      await expect.poll(low).not.toBe(before)
+    }
+    expect(await low()).toBeLessThan(60)
+    await link.click()
+    await actionsIn(child).getByRole("button", { name: "Edit link" }).click()
+    const dialog = child.getByRole("dialog", { name: "Edit link" })
+    await expect.poll(async () => {
+      const box = await boxOf(dialog)
+      return box.y >= 0 && box.y + box.height <= height
+    }).toBe(true)
+    await page.keyboard.press("Escape")
+    await expect(dialog).toHaveCount(0)
+    await link.click()
+    await actionsIn(child).getByRole("button", { name: "Open link" }).click()
+    await expect(page.getByText("There's no heading #not-here in this note.").filter({ visible: true })).toBeVisible()
+  })
+
+  test("Apply link with the destination left as it was changes nothing", async ({ page }) => {
+    // Typed anew, these would read as email addresses.
+    const note = "# Links\n\nA [picture](logo@2x.png), a [page](notes@home.md) and [mail](MAILTO:me@example.com).\n"
+    const { fake, id } = await openNote(page, { path: "names.md", files: { "names.md": note } })
+    for (const name of ["picture", "page", "mail"]) {
+      const link = frameOf(page).getByRole("link", { name })
+      const href = await link.getAttribute("href")
+      await link.click()
+      await actions(page).getByRole("button", { name: "Edit link" }).click()
+      const dialog = frameOf(page).getByRole("dialog", { name: "Edit link" })
+      await expect(dialog.getByLabel("Link destination")).toHaveValue(href!)
+      await dialog.getByRole("button", { name: "Apply link" }).click()
+      await expect(dialog).toHaveCount(0)
+      await expect(link).toHaveAttribute("href", href!)
+    }
+    // The next edit, at the caret in the last link, is the only change there is to save.
+    await page.keyboard.insertText("More")
+    await expect(frameOf(page).locator(".ProseMirror p").first()).toHaveText(/More/)
+    await page.getByRole("button", { name: "Save", exact: true }).click()
+    await expect.poll(() => fake.server.content(id, "names.md")).toContain("More")
+    expect(fake.server.content(id, "names.md")!.replace("More", "")).toBe(note)
+  })
 
   test.describe("on a phone", () => {
     test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
