@@ -11,7 +11,8 @@ import { COMPONENT_CATALOG } from "../features/document/componentCatalog";
 import { blockFiles, ordinary } from "../features/rendered/blockOptions";
 import type { ParentMessage, RenderMessage } from "../features/rendered/protocol";
 import { EditableCodeFence } from '../features/rendered/codeFence';
-import { captureSourceDraft, getSourceDraft, queueRangeEdit, restoreSourceDraft, startSourceDraft } from './sourceDrafts';
+import { hasFormatting } from '../features/document/formattingMarks';
+import { captureSourceDraft, getSourceDraft, queueRangeEdit, restoreSourceDraft, startSourceDraft, writtenText } from './sourceDrafts';
 import { useReadOnly } from './readOnly';
 import { postToParent as post } from './parentPort';
 import { imageFilePayloads } from '../features/images/transport';
@@ -44,12 +45,18 @@ const getAuthoringContext = () => context;
 export const insertableComponents = () =>
   context.metadata?.format === "mdx" ? (context.metadata.components ?? COMPONENT_CATALOG) : [];
 /**
- * What the rendered editor gives a code block made from a typed fence: the
- * text typed while it was being made, and undo in the note's history.
+ * What the rendered editor gives the texts inside its objects: `typed`, the
+ * text typed while a code block was made from a typed fence; undo and redo in
+ * the note's history, asked for from `field`; and a way out of the object,
+ * with it selected, or below it (`FluidEditor.leaveObject`).
  */
-let codeBlockHooks = { typed: () => "", undo: () => {} };
-export function setCodeBlockHooks(hooks: typeof codeBlockHooks) {
-  codeBlockHooks = hooks;
+let objectHooks: {
+  typed: () => string;
+  history: (direction: "undo" | "redo", field?: HTMLElement) => void;
+  leave: (element: Element, where: "object" | "below" | "next") => void;
+} = { typed: () => "", history: () => {}, leave: () => {} };
+export function setObjectHooks(hooks: typeof objectHooks) {
+  objectHooks = hooks;
 }
 /** The page's answer to an edit a text sent itself (not through the draft store) that changed nothing or was refused. */
 type DirectEditSettled = Extract<ParentMessage, { kind: "edit-settled" }>;
@@ -186,17 +193,23 @@ export function SourceCode(props: { from: number; to: number; expected: string; 
   });
   const openMade = (element: HTMLTextAreaElement) => {
     restoreSourceDraft(element);
-    const typed = codeBlockHooks.typed();
+    const typed = objectHooks.typed();
     if (!typed) return;
     element.setRangeText(typed, element.selectionStart, element.selectionEnd, "end");
     captureSourceDraft(element);
   };
   return <EditableCodeFence value={props.value} language={props.language} sourceRegion={props} readOnly={readOnly}
-    onUndo={made ? codeBlockHooks.undo : undefined}
+    onUndo={made ? () => objectHooks.history("undo") : undefined}
+    onLeave={(element, where) => objectHooks.leave(element, where)}
     draft={getSourceDraft(props)} onEditorInput={captureSourceDraft} onEditorMount={made ? openMade : restoreSourceDraft} onCommit={value => {
     if (value === props.value) return;
     queueRangeEdit({ kind: 'prose-edit', session, revision, from: props.from, to: props.to, expected: props.expected, value });
   }} />;
+}
+/** A component's text without the line breaks typed at its ends: its tag there closes on the text's own line, or the text would not be the component's. */
+function withoutOuterBreaks(text: string, was: string): string {
+  const start = /^\s*\n/.test(was) ? text : text.replace(/^[ \t]*(?:\r?\n[ \t]*)+/, "");
+  return /\n\s*$/.test(was) ? start : start.replace(/(?:[ \t]*\r?\n)+[ \t]*$/, "");
 }
 function EditableText(props: {
   value: string;
@@ -252,7 +265,8 @@ function EditableText(props: {
     const element = ref.current;
     if (!element || composing.current || waiting.current) return false;
     const value = element.textContent ?? "";
-    if (action === "commit" && value === props.value) return false;
+    const written = cell ? writtenText(element) : value;
+    if (action === "commit" && written === props.value) return false;
     const caret = caretOffset(element);
     waiting.current = true;
     sent.current = { revision, target: props.block ? { block: props.block } : { from: props.from, to: props.leaf?.to ?? props.from }, value };
@@ -274,20 +288,26 @@ function EditableText(props: {
         from: props.from,
         to: props.leaf.to,
         expected: props.leaf.expected,
-        value,
+        value: written,
         shortcut: action === "shortcut",
         caret,
       };
-      if (cell || (props.literal && action === 'commit')) queueRangeEdit({ kind: 'prose-edit', ...message });
+      if (cell || (props.literal && action === 'commit')) queueRangeEdit({ kind: 'prose-edit', ...message }, value);
       else post({ kind: 'prose-edit', ...message });
     }
     return true;
   };
+  /** A cell's text is sent as typed, with its formatting when the person typed the marks of some. */
+  const submitCell = () => submit(cell && hasFormatting(ref.current?.textContent ?? "") && !hasFormatting(props.value) ? "shortcut" : "commit");
   const scheduleCell = () => {
     clear();
-    if (!composing.current) timer.current = setTimeout(() => submit('commit'), 350);
+    if (!composing.current) timer.current = setTimeout(submitCell, 350);
   };
-  const resumeCell = useEffectEvent(scheduleCell);
+  const resumeCell = useEffectEvent(() => {
+    // Newer text in a cell the person has left goes at once.
+    if (document.activeElement === ref.current) scheduleCell();
+    else if (!timer.current) timer.current = setTimeout(submitCell);
+  });
   // Acknowledged edits remount islands. Resume newer input against its fresh
   // compiled range, including text typed while a different cell was saving.
   useLayoutEffect(() => {
@@ -339,8 +359,13 @@ function EditableText(props: {
         // Replacing this island can blur the old DOM during the new render.
         // Its text was already captured and rebased before replacement.
         if (session !== context.session || revision !== context.revision) return;
+        // Spaces around a cell's words, and line breaks at the ends of a
+        // component's text, are not in the note.
+        const text = event.currentTarget.textContent ?? '';
+        const kept = cell ? writtenText(event.currentTarget) : props.literal ? withoutOuterBreaks(text, props.value) : text;
+        if (kept !== text && (props.literal || kept === props.value)) event.currentTarget.textContent = kept;
         if (props.literal || cell) captureSourceDraft(event.currentTarget);
-        submit('commit');
+        submitCell();
       }}
       onInput={(event) => {
         if (props.literal || cell) captureSourceDraft(event.currentTarget);
@@ -352,7 +377,7 @@ function EditableText(props: {
         const text = event.currentTarget.textContent ?? "";
         if (
           (props.block && /^(#{1,6} |[-+*] |1\. |> )/.test(text)) ||
-          /(?:\*\*.+\*\*|__.+__|~~.+~~|`.+`|\*[^*]+\*|_[^_]+_)/.test(text)
+          (hasFormatting(text) && !hasFormatting(props.value))
         )
           timer.current = setTimeout(() => submit("shortcut"), 250);
         else if (cell) scheduleCell();
@@ -365,16 +390,32 @@ function EditableText(props: {
           document.getSelection()?.selectAllChildren(event.currentTarget);
           return;
         }
+        // Undo and redo with nothing here left to save are the note's.
+        const key = event.key.toLowerCase();
+        if ((event.metaKey || event.ctrlKey) && !event.altKey && (key === "z" || key === "y") && !props.block) {
+          const element = event.currentTarget;
+          if (waiting.current || (cell ? writtenText(element) : element.textContent ?? "") !== props.value) return;
+          event.preventDefault();
+          clear();
+          objectHooks.history(key === "z" && !event.shiftKey ? "undo" : "redo", element);
+          return;
+        }
         if (event.key === "Enter" && (!event.shiftKey || !props.block)) {
           event.preventDefault();
           if (props.literal) {
             const selection = window.getSelection();
             if (selection?.rangeCount) {
               const range = selection.getRangeAt(0);
-              const newline = document.createTextNode('\n');
               range.deleteContents();
+              const rest = document.createRange();
+              rest.selectNodeContents(event.currentTarget);
+              rest.setStart(range.endContainer, range.endOffset);
+              // A line break at the very end shows no line of its own to
+              // write on: with one more after it, it does. Both go when
+              // nothing is written there.
+              const newline = document.createTextNode(rest.toString() ? '\n' : '\n\n');
               range.insertNode(newline);
-              range.setStartAfter(newline);
+              range.setStart(newline, 1);
               range.collapse(true);
               selection.removeAllRanges();
               selection.addRange(range);
@@ -385,7 +426,7 @@ function EditableText(props: {
           // note, with no line of its own to make and no line break to hold:
           // Enter and Shift+Enter send what was typed in it, and the caret
           // stays in it.
-          else submit("commit");
+          else submitCell();
         }
         if (event.key === "Escape") {
           event.preventDefault();
@@ -395,6 +436,8 @@ function EditableText(props: {
             if (props.literal || cell) captureSourceDraft(ref.current);
           }
           ref.current?.blur();
+          // The keyboard goes to the note, with the table or component selected.
+          objectHooks.leave(event.currentTarget, "object");
         }
       }}
       onPaste={(event) => {

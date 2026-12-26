@@ -4,7 +4,7 @@ import { baseKeymap, chainCommands, wrapIn } from "prosemirror-commands";
 import { wrapInList } from "prosemirror-schema-list";
 import type { Node as PMNode } from "prosemirror-model";
 import { Transform, type Step } from "prosemirror-transform";
-import { addsOnlyEmptyLines, awaitsText, emptyNestedItemEnter, headingBackspace, removeEmptyLine, selectIsland } from "./fluidCommands";
+import { addsOnlyEmptyLines, awaitsText, emptyNestedItemEnter, headingBackspace, removeEmptyLine, removeIsland, selectIsland } from "./fluidCommands";
 import { prepareFluidTransaction, projectFluidSource, type FluidProjection } from "./fluidProjection";
 import { fluidSchema } from "./fluidSchema";
 import { changeTo } from "./nearestForm";
@@ -208,4 +208,45 @@ test("Enter on an empty item in the middle of a nested list moves it out a level
   projection.doc.descendants((node, pos) => { if (isEmpty(node)) at = pos + 1; });
   const made = run(caret(projection.doc, at), chainCommands(emptyNestedItemEnter, baseKeymap.Enter));
   expect(await write(text, projection, made.steps, made.doc)).toBe("- a\n  - b\n- \n  - c\n- d\n");
+});
+
+describe("a selected drawing, table, component or picture is deleted", () => {
+  const { object, inline_object } = nodes;
+  const select = (doc: PMNode, nth = 0) => {
+    const at: number[] = [];
+    doc.descendants((node, pos) => { if (node.type === object || node.type === inline_object) at.push(pos); });
+    return EditorState.create({ doc, selection: NodeSelection.create(doc, at[nth]) });
+  };
+  const remove = async (text: string, nth = 0) => {
+    const projection = await projectFluidSource(text, "mdx");
+    const made = run(select(projection.doc, nth), removeIsland);
+    return (await prepareFluidTransaction({ text, format: "mdx", revision: 0 }, projection, made.steps.map((step) => step.toJSON()))).text;
+  };
+  const component = '<Alert title="Note">Careful.</Alert>';
+  for (const island of [BLOCKS.drawing, BLOCKS.table, BLOCKS.code, BLOCKS.image, component])
+    test(island.split("\n")[0], async () => {
+      for (const above of names)
+        for (const below of names) {
+          const note = `${BLOCKS[above]}\n\n${island}\n\n${under(above, below)}\n`;
+          // Blocks above it in the note may be islands too.
+          const doc = (await projectFluidSource(BLOCKS[above], "mdx")).doc;
+          let before = 0;
+          doc.descendants((node) => { if (node.type === object || node.type === inline_object) before++; });
+          expect(await remove(note, before), note).toBe(`${BLOCKS[above]}\n\n${under(above, below)}\n`);
+        }
+      expect(await remove(`Top\n\n${island}\n`)).toBe("Top\n");
+      expect(await remove(`${island}\n\nEnd\n`)).toBe("End\n");
+      expect((await remove(`${island}\n`)).trim()).toBe("");
+      expect((await remove(island)).trim()).toBe("");
+      // One of several alike.
+      expect(await remove(`${island}\n\nWords.\n\n${island}\n`)).toBe(`Words.\n\n${island}\n`);
+    });
+  test("a picture among words leaves them, and source the note does not show stays", async () => {
+    expect(await remove("One ![A](a.png) two.\n")).toBe("One  two.\n");
+    expect(await remove(`Top\n\n${BLOCKS.drawing}\n\nexport const a = 1\n\nEnd\n`)).toContain("export const a = 1");
+  });
+  test("one in a list or a quote stays", async () => {
+    for (const note of ["> ```js\n> a\n> ```\n", "- one\n\n  ```js\n  a\n  ```\n"])
+      expect(removeIsland(select((await projectFluidSource(note, "mdx")).doc))).toBe(false);
+  });
 });

@@ -819,7 +819,8 @@ approach Hypothesis uses, rather than anything custom.
 - A section comment quotes its heading line. A document comment has no selector.
 - In a rendered note, the button that comments on a heading or a selection sits
   in the margin right of the text column, level with it, so it never covers a
-  place to click and write. Where the margin is narrow it is the icon alone.
+  place to click and write. Where the margin is narrow it is the icon alone,
+  no wider than the margin.
   An empty heading offers none.
 - A drawing comment uses the Excalidraw element ID, which is stable.
 - A comment that can no longer be found is shown as detached, at document
@@ -2110,7 +2111,9 @@ the empty line and sends nothing. The line and its first text go to the app as
 one step (`HeldLine`, `src/preview/fluidEditor.ts`). Leaving the line without
 text takes it out again, and nothing was dirty or saved. Undo on a line a
 click opened takes back the edit before it, since a click is no edit. A newer
-version of the note keeps the line if its place is still between two blocks.
+version of the note keeps the line open under the same block, whatever changed
+around it, also while that version is prepared, and the keys pressed then are
+typed on it.
 Positions the frame reports to the app leave the line out.
 
 A click beside or between blocks (`src/preview/blankClick.ts`) goes to:
@@ -2276,12 +2279,17 @@ hashes that copy, so the island keeps its id wherever it moves, and any change
 to what it holds changes the id. A step that moves blocks must keep every
 island, in the same order and with the same formatting, and no source change
 may cover part of an island's source; anything else is refused ("Selection
-crosses a protected object"). A multi-line island in a quote, or in an item
+crosses a protected object"). The one exception is an edit that does nothing
+but take out one selected island (`removeIsland`). A multi-line island in a quote, or in an item
 indented with a tab, has no such copy: the list around it may change while it
 stays, but an edit that moves it is refused. Text typed or deleted beside an
 inline island at a line's edge, such as an image, is written at the island's
 source edge, inside its formatting. Backspace or Delete in text right beside a
-block island selects it. Up on a selected first block, or Down on a selected
+block island selects it, and pressed again deletes it, with undo, leaving the
+caret on an empty line in its place; a key held down stops at the selected
+island. An island in a list or a quote, or in a selection with text, is
+not deleted: a notice says to do it in Source. Pasted and dictated text goes on
+a line after a selected island or divider, as typed text does. Up on a selected first block, or Down on a selected
 last one, opens a line above or below it.
 
 **Decision: Tab and Shift+Tab keep the keyboard in the text.** While the
@@ -2308,8 +2316,8 @@ takes it out again, locally. An edit that leaves a break at the end of
 its paragraph, such as deleting the text after it, goes without the break,
 which the frame keeps showing while the caret is just after it. That holds for
 a line break the source wraps its text with too. Enter right before either
-kind of break, or right after a hard one, takes it out and makes two paragraphs
-of the two lines (`lineBreakEnter`).
+kind of break, or right after it, takes it out and makes two paragraphs of the
+two lines (`lineBreakEnter`).
 
 **Decision: Backspace, Delete and Shift+Tab join and lift list items, and a
 lift goes as one step.** Delete at the end of an item's text joins the text
@@ -2422,8 +2430,32 @@ itself changes nothing or is refused, the app answers with `edit-settled`,
 naming its revision and its range or block, so the text can send again; a
 refused one shows the note's own text again unless more was typed. An empty
 cell takes text like any other: it has an empty place where Format would start
-its text (`emptyCells` in `src/features/rendered/instrumentation.ts`), and
-typing there changes nothing else in the row.
+its text (`openCells` in `src/features/rendered/instrumentation.ts`), and
+typing there changes nothing else in the row. A cell that ends in formatted
+text has such a place after it. Spaces at a cell's ends stay on screen while the
+keyboard is in it and are never written, so a pause after a space changes
+nothing. Formatting typed in a cell makes several texts of one: the caret then
+goes where it was, counted from the cell's end, with what was typed since. Undo
+and redo with nothing unsaved in the cell are the note's.
+
+**Decision: text inside an island and the text around it take turns.** Both
+kinds of edit change the note, by different ways. While one made in a cell, a
+component or a code block is on its way, the frame holds the edits of the note's
+own text (`busy` in `src/preview/fluidEditor.ts`), and maps them onto the note
+that comes back. A component's text on more than one line is written only as the
+note still parses, with the tags on their own lines when it takes that, and a
+line break left at its end is dropped.
+
+**Decision: a code block's editor opens at the first key and has a way out.** A
+letter or paste after a click in the code shown opens the editor at the click;
+the code can still be selected and copied. Escape selects the block, Down on
+the last line goes to the text under it and Mod-Enter to a new line there. Each
+keeps the code: undo takes it back.
+
+**Decision: an underscore inside a word is a letter of it.** `MY_ENV_VAR` and
+addresses are typed as they are, by the same rule in the note's text and in a
+cell (`src/features/document/formattingMarks.ts`): formatting typed as marks
+opens only where Markdown would open it, and never inside a web address.
 
 **Decision: typing in a note renders and stores only that note's session.**
 Each change the file store reports says what it touched (`fileStore.ts`):

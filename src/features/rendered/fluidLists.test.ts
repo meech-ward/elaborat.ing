@@ -499,7 +499,7 @@ for (const format of ["md", "mdx"] as const)
       ["> one\n> two\n", "> one\n> \n> two\n"],
       ["- one\n  two\n- c\n", "- one\n- two\n- c\n"],
     ])
-      for (const side of text.includes("\\") ? ["before", "after"] : ["before"]) {
+      for (const side of ["before", "after"]) {
         const n = await note(text, format);
         const { $from } = TextSelection.atStart(n.projection.doc);
         const line = $from.parent.textBetween(0, $from.parent.content.size, undefined, "\n");
@@ -509,6 +509,20 @@ for (const format of ["md", "mdx"] as const)
         expect(entered.selection.$from.parentOffset).toBe(0);
         expect(entered.selection.$from.parent.textContent).toBe("two");
       }
+    // Over text beside a line break, the break goes too.
+    for (const [text, taken, written] of [
+      ["one\ntwo three\n", "two ", "one\n\nthree\n"],
+      ["one two\nthree\n", " two", "one\n\nthree\n"],
+      ["one\ntwo\nthree\n", "two", "one\n\nthree\n"],
+      ["one\\\ntwo three\n", "two ", "one\n\nthree\n"],
+    ]) {
+      const n = await note(text, format);
+      const { $from } = TextSelection.atStart(n.projection.doc);
+      const at = $from.start() + $from.parent.textBetween(0, $from.parent.content.size, undefined, "\n").indexOf(taken);
+      const entered = await press({ ...n, selection: TextSelection.create(n.projection.doc, at, at + taken.length) }, enter);
+      expect(entered.text, text).toBe(written);
+      expect(entered.selection.$from.parentOffset).toBe(0);
+    }
     // Enter with only a space after the caret is Enter at the end.
     const ended = await press(caret(await note("one \n\nend\n", format), "one ", 3), enter);
     expect((await type(ended, "new")).text).toBe("one\n\nnew\n\nend\n");

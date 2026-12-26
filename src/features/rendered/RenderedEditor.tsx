@@ -279,7 +279,7 @@ function fluidSelectionFor(projection: FluidProjection, { anchor, head }: { anch
 }
 
 /** A comment action floating over the frame, at a place in the editor's box. */
-type CommentAction = { top: number; left: number; compact: boolean; request: NoteCommentRequest; source: string };
+type CommentAction = { top: number; left: number; width?: number; compact: boolean; request: NoteCommentRequest; source: string };
 
 /**
  * The plain notice shown after "Edit not applied:" for an edit refused for
@@ -2031,19 +2031,36 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           ? encodeInlineInput(message.value, document.format)
           : encodeTextLeaf(leaf, message.value, document.format);
         if (insert === leaf.expected) { settle(message, 'noop'); return; }
-        if (message.shortcut)
-          pendingFocus.current = {
-            revision: document.revision + 1,
-            offset: message.from + insert.length,
+        const { from, to, expected } = message;
+        if (leaf.literal && /[\r\n]/.test(insert)) {
+          // A component's text on several lines: only as the note still reads.
+          // With an empty line in it, the component's tags need their own lines.
+          const inTags = document.text[from - 1] === '>' && document.text.startsWith('</', to);
+          const commitLines = async () => {
+            let failure: unknown;
+            for (const lines of inTags ? [insert, `\n${insert}\n`] : [insert]) {
+              const patch = { from, to, insert: lines, expected };
+              try {
+                await projectForEditor(applySourcePatches(document, message.revision, [patch]).text, document.format, exposed.components);
+              } catch (error) {
+                failure = error;
+                continue;
+              }
+              if (portRef.current !== port || authority.current !== exposed || latestDocument.current.text !== document.text || latestDocument.current.revision !== document.revision)
+                throw new Error('Rejected stale rendered edit; source has changed.');
+              commitLocalEdit(message.revision, [patch], message.draftId);
+              setEditNotice(null);
+              return;
+            }
+            throw failure;
           };
-        commitLocalEdit(message.revision, [
-          {
-            from: message.from,
-            to: message.to,
-            insert,
-            expected: message.expected,
-          },
-        ], message.draftId);
+          void commitLines().catch((error: unknown) => {
+            if (portRef.current === port) refuse(error instanceof Error ? error.message : String(error));
+          });
+          return;
+        }
+        // The caret stays in the text: the frame puts it back (sourceDrafts.ts).
+        commitLocalEdit(message.revision, [{ from, to, insert, expected }], message.draftId);
         setEditNotice(null);
         } catch (error) {
           const notice = notApplied(error instanceof Error ? error.message : String(error));
@@ -2201,7 +2218,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
             ? { shortcut: comments.shortcut }
             : { title: comments.shortcut?.label, "aria-keyshortcuts": comments.shortcut?.aria })}
           className="absolute z-10 -translate-y-1/2 pointer-coarse:h-10 pointer-coarse:px-3.5"
-          style={{ top: selectionAction.top, left: selectionAction.left }}
+          style={{ top: selectionAction.top, left: selectionAction.left, width: selectionAction.width }}
           onClick={() => {
             setSelectionAction(null);
             comments.onComment(selectionAction.request, selectionAction.source);
@@ -2214,7 +2231,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           compact={headingAction.compact}
           label="Comment on section"
           className="absolute z-10 -translate-y-1/2 pointer-coarse:h-10 pointer-coarse:px-3.5"
-          style={{ top: headingAction.top, left: headingAction.left }}
+          style={{ top: headingAction.top, left: headingAction.left, width: headingAction.width }}
           onPointerEnter={() => {
             headingHold.current.hovered = true;
           }}
@@ -2257,10 +2274,11 @@ const ACTION_ROOM = 124;
  * Where a comment action goes in the editor's box: in the margin at the right
  * of the note's text, which ends at `edge` (frame pixels), level with the
  * selection's last line or the heading's first. There it covers no words, and
- * a pointer on its way to a line of text never meets it. `top` is its middle.
+ * a pointer on its way to a line of text never meets it: in a margin narrower
+ * than the icon's button, the button is as narrow as that. `top` is its middle.
  * Null when the line is out of the frame's view.
  */
-function actionPlace(frame: HTMLIFrameElement, rect: FrameRect, edge: number | null, by: "selection" | "heading"): { top: number; left: number; compact: boolean } | null {
+function actionPlace(frame: HTMLIFrameElement, rect: FrameRect, edge: number | null, by: "selection" | "heading"): { top: number; left: number; width?: number; compact: boolean } | null {
   const width = frame.clientWidth;
   const height = frame.clientHeight;
   if (rect.bottom < 0 || rect.top > height) return null;
@@ -2268,9 +2286,11 @@ function actionPlace(frame: HTMLIFrameElement, rect: FrameRect, edge: number | n
   const middle = by === "selection" ? rect.bottom - 12 : (rect.top + rect.bottom) / 2;
   const compact = width - right < ACTION_ROOM;
   const icon = window.matchMedia("(pointer: coarse)").matches ? 40 : 32;
+  const fitted = Math.max(16, Math.min(icon, width - right - 2));
   return {
     top: frame.offsetTop + Math.max(icon / 2 + 2, Math.min(middle, height - icon / 2 - 8)),
-    left: frame.offsetLeft + (compact ? Math.min(right + 8, width - icon - 4) : right + 8),
+    left: frame.offsetLeft + (compact ? Math.min(right + 8, width - fitted - (fitted < icon ? 1 : 4)) : right + 8),
+    ...(compact ? { width: fitted } : {}),
     compact,
   };
 }

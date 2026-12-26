@@ -35,7 +35,8 @@ import {
 } from "react";
 import { createRoot } from "react-dom/client";
 import { createPortal, flushSync } from "react-dom";
-import { captureDraftsBeforeRender, setSourceDraftContext, finishSourceDraftRender, queueRangeEdit, queueComponentValueEdit, settleSourceDraft } from './sourceDrafts';
+import { captureDraftsBeforeRender, setSourceDraftContext, finishSourceDraftRender, onSourceDraftsIdle, queueRangeEdit, queueComponentValueEdit, settleSourceDraft, sourceDraftsBusy } from './sourceDrafts';
+import { leaveFieldForHistory, returnToField } from './fieldHistory';
 import { FluidEditor } from "./fluidEditor";
 import { clickToWrite } from "./blankClick";
 import { typeIn, typeInPlugin, type TypeIn } from "./typeIn";
@@ -102,7 +103,7 @@ import {
   getPaths,
   insertableComponents,
   setAuthoringPaths,
-  setCodeBlockHooks,
+  setObjectHooks,
   settleDirectEdit,
 } from "./authoring";
 
@@ -1011,6 +1012,7 @@ async function renderDocument(pending: PendingRender): Promise<void> {
             ? {...message, epoch:shownEpoch} : message),
           {
             codeFences: true,
+            busy: sourceDraftsBusy,
             plugins: [
               typeInPlugin,
               componentPopup({
@@ -1022,10 +1024,15 @@ async function renderDocument(pending: PendingRender): Promise<void> {
             ],
           },
         ));
-        setCodeBlockHooks({
+        setObjectHooks({
           typed: () => editor.takeTypedCode(),
-          undo: () => editor.undo(),
+          history: (direction, field) => {
+            if (field) leaveFieldForHistory(field);
+            editor[direction]();
+          },
+          leave: (element, where) => editor.leaveObject(element, where),
         });
+        onSourceDraftsIdle(() => editor.resume());
       }
       if (!fluidContent || runtimeKey !== pending.fluid.runtimeKey) {
         const modules = pending.modules ?? [];
@@ -1080,14 +1087,14 @@ async function renderDocument(pending: PendingRender): Promise<void> {
       shownEpoch = projection.epoch;
       flushSync(() => {
       captureDraftsBeforeRender();
-      setSourceDraftContext(pending.session, pending.revision, pending.authoring?.editAck, pending.slots);
+      const own = setSourceDraftContext(pending.session, pending.revision, pending.authoring?.editAck, pending.slots);
       currentIslandOffsets = new Map(
         projection.islands.map(({ id, from }) => [id, from]),
       );
       for (const listener of islandListeners) listener();
       for (const listener of slotListeners) listener();
       setAuthoringContext(pending.session, pending.revision, pending.authoring);
-      editor.receive({ session: pending.session, revision: pending.revision, fluid: projection });
+      editor.receive({ session: pending.session, revision: pending.revision, fluid: projection, own, preparing: pending.focusHandoff?.capture });
       if (marksKept) commentMarks = { ...commentMarks!, revision: pending.revision };
       else applyCommentMarks();
       root.render(
@@ -1103,6 +1110,7 @@ async function renderDocument(pending: PendingRender): Promise<void> {
           editor.view.focus();
       } else if (!pending.focusHandoff?.capture) savedFocusLease.cancel();
       finishSourceDraftRender(pending.slots.flatMap(slot => [...slot.props, ...(slot.titleInsertion ? [slot.titleInsertion] : [])]));
+      if (whole?.selection) returnToField(!editor.view.state.doc.eq(shown.doc));
       restoreReadingPosition(editor.view, reading);
       // Writing in stops with the document it was writing into.
       if (editor.view.state.doc !== shown.doc) {

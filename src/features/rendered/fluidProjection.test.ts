@@ -1056,6 +1056,8 @@ test("Enter at the start of a line in a quote puts an empty paragraph just outsi
   expect(await enter("> First.\n", 2)).toBe("\n\n\n\n> First.\n");
   const lines = "> First line.\n>\n> Second line.\n\nMore.\n";
   expect(await enter(lines, lines.indexOf("Second"))).toBe("> First line.\n\n\n\n> Second line.\n\nMore.\n");
+  // Below a paragraph of several lines too.
+  expect(await enter("> one\n> two\n>\n> three", "> one\n> two\n>\n> ".length)).toBe("> one\n> two\n\n\n\n> three");
   // Only at the start of a line with text in it.
   expect(await enter(quote, quote.indexOf("quoted"))).toBeNull();
 });
