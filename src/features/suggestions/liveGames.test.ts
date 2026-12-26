@@ -146,7 +146,7 @@ async function game(speed: number, paragraphs: number) {
   const pages = (Object.keys(PEOPLE) as Name[]).map((name) => new Page(db, name, ids[name], testDatabase(), () => (calm ? 0 : 0.12)))
   for (const page of pages) await page.open()
   let n = 0
-  const total = { typed: 0, suggested: 0, accepted: 0, declined: 0, crashes: 0, offline: 0, versions: 0, edits: 0 }
+  const total = { typed: 0, suggested: 0, accepted: 0, declined: 0, crashes: 0, offline: 0, versions: 0, edits: 0, twice: 0 }
   /** Whose hand each word came from. */
   const typed = new Map<string, string>(),
     suggested = new Map<string, Page>(),
@@ -159,15 +159,16 @@ async function game(speed: number, paragraphs: number) {
    * stored as the shortest insertion, "2q suggested" inside "suggested1q", so
    * they are looked for in the text around it, before and after.
    */
-  const adds = (item: Suggestion | Displaced, base: string) => {
+  const between = (item: Suggestion | Displaced, base: string, from: "expected" | "insert", to: "expected" | "insert") => {
     const { before, after } = "before" in item ? item : withoutPlace(base, item),
-      had = tokens(before + item.expected + after)
-    return tokens(before + item.insert + after).filter((token) => {
+      had = tokens(before + item[from] + after)
+    return tokens(before + item[to] + after).filter((token) => {
       const at = had.indexOf(token)
       if (at >= 0) had.splice(at, 1)
       return at < 0
     })
   }
+  const adds = (item: Suggestion | Displaced, base: string) => between(item, base, "expected", "insert")
   const settle = async (work: Promise<unknown>) => {
     try {
       await work
@@ -195,11 +196,29 @@ async function game(speed: number, paragraphs: number) {
         }
         if (random(2)) work = live.send()
       } else if (kind < 12) {
-        const { proposed, revision } = review.snapshot(),
-          from = proposed.indexOf(at),
-          token = `suggested${n++}q`
+        const { proposed, revision, suggestions } = review.snapshot(),
+          token = `suggested${n++}q`,
+          near = suggestions[random(suggestions.length * 2 || 1)]
+        let from = proposed.indexOf(at),
+          expected = at,
+          insert = random(2) ? `${at} ${token}` : token
+        if (near) {
+          // Beside a pending suggestion or around it, also someone else's: some of the words there. Never "says":
+          // its "s" would stay for the new word, and what someone types there at that moment would split that.
+          const start = suggestions.reduce((sum, { from, to, insert }) => (from < near.from ? sum + insert.length - (to - from) : sum), near.from),
+            words = [...proposed.matchAll(/\w+/g)].filter(({ index, 0: word }) => word !== "says" && index + word.length >= start - 3 && index <= start + near.insert.length + 3),
+            first = random(words.length),
+            last = Math.min(words.length - 1, first + random(3))
+          if (words.length) {
+            from = words[first]!.index
+            expected = proposed.slice(from, words[last]!.index + words[last]![0].length)
+            // Words that someone wrote stay in it.
+            insert = expected.replace(/\b(?!suggested|typed)\w+/, token)
+            if (insert === expected) insert += ` ${token}`
+          }
+        }
         if (from >= 0) {
-          review.applyPatches(revision, [{ from, to: from + at.length, expected: at, insert: random(2) ? `${at} ${token}` : token }])
+          review.applyPatches(revision, [{ from, to: from + expected.length, expected, insert }])
           suggested.set(token, page)
           total.suggested++
         }
@@ -283,9 +302,14 @@ async function game(speed: number, paragraphs: number) {
     stored = review ? items({ suggestions: review.payload.suggestions, displaced: review.displaced }) : new Map<string, Suggestion | Displaced>(),
     pending = new Set([...stored.values()].flatMap((item) => adds(item, review!.payload.base))),
     times = (word: string) => text.split(word).length - 1
-  const decided = (action: "accept" | "reject") => db.reviews.decisions.filter(({ decision }) => decision === action).flatMap(({ selected, before }) => selected.map((item) => ({ id: item.id, adds: adds(item, before.base) })))
+  const decided = (action: "accept" | "reject") => db.reviews.decisions.filter(({ decision }) => decision === action).flatMap(({ selected, before }) => selected.map((item) => ({ id: item.id, item, left: before.suggestions, adds: adds(item, before.base), removes: between(item, before.base, "insert", "expected") })))
   const accepted = decided("accept"),
     declined = decided("reject")
+  // Two people can put one suggestion in their own words at the same moment, and both can be stored when the first is accepted. Then its words are there for both.
+  const raced = (word: string) => {
+    const [first, ...rest] = accepted.filter(({ adds }) => adds.includes(word))
+    return rest.length > 0 && rest.every(({ item }) => first!.left.some((one) => one.id === item.id && one.insert === item.insert && one.expected === item.expected))
+  }
   total.accepted = accepted.length
   total.declined = declined.length
   total.versions = db.versions.length
@@ -310,15 +334,25 @@ async function game(speed: number, paragraphs: number) {
         const now = one.review.snapshot()
         return [...items(now).values()].some((item) => adds(item, now.base).includes(token))
       })
-    // Two people who each typed on in one suggestion may both have been accepted. Then its words are there for both.
-    const chosen = accepted.reduce((sum, { adds }) => sum + adds.filter((word) => word === token).length, 0)
+    const count = (words: string[]) => words.filter((word) => word === token).length,
+      chosen = accepted.reduce((sum, { adds, removes }) => sum + count(adds) - count(removes), 0)
     if (times(token) !== chosen) problems.push(`${token} was accepted ${chosen} times and is there ${times(token)} times`)
-    if (!times(token) && !pending.has(token) && !mine && !within(declined) && !dropped.has(token)) problems.push(`${token} of ${page.name} vanished`)
+    if (times(token) > 1 && raced(token)) total.twice!++
+    else if (times(token) > 1) problems.push(`${token} is there ${times(token)} times`)
+    if (!times(token) && !accepted.some(({ removes }) => removes.includes(token)) && !pending.has(token) && !mine && !within(declined) && !dropped.has(token)) problems.push(`${token} of ${page.name} vanished`)
   }
-  // But everyone adds a word when they type: all the words of one inside another are the same words, suggested twice.
+  // Accepting never glues words together, and never brings back or repeats the note's own.
+  for (const version of [...db.versions.map(({ content }) => content!), text]) {
+    const glued = /(?:suggested\d+q|word\d+[abc])(?:suggested|word)/.exec(version)
+    if (glued) problems.push(`${glued[0]} is one word`)
+    const own: string[] = version.match(/word\d+[abc]/g) ?? [],
+      twice = own.find((word, at) => own.indexOf(word) !== at)
+    if (twice) problems.push(`${twice} is there twice`)
+  }
+  // Everyone adds a word when they type: all the words of one inside another are the same words, suggested twice.
   for (const one of accepted)
     for (const other of accepted)
-      if (one !== other && one.adds.length && one.adds.every((word) => other.adds.includes(word))) problems.push(`${one.adds.join()} was suggested again`)
+      if (one !== other && one.adds.length && one.adds.every((word) => other.adds.includes(word) && !raced(word))) problems.push(`${one.adds.join()} was suggested again`)
   const done = [...accepted, ...declined].map(({ id }) => id)
   if (new Set(done).size !== done.length) problems.push("a suggestion was decided twice")
   for (const id of done) if (stored.has(id)) problems.push("a decided suggestion is still pending")

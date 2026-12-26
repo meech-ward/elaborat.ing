@@ -4,6 +4,8 @@ import { encodeBytes, hydrateLiveRoom, type LiveRead } from "../../../shared/liv
 import { FakeLiveNotes } from "../../../supabase/functions/_shared/fakeLiveNotes"
 import { liveFailure, liveRequest } from "../../../supabase/functions/_shared/liveNotes"
 import { liveDecision } from "../../../supabase/functions/_shared/liveReviews"
+import { LiveRemoteError } from "../collaboration/session"
+import { SupabaseLiveReviewRemote } from "./liveRemote"
 import { items, type Decided, type ReviewRow } from "./liveReview"
 import { LiveReviewError, LiveReviewSession, type LiveReviewRemote, type LiveReviewSource } from "./liveSession"
 import { UnsentSuggestions, type Choice, type Unsent } from "./unsent"
@@ -14,8 +16,8 @@ const until = async (done: () => boolean) => {
   for (let turn = 0; turn < 400 && !done(); turn++) await wait(10)
 }
 const BASE = Array.from({ length: 24 }, (_, n) => `Paragraph ${n} says word${n}a and word${n}b, then word${n}c.\n`).join("\n")
-function world() {
-  const db = new FakeLiveNotes(BASE),
+function world(content = BASE) {
+  const db = new FakeLiveNotes(content),
     keys = { project_id: db.projectId, file_id: db.fileId }
   for (const [who, role] of [
     ["ada", "owner"],
@@ -151,9 +153,11 @@ class Person implements LiveReviewSource {
       throw new LiveReviewError(
         code === "review" || code === "changed"
           ? "changed"
-          : code === "passage" || code === "busy" || code === "access"
+          : code === "passage" || code === "busy" || code === "access" || code === "off"
             ? code
-            : "invalid",
+            : code === "archived"
+              ? "access"
+              : "invalid",
         `${code}: ${(error as Error).message}`,
       )
     }
@@ -774,4 +778,165 @@ test("words that arrived without an answer are not suggested again when someone 
     expect(w.review().payload.suggestions.map(({ insert }) => insert)).toEqual(then === "pending" ? ["three and much more, or less"] : [])
     expect(items(cat.session.snapshot()).size).toBe(then === "pending" ? 1 : 0)
   }
+})
+
+/** Cam's suggestion and Ben's change beside it or around it, made while Ben hears nothing. */
+const BESIDE = [
+  ["the word before an addition", "apple", "apple cherry", "apple", "quince", "One quince cherry is here."],
+  ["the word after an addition", " is here", " cherry is here", "is", "was", "One apple cherry was here."],
+  ["two words before an addition", "apple", "apple cherry", "One apple", "Some quince", "Some quince cherry is here."],
+  ["the end of a replacement", "apple", "cherry", "cherry", "cherry melon", "One cherry melon is here."],
+  ["a word beside a deletion", "apple ", "", "is", "was", "One was here."],
+  ["a replacement taken back half", "apple", "cherry", "cherry", "applry", "One applry is here."],
+] as const
+const FRUIT = "One apple is here.\n\nTwo pears are here.\n"
+test("words changed next to a suggestion that is then accepted: accepting both gives the text its author saw", async () => {
+  for (const [name, from, to, own, instead, wanted] of BESIDE)
+    for (const late of [true, false])
+      for (const reload of [false, true]) {
+        const w = world(FRUIT),
+          cam = new Person("cat", w, 60_000),
+          ben = new Person("bob", w, 60_000),
+          ann = new Person("ada", w, 60_000)
+        const id = cam.suggest(from, to)!
+        for (const person of [cam, ben, ann]) await person.session.keep()
+        ben.suggest(own, instead)
+        const shown = ben.session.snapshot().proposed
+        await ann.session.accept(id)
+        if (!late) ben.see()
+        if (reload) {
+          ben.open()
+          await wait(5)
+        }
+        await ben.session.keep()
+        expect([name, ben.session.snapshot().proposed]).toEqual([name, shown])
+        await ann.session.keep()
+        await ann.session.accept(null)
+        expect([name, w.text().split("\n")[0]]).toEqual([name, wanted])
+      }
+})
+test("a change beside an accepted suggestion is set aside when its text is another one by then, and never glued on", async () => {
+  const w = world(FRUIT),
+    cam = new Person("cat", w, 60_000),
+    ben = new Person("bob", w, 60_000),
+    ann = new Person("ada", w, 60_000)
+  const id = cam.suggest("apple", "apple cherry")!
+  for (const person of [cam, ben, ann]) await person.session.keep()
+  ben.suggest("One apple", "Some quince")
+  await ann.session.accept(id)
+  await w.type("ada", (source, now) => source.delete(now.indexOf("apple"), 6))
+  w.db.saveLive()
+  ann.see()
+  const text = w.text()
+  await ben.session.keep()
+  expect(ben.session.snapshot()).toMatchObject({ suggestions: [], proposed: text, displaced: [{ expected: "One apple cherry", insert: "Some quince cherry" }] })
+  await ann.session.keep()
+  expect(ann.session.snapshot().suggestions).toEqual([])
+})
+test("a change around an accepted suggestion is not put beside it when someone typed between them", async () => {
+  const w = world(FRUIT),
+    cam = new Person("cat", w, 60_000),
+    ben = new Person("bob", w, 60_000),
+    ann = new Person("ada", w, 60_000)
+  const id = cam.suggest("apple", "apple cherry")!
+  for (const person of [cam, ben, ann]) await person.session.keep()
+  ben.suggest("apple", "quince")
+  await ann.session.accept(id)
+  await w.add("ada", "apple", " typed")
+  await ben.session.keep()
+  await ann.session.keep()
+  await ann.session.accept(null)
+  expect(w.text().split("\n")[0]).toBe("One apple typed cherry is here.")
+  expect(ben.session.snapshot().displaced).toMatchObject([{ expected: "apple cherry", insert: "quince cherry" }])
+})
+test("someone's words that another person's suggestion took in are in the note once when both are accepted", async () => {
+  for (const reload of [false, true])
+    for (const who of ["dan", "bob"]) {
+      const w = world(FRUIT),
+        cam = new Person("cat", w, 60_000),
+        dan = new Person(who, w, 60_000),
+        ann = new Person("ada", w, 60_000)
+      const id = cam.suggest("apple", "apple cherry")!
+      await cam.session.keep()
+      for (const person of [dan, ann]) await person.session.keep()
+      // His own suggestion begins before Cam's, so it keeps its name and takes Cam's words in.
+      dan.suggest("One", "Some")
+      dan.suggest("Some apple cherry", "Some quince cherry")
+      await ann.session.accept(id)
+      if (reload) {
+        dan.open()
+        await wait(5)
+      }
+      await dan.session.keep()
+      expect(dan.session.snapshot().proposed.split("\n")[0]).toBe("Some quince cherry is here.")
+      await ann.session.keep()
+      await ann.session.accept(null)
+      expect([who, reload, w.text().split("\n")[0]]).toEqual([who, reload, "Some quince cherry is here."])
+    }
+})
+test("two people reword one suggestion differently: when one is accepted, the other's is a change of it", async () => {
+  const w = world(FRUIT),
+    ann = new Person("ada", w, 60_000),
+    ben = new Person("bob", w, 60_000)
+  const id = ann.suggest("apple", "apple cherry pie")!
+  await ann.session.keep()
+  await ben.session.keep()
+  ann.suggest("cherry", "plum")
+  ben.suggest("cherry", "melon")
+  await ann.session.keep()
+  await ben.session.keep()
+  expect(ben.session.snapshot().waiting.size).toBe(1)
+  await ann.session.accept(id)
+  await ben.session.keep()
+  await ann.session.keep()
+  expect(w.text().split("\n")[0]).toBe("One apple plum pie is here.")
+  await ann.session.accept(null)
+  expect(w.text().split("\n")[0]).toBe("One apple melon pie is here.")
+})
+test("someone who may no longer suggest still sees everyone's suggestions, and keeps their own unsent ones", async () => {
+  for (const change of [(w: World) => w.db.roles.set("cat", "viewer"), (w: World) => (w.db.archived = true)]) {
+    const w = world(),
+      cat = new Person("cat", w),
+      dan = new Person("dan", w),
+      seen = () => cat.session.snapshot().suggestions.map((item) => item.insert)
+    cat.suggest("word3b", "three")
+    await cat.session.keep()
+    dan.suggest("word5b", "five")
+    await dan.session.keep()
+    const own = cat.suggest("word8b", "eight")!
+    change(w)
+    // The tab that stays open, and one opened after a reload.
+    for (let turn = 0; turn < 2; turn++) {
+      await expect(cat.session.keep()).rejects.toMatchObject({ code: "access" })
+      expect(seen()).toEqual(["three", "five", "eight"])
+      expect(cat.session.snapshot()).toMatchObject({ kept: false, safe: true })
+      expect([...cat.session.snapshot().waiting]).toEqual([own])
+      expect(cat.session.snapshot().error).toMatch(/access|archived/)
+      expect(cat.browser.kept).toEqual(["eight"])
+      cat.open()
+    }
+    // What others do goes on arriving.
+    w.db.archived = false
+    const bob = new Person("bob", w)
+    bob.suggest("word9b", "nine")
+    await bob.session.keep()
+    if (w.db.roles.get("cat") === "viewer") await expect(cat.session.keep()).rejects.toMatchObject({ code: "access" })
+    else await cat.session.keep()
+    expect(seen()).toEqual(["three", "five", "eight", "nine"])
+  }
+})
+test("accepting while live editing is off says so, and not that the person lost their access", async () => {
+  const w = world(),
+    ada = new Person("ada", w),
+    deps = w.db.deps("ada")
+  const id = ada.suggest("word3b", "three")!
+  await ada.session.keep()
+  w.db.enabled = false
+  const failed = await liveDecision({ ...w.keys, action: "accept", mutation_id: crypto.randomUUID(), review_id: w.review().id, review_version: w.review().version, suggestion_ids: [id] }, deps).catch(liveFailure)
+  const remote = new SupabaseLiveReviewRemote({} as never, {
+    decide: () => Promise.reject(new LiveRemoteError((failed as { code: "off" }).code, "")),
+  })
+  await expect(remote.accept(w.review() as never, [id], crypto.randomUUID())).rejects.toMatchObject({ code: "off", message: expect.stringContaining("Live editing is off") })
+  await expect(ada.session.accept(id)).rejects.toMatchObject({ code: "off" })
+  expect(ada.session.snapshot().suggestions.map((item) => item.id)).toEqual([id])
 })

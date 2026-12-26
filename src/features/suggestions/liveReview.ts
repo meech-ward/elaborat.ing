@@ -89,8 +89,9 @@ export type Decided = Words & { id: string; action: "accept" | "reject" }
  * this person's own changes are told apart. One that was decided is gone. One
  * both reworded holds both changes. Where that is impossible, this person's
  * words become a suggestion of their own, so neither version is overwritten.
- * Words typed in a suggestion that was accepted are a change of the accepted
- * words: `continued` finds those in the note.
+ * Words typed in a suggestion that was accepted, or around it, are a change of
+ * the accepted words: `continued` finds those in the note. `holds` says whose
+ * words a suggestion of this person has in it too.
  */
 export function settle(
   seen: Map<string, Words>,
@@ -98,19 +99,34 @@ export function settle(
   stored: Map<string, Item>,
   sent: ReadonlyMap<string, readonly Words[]>,
   decided: ReadonlyMap<string, Decided>,
-  continued: (item: Item, accepted: Decided) => Displaced,
-): { seen: Map<string, Words>; local: Local } {
+  holds: ReadonlyMap<string, readonly string[]>,
+  continued: (item: Item, accepted: Decided[]) => Displaced | null,
+): { seen: Map<string, Words>; local: Local; holds: Map<string, string[]> } {
   const next = new Map(seen),
+    held = new Map<string, string[]>(),
     renewed = new Set<string>(),
     moved: Displaced[] = []
   const each = <T extends Item>(item: T): T[] => {
+    const others = holds.get(item.id) ?? [],
+      pending = others.filter((id) => stored.has(id)),
+      accepted = others.flatMap((id) => (!stored.has(id) && decided.get(id)?.action === "accept" ? [decided.get(id)!] : []))
+    const move = (id: string, ends: Decided[]) => {
+      const form = continued(item, ends)
+      if (form) moved.push({ ...form, id })
+      if (pending.length) held.set(id, pending)
+      return []
+    }
+    const stay = (id: string, also: string[] = []) => {
+      if (pending.length + also.length) held.set(id, [...pending, ...also])
+      return [{ ...item, id }]
+    }
     const now = stored.get(item.id),
       before = seen.get(item.id),
       requests = sent.get(item.id) ?? [],
       end = now ? undefined : decided.get(item.id)
-    if (!now && !before && !end) return [item]
+    if (!now && !before && !end) return accepted.length ? move(item.id, accepted) : stay(item.id)
     // Stored as this copy knows it, or as it sent it without hearing back: these words are the newest.
-    if (now && ((!before && !requests.length) || [...requests, ...(before ? [before] : [])].some((words) => same(words, now)))) return [item]
+    if (now && ((!before && !requests.length) || [...requests, ...(before ? [before] : [])].some((words) => same(words, now)))) return accepted.length ? move(item.id, accepted) : stay(item.id)
     const was = startedFrom(before, requests)
     // It arrived, though no answer said so, and someone wrote more around it: all of these words are in theirs.
     const theirs = now ?? end,
@@ -126,11 +142,10 @@ export function settle(
       return [{ ...item, insert: both.text }]
     }
     renewed.add(item.id)
-    if (end?.action === "accept") {
-      moved.push(continued(item, end))
-      return []
-    }
-    return [{ ...item, id: crypto.randomUUID() }]
+    const ends = end?.action === "accept" ? [end, ...accepted] : accepted,
+      id = crypto.randomUUID()
+    // Both have the words they began with. When one is accepted, the other is a change of it.
+    return ends.length ? move(id, ends) : stay(id, now ? [item.id] : [])
   }
   const suggestions = local.suggestions.flatMap(each),
     displaced = local.displaced.flatMap(each)
@@ -140,26 +155,80 @@ export function settle(
     // Taken away here, but someone put other words in it since: theirs stay, and come back on screen.
     if (!now || renewed.has(id) || (!here.has(id) && !same(now, words))) next.delete(id)
   }
-  return { seen: next, local: { base: local.base, suggestions, displaced: [...displaced, ...moved] } }
+  return { seen: next, local: { base: local.base, suggestions, displaced: [...displaced, ...moved] }, holds: held }
 }
 
-/** A suggestion this person went on typing in when it was accepted: a change of the accepted words, looked for beside `places`. */
-export function acceptedForm(item: Item, accepted: Words, places: readonly Pick<Displaced, "before" | "after">[], text: string): Displaced {
-  const rest = lone(item) ? item : withoutPlace("", item)
-  const form = ({ before, after }: Pick<Displaced, "before" | "after">, near: number): Displaced => ({
-    ...rest,
-    id: crypto.randomUUID(),
-    expected: accepted.insert,
-    insert: item.insert,
-    before: before.slice(-near),
-    after: after.slice(0, near),
-  })
-  for (const near of [32, 16, 8])
-    for (const place of places) {
-      const found = form(place, near)
-      if (placeSuggestions(text, [], [found], text).suggestions.length) return found
+/** More would only be a long passage of one repeated character. */
+const FORMS = 400
+/**
+ * `item` as a change of the text with `accepted` in it, for every place where
+ * that can have been: in the text the item was written for, or already put
+ * into it. It then covers all of `accepted`, so nothing of either is lost.
+ */
+function changeOf(item: Displaced, accepted: Words): Displaced[] {
+  const { before, after, expected, insert } = item,
+    text = before + expected + after,
+    [from, to] = [before.length, before.length + expected.length],
+    found: Displaced[] = []
+  for (let at = text.indexOf(accepted.expected, Math.max(0, from - accepted.expected.length)); at >= 0 && at <= to && found.length < FORMS; at = text.indexOf(accepted.expected, at + 1)) {
+    const end = at + accepted.expected.length,
+      [start, stop] = [Math.min(at, from), Math.max(end, to)]
+    found.push({
+      ...item,
+      before: text.slice(0, start),
+      expected: text.slice(start, at) + accepted.insert + text.slice(end, stop),
+      insert: text.slice(start, from) + insert + text.slice(to, stop),
+      after: text.slice(stop),
+    })
+    // Past the end there is nothing more to find, also for an addition, which has no text of its own.
+    if (at >= text.length) break
+  }
+  if (before.endsWith(accepted.insert))
+    found.push({ ...item, before: before.slice(0, from - accepted.insert.length), expected: accepted.insert + expected, insert: accepted.expected + insert })
+  if (after.startsWith(accepted.insert))
+    found.push({ ...item, after: after.slice(accepted.insert.length), expected: expected + accepted.insert, insert: insert + accepted.expected })
+  return found
+}
+/** How much of its text a suggestion changes. */
+function changed({ expected, insert }: Words): number {
+  let start = 0,
+    end = 0
+  const most = Math.min(expected.length, insert.length)
+  while (start < most && expected[start] === insert[start]) start++
+  while (end < most - start && expected.at(-1 - end) === insert.at(-1 - end)) end++
+  return expected.length + insert.length - 2 * (start + end)
+}
+/**
+ * A suggestion this person changed while others accepted the words it came
+ * from, or words it took in: a change of the note with those in it. When the
+ * note has other text there by now, it has no place and waits for this person.
+ * Null when the note already reads as they want.
+ */
+export function acceptedForm(item: Item, base: string, accepted: readonly Words[], text: string): Displaced | null {
+  const own = lone(item) ? item : withoutPlace(base, item)
+  let wide: Displaced = own
+  if (!lone(item)) {
+    const reach = 64 + accepted.reduce((sum, words) => sum + words.expected.length + words.insert.length, 0)
+    wide = { ...own, before: base.slice(Math.max(0, item.from - reach), item.from), after: base.slice(item.to, item.to + reach) }
+  }
+  const near = (form: Displaced, by: number): Displaced => ({ ...form, before: form.before.slice(-by), after: form.after.slice(0, by) })
+  const forms = accepted.reduce((all, words) => all.flatMap((form) => changeOf(form, words)).slice(0, FORMS), [wide])
+  for (const by of [32, 16, 8]) {
+    const fits = new Map<string, Displaced>()
+    for (const wider of forms) {
+      const form = near(wider, by),
+        place = placeSuggestions(text, [], [form], text).suggestions[0]
+      if (place) fits.set(JSON.stringify([place.from, form.expected, form.insert]), form)
     }
-  return form(places[0]!, 32)
+    const [form] = fits.values()
+    if (form && fits.size === 1) return form.expected === form.insert ? null : form
+    if (form) break
+  }
+  // The one that changes least has the accepted words where this person saw them. Without them it would find a place beside them.
+  const [least] = forms.map((form) => ({ form, size: changed(form) })).sort((a, b) => a.size - b.size)
+  // Someone else put them in other words, so nobody knows how both go together: in front of its own they keep it from a place.
+  if (!least) return { ...own, expected: accepted.map(({ insert }) => insert).join("") + own.expected }
+  return least.size ? near(least.form, 32) : null
 }
 
 /** The stored review on this person's text, with what they changed since `sent` still in it. */

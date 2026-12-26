@@ -16,6 +16,7 @@ const Entry = z.object({
   }),
   stored: z.optional(Words),
   sent: z.optional(z.array(Words)),
+  holds: z.optional(z.array(z.string().check(z.minLength(1), z.maxLength(256)))),
 })
 type Words = z.infer<typeof Words>
 const Choice = z.object({
@@ -27,8 +28,8 @@ const Choice = z.object({
  * none. `forms` are the words of each that this person saw, on screen first.
  */
 export type Choice = z.infer<typeof Choice>
-/** `stored` and `sent` are what the server had of it, and everything sent of it without an answer, so another person's newer words are recognised. */
-export type Unsent = { item: Displaced; stored?: Words; sent?: Words[] }
+/** `stored` and `sent` are what the server had of it, and everything sent of it without an answer, so another person's newer words are recognised. `holds` are other suggestions whose words are in it too. */
+export type Unsent = { item: Displaced; stored?: Words; sent?: Words[]; holds?: string[] }
 const PREFIX = "elaborating:unsent-suggestions:v1:"
 const closing = new Set<Promise<void>>()
 type Left = { suggestions: Unsent[]; choices: Choice[] }

@@ -31,7 +31,7 @@ export type LiveReviewSource = {
 }
 export class LiveReviewError extends Error {
   constructor(
-    readonly code: "changed" | "passage" | "busy" | "network" | "access" | "invalid",
+    readonly code: "changed" | "passage" | "busy" | "network" | "access" | "off" | "invalid",
     message: string,
   ) {
     super(message)
@@ -71,6 +71,8 @@ export class LiveReviewSession {
   private seen = new Map<string, Words>()
   /** What was sent of each without an answer: any of it may be stored by now. */
   private sent = new Map<string, Words[]>()
+  /** Stored suggestions of others, or an earlier form of this one, whose words a suggestion here has in it too. */
+  private holds = new Map<string, string[]>()
   private record: ReviewRow | null = null
   /** Mine, and not stored: their text is not saved yet, or someone else suggests a change to it. */
   private waiting = new Set<string>()
@@ -108,7 +110,8 @@ export class LiveReviewSession {
       mine = left.suggestions.filter(({ item }) => !known.has(item.id))
     if (this.disposed || (!mine.length && !left.choices.length)) return
     this.choices = [...left.choices, ...this.choices]
-    for (const { item, stored, sent } of mine) {
+    for (const { item, stored, sent, holds } of mine) {
+      if (holds) this.holds.set(item.id, holds)
       if (stored) this.seen.set(item.id, stored)
       if (sent) this.sent.set(item.id, sent)
     }
@@ -200,6 +203,13 @@ export class LiveReviewSession {
     const now = Date.now(),
       going = this.typing && changed?.id === this.typing.id && now - this.typing.last < HOLD
     this.typing = changed ? { id: changed.id, last: now, since: going ? this.typing!.since : now } : null
+    const left = new Set(next.suggestions.map(({ id }) => id)),
+      taken = this.local.suggestions.filter(({ id }) => !left.has(id) && (this.seen.has(id) || this.sent.has(id) || this.holds.has(id)))
+    // Gone from the list, and around what was typed: its words are in that one now.
+    if (changed && taken.length)
+      this.holds.set(changed.id, [
+        ...new Set([changed.id, ...taken.map(({ id }) => id)].flatMap((id) => [...(id === changed.id ? [] : [id]), ...(this.holds.get(id) ?? [])])),
+      ])
     this.local = { ...this.local, suggestions: next.suggestions }
     this.error = this.refused = null
     this.remember()
@@ -235,6 +245,7 @@ export class LiveReviewSession {
           item: "before" in item ? item : withoutPlace(this.local.base, item),
           stored: stored && words(stored),
           sent: this.sent.get(item.id)?.map(words),
+          holds: this.holds.get(item.id),
         }
       }),
     })
@@ -302,30 +313,38 @@ export class LiveReviewSession {
     this.remember()
     let moved = false
     for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
-      const asked = new Set(this.unstored()),
+      const asked = new Set([...this.unstored(), ...this.taken()]),
         { review: row, decided } = await this.load([...asked]),
         open = row?.status === "open" ? row : null,
         stored = open ? items({ suggestions: open.payload.suggestions, displaced: open.displaced }) : new Map<string, Item>()
       this.follow()
       if (this.goesOn(decided).length) await this.source.caughtUp()
       // Gone from the review, and typed in only since the question left: ask what became of it.
-      if (this.unstored().some((id) => !stored.has(id) && !asked.has(id) && this.seen.has(id))) continue
+      if ([...this.unstored().filter((id) => this.seen.has(id)), ...this.taken()].some((id) => !stored.has(id) && !asked.has(id))) continue
       // From here on everything is worked out from one state of `local`, without waiting in between.
       const text = this.source.text(),
         went = this.goesOn(decided).length > 0
-      const { seen, local } = settle(
+      const { seen, local, holds } = settle(
         this.seen,
         this.local,
         stored,
         this.sent,
         new Map(decided.map((one) => [one.id, one])),
-        (item, accepted) => acceptedForm(item, accepted, this.places(item, accepted), text),
+        this.holds,
+        (item, accepted) => acceptedForm(item, this.local.base, accepted, text),
       )
       this.seen = seen
+      this.holds = holds
       this.show(went ? { base: text, ...placeSuggestions(local.base, local.suggestions, local.displaced, text) } : local)
       if (!open && !this.unstored().length) return this.install(null, items(this.local), [])
+      // Someone who may not store theirs any more still sees what others suggest.
+      const refused = (error: unknown): never => {
+        const { code } = error as LiveReviewError
+        if (["access", "off", "invalid"].includes(code)) this.install(open, items(this.local), difference(this.seen, items(this.local)).written)
+        throw error
+      }
       // Someone can type during this wait, so what is sent is read after it.
-      const file = open ? null : await this.source.saved(),
+      const file = open ? null : await this.source.saved().catch(refused),
         sent = items(this.local)
       const target = open ?? {
         payload: { base: file!.content, suggestions: [] } as ReviewRow["payload"],
@@ -343,7 +362,7 @@ export class LiveReviewSession {
         try {
           await this.remote.rebase(open)
         } catch (error) {
-          if ((error as LiveReviewError).code !== "changed") throw error
+          if ((error as LiveReviewError).code !== "changed") refused(error)
           moved = false
         }
         continue
@@ -364,7 +383,7 @@ export class LiveReviewSession {
         })
         return this.install(review, sent, next.waiting)
       } catch (error) {
-        if ((error as LiveReviewError).code !== "changed") throw error
+        if ((error as LiveReviewError).code !== "changed") refused(error)
       }
     }
     throw new LiveReviewError("busy", "These suggestions are changing quickly. Trying again.")
@@ -380,24 +399,21 @@ export class LiveReviewSession {
   private unstored() {
     return difference(this.seen, items(this.local)).written.map((item) => item.id)
   }
-  /** Suggestions this person went on typing in when someone accepted them. */
+  /** Suggestions whose words are in one of these too. */
+  private taken() {
+    const here = items(this.local)
+    return [...this.holds].flatMap(([id, others]) => (here.has(id) ? others : []))
+  }
+  /** Suggestions this person went on typing in, or around, when someone accepted them. */
   private goesOn(decided: Decided[]) {
-    const mine = items(this.local)
+    const mine = items(this.local),
+      taken = new Set(this.taken())
     return decided.filter((one) => {
+      if (one.action === "accept" && taken.has(one.id)) return true
       const item = mine.get(one.id),
         was = startedFrom(this.seen.get(one.id), this.sent.get(one.id))
       return one.action === "accept" && item && !(was && same(item, was)) && !same(item, one)
     })
-  }
-  /** What was around a suggestion: where it is now, before the accepted words that may be there already, and where the stored review had it. */
-  private places(item: Item, accepted: Words) {
-    const { base } = this.local,
-      before = this.record && items({ suggestions: this.record.payload.suggestions, displaced: this.record.displaced }).get(item.id),
-      places = ["before" in item ? item : withoutPlace(base, item)]
-    if (!("before" in item) && base.slice(0, item.from).endsWith(accepted.insert))
-      places.push(withoutPlace(base, { ...item, from: item.from - accepted.insert.length }))
-    if (before) places.push("before" in before ? before : withoutPlace(this.record!.payload.base, before))
-    return places
   }
   /** `sent` is what the request was made from: what was typed since stays on top of the stored review. */
   private install(record: ReviewRow | null, sent: ReadonlyMap<string, Words>, waiting: Item[]) {
@@ -506,6 +522,8 @@ export class LiveReviewSession {
       try {
         const review = await this.send(open!, ids, mutation)
         await this.source.caughtUp().catch(() => {})
+        // One of theirs with these words in it too is a change of the note as it is now.
+        if (this.taken().some((id) => ids.includes(id))) this.later()
         // What this person typed meanwhile, or could not store yet, stays on top.
         return this.install(
           review,

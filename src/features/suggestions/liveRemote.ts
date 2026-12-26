@@ -10,6 +10,7 @@ const MESSAGES = {
   busy: "This note is changing quickly. Try again.",
   network: "Suggestions need a connection. Yours are kept in this browser.",
   access: "You can no longer change these suggestions.",
+  off: "Live editing is off now. Open the note again to accept suggestions.",
   invalid: "This change was refused. Your words are still here.",
 } as const
 /** What a refusal means here. The server's own words are for people who read logs. */
@@ -20,11 +21,11 @@ function refusal(error: unknown): LiveReviewError {
     code =
       error.code === "review" || error.code === "changed"
         ? "changed"
-        : error.code === "passage" || error.code === "network"
+        : error.code === "passage" || error.code === "network" || error.code === "off"
           ? error.code
           : error.code === "busy" || error.code === "failed" || error.code === "account-limit"
             ? "busy"
-            : error.code === "access" || error.code === "archived" || error.code === "off"
+            : error.code === "access" || error.code === "archived"
               ? "access"
               : "invalid"
   else throw error
