@@ -1616,6 +1616,11 @@ export class FluidEditor {
     return this.revision;
   }
 
+  /** Whether the person can write in the note: now, or once the newer version being prepared shows. */
+  get takesText(): boolean {
+    return this.view.editable || this.keptPreparing;
+  }
+
   /** Source boundary metadata describes only edits the parent has confirmed. */
   get hasPendingEdits(): boolean {
     return this.inFlight || this.queue.length > 0 || this.fence !== null || this.heldBreak() !== null;

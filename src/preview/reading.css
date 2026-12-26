@@ -201,6 +201,100 @@ html[data-embedded-document] .component-popup { max-height: 320px; }
 @media (pointer: coarse) {
   .component-popup-keys { display: none; }
 }
+/* What a click on a link in the note's text offers (linkActions.ts), drawn as
+   the menus above, and the dialog that changes where it goes. */
+.document-link-actions {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  overflow: visible;
+  padding: 3px;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-menu);
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 6px 20px var(--shadow);
+  font-family: var(--ui-font);
+  user-select: none;
+}
+.document-link-actions:popover-open { display: flex; }
+.document-link-actions[data-stacked] { flex-direction: column; }
+.document-link-actions button {
+  min-height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-row);
+  background: transparent;
+  color: inherit;
+  font: 500 13px/20px var(--ui-font);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.document-link-actions button:is(:hover, :active) {
+  background: var(--accent-soft);
+  color: var(--accent-soft-text);
+}
+@media (pointer: coarse) {
+  .document-link-actions button { min-height: 40px; padding: 0 14px; }
+}
+.document-link-editor {
+  width: min(420px, calc(100vw - 32px));
+  padding: 20px;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-menu);
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 16px 40px var(--shadow);
+  font-family: var(--ui-font);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.document-link-editor::backdrop {
+  background: color-mix(in srgb, var(--bg) 70%, transparent);
+}
+.document-link-editor label {
+  display: grid;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 500;
+}
+.document-link-editor input {
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-button);
+  background: var(--field);
+  color: var(--text);
+  font: 400 13px/1 var(--ui-font);
+}
+.document-link-editor p {
+  margin: 8px 0 0;
+  color: var(--muted);
+}
+.document-link-editor p[role="alert"] { color: var(--text); }
+.document-link-editor p:empty { display: none; }
+.document-link-editor .authoring-actions { margin-top: 16px; }
+.document-link-editor button {
+  height: 32px;
+  padding: 0 14px;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-button);
+  background: transparent;
+  color: var(--text);
+  font: 600 13px/1 var(--ui-font);
+}
+.document-link-editor :is(button, input):focus-visible,
+.document-link-actions button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+@media (pointer: coarse) {
+  /* Above a phone's keyboard, which covers the lower half. */
+  .document-link-editor { margin-top: 72px; }
+  .document-link-editor :is(button, input) { height: 40px; }
+}
 .authoring-actions {
   display: flex;
   justify-content: flex-end;

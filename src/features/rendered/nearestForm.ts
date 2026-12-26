@@ -1,5 +1,5 @@
-import type { MarkType, Node as PMNode } from "prosemirror-model";
-import { Mapping, Transform, type Step } from "prosemirror-transform";
+import { Fragment, Slice, type MarkType, type Node as PMNode } from "prosemirror-model";
+import { Mapping, ReplaceStep, Transform, type Step } from "prosemirror-transform";
 import { fluidSchema } from "./fluidSchema";
 
 /**
@@ -102,6 +102,23 @@ export function changeTo(from: PMNode, to: PMNode): Transform {
 }
 
 /**
+ * `redone`, which types or pastes text in `onto` as `step` did in `made`, with
+ * the link its place has there. Text typed in the middle of an address takes
+ * that address's link, and Markdown has since made another of the changed one:
+ * the old one would be written out in brackets around the letters.
+ */
+function withLinkThere(redone: Step, step: Step, made: PMNode, onto: PMNode): Step {
+  if (!(step instanceof ReplaceStep && redone instanceof ReplaceStep)) return redone;
+  const { link } = fluidSchema.marks;
+  const linkAt = (doc: PMNode, pos: number) => link.isInSet(doc.resolve(pos).marks());
+  const was = linkAt(made, step.from), now = linkAt(onto, redone.from);
+  if (!was || (now && was.eq(now))) return redone;
+  const { content, openStart, openEnd } = redone.slice;
+  const nodes = content.content.map((node) => (was.isInSet(node.marks) ? node.mark(now ? now.addToSet(node.marks) : was.removeFromSet(node.marks)) : node));
+  return new ReplaceStep(redone.from, redone.to, new Slice(Fragment.from(nodes), openStart, openEnd));
+}
+
+/**
  * Steps made one after another from `from`, redone one after another from
  * `to` (what `from` became through a change they did not make), each mapped
  * through that change, as prosemirror-collab rebases unconfirmed steps.
@@ -122,8 +139,11 @@ export function rebaseSteps(
   const changed = mapping.maps.length;
   const redone: Step[] = [];
   const docs = [to];
+  let made: PMNode | null = from;
   for (let i = 0; i < count; i++) {
-    const step = steps[i].map(mapping.slice(count - i));
+    const mapped = steps[i].map(mapping.slice(count - i));
+    const step: Step | null = mapped && made ? withLinkThere(mapped, steps[i], made, docs[i]) : mapped;
+    made = made && steps[i].apply(made).doc;
     const doc = step?.apply(docs[i]).doc;
     if (!step || !doc) return null;
     // The redone step mirrors the one undone, so a position in what it typed comes back to its place.

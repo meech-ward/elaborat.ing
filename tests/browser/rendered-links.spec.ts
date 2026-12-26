@@ -1,0 +1,328 @@
+import type { Locator } from "@playwright/test"
+import AxeBuilder from "./axe.ts"
+import { expect, test, type Page } from "./fixtures.ts"
+import { fakeSupabase, person, quiet, signedIn } from "./fake-supabase.ts"
+import { clickAt, expectNoErrors, frameOf as harnessFrame, load, openHarness, paragraph, point, press, selection, settled, source } from "./rendered-support.ts"
+import { APP_URL } from "./urls.ts"
+import { showView } from "./views.ts"
+
+// Links in a rendered note. In text the person can edit, a click puts the
+// caret there and offers Open link and Edit link; with Cmd or Ctrl, in a table
+// or a component, or in a note they only read, it opens the link at once.
+
+test.describe.configure({ timeout: 60_000 })
+
+const FRAME = 'iframe[title="Isolated document preview"]'
+const actionsIn = (frame: ReturnType<typeof harnessFrame>) => frame.getByRole("group", { name: "Link actions" })
+const boxOf = async (locator: Locator) => (await locator.boundingBox())!
+/** The words the actions are over, with a few pixels between lines let off. */
+const covered = (panel: Locator) => panel.evaluate((element) => {
+  const place = element.getBoundingClientRect()
+  const walker = document.createTreeWalker(document.querySelector(".ProseMirror")!, NodeFilter.SHOW_TEXT)
+  const words: string[] = []
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const range = document.createRange()
+    range.selectNodeContents(node)
+    if ([...range.getClientRects()].some((box) => box.right > place.left && box.left < place.right && box.bottom - 3 > place.top && box.top + 3 < place.bottom)) words.push(node.textContent!)
+  }
+  return words
+})
+const meets = (a: { x: number; y: number; width: number; height: number }, b: typeof a) =>
+  a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+
+test.describe("writing in and around a link", () => {
+  // As in rendered-editing.spec.ts: the harness registers no service worker.
+  test.use({ serviceWorkers: "allow", viewport: { width: 1280, height: 900 } })
+  let errors: string[] = []
+  test.beforeEach(async ({ page }) => {
+    errors = await openHarness(page)
+  })
+  test.afterEach(async ({ page }) => {
+    await expect(page.getByText("Edit not applied")).toHaveCount(0)
+    expectNoErrors(errors)
+  })
+  const actions = (page: Page) => actionsIn(harnessFrame(page))
+
+  test("a click in a link's words puts the caret where it was made, and every letter typed after it goes there", async ({ page }) => {
+    const note = (words: string, address: string) => `First words.\n\nKeep [${words}](other.md "A title") in this note.\n\nGo to ${address} now.\n`
+    await load(page, note("my **linked** passage", "https://example.com/page"), "mdx", "First words.")
+    // The first click in the frame, and typing right after it.
+    await clickAt(page, "Keep my linked", "Keep my lin".length)
+    await expect(actions(page)).toBeVisible()
+    expect((await selection(page)).focus).toEqual({ paragraph: "Keep my linked passage in this note.", offset: "Keep my lin".length })
+    await page.keyboard.type("XYZ")
+    await expect(actions(page)).toHaveCount(0)
+    await clickAt(page, "Go to", "Go to https://exam".length)
+    await page.keyboard.type("-two-")
+    await settled(page)
+    await expect.poll(() => source(page)).toBe(note("my **linXYZked** passage", "https://exam-two-ple.com/page"))
+    // Arrow keys go on from the click too, and take the actions away.
+    await clickAt(page, "Keep my linXYZked", "Keep my ".length)
+    await expect(actions(page)).toBeVisible()
+    await press(page, "ArrowRight")
+    await expect(actions(page)).toHaveCount(0)
+    await page.keyboard.type("1")
+    await expect.poll(() => source(page)).toBe(note("my **l1inXYZked** passage", "https://exam-two-ple.com/page"))
+  })
+
+  test("a double-click takes a word of a link, and a drag its text, with nothing offered", async ({ page }) => {
+    await load(page, "Keep [my linked passage](other.md) here.\n", "md", "Keep")
+    const at = await point(page, "Keep", "Keep my lin".length)
+    await page.mouse.dblclick(at.x, at.y)
+    expect((await selection(page)).text?.trim()).toBe("linked")
+    await expect(actions(page)).toHaveCount(0)
+    await clickAt(page, "Keep", 1)
+    const [from, to] = [await point(page, "Keep", "Keep my ".length), await point(page, "Keep", "Keep my linked".length)]
+    await page.mouse.move(from.x, from.y)
+    await page.mouse.down()
+    await page.mouse.move(to.x, to.y, { steps: 12 })
+    await page.mouse.up()
+    expect((await selection(page)).text).toContain("inke")
+    await expect(actions(page)).toHaveCount(0)
+  })
+
+  const words = "Some more words to fill the lines around the link so that there is text on every side of it. "
+  for (const [width, where] of [[1280, "a wide window"], [700, "a narrow one"], [390, "a phone's width"]] as const)
+    test(`the actions cover no place beside the link, so the next click goes where it is made: ${where}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 })
+      const written = `${words.repeat(3)}[the linked words](other.md) ${words.repeat(3).trim()}`
+      const plain = written.replace("[the linked words](other.md)", "the linked words")
+      await load(page, `Intro words here.\n\n${written}\n\nLast words here.\n`, "md", "Intro")
+      const start = plain.indexOf("the linked words")
+      const target = start + 6
+      // Above and under the link's words: the character there, from where each one is.
+      const [above, below] = await paragraph(page, "Some more").evaluate((element, target) => {
+        const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+        const boxes: DOMRect[] = []
+        for (let node = walker.nextNode(); node; node = walker.nextNode())
+          for (let at = 0; at < node.textContent!.length; at++) {
+            const range = document.createRange()
+            range.setStart(node, at)
+            range.setEnd(node, at + 1)
+            boxes.push(range.getBoundingClientRect())
+          }
+        const link = boxes[target]
+        const under = (box: DOMRect) => box.width > 0 && Math.abs(box.x - link.x) < 12
+        return [boxes.findLastIndex((box) => under(box) && box.y < link.y - 10), boxes.findIndex((box) => under(box) && box.y > link.y + 10)]
+      }, target)
+      for (const [text, offset] of [["Some more", above], ["Some more", below], ["Some more", start - 4], ["Some more", start + "the linked words".length + 3], ["Intro", 9], ["Last", 8]] as const) {
+        await clickAt(page, "Some more", target)
+        await expect(actions(page)).toBeVisible()
+        const at = await point(page, text, offset)
+        const place = await boxOf(actions(page))
+        expect(await covered(actions(page))).toEqual([])
+        expect(meets(place, { x: at.x - 4, y: at.y - 9, width: 8, height: 18 })).toBe(false)
+        await page.mouse.click(at.x, at.y)
+        await expect(actions(page)).toHaveCount(0)
+        const caret = (await selection(page)).focus!
+        expect(caret.paragraph).toContain(text)
+        expect(caret.offset).toBe(offset)
+        await page.keyboard.type("~")
+        await press(page, "Backspace")
+        await settled(page)
+        await expect.poll(() => source(page)).toBe(`Intro words here.\n\n${written}\n\nLast words here.\n`)
+      }
+    })
+
+  test("a click after a link that ends a line writes on after it", async ({ page }) => {
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 800 })
+      await load(page, "Above.\n\nSee [the docs](other.md)\n\nBelow.\n", "md", "See")
+      await clickAt(page, "See the docs", 6)
+      await expect(actions(page)).toBeVisible()
+      const link = await boxOf(harnessFrame(page).getByRole("link", { name: "the docs" }))
+      await page.mouse.click(link.x + link.width + 12, link.y + link.height / 2)
+      await expect(actions(page)).toHaveCount(0)
+      await page.keyboard.type(" first")
+      await expect.poll(() => source(page)).toBe("Above.\n\nSee [the docs](other.md) first\n\nBelow.\n")
+    }
+  })
+
+  test("Edit link on an address Markdown links by itself changes its text too, and brackets come only where it needs them", async ({ page }) => {
+    const note = (address: string) => `First words.\n\nGo to ${address} now.\n`
+    await load(page, note("https://example.com/page"), "mdx", "First words.")
+    const change = async (from: string, to: string) => {
+      await harnessFrame(page).getByRole("link", { name: from, exact: true }).click()
+      await actions(page).getByRole("button", { name: "Edit link" }).click()
+      const dialog = harnessFrame(page).getByRole("dialog", { name: "Edit link" })
+      await expect(dialog.getByLabel("Address")).toHaveValue(from)
+      await expect(dialog).toContainText("The link's text is its address, so both change.")
+      await dialog.getByLabel("Address").fill(to)
+      await page.keyboard.press("Enter")
+      await expect(dialog).toHaveCount(0)
+      await settled(page)
+    }
+    await change("https://example.com/page", "https://example.org/a_b?c=1&d=2")
+    await expect.poll(() => source(page)).toBe(note("https://example.org/a_b?c=1&d=2"))
+    await expect(harnessFrame(page).getByRole("link", { name: "https://example.org/a_b?c=1&d=2", exact: true })).toHaveAttribute("href", "https://example.org/a_b?c=1&d=2")
+    // The keyboard is back in the note, where the link is.
+    await page.keyboard.type("&e=3")
+    await expect.poll(() => source(page)).toBe(note("https://example.org/a_b?c=1&d=2&e=3"))
+    await change("https://example.org/a_b?c=1&d=2&e=3", "you@example.org")
+    await expect.poll(() => source(page)).toBe(note("you@example.org"))
+    await expect(harnessFrame(page).getByRole("link", { name: "you@example.org" })).toHaveAttribute("href", "mailto:you@example.org")
+    await change("you@example.org", "notes/plan.md")
+    await expect.poll(() => source(page)).toBe(note("[notes/plan.md](<notes/plan.md>)"))
+  })
+
+  test("a link in a table or a component opens at once, as it did, and its words keep the caret", async ({ page }) => {
+    await load(page, "Words.\n\n| Site |\n| - |\n| [the long words](https://example.com) |\n\n<Callout>\n\nSee [the other words](https://example.com) here.\n\n</Callout>\n", "mdx", "Words.")
+    await page.evaluate(() => {
+      const seen = window as unknown as { opened: string[] }
+      seen.opened = []
+      window.addEventListener("message", (event) => {
+        const data = event.data as { kind?: unknown; href?: string } | null
+        if (data?.kind === "open-link") seen.opened.push(data.href!)
+      })
+    })
+    for (const [name, count] of [["the long words", 1], ["the other words", 2]] as const) {
+      await harnessFrame(page).getByRole("link", { name }).getByText(name).click()
+      await expect.poll(() => page.evaluate(() => (window as unknown as { opened: string[] }).opened.length)).toBe(count)
+      await expect(actions(page)).toHaveCount(0)
+    }
+  })
+})
+
+test.describe("in a project", () => {
+  const frameOf = (page: Page) => page.frameLocator(`${FRAME}:visible`)
+  const actions = (page: Page) => actionsIn(frameOf(page))
+  const tail = Array.from({ length: 60 }, (_, i) => `Paragraph ${i}.`).join("\n\n")
+  const NOTE = `# Links\n\nKeep [my **linked** passage](other.md "A title") in this note.\n\nSee [\`code\` here](other.md) too.\n\n${tail}\n`
+
+  async function openNote(page: Page, role?: "viewer") {
+    const fake = await fakeSupabase(page)
+    const owner = role ? "5d6e7f80-9a1b-4c2d-8e3f-4a5b6c7d8e9f" : person.id
+    const id = crypto.randomUUID()
+    await fake.server.remote(owner).createProject(id, "Links")
+    await fake.server.remote(owner).saveFiles(id, crypto.randomUUID(), [
+      { op: "put", path: "note.md", content: NOTE },
+      { op: "put", path: "other.md", content: "# Other\n" },
+      { op: "put", path: "a new place.md", content: "# A new place\n" },
+    ])
+    if (role) fake.server.share(id, person.id, role)
+    await signedIn(page)
+    await page.goto(new URL(`projects/${id}/note.md`, APP_URL).href)
+    await showView(page, "Rendered")
+    await expect(frameOf(page).getByRole("link", { name: "my", exact: true })).toBeVisible({ timeout: 15_000 })
+    if (!role) await expect(frameOf(page).locator(".ProseMirror")).toHaveAttribute("contenteditable", "true")
+    return { fake, id }
+  }
+
+  test("a click on a link offers Open link and Edit link, which leave on Escape, on typing and out of sight", async ({ page }) => {
+    await openNote(page)
+    const link = frameOf(page).getByRole("link", { name: "my", exact: true })
+    await link.click()
+    await expect(actions(page)).toBeVisible()
+    await expect(page.getByRole("tab", { name: "other.md" })).toHaveCount(0)
+    const results = await new AxeBuilder({ page }).include([FRAME, ".document-link-actions"]).analyze()
+    expect(results.violations.map((violation) => violation.id)).toEqual([])
+    await page.keyboard.press("Escape")
+    await expect(actions(page)).toHaveCount(0)
+
+    // They follow their link while the note scrolls, and leave with it.
+    await link.click()
+    const gap = async () => (await boxOf(actions(page))).y - (await boxOf(link)).y
+    const before = await gap()
+    const scroll = (top: number) => frameOf(page).locator("html").evaluate((_, y) => { (document.scrollingElement ?? document.documentElement).scrollTop = y }, top)
+    await scroll(30)
+    await expect.poll(async () => Math.abs((await gap()) - before)).toBeLessThan(2)
+    await scroll(1500)
+    await expect(actions(page)).toHaveCount(0)
+    await scroll(0)
+
+    await link.click()
+    await expect(actions(page)).toBeVisible()
+    await page.keyboard.type("!")
+    await expect(actions(page)).toHaveCount(0)
+  })
+
+  test("Edit link changes only the destination in the note's Markdown", async ({ page, appErrors }) => {
+    const { fake, id } = await openNote(page)
+    const link = frameOf(page).getByRole("link", { name: "my", exact: true })
+    await link.click()
+    await actions(page).getByRole("button", { name: "Edit link" }).click()
+    const dialog = frameOf(page).getByRole("dialog", { name: "Edit link" })
+    const field = dialog.getByLabel("Link destination")
+    await expect(field).toBeFocused()
+    await expect(field).toHaveValue("other.md")
+    const results = await new AxeBuilder({ page }).include([FRAME, ".document-link-editor"]).analyze()
+    expect(results.violations.map((violation) => violation.id)).toEqual([])
+    appErrors.expect("Enter a file path, heading, email link or web address.")
+    await field.fill("javascript:alert(1)")
+    await dialog.getByRole("button", { name: "Apply link" }).click()
+    await expect(dialog.getByRole("alert")).toHaveText("Enter a file path, heading, email link or web address.")
+    await field.fill("a new place.md")
+    await dialog.getByRole("button", { name: "Apply link" }).click()
+    await expect(dialog).toHaveCount(0)
+    await expect(link).toHaveAttribute("href", "a new place.md")
+    // One undo takes it back, and redo makes it again.
+    await expect(page.getByRole("button", { name: "Save", exact: true })).toBeEnabled()
+    await page.keyboard.press("ControlOrMeta+z")
+    await expect(link).toHaveAttribute("href", "other.md")
+    await page.keyboard.press("ControlOrMeta+Shift+z")
+    await expect(link).toHaveAttribute("href", "a new place.md")
+    await page.getByRole("button", { name: "Save", exact: true }).click()
+    await expect.poll(() => fake.server.content(id, "note.md")).toBe(NOTE.replace("(other.md \"", "(<a new place.md> \""))
+
+    await link.click()
+    await actions(page).getByRole("button", { name: "Open link" }).click()
+    await expect(page.getByRole("tab", { name: "a new place.md" })).toHaveAttribute("aria-selected", "true")
+  })
+
+  test("a link moved by an agent's edit while its dialog is open is still the one changed", async ({ page }) => {
+    const { fake, id } = await openNote(page)
+    await quiet(fake)
+    const link = frameOf(page).getByRole("link", { name: "my", exact: true })
+    await link.click()
+    await actions(page).getByRole("button", { name: "Edit link" }).click()
+    const dialog = frameOf(page).getByRole("dialog", { name: "Edit link" })
+    const newer = NOTE.replace("# Links\n\n", "# Links\n\nAn agent wrote [this](other.md) above.\n\n")
+    await fake.agentChanges.save(person.id, id, "note.md", newer)
+    fake.signal(id, fake.server.projects.get(id)!.revision)
+    await expect(frameOf(page).getByText("An agent wrote")).toBeVisible()
+    await expect(frameOf(page).locator(".ProseMirror")).toHaveAttribute("contenteditable", "true")
+    await dialog.getByLabel("Link destination").fill("a new place.md")
+    await page.keyboard.press("Enter")
+    await expect(dialog).toHaveCount(0)
+    await expect(link).toHaveAttribute("href", "a new place.md")
+    await page.getByRole("button", { name: "Save", exact: true }).click()
+    await expect.poll(() => fake.server.content(id, "note.md")).toBe(newer.replace("(other.md \"", "(<a new place.md> \""))
+  })
+
+  test("Cmd or Ctrl opens a link at once, and one with code in its words offers only to open it", async ({ page }) => {
+    await openNote(page)
+    const other = page.getByRole("tab", { name: "other.md" })
+    await frameOf(page).getByRole("link", { name: "my", exact: true }).click({ modifiers: ["ControlOrMeta"] })
+    await expect(other).toHaveAttribute("aria-selected", "true")
+    // The press opened the link only: it selected nothing that typing would replace.
+    await page.getByRole("tab", { name: "note.md" }).click()
+    expect(await frameOf(page).locator("body").evaluate(() => String(getSelection()))).toBe("")
+    await frameOf(page).getByRole("link", { name: "here" }).click()
+    await expect(actions(page).getByRole("button")).toHaveText(["Open link"])
+    await actions(page).getByRole("button", { name: "Open link" }).click()
+    await expect(other).toHaveAttribute("aria-selected", "true")
+  })
+
+  test("a viewer's click opens the link", async ({ page }) => {
+    await openNote(page, "viewer")
+    await frameOf(page).getByRole("link", { name: "my", exact: true }).click()
+    await expect(page.getByRole("tab", { name: "other.md" })).toHaveAttribute("aria-selected", "true")
+  })
+
+  test.describe("on a phone", () => {
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
+
+    test("a tap on a link offers both actions on screen, off the link, and Open link shows the file", { tag: "@mobile-parity" }, async ({ page }) => {
+      await openNote(page)
+      const link = frameOf(page).getByRole("link", { name: "my", exact: true })
+      await link.tap()
+      const box = await boxOf(actions(page))
+      expect(box.x).toBeGreaterThanOrEqual(0)
+      expect(box.x + box.width).toBeLessThanOrEqual(390)
+      expect(await covered(actions(page))).toEqual([])
+      await actions(page).getByRole("button", { name: "Open link" }).tap()
+      await expect(page).toHaveURL(/other\.md$/)
+      await expect(frameOf(page).getByRole("heading", { name: "Other" })).toBeVisible()
+    })
+  })
+})

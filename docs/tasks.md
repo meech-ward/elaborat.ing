@@ -966,6 +966,13 @@ matters.
   text.
 - In a note's Rendered view, text typed in a component is saved when it is left,
   and Escape there takes it back. A table cell and a code block keep it.
+- In a note's Rendered view, a link with inline code or a line break in its
+  words cannot be edited there, only opened: the editor holds it in parts. Two
+  links side by side that go to the same place are edited as one.
+- A link in a table or a component opens on a click and cannot be edited there.
+  Offer Open link and Edit link on it too, with a source edit of its own.
+- Open link and Edit link in a note's Rendered view need a click or a tap. Give
+  the link at the caret a key.
 - Paste in a note's Rendered view: pasted Markdown shows as escaped text, a
   pasted web table loses its cells, `<pre>` becomes one line of inline code,
   and in Chromium plain text that starts with blank lines, or has several in a
@@ -1091,6 +1098,12 @@ matters.
   files pass 2 MiB.
 
 ## Done
+
+- In a note's Rendered view, a click on a link puts the caret in its words and
+  offers Open link and Edit link, which changes where it goes and leaves the
+  rest of its Markdown as written. Command-click or Ctrl-click opens it at once,
+  as does a click by someone who can only read the note.
+  `rendered-links.spec.ts` covers it in Chromium, Firefox and on a phone.
 
 - Writing in Rendered loses fewer keys: an empty line stays open under its
   block when a newer version of the note arrives, names and addresses keep their

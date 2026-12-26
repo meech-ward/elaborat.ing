@@ -1,0 +1,104 @@
+import { expect, test } from "bun:test"
+import { AddMarkStep, Transform } from "prosemirror-transform"
+import { prepareFluidTransaction, projectFluidSource, type FluidProjection } from "./fluidProjection"
+import { fluidSchema as schema } from "./fluidSchema"
+import { addressHref, linkRange } from "./linkRange"
+
+const link = (href: string, title: string | null = null) => schema.marks.link.create({ href, title })
+const paragraph = (...content: ReturnType<typeof schema.node>[]) => schema.node("doc", null, [schema.node("paragraph", null, content)])
+
+test("a link is found whole across its formatting, and without the link beside it", () => {
+  const doc = paragraph(
+    schema.text("Keep "), schema.text("my ", [link("other.md")]), schema.text("linked", [link("other.md"), schema.marks.strong.create()]),
+    schema.text(" passage", [link("other.md")]), schema.text("next", [link("separate.md")]),
+  )
+  for (const at of [6, 10, 15, 22]) {
+    const range = linkRange(doc, at)!
+    expect(doc.textBetween(range.from, range.to)).toBe("my linked passage")
+    expect(range.mark.attrs.href).toBe("other.md")
+    expect(range.address).toBe(false)
+  }
+  const beside = linkRange(doc, 23)!
+  expect(doc.textBetween(beside.from, beside.to)).toBe("next")
+  expect(linkRange(doc, 1)).toBeNull()
+})
+
+test("a link that goes on past what could be changed here is not found: code, a line break or a picture in its words", () => {
+  const mark = link("other.md")
+  const code = paragraph(schema.text("the ", [mark]), schema.text("code", [schema.marks.code.create()]), schema.text(" page", [mark]))
+  expect(linkRange(code, 2)).toBeNull()
+  expect(linkRange(code, 11)).toBeNull()
+  const broken = paragraph(schema.text("two", [mark]), schema.node("hard_break"), schema.text("lines", [mark]))
+  expect(linkRange(broken, 2)).toBeNull()
+  expect(linkRange(broken, 6)).toBeNull()
+  const pictured = paragraph(schema.text("see ", [mark]), schema.node("inline_object", { id: "a" }, undefined, [mark]))
+  expect(linkRange(pictured, 2)).toBeNull()
+  // A line break after a link, before other words, is not in it.
+  expect(linkRange(paragraph(schema.text("two", [mark]), schema.node("hard_break"), schema.text("lines")), 2)).not.toBeNull()
+})
+
+test("an address goes where Markdown takes it", () => {
+  expect(addressHref("https://example.com/a")).toBe("https://example.com/a")
+  expect(addressHref("www.example.com")).toBe("http://www.example.com")
+  expect(addressHref("me@example.com")).toBe("mailto:me@example.com")
+  expect(addressHref("notes/me@example.md")).toBe("notes/me@example.md")
+  expect(addressHref("notes/plan.md")).toBe("notes/plan.md")
+})
+
+const firstLink = (projection: FluidProjection) => {
+  let at = 0
+  projection.doc.descendants((node, pos) => {
+    if (!at && node.isText && node.marks.some((mark) => mark.type === schema.marks.link)) at = pos
+  })
+  return linkRange(projection.doc, at)!
+}
+
+for (const format of ["md", "mdx"] as const)
+  for (const [written, next, becomes] of [
+    ["other.md", "changed.md", "changed.md"],
+    ["<other.md>", "changed.md", "<changed.md>"],
+    ["folder/a(b).md", "changed.md", "changed.md"],
+    ["other.md", "a new place.md", "<a new place.md>"],
+    ["other.md", "https://example.com/wiki/A_(b)?x=1&copy;=2", "https://example.com/wiki/A_\\(b\\)?x=1&amp;copy;=2"],
+  ])
+    test(`a new destination leaves the link's words, title and all around it as written (${format}): ${written} to ${next}`, async () => {
+      const source = `# Heading\r\n\r\nKeep [my **linked** passage](${written} 'Untouched title') and __this__, https://example.com/a_b.\r\n`
+      const projection = await projectFluidSource(source, format)
+      const { from, to, mark } = firstLink(projection)
+      const step = new AddMarkStep(from, to, link(next, mark.attrs.title))
+      const result = await prepareFluidTransaction({ text: source, revision: 1, format }, projection, [step.toJSON()])
+      expect(result.text).toBe(source.replace(written, () => becomes))
+      expect(result.nearest).toBeNull()
+    })
+
+/** Give the first link in `source`, whose text is its address, another address. */
+async function readdress(source: string, format: "md" | "mdx", address: string) {
+  const projection = await projectFluidSource(source, format)
+  const range = firstLink(projection)
+  expect(range.address).toBe(true)
+  const marks = link(addressHref(address), range.mark.attrs.title).addToSet(projection.doc.nodeAt(range.from)!.marks)
+  const { steps, doc } = new Transform(projection.doc).replaceWith(range.from, range.to, schema.text(address, marks))
+  const result = await prepareFluidTransaction({ text: source, revision: 1, format }, projection, steps.map((step) => step.toJSON()))
+  expect(result.projection.doc.eq(doc)).toBe(true)
+  return result.text
+}
+
+test("a new address for a link Markdown makes by itself is written as one, with nothing around it", async () => {
+  for (const format of ["md", "mdx"] as const) {
+    expect(await readdress("Go to https://example.com/page now.\n", format, "https://example.org/a_b?c=1&d=2")).toBe("Go to https://example.org/a_b?c=1&d=2 now.\n")
+    expect(await readdress("Go to https://example.com.\n", format, "www.example.org")).toBe("Go to www.example.org.\n")
+    expect(await readdress("Ask me@example.com, please.\n", format, "you@example.org")).toBe("Ask you@example.org, please.\n")
+    expect(await readdress("- **https://example.com** and more\n", format, "https://example.org/x")).toBe("- **https://example.org/x** and more\n")
+  }
+  expect(await readdress("Go to <https://example.com/page> now.\n", "md", "https://example.org")).toBe("Go to https://example.org now.\n")
+})
+
+test("where the new address is not one Markdown links by itself, the link gets brackets", async () => {
+  expect(await readdress("Go to https://example.com now.\n", "md", "notes/plan.md")).toBe("Go to [notes/plan.md](<notes/plan.md>) now.\n")
+  // Markdown leaves the full stop out of an address.
+  expect(await readdress("Go to https://example.com now.\n", "mdx", "https://example.org/a.")).toMatch(/^Go to \[https:.*a\.\]\(<https:\/\/example\.org\/a\.>\) now\.\n$/)
+})
+
+test("a link written with its address as its words keeps its brackets and title", async () => {
+  expect(await readdress('Go to [https://example.com](https://example.com "Home") now.\n', "md", "https://example.org/b")).toMatch(/^Go to \[https:\/\/example\.org\/b\]\(https:\/\/example\.org\/b "Home"\) now\.\n$/)
+})

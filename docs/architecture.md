@@ -2227,6 +2227,30 @@ the links it makes from plain text no place in the source;
 `addressPlacesPlugin` gives them one, so a paragraph with an address in square
 brackets can be edited like any other.
 
+**Decision: a click on a link in editable text puts the caret there and offers
+Open link and Edit link.** Opening at once made a link's words impossible to
+click into. Command-click (Ctrl-click off Apple platforms) opens it at once. So
+does any click where the note's text cannot be edited, and any click on a link
+in a table, a component or another object, as before: its words already take the
+caret, and those texts are edited another way.
+
+- The actions (`src/preview/linkActions.ts`) leave the caret and the keyboard in
+  the text. They sit in the margin right of the text, or where that is too
+  narrow in the nearest blank space at the right that covers no words, or a
+  line away from the link: never on the link, beside it or on the end of a line.
+  They follow the link as the note scrolls or changes, and leave on any key, on
+  a press elsewhere, and with the link.
+- Edit link changes only the destination in the source. The words, their
+  formatting and the title stay as written (`linkDestinationPatch` in
+  `fluidProjection.ts`). An agent's edit made meanwhile moves the link, and the
+  change still goes to it.
+- A link whose text is its address, as one Markdown makes by itself, gets the
+  new address as its text too, and the dialog says so. It stays a bare address
+  where Markdown links all of the new one, and gets brackets where it does not,
+  such as for a file's path (`linkAddressPatch`).
+- A link with inline code or a line break in its words offers only Open link: the
+  editor holds such a link in parts.
+
 **Decision: list keys run ProseMirror's own commands, and the app makes their
 results writable.** Enter, Tab, Shift+Tab, Backspace and Delete in a list do
 what they do in ProseMirror and Google Docs, and the serializer
