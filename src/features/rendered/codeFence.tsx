@@ -191,6 +191,9 @@ export function EditableCodeFence({ value, language, onCommit, onUndo, onLeave, 
         />
       ) : (
         <div
+          data-code-from={sourceRegion?.from}
+          data-code-to={sourceRegion?.to}
+          data-code-expected={sourceRegion?.expected}
           onKeyDown={event => {
             const { key, ctrlKey, metaKey, keyCode } = event;
             const types = key.length === 1 || key === 'Dead' || key === 'Enter' || key === 'Backspace' || key === 'Delete' || keyCode === 229;

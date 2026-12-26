@@ -51,7 +51,8 @@ export async function recordFrameMessages(page: Page) {
         const port = this.port1
         port.addEventListener("message", (event) => {
           const data = event.data
-          if (window.transactionGate.enabled && (window.transactionGate.everything || data?.kind === "fluid-transaction")) {
+          // Only what a frame says: React's scheduler has a channel of its own.
+          if (window.transactionGate.enabled && (data?.kind === "fluid-transaction" || (window.transactionGate.everything && typeof data?.kind === "string"))) {
             event.stopImmediatePropagation()
             window.transactionGate.held.push({ port, data })
             return
