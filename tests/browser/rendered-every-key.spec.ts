@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "./fixtures.ts"
 import { fakeSupabase, person, signedIn } from "./fake-supabase.ts"
-import { accepted, clickAt, frameOf, load, openHarness, pasteText, press, revision, selection, source } from "./rendered-support.ts"
+import { accepted, clickAt, frameOf, load, openHarness, pasteText, press, releaseTransactions, revision, selection, source } from "./rendered-support.ts"
 import { APP_URL } from "./urls.ts"
 import { showView } from "./views.ts"
 
@@ -18,6 +18,8 @@ const blocks = (page: Page) => frameOf(page).locator(".ProseMirror > *")
 const cells = (page: Page) => frameOf(page).locator("td")
 const refused = (page: Page) => page.getByText(/^Edit not applied:/)
 const codeEditor = (page: Page) => frameOf(page).locator("textarea.document-code-editor")
+/** The line under a note that says text typed in a table, a component or code has nowhere to go. */
+const interrupted = (page: Page) => frameOf(page).locator("#source-draft-recovery")
 
 async function show(page: Page, text: string) {
   await page.evaluate((text) => window.renderedHarness.load(text, "mdx"), text)
@@ -43,6 +45,7 @@ const rows = async (page: Page) =>
 test.describe("in a note", () => {
   test.describe.configure({ timeout: 60_000 })
   test.beforeEach(async ({ page }) => { await openHarness(page) })
+  test.afterEach(async ({ page }) => { await expect(interrupted(page)).toHaveCount(0) })
 
   for (const delay of [0, 60]) {
     test(`names and addresses with underscores are typed as they are, a key every ${delay} ms`, async ({ page }) => {
@@ -187,6 +190,22 @@ test.describe("in a note", () => {
     await expect(frameOf(page).locator(".ProseMirror-selectednode .document-code")).toBeVisible()
     await page.keyboard.type("After.")
     await expect.poll(() => source(page)).toMatch(/^Top\n\n+```js\nlet a = 1\n```\n\nAfter\.\n*$/)
+    await expect(refused(page)).toHaveCount(0)
+  })
+
+  test("code typed in a second block before the first one's is in the note is kept in both", async ({ page }) => {
+    const note = "Top\n\n```js\nlet a\n```\n\n```js\nlet b\n```\n\nEnd\n"
+    await load(page, note, "mdx", "End")
+    await page.evaluate(() => { window.transactionGate = { enabled: true, everything: true, held: [] } })
+    for (const [i, leave] of (["Escape", "ControlOrMeta+Enter"] as const).entries()) {
+      await frameOf(page).locator(".document-code").nth(i).getByRole("button", { name: "Edit code" }).click()
+      await expect(codeEditor(page)).toBeFocused()
+      await press(page, "End")
+      await page.keyboard.type(" = 1")
+      await page.keyboard.press(leave)
+    }
+    await releaseTransactions(page)
+    await expect.poll(() => source(page)).toBe(note.replace("let a", "let a = 1").replace("let b", "let b = 1"))
     await expect(refused(page)).toHaveCount(0)
   })
 
