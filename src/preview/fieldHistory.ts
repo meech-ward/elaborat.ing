@@ -1,37 +1,198 @@
+import { flushSync } from 'react-dom';
+import { placeIn, selectionOf } from './sourceDrafts';
+
 /**
- * Undo and redo from the text of a table's cell or a component step through
- * the note's history. The note is then shown again, and the text the keyboard
- * was in is another element: when the step changed that very text the keyboard
- * goes back to it, and when it changed another place, that is where it goes,
- * as from the note's own text.
+ * Whose undo is next in a field (a table cell's text, a component's text or
+ * property, a code block's editor): the browser's, while it holds typing of
+ * this field to take back, or the note's. The browser has one history for the
+ * whole page and does not say whose step is next: past the field's own, its
+ * undo would change text somewhere else, unseen by the note.
  */
-let asked: { object: number; cell: number; field: number; text: string } | null = null;
+export class FieldSteps {
+  /** What the browser did last in the field, since its text was the note's. */
+  private last: 'none' | 'typed' | 'undone' = 'none';
+  /** The texts the field began with or sent to the note: once undone to one of them, what came before is in the note's history. */
+  private noted: Set<string>;
+  /** How many of the note's steps were undone from here: redo brings those back before the field's own. */
+  private below = 0;
+  /** The field's text, as last heard or shown. */
+  text: string;
+
+  constructor(text: string) {
+    this.text = text;
+    this.noted = new Set([text]);
+  }
+
+  /** The browser changed the field's text to `text`, by typing, a paste, undo or redo. */
+  heard(event: Event, text: string) {
+    this.last = (event as InputEvent).inputType === 'historyUndo' ? 'undone' : 'typed';
+    this.below = 0;
+    this.text = text;
+  }
+
+  /** The field's text went to the note. */
+  sent() {
+    this.last = 'none';
+    this.below = 0;
+    this.noted.add(this.text);
+  }
+
+  /** The app put `text` in the field: when that is another text, the browser's steps in it no longer fit. */
+  shows(text: string) {
+    if (text === this.text) return;
+    this.last = 'none';
+    this.below = 0;
+    this.text = text;
+    this.noted = new Set([text]);
+  }
+
+  /** The note had nothing to undo after all. */
+  notUndone() {
+    if (this.below) this.below--;
+  }
+
+  /** Whose step undo or redo is now. `send`: the note's, once it has the field's text, if it has not. */
+  next(direction: 'undo' | 'redo'): 'browser' | 'note' | 'send' {
+    if (this.last === 'none') return 'send';
+    if (direction === 'undo') {
+      if (this.last === 'typed' || !this.noted.has(this.text)) return 'browser';
+      this.below++;
+      return 'note';
+    }
+    if (!this.below) return 'browser';
+    this.below--;
+    return 'note';
+  }
+}
+
+/** Undo or redo, when `event` is the key for one. */
+export function historyKey(event: Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'>): 'undo' | 'redo' | null {
+  const key = event.key.toLowerCase();
+  if (!(event.metaKey || event.ctrlKey) || event.altKey || (key !== 'z' && key !== 'y')) return null;
+  return key === 'z' && !event.shiftKey ? 'undo' : 'redo';
+}
+
+/**
+ * Put `text` in the field with the keyboard, in place of what is selected
+ * there, as the browser's own typing does: its undo then takes that back too,
+ * and an `input` event says so. Setting the text would leave its history behind.
+ */
+export const typeText = (text: string): boolean => text ? document.execCommand('insertText', false, text) : document.execCommand('delete');
+/** The same for a line break, in text that shows its line breaks. */
+export const typeLineBreak = (): boolean => document.execCommand('insertLineBreak');
+
+/**
+ * A place for the keyboard in one of the note's objects, which can be another
+ * element once the note is shown again. It is known by its number among those
+ * of its kind: a text; a one-line field, or the button that shows its text
+ * until it is opened; a block of code, open in its editor or not; any other
+ * control.
+ */
+const KINDS = [
+  '[data-authoring-from][contenteditable]',
+  'input[data-authoring-from],.source-literal-trigger',
+  '.document-code-editor,.document-code pre',
+  'button,input,select,textarea,a,[tabindex]',
+];
+const [TEXT, FIELD, CODE, CONTROL] = KINDS;
+type Place = {
+  /** How many objects the note has, which one this is, and which cell of it when it is a table. */
+  objects: number; object: number; cell: number;
+  kind: string; index: number; name: string;
+  /** What the object, or the table's cell, holds. */
+  holds: string;
+  /** A field that is open; its text, and where the caret, or each end of the selection, is in it. */
+  open: boolean; text: string; start: number; end: number;
+};
 
 const objects = () => [...document.querySelectorAll('.ProseMirror [data-fluid-object]')];
 const cells = (object: Element) => [...object.querySelectorAll('td,th')];
-const fields = (scope: Element) => [...scope.querySelectorAll<HTMLElement>('[data-authoring-from][contenteditable]')];
+const all = (scope: Element, kind: string) => [...scope.querySelectorAll<HTMLElement>(kind)];
+const isField = (element: Element): element is HTMLInputElement | HTMLTextAreaElement => element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement;
+/** The text of one: an empty one-line field's button shows a space, and shown code can lack the line break at its end. */
+const textOf = (element: HTMLElement) => (isField(element) ? element.value : element.textContent ?? '').replace(/^\u00a0$|\n$/, '');
+const nameOf = (element: HTMLElement) => (element.getAttribute('aria-label') ?? '').replace(/^Edit /, '').toLowerCase();
+/** The object's source, by the hash in its id (blocks.ts), and its texts as they are on the page now. */
+const holdsNow = (scope: Element) => JSON.stringify([
+  scope.getAttribute('data-fluid-object')?.split(':')[1], ...[TEXT, FIELD, CODE].flatMap(kind => all(scope, kind).map(textOf)),
+]);
 
-/** Note the place of `field`, whose undo or redo is about to be asked for. */
-export function leaveFieldForHistory(field: HTMLElement) {
-  const object = field.closest('[data-fluid-object]');
-  if (!object) return;
-  const cell = field.closest('td,th');
-  const scope = cell ?? object;
-  asked = { object: objects().indexOf(object), cell: cell ? cells(object).indexOf(cell) : -1, field: fields(scope).indexOf(field), text: scope.textContent ?? '' };
+function placeOf(element: Element | null): Place | null {
+  const object = element instanceof HTMLElement ? element.closest('[data-fluid-object]') : null;
+  const kind = object && KINDS.find(each => element!.matches(each));
+  if (!object || !kind) return null;
+  const target = element as HTMLElement, cell = target.closest('td,th'), shown = objects();
+  const scope = cell && object.contains(cell) ? cell : object;
+  return {
+    objects: shown.length, object: shown.indexOf(object), cell: scope === object ? -1 : cells(object).indexOf(scope),
+    kind, index: all(scope, kind).indexOf(target), name: nameOf(target), holds: holdsNow(scope),
+    open: isField(target), text: textOf(target), ...(kind === CONTROL ? { start: 0, end: 0 } : selectionOf(target)),
+  };
+}
+
+/** The object, or the table's cell, `place` is in, on the page now: null when the note has more or fewer objects. */
+function scopeOf(place: Place): Element | null {
+  const shown = objects(), object = shown.length === place.objects ? shown[place.object] : undefined;
+  return (object && (place.cell < 0 ? object : cells(object)[place.cell])) ?? null;
+}
+
+/** The same place in the text `now`: as far from its start or, after what changed, from its end. */
+function carried(at: number, before: string, now: string): number {
+  let same = 0;
+  while (same < before.length && before[same] === now[same]) same++;
+  return at <= same ? at : Math.max(same, now.length - (before.length - at));
+}
+
+/** Give the keyboard to what is at `place` in `scope` now, with the caret at the text's `end`, or where it was. */
+function focusPlace(place: Place, scope: Element, end: boolean) {
+  const there = () => {
+    const same = all(scope, place.kind), element = same[Math.min(place.index, same.length - 1)] as HTMLElement | undefined;
+    return element && (place.kind === TEXT || place.kind === CODE || nameOf(element) === place.name) ? element : undefined;
+  };
+  const closed = place.kind === FIELD && place.open ? there() : undefined;
+  if (closed instanceof HTMLButtonElement) flushSync(() => closed.click());
+  const element = there();
+  if (!element) return;
+  element.focus({ preventScroll: true });
+  if (element instanceof HTMLButtonElement || place.kind === CONTROL) return;
+  const text = textOf(element);
+  const [from, to] = end ? [text.length, text.length] : [carried(place.start, place.text, text), carried(place.end, place.text, text)];
+  if (isField(element)) element.setSelectionRange(from, to);
+  else document.getSelection()?.setBaseAndExtent(...placeIn(element, from), ...placeIn(element, to));
+}
+
+/**
+ * Undo and redo from an object step through the note's history. The note is
+ * then shown again: when the step changed the object the keyboard was in, or
+ * the table's cell, it goes back there, and when it changed another place,
+ * that is where it goes, as from the note's own text.
+ */
+let asked: { place: Place | null; steps?: FieldSteps } | null = null;
+
+/** Note the place of what has the keyboard: undo or redo is about to be asked for from there. */
+export function leaveForHistory(element: Element | null, steps?: FieldSteps) {
+  asked = { place: placeOf(element), steps };
 }
 
 /** The note that undo or redo made is on the page: `changed`, or as it was, with nothing left to undo. */
-export function returnToField(changed: boolean) {
-  const place = asked;
+export function returnFromHistory(changed: boolean) {
+  const { place, steps } = asked ?? { place: null };
   asked = null;
-  if (!place) return;
-  const object = objects()[place.object];
-  const scope = object && (place.cell < 0 ? object : cells(object)[place.cell]);
-  if (!scope || (changed && scope.textContent === place.text)) return;
-  const within = fields(scope);
-  const field = within[Math.min(Math.max(place.field, 0), within.length - 1)];
-  if (!field) return;
-  field.focus();
-  document.getSelection()?.selectAllChildren(field);
-  document.getSelection()?.collapseToEnd();
+  if (!changed) steps?.notUndone();
+  const scope = place && scopeOf(place);
+  if (scope && !(changed && holdsNow(scope) === place.holds)) focusPlace(place, scope, changed);
+}
+
+/**
+ * The note is about to be drawn. What this returns gives the keyboard, once
+ * it is, back to what had it in one of the note's objects, if that object was
+ * made anew and left it nowhere: an edit of a component does that, when the
+ * keyboard is already on its next control, and so does someone else's edit.
+ */
+export function holdKeyboard(): () => void {
+  const place = document.hasFocus() ? placeOf(document.activeElement) : null;
+  return () => {
+    const scope = place && (!document.activeElement || document.activeElement === document.body) ? scopeOf(place) : null;
+    if (scope) focusPlace(place!, scope, false);
+  };
 }

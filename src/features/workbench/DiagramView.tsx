@@ -452,9 +452,12 @@ export function DiagramView({
     };
   }, [view, booted, scene, regenerating, pendingLabels.length, source, baseline]);
 
+  /** Save was pressed while a save was on its way: what that one left out goes after it. */
+  const saveAgain = useRef(false);
   /** Save the source and both generated files as one change. `overwrite` saves over files that changed meanwhile. */
   const save = useCallback(async (overwrite = false) => {
     settle();
+    if (saving) saveAgain.current = true;
     if (frozen.current || saving) return false;
     if (pendingLabels.length) {
       setNotice("Wait for the canvas label to reach the code before saving.");
@@ -552,6 +555,15 @@ export function DiagramView({
     }, 0);
     return () => window.clearTimeout(timer);
   }, [booted, locked, saving, scene, source, savedSource, baseRevision, pendingLabels.length, save]);
+
+  useEffect(() => {
+    if (saving || !saveAgain.current) return;
+    const timer = window.setTimeout(() => {
+      saveAgain.current = false;
+      if (dirty && !conflict && !persistenceFailure) void save();
+    });
+    return () => window.clearTimeout(timer);
+  }, [saving, dirty, conflict, persistenceFailure, save]);
 
   // Ctrl or Cmd+S saves the active diagram (the code editor handles its own).
   useEffect(() => {

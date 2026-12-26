@@ -202,7 +202,7 @@ function adoptDOMCaret(view: EditorView) {
  * move, and typing would go where the caret was before. ProseMirror has no
  * option for this, so wrap the next timer set during this focus event and run
  * `first` at the start of its callback, in the same task: key events can run
- * between two separate timers.
+ * between two separate timers. The check goes on only when `first` says so.
  *
  * The check is skipped when the document has no selection to write to. In
  * Firefox a hidden frame has none (`getSelection()` is null) and ProseMirror
@@ -210,7 +210,7 @@ function adoptDOMCaret(view: EditorView) {
  * that opens a file in another tab focuses the editor and hides its frame,
  * and the timer can run after the frame is hidden.
  */
-function beforeFocusCheck(first: () => void) {
+function beforeFocusCheck(first: () => boolean) {
   const setTimer = window.setTimeout;
   const restore = () => {
     window.setTimeout = setTimer;
@@ -220,8 +220,7 @@ function beforeFocusCheck(first: () => void) {
     if (typeof handler !== "function") return setTimer(handler, timeout, ...rest);
     return setTimer(
       (...args: unknown[]) => {
-        first();
-        if (document.getSelection()) handler(...args);
+        if (first() && document.getSelection()) handler(...args);
       },
       timeout,
       ...rest,
@@ -375,6 +374,9 @@ function keepsObjects(tr: Transaction, { doc, selection }: EditorState): boolean
   return kept.length === before.length || (tr.getMeta("uiEvent") !== "cut" && before.every(({ id, pos }) => left.has(id) || (pos >= selection.from && pos < selection.to)));
 }
 
+/** What in the note takes a press itself, and the keys typed after it, rather than the text around it. */
+const OWN_PRESS = "button,input,select,textarea,[data-authoring-from],.task-list-box,.document-code";
+
 /** One persistent source-derived view. No history plugin, serializer, or IO. */
 export class FluidEditor {
   readonly view: EditorView;
@@ -404,6 +406,8 @@ export class FluidEditor {
   private pressed = false;
   /** When the pointer last went up. */
   private released = -Infinity;
+  /** What the pointer was pressed on, until its click. */
+  private pressedOn: Element | null = null;
   private flashTimer = 0;
   /**
    * A typed code fence opening, or a typed `component`, the parent is making
@@ -662,6 +666,11 @@ export class FluidEditor {
           const clicked = this.pressed || performance.now() - this.released < 500;
           beforeFocusCheck(() => {
             if (clicked || this.keysSinceFocus) adoptDOMCaret(view);
+            // What a press selects is reported by a `selectionchange` that can
+            // still be on its way: a drag that reaches into a table or a drawing,
+            // which `adoptDOMCaret` leaves alone. The check would mark it as
+            // seen, and the pointer's release would then drop it.
+            return !clicked;
           });
           return false;
         },
@@ -676,28 +685,24 @@ export class FluidEditor {
           // A click after Escape puts Tab back to moving items.
           this.tabLeaves = 0;
           this.press();
-          if (event.pointerType === "touch") return false;
-          if (
-            !(event.target instanceof Element) ||
-            !event.target.closest(
-              "button,input,select,textarea,[data-authoring-from],.task-list-box,.document-code",
-            )
-          )
-            view.focus();
+          this.pressedOn = event.target instanceof Element ? event.target : null;
+          if (event.pointerType !== "touch" && !this.pressedOn?.closest(OWN_PRESS)) view.focus();
           return false;
         },
         click: (view, event) => {
           // Firefox can place the tapped caret in an opaque frame while
           // leaving BODY active. Focus the DOM host only: view.focus()
           // would overwrite that caret with the previous PM selection.
-          // A scroll does not produce this completed click.
-          const target = event.target instanceof Element ? event.target : null;
+          // A scroll does not produce this completed click. One of a drag, to
+          // select words, is on what holds both its ends: what counts is
+          // where it began.
+          const target = this.pressedOn ?? (event.target instanceof Element ? event.target : null);
+          this.pressedOn = null;
           // A field in an object, and code shown, take the keys typed there themselves.
           const own = target?.closest<HTMLElement>("[data-authoring-from],.document-code pre[tabindex]");
           if (own) {
             if (document.activeElement === document.body) own.focus({ preventScroll: true });
-          } else if (!view.hasFocus() && !target?.closest("button,input,select,textarea,.task-list-box,.document-code"))
-            view.dom.focus({ preventScroll: true });
+          } else if (!view.hasFocus() && !target?.closest(OWN_PRESS)) view.dom.focus({ preventScroll: true });
           return false;
         },
         // Text that comes without a key (an emoji, dictated words) goes where
@@ -891,7 +896,27 @@ export class FluidEditor {
     const hasFocus = this.view.hasFocus.bind(this.view);
     this.view.hasFocus = () => this.view.dom.ownerDocument.getSelection() !== null && hasFocus();
     window.addEventListener("keydown", this.keepKey, true);
+    this.view.dom.addEventListener("mousedown", this.selectLine);
   }
+
+  /**
+   * ProseMirror selects a line for three clicks, each within half a second of
+   * the last. The browser counts by the system's own setting, and goes on
+   * after three. What it selects then ends at the start of the next line, and
+   * a key would take that line in. So select this line's text here too.
+   */
+  private selectLine = (event: MouseEvent) => {
+    const { view } = this;
+    if (event.button || event.detail < 3 || event.defaultPrevented) return;
+    if (event.target instanceof Element && event.target.closest(`[data-fluid-object],${OWN_PRESS}`)) return;
+    const at = view.posAtCoords({ left: event.clientX, top: event.clientY });
+    const line = at && view.state.doc.resolve(at.pos);
+    if (!line?.parent.inlineContent) return;
+    event.preventDefault();
+    const [from, to] = [view.domAtPos(line.start()), view.domAtPos(line.end())];
+    // While the pointer is down ProseMirror takes the page's selection, not the other way round.
+    view.dom.ownerDocument.getSelection()?.setBaseAndExtent(from.node, from.offset, to.node, to.offset);
+  };
 
   /**
    * While a component or a code block is made the text may not be editable
@@ -1544,17 +1569,22 @@ export class FluidEditor {
     } else if (this.fence && !this.fence.sent) {
       // Every earlier edit is checked, so the parent has this paragraph too.
       this.fence.sent = true;
-      this.post({ kind: "fluid-pending", pending: false });
+      this.post({ kind: "fluid-pending", pending: true });
       const { pos, component } = this.fence;
       this.post(component ? { kind: "fluid-component", epoch: this.epoch, pos, ...component } : { kind: "fluid-code-fence", epoch: this.epoch, pos });
     } else if (this.historyPending.length) {
       const directions = this.historyPending;
       this.historyPending = [];
-      this.post({ kind: "fluid-pending", pending: false });
+      this.post({ kind: "fluid-pending", pending: this.keepsKeys });
       for (const direction of directions) this.post({ kind: "fluid-history", epoch: this.epoch, direction });
     } else {
-      this.post({ kind: "fluid-pending", pending: false });
+      this.post({ kind: "fluid-pending", pending: this.keepsKeys });
     }
+  }
+
+  /** A block is being made, or keys pressed meanwhile wait to be typed: what is saved now would be without them. */
+  private get keepsKeys(): boolean {
+    return this.fence !== null || this.codeTyped !== null || !!this.kept;
   }
 
   /**
@@ -1671,13 +1701,18 @@ export class FluidEditor {
         box.disabled = !this.view.editable;
     }
     this.post({ kind: "rendered" });
-    this.flush();
     if (!preserveSelection) this.kept = this.codeTyped = null;
     else if (made?.component) this.kept = made.typed;
     else if (made) this.codeTyped = made.typed;
     this.typeKept();
-    // The code block's editor opens as the page renders, which follows at once.
-    if (this.codeTyped !== null) window.setTimeout(() => this.typeUntakenCode());
+    // What was typed meanwhile is in its place before the parent hears that
+    // nothing waits here. A new code block's editor takes it as the page
+    // renders, which follows at once.
+    if (this.codeTyped === null) this.flush();
+    else window.setTimeout(() => {
+      this.typeUntakenCode();
+      this.flush();
+    });
   }
 
   /** The note revision the document on screen was rendered from. */

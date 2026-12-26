@@ -325,8 +325,11 @@ export function DrawingView({
     selectRef.current = selectView;
   }, [selectView]);
 
+  /** Save was pressed while a save was on its way: what that one left out goes after it. */
+  const saveAgain = useRef(false);
   const save = useCallback(async (overwrite?: string) => {
     settle();
+    if (saving) saveAgain.current = true;
     if (frozen.current || saving) return;
     const text = view === "split" ? writeCanvasToSource() : view === "source" ? sourceDraft : scene && original ? saveDrawingFile(scene, original).text : null;
     if (text === null) return;
@@ -369,6 +372,15 @@ export function DrawingView({
       setSaving(false);
     }
   }, [view, sourceDraft, scene, original, path, savedText, baseRevision, client, saving, settle, writeCanvasToSource]);
+
+  useEffect(() => {
+    if (saving || !saveAgain.current) return;
+    const timer = window.setTimeout(() => {
+      saveAgain.current = false;
+      if (dirty && !conflict && !persistenceFailure) void save();
+    });
+    return () => window.clearTimeout(timer);
+  }, [saving, dirty, conflict, persistenceFailure, save]);
 
   // Ctrl or Cmd+S saves the active drawing (the source editor handles its own).
   useEffect(() => {

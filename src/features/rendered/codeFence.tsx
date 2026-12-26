@@ -1,6 +1,7 @@
 import { isValidElement, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { useModule } from '../../lib/moduleLoader';
+import { FieldSteps, historyKey, typeText } from '../../preview/fieldHistory';
 import { frameModules } from '../../preview/frameModules';
 import { CodeCopyButton } from './CodeCopyButton';
 
@@ -44,7 +45,7 @@ function codeSelection(code: HTMLElement, value: string): { start: number; end: 
   };
 }
 
-/** Two-space indent/outdent, with selection offsets retained for native input. */
+/** Two-space indent/outdent: what to write in place of `from` to `to`, and the selection after it. */
 export function indentCode(value: string, start: number, end: number, outdent: boolean) {
   const from = start === 0 ? 0 : value.lastIndexOf('\n', start - 1) + 1;
   const last = end > start && value[end - 1] === '\n' ? end - 1 : end;
@@ -52,17 +53,18 @@ export function indentCode(value: string, start: number, end: number, outdent: b
   const to = lineEnd < 0 ? value.length : lineEnd;
   let delta = 0;
   let firstDelta = 0;
-  const insert = value.slice(from, to).split('\n').map((line, index) => {
+  const lines = value.slice(from, to).split('\n').map((line, index) => {
     const removed = outdent ? /^(?:\t| {1,2})/.exec(line)?.[0].length ?? 0 : 0;
     const change = outdent ? -removed : 2;
     delta += change;
     if (index === 0) firstDelta = change;
     return outdent ? line.slice(removed) : `  ${line}`;
-  }).join('\n');
-  return {
-    value: value.slice(0, from) + insert + value.slice(to),
-    start: Math.max(from, start + firstDelta), end: Math.max(from, end + delta),
-  };
+  });
+  const selection = { start: Math.max(from, start + firstDelta), end: Math.max(from, end + delta) };
+  // One line changes only at its start, and undo selects nothing more.
+  return lines.length > 1
+    ? { from, to, insert: lines.join('\n'), ...selection }
+    : { from, to: from + Math.max(0, -firstDelta), insert: outdent ? '' : '  ', ...selection };
 }
 
 /** Fallback for generated/unmapped code. Parser-backed fences use EditableCodeFence. */
@@ -89,15 +91,15 @@ export function CodeFence({ children, ...props }: ComponentPropsWithoutRef<'pre'
 }
 
 /** An uncontrolled textarea keeps rapid typing and multiline input in one draft. */
-export function EditableCodeFence({ value, language, onCommit, onUndo, onLeave, sourceRegion, draft, onEditorInput, onEditorMount, readOnly = false }: {
+export function EditableCodeFence({ value, language, onCommit, onHistory, onLeave, sourceRegion, draft, onEditorInput, onEditorMount, readOnly = false }: {
   value: string;
   language: string;
   /** Show the code without an Edit code button (a read-only document). */
   readOnly?: boolean;
   /** The editor was left, or is taken out as the note is drawn again. */
   onCommit: (element: HTMLTextAreaElement) => void;
-  /** Ctrl+Z (Cmd+Z) while the code is what the editor opened with: undo in the note instead. */
-  onUndo?: () => void;
+  /** Undo or redo past what was typed here since the editor opened: the note's. */
+  onHistory: (direction: 'undo' | 'redo', element: HTMLElement, steps: FieldSteps) => void;
   /** Take the keyboard out of the editor, which commits: to the block itself (Escape), below it (Ctrl+Enter), or to what is below it (Down on the last line). */
   onLeave?: (element: HTMLElement, where: 'object' | 'below' | 'next') => void;
   sourceRegion?: { from: number; to: number; expected: string };
@@ -113,8 +115,10 @@ export function EditableCodeFence({ value, language, onCommit, onUndo, onLeave, 
   // and `value` with it: the editor holds what the person typed.
   const [first, setFirst] = useState(draft?.value ?? value);
   const editor = useRef<HTMLTextAreaElement>(null);
-  /** What the editor held once it was open. */
-  const held = useRef('');
+  /** What there is to undo in the open editor. All that is typed in it is one step in the note's history. */
+  const steps = useRef<FieldSteps | null>(null);
+  /** Each Tab: the code before and after it, and the selection it was pressed with, which the browser's undo leaves at the line's start. */
+  const tabs = useRef<{ before: string; after: string; start: number; end: number }[]>([]);
   const composing = useRef(false);
   // Where the code was clicked, for an editor that a key opened.
   const place = useRef<{ start: number; end: number } | null>(null);
@@ -131,7 +135,8 @@ export function EditableCodeFence({ value, language, onCommit, onUndo, onLeave, 
   const opened = useEffectEvent((element: HTMLTextAreaElement) => {
     composing.current = false;
     onEditorMount?.(element);
-    held.current = element.value;
+    steps.current = new FieldSteps(element.value);
+    tabs.current = [];
     element.rows = codeRows(element.value);
     if (place.current) {
       element.focus();
@@ -166,9 +171,15 @@ export function EditableCodeFence({ value, language, onCommit, onUndo, onLeave, 
           defaultValue={first}
           ref={editor}
           onInput={event => {
+            const input = event.currentTarget, tab = tabs.current.at(-1);
             // A line typed or removed grows or shrinks the editor with it.
-            event.currentTarget.rows = codeRows(event.currentTarget.value);
-            onEditorInput?.(event.currentTarget, composing.current);
+            input.rows = codeRows(input.value);
+            if (tab && (event.nativeEvent as InputEvent).inputType === 'historyUndo' && tab.before === input.value && tab.after === steps.current?.text) {
+              tabs.current.pop();
+              input.setSelectionRange(tab.start, tab.end);
+            }
+            steps.current?.heard(event.nativeEvent, input.value);
+            onEditorInput?.(input, composing.current);
           }}
           onCompositionStart={event => {
             composing.current = true;
@@ -187,10 +198,10 @@ export function EditableCodeFence({ value, language, onCommit, onUndo, onLeave, 
           onKeyDown={event => {
             event.stopPropagation();
             if (event.nativeEvent.isComposing) return;
-            if (onUndo && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey
-              && event.key.toLowerCase() === 'z' && event.currentTarget.value === held.current) {
+            const step = historyKey(event);
+            if (step && steps.current && steps.current.next(step) !== 'browser') {
               event.preventDefault();
-              onUndo();
+              onHistory(step, event.currentTarget, steps.current);
               return;
             }
             const { selectionStart, selectionEnd, value: typed } = event.currentTarget;
@@ -206,10 +217,12 @@ export function EditableCodeFence({ value, language, onCommit, onUndo, onLeave, 
               event.preventDefault();
               const input = event.currentTarget;
               const next = indentCode(input.value, input.selectionStart, input.selectionEnd, event.shiftKey);
-              input.value = next.value;
+              if (next.to > next.from || next.insert) {
+                input.setSelectionRange(next.from, next.to);
+                typeText(next.insert);
+                tabs.current = [...tabs.current.slice(-49), { before: typed, after: input.value, start: selectionStart, end: selectionEnd }];
+              }
               input.setSelectionRange(next.start, next.end);
-              input.rows = codeRows(input.value);
-              onEditorInput?.(input);
             }
             if (event.key === 'Escape') {
               // The code stays as typed: undo in the note takes it back.
@@ -237,11 +250,7 @@ export function EditableCodeFence({ value, language, onCommit, onUndo, onLeave, 
             if (readOnly || !text) return;
             event.preventDefault();
             openAt(event.currentTarget);
-            const input = editor.current;
-            if (!input) return;
-            input.setRangeText(text, input.selectionStart, input.selectionEnd, 'end');
-            input.rows = codeRows(input.value);
-            onEditorInput?.(input);
+            typeText(text);
           }}
         >
           {highlighted === null

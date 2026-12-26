@@ -14,7 +14,6 @@ function parent() {
     source: FRAME as unknown,
     expectedSource: FRAME as unknown,
     session: request.session,
-    revision: request.revision,
     port,
     currentPort: () => port as typeof port | null,
     activation: { isActive: true },
@@ -48,11 +47,11 @@ describe('trusted code clipboard handler', () => {
     expect(answers[0]?.ok).toBe(true);
   });
 
-  test('unknown senders, stale sessions/revisions and malformed requests never write or reply', async () => {
+  test('unknown senders, stale sessions and malformed requests never write or reply', async () => {
     const { args, answers, writes } = parent();
     for (const invalid of [
       { ...args, source: {} }, { ...args, expectedSource: null },
-      { ...args, session: 'session-other' }, { ...args, revision: 4 },
+      { ...args, session: 'session-other' },
       { ...args, data: { ...request, text: [] } },
       { ...args, data: { ...request, html: '<b>no</b>' } },
       { ...args, data: { ...request, text: 'x'.repeat(MAX_CODE_COPY_TEXT_LENGTH + 1) } },

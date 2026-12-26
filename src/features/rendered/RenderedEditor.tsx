@@ -539,8 +539,6 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   // What the frame was last told (Exposed above).
   const authority = useRef<Exposed | null>(null);
   const epoch = useRef(0);
-  // A frame edit reaches the source store before React publishes that snapshot.
-  const acceptedFrameEdit = useRef<{ base: DocumentSnapshot; projection: Exposed; port: MessagePort } | null>(null);
   const snapshotAlive = useRef(true);
   const snapshotPreparing = useRef(false);
   const [snapshotRequested,setSnapshotRequested] = useState(false);
@@ -596,16 +594,13 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     onOpenLink?.(checked.message.href);
   });
   const copyCode = useEffectEvent((event: MessageEvent, frame: Window) => {
-    const current = authority.current;
-    const snapshot = latestDocument.current;
     const port = portRef.current;
-    if (!port || !current || current.text !== snapshot.text || current.revision !== snapshot.revision) return;
+    if (!port) return;
     handleCodeCopyRequest({
       data: event.data,
       source: event.source,
       expectedSource: frame,
       session,
-      revision: current.revision,
       port,
       currentPort: () => portRef.current,
       activation: (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation,
@@ -614,61 +609,47 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   });
   // Save's key comes twice, in either order: as a window post, which alone
   // may save, and on the port, after everything typed before it. Saving at
-  // the post alone could leave out the last letters typed.
-  const saveKey = useRef<{ reached: number; waiting: { press: number; save: () => void } | null }>({ reached: 0, waiting: null });
-  const saveKeyReached = useCallback((press: unknown) => {
+  // the post alone could leave out the last letters typed. The app then saves
+  // the note's source, as for the key pressed outside the frame: once the
+  // edits on their way to it are in (`onPendingChange`).
+  const saveKey = useRef<{ reached: number; waiting: { press: number; meta: boolean; ctrl: boolean } | null }>({ reached: 0, waiting: null });
+  const save = useEffectEvent(({ meta, ctrl }: { meta: boolean; ctrl: boolean }) => {
+    if (!active) return;
+    if (externalFrame) onSave?.();
+    else frameRef.current?.dispatchEvent(new KeyboardEvent('keydown', {
+      key:'s',code:'KeyS',metaKey:meta,ctrlKey:ctrl,
+      bubbles:true,cancelable:true,
+    }));
+  });
+  const saveKeyReached = useEffectEvent((press: unknown) => {
     const key = saveKey.current;
     if (typeof press !== 'number' || press <= key.reached) return;
     key.reached = press;
     const { waiting } = key;
     if (!waiting || waiting.press > press) return;
     key.waiting = null;
-    waiting.save();
-  }, []);
+    save(waiting);
+  });
+  // A press still waiting is for the document it was made in.
+  useLayoutEffect(() => () => { saveKey.current.waiting = null; }, [documentId, documentPath]);
   const pendingLocalEdit = useRef<{
     identity?: number; revision: number; text: string;
     ack: NonNullable<NonNullable<RenderMessage['authoring']>['editAck']>;
   } | null>(null);
-  /** The note is what the text of one of its own fields just made it, whose projection is on its way: saving waits for that (`onPendingChange`). */
-  const showsOwnEdit = () => {
-    const own = pendingLocalEdit.current, snapshot = latestDocument.current;
-    return own !== null && own.identity === documentId && own.revision === snapshot.revision && own.text === snapshot.text;
-  };
   const activatedDocumentAction = useEffectEvent((event: MessageEvent, frame: Window) => {
-    const current = authority.current;
-    const snapshot = latestDocument.current;
-    if (!current && !showsOwnEdit()) return;
-    const checked = checkChildMessage({data:event.data,source:event.source,expectedSource:frame,session,revision:current?.revision ?? -1});
+    const checked = checkChildMessage({data:event.data,source:event.source,expectedSource:frame,session,revision:authority.current?.revision ?? -1});
     if (!checked.ok) return;
     const message = checked.message;
     const activation = (navigator as Navigator & {userActivation?:{isActive:boolean}}).userActivation;
     if (activation?.isActive !== true) return;
     if (message.kind === 'document-embed-action') {
-      if (current?.text === snapshot.text && current.revision === snapshot.revision) embedController.current?.handle(message, true);
+      embedController.current?.handle(message, true);
       return;
     }
     if (message.kind !== 'shortcut' || message.key !== 's' || (!message.meta && !message.ctrl) || message.alt) return;
-    const save = () => {
-      const current = authority.current;
-      const snapshot = latestDocument.current;
-      if (!active) return;
-      if (!showsOwnEdit()) {
-        if (!current || current.identity !== documentId || current.path !== documentPath || current.format !== snapshot.format) return;
-        if (current.text !== snapshot.text || current.revision !== snapshot.revision) {
-          const accepted = acceptedFrameEdit.current;
-          if (accepted?.projection !== current || accepted.base !== snapshot ||
-            accepted.port !== portRef.current || current.epoch !== epoch.current) return;
-        }
-      }
-      if (externalFrame) onSave?.();
-      else frameRef.current?.dispatchEvent(new KeyboardEvent('keydown', {
-        key:'s',code:'KeyS',metaKey:message.meta,ctrlKey:message.ctrl,
-        bubbles:true,cancelable:true,
-      }));
-    };
     const press = message.press ?? 0;
-    if (saveKey.current.reached >= press) save();
-    else saveKey.current.waiting = { press, save };
+    if (saveKey.current.reached >= press) save(message);
+    else saveKey.current.waiting = { press, meta: message.meta, ctrl: message.ctrl };
   });
   // The handshake (docs/architecture.md, Component isolation): the frame's
   // first `ready`, a window post, is answered with one port of a new channel,
@@ -800,7 +781,6 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   }, []);
   useLayoutEffect(() => {
     latestDocument.current = document;
-    if (acceptedFrameEdit.current?.base !== document) acceptedFrameEdit.current = null;
   }, [document]);
   useLayoutEffect(() => {
     if (componentPending || componentFailure) {
@@ -1715,7 +1695,6 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
             // The caret after the edit, in the document the source makes.
             const place = result.nearest;
             const after = place ? { anchor: place(message.after.anchor), head: place(message.after.head) } : message.after;
-            const base = latestDocument.current;
             authority.current = next;
             if (
               onPatch(before.revision, result.patches, {
@@ -1727,7 +1706,6 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
               authority.current = before;
               throw new Error("Source rejected the rendered transaction.");
             }
-            acceptedFrameEdit.current = latestDocument.current === base ? { base, projection: next, port } : null;
             setExposed(next);
             setEditNotice(null);
             onError?.(null);
@@ -1844,15 +1822,11 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
       }
       if (message.kind === "view-resource") {
         // Reading-only inspection: same sender/session checks as edits
-        // (via checkChildMessage above) plus an explicit current-revision
-        // check, the source-parsed allowlist, and the parent-owned pixels.
+        // (via checkChildMessage above) plus the allowlist parsed from the
+        // current source, and the parent-owned pixels.
         // The parent never fetches a path on a frame's word and never
         // inserts resource SVG as executable parent DOM.
         if (!viewerActive.current) return;
-        if (message.revision !== document.revision) {
-          onError?.("Rejected stale view request; source has changed.");
-          return;
-        }
         if (
           !checkViewResource(allowedResourcePaths ?? [], resources, message.path)
         ) {
@@ -2135,7 +2109,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     return () => {
       onPortMessage.current = null;
     };
-  }, [saveKeyReached, session]);
+  }, [session]);
 
   // While the person types in the source, the frame keeps its last good render.
   const safeComponentDisplay = exposed?.provisional && exposed.identity === documentId && exposed.path === documentPath &&

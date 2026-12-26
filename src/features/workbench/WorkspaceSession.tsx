@@ -694,7 +694,11 @@ export function WorkspaceSession({
     }
   }, [holdUnload, showMode]);
   const handleRenderedPending = useCallback((pending: boolean) => handleViewPending("standalone", pending), [handleViewPending]);
-  const savingRef = useRef(false);
+  /** The save on its way, which tells whether it stored the file. */
+  const savingRef = useRef<Promise<boolean> | null>(null);
+  /** The open file as of the latest render or save: a save that waited for another goes on from the version that one made. */
+  const fileNow = useRef(openFile);
+  useLayoutEffect(() => { fileNow.current = openFile; }, [openFile]);
   const pendingOperation = useRef(0);
   const locked = blocked || Boolean(readOnly && !(review && commenter));
   useLayoutEffect(() => { frozen.current = locked; }, [locked]);
@@ -708,7 +712,7 @@ export function WorkspaceSession({
   useLayoutEffect(() => {
     onOperationSession?.(initial.path, {
       state: () => ({dirty:store.snapshot().dirty || heldSuggestions(localReview?.snapshot()), suggesting:heldSuggestions(localReview?.snapshot()), pending:renderedPendingRef.current || pendingOperation.current > 0 || Boolean(localReview?.snapshot().busy),
-          choosing:choosing.current, editing:performance.now() - editedAt.current < EDITING_PAUSE_MS, saving:savingRef.current || openFile.save.stage === "saving",
+          choosing:choosing.current, editing:performance.now() - editedAt.current < EDITING_PAUSE_MS, saving:savingRef.current !== null || openFile.save.stage === "saving",
           reconciled:openFile.baseRevision !== null && openFile.save.stage !== "conflict" && openFile.serverChanged === null}),
       freeze: () => { frozen.current = true; },
       release: () => { frozen.current = locked; },
@@ -1245,8 +1249,9 @@ export function WorkspaceSession({
     }
   }, [localReview, switchMode]);
 
+  /** Save the open file as its next version, or over the version `overwrite` someone else saved. */
   const doWrite = useCallback(
-    async (target: string, expectedRevision: string | null, verb: string): Promise<boolean> => {
+    async (overwrite?: string): Promise<boolean> => {
       settle();
       const identity = store.snapshot().docId;
       if (frozen.current) return false;
@@ -1256,8 +1261,18 @@ export function WorkspaceSession({
         if (frozen.current || store.snapshot().docId !== identity) return false;
       }
       if (localReview?.snapshot().review) return keepReview();
-      if (savingRef.current) return false;
-      savingRef.current = true;
+      // Pressed while a save is on its way: what that one left out goes next.
+      while (savingRef.current) {
+        if (!(await savingRef.current) || frozen.current || store.snapshot().docId !== identity) return false;
+        if (!store.snapshot().dirty) return true;
+      }
+      const target = saveTarget(fileNow.current);
+      if (target === null) return false;
+      const expectedRevision = overwrite ?? fileNow.current.baseRevision;
+      const verb = overwrite !== undefined ? "Overwrote" : fileNow.current.path ? "Saved" : "Created";
+      let stored = false;
+      let settled: (stored: boolean) => void = () => {};
+      savingRef.current = new Promise((resolve) => { settled = resolve; });
       // Capture the document identity with the text: completion below must
       // settle against THIS document, not whatever is open when the write
       // lands (the user may have opened a different file mid-save).
@@ -1314,7 +1329,9 @@ export function WorkspaceSession({
           setSnapshot(store.markSaved(captured.text));
           setNotice(`${verb} ${ok.path}, but newer edits are still unsaved.`);
         }
+        fileNow.current = markSaved(fileNow.current, ok.path, ok.revision);
         setOpenFile((f) => markSaved(f, ok.path, ok.revision));
+        stored = true;
         return !store.snapshot().dirty;
       } catch (error) {
         if (store.snapshot().docId !== captured.docId) return false;
@@ -1343,7 +1360,8 @@ export function WorkspaceSession({
         }
         return false;
       } finally {
-        savingRef.current = false;
+        savingRef.current = null;
+        settled(stored);
       }
     },
     [client, keepReview, localReview, refreshList, settle, store],
@@ -1362,23 +1380,18 @@ export function WorkspaceSession({
     if (store.snapshot().docId !== identity) return false;
     const failures = await documentEmbeds?.saveTree(initial.path, false) ?? [];
     if (store.snapshot().docId !== identity) return false;
-    const target = saveTarget(openFile);
-    const ownSaved = !store.snapshot().dirty && openFile.baseRevision !== null ? true
-      : target ? await doWrite(target, openFile.baseRevision, openFile.path ? "Saved" : "Created") : false;
+    const ownSaved = (!store.snapshot().dirty && !savingRef.current && fileNow.current.baseRevision !== null) || await doWrite();
     if (failures.length) setNotice(failures.join(" "));
     return ownSaved && failures.length === 0;
-  }, [commenter, documentEmbeds, initial.path, keepReview, localReview, openFile, doWrite, readOnly, store]);
+  }, [commenter, documentEmbeds, initial.path, keepReview, localReview, doWrite, readOnly, store]);
   // A registry save calls this file's own writer. Descendants are traversed
   // once by the registry, so repeated embeds never write the same file twice.
   useLayoutEffect(() => documentEmbeds?.register(initial.path, {
-    save: async () => {
-      const target = saveTarget(openFile);
-      return !readOnly && target !== null && await doWrite(target, openFile.baseRevision, openFile.path ? "Saved" : "Created");
-    },
+    save: async () => !readOnly && await doWrite(),
     run: () => { if (componentGate.kind === "ask") componentGate.run(); },
     sourceSnapshot: () => ({text: store.snapshot().text, pending: renderedPendingRef.current}),
     exportSnapshot: signal => localReview?.snapshot().review ? null : renderedApi.current?.exportSnapshot(signal) ?? null,
-  }), [documentEmbeds, initial.path, localReview, openFile, readOnly, doWrite, componentGate, store]);
+  }), [documentEmbeds, initial.path, localReview, readOnly, doWrite, componentGate, store]);
   // What embedded copies show. A save of the tree also asks each session
   // whether an edit has just begun (sourceSnapshot), so none is skipped.
   useEffect(() => {
@@ -1470,7 +1483,7 @@ export function WorkspaceSession({
   const adoptServerText = useCallback(
     async (content: string, revision: string, label: string) => {
       const identity = store.snapshot().docId;
-      if (frozen.current) return;
+      if (frozen.current || !(await editLanded(identity)) || frozen.current) return;
       if (
         store.snapshot().dirty &&
         !(await confirmAction("Load the saved version and discard your unsaved changes?", { confirmLabel: "Load it" }))
@@ -1480,7 +1493,7 @@ export function WorkspaceSession({
       takeSaved(content, revision);
       setNotice(label);
     },
-    [store, takeSaved],
+    [editLanded, store, takeSaved],
   );
 
   // In a chat's panel a note takes a newer saved version (an agent's, say)
@@ -1858,12 +1871,7 @@ export function WorkspaceSession({
               >
                 Load the saved version
               </BannerAction>
-              <BannerAction
-                onClick={() => {
-                  const t = saveTarget(openFile);
-                  if (t) void doWrite(t, conflict.currentRevision, "Overwrote");
-                }}
-              >
+              <BannerAction onClick={() => void doWrite(conflict.currentRevision)}>
                 Overwrite with my version
               </BannerAction>
               <BannerAction onClick={() => setOpenFile((f) => clearSave(f))}>Keep editing</BannerAction>
