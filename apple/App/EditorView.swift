@@ -3,6 +3,11 @@ import WorkspaceKit
 
 final class EditorView: UIView {
   private(set) var regions = EditorRegions()
+  var escape: (() -> Bool)?
+
+  override func accessibilityPerformEscape() -> Bool {
+    escape?() == true || super.accessibilityPerformEscape()
+  }
 
   override func updateConstraints() {
     // UIKit tracks reads here even when folding leaves the view's bounds unchanged.

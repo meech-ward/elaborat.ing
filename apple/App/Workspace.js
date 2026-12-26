@@ -134,6 +134,10 @@
           } else dispatch("chrome-command", input)
           break
         }
+        case "canvas-back":
+        case "exit-focus":
+          if (compatible && location.pathname === input.path) dispatch(operation)
+          break
         case "probe": catalog(); dispatch("chrome-probe"); dispatch("library-probe"); dispatch("project-status-probe"); break
         case "lifecycle": dispatch(input.active ? "foreground" : "background"); break
         case "forget": localStorage.removeItem(forgetPrefix + input.partition); break

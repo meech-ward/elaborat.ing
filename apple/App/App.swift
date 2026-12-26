@@ -96,6 +96,16 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   }
 
   func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
+    #if DEBUG && GUEST_FIXTURE && targetEnvironment(simulator)
+      // XCTest cannot synthesize the VoiceOver scrub. Only the isolated
+      // guest test runner can request the same action on the visible view.
+      if contexts.first?.url.absoluteString == "elaborating-qa://accessibility-escape",
+        ProcessInfo.processInfo.arguments.contains("-TestAccessibilityEscape")
+      {
+        _ = navigation?.topViewController?.viewIfLoaded?.accessibilityPerformEscape()
+        return
+      }
+    #endif
     if let url = contexts.first?.url { navigation?.open(url) }
   }
 

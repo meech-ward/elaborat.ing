@@ -78,6 +78,7 @@ final class Editor: UIViewController {
 
   override func viewDidLoad() {
     super.viewDidLoad()
+    surface.escape = { [weak self] in self?.escape() ?? false }
     view.backgroundColor = .systemBackground
     if #unavailable(iOS 26) {
       let style = UINavigationBarAppearance()
@@ -385,6 +386,36 @@ final class Editor: UIViewController {
     keepingDraft = nil
     savingToLeave?.cancel()
     savingToLeave = nil
+  }
+
+  // Reserve Escape only for immersive layers. A press in an ordinary
+  // document, text field or export dialog still belongs to WebKit.
+  override var keyCommands: [UIKeyCommand]? {
+    guard !keyboard, session.overlay || (session.focused && state != nil) else { return super.keyCommands }
+    return [UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(dismissLayer))]
+  }
+
+  @objc private func dismissLayer() {
+    guard session.focused || session.overlay else { return }
+    _ = surface.accessibilityPerformEscape()
+  }
+
+  private func escape() -> Bool {
+    guard navigationController?.topViewController === self, presentedViewController == nil,
+      session.web.superview === surface, opened
+    else { return false }
+    if session.overlay {
+      session.run("canvas-back", ["path": session.path])
+      return true
+    }
+    guard state != nil else { return false }
+    if session.focused {
+      session.run("exit-focus", ["path": session.path])
+      return true
+    }
+    if keyboard { return surface.endEditing(true) }
+    close()
+    return true
   }
 
   private func close() {

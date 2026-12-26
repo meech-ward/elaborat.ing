@@ -2298,6 +2298,98 @@ final class Journeys: XCTestCase {
     XCUIDevice.shared.orientation = .portrait
   }
 
+  #if targetEnvironment(simulator) && GUEST_FIXTURE
+    private func performEscape() throws {
+      let action = try XCTUnwrap(URL(string: "elaborating-qa://accessibility-escape"))
+      app.open(action)
+    }
+
+    func testEscapeFromFullscreen() throws {
+      app.launchArguments.append("-TestAccessibilityEscape")
+      enter()
+      let full = app.buttons["Full screen"]
+      let exit = app.buttons["Exit full screen"]
+      for name in ["welcome.mdx", "sketch.excalidraw"] {
+        open(name)
+        if name == "welcome.mdx" {
+          choose("Rendered")
+          XCTAssertTrue(app.buttons["Insert block"].waitForExistence(timeout: 12))
+        }
+        else {
+          XCTAssertTrue(target("More tools").waitForExistence(timeout: 20))
+          if app.buttons["Got it"].exists { app.buttons["Got it"].tap() }
+        }
+        full.tap()
+        XCTAssertTrue(exit.waitForExistence(timeout: 10))
+        try performEscape()
+        XCTAssertTrue(full.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(app.buttons["File actions"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertFalse(exit.exists)
+        capture(name + "-escaped")
+        if name == "welcome.mdx" {
+          backFromEditor()
+        }
+        else {
+          app.buttons["Back"].firstMatch.tap()
+        }
+        XCTAssertTrue(file(name).waitForExistence(timeout: 12))
+      }
+    }
+
+    func testEscapeFromDraft() throws {
+      app.launchArguments.append("-TestAccessibilityEscape")
+      _ = typeLinkedDraft()
+      let hide = app.webViews.buttons["Hide keyboard"].firstMatch
+      XCTAssertTrue(hide.wait(for: \.isHittable, toEqual: true, timeout: 8))
+      hide.tap()
+      XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 8))
+      app.buttons["Full screen"].tap()
+      XCTAssertTrue(app.buttons["Exit full screen"].waitForExistence(timeout: 10))
+      try performEscape()
+      XCTAssertTrue(documentStatus("Unsaved").waitForExistence(timeout: 10))
+      expectSourceLine("[Itinerary](welcome.mdx)")
+      XCTAssertFalse(app.alerts.firstMatch.exists)
+      capture("draft-escaped")
+      try performEscape()
+      let keep = app.alerts.buttons["Keep editing"]
+      XCTAssertTrue(keep.waitForExistence(timeout: 8))
+      keep.tap()
+      expectSourceLine("[Itinerary](welcome.mdx)")
+    }
+
+    func testEscapeFromEmbeddedDrawing() throws {
+      app.launchArguments.append("-TestAccessibilityEscape")
+      enter()
+      open("welcome.mdx")
+      choose("Rendered")
+      let drawing = target("View drawing sketch.excalidraw")
+      XCTAssertTrue(drawing.waitForExistence(timeout: 20))
+      drawing.tap()
+      let zoom = target("Zoom in")
+      XCTAssertTrue(zoom.waitForExistence(timeout: 15))
+      let expand = target("Full screen")
+      capture("viewer-initial")
+      XCTAssertTrue(expand.wait(for: \.isHittable, toEqual: true, timeout: 8), app.debugDescription)
+      expand.tap()
+      XCTAssertTrue(target("Exit full screen").waitForExistence(timeout: 10))
+      try performEscape()
+      XCTAssertTrue(zoom.waitForExistence(timeout: 8), app.debugDescription)
+      XCTAssertFalse(app.buttons["File actions"].exists)
+      capture("viewer-escaped-fullscreen")
+      target("Viewer actions").tap()
+      let fit = target("Fit entire drawing")
+      XCTAssertTrue(fit.waitForExistence(timeout: 8))
+      try performEscape()
+      XCTAssertTrue(fit.waitForNonExistence(timeout: 8))
+      XCTAssertTrue(zoom.isHittable)
+      try performEscape()
+      XCTAssertTrue(zoom.waitForNonExistence(timeout: 10))
+      XCTAssertTrue(app.buttons["Insert block"].waitForExistence(timeout: 10))
+      XCTAssertTrue(drawing.isHittable)
+      capture("viewer-escaped")
+    }
+  #endif
+
   func testDocumentFocus() {
     enter()
     open("welcome.mdx")
