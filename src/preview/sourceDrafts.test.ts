@@ -149,3 +149,29 @@ test('a focused table edit stays pending through its acknowledgement while newer
   expect(states).toEqual([true, false]);
   expect(store.recovery).toEqual([]);
 });
+
+test('a cell typed with formatting, now several texts, is given once with what was typed since', () => {
+  const store = new SourceDraftStore(() => {});
+  store.beginRender('session-test', 1); store.finishRender([region]);
+  expect(store.busy).toBe(false);
+  store.capture(region, { value: 'Body **x** ', start: 11, end: 11, focused: true, saved: 'Body **x**' }, 'Body', true);
+  store.queue({ ...body(), value: 'Body **x**', shortcut: true, caret: 11 }, 'Body **x** ');
+  expect(store.busy).toBe(true);
+  store.capture(region, { value: 'Body **x** y', start: 12, end: 12, focused: true, saved: 'Body **x** y' }, 'Body', true);
+  expect(store.beginRender('session-test', 2, { fromRevision: 1, draftId: 1, patches: [{ from: 20, to: 24, insertLength: 10 }] })).toBe(true);
+  expect(store.takeCell()).toMatchObject({ from: 20, to: 30, sent: 'Body **x** ', caret: 11, value: 'Body **x** y', focused: true });
+  expect(store.takeCell()).toBeNull();
+  store.finishRender([]);
+  expect(store.busy).toBe(false);
+  expect(store.recovery).toEqual([]);
+  // A newer version from elsewhere is no edit from here.
+  expect(store.beginRender('session-test', 3)).toBe(false);
+});
+
+test('spaces around the words of a cell are not something to save', () => {
+  const store = new SourceDraftStore(() => {});
+  store.beginRender('session-test', 1); store.finishRender([region]);
+  store.capture(region, { value: ' Body ', start: 6, end: 6, focused: true, saved: 'Body' }, 'Body', true);
+  store.beginRender('session-test', 2); store.finishRender([]);
+  expect(store.recovery).toEqual([]);
+});

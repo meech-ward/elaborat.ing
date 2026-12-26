@@ -8,6 +8,7 @@ import {
   load,
   openHarness,
   paragraph,
+  pasteText,
   point,
   press,
   releaseTransactions,
@@ -192,7 +193,7 @@ test.describe("prose", () => {
     expect(selected).toContain("Second paragraph tail.")
     expect(selected).toContain("Untouched")
     await press(page, "Delete")
-    await expect(page.getByRole("alert").or(page.getByRole("status")).filter({ hasText: /rejected|unsupported|protected|computed output/i }).first()).toBeVisible()
+    await expect(page.getByRole("alert").or(page.getByRole("status")).filter({ hasText: /rejected|unsupported|protected|This selection includes a drawing, table or component/i }).first()).toBeVisible()
     expect(await source(page)).toBe(original)
   })
 })
@@ -300,7 +301,7 @@ test.describe("MDX documents", () => {
     await frameOf(page).locator(".ProseMirror > p").filter({ hasText: /^Before\.$/ }).click()
     await press(page, "ControlOrMeta+a")
     await press(page, "Backspace")
-    await expect(page.getByText(/This selection crosses computed output/).first()).toBeVisible()
+    await expect(page.getByText(/This selection includes a drawing, table or component\. Change it in Source\./).first()).toBeVisible()
     expect(await source(page)).toBe(list)
     await expect(page.locator('iframe[title="Isolated document preview"]')).toBeVisible()
 
@@ -322,7 +323,7 @@ test.describe("MDX documents", () => {
     await paragraph(page, /^Before\.$/).click()
     await press(page, "ControlOrMeta+a")
     await press(page, "Backspace")
-    await expect(page.getByText(/This selection crosses computed output/).first()).toBeVisible()
+    await expect(page.getByText(/This selection includes a drawing, table or component\. Change it in Source\./).first()).toBeVisible()
     const body = frameOf(page).locator("body")
     await body.evaluate(() => {
       const held = { on: true, any: false }
@@ -632,22 +633,35 @@ test.describe("edits Markdown has to write with care", () => {
     page.on("console", (message) => {
       if (message.type() === "warning") warnings.push(message.text())
     })
-    // Enter at the start of a line the source wraps would end the paragraph
-    // before it with that line break, which Markdown drops.
-    const wrapped = "Intro.\n\nFirst line\nsecond line.\n\nMore text.\n"
-    await load(page, wrapped, "mdx", "More text.")
-    await clickAt(page, "First line\nsecond line.", "First line\nsec".length)
-    await press(page, "Home")
-    expect((await selection(page)).focus).toEqual({ paragraph: "First line\nsecond line.", offset: "First line\n".length })
-    await press(page, "Enter")
+    // A heading that ends in a space and "#" loses both: Markdown reads them
+    // as the heading's closing marks.
+    const note = "## Songs in\n\nMore text.\n"
+    await load(page, note, "mdx", "More text.")
+    const heading = frameOf(page).getByRole("heading", { name: "Songs in" })
+    await heading.click()
+    await press(page, "End")
+    await pasteText(frameOf(page).locator(".ProseMirror"), " C #")
     const notice = page.getByRole("status").filter({ hasText: /^Edit not applied:/ })
     await expect(notice).toHaveText(`Edit not applied: ${UNWRITABLE}`)
-    await expect(paragraph(page, "First line\nsecond line.")).toBeVisible()
-    expect(await source(page)).toBe(wrapped)
+    await expect(heading).toHaveText("Songs in")
+    expect(await source(page)).toBe(note)
     expect(warnings.join("\n")).toContain("Source projection differs from proposed editor transaction")
   })
 
-  test("a second Enter on the empty line Enter made between two blocks does nothing, and says nothing", async ({ page }) => {
+  test("Enter at either end of a line the source wraps makes the two lines two paragraphs", async ({ page }) => {
+    const note = "Intro.\n\nFirst line\nsecond line.\n\nMore text.\n"
+    for (const key of ["End", "Home"]) {
+      await load(page, note, "mdx", "More text.")
+      await clickAt(page, "First line\nsecond line.", key === "End" ? 3 : "First line\nsec".length)
+      await press(page, key)
+      await press(page, "Enter")
+      await page.keyboard.type("Then ")
+      await expect.poll(() => source(page)).toBe("Intro.\n\nFirst line\n\nThen second line.\n\nMore text.\n")
+      await expect(page.getByText(/^Edit not applied:/)).toHaveCount(0)
+    }
+  })
+
+  test("a second Enter between two blocks opens one more line, which the note has once text is typed on it", async ({ page }) => {
     const note = "First paragraph.\n\nSecond paragraph.\n"
     let mark = await load(page, note, "mdx", "Second paragraph.")
     await clickAt(page, "First paragraph.", 2)
@@ -655,8 +669,8 @@ test.describe("edits Markdown has to write with care", () => {
     await press(page, "Enter")
     await accepted(page, mark)
     await expect.poll(() => source(page)).toBe("First paragraph.\n\n\n\nSecond paragraph.\n")
-    // Markdown keeps one empty paragraph between two blocks: the caret stays on that one, where typing goes.
-    // No notice shows, not even for a moment.
+    // Markdown keeps one empty paragraph between two blocks: the second line shows, and waits for text.
+    // A third Enter does nothing. No notice shows, not even for a moment.
     await page.evaluate(() => {
       const seen = { notice: false }
       ;(window as unknown as { seen: typeof seen }).seen = seen
@@ -666,10 +680,14 @@ test.describe("edits Markdown has to write with care", () => {
     })
     mark = await revision(page)
     await press(page, "Enter")
+    await expect(frameOf(page).locator(".ProseMirror > p")).toHaveText(["First paragraph.", "", "", "Second paragraph."])
+    await press(page, "Enter")
+    await expect(frameOf(page).locator(".ProseMirror > p")).toHaveCount(4)
+    expect(await source(page)).toBe("First paragraph.\n\n\n\nSecond paragraph.\n")
     await page.keyboard.type("Z")
     await accepted(page, mark)
-    await expect.poll(() => source(page)).toBe("First paragraph.\n\nZ\n\nSecond paragraph.\n")
-    await expect(frameOf(page).locator(".ProseMirror > p")).toHaveText(["First paragraph.", "Z", "Second paragraph."])
+    await expect.poll(() => source(page)).toBe("First paragraph.\n\n\n\nZ\n\nSecond paragraph.\n")
+    await expect(frameOf(page).locator(".ProseMirror > p")).toHaveText(["First paragraph.", "", "Z", "Second paragraph."])
     expect(await page.evaluate(() => (window as unknown as { seen: { notice: boolean } }).seen.notice)).toBe(false)
   })
 

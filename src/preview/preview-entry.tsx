@@ -35,8 +35,10 @@ import {
 } from "react";
 import { createRoot } from "react-dom/client";
 import { createPortal, flushSync } from "react-dom";
-import { captureDraftsBeforeRender, setSourceDraftContext, finishSourceDraftRender, queueRangeEdit, queueComponentValueEdit, settleSourceDraft } from './sourceDrafts';
+import { captureDraftsBeforeRender, setSourceDraftContext, finishSourceDraftRender, onSourceDraftsIdle, queueRangeEdit, queueComponentValueEdit, settleSourceDraft, sourceDraftsBusy } from './sourceDrafts';
+import { leaveFieldForHistory, returnToField } from './fieldHistory';
 import { FluidEditor } from "./fluidEditor";
+import { clickToWrite } from "./blankClick";
 import { typeIn, typeInPlugin, type TypeIn } from "./typeIn";
 import { componentPopup } from "./componentPopup";
 import { TextSelection } from "prosemirror-state";
@@ -101,7 +103,7 @@ import {
   getPaths,
   insertableComponents,
   setAuthoringPaths,
-  setCodeBlockHooks,
+  setObjectHooks,
   settleDirectEdit,
 } from "./authoring";
 
@@ -736,8 +738,13 @@ const subscribeIslands = (listener: () => void) => {
   };
 };
 let fluidEditor: FluidEditor | null = null;
-/** Resolve nested prose and component DOM to its top-level editor block. */
+clickToWrite(document, () => fluidEditor);
+/** Resolve nested prose and component DOM to its top-level editor block, as the note has it. */
 function blockPositionAt(event: globalThis.MouseEvent | ClipboardEvent | DragEvent): number | null {
+  const position = shownBlockAt(event);
+  return position === null || position < 0 ? position : fluidEditor!.blockInNote(position);
+}
+function shownBlockAt(event: globalThis.MouseEvent | ClipboardEvent | DragEvent): number | null {
   const view = fluidEditor?.view;
   if (!view || fluidEditor?.hasPendingEdits || !(event.target instanceof Element)) return null;
   if (!('clientY' in event) || event.button !== 2 && event.target === view.dom) {
@@ -762,7 +769,20 @@ function blockPositionAt(event: globalThis.MouseEvent | ClipboardEvent | DragEve
   const position = view.state.doc.resolve(view.posAtDOM(block, 0));
   return position.depth ? position.before(1) : position.pos;
 }
+/** For Insert block's Paragraph: an empty line after the block at `position` of the note, or above the note for -1. */
+function openLineAfter(position: number): boolean {
+  if (!fluidEditor) return false;
+  fluidEditor.closeLine();
+  const { doc } = fluidEditor.view.state;
+  const node = position < 0 ? null : doc.nodeAt(position);
+  return position < 0 ? fluidEditor.openLine(0) : node !== null && fluidEditor.openLine(position + node.nodeSize);
+}
+
 function insertionPosition(): number | null {
+  const position = shownInsertionPosition();
+  return position === null || position < 0 ? position : fluidEditor!.blockInNote(position);
+}
+function shownInsertionPosition(): number | null {
   // The desktop end-of-document button retains its existing insertion point.
   if (!matchMedia("(pointer: coarse)").matches) return null;
   const view = fluidEditor?.view;
@@ -995,6 +1015,7 @@ async function renderDocument(pending: PendingRender): Promise<void> {
             ? {...message, epoch:shownEpoch} : message),
           {
             codeFences: true,
+            busy: sourceDraftsBusy,
             plugins: [
               typeInPlugin,
               componentPopup({
@@ -1006,10 +1027,15 @@ async function renderDocument(pending: PendingRender): Promise<void> {
             ],
           },
         ));
-        setCodeBlockHooks({
-          typed: () => editor.typedForCodeBlock,
-          undo: () => editor.undo(),
+        setObjectHooks({
+          typed: () => editor.takeTypedCode(),
+          history: (direction, field) => {
+            if (field) leaveFieldForHistory(field);
+            editor[direction]();
+          },
+          leave: (element, where) => editor.leaveObject(element, where),
         });
+        onSourceDraftsIdle(() => editor.resume());
       }
       if (!fluidContent || runtimeKey !== pending.fluid.runtimeKey) {
         const modules = pending.modules ?? [];
@@ -1064,20 +1090,20 @@ async function renderDocument(pending: PendingRender): Promise<void> {
       shownEpoch = projection.epoch;
       flushSync(() => {
       captureDraftsBeforeRender();
-      setSourceDraftContext(pending.session, pending.revision, pending.authoring?.editAck, pending.slots);
+      const own = setSourceDraftContext(pending.session, pending.revision, pending.authoring?.editAck, pending.slots);
       currentIslandOffsets = new Map(
         projection.islands.map(({ id, from }) => [id, from]),
       );
       for (const listener of islandListeners) listener();
       for (const listener of slotListeners) listener();
       setAuthoringContext(pending.session, pending.revision, pending.authoring);
-      editor.receive({ session: pending.session, revision: pending.revision, fluid: projection });
+      editor.receive({ session: pending.session, revision: pending.revision, fluid: projection, own, preparing: pending.focusHandoff?.capture });
       if (marksKept) commentMarks = { ...commentMarks!, revision: pending.revision };
       else applyCommentMarks();
       root.render(
         <StrictMode>
           <DocumentBody key={`${bodyScope}:${bodyGeneration}`} content={Content} />
-          <BlockPicker blockPositionAt={blockPositionAt} insertionPosition={insertionPosition} />
+          <BlockPicker blockPositionAt={blockPositionAt} insertionPosition={insertionPosition} openLine={openLineAfter} />
         </StrictMode>,
       );
       });
@@ -1087,6 +1113,7 @@ async function renderDocument(pending: PendingRender): Promise<void> {
           editor.view.focus();
       } else if (!pending.focusHandoff?.capture) savedFocusLease.cancel();
       finishSourceDraftRender(pending.slots.flatMap(slot => [...slot.props, ...(slot.titleInsertion ? [slot.titleInsertion] : [])]));
+      if (whole?.selection) returnToField(!editor.view.state.doc.eq(shown.doc));
       restoreReadingPosition(editor.view, reading);
       // Writing in stops with the document it was writing into.
       if (editor.view.state.doc !== shown.doc) {
@@ -1095,7 +1122,8 @@ async function renderDocument(pending: PendingRender): Promise<void> {
       }
       if (writtenIn !== undefined) {
         const { doc } = editor.view.state;
-        const start = writing === null ? writtenIn : Math.min(writtenIn, mapThroughDoc(shown.doc, doc)(writing));
+        const at = editor.onScreen(writtenIn);
+        const start = writing === null ? at : Math.min(at, mapThroughDoc(shown.doc, doc)(writing));
         const $start = doc.resolve(start);
         followed = follow ? { top: document.scrollingElement?.scrollTop ?? 0, target: -Infinity } : null;
         if (follow) revealWrittenIn(editor, $start.parent.isTextblock ? $start.before() : start);
@@ -1390,6 +1418,8 @@ function onParentMessage(event: MessageEvent): void {
     commentMarks = message;
     applyCommentMarks();
     if (!message.canComment) resetCommentReports();
+    // Text may have been selected before comments were on.
+    else reportSelection();
     return;
   }
   if (message.kind === "comment-reveal") {
@@ -1684,6 +1714,7 @@ function answerPlace(): void {
     return;
   }
   const { view } = editor;
+  editor.closeLine();
   const box = view.dom.getBoundingClientRect();
   const top = box.height > 0 ? (view.posAtCoords({ left: box.left + box.width / 2, top: Math.max(box.top, 0) + 1 })?.pos ?? null) : null;
   const { anchor, head } = view.state.selection;
@@ -1766,7 +1797,6 @@ function scheduleMarkerReport(): void {
 }
 // Lines move when the frame changes size and when the document changes (a
 // mutation observer: a resize observer here would trip over the frame's own).
-window.addEventListener("resize", scheduleMarkerReport, { passive: true });
 new MutationObserver(scheduleMarkerReport).observe(document.body, { childList: true, subtree: true, characterData: true });
 void document.fonts.ready.then(scheduleMarkerReport);
 
@@ -1783,8 +1813,16 @@ function frameRect(rect: DOMRect): FrameRect {
   return { top: Math.round(rect.top), left: Math.round(rect.left), bottom: Math.round(rect.bottom), right: Math.round(rect.right) };
 }
 
+/** Where the note's text ends at the right, by the block holding `node`: the parent puts Comment beside it, never over words. */
+function columnEdge(node: Node): number {
+  const dom = fluidEditor!.view.dom;
+  let block = node instanceof Element ? node : node.parentElement;
+  while (block && block.parentElement !== dom) block = block.parentElement;
+  return Math.round((block ?? dom).getBoundingClientRect().right);
+}
+
 /** The selected text as document positions and where it is on screen, or null when nothing is selected there. */
-function selectedText(): { range: { from: number; to: number }; rect: FrameRect } | null {
+function selectedText(): { range: { from: number; to: number }; rect: FrameRect; edge: number } | null {
   const selection = document.getSelection();
   const view = fluidEditor?.view;
   if (!view || !selection || selection.isCollapsed || selection.rangeCount === 0) return null;
@@ -1795,7 +1833,12 @@ function selectedText(): { range: { from: number; to: number }; rect: FrameRect 
     if (anchor === head) return null;
     // The box around all its lines: the parent offers Comment over its first line, or under its last.
     const range = selection.getRangeAt(0);
-    return { range: { from: Math.min(anchor, head), to: Math.max(anchor, head) }, rect: frameRect(range.getBoundingClientRect()) };
+    const inNote = (pos: number) => fluidEditor!.inNote(pos);
+    return {
+      range: { from: inNote(Math.min(anchor, head)), to: inNote(Math.max(anchor, head)) },
+      rect: frameRect(range.getBoundingClientRect()),
+      edge: columnEdge(selection.focusNode!),
+    };
   } catch {
     return null;
   }
@@ -1817,7 +1860,7 @@ function commentTarget(): { from: number; to: number } | null {
   const heading = headingOf(selection?.anchorNode ?? null);
   if (!heading || !fluidEditor) return null;
   try {
-    const pos = fluidEditor.view.posAtDOM(heading, 0);
+    const pos = fluidEditor.inNote(fluidEditor.view.posAtDOM(heading, 0));
     return { from: pos, to: pos };
   } catch {
     return null;
@@ -1831,7 +1874,7 @@ function reportSelection(): void {
   const key = JSON.stringify(selected);
   if (key === reportedSelection) return;
   reportedSelection = key;
-  postToParent({ kind: "comment-selection", session: activeSession, revision: activeRevision, range: selected?.range ?? null, rect: selected?.rect ?? null });
+  postToParent({ kind: "comment-selection", session: activeSession, revision: activeRevision, range: selected?.range ?? null, rect: selected?.rect ?? null, edge: selected?.edge ?? null });
 }
 
 let hoveredHeading: Element | null = null;
@@ -1840,18 +1883,21 @@ function reportHeading(heading: Element | null): void {
   hoveredHeading = heading;
   let pos: number | null = null;
   let rect: FrameRect | null = null;
-  if (heading) {
+  let edge: number | null = null;
+  // An empty heading is a line to type in: there is nothing to comment on yet.
+  if (heading?.textContent.trim()) {
     try {
-      pos = fluidEditor.view.posAtDOM(heading, 0);
-      // Beside the heading's words, not its full-width box.
+      pos = fluidEditor.inNote(fluidEditor.view.posAtDOM(heading, 0));
+      // By the heading's first line.
       const words = document.createRange();
       words.selectNodeContents(heading);
-      rect = frameRect(words.getBoundingClientRect());
+      rect = frameRect(words.getClientRects()[0] ?? heading.getBoundingClientRect());
+      edge = columnEdge(heading);
     } catch {
       pos = null;
     }
   }
-  postToParent({ kind: "comment-heading", session: activeSession, revision: activeRevision, pos, rect: pos === null ? null : rect });
+  postToParent({ kind: "comment-heading", session: activeSession, revision: activeRevision, pos, rect: pos === null ? null : rect, edge: pos === null ? null : edge });
 }
 
 /** Comments were turned off (a viewer, or offline): forget what was reported. */
@@ -1884,6 +1930,7 @@ function scheduleMovedReport(): void {
   });
 }
 window.addEventListener("scroll", scheduleMovedReport, { passive: true });
+window.addEventListener("resize", scheduleMovedReport, { passive: true });
 // A link in the note opens through the app: a file in the project in a tab, a
 // web page in a new browser tab. The frame never navigates itself, and a link
 // to a heading of this note scrolls to it. Clicks a component handled itself

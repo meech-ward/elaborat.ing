@@ -1,7 +1,7 @@
 import { NodeSelection, Selection, TextSelection, type Command, type Transaction } from "prosemirror-state";
 import { Fragment, Slice, type Node as PMNode } from "prosemirror-model";
 import { canJoin, Mapping, ReplaceStep, Transform, type Step } from "prosemirror-transform";
-import { joinTextblockBackward, joinTextblockForward } from "prosemirror-commands";
+import { joinTextblockBackward, joinTextblockForward, setBlockType } from "prosemirror-commands";
 import { liftListItem } from "prosemirror-schema-list";
 import { fluidSchema } from "./fluidSchema";
 import { changeTo } from "./nearestForm";
@@ -236,6 +236,17 @@ export function trailingBreak(steps: readonly Step[], doc: PMNode, before: PMNod
 }
 
 /**
+ * The line break ending a paragraph: a hard one, or the last one the source
+ * wraps its text with. Null when it ends in anything else.
+ */
+export function endingBreak(paragraph: PMNode): PMNode | null {
+  const last = paragraph.lastChild;
+  if (last?.type === fluidSchema.nodes.hard_break) return last;
+  const soft = last?.isText ? /\r?\n$/.exec(last.text!) : null;
+  return soft && fluidSchema.text(soft[0], last!.marks);
+}
+
+/**
  * An edit that leaves a line break ending its paragraph without putting it
  * there, as taking out the text typed after a break does. Markdown cannot
  * write that break, so the parent gets the edit with the break taken out
@@ -247,19 +258,21 @@ export function leftBreak(before: PMNode, after: PMNode): { steps: Step[]; base:
   const start = before.content.findDiffStart(after.content);
   if (start === null) return null;
   const end = before.content.findDiffEnd(after.content)!.b;
-  const breaks: number[] = [];
+  const breaks: Array<{ at: number; ending: PMNode }> = [];
   after.nodesBetween(Math.min(start, end), Math.max(start, end), (node, pos) => {
     if (!node.isTextblock) return true;
-    if (node.lastChild?.type === fluidSchema.nodes.hard_break) breaks.push(pos + node.nodeSize - 2);
+    const ending = endingBreak(node);
+    // One the source wraps text with only where text was taken out, not where Enter split a line.
+    if (ending && (!ending.isText || after.content.size < before.content.size)) breaks.push({ at: pos + node.nodeSize - 1 - ending.nodeSize, ending });
     return false;
   });
   if (breaks.length !== 1) return null;
-  const [at] = breaks;
-  const base = new Transform(after).delete(at, at + 1).doc;
+  const [{ at, ending }] = breaks;
+  const base = new Transform(after).delete(at, at + ending.nodeSize).doc;
   return {
     steps: changeTo(before, base).steps,
     base,
-    hold: new ReplaceStep(at, at, new Slice(Fragment.from(fluidSchema.nodes.hard_break.create()), 0, 0)),
+    hold: new ReplaceStep(at, at, new Slice(Fragment.from(ending), 0, 0)),
   };
 }
 
@@ -297,8 +310,8 @@ export function typedTogether(first: readonly Step[], next: readonly Step[]): St
 }
 
 /**
- * Enter at the start of a line in a quote. Markdown has no empty paragraph
- * inside a quote, so the empty paragraph goes just outside it, above that
+ * Enter at the start of a paragraph or heading in a quote. Markdown has no
+ * empty paragraph inside a quote, so it goes just outside it, above that
  * line: above the quote at its first line, as Enter at the start of a
  * heading puts one above the heading, or at a later line between the two
  * quotes it splits into there. The caret stays at the start of the line.
@@ -309,7 +322,6 @@ export const quoteStartEnter: Command = (state, dispatch) => {
     !empty ||
     $from.depth !== 2 ||
     $from.parentOffset !== 0 ||
-    $from.parent.type !== fluidSchema.nodes.paragraph ||
     !$from.parent.content.size ||
     $from.node(1).type !== fluidSchema.nodes.blockquote
   )
@@ -323,6 +335,66 @@ export const quoteStartEnter: Command = (state, dispatch) => {
   }
   return true;
 };
+
+/**
+ * Enter at the start of a paragraph or heading further into the note than
+ * that, where Markdown has no empty paragraph to put above it either. In a
+ * list item with text above, that text stays and the rest of the item is the
+ * next item. Before a heading in an item, and in a quote within a quote or a
+ * list, nothing changes.
+ */
+export const nestedStartEnter: Command = (state, dispatch) => {
+  const { $from, empty } = state.selection;
+  const { list_item, blockquote } = fluidSchema.nodes;
+  if (!empty || $from.depth < 2 || $from.parentOffset !== 0 || !$from.parent.content.size) return false;
+  const holder = $from.node(-1);
+  if (holder.type === blockquote) return $from.depth > 2;
+  if (holder.type !== list_item || !$from.index(-1)) return false;
+  const attrs = holder.attrs.checked == null ? holder.attrs : { ...holder.attrs, checked: false };
+  // An item cannot start with a heading here.
+  if ($from.parent.type === fluidSchema.nodes.paragraph) dispatch?.(state.tr.split($from.before(), 1, [{ type: list_item, attrs }]).scrollIntoView());
+  return true;
+};
+
+/**
+ * Enter at either end of a line inside a paragraph, beside a hard line break or
+ * one the source wraps the text with, or over text next to one: the break goes,
+ * as Markdown has none at a paragraph's start or end, and the two lines are the
+ * two paragraphs. So do spaces with nothing after them. `split` is the Enter
+ * that makes the two.
+ */
+export const lineBreakEnter = (split: Command): Command => (state, dispatch, view) => {
+  const { $from, $to, empty } = state.selection;
+  if (state.selection instanceof NodeSelection || !$from.sameParent($to) || $from.parent.type !== fluidSchema.nodes.paragraph) return false;
+  const start = $from.start(), from = $from.parentOffset, to = $to.parentOffset;
+  const text = $from.parent.textBetween(0, $from.parent.content.size, undefined, (leaf) => (leaf.type === fluidSchema.nodes.hard_break ? "\v" : "\ufffc"));
+  const before = /(?:\r?\n|\v)$/.exec(text.slice(0, from))?.[0].length ?? 0;
+  const spaces = empty && /^[ \t]+$/.test(text.slice(to));
+  const after = spaces ? text.length - to : /^(?:\r?\n|\v)/.exec(text.slice(to))?.[0].length ?? 0;
+  if (!before && !after) return false;
+  // With nothing else on one side there are not two lines to part.
+  if (empty && (!text.slice(0, from - before).trim() || (!spaces && !text.slice(to + after).trim()))) return false;
+  const interim = state.apply(state.tr.delete(start + from - before, start + to + after));
+  return split(interim, dispatch && ((next) => {
+    const tr = state.tr;
+    for (const step of changeTo(state.doc, next.doc).steps) tr.step(step);
+    dispatch(tr.setSelection(TextSelection.create(tr.doc, next.selection.head)).scrollIntoView());
+  }), view);
+};
+
+/** The paragraph at the caret as a heading. A heading is one line of the note, so line breaks in its text become spaces. */
+export const headingFrom = (level: number): Command => (state, dispatch) =>
+  setBlockType(fluidSchema.nodes.heading, { level })(state, dispatch && ((tr) => {
+    const { $head } = tr.selection;
+    const text = $head.parent.textBetween(0, $head.parent.content.size, undefined, (leaf) => (leaf.type === fluidSchema.nodes.hard_break ? "\n" : "\ufffc"));
+    for (const match of [...text.matchAll(/[ \t]*\r?\n[ \t]*/g)].reverse()) {
+      const from = $head.start() + match.index, to = from + match[0].length;
+      const after = tr.doc.resolve(to).nodeAfter?.marks ?? [];
+      const marks = (tr.doc.resolve(from).nodeBefore?.marks ?? []).filter((mark) => mark.isInSet(after));
+      tr.replaceWith(from, to, fluidSchema.text(" ", marks));
+    }
+    dispatch(tr);
+  }));
 
 /**
  * Whether Markdown can write the empty paragraphs between a note's blocks:
@@ -343,17 +415,169 @@ export function holdsEmptyParagraphs(doc: PMNode): boolean {
   return run <= (run === doc.childCount ? 1 : 2);
 }
 
+const isEmptyLine = (node: PMNode | null | undefined) =>
+  node?.type === fluidSchema.nodes.paragraph && !node.content.size;
+
 /**
  * `command`, except where its change would leave empty paragraphs side by
- * side that Markdown cannot write (`holdsEmptyParagraphs`), such as Enter on
- * an empty line Enter made between two blocks: there it does nothing, and the
- * caret stays where it is, instead of an edit that would be refused.
+ * side that Markdown cannot write (`holdsEmptyParagraphs`). Where the line it
+ * would make is there already, just below the caret's (Enter at the end of a
+ * heading with an empty line under it, or out of a list above one), the
+ * caret goes to that line. On an empty line it makes one more, which the
+ * editor holds until text is typed on it (`awaitsText`). Where text would not
+ * make that line one Markdown can write either, it does nothing, instead of
+ * an edit that would be refused.
  */
 export function keepingEmptyParagraphs(command: Command): Command {
   return (state, dispatch, view) => {
     let made: Transaction | undefined;
     if (!command(state, dispatch && ((tr) => (made = tr)), view)) return false;
-    if (made && dispatch && (holdsEmptyParagraphs(made.doc) || !holdsEmptyParagraphs(state.doc))) dispatch(made);
+    if (!made || !dispatch) return true;
+    const { $from, empty } = made.selection;
+    if (holdsEmptyParagraphs(made.doc)) dispatch(made);
+    else if (!empty || $from.depth !== 1 || !isEmptyLine($from.parent)) {
+      // An edit away from the empty lines, in a document that has too many already.
+      if (!holdsEmptyParagraphs(state.doc)) dispatch(made);
+    } else if (isEmptyLine(made.doc.nodeAt($from.after()))) {
+      // The line the command made and the one there already are the same: one stays.
+      const doc = new Transform(made.doc).delete($from.after(), $from.after() + 2).doc;
+      if (!holdsEmptyParagraphs(doc)) return true;
+      const tr = state.tr;
+      for (const step of changeTo(state.doc, doc).steps) tr.step(step);
+      dispatch(tr.setSelection(TextSelection.create(tr.doc, $from.pos)).scrollIntoView());
+    } else if (holdsEmptyParagraphs(new Transform(made.doc).insert($from.pos, fluidSchema.text("x")).doc)) dispatch(made);
     return true;
   };
 }
+
+/**
+ * Backspace (-1) or Delete (1) on an empty line between the note's blocks
+ * takes the line out, with the caret at the end of the block above or the
+ * start of the one below, or an island or divider there selected. Delete at
+ * the end of the block above an empty line takes that line out too. The base
+ * commands do so beside a paragraph, but would make the line an item of a
+ * list above it or part of a quote there, and would take a list item or a
+ * quote below it apart.
+ */
+export const removeEmptyLine =
+  (direction: -1 | 1): Command =>
+  (state, dispatch) => {
+    const { $from, empty } = state.selection;
+    if (!empty || !$from.depth) return false;
+    const index = $from.index(0);
+    if ($from.depth === 1 && isEmptyLine($from.parent)) {
+      const beside = index + direction;
+      if (beside < 0 || beside >= state.doc.childCount) return false;
+      if (!dispatch) return true;
+      const at = $from.before();
+      const tr = state.tr.delete(at, $from.after());
+      const selection = Selection.findFrom(tr.doc.resolve(at), direction);
+      dispatch((selection ? tr.setSelection(selection) : tr).scrollIntoView());
+      return true;
+    }
+    // At the very end of the block: of its last line, in a list or a quote.
+    const end = $from.after(1);
+    if (direction < 0 || end - $from.pos !== $from.depth || !isEmptyLine(state.doc.maybeChild(index + 1))) return false;
+    dispatch?.(state.tr.delete(end, end + 2).scrollIntoView());
+    return true;
+  };
+
+/**
+ * Backspace (-1) at the start of a block just after an island, or Delete (1)
+ * at the end of one just before it, selects the island. The base commands
+ * would delete it, which the note's rendered view refuses.
+ */
+export const selectIsland =
+  (direction: -1 | 1): Command =>
+  (state, dispatch) => {
+    const { $from, empty } = state.selection;
+    if (!empty || !$from.parent.isTextblock || !$from.depth) return false;
+    if ($from.parentOffset !== (direction < 0 ? 0 : $from.parent.content.size)) return false;
+    const at = direction < 0 ? $from.before() : $from.after();
+    const $at = state.doc.resolve(at);
+    const island = direction < 0 ? $at.nodeBefore : $at.nodeAfter;
+    if (island?.type !== fluidSchema.nodes.object) return false;
+    dispatch?.(state.tr.setSelection(NodeSelection.create(state.doc, direction < 0 ? at - island.nodeSize : at)).scrollIntoView());
+    return true;
+  };
+
+/**
+ * Backspace or Delete with an island selected (a drawing, a table, a
+ * component, a picture) takes it out of the note. The step's metadata
+ * `removesIsland` says so, as no other edit may lose one: the place between
+ * the note's blocks where it was, or -1 for one among words. An island in a
+ * list or a quote stays.
+ */
+export const removeIsland: Command = ({ selection, doc, tr }, dispatch) => {
+  const { object, inline_object, paragraph } = fluidSchema.nodes;
+  if (!(selection instanceof NodeSelection)) return false;
+  const { $from, node, from, to } = selection;
+  if (node.type !== object && node.type !== inline_object) return false;
+  if ($from.depth !== (node.type === object ? 0 : 1)) return false;
+  // A picture alone in its paragraph is the whole block.
+  const block = node.type === object ? { from, to } : $from.parent.childCount === 1 ? { from: $from.before(), to: $from.after() } : null;
+  if (!block) dispatch?.(tr.delete(from, to).setMeta("removesIsland", -1).scrollIntoView());
+  else {
+    if (doc.childCount === 1) tr.replaceWith(block.from, block.to, paragraph.create());
+    else tr.delete(block.from, block.to);
+    dispatch?.(tr.setMeta("removesIsland", block.from).scrollIntoView());
+  }
+  return true;
+};
+
+/**
+ * Backspace in an empty heading, or at the start of a heading with nothing
+ * above it, makes it a paragraph: the way back from a "#" typed by mistake.
+ * At the start of any other heading it joins the block above, as ever.
+ */
+export const headingBackspace: Command = (state, dispatch, view) => {
+  const { $from, empty } = state.selection;
+  if (!empty || $from.parent.type !== fluidSchema.nodes.heading || $from.parentOffset) return false;
+  if ($from.parent.content.size && $from.pos > 1) return false;
+  return setBlockType(fluidSchema.nodes.paragraph)(state, dispatch, view);
+};
+
+/**
+ * Enter on an empty item in the middle of a nested list moves it out a level
+ * (`liftItem`). The base command would leave an empty paragraph between two
+ * lists in the item above, which Markdown cannot write.
+ */
+export const emptyNestedItemEnter: Command = (state, dispatch, view) => {
+  const { $from, empty } = state.selection;
+  const { list_item } = fluidSchema.nodes;
+  if (!empty || $from.depth < 5 || !isEmptyLine($from.parent)) return false;
+  if ($from.node(-1).type !== list_item || $from.node(-1).childCount !== 1 || $from.node(-3).type !== list_item) return false;
+  if ($from.index(-2) === $from.node(-2).childCount - 1) return false;
+  return liftItem(state, dispatch, view);
+};
+
+/**
+ * Whether the caret is in an empty paragraph Markdown has no form for: one
+ * among other blocks in a quote; one in a list item anywhere but on its
+ * marker's line, or on that line with a paragraph after it; or one more
+ * beside another at the note's top level than blank lines can hold. The
+ * editor shows it, and does not send it until text is typed in it
+ * (fluidEditor.ts).
+ */
+export function awaitsText({ doc, selection }: { doc: PMNode; selection: Selection }): boolean {
+  if (!selection.empty || selection.$from.doc !== doc) return false;
+  const { $from } = selection;
+  if (!$from.depth || !isEmptyLine($from.parent)) return false;
+  if ($from.depth === 1) return !holdsEmptyParagraphs(doc);
+  const holder = $from.node(-1);
+  if (holder.childCount === 1) return false;
+  if (holder.type !== fluidSchema.nodes.list_item) return true;
+  return $from.index(-1) > 0 || holder.child(1).type === fluidSchema.nodes.paragraph;
+}
+
+/** Whether `doc` is `base` with only empty lines, or spaces and line breaks, added between its blocks. */
+export function addsOnlyEmptyLines(base: PMNode, doc: PMNode): boolean {
+  let kept = 0;
+  for (let i = 0; i < doc.childCount; i++) {
+    const block = doc.child(i);
+    if (kept < base.childCount && block.eq(base.child(kept))) kept++;
+    else if (block.type !== fluidSchema.nodes.paragraph || /\S/.test(block.textBetween(0, block.content.size, undefined, (leaf) => (leaf.type === fluidSchema.nodes.hard_break ? "\n" : "*")))) return false;
+  }
+  return kept === base.childCount;
+}
+
