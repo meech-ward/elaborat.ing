@@ -332,8 +332,12 @@ refuses only when typed text could not reach the server. A project's download
 asks for them too (`openVersions.ts`), and says how many open notes still have
 text that is in no version, such as a private draft.
 
-An image put in a live note is on this device until Save, as in any note: until
-then others see its place without a picture.
+In Live, a picture is stored as soon as it is in the text
+(`src/features/workbench/useLiveImages.ts`), so others have it as soon as it is
+uploaded. In the other modes it goes with Save, as the words do. A picture
+without a name of its own (`image.png`, which browsers call every pasted one)
+gets one with part of its id: two people who paste at once each have theirs.
+What the server refuses is said above the file list, and the text goes on.
 
 ## The client library
 

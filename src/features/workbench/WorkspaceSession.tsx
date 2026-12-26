@@ -24,6 +24,7 @@ import { EmbeddedNoteView, NoteView, type LiveNoteProps } from "./NoteView";
 import { LiveNotice, liveReadOnly, liveStatus } from "./LiveNotice";
 import { useComponentText, useLiveComponents } from "./liveComponents";
 import { useLiveNote } from "@/features/collaboration/useLiveNote";
+import { liveImageName, useLiveImages } from "./useLiveImages";
 import type { LiveTextView } from "@/features/collaboration/binding";
 import type { TypedEdit } from "@/lib/documentStore";
 import { codeOf } from "@/features/rendered/offer";
@@ -623,7 +624,8 @@ export function WorkspaceSession({
       for (const choice of choices) {
         if (choice.prepared) {
           const image = choice.prepared;
-          const stem = image.name.normalize("NFC").replace(/\.[^.]+$/, "").replace(/[\\/:\u0000-\u001f\u007f]/g, "_").replace(/^\.+/, "").slice(0, 100) || "image";
+          const named = image.name.normalize("NFC").replace(/\.[^.]+$/, "").replace(/[\\/:\u0000-\u001f\u007f]/g, "_").replace(/^\.+/, "").slice(0, 100) || "image";
+          const stem = binding ? liveImageName(named, image.asset.id) : named;
           const extension = imageExtension(image.asset.media_type);
           let path = `images/${stem}.${extension}`, number = 2;
           while (taken.has(path)) path = `images/${stem}-${number++}.${extension}`;
@@ -653,6 +655,7 @@ export function WorkspaceSession({
       if (!selected.length || !await imageRequest.commit(selected)) throw new Error("The document changed while choosing images. Insert them again at the new position.");
       committed = true;
       await persistDraft();
+      await storeLiveImages();
       await refreshList();
     } catch (error) {
       // A rejected insertion never leaves new image files in the explorer.
@@ -1427,6 +1430,8 @@ export function WorkspaceSession({
     }
     return imagePaths;
   }, [client, store]);
+
+  const storeLiveImages = useLiveImages({ live, client, images: useCallback(() => newImages(initial.path, store.snapshot().text), [initial.path, newImages, store]), stored: setSaveFailure });
 
   /** Save the open file as its next version, or over the version `overwrite` someone else saved. */
   const doWrite = useCallback(

@@ -50,7 +50,7 @@ import { LiteralField } from './LiteralField';
 import { islandKeys, type IslandKey } from './islandKeys';
 import { isReadOnly, isShownOnly, setReadOnly, subscribeReadOnly, useReadOnly } from './readOnly';
 import {SavedFocusLease} from './savedFocusHandoff';
-import { captureReadingPosition, holdPlace, holdReadingPlace, restoreReadingPosition } from './readingPosition';
+import { captureReadingPosition, holdPlace, holdReadingPlace, restoreReadingPosition, mapReadingAnchor, readingAnchor } from './readingPosition';
 import { CodeFence } from '../features/rendered/codeFence';
 import { LAZY_CHART_COMPONENTS } from './lazyCharts';
 import {withExportSignal} from './withExportSignal';
@@ -748,6 +748,22 @@ function shownBlockAt(event: globalThis.MouseEvent | ClipboardEvent | DragEvent)
   return position.depth ? position.before(1) : position.pos;
 }
 /** For Insert block's Paragraph: an empty line after the block at `position` of the note, or above the note for -1. */
+/**
+ * Follows the top-level block at `position` while others change the note
+ * around it, for a menu or a dialog that puts something after it: where it is
+ * now, or the block at its place when it went. Null when the note has none.
+ */
+function followBlock(position: number): () => number | null {
+  if (position < 0 || !fluidEditor) return () => position;
+  let anchor = readingAnchor(fluidEditor.view.state.doc, fluidEditor.onScreen(position));
+  return () => {
+    const { doc } = fluidEditor!.view.state;
+    if (doc !== anchor.doc) anchor = readingAnchor(doc, mapReadingAnchor(anchor, doc));
+    const at = doc.resolve(anchor.position);
+    const block = at.depth ? at.before(1) : at.nodeAfter ? at.pos : at.nodeBefore ? at.pos - at.nodeBefore.nodeSize : null;
+    return block === null ? null : fluidEditor!.blockInNote(block);
+  };
+}
 function openLineAfter(position: number): boolean {
   if (!fluidEditor) return false;
   fluidEditor.closeLine();
@@ -1115,7 +1131,7 @@ async function renderDocument(pending: PendingRender): Promise<void> {
       root.render(
         <StrictMode>
           <DocumentBody key={`${bodyScope}:${bodyGeneration}`} content={Content} />
-          <BlockPicker blockPositionAt={blockPositionAt} insertionPosition={insertionPosition} openLine={openLineAfter} />
+          <BlockPicker blockPositionAt={blockPositionAt} follow={followBlock} insertionPosition={insertionPosition} openLine={openLineAfter} />
         </StrictMode>,
       );
       });
