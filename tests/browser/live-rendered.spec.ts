@@ -137,6 +137,20 @@ for (const slowed of [1, 4]) for (const [name, { at, enter }] of Object.entries(
     expect(errors).toEqual([])
   })
 
+/** Whether the caret is behind all the text of its paragraph, cell or line of code. */
+const atEnd = (page: Page) => frameOf(page).locator("body").evaluate(() => {
+  const element = document.activeElement
+  if (element instanceof HTMLTextAreaElement) return /^(?:\n|$)/.test(element.value.slice(element.selectionStart))
+  const selection = document.getSelection()!
+  const node = selection.focusNode
+  const block = (node instanceof Element ? node : node?.parentElement)?.closest("p, td, h1, [contenteditable]")
+  if (!node || !block) return false
+  const rest = document.createRange()
+  rest.selectNodeContents(block)
+  rest.setStart(node, selection.focusOffset)
+  return rest.toString().trim() === ""
+})
+
 for (const seed of [1, 2])
   test(`both edit at random, and every letter of both is in the note once (${seed})`, async ({ page }) => {
     test.setTimeout(60_000 + SECONDS * 3000)
@@ -164,7 +178,8 @@ for (const seed of [1, 2])
           const from = text.indexOf(letter)
           others([{ from, to: from + 1, insert: "" }])
         } else if (kind < 8) {
-          const from = text.indexOf("LAST")
+          // Before the last paragraph, whose own words can have letters between them by now.
+          const from = text.trimEnd().lastIndexOf("\n\n") + 2
           others([{ from, to: from, insert: `NEW ${letters(2)}.\n\n` }])
         } else if (kind < 9) {
           const from = text.indexOf("\n", text.indexOf("| - |")) + 1
@@ -193,6 +208,8 @@ for (const seed of [1, 2])
       // It can move or go as it is clicked: the keys then go where the caret is.
       if (count && !(place === 6 && await codeEditor(page).count())) await field.nth(random(count)).click({ timeout: 2000 }).catch(() => {})
       await press(page, "End")
+      // In a paragraph of several lines that is the end of a line, maybe in the middle of a word.
+      if (!await atEnd(page)) continue
       for (let bursts = 1 + random(4); bursts > 0; bursts--) {
         await page.keyboard.type(word(), { delay: random(90) })
         const then = random(6)
@@ -350,6 +367,44 @@ test.describe("typed while someone else writes", () => {
     expect(await source(page)).toBe("ABOVE. FIRST.\n\nMORE THEabc LINE.\n")
   })
 
+  test("newer text the view took goes on from there, with an even newer one on its way", async ({ page }) => {
+    await openHarness(page)
+    await open(page, "FIRST.\n\nTHE LINE.\n")
+    await clickAt(page, "THE LINE", 8)
+    // The page hears late that the view took the first one, and has made another for the same text by then.
+    await page.evaluate(() => { window.transactionGate = { enabled: true, everything: true, held: [] } })
+    await others(page, "ONE ", "FIRST")
+    await expect(editor(page)).toContainText("ONE FIRST.")
+    await others(page, "TWO ", "FIRST")
+    await page.waitForTimeout(800)
+    await page.keyboard.type("abc")
+    await releaseTransactions(page)
+    await page.keyboard.type("def")
+    await allShown(page)
+    expect(await source(page)).toBe("ONE TWO FIRST.\n\nTHE LINEabcdef.\n")
+    await expect(editor(page)).toContainText("ONE TWO FIRST.")
+  })
+
+  test("a long note shows what others write to someone who types without a pause", async ({ page }) => {
+    test.setTimeout(120_000)
+    await openHarness(page)
+    await open(page, `THE LINE.\n\n${Array.from({ length: 600 }, (_, index) => `PARAGRAPH ${index} OF A LONG NOTE.`).join("\n\n")}\n`)
+    await clickAt(page, "THE LINE", 8)
+    // The text is asked for between keys, never waited for: a wait would be a pause.
+    let typed = "", seen = -1
+    const text = letters(400)
+    for (let index = 0; index < text.length && (seen < 0 || index < seen + 10); index++) {
+      if (index === 10) await others(page, "NEWS ", "PARAGRAPH 1 ")
+      await page.keyboard.press(text[index])
+      typed += text[index]
+      if (seen < 0 && (await shown(page)).includes("NEWS ")) seen = index
+      await page.waitForTimeout(80)
+    }
+    expect(seen, "shown while the person typed").toBeGreaterThan(0)
+    await allShown(page)
+    expect(await source(page)).toContain(`THE LINE${typed}.`)
+  })
+
   test("undo and redo take back only the person's own, and typing goes on where they left it", async ({ page }) => {
     await openHarness(page)
     await open(page, "FIRST.\n\nTHE LINE.\n\nLAST.\n")
@@ -504,6 +559,33 @@ test.describe("what the view shows", () => {
     await expect(notice).toHaveCount(0)
     await allShown(page)
     await expect(editor(page)).toContainText("FIXED.")
+  })
+
+  test("a note with components of its own takes others' words, and their components, without stopping the person", async ({ page }) => {
+    await openHarness(page)
+    await page.evaluate(() => window.renderedHarness.prepareModules({
+      "one.mdx": "export const One = () => <button>FROM ONE</button>",
+      "two.mdx": "export const Two = () => <button>FROM TWO</button>",
+    }, false))
+    await open(page, "import {One} from 'workspace:one.mdx'\n\nTHE LINE.\n\n<One />\n\nLAST {1 + 1}.\n")
+    await expect(frameOf(page).getByText("FROM ONE")).toBeVisible()
+    await frameOf(page).getByText("FROM ONE").evaluate((element) => { element.dataset.kept = "yes" })
+    await clickAt(page, "THE LINE", 8)
+    const typed = letters(60)
+    for (let index = 0; index < typed.length; index++) {
+      // A component stays the one that was there until the note's own code changes.
+      if (index === 29) expect(await frameOf(page).getByText("FROM ONE").evaluate((element) => element.dataset.kept)).toBe("yes")
+      if (index === 30) await page.evaluate(() => window.renderedHarness.othersWrite(window.renderedHarness.liveText()
+        .replace("one.mdx'\n", "one.mdx'\nimport {Two} from 'workspace:two.mdx'\n\n<Two />\n")))
+      else if (index % 5 === 0) await others(page, `X${index} `, "THE LINE")
+      await page.keyboard.press(typed[index])
+      await page.waitForTimeout(60)
+    }
+    await expect(frameOf(page).getByText("FROM TWO")).toBeVisible()
+    await expect(editor(page)).toContainText(`THE LINE${typed}.`)
+    await page.keyboard.type("END")
+    await allShown(page)
+    expect(await source(page)).toContain(`THE LINE${typed}END.`)
   })
 
   test("a hidden view shows the newest text when it is shown again", async ({ page }) => {

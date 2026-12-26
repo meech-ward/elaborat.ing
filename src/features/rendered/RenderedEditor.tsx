@@ -485,9 +485,9 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     active = true,
     documentId,
     componentFileId, documentPath = 'note.mdx',
-    componentEnvironment,
+    componentEnvironment: givenEnvironment,
     componentError,
-    componentPending,
+    componentPending: givenPending,
     onHistory,
     incoming = null,
     onIncoming,
@@ -518,6 +518,12 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     onPlaceShown,
     apiRef,
   } = props;
+  // Newer text the frame took came with its environment, which is the
+  // document's until the app has another one: it is not checked again.
+  const [offered, setOffered] = useState<{ environment: ComponentEnvironment; given: ComponentEnvironment | undefined } | null>(null);
+  const ownEnvironment = offered?.given === givenEnvironment ? offered?.environment : undefined;
+  const componentEnvironment = ownEnvironment ?? givenEnvironment;
+  const componentPending = ownEnvironment ? false : givenPending;
   // The paths by what they are: a host can pass a new array of the same
   // paths on every render, and the frame is sent them only when they change.
   const availablePathsKey = availableResourcePathsProp ? JSON.stringify(availableResourcePathsProp.filter(path => path !== documentPath)) : null;
@@ -1578,7 +1584,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     document, exposed, componentEnvironment, allowedResourcePaths, availableResourcePaths, documentId, documentPath, externalFrame,
     onActivity, onContentHeight, onEditResource, onError, onHistory, onInsertImage, onPatch, onPendingChange,
     onReadImage, onShown, rejectPendingDraft, readOnly: readOnly || !currentProjectionReady, currentPresentationRevision, resources,
-    incoming, onIncoming, readyTick, viewOnly: readOnly,
+    incoming, onIncoming, readyTick, viewOnly: readOnly, givenEnvironment,
   };
   const latest = useRef(handlerProps);
   const historyTimer = useRef(0);
@@ -1591,7 +1597,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
       const {
         document, exposed, componentEnvironment, allowedResourcePaths, availableResourcePaths, documentId, documentPath, externalFrame,
         onActivity, onContentHeight, onEditResource, onError, onHistory, onInsertImage, onPatch, onPendingChange,
-        onReadImage, onShown, rejectPendingDraft, currentPresentationRevision, resources, onIncoming, readyTick,
+        onReadImage, onShown, rejectPendingDraft, currentPresentationRevision, resources, onIncoming, readyTick, givenEnvironment,
       } = latest.current;
       // Undo and redo step through Source's own history, not a place in the
       // frame's document, so each one counts: also while the note the last
@@ -1705,6 +1711,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         if (!latest.current.viewOnly) rememberCode(ownCode, projection);
         flushSync(() => {
           setExposed(projection);
+          setOffered(givenEnvironment ? { environment: projection.components, given: givenEnvironment } : null);
           onIncoming?.(incoming);
         });
         latest.current.onShown?.();

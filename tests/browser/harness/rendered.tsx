@@ -146,7 +146,8 @@ function App() {
   useLayoutEffect(() => {
     window.dispatchEvent(new Event("rendered-harness-document-mounted"))
   }, [docId])
-  const components = useComponentEnvironment(snapshot.text, componentsEnabled && snapshot.format === 'mdx', loadModule, componentGeneration, undefined, docId)
+  // A live note's view shows its text already: it typed it, or took it.
+  const components = useComponentEnvironment(snapshot.text, componentsEnabled && snapshot.format === 'mdx', loadModule, componentGeneration, undefined, docId, live !== null)
   useEffect(() => {
     componentPreparation = {catalog:components.catalog?.map(component => component.name) ?? [],pending:Boolean(components.pending),error:components.error ?? null,
       hasEnvironment:components.environment !== undefined,currentEnvironment:components.environment?.source === snapshot.text};
