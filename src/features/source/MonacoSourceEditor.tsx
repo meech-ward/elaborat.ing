@@ -93,15 +93,15 @@ type SuggestController = monaco.editor.IEditorContribution & {
 };
 const suggestions = (editor: monaco.editor.IStandaloneCodeEditor) => editor.getContribution<SuggestController>("editor.contrib.suggestController");
 
-/** An open suggestion list counts as composing. */
-function suggesting(editor: monaco.editor.IStandaloneCodeEditor, composition: ReturnType<typeof watchComposition>): monaco.IDisposable {
+/** An open suggestion list counts as composing. One that closes ends nothing while text is still `composed`. */
+function suggesting(editor: monaco.editor.IStandaloneCodeEditor, composition: ReturnType<typeof watchComposition>, composed: () => boolean): monaco.IDisposable {
   const model = suggestions(editor)?.model;
   const listeners = model && [
     model.onDidSuggest(({ completionModel }) => {
       if (completionModel.items.length) composition.active();
     }),
     model.onDidCancel(({ retrigger }) => {
-      if (!retrigger) composition.ended();
+      if (!retrigger && !composed()) composition.ended();
     }),
   ];
   return { dispose: () => listeners?.forEach((listener) => listener.dispose()) };
@@ -586,7 +586,7 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
       composition,
       // A list to choose from is no moment for others' changes either: they
       // would close it, or move what is chosen under the person's hand.
-      ...(live.current.onComposing ? [suggesting(editor, composition)] : []),
+      ...(live.current.onComposing ? [suggesting(editor, composition, () => composing)] : []),
       editor.onDidFocusEditorText(() => {
         renderedGroup = undefined;
         editor.pushUndoStop();

@@ -199,10 +199,13 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
           const before = update.startState.selection.main
           const after = update.state.selection.main
           const change = touchEdit(handoff.buffer.getValue(), update.state.doc.toString(), before, after)
-          const kind = update.transactions.map(t => t.annotation(Transaction.userEvent) ?? "").join("")
+          const event = update.transactions.map(t => t.annotation(Transaction.userEvent) ?? "").join("")
+          // Where the history is kept elsewhere, a composition is one step with what was typed before it.
+          const goesOn = Boolean(current.current.historyOwner) && event === "input.type.compose"
+          const kind = goesOn || (current.current.historyOwner && event === "input.type.compose.start") ? "input.type" : event
           // Group adjacent typing, but stop at selection moves or a pause.
           const now = performance.now()
-          const group = typing.current && typing.current.kind === kind && typing.current.head === before.head && typing.current.until > now && before.empty && after.empty ? typing.current.group : crypto.randomUUID()
+          const group = typing.current && typing.current.kind === kind && typing.current.head === before.head && (typing.current.until > now || goesOn) && before.empty && after.empty ? typing.current.group : crypto.randomUUID()
           typing.current = { kind, head: after.head, until: now + 1_000, group }
           handoff.api.applyExternalPatches([change.patch], { before: change.before, after: change.after, group })
         }),
