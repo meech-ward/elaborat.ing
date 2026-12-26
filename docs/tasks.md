@@ -909,9 +909,8 @@ matters.
   row, is refused whole. Fix the refusal first.
 - In a note's Rendered view, bold beside italics that end in punctuation, with
   no space between (`**a?***b*`), refuses some edits at the place they touch.
-- Enter at the end of a note whose source ends in a line break drops that line
-  break, and a line added above the first block leaves blank lines at the top.
-  Only Source shows it.
+- A line added above a note's first block leaves blank lines at the top of its
+  source. Only Source shows it.
 - After an image is inserted, and after a reload straight into Rendered, the
   workbench reads the pixels after the note's first render, so the picture
   still pushes the note down when they come: a whole render carries sizes
@@ -1013,8 +1012,9 @@ matters.
   an image in a line, Code goes on a web address and on wrapped text, an emoji
   goes beside bold text that ends in "!", and the empty line under a table takes
   a heading or a list. Shift+Enter and formatting keep a list's indentation and a
-  quote's markers on the next line. The first click into a note places the caret
-  also when the browser is late to report it; the caret went back to the top.
+  quote's markers on the next line. What is written at a note's end leaves no
+  blank line and keeps the last line break. The first click into a note places the
+  caret also when the browser is late to report it; the caret went back to the top.
   `fluidProjection.test.ts` covers the edits in md and mdx,
   `rendered-editing.spec.ts` the typing and the click.
 

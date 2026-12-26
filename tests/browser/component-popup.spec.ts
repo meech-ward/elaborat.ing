@@ -118,7 +118,7 @@ test.describe("in the harness", () => {
     await page.keyboard.type("wing is how")
     await expect(anyList(page)).toHaveCount(0)
     await settled(page)
-    expect(await source(page)).toBe("First.\n\n\n\\<Drawing is how")
+    expect(await source(page)).toBe("First.\n\n\\<Drawing is how\n")
     expect(await page.evaluate(() => window.frameMessages.filter((message) => message.kind === "shortcut").length)).toBe(0)
     // Without the "<" it is a new start.
     await press(page, "Backspace", "<Drawing is how".length)
@@ -388,7 +388,7 @@ test.describe("in the harness", () => {
     await expect(anyList(page)).toHaveCount(0)
     expect(await blocks(page)).toEqual(["First.", "<Drawing fl"])
     await page.keyboard.type("oor")
-    await expect.poll(() => source(page)).toBe("First.\n\n\n\\<Drawing floor")
+    await expect.poll(() => source(page)).toBe("First.\n\n\\<Drawing floor\n")
   })
 
   test("files that are still loading are said to be, and fill the open list when they come", async ({ page }) => {

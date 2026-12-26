@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "./fixtures.ts"
 import { fakeSupabase, person, signedIn } from "./fake-supabase.ts"
-import { accepted, clickAt, frameOf, load, openHarness, pasteText, press, releaseTransactions, revision, selection, source } from "./rendered-support.ts"
+import { accepted, clickAt, frameOf, holdSelection, load, openHarness, pasteText, press, releaseTransactions, revision, selection, source } from "./rendered-support.ts"
 import { APP_URL } from "./urls.ts"
 import { showView } from "./views.ts"
 
@@ -334,6 +334,21 @@ test.describe("in a note", () => {
         await page.keyboard.type("Typed after")
       }
       await expect.poll(async () => (await source(page)).trim(), { message: how }).toBe(written.trim())
+      await expect(refused(page)).toHaveCount(0)
+    }
+  })
+
+  test("after Select All and a click, only the place clicked gets what is typed, even when the click is reported late", async ({ page }) => {
+    const note = `First.\n\n${DRAWING}\n\n${TABLE}\n\nLast.\n`
+    for (const [key, left] of [["x", "Laxst."], ["Backspace", "Lst."], ["Enter", "La\n\nst."]] as const) {
+      await show(page, note)
+      await clickAt(page, "First.", 1)
+      await press(page, "ControlOrMeta+a")
+      const release = await holdSelection(page)
+      await clickAt(page, "Last.", 2)
+      await press(page, key)
+      await release()
+      await expect.poll(() => source(page), { message: key }).toBe(note.replace("Last.", left))
       await expect(refused(page)).toHaveCount(0)
     }
   })

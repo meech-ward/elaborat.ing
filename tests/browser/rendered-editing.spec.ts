@@ -5,6 +5,7 @@ import {
   clickAt,
   expectNoErrors,
   frameOf,
+  holdSelection,
   load,
   openHarness,
   paragraph,
@@ -344,27 +345,11 @@ test.describe("MDX documents", () => {
     await press(page, "ControlOrMeta+a")
     await press(page, "Backspace")
     await expect(page.getByText(`Edit not applied: ${PROTECTED}`)).toBeVisible()
-    const body = frameOf(page).locator("body")
-    await body.evaluate(() => {
-      const held = { on: true, any: false }
-      window.addEventListener(
-        "selectionchange",
-        (event) => {
-          if (!held.on) return
-          held.any = true
-          event.stopPropagation()
-        },
-        true,
-      )
-      ;(window as unknown as { releaseSelection: () => void }).releaseSelection = () => {
-        held.on = false
-        if (held.any) document.dispatchEvent(new Event("selectionchange"))
-      }
-    })
+    const release = await holdSelection(page)
     await paragraph(page, /^After\.$/).click()
     await press(page, "End")
     await page.keyboard.type(" More")
-    await body.evaluate(() => (window as unknown as { releaseSelection: () => void }).releaseSelection())
+    await release()
     await expect.poll(() => source(page)).toBe(`${text} More`)
     await expect(page.getByText(/^Edit not applied:/)).toHaveCount(0)
   })

@@ -103,6 +103,31 @@ export const pasteText = (target: Locator, text: string) =>
     element.dispatchEvent(event)
   }, text)
 
+/**
+ * Hold back what tells the editor in the frame that the selection changed, as
+ * Chromium can until after the next keys, until the function it gives is called.
+ */
+export async function holdSelection(page: Page): Promise<() => Promise<void>> {
+  const body = frameOf(page).locator("body")
+  await body.evaluate(() => {
+    const held = { on: true, any: false }
+    window.addEventListener(
+      "selectionchange",
+      (event) => {
+        if (!held.on) return
+        held.any = true
+        event.stopPropagation()
+      },
+      true,
+    )
+    ;(window as unknown as { releaseSelection: () => void }).releaseSelection = () => {
+      held.on = false
+      if (held.any) document.dispatchEvent(new Event("selectionchange"))
+    }
+  })
+  return () => body.evaluate(() => (window as unknown as { releaseSelection: () => void }).releaseSelection())
+}
+
 /** Wait for the frame to acknowledge a revision newer than `mark` in the same session. */
 export async function accepted(page: Page, mark: Revision) {
   await page.waitForFunction(
