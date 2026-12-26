@@ -1,6 +1,7 @@
 import AxeBuilder from "./axe.ts"
 import { expect, test, type Page } from "./fixtures.ts"
 import { fakeSupabase, person, signedIn, type FakeSupabase } from "./fake-supabase.ts"
+import { holdStorage } from "./held-storage.ts"
 import { APP_URL } from "./urls.ts"
 
 // D2 diagrams in a project: D2 compiles in the browser, the source and its
@@ -410,4 +411,24 @@ test.describe("on a phone", () => {
     expect(results.violations.map((violation) => ({ id: violation.id, nodes: violation.nodes.map((node) => node.target) }))).toEqual([])
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true)
   })
+})
+
+test("Save pressed again while the first save is being stored saves the code typed meanwhile", async ({ page }) => {
+  const { fake, id } = await openProject(page, { "flow.d2": "a -> b\n" }, "flow.d2")
+  await compiled(page)
+  await expect(status(page)).toContainText("Saved flow.d2 and its generated files.")
+  await page.getByRole("group", { name: "Diagram view" }).getByRole("button", { name: "Code", exact: true }).click()
+  const code = page.locator(".monaco-editor:visible .view-lines").first()
+  await code.click()
+  await page.keyboard.press("ControlOrMeta+End")
+  await page.keyboard.type("first")
+  await expect(code).toContainText("first")
+  const release = await holdStorage(page)
+  await page.keyboard.press("ControlOrMeta+s")
+  await expect(status(page)).toContainText("Saving…")
+  await page.keyboard.type("second")
+  await expect(code).toContainText("firstsecond")
+  await page.keyboard.press("ControlOrMeta+s")
+  await release()
+  await expect.poll(() => fake.server.content(id, "flow.d2")).toBe("a -> b\nfirstsecond")
 })

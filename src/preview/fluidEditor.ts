@@ -1569,17 +1569,22 @@ export class FluidEditor {
     } else if (this.fence && !this.fence.sent) {
       // Every earlier edit is checked, so the parent has this paragraph too.
       this.fence.sent = true;
-      this.post({ kind: "fluid-pending", pending: false });
+      this.post({ kind: "fluid-pending", pending: true });
       const { pos, component } = this.fence;
       this.post(component ? { kind: "fluid-component", epoch: this.epoch, pos, ...component } : { kind: "fluid-code-fence", epoch: this.epoch, pos });
     } else if (this.historyPending.length) {
       const directions = this.historyPending;
       this.historyPending = [];
-      this.post({ kind: "fluid-pending", pending: false });
+      this.post({ kind: "fluid-pending", pending: this.keepsKeys });
       for (const direction of directions) this.post({ kind: "fluid-history", epoch: this.epoch, direction });
     } else {
-      this.post({ kind: "fluid-pending", pending: false });
+      this.post({ kind: "fluid-pending", pending: this.keepsKeys });
     }
+  }
+
+  /** A block is being made, or keys pressed meanwhile wait to be typed: what is saved now would be without them. */
+  private get keepsKeys(): boolean {
+    return this.fence !== null || this.codeTyped !== null || !!this.kept;
   }
 
   /**
@@ -1696,13 +1701,18 @@ export class FluidEditor {
         box.disabled = !this.view.editable;
     }
     this.post({ kind: "rendered" });
-    this.flush();
     if (!preserveSelection) this.kept = this.codeTyped = null;
     else if (made?.component) this.kept = made.typed;
     else if (made) this.codeTyped = made.typed;
     this.typeKept();
-    // The code block's editor opens as the page renders, which follows at once.
-    if (this.codeTyped !== null) window.setTimeout(() => this.typeUntakenCode());
+    // What was typed meanwhile is in its place before the parent hears that
+    // nothing waits here. A new code block's editor takes it as the page
+    // renders, which follows at once.
+    if (this.codeTyped === null) this.flush();
+    else window.setTimeout(() => {
+      this.typeUntakenCode();
+      this.flush();
+    });
   }
 
   /** The note revision the document on screen was rendered from. */

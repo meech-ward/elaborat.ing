@@ -137,8 +137,8 @@ export class SourceDraftStore {
     const region = pendingRegion(settled), draft = region && this.drafts.get(key(region));
     // Text still in its open field is not lost: it goes again once more is typed, or the field is left.
     const open = draft && !draft.cell && draft.focused;
-    if (open) draft.settled = settled.submittedValue;
-    else if (outcome === 'rejected') this.retain(settled.submittedValue, reason ?? 'Source refused the edit.');
+    if (draft) draft.settled = settled.submittedValue;
+    if (!open && outcome === 'rejected') this.retain(settled.submittedValue, reason ?? 'Source refused the edit.');
     if (draft && !open && draft.value === settled.submittedValue && (outcome === 'noop' || draft.cell))
       this.drafts.delete(key(draft));
     this.flight = null;
@@ -245,9 +245,9 @@ export class SourceDraftStore {
       else if (!this.drafts.has(key(region))) this.capture(region, accepted, region.baseline ?? accepted.baseline);
     }
     for (const { value, expected, reason } of this.interrupted.splice(0)) {
-      // It is in the note, or still in its open field, where the note is as it was.
+      // It is in the note, or still in its field, where the note is as it was, and goes again.
       const kept = regions.some(region => region.baseline === value) ||
-        [...this.drafts.values()].some(draft => draft.focused && draft.value === value && draft.expected === expected);
+        [...this.drafts.values()].some(draft => draft.value === value && draft.expected === expected);
       if (!kept) this.retain(value, reason);
     }
     const available = new Set(regions.map(key));
@@ -276,9 +276,9 @@ export class SourceDraftStore {
   }
 
   private reportPending(again = false) {
-    // Text in an open field is on its way too: it goes after a pause, with Save, or when the field is left.
+    // Text in a field is on its way too: it goes after a pause, with Save, or once the field is left.
     const pending = !!this.flight || !!this.pending.length || (this.takes !== 'none' &&
-      [...this.drafts.values()].some(draft => (draft.cell || draft.focused) && unsaved(draft) && draft.value !== draft.settled));
+      [...this.drafts.values()].some(draft => unsaved(draft) && draft.value !== draft.settled));
     if (pending !== this.reportedPending || again) this.pendingChanged(pending);
     this.reportedPending = pending;
   }
@@ -328,7 +328,8 @@ function regionOfElement(element: HTMLElement): DraftRegion | null {
   return expected !== undefined && Number.isInteger(from) && from >= 0 && Number.isInteger(to) && to >= from ? { from, to, expected } : null;
 }
 
-function selectionOf(element: HTMLElement): Pick<DraftValue, 'start' | 'end'> {
+/** Where the caret, or each end of the selection, is in the text of `element`. */
+export function selectionOf(element: HTMLElement): Pick<DraftValue, 'start' | 'end'> {
   if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement)
     return { start: element.selectionStart ?? 0, end: element.selectionEnd ?? 0 };
   const selection = window.getSelection();
@@ -445,7 +446,7 @@ export function startSourceDraft(region: DraftRegion, value: string, baseline: s
 }
 
 /** The place `offset` letters into `element`'s text. */
-function placeIn(element: HTMLElement, offset: number): [Node, number] {
+export function placeIn(element: HTMLElement, offset: number): [Node, number] {
   const texts = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
   let node = texts.nextNode(), left = offset;
   while (node && left > node.textContent!.length) {
@@ -508,16 +509,17 @@ export function settleSourceDraft(draftId: number, outcome: 'noop' | 'rejected',
 /** The render is on the page. `props`: the properties its components let the person change. */
 export function finishSourceDraftRender(props: readonly FieldRegion[] = []) {
   // A change made elsewhere: what is typed in a field still on screen is for
-  // this version of the note now, and what was on its way goes again.
-  const again = store.sendsAgain;
-  if (store.wasInterrupted) captureSourceDrafts();
+  // this version of the note now, and goes again, but for what is still being
+  // typed, unless some of that was on its way.
+  const interrupted = store.wasInterrupted, again = store.sendsAgain;
+  if (interrupted) captureSourceDrafts();
   const regions = [...props, ...codeRegions, ...[...document.querySelectorAll<HTMLElement>(selector)].flatMap(element => {
     const region = regionOfElement(element); return region ? [{ ...region, baseline: element.dataset.authoringValue }] : [];
   })];
   const split = store.takeSplit(regions);
   if (split && !restoreSplit(split)) store.lose(split);
   store.finishRender(regions);
-  if (again) sendOpenField();
+  if (interrupted) for (const element of document.querySelectorAll(selector)) if (again || element !== document.activeElement) sendField(element);
   renderRecoveryNotice();
   if (!store.busy) onIdle();
 }

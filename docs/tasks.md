@@ -1072,6 +1072,16 @@ matters.
   `rendered-every-key.spec.ts`, `rendered-undo.spec.ts` and
   `sourceDrafts.test.ts` cover it.
 
+- Undo and redo in a component's fields and code change nothing elsewhere in the
+  note, and work with the keyboard on a button or shown code. They take back
+  Tab, a line break and a paste there. A second Save while the first is on its
+  way counts, in drawings and diagrams too, and so does one right after Enter
+  makes a code block. A word composed in a title is stored once. The keyboard
+  stays on the next control when a component is made anew, and in a field whose
+  text someone else changes. "Load the saved version" asks about text still being
+  typed. `rendered-fields.spec.ts` covers it, with a second Save in
+  `drawing-editing.spec.ts` and `diagram-editing.spec.ts`.
+
 - A note opens in Rendered when a list or a quote wraps inline code onto another
   line, or a quote's wrapped line starts with an escaped ">". Before, it showed
   only an error. The reader finds where each wrapped line's text starts from what

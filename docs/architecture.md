@@ -1991,16 +1991,15 @@ for a window post as part of the click, but not its handler for a port
 message, so Safari blocked the new tab the app opened. The app takes those
 posts only from the frame's window and with the editor's session, which only
 the frame's first document was sent. Document actions and Save additionally
-require active user activation, and Save the current source revision; port
-messages cannot authorize them. A press that names what it is about (a link's
-address, the code to copy, a file, an embedded document, a comment thread)
-counts whatever the note's revision is by then: it often comes right after
-typing in a code block, while the version with that code is on its way to the
-frame. A file or embedded document must still be one the current source
-refers to. Save's key also goes over the port, and the app saves
-once both have arrived: the two ways have no common order, and only the port's
-comes after everything typed before it. The frame is given nothing a component
-in it could not already see. A frame that loads a second time has navigated
+require active user activation; port messages cannot authorize them. Save, and
+a press that names what it is about (a link's address, the code to copy, a
+file, an embedded document, a comment thread), counts whatever the note's
+revision is by then: it often comes right after typing in a code block, while
+the version with that code is on its way to the frame. A file or embedded
+document must still be one the current source refers to. Save's key also goes
+over the port, and the app saves once both have arrived: the two ways have no
+common order, and only the port's comes after everything typed before it. The
+frame is given nothing a component in it could not already see. A frame that loads a second time has navigated
 itself (a note's code, or a link): the app closes its port and puts a new
 frame in its place, or stops the preview, with a notice, when it happens
 again within seconds.
@@ -2571,12 +2570,25 @@ note's objects, each object on screen is the one that was in its place, whatever
 its source now is (`src/preview/islandKeys.ts`), and a note that is read-only
 only until its next version is ready keeps its fields open (`preparing`). What
 is typed meanwhile goes on in the new version. All the code typed in one stay in
-a block is one step to undo from outside it.
+a block is one step to undo from outside it. When the version was made by
+another change and the object is made anew, the keyboard goes back to the same
+place in it. Save pressed while a save is on its way saves again after it, in a
+drawing and a diagram too.
 
 **Decision: undo goes to what it changed.** The caret goes back to where the
 edit was made. When that was a drawing, a table or another block that holds no
 caret, or a line beside one that is gone again, the block is selected, and
 typing goes on after it. With nothing left to undo, the caret stays.
+
+**Decision: a field takes back its own typing, then the note goes on.** The
+browser has one undo history for the whole frame and does not say whose step is
+next, so past a field's own typing its undo would change text elsewhere, unseen
+by the note. In a cell, a component's text or property, or a code block's editor,
+undo is the browser's while that field has typing to take back, and the note's
+once its text is one it began with or sent. Redo goes back the same way. On a
+button or shown code both are always the note's (`src/preview/fieldHistory.ts`).
+What the app puts in a field for the person, such as Tab in code or a paste,
+goes in as typing does, so undo takes it back.
 
 **Decision: an underscore inside a word is a letter of it.** `MY_ENV_VAR` and
 addresses are typed as they are, by the same rule in the note's text and in a
