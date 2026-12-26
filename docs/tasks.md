@@ -754,6 +754,11 @@ See the scope for exact evidence and remaining host-specific checks.
   click, selects the paragraph, and the next letters replace it. With 700 ms
   before each click it passed 20 of 20. Have the test click somewhere else each
   time.
+- "code typed in a code block shows as unsaved, and a reload keeps it" in
+  `rendered-save-typed.spec.ts` fails some of the time in both browsers, also run
+  alone (6 of 20 in Firefox, December 26, 2026). "Unsaved changes" shows and a
+  reload right after it brings back the code without what was typed. Find out
+  whether the mark comes before the text is kept on the device.
 - "Wide drawings and diagrams" does not widen a project image on a line of its
   own. It needs a mark on those paragraphs from the renderer, not CSS alone.
 - A reader inside an embedded document loses their place when a reading
