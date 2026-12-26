@@ -747,6 +747,13 @@ See the scope for exact evidence and remaining host-specific checks.
   click on "item" had not moved the caret (7 of 20 runs). In
   `document-embeds.spec.ts`, "closing and reopening a moved child" finds no tab
   for the moved note (2 of 6). Find out whether a person can meet the first one.
+- "typing in Rendered and Source in turn shows no render error" in
+  `rendered-switching.spec.ts` fails some of the time in Firefox (December 26,
+  2026). The test clicks one spot of the note three times within half a second
+  each, with typing in Source between, so the editor takes the last for a triple
+  click, selects the paragraph, and the next letters replace it. With 700 ms
+  before each click it passed 20 of 20. Have the test click somewhere else each
+  time.
 - "Wide drawings and diagrams" does not widen a project image on a line of its
   own. It needs a mark on those paragraphs from the renderer, not CSS alone.
 - A reader inside an embedded document loses their place when a reading

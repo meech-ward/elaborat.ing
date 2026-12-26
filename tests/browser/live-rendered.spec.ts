@@ -820,6 +820,25 @@ test.describe("what the view shows", () => {
     expect(await source(page)).toContain(`THE LINE${typed}END.`)
   })
 
+  test("what is typed just before the view is hidden is not refused because someone else changed the note", async ({ page }) => {
+    await openHarness(page)
+    await open(page, "FIRST.\n\nTHE LINE.\n")
+    await clickAt(page, "THE LINE", 3)
+    // The page has not heard of the keys yet when the view is hidden.
+    await page.evaluate(() => { window.transactionGate = { enabled: true, everything: true, held: [] } })
+    await page.keyboard.type("abc")
+    await page.waitForFunction(() => window.transactionGate.held.some(({ data }) => (data as { kind: string }).kind === "fluid-transaction"))
+    await page.evaluate(() => window.renderedHarness.setActive(false))
+    await others(page, "ONE. ", "FIRST")
+    await page.waitForTimeout(500)
+    await releaseTransactions(page)
+    await allShown(page)
+    expect(await source(page)).toBe("ONE. FIRST.\n\nTHEabc LINE.\n")
+    await page.evaluate(() => window.renderedHarness.setActive(true))
+    await expect(editor(page)).toContainText("ONE. FIRST.")
+    await expect(editor(page)).toContainText("THEabc LINE.")
+  })
+
   test("a hidden view shows the newest text when it is shown again", async ({ page }) => {
     await openHarness(page)
     await open(page, "FIRST.\n\nTHE LINE.\n")

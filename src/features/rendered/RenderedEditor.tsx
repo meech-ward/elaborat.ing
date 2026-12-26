@@ -1082,6 +1082,21 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
    */
   const offers = useRef(new Map<number, Offer>());
   const newestOffer = useRef<Pick<Offer, "incoming" | "base" | "port"> | null>(null);
+  const finishAnswers = useRef<Array<(closed?: boolean) => void>>([]);
+  const finishEdits = useCallback(() => {
+    const port = portRef.current;
+    if (!port || !authority.current) return Promise.resolve(false);
+    return new Promise<boolean>((resolve) => {
+      const answer = (closed = false) => {
+        window.clearTimeout(timer);
+        finishAnswers.current = finishAnswers.current.filter((waiting) => waiting !== answer);
+        resolve(closed);
+      };
+      const timer = window.setTimeout(() => answer(), FINISH_WAIT_MS);
+      finishAnswers.current.push(answer);
+      port.postMessage({ kind: "finish-edits", session });
+    });
+  }, [session]);
   // The projection the frame took from an offer: it has it, so it is not sent.
   const takenByFrame = useRef<Offer | null>(null);
   // What took a projection's place, for a picture chosen for the text before it.
@@ -1108,12 +1123,24 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   // now. A text whose first view is still being made stays, or edits coming
   // faster than a view is made would leave the note blank.
   const nothingToType = compileError?.text === document.text || componentFailure !== undefined;
+  const live = onIncoming !== undefined;
+  // What was typed just before the view was hidden can still be on its way
+  // here, unannounced: the frame answers after it.
+  const [hiddenIsIdle, setHiddenIsIdle] = useState(false);
   useEffect(() => {
-    if (incoming && (nothingToType || !renderingNeeded && !pendingOwners.current.fluid && !pendingOwners.current.draft)) onIncoming?.(incoming);
-  }, [incoming, nothingToType, renderingNeeded, landed, onIncoming]);
+    if (!live || renderingNeeded) return;
+    let current = true;
+    void finishEdits().then(() => { if (current) setHiddenIsIdle(true); });
+    return () => {
+      current = false;
+      setHiddenIsIdle(false);
+    };
+  }, [live, renderingNeeded, finishEdits]);
+  useEffect(() => {
+    if (incoming && (nothingToType || hiddenIsIdle && !renderingNeeded && !pendingOwners.current.fluid && !pendingOwners.current.draft)) onIncoming?.(incoming);
+  }, [incoming, nothingToType, hiddenIsIdle, renderingNeeded, landed, onIncoming]);
   // One offer is projected at a time, and only the newest waits its turn.
   const projecting = useRef<{ next: (() => Promise<void>) | null } | null>(null);
-  const live = onIncoming !== undefined;
   // Since when newer text waits, or since the last that was taken.
   const waitingSince = useRef<number | null>(null);
   const waitsTooLong = () => waitingSince.current !== null && performance.now() - waitingSince.current > OFFER_WAITS_MS;
@@ -1477,7 +1504,6 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   }, [componentFileId, externalFrame, readyTick, session, active]);
   // The frame's answer to the place request being waited for.
   const placeAnswer = useRef<((found: FramePlace | null) => void) | null>(null);
-  const finishAnswers = useRef<Array<(closed?: boolean) => void>>([]);
   useEffect(() => {
     if (!apiRef) return;
     apiRef.current = {
@@ -1568,25 +1594,12 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           port.postMessage({ kind: "place-request", session });
         });
       },
-      finishEdits() {
-        const port = portRef.current;
-        if (!port || !authority.current) return Promise.resolve(false);
-        return new Promise((resolve) => {
-          const answer = (closed = false) => {
-            window.clearTimeout(timer);
-            finishAnswers.current = finishAnswers.current.filter((waiting) => waiting !== answer);
-            resolve(closed);
-          };
-          const timer = window.setTimeout(() => answer(), FINISH_WAIT_MS);
-          finishAnswers.current.push(answer);
-          port.postMessage({ kind: "finish-edits", session });
-        });
-      },
+      finishEdits,
     };
     return () => {
       apiRef.current = null;
     };
-  }, [apiRef, session, externalFrame]);
+  }, [apiRef, session, externalFrame, finishEdits]);
 
   // What the port handler below checks the frame's messages against and acts
   // with, as of the latest render: the document with the projection on screen

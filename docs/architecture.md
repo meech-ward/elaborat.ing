@@ -2680,7 +2680,8 @@ Others see text in a component when it is saved, as before. Newer text that
 does not compile, or whose changed code is not checked yet, leaves the last one
 on screen to be edited, and after 3 seconds the view says so and offers Source.
 Undo still works there: what it did is offered alone (`undone` in
-`incoming.ts`). `tests/browser/live-rendered.spec.ts` counts every letter of
+`incoming.ts`). A hidden view takes newer text without its frame, once
+the frame has said that everything typed before was sent (`finish-edits`). `tests/browser/live-rendered.spec.ts` counts every letter of
 both sides.
 
 The caret stays with its words, not with their place, because a move is a
