@@ -438,6 +438,27 @@ test.describe("typed while someone else writes", () => {
     expect(mine(await source(page))).toBe("q")
   })
 
+  test("undo in a block just made from a typed fence takes back its code, then the block, and then the fence", async ({ page }) => {
+    await openHarness(page)
+    await open(page, "Top\n")
+    await clickAt(page, "Top", 1)
+    await press(page, "End")
+    await press(page, "Enter")
+    await page.keyboard.type("```js")
+    await press(page, "Enter")
+    await expect(frameOf(page).locator(".document-code textarea")).toBeFocused()
+    await page.keyboard.type("let a = 1")
+    await expect.poll(() => source(page)).toBe("Top\n\n```js\nlet a = 1\n```\n")
+    const fence = frameOf(page).locator("p").filter({ hasText: /^```js$/ })
+    for (let step = 0; step < 12 && !(await fence.isVisible()); step++) {
+      await press(page, "ControlOrMeta+z")
+      await page.waitForTimeout(300)
+    }
+    await expect(fence).toBeVisible()
+    await expect(frameOf(page).locator(".document-code textarea")).toHaveCount(0)
+    await allShown(page)
+  })
+
   test("a new line and a line break held for text go on in the newer text", async ({ page }) => {
     await openHarness(page)
     await open(page, "FIRST.\n\nTHE LINE.\n")

@@ -1078,7 +1078,8 @@ async function renderDocument(pending: PendingRender): Promise<void> {
       shownEpoch = projection.epoch;
       flushSync(() => {
       captureSourceDrafts();
-      const own = setSourceDraftContext(pending.session, pending.revision, takes, pending.authoring?.editAck, pending.slots);
+      const ack = pending.authoring?.editAck;
+      const own = setSourceDraftContext(pending.session, pending.revision, takes, ack && whole?.over && whole.selection ? { ...ack, undone: true } : ack, pending.slots);
       const ids = projection.islands.map(({ id }) => id);
       // Text typed in one of the note's objects: the others, and its own field, stay as they are.
       const typedIn = own === "text" && ids.length === shownIslands.length;

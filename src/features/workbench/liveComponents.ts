@@ -31,13 +31,14 @@ export function environmentFor({ approved }: Pick<LiveComponents, "approved">, t
 /**
  * The text a live note's components are made from: it changes only when the
  * note's code does, so words typed by anyone compile nothing. An ordinary
- * note's (`live` false) is the text itself.
+ * note's (`live` false) is the text itself, and so is one whose last check
+ * failed, since any words can put that right.
  */
-export function useComponentText(text: string, live: boolean): string {
+export function useComponentText(text: string, live: boolean, failed: boolean): string {
   const code = useMemo(() => (live ? codeOf(text) : null), [live, text]);
   const [last, setLast] = useState({ code, text });
   if (code === null) return text;
-  if (last.code === code) return last.text;
+  if (last.code === code && !(failed && last.text !== text)) return last.text;
   setLast({ code, text });
   return text;
 }
@@ -45,15 +46,17 @@ export function useComponentText(text: string, live: boolean): string {
 /**
  * Keeps what was checked for a live note's views. While newer code is checked,
  * or waits for this person to allow it, the text on screen keeps the code it
- * runs and can be edited. `scope` is the document and the reload its modules
- * were read for.
+ * runs and can be edited. Code that fails now, as when a module it uses was
+ * changed, does not run any more. `scope` is the document and the reload its
+ * modules were read for, `source` the text that was checked.
  */
-export function useLiveComponents(live: boolean, scope: string, checked: ComponentEnvironment | null, error: string | undefined, pending: boolean): LiveComponents {
+export function useLiveComponents(live: boolean, scope: string, source: string, checked: ComponentEnvironment | null, error: string | undefined, pending: boolean): LiveComponents {
   const [kept, setKept] = useState({ scope, approved: NONE });
   let { approved } = kept;
   if (live) {
     const known = kept.scope === scope ? kept.approved : NONE;
-    approved = !checked || known[0] === checked ? known : [checked, ...known.filter((other) => codeIn(other) !== codeIn(checked))].slice(0, KEPT);
+    const failed = error === undefined ? null : codeOf(source);
+    approved = failed !== null ? (known.some((other) => codeIn(other) === failed) ? known.filter((other) => codeIn(other) !== failed) : known) : !checked || known[0] === checked ? known : [checked, ...known.filter((other) => codeIn(other) !== codeIn(checked))].slice(0, KEPT);
     if (approved !== kept.approved || kept.scope !== scope) setKept({ scope, approved });
   }
   return useMemo(() => ({ approved, error, pending }), [approved, error, pending]);

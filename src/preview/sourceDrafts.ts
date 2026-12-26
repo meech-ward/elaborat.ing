@@ -7,8 +7,8 @@ export type DraftRegion = { from: number; to: number; expected: string };
 export type FieldRegion = DraftRegion & { baseline?: string };
 /** `saved`: the text as it is written, when that is not `value` (a table cell's outer spaces are on screen only, and half a number is not one yet). `number`: it is one. */
 export type DraftValue = { value: string; start: number; end: number; focused: boolean; saved?: string; number?: boolean };
-/** `others`: the changes are someone else's, taken while nothing typed here is on its way (`fluid.over`). */
-export type EditAck = { fromRevision: number; draftId?: number; patches: { from: number; to: number; insertLength: number }[]; others?: boolean };
+/** `others`: the changes are someone else's, taken while nothing typed here is on its way (`fluid.over`). `undone`: undo or redo asked for here made them. */
+export type EditAck = { fromRevision: number; draftId?: number; patches: { from: number; to: number; insertLength: number }[]; others?: boolean; undone?: boolean };
 export type DraftSlot = { index: number; element: string; supported: boolean };
 type RangeEdit = Extract<ChildMessage, { kind: 'prose-edit' | 'prop-edit' }>;
 type ComponentEdit = Extract<ChildMessage, { kind: 'component-value-edit' }>;
@@ -258,6 +258,8 @@ export class SourceDraftStore {
     if (chained && ack?.others && !this.busy) {
       const kept = new Map<string, Draft>();
       for (const draft of this.drafts.values()) {
+        // The keyboard goes where undo went, not back to a field with nothing in it that the note has not.
+        if (ack.undone && !unsaved(draft)) continue;
         const left = leftOf(draft, ack.patches);
         const region = left ? null : rebaseDraftRegion(draft, ack.patches);
         if (left) this.beside.push({ ...draft, ...left, typedAt: typedIn(draft, ack.patches) });
