@@ -618,3 +618,133 @@ test("words typed in a suggestion after it was sent without an answer are not ta
     expect(w.review().payload.suggestions.map(({ insert }) => insert)).toEqual(["thirty three"])
   }
 })
+const remoteOf = (person: Person) => (person.session as unknown as { remote: LiveReviewRemote }).remote
+test("words typed while a request is on its way are a change of the words they were typed in, not of newer ones in its answer", async () => {
+  const w = world(),
+    ada = new Person("ada", w, 60_000),
+    bob = new Person("bob", w, 60_000)
+  bob.suggest("word3b", "three small words")
+  await bob.session.keep()
+  await ada.session.keep()
+  bob.suggest("words", "terms")
+  await bob.session.keep()
+  // Ada stores something else. She still sees Bob's first words when she types, and his new ones come with the answer.
+  const remote = remoteOf(ada),
+    save = remote.save.bind(remote)
+  remote.save = async (...input) => {
+    remote.save = save
+    const review = await save(...input)
+    ada.suggest("three", "3")
+    return review
+  }
+  ada.suggest("word9b", "nine")
+  await ada.session.keep()
+  expect(ada.session.snapshot().kept).toBe(false)
+  await ada.session.keep()
+  expect(w.review().payload.suggestions.map(({ insert }) => insert)).toEqual(["3 small terms", "nine"])
+  expect(ada.session.snapshot().kept).toBe(true)
+})
+test("a suggestion typed over while a request is on its way does not take someone's newer words in it along", async () => {
+  const w = world(),
+    ada = new Person("ada", w, 60_000),
+    bob = new Person("bob", w, 60_000)
+  bob.suggest("word3b", "three")
+  await bob.session.keep()
+  await ada.session.keep()
+  bob.suggest("three", "three and a half")
+  await bob.session.keep()
+  const remote = remoteOf(ada),
+    save = remote.save.bind(remote)
+  remote.save = async (...input) => {
+    remote.save = save
+    const review = await save(...input)
+    // Back to the note's own words: her copy has no such suggestion now.
+    ada.suggest("three", "word3b")
+    return review
+  }
+  ada.suggest("word9b", "nine")
+  await ada.session.keep()
+  await ada.session.keep()
+  expect(w.review().payload.suggestions.map(({ insert }) => insert)).toEqual(["three and a half", "nine"])
+  expect(ada.session.snapshot().suggestions).toEqual(w.review().payload.suggestions)
+})
+test("words typed while the note is saved for them are remembered as sent", async () => {
+  const w = world(),
+    cat = new Person("cat", w, 60_000),
+    ada = new Person("ada", w, 60_000)
+  // The first suggestion of a note needs a saved version first. Cat goes on typing meanwhile.
+  const saved = cat.saved.bind(cat)
+  cat.saved = async () => {
+    cat.saved = saved
+    const version = await saved()
+    cat.suggest("word5b", "five")
+    return version
+  }
+  const remote = remoteOf(cat),
+    save = remote.save.bind(remote)
+  remote.save = async (...input) => {
+    remote.save = save
+    await save(...input)
+    throw new LiveReviewError("network", "lost")
+  }
+  cat.suggest("word3b", "three")
+  await cat.session.keep().catch(() => {})
+  cat.suggest("five", "5")
+  // Someone else is there first, so the next request is refused and looks again.
+  remote.save = async (...input) => {
+    remote.save = save
+    await ada.session.keep()
+    ada.suggest("word9b", "nine")
+    await ada.session.keep()
+    return save(...input)
+  }
+  await cat.session.keep()
+  expect(w.review().payload.suggestions.map(({ insert }) => insert)).toEqual(["three", "5", "nine"])
+})
+test("what a tab takes over from a closed one stays in the browser when someone types before it is on screen", async () => {
+  const browser = new Browser(),
+    entry = (insert: string): Unsent => ({ item: { id: insert, expected: "", insert, before: "", after: "" } }),
+    open = () => new UnsentSuggestions("scope", "file", browser.storage, browser.locks)
+  const old = open()
+  old.put({ suggestions: [entry("before")], choices: [] })
+  old.dispose()
+  const request = browser.locks.request.bind(browser.locks) as (...input: unknown[]) => Promise<unknown>
+  let next: UnsentSuggestions | null = null
+  const locks = {
+    request: async (...input: unknown[]) => {
+      const result = await request(...input)
+      next?.put({ suggestions: [entry("typed")], choices: [] })
+      return result
+    },
+  } as unknown as LockManager
+  next = new UnsentSuggestions("scope", "file", browser.storage, locks)
+  const taken = await next.take()
+  expect(taken.suggestions.map(({ item }) => item.insert)).toEqual(["before"])
+  expect(browser.kept.sort()).toEqual(["before", "typed"])
+  // On screen from here on, so the next list has all of it.
+  next.put({ suggestions: [entry("typed")], choices: [] })
+  expect(browser.kept).toEqual(["typed"])
+})
+test("words typed in a suggestion while the review loads are a change of the accepted words when it was accepted", async () => {
+  const w = world(),
+    ada = new Person("ada", w, 60_000),
+    cat = new Person("cat", w, 60_000)
+  cat.suggest("word3b", "word3b and more")
+  await cat.session.keep()
+  await ada.session.keep()
+  await ada.session.accept(null)
+  // The server is not asked about it: nothing of it was changed here when the question left.
+  const remote = remoteOf(cat),
+    load = remote.load.bind(remote)
+  remote.load = async (ids) => {
+    remote.load = load
+    const answer = await load(ids)
+    cat.suggest("and more", "and much more")
+    return answer
+  }
+  await cat.session.keep()
+  await ada.session.keep()
+  expect(w.review().payload.suggestions).toHaveLength(1)
+  await ada.session.accept(null)
+  expect(w.text().match(/word3b[^,]*/)![0]).toBe("word3b and much more")
+})

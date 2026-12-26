@@ -61,16 +61,18 @@ export function storedReview(
     written.filter(lone),
     stored.payload.base,
   )
-  const mine = new Set(written.map((item) => item.id)),
-    gone = new Set(removed),
+  const gone = new Set(removed),
+    before = new Map(stored.payload.suggestions.map((item) => [item.id, item])),
     waiting: Item[] = [...held, ...written.filter((item) => placed.displaced.some((lost) => lost.id === item.id))]
-  const suggestions = stored.payload.suggestions.filter((item) => !mine.has(item.id) && !gone.has(item.id))
-  for (const item of placed.suggestions) {
-    if (suggestions.some((other) => item.from <= other.to && other.from <= item.to) || stored.displaced.some((other) => other.id === item.id))
+  let suggestions = stored.payload.suggestions.filter((item) => !gone.has(item.id))
+  // New words for a stored suggestion take its place. When they have to wait, it stays as it is: others still see it.
+  for (const item of [...placed.suggestions].sort((a, b) => Number(before.has(b.id)) - Number(before.has(a.id)))) {
+    const others = suggestions.filter((other) => other.id !== item.id)
+    if (others.some((other) => item.from <= other.to && other.from <= item.to) || stored.displaced.some((other) => other.id === item.id))
       waiting.push(items(local).get(item.id)!)
     else {
-      const { sourceIds } = stored.payload.suggestions.find((other) => other.id === item.id) ?? {}
-      suggestions.push(sourceIds ? { ...item, sourceIds, edited: true } : item)
+      const { sourceIds } = before.get(item.id) ?? {}
+      suggestions = [...others, sourceIds ? { ...item, sourceIds, edited: true } : item]
     }
   }
   suggestions.sort((a, b) => a.from - b.from || a.to - b.to)
@@ -129,7 +131,12 @@ export function settle(
   }
   const suggestions = local.suggestions.flatMap(each),
     displaced = local.displaced.flatMap(each)
-  for (const id of seen.keys()) if (!stored.has(id) || renewed.has(id)) next.delete(id)
+  const here = items(local)
+  for (const [id, words] of seen) {
+    const now = stored.get(id)
+    // Taken away here, but someone put other words in it since: theirs stay, and come back on screen.
+    if (!now || renewed.has(id) || (!here.has(id) && !same(now, words))) next.delete(id)
+  }
   return { seen: next, local: { base: local.base, suggestions, displaced: [...displaced, ...moved] } }
 }
 

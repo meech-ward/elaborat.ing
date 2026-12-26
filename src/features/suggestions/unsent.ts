@@ -32,6 +32,15 @@ export type Unsent = { item: Displaced; stored?: Words; sent?: Words[] }
 const PREFIX = "elaborating:unsent-suggestions:v1:"
 const closing = new Set<Promise<void>>()
 type Left = { suggestions: Unsent[]; choices: Choice[] }
+const NOTHING: Left = { suggestions: [], choices: [] }
+/** What was there first is about older choices. Of one suggestion in both, `newer` has the words that count. */
+const together = (first: Left, newer: Left): Left => {
+  const known = new Set(newer.suggestions.map(({ item }) => item.id))
+  return {
+    suggestions: [...newer.suggestions, ...first.suggestions.filter(({ item }) => !known.has(item.id))],
+    choices: [...first.choices, ...newer.choices],
+  }
+}
 const valid = <T>(schema: z.ZodMiniType<T>, list: unknown): T[] =>
   Array.isArray(list)
     ? list.flatMap((one) => {
@@ -58,6 +67,9 @@ export class UnsentSuggestions {
   private close: () => void = () => {}
   private readonly ready: Promise<void>
   private held: Promise<void> = Promise.resolve()
+  private own = NOTHING
+  /** Taken from closed tabs and not in `own` yet. */
+  private taken = NOTHING
   constructor(
     private readonly scope: string,
     private readonly fileId: string,
@@ -81,6 +93,11 @@ export class UnsentSuggestions {
   }
   /** False when the browser refused: leaving would lose them. */
   put(left: Left): boolean {
+    this.own = left
+    return this.write()
+  }
+  private write(): boolean {
+    const left = together(this.taken, this.own)
     try {
       if (left.suggestions.length || left.choices.length) this.storage.setItem(this.key, JSON.stringify(left))
       else this.storage.removeItem(this.key)
@@ -94,9 +111,7 @@ export class UnsentSuggestions {
     await this.ready
     // What this page itself just closed. The browser takes a moment to give up its lock.
     await Promise.all(closing)
-    const start = PREFIX + JSON.stringify([this.scope, this.fileId]).slice(0, -1) + ",",
-      found = new Map<string, Unsent>(),
-      choices: Choice[] = []
+    const start = PREFIX + JSON.stringify([this.scope, this.fileId]).slice(0, -1) + ","
     const others = Array.from({ length: this.storage.length }, (_, n) => this.storage.key(n)!).filter(
       (key) => key?.startsWith(start) && key !== this.key,
     )
@@ -104,19 +119,19 @@ export class UnsentSuggestions {
       await this.locks.request(key, { ifAvailable: true }, (lock) => {
         if (!lock) return
         const left = read(this.storage, key),
-          own = read(this.storage, this.key),
-          known = new Set(own.suggestions.map(({ item }) => item.id)),
-          both = {
-            suggestions: [...own.suggestions, ...left.suggestions.filter(({ item }) => !known.has(item.id))],
-            choices: [...left.choices, ...own.choices],
-          }
+          before = this.taken
+        this.taken = together(before, left)
         // In this tab's list before it leaves the other: a crash in between only leaves it in both, with one id.
-        if ((left.suggestions.length || left.choices.length) && !this.put(both)) return
+        if ((left.suggestions.length || left.choices.length) && !this.write()) {
+          this.taken = before
+          return
+        }
         this.storage.removeItem(key)
-        for (const one of left.suggestions) found.set(one.item.id, one)
-        choices.push(...left.choices)
       })
-    return { suggestions: [...found.values()], choices }
+    const { taken } = this
+    // The caller puts them in its own list now, before anyone can type.
+    this.taken = NOTHING
+    return taken
   }
   dispose() {
     void this.ready.then(() => this.close())

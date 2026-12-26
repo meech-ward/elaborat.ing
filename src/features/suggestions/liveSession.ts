@@ -302,11 +302,14 @@ export class LiveReviewSession {
     this.remember()
     let moved = false
     for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
-      const { review: row, decided } = await this.load(this.unstored()),
+      const asked = new Set(this.unstored()),
+        { review: row, decided } = await this.load([...asked]),
         open = row?.status === "open" ? row : null,
         stored = open ? items({ suggestions: open.payload.suggestions, displaced: open.displaced }) : new Map<string, Item>()
       this.follow()
       if (this.goesOn(decided).length) await this.source.caughtUp()
+      // Gone from the review, and typed in only since the question left: ask what became of it.
+      if (this.unstored().some((id) => !stored.has(id) && !asked.has(id) && this.seen.has(id))) continue
       // From here on everything is worked out from one state of `local`, without waiting in between.
       const text = this.source.text(),
         went = this.goesOn(decided).length > 0
@@ -320,8 +323,8 @@ export class LiveReviewSession {
       )
       this.seen = seen
       this.show(went ? { base: text, ...placeSuggestions(local.base, local.suggestions, local.displaced, text) } : local)
-      const written = difference(this.seen, items(this.local)).written
-      if (!open && !written.length) return this.install(null, items(this.local), [])
+      if (!open && !this.unstored().length) return this.install(null, items(this.local), [])
+      // Someone can type during this wait, so what is sent is read after it.
       const file = open ? null : await this.source.saved(),
         sent = items(this.local)
       const target = open ?? {
@@ -346,7 +349,7 @@ export class LiveReviewSession {
         continue
       }
       if (!next.changed) return this.install(open, sent, next.waiting)
-      for (const item of written)
+      for (const item of difference(this.seen, sent).written)
         if (next.suggestions.some(({ id }) => id === item.id)) {
           const before = this.sent.get(item.id) ?? []
           if (!before.some((words) => same(words, item))) this.sent.set(item.id, [...before, item])
@@ -405,6 +408,13 @@ export class LiveReviewSession {
     const next = shownReview(record, this.holding ? this.local.base : this.source.text(), settled, this.local)
     this.record = record
     this.seen = record ? items({ suggestions: record.payload.suggestions, displaced: record.displaced }) : new Map()
+    // What was typed in one meanwhile is a change of the words it had here then. Someone's newer words in this answer are told apart by that.
+    const now = items(this.local)
+    for (const [id, words] of settled) {
+      const stored = this.seen.get(id),
+        mine = now.get(id)
+      if (stored && !same(stored, words) && !(mine && same(mine, words))) this.seen.set(id, words)
+    }
     this.show(next)
     this.remember()
   }

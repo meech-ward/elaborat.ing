@@ -304,6 +304,9 @@ the three kinds for two minutes. `liveGames.test.ts` in the suggestions folder
 does the same with suggestions, Accept and Decline, and also checks that no
 suggestion disappears without a decision and that each version names exactly the
 people who typed in it.
+Two minutes are about 150 of those games. That is too few after a change to
+`liveSession.ts`, `liveReview.ts` or `unsent.ts`: the faults it found last showed
+in one game of a thousand or more. Play for ten minutes in several processes then.
 
 ## Deploying
 

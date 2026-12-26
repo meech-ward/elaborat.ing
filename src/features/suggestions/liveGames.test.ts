@@ -5,6 +5,7 @@ import { liveRequest } from "../../../supabase/functions/_shared/liveNotes"
 import { LiveJournal, type LiveDatabase } from "../collaboration/journal"
 import { LiveRemoteError, LiveSession } from "../collaboration/session"
 import { testDatabase, testRemote } from "../collaboration/testing"
+import { withoutPlace, type Displaced, type Suggestion } from "../../../shared/suggestion-placement"
 import { items } from "./liveReview"
 import { liveReviewSource, SupabaseLiveReviewRemote } from "./liveRemote"
 import { LiveReviewError, LiveReviewSession } from "./liveSession"
@@ -152,6 +153,16 @@ async function game(speed: number) {
     /** Taken away by someone who may have been the only one to hold it. */
     dropped = new Set<string>()
   const tokens = (text: string) => text.match(/suggested\d+q/g) ?? []
+  /**
+   * The words a suggestion would add. A word beside one that starts the same is
+   * stored as the shortest insertion, "2q suggested" inside "suggested1q", so
+   * they are looked for in the text around it, before and after.
+   */
+  const adds = (item: Suggestion | Displaced, base: string) => {
+    const { before, after } = "before" in item ? item : withoutPlace(base, item),
+      had = new Set(tokens(before + item.expected + after))
+    return tokens(before + item.insert + after).filter((token) => !had.has(token))
+  }
   const settle = async (work: Promise<unknown>) => {
     try {
       await work
@@ -192,8 +203,8 @@ async function game(speed: number) {
           all = [...shown.suggestions, ...shown.displaced],
           item = all[random(all.length || 1)]
         if (item && page.edits && kind < 14 && shown.suggestions.some(({ id }) => id === item.id)) work = review.accept(random(6) ? item.id : null)
-        else if (item && (page.edits || tokens(item.insert).every((token) => suggested.get(token) === page))) {
-          for (const token of tokens(item.insert)) dropped.add(token)
+        else if (item && (page.edits || adds(item, shown.base).every((token) => suggested.get(token) === page))) {
+          for (const token of adds(item, shown.base)) dropped.add(token)
           work = review.reject(item.id)
         }
       } else if (kind < 17) work = review.keep()
@@ -264,10 +275,10 @@ async function game(speed: number) {
   const text = db.room?.source ?? db.content!,
     problems: string[] = [],
     review = [...db.reviews.records.values()].find(({ status }) => status === "open"),
-    stored = review ? items({ suggestions: review.payload.suggestions, displaced: review.displaced }) : new Map<string, { insert: string }>(),
-    pending = [...stored.values()].map(({ insert }) => insert).join("\n"),
+    stored = review ? items({ suggestions: review.payload.suggestions, displaced: review.displaced }) : new Map<string, Suggestion | Displaced>(),
+    pending = new Set([...stored.values()].flatMap((item) => adds(item, review!.payload.base))),
     times = (word: string) => text.split(word).length - 1
-  const decided = (action: "accept" | "reject") => db.reviews.decisions.filter(({ decision }) => decision === action).flatMap(({ selected }) => selected)
+  const decided = (action: "accept" | "reject") => db.reviews.decisions.filter(({ decision }) => decision === action).flatMap(({ selected, before }) => selected.map((item) => ({ id: item.id, adds: adds(item, before.base) })))
   const accepted = decided("accept"),
     declined = decided("reject")
   total.accepted = accepted.length
@@ -289,11 +300,14 @@ async function game(speed: number) {
   const kept = pages.flatMap(({ live }) => live.kept.map(({ mine }) => mine)).join("\n")
   for (const token of typed.keys()) if (times(token) !== 1 && !(times(token) === 0 && kept.includes(token))) problems.push(`${token} is there ${times(token)} times`)
   for (const [token, page] of suggested) {
-    const within = (list: { insert: string }[]) => list.some(({ insert }) => insert.includes(token)),
-      mine = pages.some((one) => within([...items(one.review.snapshot()).values()]))
+    const within = (list: { adds: string[] }[]) => list.some(({ adds }) => adds.includes(token)),
+      mine = pages.some((one) => {
+        const now = one.review.snapshot()
+        return [...items(now).values()].some((item) => adds(item, now.base).includes(token))
+      })
     if (times(token) > 1) problems.push(`${token} is there ${times(token)} times`)
     if (within(accepted) !== times(token) > 0) problems.push(`${token} accepted: ${within(accepted)}, there: ${times(token)}`)
-    if (!times(token) && !pending.includes(token) && !mine && !within(declined) && !dropped.has(token)) problems.push(`${token} of ${page.name} vanished`)
+    if (!times(token) && !pending.has(token) && !mine && !within(declined) && !dropped.has(token)) problems.push(`${token} of ${page.name} vanished`)
   }
   const done = [...accepted, ...declined].map(({ id }) => id)
   if (new Set(done).size !== done.length) problems.push("a suggestion was decided twice")
