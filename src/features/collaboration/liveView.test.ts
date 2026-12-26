@@ -395,3 +395,24 @@ describe("thousands of edits from both sides", () => {
       }
     }, 60_000)
 })
+
+test("a view that has a document on screen goes on from it, and listens only while someone listens to it", async () => {
+  const store = createTestTextStore("One.\n\nTwo.\n", "md")
+  // On screen since before two others wrote: what they did is offered, not taken for the document.
+  const view = new LiveView(store, { text: "One.\n", format: "md", revision: 7 })
+  expect(view.snapshot().document).toEqual({ text: "One.\n", format: "md", revision: 7 })
+  expect(view.snapshot().incoming).toMatchObject({ document: { text: "One.\n\nTwo.\n", revision: 8 }, changes: [{ from: 5, to: 5, insert: "\nTwo.\n" }] })
+  store.othersWrite("Zero. One.\n\nTwo.\n")
+  await pause(REMOTE_SHOWN_MS + 20)
+  expect(view.snapshot().incoming?.document.text).toBe("One.\n\nTwo.\n")
+  const stop = view.subscribe(() => {})
+  expect(view.snapshot().incoming?.document.text).toBe("Zero. One.\n\nTwo.\n")
+  view.patch(7, [{ from: 4, to: 4, expected: "", insert: " Mine." }])
+  expect(store.snapshot().text).toBe("Zero. One. Mine.\n\nTwo.\n")
+  stop()
+  store.othersWrite("Naught One. Mine.\n\nTwo.\n")
+  view.subscribe(() => {})
+  const { incoming } = view.snapshot()
+  view.taken(incoming!)
+  expect(view.snapshot()).toMatchObject({ document: { text: "Naught One. Mine.\n\nTwo.\n" }, incoming: null })
+})

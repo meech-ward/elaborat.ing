@@ -1,9 +1,10 @@
 import type { Browser } from "@playwright/test"
 import * as Y from "yjs"
 import { encodeBytes, hydrateLiveRoom, type LiveRead } from "../../shared/live-note.ts"
-import type { SaveChange } from "../../src/features/project-storage/remote.ts"
+import type { SaveChange } from "../../src/features/project-storage/model.ts"
 import { fakeSupabase, person, session, signedIn, somebodyElse, type FakeSupabase } from "./fake-supabase.ts"
 import { expect, test, type Page } from "./fixtures.ts"
+import { recordFrameMessages, releaseTransactions } from "./rendered-support.ts"
 import { APP_URL } from "./urls.ts"
 import { showView } from "./views.ts"
 
@@ -460,4 +461,77 @@ test("an embedded note is live too, beside a tab that has it open and in two pla
   await expect.poll(() => file(note), { timeout: 5_000 }).toBe(all)
   expect(file({ ...note, path: "parent.mdx" })).toBe('# Parent\n\n<Document src="child.md" />\n\n<Document src="child.md" />\n')
   await other.close()
+})
+
+test("a passage that both changed keeps the shared text, and offers this person's version to copy", async ({ page }) => {
+  const note = await project(page)
+  await open(page, note)
+  await isLive(note)
+  note.fake.offline = true
+  await source(page).getByText("Second paragraph.").first().click()
+  await page.keyboard.press("End")
+  await page.keyboard.press("Shift+Home")
+  await page.keyboard.type("Written again, by me.")
+  await expect(page.getByText("You are offline. Your changes are kept on this device")).toBeVisible({ timeout: 20_000 })
+  // The other version becomes the file's, as when the note was started again meanwhile.
+  await changeFile(note, ({ content, base_version }) => ({ op: "put", path: "note.md", content: content.replace("Second paragraph.", "Written again, by someone else."), base_version }))
+  note.fake.offline = false
+  await page.evaluate(() => window.dispatchEvent(new Event("online")))
+  await expect(source(page)).toContainText("by someone else.", { timeout: 20_000 })
+  await expect.poll(() => shared(note)).toContain("by someone else.")
+  await expect(page.getByText("Someone else changed a passage that you changed too.")).toBeVisible()
+  // Never the clipboard of whoever runs the tests.
+  await page.evaluate(() => {
+    const clipboard = { writeText: async (text: string) => void Object.assign(window, { copied: text }) }
+    Object.defineProperty(navigator, "clipboard", { value: clipboard })
+  })
+  await page.getByRole("button", { name: "Copy my version" }).click()
+  await expect(page.getByText("Someone else changed a passage that you changed too.")).toHaveCount(0)
+  expect(await page.evaluate(() => (window as { copied?: string }).copied)).toContain("Written again, by me")
+  expect(await shared(note)).not.toContain("by me.")
+})
+
+test("closing a tab with an edit still on its way from the rendered view keeps that edit", async ({ page }) => {
+  await recordFrameMessages(page)
+  const note = await project(page)
+  await open(page, note, "Rendered")
+  await isLive(note)
+  await caretAfter(page, "First paragraph.")
+  await page.evaluate(() => {
+    window.transactionGate.enabled = true
+  })
+  await page.keyboard.type(" On its way.")
+  await page.waitForFunction(() => window.transactionGate.held.length > 0)
+  let asked = 0
+  page.on("dialog", (dialog) => (asked++, void dialog.accept()))
+  const tab = page.getByRole("tab", { name: /^note\.md/ })
+  await tab.locator('[data-slot="tab-close"]').click()
+  await releaseTransactions(page)
+  await expect(tab).toHaveCount(0)
+  await expect.poll(() => shared(note), { timeout: 15_000 }).toBe(NOTE.replace("First paragraph.", "First paragraph. On its way."))
+  expect(asked).toBe(0)
+})
+
+test("a project's download has what was typed, and says so when a private draft is left out", async ({ page }) => {
+  const note = await project(page, { live: "manual" })
+  await open(page, note)
+  await isLive(note)
+  await theyType(note, "Third", "Theirs. ")
+  await expect(page.getByRole("tab", { name: "note.md" })).toBeVisible()
+  const download = async () => {
+    await page.getByRole("button", { name: "Live notes, project menu" }).click()
+    const downloading = page.waitForEvent("download")
+    await page.getByRole("menu").getByRole("menuitem", { name: "Download project" }).click()
+    const { unzipSync } = await import("fflate")
+    const stream = await (await downloading).createReadStream()
+    const chunks: Buffer[] = []
+    for await (const chunk of stream) chunks.push(chunk as Buffer)
+    return new TextDecoder().decode(unzipSync(new Uint8Array(Buffer.concat(chunks)))["note.md"])
+  }
+  expect(await download()).toBe(NOTE.replace("Third", "Theirs. Third"))
+  await caretAfter(page, "First paragraph.")
+  await page.keyboard.type(" Private.")
+  await expect(page.getByRole("tab", { name: "note.md, unsaved changes" })).toBeVisible()
+  expect(await download()).toBe(NOTE.replace("Third", "Theirs. Third"))
+  await expect(page.getByText("1 open note has changes that are not saved yet.")).toBeVisible()
 })

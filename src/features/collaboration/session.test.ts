@@ -505,3 +505,19 @@ test(
 )
 test("the same with private drafts: they are shared by Save and by nothing else", play(["manual", "live", "manual-live"]), 200_000)
 test("the same while storage in the browser fails now and then, but not twice in a row", play(["live", "manual-live", "live"], 0.1), 200_000)
+
+test("a version saved elsewhere before anyone typed live reaches a note that is open", async () => {
+  const { db, disk } = await world(),
+    ada = new Tab(db, disk, "ada", "a", good),
+    eve = new Tab(db, disk, "eve", "e", good)
+  await ada.start()
+  await eve.start()
+  db.saveFile("bob", null, { op: "put", path: db.path, base: db.version, content: "# Plan\n\nOne, by an older app.\n" })
+  // Someone who can only read never starts live text: for them the saved file is all there is.
+  await eve.session.pull()
+  expect([db.room, eve.session.ended]).toEqual([null, true])
+  await ada.session.pull()
+  expect(ada.session.text()).toBe("# Plan\n\nOne, by an older app.\n")
+  await eve.session.pull()
+  expect([eve.session.text(), eve.session.ended]).toEqual([ada.session.text(), false])
+})

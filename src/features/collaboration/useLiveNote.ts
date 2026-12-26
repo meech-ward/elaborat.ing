@@ -11,6 +11,7 @@ import type { LiveBinding, LiveShown, LiveTextView } from "./binding"
 import { askLive, liveIsOn, rememberLive } from "./enabled"
 import { rememberedMode } from "./mode"
 import { OpenNotes } from "./openNotes"
+import { addOpenNote } from "./openVersions"
 
 /** Yjs and everything that needs it. Only a note that goes live loads it. */
 const liveCode = moduleLoader(() => import("./openLive"))
@@ -102,8 +103,13 @@ export function useLiveNote({ client, path, server, wanted, reads, store, openin
     if (!held) return
     // Its own place in the count, for as long as it is on this text.
     void openNotes.join(held.key, () => Promise.resolve(held.binding))
-    return () => openNotes.leave(held.key)
-  }, [held])
+    const { binding } = held
+    const out = addOpenNote({ scope, version: () => binding.version(), unsaved: () => binding.unsaved() })
+    return () => {
+      out()
+      openNotes.leave(held.key)
+    }
+  }, [held, scope])
 
   const enter = useCallback(
     (key: string, binding: LiveBinding, revision: string, taken: string) => {
