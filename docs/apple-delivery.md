@@ -2433,6 +2433,16 @@ The release verifier checked the archive, IPA, hosted workbench and
 association files at the origins and Apple's CDN. A timeout now identifies
 which URL failed. The eight offline verifier tests run in the Apple CI job.
 
+On the iPhone 18 Pro Max simulator, `testUniversalLinkDuringEdit` also
+interrupted an unsaved Source edit with a simulated sign-in refusal. After
+process termination a cold HTTPS link reopened the named note with the
+exact Markdown, Unsaved status and Save enabled. After Save and another
+termination, opening the note from its project showed the rendered link
+with no pending Save. An earlier attempt reached Safari during association
+setup. Repeating that callback and reopening the note after termination
+also preserved the draft. The test starts with a project link because
+iOS can restore an open document when the app launches.
+
 This checks routing and error recovery. Account verification still needs
 a fresh email and an existing passkey on a real installation. The simulator
 timing does not establish why a previous TestFlight email opened in Safari.

@@ -113,6 +113,49 @@ final class Journeys: XCTestCase {
       XCTAssertTrue(retry.waitForExistence(timeout: 30))
       capture("cold-sign-in-retry")
     }
+
+    func testUniversalLinkDuringEdit() throws {
+      continueAfterFailure = false
+      XCUIDevice.shared.orientation = .portrait
+      let project = "/projects/6c0ca1a0-0000-4000-8000-000000000001"
+      app.terminate()
+      try openUniversalLink(project)
+      XCTAssertTrue(file("welcome.mdx").waitForExistence(timeout: 30))
+      let name = addLinkedDraft()
+      let save = app.buttons["Save"]
+      capture("before-sign-in")
+
+      try openUniversalLink("/sign-in#error=access_denied")
+      XCTAssertTrue(app.navigationBars["Sign in"].waitForExistence(timeout: 30))
+      let retry = target("Sign-in didn’t finish. Try again or choose another method.")
+      XCTAssertTrue(retry.waitForExistence(timeout: 30))
+      capture("sign-in-during-edit")
+
+      // A callback can interrupt editing. The draft must survive process
+      // exit and still require the user's explicit Save.
+      app.terminate()
+      XCTAssertEqual(app.state, .notRunning)
+      try openUniversalLink(project + "/" + name)
+      XCTAssertTrue(app.navigationBars[name].waitForExistence(timeout: 30))
+      XCTAssertTrue(documentStatus("Unsaved").waitForExistence(timeout: 30))
+      choose("Source")
+      let source = target("Source text")
+      let markdown = source.staticTexts["[Itinerary](welcome.mdx)"].firstMatch
+      XCTAssertTrue(markdown.waitForExistence(timeout: 12), source.debugDescription)
+      XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+      capture("draft-after-sign-in")
+      save.tap()
+      XCTAssertTrue(documentStatus("Saved locally").waitForExistence(timeout: 12))
+
+      app.terminate()
+      try openUniversalLink(project)
+      XCTAssertTrue(file(name).waitForExistence(timeout: 30))
+      open(name)
+      choose("Rendered")
+      XCTAssertTrue(target("Itinerary").waitForExistence(timeout: 12))
+      XCTAssertFalse(save.exists)
+      capture("saved-after-sign-in")
+    }
   #endif
 
   func testWorkspaceStartupRetry() throws {
@@ -1777,6 +1820,10 @@ final class Journeys: XCTestCase {
 
   private func typeLinkedDraft() -> String {
     enter()
+    return addLinkedDraft()
+  }
+
+  private func addLinkedDraft() -> String {
     let name = "Travel " + UUID().uuidString.prefix(5)
     createItem("New note", name: name)
     XCTAssertTrue(app.buttons["File actions"].waitForExistence(timeout: 15))

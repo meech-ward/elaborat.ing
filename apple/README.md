@@ -47,14 +47,18 @@ xcrun simctl install "$SIMULATOR_ID" build/links/Build/Products/Release-iphonesi
 xcodebuild -project UITests/Journeys.xcodeproj -scheme Journeys \
   -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath build/link-tests \
   -parallel-testing-enabled NO 'SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG UNIVERSAL_LINKS' \
-  test -only-testing:Journeys/Journeys/testUniversalLinks
+  test -only-testing:Journeys/Journeys/testUniversalLinks \
+  -only-testing:Journeys/Journeys/testUniversalLinkDuringEdit
 ```
 
-The [test](UITests/Journeys.swift) asks iOS to open each HTTPS URL and
-checks which app comes to the foreground. It covers cold and warm returns,
-including a change to just the fragment on the sign-in screen. It uses the
-sample note and synthetic error responses. Never put a real sign-in link
-in a test or its logs.
+The [tests](UITests/Journeys.swift) ask iOS to open each HTTPS URL and
+check which app comes to the foreground. The first covers cold and warm
+returns, including a change to just the fragment on the sign-in screen.
+The second uses the software keyboard and creates a local note. It opens
+a simulated sign-in refusal while editing, terminates the app, then opens
+the note by link and verifies the exact unsaved Markdown. After Save and
+another restart it checks the rendered link and the absence of a pending
+save. Never put a real sign-in link in a test or its logs.
 
 If Safari opens immediately after installation, allow iOS to fetch the
 site association and rerun just the test command. If Safari still opens,
