@@ -2688,7 +2688,9 @@ Split; pointing at the view switch starts both. Until Monaco loads, the note's
 text and undo history live in `src/features/source/sourceBuffer.ts`, grouped
 as Monaco groups rendered edits, and Monaco replays them when it mounts, so
 Ctrl+Z in Source still undoes an edit made earlier in Rendered. Both stay
-precached for offline use.
+precached for offline use. The source editors can also show text whose history
+is kept elsewhere, for [live notes](live-notes.md#live-text-in-the-source-editors);
+no note does yet.
 
 **Decision: canvases load when a drawing or diagram first opens.** The drawing
 and diagram views, with Excalidraw's styles, load with the first file of their

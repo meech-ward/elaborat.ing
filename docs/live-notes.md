@@ -15,7 +15,8 @@ version check they always had.
 | Agent tools: `edit_note`, and saves that keep what others type | Built. `edit_note` works on the saved file while live editing is off |
 | Project sync: a save from this device that meets typed text | Built. Does nothing special while live editing is off |
 | Browser client library (`src/features/collaboration/`) | Built and tested. **The app does not use it** |
-| Live editing in the note editor, presence in the app | Not built |
+| Live text in the source editors (`liveStore.ts`, `src/features/source/`) | Built and tested on a test page. **No note uses it** |
+| Live text in the rendered view, presence in the app | Not built |
 
 So in the app every note is edited as before: drafts stay on the device until
 Save. Turning live editing on changes nothing in the app's editor yet. Only an
@@ -204,6 +205,7 @@ comes next.
 | File | What it does |
 | --- | --- |
 | `session.ts` | One tab's copy of a note: typing, incoming changes, undo, batches |
+| `liveStore.ts` | The document store the note editor works with, over one session (`LiveTextStore` in `binding.ts`) |
 | `connection.ts` | When to send, read and make a version: after 10 seconds without typing, and at the latest after 60 |
 | `journal.ts`, `recovery.ts` | Text that has not arrived, in IndexedDB, and how another tab or a later visit picks it up |
 | `remote.ts` | The calls to the function and the database |
@@ -214,6 +216,36 @@ requests and answers, reload and save from outside, and everyone must end with
 the same text and every word. `LIVE_GAMES_MS=120000 bun test ./src/features/collaboration`
 plays each of
 the three kinds for two minutes.
+
+### Live text in the source editors
+
+An open note has one store object for as long as it is open
+(`src/features/workbench/noteStore.ts`). It passes every call to the ordinary
+store, or to a `LiveStore` once one is attached. Attaching replaces nothing in
+the editors: `docId` stays, revisions go on, and text that differs comes in as
+one change. Nothing attaches one yet.
+
+- Each change of the shared text, whoever made it, is one revision with exact
+  changes. Every change but the editor's own goes to `applyOutside`, which
+  changes only that text. Carets and selections stay with their words, the line
+  being typed in stays where it is on screen, folds, Find and an open suggestion
+  list stay, and the editor's own undo stack gets nothing. Text put exactly at
+  the caret comes after it.
+- Undo and Redo belong to the shared text (`historyOwner`). They change only this
+  person's own edits, in the steps the editor makes: a word in the code editor, a
+  second's pause on a phone. The caret goes back to where it was, held by the
+  text beside it, so others' edits in between do not move it to other words.
+  When the note was started again, Undo starts new.
+- Others' changes wait while text is being composed or a suggestion is being
+  chosen (`onComposing`), until that ends or for 5 seconds without a key.
+- An edit is refused, whole, only when the note would grow past 2 MB or holds a
+  character that cannot be stored. The store throws and keeps its text, and
+  whoever passed the edit on puts the editor's text back.
+
+`tests/browser/source-live.spec.ts` checks this in Monaco and in the phone's
+editor on a page of its own (`tests/browser/harness/source.tsx`), with someone
+else at the same note. Only Chromium lets a test compose text, so composing is
+not checked in Firefox, in Safari or on a phone.
 
 ## Deploying
 
@@ -257,8 +289,8 @@ delivery, and phones. The first build's staging results do not count for this on
 
 ## What comes next
 
-1. The ordinary note editor on live text, in Source and Rendered, with who is
-   here, a private draft until Save as a choice, and recovery of unsent text.
+1. The workbench opens a live note with what is above, and the rendered view
+   works on live text too, with who is here, a private draft until Save as a choice, and recovery of unsent text.
 2. Signing out and removing a device's data must then cover the library's own
    IndexedDB database, `elaborating-live-notes`.
 3. Checks on a hosted project with two computers, a phone and an agent, then
