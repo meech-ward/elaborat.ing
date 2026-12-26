@@ -58,3 +58,19 @@ test("taking the link of an address moves no position, so the caret in it stays 
   const back = changeTo(read, doc(p(text("Go to example, "), text("now", strong))));
   expect([7, 10, 14].map((position) => back.mapping.map(position))).toEqual([7, 10, 14]);
 });
+
+test("letters typed on in an address take the link it has now, not the one it had when they were typed", () => {
+  const at = (href: string) => link.create({ href });
+  const address = (value: string, href: string) => doc(p(fluidSchema.text("Go to "), fluidSchema.text(value, [at(href)]), fluidSchema.text(" now")));
+  // "-" typed after "exam", and then "two" while Markdown made the new link.
+  const made = address("exam-ple", "exam");
+  const typed = new Transform(made).insert(12, fluidSchema.text("two", [at("exam")]));
+  const redone = rebaseSteps(typed.steps, made, address("exam-ple", "exam-ple"))!;
+  expect(redone.docs.at(-1)!.eq(address("exam-twople", "exam-ple"))).toBe(true);
+  // Where the address is no longer one, the letters are plain text too.
+  const plain = doc(p(fluidSchema.text("Go to exam-ple now")));
+  expect(rebaseSteps(typed.steps, made, plain)!.docs.at(-1)!.eq(doc(p(fluidSchema.text("Go to exam-twople now"))))).toBe(true);
+  // A link pasted there is its own.
+  const pasted = new Transform(made).insert(12, fluidSchema.text("two", [at("other.md")]));
+  expect(rebaseSteps(pasted.steps, made, address("exam-ple", "exam-ple"))!.docs.at(-1)!.nodeAt(12)!.marks[0].attrs.href).toBe("other.md");
+});

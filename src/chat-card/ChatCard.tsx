@@ -65,8 +65,9 @@ const newId = () => (typeof window.crypto?.randomUUID === "function" ? window.cr
 const modelNote = (path: string, version: number | null) =>
   `The user edited ${path} in the elaborat.ing card and saved it${version ? ` as version ${version}` : ""}. Read it again before changing it.`
 
-/** A link from the preview as the host would open it: http(s) or mailto, made absolute; else null. */
+/** A link from the preview as the host would open it: http(s) or mailto, made absolute; else null, also for a heading the note does not have. */
 function linkUrl(href: string, base: string): string | null {
+  if (href.startsWith("#")) return null
   try {
     const url = new URL(href, base)
     return ["https:", "http:", "mailto:"].includes(url.protocol) ? url.href : null

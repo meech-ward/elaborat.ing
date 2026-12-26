@@ -933,6 +933,22 @@ matters.
   code is kept, but typing does not go on there when the person comes back.
 - Lines added to a note with Windows line ends get plain ones, so the note has
   both kinds.
+- In a note's Rendered view, a link with inline code or a line break in its
+  words cannot be edited there, only opened: the editor holds it in parts. Two
+  links side by side that go to the same place are edited as one.
+- A link in a table or a component opens on a click and cannot be edited there.
+  Offer Open link and Edit link on it too, with a source edit of its own.
+- Open link and Edit link in a note's Rendered view need a click or a tap. Give
+  the link at the caret a key, and have a screen reader say that they appeared.
+  Until then a press by assistive technology opens the link at once.
+- In a note's Rendered view, a link that names its address elsewhere in the note
+  (`[words][name]`) opens on a click, and neither it nor its words can be edited
+  there: the editor holds it as an object.
+- A link to a heading in another file (`plan.md#goals`) opens the file at its
+  top. Go to the heading, as a link to one in the same note does.
+- On an iPhone, Open link on a heading of an embedded document does not move the
+  page: Safari does not scroll a page from inside a frame. Tell the outer page
+  where the heading is.
 - In a note's Rendered view, bold beside italics that end in punctuation, with
   no space between (`**a?***b*`), refuses some edits at the place they touch.
 - After an image is inserted, and after a reload straight into Rendered, the
@@ -1029,6 +1045,12 @@ matters.
   files pass 2 MiB.
 
 ## Done
+
+- In a note's Rendered view, a click on a link puts the caret in its words and
+  offers Open link and Edit link, which changes where it goes and leaves the
+  rest of its Markdown as written. Command-click or Ctrl-click opens it at once,
+  as does a click by someone who can only read the note.
+  `rendered-links.spec.ts` covers it in Chromium, Firefox and on a phone.
 
 - What is pasted in Rendered comes in as headings, lists, tasks, tables, code
   and links, from Markdown, web pages, Google Docs, Word, spreadsheets and code

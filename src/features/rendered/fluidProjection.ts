@@ -930,6 +930,65 @@ function canonicalFrame(
 /** White space as references, which Markdown keeps where it would drop or change the characters themselves. */
 const references = (space: string) => Array.from(space, (char) => `&#${char.codePointAt(0)};`).join("");
 type SyntaxFrame = Pick<Frame, "mark" | "open" | "close">;
+/** Where in the source `frame`'s link goes, inside its own `[…](…)`; null for a link written another way. */
+function destinationIn({ to, open, close }: Frame): { from: number; to: number; angle: boolean } | null {
+  const prefix = open === "[" ? /^\]\([\t\r\n ]*/.exec(close)?.[0] : undefined;
+  if (!prefix) return null;
+  const angle = close[prefix.length] === "<";
+  const start = prefix.length + (angle ? 1 : 0);
+  let end = start, depth = 0;
+  for (; end < close.length; end++) {
+    const char = close[end];
+    if (char === "\\") { end++; continue; }
+    if (angle ? char === ">" : depth === 0 && /[\s)]/.test(char)) break;
+    if (!angle && char === "(") depth++;
+    else if (!angle && char === ")") depth--;
+  }
+  return end < close.length ? { from: to - close.length + start, to: to - close.length + end, angle } : null;
+}
+/** `href` as it is written where a link goes, between angle brackets there or not. */
+function destinationSource(href: string, angle: boolean): string {
+  // A character reference is read there as anywhere else.
+  const destination = href.replace(/[\\<>\r\n]/g, encodeURIComponent).replace(/&(?=#?\w+;)/g, "&amp;");
+  return angle ? destination : /\s/.test(destination) ? `<${destination}>` : destination.replace(/[()]/g, "\\$&");
+}
+/** The link the document shows from `from` to `to`, when it is all of one link in the source. */
+const linkFrame = (projection: FluidProjection, from: number, to: number) =>
+  projection.mapping.leaves.flatMap((leaf) => leaf.frames).find((frame) =>
+    frame.mark.type === fluidSchema.marks.link && frame.pos === from && frame.end === to);
+/** Another place for a link to go, with its text and its title kept as they are written. */
+function linkDestinationPatch(projection: FluidProjection, { from, to, mark }: AddMarkStep): SourcePatch | null {
+  if (mark.type !== fluidSchema.marks.link) return null;
+  const frame = linkFrame(projection, from, to);
+  const place = frame && frame.mark.attrs.title === mark.attrs.title ? destinationIn(frame) : null;
+  if (!place) return null;
+  return {
+    from: place.from,
+    to: place.to,
+    expected: projection.text.slice(place.from, place.to),
+    insert: destinationSource(String(mark.attrs.href), place.angle),
+  };
+}
+/**
+ * Another address for a link whose text is its address: both change. One that
+ * Markdown makes of the address by itself has nothing else in the source, and
+ * stays that way where the new one is such an address too. Where it is not
+ * (a file's path), the link gets brackets, as any new link does (`inlinePatch`).
+ */
+function linkAddressPatch(projection: FluidProjection, step: ReplaceStep, hint: Writing): SourcePatch | null {
+  const text = step.slice.content.childCount === 1 ? step.slice.content.firstChild! : null;
+  const link = text?.isText ? text.marks.find((mark) => mark.type === fluidSchema.marks.link) : undefined;
+  const frame = link && linkFrame(projection, step.from, step.to);
+  if (!text || !frame || frame.mark.attrs.href === link.attrs.href) return null;
+  const { format } = projection;
+  const patch = (from: number, to: number, insert: string) => ({ from, to, insert, expected: projection.text.slice(from, to) });
+  if (frame.open !== "[")
+    return patch(frame.from, frame.to, encodeProseText(text.text!, format, text.marks.length > 1 ? "marks" : undefined, hint.plain));
+  const place = destinationIn(frame);
+  if (!place) return null;
+  const label = frame.from + frame.open.length, end = frame.to - frame.close.length;
+  return patch(label, place.to, encodeProseText(text.text!, format, "brackets", hint.plain) + projection.text.slice(end, place.from) + destinationSource(String(link.attrs.href), place.angle));
+}
 /** A delimiter `inlineSource` wrote: where in its output, and whether it opens a mark. */
 type Delimiter = { at: number; text: string; opens: boolean };
 function inlineSource(
@@ -2796,6 +2855,8 @@ export async function prepareFluidTransaction(
     // with punctuation as it is first, and escaped when that reads differently.
     // When none will do, text the source had is escaped again as well.
     const attempts: Array<(hint: Writing) => SourcePatch | null> = [];
+    if (step instanceof AddMarkStep) attempts.push(() => linkDestinationPatch(candidate, step));
+    if (step instanceof ReplaceStep && inline) attempts.push((hint) => linkAddressPatch(candidate, step, hint));
     if (heading) attempts.push(() => heading);
     if (task) attempts.push(() => task);
     for (const patch of removed ?? []) attempts.push(() => patch);

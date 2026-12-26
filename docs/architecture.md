@@ -2327,6 +2327,49 @@ the links it makes from plain text no place in the source;
 `addressPlacesPlugin` gives them one, so a paragraph with an address in square
 brackets can be edited like any other.
 
+**Decision: a click on a link in editable text puts the caret there and offers
+Open link and Edit link.** Opening at once made a link's words impossible to
+click into. Command-click (Ctrl-click off Apple platforms) opens it at once. So
+does any click where the note's text cannot be edited, and any click on a link
+in a table, a component or another object, as before: its words already take the
+caret, and those texts are edited another way. A link that names its address
+elsewhere in the note (`[words][name]`) is such an object, whose words take no
+caret. A press by assistive technology, which has no pointer, opens any link at
+once too: until the actions have a key and are announced, nothing would tell
+the person that they appeared.
+
+- The actions (`src/preview/linkActions.ts`) leave the caret and the keyboard in
+  the text. They sit in the margin right of the text, or where that is too
+  narrow in the nearest blank space at the right that covers no words, or a
+  line away from the link: never on the link, beside it or on the end of a line,
+  and there on a side that covers no other link where there is one. They follow
+  the link as the note scrolls or changes, and leave on any key, on a press
+  elsewhere, and with the link.
+- Open link on a heading of the same note (`#deep-part`) scrolls to it, by the
+  name GitHub gives a heading (`headingFor`), and the caret stays in the link.
+  Where the note has no such heading, the app says so, as for a missing file,
+  also when the link is in an embedded document.
+- Edit link takes the keyboard from the text before it opens and gives it back
+  itself as it closes. Left to the browser, the text gets the keyboard before
+  the dialog's `close` event, in Firefox with the caret at the note's start,
+  where the next letters went. In an embedded document it opens under the link:
+  the document's frame grows to hold it, and the page scrolls to show it whole.
+- Edit link changes only the destination in the source. The words, their
+  formatting and the title stay as written (`linkDestinationPatch` in
+  `fluidProjection.ts`). An agent's edit made meanwhile moves the link, and the
+  change still goes to it.
+- A link whose text is its address, as one Markdown makes by itself, gets the
+  new address as its text too, and the dialog says so. It stays a bare address
+  where Markdown links all of the new one, and gets brackets where it does not,
+  such as for a file's path (`linkAddressPatch`).
+- An email address typed there is one whatever the link was before, with or
+  without `mailto:`, also as mail apps copy it (`Name <address>`), with a subject
+  or with another address after a comma (`typedDestination`). A file whose name
+  looks like one is written `./name`; `logo@2x.png` and other names with a file's
+  ending are files as they are. A destination left as it was changes nothing.
+- A link with inline code or a line break in its words offers only Open link: the
+  editor holds such a link in parts.
+
 **Decision: list keys run ProseMirror's own commands, and the app makes their
 results writable.** Enter, Tab, Shift+Tab, Backspace and Delete in a list do
 what they do in ProseMirror and Google Docs, and the serializer
