@@ -875,13 +875,6 @@ matters.
   `- alpha\n\n  - beta\n\n- gamma` becomes `alpha\n\n- beta\n- gamma`, since
   the style comes from the one-item nested list. Keep it loose when the
   original list was.
-- A line break inside bold or italics is written by closing the formatting
-  around it (`**alpha**\\\n**bravo**`, `inlineSource` in
-  `fluidProjection.ts`), where `**alpha\\\nbravo**` reads back the same. A
-  line break has no formatting either, so Shift+Enter inside a link that
-  spans a soft line break makes two links.
-- Typing right after a soft line break that has a space before it can make
-  it a hard break, and the edit is refused.
 - After a held line break (Shift+Enter at the end of a line), Home, PageUp
   and the arrow keys with Alt, Ctrl or Meta take the break out, then move from
   the end of the line above.
@@ -889,16 +882,6 @@ matters.
   quote (HTML, a table, JSX, math) beside a paragraph in a list item writes a
   blank line between them, which makes the list loose (`followsTightly` in
   `fluidProjection.ts`).
-- Bold, italics or strikethrough over a selection that includes an inline
-  island (an image, a component) is refused by the range check on format
-  steps. Decide whether formatting may be written around islands; if so,
-  allow it in `prepareFluidTransaction`, with tests.
-- Pasting text that ends in a space and a `#` at the end of an ATX heading
-  (`x #`) is refused: `encodeProseText` (`src/features/document/index.ts`)
-  escapes a block marker only at the start of an inserted string, so the `#`
-  reads as the heading's closing sequence. Escape a trailing `#` run after a
-  space when an insert ends a heading; the frame's `#` exception in
-  `typedTogether` can then go.
 - In Chromium, Home or ArrowLeft before an image at the start of a line puts
   the caret inside the image island's hidden controls, so typing there does
   nothing. Keep the caret out of an island's inactive controls in the frame.
@@ -1041,8 +1024,14 @@ matters.
 
 ## Done
 
-- Deleting an account clears every setting this device kept for it. Some could
-  stay, since browsers may reorder them while they are taken out one by one.
+- What is typed or pasted in Rendered is in the source as it is, without
+  backslashes, where Markdown reads it as text. Fewer edits are refused: bold,
+  italics, strikethrough and Heading go over a line break, formatting goes over
+  an image in a line, Code goes on a web address and on wrapped text, an emoji
+  goes beside bold text that ends in "!", and the empty line under a table takes
+  a heading or a list. Shift+Enter and formatting keep a list's indentation and a
+  quote's markers on the next line. `fluidProjection.test.ts` covers the edits in
+  md and mdx, `rendered-editing.spec.ts` the typing.
 
 - Rendered takes Enter at either end of a line the source wraps, and over text
   beside one, and a space at the end of a line that already ended in one. A

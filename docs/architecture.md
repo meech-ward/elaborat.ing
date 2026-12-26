@@ -2214,12 +2214,13 @@ document wins, so an edit Markdown can hold is written as it always was. When
 none does, a way whose document equals the proposal after one small
 normalization, applied to both, is taken (`markdownForm`,
 `src/features/rendered/nearestForm.ts`): spaces and tabs at the start of a
-paragraph, a heading or a line in one are dropped, and spaces and tabs at the start or end of
-bold, italics or strikethrough move just outside them. Everything else must
-match: every other character, including a space between words or at the end
-of a paragraph and a line break, the formatting on it, a link's text, and
-every block. So a lost letter or word is still refused, with the plain
-"Edit not applied" notice. A step that only adds such whitespace, such as a
+paragraph, a heading or a line in one are dropped, spaces and tabs at the start or end of
+bold, italics or strikethrough move just outside them, a line break has no
+formatting, and one in a heading or in code, which are on one line, is a space.
+Everything else must match: every other character, including a space between
+words or at the end of a paragraph and any other line break, the formatting on
+it, a link's text, and every block. So a lost letter or word is still refused,
+with the plain "Edit not applied" notice. A step that only adds such whitespace, such as a
 space typed at the start of a paragraph, changes nothing. Enter right before
 a space writes the new paragraph without it (`One.\n\nTwo.`), and a delete
 or a format change that leaves italics or bold ending in a space before a
@@ -2233,6 +2234,11 @@ and a line break with no text left before it `&#10;`; both are plain again as
 soon as text is typed beside them. Ways to write an edit like these come after
 the plain ones, so they change nothing that could already be written.
 
+Format changes on the same text, or on text next to each other, are written as
+one: Code on a web address takes its link off first, and an address that is no
+link has no Markdown form. A line an edit writes starts as its block's own lines
+do, with the list's indentation or the quote's markers.
+
 The editor then takes the document the source makes in place of its own. The
 app's acknowledgement of that edit carries the document and `nearest`; the
 frame moves to it through the normalization's own steps, so the caret keeps
@@ -2243,6 +2249,16 @@ would drop those keys. Ignoring whitespace altogether would accept a lost
 space between words; and only the app can say what the source holds (a space
 kept as `&#32;` reads back exactly), so the frame does not normalize its own
 document.
+
+**Decision: text typed in the rendered note is written without escapes where
+Markdown reads it as text.** So the source holds "well-known", "R&D" and
+"snake_case!" as typed, which is what search, agents and other Markdown tools
+see. The app already reads every edit back before it takes it, so each way of
+writing an edit is tried with punctuation as it is first, and escaped only when
+that does not read back exactly (`Writing` in `fluidProjection.ts`). When neither
+does, text the source already had is escaped again too, as when a paragraph that
+starts with "[ ]" becomes a list item. `\`, `` ` ``, `<` and, in MDX, `{` and `}`
+always have their escapes, since what they start can end far away.
 
 **Decision: a web or email address in the rendered note is a link wherever
 Markdown makes one, and only there.** GFM makes a link of an address by
@@ -2315,7 +2331,9 @@ hashes that copy, so the island keeps its id wherever it moves, and any change
 to what it holds changes the id. A step that moves blocks must keep every
 island, in the same order and with the same formatting, and no source change
 may cover part of an island's source; anything else is refused ("Selection
-crosses a protected object"). A multi-line island in a quote, or in an item
+crosses a protected object"). Formatting is the exception: bold, italics,
+strikethrough or a link over text with an image or another inline island in it
+goes around both, and code, which can hold none, goes on the text beside it. A multi-line island in a quote, or in an item
 indented with a tab, has no such copy: the list around it may change while it
 stays, but an edit that moves it is refused. Text typed or deleted beside an
 inline island at a line's edge, such as an image, is written at the island's
@@ -2368,15 +2386,13 @@ from the document before to the one after (`changeTo` in `nearestForm.ts`).
 
 **Decision: keys typed while an edit is being checked wait as one edit.** The
 frame sends one edit at a time. It merges the last waiting edit with the next
-when `ReplaceStep.merge` makes one step of them, in the same undo group and
-with no syntax hint, so a burst of typing costs the app one projection. An
-edit already sent never changes, and one that inserts or removes a `#` is
-never merged, since the app escapes `#` only at the start of what an edit
-inserts. A rendered edit is an undo step of its own when it inserts no text
-and changes the block tree (the kinds of blocks and how they nest,
-`blockShape` in `src/features/source/renderedHistory.ts`), or has a step that
-is not a replace, so list Enter, joins and lifts undo on their own. Undo and
-redo asked from Rendered put the code editor's caret where the rendered edit
+when `ReplaceStep.merge` makes one step of them, in the same undo group and with
+no syntax hint, so a burst of typing costs the app one projection. An edit
+already sent never changes. A rendered edit is an undo step of its own when it
+inserts no text and changes the block tree (the kinds of blocks and how they
+nest, `blockShape` in `src/features/source/renderedHistory.ts`), or has a step
+that is not a replace, so list Enter, joins and lifts undo on their own. Undo
+and redo asked from Rendered put the code editor's caret where the rendered edit
 recorded it was before its group, or after it for redo. Each press counts, also
 one made before the note the last one made has rendered: they step through the
 note's own history, so the revision the frame shows does not matter.

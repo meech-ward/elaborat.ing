@@ -572,8 +572,7 @@ for (const format of ["md", "mdx"] as const)
     for (const [prefix, later] of [["- ", "  "], ["1. ", "   "], ["- [ ] ", "  "], ["> ", "> "], ["> - ", ">   "], ["> > ", "> > "], ["- ", "\t"], ["- ", "      "]]) {
       const text = `${prefix}**one**\n${later}two **three**\n${later}four\n`;
       // Typing at the end of the bold text, a letter at a time.
-      const kept = later === "\t" ? "  " : later;
-      expect((await type(await at(text, 3), "xy")).text, text).toBe(text.replace("one", "onexy").replaceAll(`\n${later}`, `\n${kept}`));
+      expect((await type(await at(text, 3), "xy")).text, text).toBe(text.replace("one", "onexy"));
     }
     // Enter in it.
     expect((await press(await at("> **one** a\n> two\n", 1), enter)).text).toBe("> **o**\n> \n> **ne** a\n> two\n");

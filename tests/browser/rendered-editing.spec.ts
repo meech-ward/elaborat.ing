@@ -40,7 +40,6 @@ const original = `${prefix}${first}\n\n${second}${suffix}`
 test.use({ viewport: { width: 1280, height: 900 } })
 
 // What "Edit not applied:" says for an edit to computed or unshown source, for one Markdown cannot hold, and for one made as the note changed.
-const PROTECTED = "This part of the note comes from code or isn't shown here, so it can't be changed in Rendered. Change it in Source."
 const UNWRITABLE = "This change can't be written into the note's Markdown exactly as it looks here, so it was undone. Make it in Source."
 const STALE = "The note changed while you were typing, so this change was undone. Try again."
 
@@ -288,15 +287,15 @@ test.describe("MDX documents", () => {
     await frameOf(page).locator(".ProseMirror li").filter({ hasText: /^Inline 6 text\.$/ }).waitFor()
     await expect.poll(() => source(page)).toBe(list)
 
-    // Bold across the computed text would change it.
+    // Bold across the computed text goes around it, and off again.
     await clickAt(page, "Inline 6 text.", 0)
     await press(page, "Shift+ArrowRight", "Inline 6 t".length)
     await press(page, "ControlOrMeta+b")
-    // The notice is the library's banner, a status, and says why in plain words.
-    const notice = page.getByRole("status").filter({ hasText: PROTECTED }).first()
-    await expect(notice).toBeVisible()
-    await expect(notice).toHaveText(/^Edit not applied:/)
-    expect(await source(page)).toBe(list)
+    await expect.poll(() => source(page)).toBe(list.replace("Inline {3 + 3} text", "**Inline {3 + 3} t**ext"))
+    await expect(frameOf(page).locator(".ProseMirror li strong").first()).toHaveText(/^Inline /)
+    await press(page, "ControlOrMeta+b")
+    await expect.poll(() => source(page)).toBe(list)
+    await expect(page.getByText(/^Edit not applied:/)).toHaveCount(0)
 
     await frameOf(page).locator(".ProseMirror > p").filter({ hasText: /^Before\.$/ }).click()
     await press(page, "ControlOrMeta+a")
@@ -633,19 +632,37 @@ test.describe("edits Markdown has to write with care", () => {
     page.on("console", (message) => {
       if (message.type() === "warning") warnings.push(message.text())
     })
-    // A heading that ends in a space and "#" loses both: Markdown reads them
-    // as the heading's closing marks.
-    const note = "## Songs in\n\nMore text.\n"
+    // Bold opens only after a space or punctuation here, and the address before it ends in a letter.
+    const note = "See www.example.com.\n\nMore text.\n"
     await load(page, note, "mdx", "More text.")
-    const heading = frameOf(page).getByRole("heading", { name: "Songs in" })
-    await heading.click()
+    await clickAt(page, "See www.example.com.", 1)
     await press(page, "End")
-    await pasteText(frameOf(page).locator(".ProseMirror"), " C #")
+    await press(page, "Shift+ArrowLeft")
+    await press(page, "ControlOrMeta+b")
     const notice = page.getByRole("status").filter({ hasText: /^Edit not applied:/ })
     await expect(notice).toHaveText(`Edit not applied: ${UNWRITABLE}`)
-    await expect(heading).toHaveText("Songs in")
+    await expect(frameOf(page).locator("strong")).toHaveCount(0)
     expect(await source(page)).toBe(note)
     expect(warnings.join("\n")).toContain("Source projection differs from proposed editor transaction")
+  })
+
+  test("punctuation typed or pasted is in the source as it was typed", async ({ page }) => {
+    const note = "## Songs in\n\nFirst.\n"
+    let mark = await load(page, note, "mdx", "First.")
+    await clickAt(page, "First.", 2)
+    await press(page, "End")
+    await page.keyboard.type(" A well-known R&D note! [x] 5 * 3 = 15 | snake_case")
+    await accepted(page, mark)
+    await expect.poll(() => source(page)).toBe("## Songs in\n\nFirst. A well-known R&D note! [x] 5 * 3 = 15 | snake_case\n")
+    mark = await revision(page)
+    await frameOf(page).getByRole("heading", { name: "Songs in" }).click()
+    await press(page, "End")
+    // A "#" after a space at a heading's end would close it, so that one has its escape.
+    await pasteText(frameOf(page).locator(".ProseMirror"), " C #")
+    await accepted(page, mark)
+    await expect.poll(() => source(page)).toMatch(/^## Songs in C \\#\n/)
+    await expect(frameOf(page).getByRole("heading", { name: "Songs in C #" })).toBeVisible()
+    await expect(page.getByText(/^Edit not applied:/)).toHaveCount(0)
   })
 
   test("Enter at either end of a line the source wraps makes the two lines two paragraphs", async ({ page }) => {

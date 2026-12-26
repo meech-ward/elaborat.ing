@@ -1,4 +1,4 @@
-import type { MarkType, Node as PMNode } from "prosemirror-model";
+import type { Mark, MarkType, Node as PMNode } from "prosemirror-model";
 import { Mapping, Transform, type Step } from "prosemirror-transform";
 import { fluidSchema } from "./fluidSchema";
 
@@ -6,7 +6,8 @@ import { fluidSchema } from "./fluidSchema";
  * The nearest form Markdown can store (docs/architecture.md, Rendered
  * editing). An edit in a note's Rendered view is accepted when the document
  * its source change reads back as is the editor's own, or differs from it
- * only by whitespace Markdown cannot hold: `markdownForm` says exactly which.
+ * only by whitespace and line breaks Markdown cannot hold: `markdownForm` says
+ * exactly which.
  * The editor then takes the document the source makes in place of its own
  * (`changeTo`), and redoes on it the edits it made since (`rebaseSteps`).
  * The app and the frame both use this module.
@@ -20,17 +21,47 @@ const DELIMITED: readonly MarkType[] = [
 ];
 
 /**
- * `doc` as Markdown can hold it: spaces and tabs at the start or end of bold,
- * italics or strikethrough moved just outside them (`*a *b` holds as
- * `*a* b`), and none at the start of a paragraph, a heading or a line in one,
- * where Markdown drops them. Nothing else changes: the same blocks, every
- * other character, and the formatting on every other character. Its mapping
- * says where each position goes.
+ * `doc` with its line breaks as Markdown can hold them: one in a heading or in
+ * code, which stay on one line, is a space, and one in a paragraph has no
+ * formatting. Nor is an island code.
+ */
+export function heldBreaks(doc: PMNode): Transform {
+  const tr = new Transform(doc);
+  const { hard_break, heading } = fluidSchema.nodes, { code } = fluidSchema.marks;
+  const spaces: Array<{ from: number; to: number; marks: readonly Mark[] }> = [];
+  doc.descendants((block, pos) => {
+    if (!block.isTextblock) return true;
+    block.forEach((child, offset, index) => {
+      const at = pos + 1 + offset;
+      if (child.isText) {
+        if (code.isInSet(child.marks))
+          for (const { 0: ended, index } of child.text!.matchAll(/\r\n?|\n/g)) spaces.push({ from: at + index, to: at + index + ended.length, marks: child.marks });
+      } else if (child.type !== hard_break) tr.removeMark(at, at + child.nodeSize, code);
+      else if (block.type === heading) {
+        // With the formatting on both sides of it.
+        const after = block.maybeChild(index + 1)?.marks ?? [];
+        spaces.push({ from: at, to: at + 1, marks: (block.maybeChild(index - 1)?.marks ?? []).filter((mark) => mark.isInSet(after)) });
+      } else tr.removeMark(at, at + 1);
+    });
+    return false;
+  });
+  // From the end, so each place still holds.
+  for (const { from, to, marks } of spaces.reverse()) tr.replaceWith(from, to, fluidSchema.text(" ", marks));
+  return tr;
+}
+
+/**
+ * `doc` as Markdown can hold it: line breaks as `heldBreaks` has them, spaces
+ * and tabs at the start or end of bold, italics or strikethrough moved just
+ * outside them (`*a *b` holds as `*a* b`), and none at the start of a
+ * paragraph, a heading or a line in one, where Markdown drops them. Nothing
+ * else changes: the same blocks, every other character, and the formatting on
+ * every other character. Its mapping says where each position goes.
  */
 export function markdownForm(doc: PMNode): Transform {
-  const tr = new Transform(doc);
+  const tr = heldBreaks(doc);
   const dropped: Array<[number, number]> = [];
-  doc.descendants((block, pos) => {
+  tr.doc.descendants((block, pos) => {
     if (!block.isTextblock) return true;
     const start = pos + 1;
     // One character per position: an atom or a hard line break is not whitespace.
@@ -60,7 +91,7 @@ export function markdownForm(doc: PMNode): Transform {
   return tr;
 }
 
-/** Whether two documents differ only by whitespace Markdown cannot hold. */
+/** Whether two documents differ only by whitespace and line breaks Markdown cannot hold. */
 export function sameMarkdownForm(a: PMNode, b: PMNode): boolean {
   return a.eq(b) || markdownForm(a).doc.eq(markdownForm(b).doc);
 }
@@ -81,7 +112,7 @@ function takeLinks(tr: Transform, to: PMNode): boolean {
 /**
  * A change from `from` to `to` whose mapping says where each position in
  * `from` goes: Markdown's form of `from` when that is `to`, or is but for the
- * links, so only the whitespace it drops moves, else one replacement of the
+ * links, so only the whitespace it changes moves, else one replacement of the
  * stretch where the two differ.
  */
 export function changeTo(from: PMNode, to: PMNode): Transform {
