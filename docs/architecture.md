@@ -454,7 +454,10 @@ path.
 **Decision: file history groups existing saves by UTC calendar day.** File
 actions opens Version history for a synced file, following its stable file id
 through moves. Grouping is presentation only: every `file_versions` row stays
-intact, including identical saves and deletions. Metadata loads in pages of
+intact, including identical saves and deletions. The one exception is made when a
+version is written, not when it is shown: while people type in a live note, its
+newest version takes the newer text and number until the stretch of typing ends
+([Live notes](live-notes.md#versions-of-typing)). Metadata loads in pages of
 whole days under the existing table grants and RLS, without contents or OAuth
 client ids. Comparisons load only when expanded. A day's combined comparison
 uses the revision immediately before that day's earliest revision and that

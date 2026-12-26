@@ -11,6 +11,8 @@ version check they always had.
 | Part | State |
 | --- | --- |
 | Database: rooms, the switch, the job, presence | Built. Live editing is off until one row turns it on |
+| Version history: one stretch of typing is one version | Built in the database. No screen names it yet |
+| Suggestions that follow a note people edit | Built in the database. **Nothing calls it yet** |
 | `live-notes` Edge Function | Built. Answers `off` while live editing is off |
 | Agent tools: `edit_note`, and saves that keep what others type | Built. `edit_note` works on the saved file while live editing is off |
 | Project sync: a save from this device that meets typed text | Built. Does nothing special while live editing is off |
@@ -36,6 +38,42 @@ typed last, and the others are in `file_version_coauthors`, so the version
 history names everyone. It names people for the whole version, not for each
 passage. `list_file_authors`, which an agent's `list_files` shows, still names
 only whoever typed last.
+
+### Versions of typing
+
+One stretch of typing is one version. While it lasts, each save gives the note's
+newest version the newer text and the newer number (`save_live_text`). A stretch
+lasts up to ten minutes, without a pause of five, and never crosses midnight UTC,
+because the version history compares whole UTC days. It ends early when:
+
+- 100 or more characters were taken out. What was there before a large deletion
+  is saved first, at most once in two seconds.
+- a person presses Save (`save_live_note` with `chosen`).
+- an agent reads the note, or gets its text in a conflict.
+- someone links to the version in a reply.
+- any other version comes after it.
+
+An agent's edit, a restore, an undone agent edit and an accepted suggestion each
+have a version of their own with only that change in it.
+
+`file_versions` says how a version came about in `origin`: `save`, `automatic`
+(typing nobody saved by hand), `restore` and `revert` (with the version they were
+about in `origin_version`) and `review`. `started_at` is when the typing began.
+The coauthors are everyone who typed in the whole stretch.
+
+A version that took newer text had every number from `first_version` to
+`version`. Only the last one is stored, so asking for an earlier number finds
+nothing, and never other text. `private.link_version` finds the version that has
+it now and keeps it as it is; replies use it. Agents do not need it: what an agent
+has read stays, so its `base_version` is always there.
+
+The change signal of a save that holds only typing has `quiet: true`. Nobody
+reads it yet. An app that ignores it pulls the newer text, as after any save.
+
+Not measured yet: how many versions an hour of several people writing makes, and
+that each of them restores to its text.
+
+### Counting
 
 A version counts towards the 300 saves a minute of the person whose app or agent
 asked for it. Every edit of an agent makes one, so each counts for the person it
@@ -101,7 +139,9 @@ accounts of the people whose text is saved, then the room.
 `supabase/tests/database/two_at_once.test.sql` checks with real second
 connections that a person's save beside their own review decision, an agent's edit
 beside a save, and deleting an account while its text is being saved all wait for
-each other and do not deadlock. Checked on December
+each other and do not deadlock. It also has typing, accepting, declining and
+moving suggestions against each other, and a version that takes newer text while
+someone links to it or an agent reads it. Checked on December
 25, 2026 with two connections on a local database, each pair in the order given,
 and then with everything at once for 60 seconds:
 
@@ -159,12 +199,28 @@ and when. The editor must leave the channel when the person's role changes.
 
 ## Suggestions
 
-A suggestion belongs to the version it was made for, so accepting it over text
-that others typed since is a conflict, as it is after any save. The refusal also
-undoes the version it had just made of that text, so the app then asks for the
-version by itself, and a reload shows what changed. Whether a suggestion should
-survive typing elsewhere in the note has to be settled before live editing is
-switched on for people who use suggestions.
+In the app a suggestion still belongs to the version it was made for, so accepting
+it over text that others typed since is a conflict, as it is after any save. The
+refusal also undoes the version it had just made of that text, so the app then
+asks for the version by itself, and a reload shows what changed.
+
+The database has what the live editor needs instead. The rules are at the top of
+`supabase/schemas/note_reviews.sql`, and `live_reviews.test.sql` tests them:
+
+| Function | Who calls it | What it does |
+| --- | --- | --- |
+| `rebase_note_review` | The service, for anyone who can comment | Moves an open review to the note's newest version. Only places can change |
+| `accept_live_suggestions` | The service, for an editor, never an agent | The text, its version, the review and the decision, in one transaction or not at all |
+| `get_note_review` with `suggestion_ids` | Members | Also says what was decided about those |
+| `save_note_review` | Commenters | In a live note a review can be added to while its text is older than the note |
+| `decide_note_review` | Editors | In a live note a commenter can also decline a suggestion of their own |
+
+A suggestion whose own words changed is `displaced`: kept with its words and up to
+32 characters from each side, never applied by guess, and decided like any other
+before the review can be finished. A decision is final: in a live note a decided
+suggestion cannot be sent again. The person who accepts is the author of the
+version, as for an ordinary note. While live editing is off, and for a note
+without a room, every answer is what it was, plus an empty `displaced`.
 
 ## Agents
 
@@ -229,7 +285,10 @@ and the conflict does not say why. That is on purpose, because their text is in
 no version. Plan to switch live editing on there and have an editor open them.
 
 Functions first, then migrations, then the app, then `mcp-server`, as the deploy
-workflow does. Every step in between is safe to stay in. Without the `live-notes`
+workflow does. Every step in between is safe to stay in while live editing is
+off. While it is on, typing waits on the device between the first two steps,
+because the function tells the database how much a change took out and an older
+database does not know that. Without the `live-notes`
 function, `edit_note` changes the saved file. Where the first build of live
 editing ran, its live view stops working once the migration is in, until the
 new function and app are there.
