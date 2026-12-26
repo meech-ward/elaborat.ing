@@ -14,13 +14,12 @@ version check they always had.
 | `live-notes` Edge Function | Built. Answers `off` while live editing is off |
 | Agent tools: `edit_note`, and saves that keep what others type | Built. `edit_note` works on the saved file while live editing is off |
 | Project sync: a save from this device that meets typed text | Built. Does nothing special while live editing is off |
-| Browser client library (`src/features/collaboration/`) | Built and tested. **The app does not use it** |
-| Live text in the source editors (`liveStore.ts`, `src/features/source/`) | Built and tested on a test page. **No note uses it** |
-| Live text in the rendered view, presence in the app | Not built |
+| Browser client library (`src/features/collaboration/`) | Built and tested |
+| The note editor on live text, in Source, Split, Rendered and embedded notes | Built and tested in the browser against the stand-in server. Used only where live editing is on |
+| Who is here, the choice of saving by hand, suggestions on live text, images, exports and project downloads of what is typed | Not built. See [What comes next](#what-comes-next) |
 
-So in the app every note is edited as before: drafts stay on the device until
-Save. Turning live editing on changes nothing in the app's editor yet. Only an
-agent's `edit_note` starts a room then.
+While live editing is off, every note is edited as before: drafts stay on the
+device until Save. The app asks once per project, and does nothing else.
 
 ## The database
 
@@ -197,13 +196,58 @@ An app or agent connection from before does not know `live` and sees the
 ordinary conflict, with the typed text in it. Its saves, moves and deletes work
 as before.
 
-## The client library
+## In the app's editor
 
-Nothing in the app imports it. It is here with its tests for the editor that
-comes next.
+`useLiveNote.ts` puts an open note on live text. The editor loads it, without
+Yjs. `openLive.ts` and everything that needs Yjs loads when a note goes live.
+
+- **Whether it is on.** The first hosted note opened in a project asks
+  (`read_live_note`), and the answer holds for 10 minutes. "On" is remembered on
+  the device, so the project's notes open live at once the next time, also
+  offline. A project that is only on this device never asks.
+- **Going live.** The note shows and can be typed in at once, in the ordinary
+  editor. When the live text is ready it takes the place of the draft under the
+  same editors, in one step. What was typed while it opened goes in once, under a
+  name made of its text, so a page that closes halfway does not add it twice. A
+  start that fails is tried again after 5 seconds, then less and less often, and
+  when the network or the window comes back.
+- **A draft from an earlier visit** is private until the person saves, and the
+  note says so. Then the note goes on in the person's own mode.
+- **One connection for each account and note** (`openNotes.ts`), shared by its tab
+  and every place that embeds it. The last one to leave sends what is left, and it
+  closes 5 seconds later.
+- **On the device** there is one copy of a live note's text: the library's journal.
+  The ordinary draft store has none.
+- **Save** makes a version of everything that has arrived, also when nothing is
+  unsaved. A version that comes back is only the new base: it never replaces the
+  text, and there is no "changed on another device".
+- **What a person sees**: nothing while text arrives within 4 seconds. Then, or
+  offline, or when the server refuses, the tab has its dot, the header a word, and
+  the note a sentence above it. Closing a tab or the page asks nothing unless the
+  text is not on the device yet, or could not be sent.
+- **A passage both changed** while one of them was offline or in a draft keeps the
+  shared text. The other version is offered above the note to copy.
+- **A viewer or commenter** follows live text that is there and never starts it.
+- **A role that is lost, a project that is archived, a note that is deleted**: the
+  text stays on screen, read only, to copy or export. What was not sent goes when
+  the person may edit again.
+- **A renamed or moved note** keeps its connection, its text and what was typed.
+- **Switched off while a note is open**: the note becomes the ordinary editor in
+  place. What the server has not is placed in the saved file as an ordinary
+  unsaved draft. Undo starts new there (`localTextStore.ts`).
+- **Someone else's code** in a live note asks before it runs, as in a shared
+  project, also when this person has been typing. The text stays editable.
+
+What works with saved files asks for a version first
+(`versionLiveNotes` in `operationSession.ts`): moves, deletes and folders. It
+refuses only when typed text could not reach the server.
+
+## The client library
 
 | File | What it does |
 | --- | --- |
+| `enabled.ts`, `useLiveNote.ts`, `openLive.ts`, `openNotes.ts` | The note editor's way to it, above |
+| `localTextStore.ts` | The text of a note after live editing was switched off: on this device alone, and it still tells its changes |
 | `session.ts` | One tab's copy of a note: typing, incoming changes, undo, batches |
 | `liveStore.ts` | The document store the note editor works with, over one session (`LiveTextStore` in `binding.ts`) |
 | `connection.ts` | When to send, read and make a version: after 10 seconds without typing, and at the latest after 60 |
@@ -224,7 +268,7 @@ An open note has one store object for as long as it is open
 (`src/features/workbench/noteStore.ts`). It passes every call to the ordinary
 store, or to a `LiveStore` once one is attached. Attaching replaces nothing in
 the editors: `docId` stays, revisions go on, and text that differs comes in as
-one change. Nothing attaches one yet.
+one change. `useLiveNote.ts` attaches it.
 
 - Each change of the shared text, whoever made it, is one revision with exact
   changes. Every change but the editor's own goes to `applyOutside`, which
@@ -272,12 +316,18 @@ new function and app are there.
 The stand-in for Supabase in the browser tests (`tests/browser/fake-supabase.ts`) has live notes that run the function's own
 code. They are off as on a server. `fakeSupabase(page, { live: true })` turns them
 on for one test, and `ELABORATING_BROWSER_TEST_LIVE=1` for every test that does
-not say. The function's Deno tests need
+not say. With `"manual"`, every note is live and what is typed stays private until
+Save, which is how the tests of the ordinary editor run on live text. `as` signs a
+page in as a second person. The function's Deno tests need
 `--allow-env=PRODUCTION,NODE_ENV,FORCE_COLOR,NO_COLOR,COLORTERM,TERM`, because Yjs
 reads those names when it loads; CI passes them.
 
-`tests/browser/live-notes.spec.ts` checks that a note opens and saves without any
-live request, and that a save beside someone who types live keeps both.
+`tests/browser/live-editor.spec.ts` is the note editor on live text in the whole
+app: two people and an agent, drafts, offline, two tabs, closing in the middle, the
+switch, roles, moves, deletes and embedded notes. `LIVE_SECONDS=60` makes two people
+type for a minute. `tests/browser/live-notes.spec.ts` checks that a note asks once
+and does nothing else while live editing is off, and that a save beside someone who
+types live keeps both.
 
 `tests/browser/live-rendered.spec.ts` plays the rendered view on its own, in
 Chromium and Firefox, with someone else changing its text. `LIVE_LETTERS=299` and
@@ -295,8 +345,10 @@ delivery, and phones. The first build's staging results do not count for this on
 
 ## What comes next
 
-1. The workbench opens a live note with what is above, and the rendered view
-   works on live text too, with who is here, a private draft until Save as a choice, and recovery of unsent text.
+1. In the editor: who is here, a private draft until Save as a choice, and
+   passages that both changed side by side. Then everything that reads a note's
+   saved version or its draft: suggestions, images, Format, exports, downloads,
+   the assistant, and text left on the device by a note that was not opened again.
 2. Signing out and removing a device's data must then cover the library's own
    IndexedDB database, `elaborating-live-notes`.
 3. Checks on a hosted project with two computers, a phone and an agent, then

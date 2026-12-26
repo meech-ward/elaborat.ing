@@ -335,9 +335,16 @@ left. Nothing is refused because a note is live. One Edge Function checks each
 update, the database checks current access and accepts changes one after another,
 and private Broadcast signals cause authorized reads. This needs no server
 besides Supabase. Live editing is behind one row in the database and is off
-without it. The database, the function, the agent tools and the project sync are
-built. The app's note editor does not use it yet: it keeps drafts on the device
-until Save. See [Live notes](live-notes.md).
+without it. The database, the function, the agent tools, the project sync and the
+note editor on live text are built. Where live editing is off the editor keeps
+drafts on the device until Save. See [Live notes](live-notes.md).
+
+**Decision: a note goes live under the editors that show it.** It opens in the
+ordinary editor and can be typed in at once. The live text then takes the draft's
+place inside the note's one store object (`noteStore.ts`), and gives the text back
+the same way when live editing is switched off. Rejected: a separate live editor
+(two editors to keep alike, and a frame, caret and Undo lost when it changes), and
+waiting for the connection before a note can be typed in.
 
 Rejected:
 

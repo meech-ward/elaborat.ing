@@ -83,6 +83,8 @@ const LIBRARY_CHUNKS: Rolldown.CodeSplittingGroup[] = [
   // The session check loads it (src/lib/supabase/client.ts), once the page has drawn.
   later("supabase", pkg("@supabase")),
   later("prosemirror", pkg("prosemirror-[\\w-]+")),
+  // Live notes load it, once live editing is on for a project (src/features/collaboration/openLive.ts).
+  later("yjs", pkg("yjs|lib0")),
   // The MDX compiler, with its parsers (micromark, acorn) as dependencies.
   later("mdx", pkg("@mdx-js|remark-[\\w-]+|micromark[\\w-]*|mdast-util-[\\w-]+|unified")),
   // The note preview frame's own build, as one string (vite-plugins/preview-frame.ts).

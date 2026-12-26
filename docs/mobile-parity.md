@@ -68,10 +68,12 @@ those bytes to the OS in a temporary file. Only the top-level trusted
 document can use these adapters. A custom MDX component keeps the web
 sandbox's existing permissions.
 
-[Live notes](live-notes.md) are not in the editor yet, on desktop or mobile. Notes
-keep their drafts on the device until Save on both. When the shared editor uses
-live text, phone browsers and installed devices need their own checks of
-composition, dictation, backgrounding and recovery.
+[Live notes](live-notes.md) are in the shared editor, on desktop and mobile, where
+live editing is on. It is off, so notes keep their drafts on the device until Save
+on both. Phone browser profiles check going live, an earlier draft, and offline and
+back (`tests/browser/live-editor.spec.ts`). Installed devices still need their own
+checks of composition, dictation, backgrounding and recovery, and the app's own
+source bridge does not tell others' changes yet.
 
 ### iPhone comment sheet
 
