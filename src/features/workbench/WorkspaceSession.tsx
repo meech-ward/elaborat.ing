@@ -418,7 +418,7 @@ export function WorkspaceSession({
   useLayoutEffect(() => store.subscribe((change) => {
     const { origin, before, state } = change;
     // A proposal is this person's own text: it stays as it is, and shows the note again when it ends.
-    if (origin !== "source" && !localReview?.snapshot().review) editorApi.current?.applyOutside(change.changes, before, state.text, change.selection);
+    if (origin !== "source" && !localReview?.snapshot().review) editorApi.current?.applyOutside(change.changes, before, state.text, change.selection, origin === "remote");
     if (origin === "remote" || origin === "replace") {
       if (codeOf(before) !== codeOf(state.text)) setOthersCode(true);
       // Half a word of theirs is no error to show yet.
@@ -438,15 +438,17 @@ export function WorkspaceSession({
   // Typing in the rendered view compiles the note's components once it
   // pauses. An embedded copy of the note would wait for them to show the edit.
   const shownByRendered = renderedEdit === (reviewSnapshot.document ?? snapshot) && !embeddedViews.some(embed => embed.active !== false);
-  const componentText = useComponentText(viewDocument.text, told && !reviewing && viewDocument.format === 'mdx');
+  const [componentsFailed, setComponentsFailed] = useState(false);
+  const componentText = useComponentText(viewDocument.text, told && !reviewing && viewDocument.format === 'mdx', componentsFailed);
   const componentState = useComponentEnvironment(componentText, viewDocument.format === 'mdx' && (active || previewActive), loadComponentSource, componentGeneration, subscribeToStore, viewDocument.docId, shownByRendered || told);
+  if (componentsFailed !== (componentState.error !== undefined)) setComponentsFailed(componentState.error !== undefined);
   // In a project shared with the person, custom components run only once they choose to.
   const customCode = useCustomCodePolicy();
   const componentGate = useCustomCodeGate(customCode, openFile.path ?? initial.path, componentState, !review && (told ? !othersCode : snapshot.dirty), viewDocument.docId);
   const shownComponents = componentGate.kind === "open" ? componentGate.components : null;
   const checkedComponents = shownComponents && !shownComponents.pending && !shownComponents.error && componentState.environment === shownComponents.environment
     ? shownComponents.environment ?? null : null;
-  const liveComponents = useLiveComponents(told && !reviewing, `${viewDocument.docId}:${componentGeneration}`, checkedComponents, componentState.error,
+  const liveComponents = useLiveComponents(told && !reviewing, `${viewDocument.docId}:${componentGeneration}`, componentText, checkedComponents, componentState.error,
     componentGate.kind === "ask" || Boolean(componentState.pending));
   if (othersCode && checkedComponents && codeOf(checkedComponents.source) === codeOf(snapshot.text)) setOthersCode(false);
   const [imageRequest, setImageRequest] = useState<{ files?: readonly File[]; initialAlt?: string; commit: (images: readonly { path: string; alt: string }[]) => Promise<boolean> } | null>(null);

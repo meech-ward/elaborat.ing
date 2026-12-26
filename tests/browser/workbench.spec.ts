@@ -1,6 +1,6 @@
 import AxeBuilder from "./axe.ts"
 import { expect, test, type Locator, type Page } from "./fixtures.ts"
-import { fakeSupabase, person, quiet, signedIn, type FakeSupabase } from "./fake-supabase.ts"
+import { fakeSupabase, liveEverywhere, person, quiet, signedIn, type FakeSupabase } from "./fake-supabase.ts"
 import { clickAt, press, recordFrameMessages, releaseTransactions } from "./rendered-support.ts"
 import { APP_URL } from "./urls.ts"
 import { showView } from "./views.ts"
@@ -206,13 +206,16 @@ test("undoing back to the saved text clears the unsaved state, and a reload rest
   await typeAtEnd(page, "draft")
   await expect(mark).toBeVisible()
   await expect(page.getByRole("main").getByText("Unsaved changes", { exact: true })).toBeVisible()
-  expect(await warnsOnLeave(page)).toBe(true)
+  // A live note's draft is on this device, and comes back with the note.
+  if (!liveEverywhere) expect(await warnsOnLeave(page)).toBe(true)
 
   await page.keyboard.press("ControlOrMeta+z")
   await expect(editorText(page)).not.toContainText("draft")
   await expect(mark).toHaveCount(0)
   await expect(page.getByRole("main").getByText("Unsaved changes", { exact: true })).toHaveCount(0)
   await expect(page).not.toHaveTitle(/^•/)
+  // It is written to this device a moment later.
+  if (liveEverywhere) await expect.poll(() => warnsOnLeave(page)).toBe(false)
   expect(await warnsOnLeave(page)).toBe(false)
 
   // Drafts are kept in the background, as in the journey above.
@@ -383,6 +386,8 @@ test("a paragraph an agent adds to the open note types in behind a caret in Rend
   const WITH_STEPS = `${WITH_SLOW}\n${STEPS}\n`
   // Any press in Source's text, or anywhere in Rendered, shows the rest: the mouse presses near the
   // top left of each, measured before, as a click on an element waits for frames the clock holds back.
+  // In a live note text writes in only for someone who has pressed no key for three seconds.
+  if (liveEverywhere) await page.waitForTimeout(3_000)
   const sourceArea = (await page.locator(".monaco-editor:visible .editor-scrollable").first().boundingBox())!
   const renderedArea = (await page.locator('iframe[title="Isolated document preview"]').boundingBox())!
   await watchWriting(page, [STEPS])
@@ -629,7 +634,7 @@ test("leaving the project keeps unsaved edits, and they are there on return", as
 })
 
 for (const choice of ["mine", "theirs", "both"] as const) {
-  test(`a file changed in two places can keep ${choice}`, async ({ page, appErrors }) => {
+  test(`a file changed in two places can keep ${choice}`, { tag: "@ordinary-editor" }, async ({ page, appErrors }) => {
     appErrors.expect("a.md was changed on another device too, so its sync stopped.")
     appErrors.expect("Changed in two places: choose which version to keep")
     const { fake, id } = await openProject(page, { "a.md": "base\n" }, "a.md")
@@ -691,7 +696,7 @@ test("open tabs come back after a reload, with the same one active", async ({ pa
   await expect(page).toHaveURL(projectUrl(id, "b.md"))
 })
 
-test("closing a tab from the keyboard works, and an unsaved one asks first", async ({ page }) => {
+test("closing a tab from the keyboard works, and an unsaved one asks first", { tag: "@ordinary-editor" }, async ({ page }) => {
   // Two editor loads and a dialog; see the journey above.
   test.slow()
   await openProject(page, { "a.md": "a\n", "b.md": "b\n" }, "a.md")
@@ -847,7 +852,7 @@ const tabBeside = (page: Page, name: string) =>
 test("a tab's file actions open from ... on the active tab, and on right-click on any tab", async ({ page }) => {
   await openProject(page, { "a.md": "a\n", "b.md": "b\n" }, "a.md")
   await openFromExplorer(page, "b.md")
-  const items = ["Save", "Suggest changes", "Import suggestions", "Duplicate", "Reload", "Export", "Export to Notion", "Export to Google Docs", "Format", "Version history"]
+  const items = ["Save", "Suggest changes", "Import suggestions", "Duplicate", ...(liveEverywhere ? [] : ["Reload"]), "Export", "Export to Notion", "Export to Google Docs", "Format", "Version history"]
   const menu = page.getByRole("menu", { name: "File actions" })
   const more = page.getByRole("button", { name: "File actions" })
   // "..." sits over the active tab's end, shown under the pointer and with

@@ -724,8 +724,11 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
           },
         };
       },
-      applyOutside(changes, before, text, selection) {
+      applyOutside(changes, before, text, selection, theirs) {
         const shown = fileText(model);
+        const unwritten = typingRef.current?.offset ?? null;
+        const writing = unwritten === null ? null : offsetAt(model, model.getPositionAt(unwritten));
+        const following = live.current.visible && (Boolean(typingRef.current?.following) || followingEnd(editor, typedAtRef.current));
         const exact = changesFrom(shown, changes, before, text);
         const kept = (editor.getSelections() ?? []).map((value) =>
           movedSelection(shown, exact, { anchor: offsetAt(model, value.getSelectionStart()), head: offsetAt(model, value.getPosition()) }),
@@ -754,6 +757,14 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
         else if (held) {
           const now = positionAt(model, held.offset);
           editor.setScrollTop(editor.getTopForPosition(now.lineNumber, now.column) - held.inset, monaco.editor.ScrollType.Immediate);
+        }
+        // What someone else added at the end writes in for a reader, as a newer saved version does.
+        const added = theirs && live.current.visible && performance.now() - typedAtRef.current > TYPING_MS ? appendedFrom(shown, text) : null;
+        const still = writing === null ? null : movedOffset(shown, exact, writing);
+        if (added !== null) {
+          const start = positionAt(model, Math.min(added, still ?? added));
+          typingRef.current = typeInSource(editor, model.getOffsetAt(start), following);
+          if (following && !typingRef.current) revealNearTop(editor, start.lineNumber, window.matchMedia("(prefers-reduced-motion: reduce)").matches);
         }
         reopenSuggestions();
       },

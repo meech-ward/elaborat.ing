@@ -164,9 +164,10 @@ export type SourceEditorApi = {
    * Text whose history is kept elsewhere changed from `before` to `text`:
    * someone else's edit, one made in Rendered, or the result of Undo. The
    * text changes in place; the caret, what is selected and the line being
-   * typed in stay where they are, unless `selection` says where to go.
+   * typed in stay where they are, unless `selection` says where to go. What
+   * is added at the end writes in for a reader when it is `theirs`.
    */
-  applyOutside(changes: readonly TextChange[], before: string, text: string, selection?: SourceSelection): void;
+  applyOutside(changes: readonly TextChange[], before: string, text: string, selection?: SourceSelection, theirs?: boolean): void;
   focus(): void;
   /** Scroll source[from, to) into view and flash it; `focus` puts the cursor at its start. */
   revealRange(from: number, to: number, focus: boolean): void;
@@ -275,8 +276,8 @@ export function createSourceHandoff(text: string, docId: number): SourceHandoff 
       history(direction) {
         return owned(direction) ?? (editor ? editor.history(direction) : buffer.history(direction, parent.readOnly));
       },
-      applyOutside(changes, before, next, selection) {
-        if (editor) return editor.applyOutside(changes, before, next, selection);
+      applyOutside(changes, before, next, selection, theirs) {
+        if (editor) return editor.applyOutside(changes, before, next, selection, theirs);
         const shown = buffer.getValue();
         const exact = changesFrom(shown, changes, before, next);
         buffer.applyOutside(exact, next, selection);
