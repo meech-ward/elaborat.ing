@@ -1,6 +1,49 @@
 import { expect, test } from "bun:test"
 import { createMemoryHistory, createRootRoute, createRoute, createRouter } from "@tanstack/react-router"
 import { installMobileNavigation } from "./mobileNavigation"
+import { registerBeforeSignOut } from "../features/auth/useAuth"
+import { DepartureBarrier } from "../features/project-storage/departureBarrier"
+import { MOBILE_BACKGROUND } from "../../shared/mobileLifecycle"
+
+for (const refuse of [false, true]) test(`a sign-in return waits for the background draft and ${refuse ? "respects a refusal" : "checks again before leaving"}`, async () => {
+  const pending = Promise.withResolvers<void>()
+  const result = Promise.withResolvers<string>()
+  const barrier = new DepartureBarrier()
+  let attempts = 0
+  const unregister = registerBeforeSignOut(async () => {
+    attempts++
+    const release = barrier.begin()
+    if (attempts === 1) await pending.promise
+    else if (refuse) {
+      release()
+      throw new Error("Draft has not been saved")
+    }
+    return release
+  })
+  const page = new class extends EventTarget {
+    get top() { return this }
+    readonly history = { state: null, replaceState() { throw Error("unexpected replacement") } }
+    readonly location = {
+      origin: "https://elaborat.ing", pathname: "/projects/local", search: "",
+      assign(url: string) { result.resolve(url) }, reload() { throw Error("unexpected reload") },
+    }
+    alert() { result.resolve("stayed") }
+  }()
+  const url = page.location.origin + "/sign-in"
+  try {
+    installMobileNavigation({ navigate: async () => { throw Error("unexpected router navigation") } }, page)
+    page.dispatchEvent(new Event(MOBILE_BACKGROUND))
+    page.dispatchEvent(new CustomEvent("elaborating:navigate:v1", { cancelable: true, detail: { action: "open", url } }))
+    expect(attempts).toBe(1)
+    pending.resolve()
+    expect(await result.promise).toBe(refuse ? "stayed" : url)
+    expect(attempts).toBe(2)
+    await barrier.wait()
+  } finally {
+    pending.resolve()
+    unregister()
+  }
+})
 
 test("a native open starts the destination while the initial route is loading before RouterProvider subscribes", async () => {
   const startedHome = Promise.withResolvers<void>()

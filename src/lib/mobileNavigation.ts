@@ -12,13 +12,15 @@ type NavigationPage = EventTarget & {
 /** Native actions enter the same router and project departure guards as web actions. */
 export function installMobileNavigation(router: Pick<AnyRouter, "navigate">, page: NavigationPage = window) {
   let replacing = false
+  let background: Promise<void> | undefined
   page.addEventListener(MOBILE_BACKGROUND, () => {
+    if (background || replacing) return
     // Editors keep their own draft recovery; flush settled edits before iOS suspends WebKit.
-    void withDepartureGuards(async () => {}).catch(() => {
+    background = withDepartureGuards(async () => {}).catch(() => {
       // A rendered edit can still be in progress. It stays mounted and its regular draft write continues.
-    })
+    }).finally(() => { background = undefined })
   })
-  page.addEventListener("elaborating:navigate:v1", (event) => {
+  page.addEventListener("elaborating:navigate:v1", async (event) => {
     if (!(event instanceof CustomEvent) || page !== page.top) return
     const detail: unknown = event.detail
     if (!detail || typeof detail !== "object" || !("action" in detail)) return
@@ -28,6 +30,9 @@ export function installMobileNavigation(router: Pick<AnyRouter, "navigate">, pag
       if (target.origin !== page.location.origin || target.username || target.password || target.pathname.startsWith("//")) return
     } else if (detail.action !== "reload") return
     event.preventDefault()
+    // An app link can return before the background save releases the project.
+    // Wait for that release, then check the current edits again as usual.
+    while (background) await background
     if (replacing) return
     // Supabase reads a sign-in or recovery response on document initialization.
     if (target && !["/sign-in", "/update-password"].includes(target.pathname)) {
