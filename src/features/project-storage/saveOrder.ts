@@ -20,14 +20,23 @@ const within = (path: string, folder: string) => path.startsWith(`${folder}/`)
  * its own, and the saves that follow bring each file to its place.
  */
 export async function firstSave(tx: StorageTransaction, projectId: string, items: Item[]): Promise<Item[]> {
-  const leaving = new Map(items.flatMap((item) => (freed(item.change) === null ? [] : [[freed(item.change)!, item] as const])))
-  const waiting = new Set(items.filter((item) => leaving.has(taken(item.change) ?? "")))
+  // Two can leave one name, when the server's file there is a new one since the first was renamed here. They take turns.
+  const leaving = new Map<string, Item>()
+  for (const item of items) {
+    const path = freed(item.change)
+    if (path !== null && !leaving.has(path)) leaving.set(path, item)
+  }
+  const inTurn = (item: Item) => {
+    const first = leaving.get(freed(item.change) ?? "")
+    return first === item ? undefined : first
+  }
+  const waiting = new Set(items.filter((item) => leaving.has(taken(item.change) ?? "") || inTurn(item)))
   if (waiting.size === 0) return items
   const before = (item: Item): Item | undefined => {
     const path = taken(item.change)
-    if (path === null) return undefined
-    const exact = leaving.get(path)
-    return exact ?? [...waiting].find((other) => other !== item && freed(other.change) !== null && (within(path, freed(other.change)!) || within(freed(other.change)!, path)))
+    const exact = leaving.get(path ?? "") ?? inTurn(item)
+    if (exact || path === null) return exact
+    return [...waiting].find((other) => other !== item && freed(other.change) !== null && (within(path, freed(other.change)!) || within(freed(other.change)!, path)))
   }
   for (let settled = false; !settled; ) {
     settled = true
@@ -39,20 +48,21 @@ export async function firstSave(tx: StorageTransaction, projectId: string, items
   }
   if (waiting.size < items.length) return items.filter((item) => !waiting.has(item))
 
-  // Whoever is reached twice is in the circle, and only a move both takes a name and leaves one.
+  // Whoever is reached twice is in the circle.
   const seen = new Set<Item>()
   let circled = items[0]
   while (!seen.has(circled)) {
     seen.add(circled)
     circled = before(circled)!
   }
+  if (circled.change.op !== "move") return [circled]
   const path = circled.change.path
   const aside = await copyPath(tx, projectId, path, `being renamed ${crypto.randomUUID().slice(0, 8)}`)
   const from = [path, ...companionPaths(path)], to = [aside, ...companionPaths(aside)]
   return items.flatMap((item): Item[] => {
     const { change, file } = item
     const base = file?.base
-    if (change.op !== "move" || !base || !from.includes(change.path)) return []
+    if (change.op !== "move" || !base || !from.includes(change.path) || inTurn(item)) return []
     const target = to[from.indexOf(change.path)]
     return [{
       change: { op: "move", path: change.path, to: target, base_version: change.base_version },

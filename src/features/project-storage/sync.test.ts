@@ -1493,3 +1493,33 @@ test("files that swapped names in one save reach the server under their new name
   await b.sync.sync(id)
   await expectSettled(server, b, id)
 })
+
+test("two files saved together that leave the same name do not stop sync", async () => {
+  const server = new FakeProjectServer(), a = device(server), b = device(server)
+  const id = await shared(server, a, b, { "a.md": "old" })
+  // The old a.md went on another device, after it was renamed here and a new one took its name.
+  await move(a.files(id), { "a.md": "b.md" })
+  const old = (await a.record(id, "b.md"))!
+  await remove(b.files(id), "a.md")
+  await b.sync.sync(id)
+  await put(b.files(id), "a.md", "new")
+  await b.sync.sync(id)
+  await a.db.transaction(a.partition, "readwrite", (tx) => tx.deleteFile(id, "b.md"))
+  await a.sync.sync(id)
+  await move(a.files(id), { "a.md": "c.md" })
+  await a.db.transaction(a.partition, "readwrite", async (tx) => {
+    await tx.putFile({ ...(await tx.getFile(id, "c.md"))!, batch: "one" })
+    await tx.putFile({ ...old, batch: "one" })
+  })
+  await put(a.files(id), "z.md", "later")
+  expect((await a.sync.sync(id)).status).toBe("synced")
+  expect(server.content(id, "z.md")).toBe("later")
+  // Files saved together wait for the choice about one of them.
+  expect((await a.record(id, "b.md"))?.conflict).toMatchObject({ pathTaken: false })
+  await a.sync.resolve(id, "b.md", "mine")
+  await a.sync.sync(id)
+  expect(server.content(id, "b.md")).toBe("old")
+  expect(server.content(id, "c.md")).toBe("new")
+  expect(server.content(id, "a.md")).toBeUndefined()
+  await expectSettled(server, a, id)
+})
