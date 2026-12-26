@@ -388,7 +388,7 @@ test.describe("typed while someone else writes", () => {
   test("a long note shows what others write to someone who types without a pause", async ({ page }) => {
     test.setTimeout(120_000)
     await openHarness(page)
-    await open(page, `THE LINE.\n\n${Array.from({ length: 600 }, (_, index) => `PARAGRAPH ${index} OF A LONG NOTE.`).join("\n\n")}\n`)
+    await open(page, `THE LINE.\n\n${Array.from({ length: 3000 }, (_, index) => `PARAGRAPH ${index} OF A LONG NOTE.`).join("\n\n")}\n`)
     await clickAt(page, "THE LINE", 8)
     // The text is asked for between keys, never waited for: a wait would be a pause.
     let typed = "", seen = -1
@@ -398,9 +398,10 @@ test.describe("typed while someone else writes", () => {
       await page.keyboard.press(text[index])
       typed += text[index]
       if (seen < 0 && (await shown(page)).includes("NEWS ")) seen = index
-      await page.waitForTimeout(80)
+      await page.waitForTimeout(30)
     }
     expect(seen, "shown while the person typed").toBeGreaterThan(0)
+    if (process.env.LIVE_LETTERS) console.log(`shown ${seen - 10} letters later`)
     await allShown(page)
     expect(await source(page)).toContain(`THE LINE${typed}.`)
   })
