@@ -129,7 +129,8 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
     }
     const history = (direction: "undo" | "redo") => {
       typing.current = null
-      if (!current.current.readOnly) sync(handoff.api.history(direction).selection)
+      // Undo kept elsewhere has shown its result already (`applyOutside`).
+      if (!current.current.readOnly && !handoff.owned(direction)) sync(handoff.api.history(direction).selection)
       return true
     }
     const composition = watchComposition(on => current.current.onComposing?.(on), COMPOSED_READ_MS)
@@ -291,11 +292,9 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
 
   function history(direction: "undo" | "redo") {
     typing.current = null
-    if (readOnly) return
+    if (readOnly || handoff.owned(direction)) return
     const result = handoff.api.history(direction)
-    const text = displayText(result.text)
-    // Undo kept elsewhere has put its change in place already.
-    view.current?.dispatch({ changes: view.current.state.doc.toString() === text ? [] : { from: 0, to: view.current.state.doc.length, insert: text },
+    view.current?.dispatch({ changes: { from: 0, to: view.current.state.doc.length, insert: displayText(result.text) },
       selection: { anchor: displayOffset(result.text, result.selection.anchor), head: displayOffset(result.text, result.selection.head) }, annotations: external.of(true) })
   }
   function toggleEditing() {

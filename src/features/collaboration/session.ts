@@ -165,11 +165,16 @@ export class LiveSession {
     this.known = known
     this.last = textOf(doc)
     this.look()
+    const events: LiveTextEvent[] = []
     doc.getText("source").observe((event, transaction) => {
       const before = this.last,
         text = textOf(doc)
       this.last = text
-      this.tell({ before, text, changes: changesFromDelta(event.delta), remote: transaction.origin === LIVE_REMOTE })
+      events.push({ before, text, changes: changesFromDelta(event.delta), remote: transaction.origin === LIVE_REMOTE })
+    })
+    // Told when the change is whole: `pending` counts it, and a listener can change the text again.
+    doc.on("afterAllTransactions", () => {
+      for (const event of events.splice(0)) this.tell(event)
     })
     this.undo?.destroy()
     this.undo = new Y.UndoManager(doc.getText("source"), { trackedOrigins: new Set([LIVE_LOCAL]), captureTimeout: Infinity })
@@ -404,10 +409,11 @@ export class LiveSession {
     await this.store(() => this.journal.remember(this.document()))
   }
   private takeIn() {
-    Y.applyUpdate(this.doc, Y.encodeStateAsUpdate(this.server, Y.encodeStateVector(this.doc)), LIVE_REMOTE)
     this.shown = this.mode === "manual" ? Y.encodeStateAsUpdate(this.server) : null
     this.incoming = false
     this.look()
+    // Last, so that whoever hears of the change finds all of this as it is now.
+    Y.applyUpdate(this.doc, Y.encodeStateAsUpdate(this.server, Y.encodeStateVector(this.doc)), LIVE_REMOTE)
   }
   setMode(mode: SyncMode) {
     return this.inTurn(async () => {
