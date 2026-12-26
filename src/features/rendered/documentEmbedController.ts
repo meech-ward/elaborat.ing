@@ -88,7 +88,8 @@ export class DocumentEmbedController {
 
   handle(message: Request, activated = false): void {
     const context = this.options.context();
-    if (message.session !== context.session || message.revision !== context.revision) return;
+    // An action names an open view, and the note must still refer to its document (below).
+    if (message.session !== context.session || (message.revision !== context.revision && message.kind !== 'document-embed-action')) return;
     if (message.kind === 'document-embed-release') { this.release(message.id); return; }
     if (message.kind === 'document-embed-visibility') {
       const entry = this.entries.get(message.id);
