@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test"
+import { expect, type Locator, type Page } from "@playwright/test"
 import { HARNESS_URL } from "./urls.ts"
 
 // Helpers for journeys on the rendered-note harness page. They observe the
@@ -90,6 +90,17 @@ export async function revision(page: Page): Promise<Revision> {
   await page.waitForFunction(() => window.frameMessages.some((message) => message.kind === "rendered"))
   return page.evaluate(() => window.frameMessages.filter((message) => message.kind === "rendered").at(-1) as Revision)
 }
+
+/** Paste plain text where the keyboard is in an element of the frame. */
+export const pasteText = (target: Locator, text: string) =>
+  target.evaluate((element, text) => {
+    const clipboard = new DataTransfer()
+    clipboard.setData("text/plain", text)
+    const event = new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: clipboard })
+    // Firefox leaves the data out of an event a page makes.
+    Object.defineProperty(event, "clipboardData", { value: clipboard })
+    element.dispatchEvent(event)
+  }, text)
 
 /** Wait for the frame to acknowledge a revision newer than `mark` in the same session. */
 export async function accepted(page: Page, mark: Revision) {

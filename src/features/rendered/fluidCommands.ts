@@ -357,24 +357,24 @@ export const nestedStartEnter: Command = (state, dispatch) => {
 };
 
 /**
- * Enter at the end of a line inside a paragraph, before a hard line break or
- * one the source wraps the text with, or right after a hard one: the break
- * goes, as Markdown has none at a paragraph's start or end, and the two lines
- * are the two paragraphs. So do spaces with nothing after them. `split` is the
- * Enter that makes the two. Enter right after a break the source wraps with is
- * still refused (docs/tasks.md).
+ * Enter at either end of a line inside a paragraph, beside a hard line break or
+ * one the source wraps the text with, or over text next to one: the break goes,
+ * as Markdown has none at a paragraph's start or end, and the two lines are the
+ * two paragraphs. So do spaces with nothing after them. `split` is the Enter
+ * that makes the two.
  */
 export const lineBreakEnter = (split: Command): Command => (state, dispatch, view) => {
-  const { $from, empty } = state.selection;
-  if (!empty || $from.parent.type !== fluidSchema.nodes.paragraph) return false;
-  const start = $from.start(), at = $from.parentOffset;
+  const { $from, $to, empty } = state.selection;
+  if (state.selection instanceof NodeSelection || !$from.sameParent($to) || $from.parent.type !== fluidSchema.nodes.paragraph) return false;
+  const start = $from.start(), from = $from.parentOffset, to = $to.parentOffset;
   const text = $from.parent.textBetween(0, $from.parent.content.size, undefined, (leaf) => (leaf.type === fluidSchema.nodes.hard_break ? "\v" : "\ufffc"));
-  const before = /\v$/.exec(text.slice(0, at))?.[0].length ?? 0;
-  const spaces = /^[ \t]+$/.test(text.slice(at));
-  const after = spaces ? text.length - at : /^(?:\r?\n|\v)/.exec(text.slice(at))?.[0].length ?? 0;
+  const before = /(?:\r?\n|\v)$/.exec(text.slice(0, from))?.[0].length ?? 0;
+  const spaces = empty && /^[ \t]+$/.test(text.slice(to));
+  const after = spaces ? text.length - to : /^(?:\r?\n|\v)/.exec(text.slice(to))?.[0].length ?? 0;
+  if (!before && !after) return false;
   // With nothing else on one side there are not two lines to part.
-  if ((!before && !after) || !text.slice(0, at - before).trim() || (!spaces && !text.slice(at + after).trim())) return false;
-  const interim = state.apply(state.tr.delete(start + at - before, start + at + after));
+  if (empty && (!text.slice(0, from - before).trim() || (!spaces && !text.slice(to + after).trim()))) return false;
+  const interim = state.apply(state.tr.delete(start + from - before, start + to + after));
   return split(interim, dispatch && ((next) => {
     const tr = state.tr;
     for (const step of changeTo(state.doc, next.doc).steps) tr.step(step);
@@ -500,6 +500,30 @@ export const selectIsland =
     dispatch?.(state.tr.setSelection(NodeSelection.create(state.doc, direction < 0 ? at - island.nodeSize : at)).scrollIntoView());
     return true;
   };
+
+/**
+ * Backspace or Delete with an island selected (a drawing, a table, a
+ * component, a picture) takes it out of the note. The step's metadata
+ * `removesIsland` says so, as no other edit may lose one: the place between
+ * the note's blocks where it was, or -1 for one among words. An island in a
+ * list or a quote stays.
+ */
+export const removeIsland: Command = ({ selection, doc, tr }, dispatch) => {
+  const { object, inline_object, paragraph } = fluidSchema.nodes;
+  if (!(selection instanceof NodeSelection)) return false;
+  const { $from, node, from, to } = selection;
+  if (node.type !== object && node.type !== inline_object) return false;
+  if ($from.depth !== (node.type === object ? 0 : 1)) return false;
+  // A picture alone in its paragraph is the whole block.
+  const block = node.type === object ? { from, to } : $from.parent.childCount === 1 ? { from: $from.before(), to: $from.after() } : null;
+  if (!block) dispatch?.(tr.delete(from, to).setMeta("removesIsland", -1).scrollIntoView());
+  else {
+    if (doc.childCount === 1) tr.replaceWith(block.from, block.to, paragraph.create());
+    else tr.delete(block.from, block.to);
+    dispatch?.(tr.setMeta("removesIsland", block.from).scrollIntoView());
+  }
+  return true;
+};
 
 /**
  * Backspace in an empty heading, or at the start of a heading with nothing

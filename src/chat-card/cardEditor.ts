@@ -23,7 +23,7 @@ import {
   type FluidProjection,
 } from '../features/rendered/fluidProjection'
 import type { DocumentFormat } from '../features/document'
-import { FluidEditor } from '../preview/fluidEditor'
+import { FluidEditor, SELECTION_REFUSED } from '../preview/fluidEditor'
 import { readingTable } from './readingMarkup'
 import { parseImageReferences, type ImageReference } from '../features/images/referenceParser.ts';
 import { unified } from 'unified';
@@ -294,7 +294,7 @@ export async function startCardEditor(options: CardEditorOptions): Promise<CardE
         return
       case 'edit-rejected':
         notice(
-          message.message.includes('computed output')
+          message.message === SELECTION_REFUSED
             ? 'That selection includes an embed or other MDX. Change those in elaborat.ing.'
             : message.message,
         )

@@ -42,3 +42,18 @@ test('text beside or inside an address is written by what stands around it, as i
   expect(write('bold', 'https://example.com/a_')).toBe('https:/\\/example.com/a\\_');
   expect(write('words', 'https://example.com/a_b')).toBe('https://example.com/a\\_b');
 });
+
+test('a letter right after formatted text in a table cell leaves the formatting closed', async () => {
+  for (const [cell, value, written] of [
+    ['**x!**', 'more', '**x!**&#109;ore'],
+    ['**x!**', ' more', '**x!** more'],
+    ['**bold**', 's', '**bold**s'],
+    ['_soft_', 'er', '_soft_&#101;r'],
+  ]) {
+    const source = `| ${cell} |\n| - |\n`;
+    const { leaves } = await instrumentMdxSource(source);
+    const leaf = leaves.find((leaf) => leaf.from === leaf.to)!;
+    const next = source.slice(0, leaf.from) + encodeTextLeaf(leaf, value, 'mdx') + source.slice(leaf.to);
+    expect(next).toBe(`| ${written} |\n| - |\n`);
+  }
+});

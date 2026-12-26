@@ -937,20 +937,17 @@ matters.
   the regions in a registry in the frame, and give the controls of Counter,
   Callout and custom components a slot selector that ignores offsets, which
   they need only to commit.
-- In a note's Rendered view, Enter at the start of a line the source wraps (a
-  line break inside a paragraph) is refused: the paragraph above would end with
-  that line break, which Markdown drops. Have `lineBreakEnter`
-  (`src/features/rendered/fluidCommands.ts`) take out the line break before the
-  caret too, as it does one after it. The browser test "an edit Markdown
-  cannot hold is undone with a plain reason" uses this very edit and needs
-  another example then.
-- A drawing, table or component selected in a note's Rendered view cannot be
-  deleted there: Backspace, or typing over a selection that includes one,
-  shows "This selection crosses computed output". Backspace beside a drawing
-  now selects it, so a second Backspace is what people try next. Decide
-  whether the rendered view may delete an island, with undo; until then, a
-  plainer notice: "This selection includes a drawing, table or component.
-  Change it in Source."
+- In a note's Rendered view, a selection of text that includes a drawing, table
+  or component cannot be deleted or typed over, and one inside a list or a quote
+  cannot be deleted. The notice says to change it in Source. Decide whether a
+  whole selection should go, as one undo step.
+- In a note's Rendered view, Enter at the end of a second paragraph of a list
+  item that has a nested list under it is refused.
+- Letters typed right after a click on a task's checkbox in a note's Rendered
+  view go nowhere: the checkbox has the keyboard. Put the caret in the task's
+  text.
+- In a note's Rendered view, text typed in a component is saved when it is left,
+  and Escape there takes it back. A table cell and a code block keep it.
 - Paste in a note's Rendered view: pasted Markdown shows as escaped text, a
   pasted web table loses its cells, `<pre>` becomes one line of inline code,
   and in Chromium plain text that starts with blank lines, or has several in a
@@ -960,20 +957,11 @@ matters.
   be shortcuts too.
 - In a note's Rendered view, bold beside italics that end in punctuation, with
   no space between (`**a?***b*`), refuses some edits at the place they touch.
-- Escape in a table cell of a note's Rendered view leaves the keyboard on the
-  page. It should select the table.
 - Enter at the end of a note whose source ends in a line break drops that line
   break, and a line added above the first block leaves blank lines at the top.
   Only Source shows it.
 - Pasting text with line breaks into a table cell is refused, as a cell is
   one line of the note; the frame could turn the line breaks into spaces.
-- Typing straight after leaving a code block's editor or a table cell can lose
-  the first keystroke: the island's edit moves the revision and epoch, the
-  frame's next edit, made in the old epoch, is refused as stale, the reset
-  drops what the frame had waiting, and the next accepted key clears the
-  notice. A fix needs a rebase lease for fluid edits across the app's own
-  direct edit, or an answer to that edit that keeps the frame's epoch and
-  waiting input; both touch the projection-checked path.
 - After an image is inserted, and after a reload straight into Rendered, the
   workbench reads the pixels after the note's first render, so the picture
   still pushes the note down when they come: a whole render carries sizes
@@ -1101,6 +1089,14 @@ matters.
   renamed note keeps its view. `tests/browser/followed-files.spec.ts` covers the
   journeys; unit tests cover the stored drafts, the tabs and the follow plan.
 
+- Writing in Rendered loses fewer keys: an empty line stays open under its
+  block when a newer version of the note arrives, names and addresses keep their
+  underscores, a table cell keeps the keyboard after a space or formatting and
+  takes undo, a callout's text can end in a line break, code blocks open at the
+  first key and can be left with the keyboard, a selected drawing, table or
+  component can be deleted, and paste and dictation go after it.
+  `rendered-every-key.spec.ts` covers them in Chromium and Firefox.
+
 - Notes have two more reading settings: full-height drawings and diagrams, and
   wide code blocks. A shared file opens with the settings its owner chose, which
   Share file shows and changes, and anyone reading it can change them for their
@@ -1178,6 +1174,7 @@ matters.
   position, including drag, double-click and keyboard copying after a prose
   selection. Code stays selectable in editable chat cards, and only
   **Edit code** opens the code editor, without accidental edits or saves.
+  (Later: a letter typed or text pasted on the shown code opens it too.)
 - Code blocks offer Copy code in rendered Markdown/MDX notes, read-only
   views, chat cards and isolated component previews. Copy preserves original
   whitespace and highlighting annotations, or the current code-editor draft,
