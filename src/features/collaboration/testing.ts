@@ -1,8 +1,10 @@
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb"
 import type { LiveRead } from "../../../shared/live-note"
 import type { FakeLiveNotes } from "../../../supabase/functions/_shared/fakeLiveNotes"
-import { liveFailure, liveRequest } from "../../../supabase/functions/_shared/liveNotes"
+import { LiveError, liveFailure, liveRequest } from "../../../supabase/functions/_shared/liveNotes"
+import { liveDecision } from "../../../supabase/functions/_shared/liveReviews"
 import { LiveDatabase } from "./journal"
+import type { SupabaseLiveRemote } from "./remote"
 import { LiveRemoteError, type LiveRemote } from "./session"
 
 /** An empty browser database. */
@@ -23,7 +25,7 @@ export function testRemote(
   user: string,
   network: Network = { lost: () => null },
   power = { on: true },
-): LiveRemote & { save(): Promise<number> } {
+): LiveRemote & Pick<SupabaseLiveRemote, "save" | "saved" | "decide"> {
   const deps = db.deps(user),
     keys = { project_id: db.projectId, file_id: db.fileId }
   const call = async <T>(work: () => Promise<unknown>): Promise<T> => {
@@ -50,6 +52,13 @@ export function testRemote(
     read: (since) => call<LiveRead>(() => deps.rpc("read_live_note", { ...keys, since_session: since?.session, since_sequence: since?.sequence })),
     open: () => call<LiveRead>(() => liveRequest({ action: "open", ...keys }, deps)),
     push: (session_id, mutation_id, update) => call(() => liveRequest({ action: "update", ...keys, session_id, mutation_id, update }, deps)),
-    save: () => call<{ version: number }>(() => deps.rpc("save_live_note", keys)).then(({ version }) => version),
+    save: (chosen = false) => call<{ version: number }>(() => deps.rpc("save_live_note", { ...keys, chosen })).then(({ version }) => version),
+    saved: () =>
+      call(async () => {
+        const file = await deps.file(db.projectId, db.fileId)
+        if (!file || !db.roles.has(user)) throw new LiveError("access", "This note is unavailable.", 403)
+        return file
+      }),
+    decide: (body) => call(() => liveDecision({ ...keys, ...body }, deps)),
   }
 }

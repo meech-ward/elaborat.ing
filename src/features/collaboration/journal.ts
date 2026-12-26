@@ -3,7 +3,7 @@
  * device last knew it, what was typed here since, and the batch whose answer
  * is still missing. Every change of it is one strict transaction.
  */
-import type { Clash } from "../../../shared/text-merge"
+import type { Kept } from "./kept"
 export type SyncMode = "live" | "manual-live" | "manual"
 /** `session` is null until the note's room exists. `seed_version` is the saved version its first text came from. */
 export type KnownRoom = {
@@ -28,7 +28,7 @@ export type Stored = {
   shown: Uint8Array | null
   mode: SyncMode
   approved: number | null
-  kept: Clash[]
+  kept: Kept[]
   drafts: string[]
   edits: Edit[]
   batch: Batch | null

@@ -29,6 +29,7 @@ const Read = z.object({
 })
 const Applied = z.object({ sequence: Whole })
 const Saved = z.object({ version: Whole })
+const File = z.object({ version: Whole, content: z.string() })
 const Peers = z.array(
   z.object({
     peer_id: z.uuid(),
@@ -47,6 +48,7 @@ const Failure = z.object({ error: z.string(), code: z.string() })
 const CODES = new Set<string>([
   "off",
   "changed",
+  "review",
   "writer",
   "busy",
   "passage",
@@ -104,9 +106,25 @@ export class SupabaseLiveRemote implements LiveRemote, LiveServer {
   async push(session: string, mutation: string, update: string): Promise<{ sequence: number }> {
     return Applied.parse(await this.request({ action: "update", session_id: session, mutation_id: mutation, update }))
   }
-  /** Makes what everyone typed so far a file version. Returns the newest version. */
-  async save(): Promise<number> {
-    return Saved.parse(await this.call("save_live_note")).version
+  /** A person's decision, which the service works out on the note's newest text (_shared/liveReviews.ts). */
+  decide(body: { action: "accept" | "rebase_review" | "restore" | "revert" } & Record<string, unknown>): Promise<unknown> {
+    return this.request(body)
+  }
+  /** Makes what everyone typed so far a file version. `chosen`: someone pressed Save. Returns the newest version. */
+  async save(chosen = false): Promise<number> {
+    return Saved.parse(await this.call("save_live_note", { chosen })).version
+  }
+  /** The newest version with its text, which can be older than the live text. */
+  async saved(): Promise<z.infer<typeof File>> {
+    const { data, error, status } = await this.client
+      .from("project_files")
+      .select("version,content")
+      .eq("project_id", this.projectId)
+      .eq("id", this.fileId)
+      .maybeSingle()
+    if (error) throw new LiveRemoteError(databaseCode(error.code, status), error.message)
+    if (!data) throw new LiveRemoteError("access", "This note is unavailable.")
+    return File.parse(data)
   }
   /** Who is here, and with `activity`, that this copy of the note is. */
   async presence(peer: string, activity?: "viewing" | "editing" | "left"): Promise<LivePeer[]> {
