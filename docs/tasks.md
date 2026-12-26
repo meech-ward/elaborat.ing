@@ -938,13 +938,20 @@ matters.
   as a YAML list from a Copy button, comes in as text or a list. Offer it as a
   code block. A link's address given on a line of its own (`[name]: https://…`)
   is dropped when no link in the paste names it.
-- Moving or renaming a note leaves links behind. A click reads `[x](plan.md)` from
-  the note's folder (`resolveNoteLink`), but `src/features/workspace/moveRefs.ts`
-  reads it from the project's root, so links between notes in a folder stop working
-  without a word, and a link to another file can be written again by mistake. One
-  that starts with `./` or `../` stops the move instead. Read them as a click does
-  and write them again, as copied text has it (`relinked` in
-  `src/features/rendered/paste.ts`).
+- An agent's `move_file` (`supabase/functions/mcp-server/tools/projects.ts`), and
+  a `move` in `save_files`, leave links in other notes, and in the moved note, as
+  they are, and do not say which. A move in the app writes them again
+  (`src/features/workspace/moveRefs.ts`).
+- A link by its path from the project's root (`[x](docs/plan.md)` in
+  `notes/a.md`), copied from one note and pasted into a note in another folder,
+  is written as a path from the first note's folder, where there is no such file.
+  `relinked` in `src/features/rendered/paste.ts` does not know the project's
+  files, so it cannot tell such a link as a click does (`openedFile` in
+  `src/features/workspace/noteLinks.ts`).
+- A note that starts with a byte order mark and has a picture cannot move: the
+  move planner reads the picture's place one letter off and refuses. Links,
+  which had the same fault, take the mark into account (`offsetNode` in
+  `src/features/workspace/moveRefs.ts`).
 - The Source editor can log "Token length and text length do not match!" when a
   line is emptied, typed in and joined to the one above before it is coloured
   again. It is Monaco's: `ContiguousTokensEditing.insert` leaves such a line
@@ -1061,6 +1068,13 @@ matters.
   files pass 2 MiB.
 
 ## Done
+
+- After a file or folder is renamed or moved in the app, each link in a note
+  opens the file it opened before, written again only where it would not. The
+  move, the delete dialog and a click read a link in one way: from the note's
+  folder, or from the project's root when nothing is there. Links with `./` and
+  `../` no longer stop a move. `moveLinks.test.ts` covers this, also in random
+  projects, and `moves.spec.ts` in Chromium and Firefox.
 
 - In a note's Rendered view, a click on a link puts the caret in its words and
   offers Open link and Edit link, which changes where it goes and leaves the
