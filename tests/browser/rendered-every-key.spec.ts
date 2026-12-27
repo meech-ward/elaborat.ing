@@ -465,7 +465,7 @@ test.describe("in a note", () => {
   test("a code block in a list or a quote is deleted when selected, with a line to write on in its place", async ({ page }) => {
     for (const [note, below, left, typed] of [
       ["- one\n\n  ```js\n  a\n  ```\n\n  more\n- two\n", "more", "- one\n\n  more\n- two\n", "- one\n\n  New\n\n  more\n- two\n"],
-      ["> before\n>\n> ```js\n> a\n> ```\n>\n> after\n", "after", "> before\n> \n> after\n", "> before\n> \n> New\n> \n> after\n"],
+      ["> before\n>\n> ```js\n> a\n> ```\n>\n> after\n", "after", "> before\n>\n> after\n", "> before\n>\n> New\n>\n> after\n"],
     ]) {
       await show(page, note)
       await clickAt(page, below, 1)
@@ -598,7 +598,7 @@ test.describe("in the app", () => {
     ["under a table that ends the note", `Top\n\n${TABLE}\n`, "under", `Top changed\n\n${TABLE}\n`, `Top changed\n\n${TABLE}\n\nMine\n`],
     ["under a drawing, with text added at the end", `Top\n\n${DRAWING}\n`, "under", `Top changed\n\n${DRAWING}\n\nAdded.\n`, `Top changed\n\n${DRAWING}\n\nMine\n\nAdded.\n`],
     ["between two tables", `Top\n\n${TABLE}\n\n***\n\n${TABLE}\n\nEnd\n`, "after 1", `Top changed\n\n${TABLE}\n\n***\n\n${TABLE}\n\nEnd\n`, `Top changed\n\n${TABLE}\n\nMine\n\n***\n\n${TABLE}\n\nEnd\n`],
-    ["at the end of a quote", "Top\n\n> said\n\nEnd\n", "quote", "Top changed\n\n> said\n\nEnd\n", "Top changed\n\n> said\n> \n> Mine\n\nEnd\n"],
+    ["at the end of a quote", "Top\n\n> said\n\nEnd\n", "quote", "Top changed\n\n> said\n\nEnd\n", "Top changed\n\n> said\n>\n> Mine\n\nEnd\n"],
   ] as const) {
     test(`a line open ${name} stays open when a save arrives from elsewhere, and what is typed goes on it`, line === "under" ? { tag: "@mobile-parity" } : {}, async ({ page }) => {
       const { elsewhere, saved } = await open(page, note)

@@ -889,20 +889,9 @@ matters.
   where the container's prefix is not plain spaces. Make it strip quote
   markers exactly, and test that the island's bytes and id are unchanged
   after the move.
-- Tab on an item after one whose text starts with a list on its marker's line
-  (`- - b\n- c`) is refused, since Markdown would merge the item into that
-  list. Write the new nested list with another bullet, so it stays apart.
-- Shift+Tab on a top-level item, and splitting a list around an empty
-  paragraph, write the gaps between the items they rewrite anew: in
-  `- a\n- b\n- c\n\n- d`, Shift+Tab on b writes `- c\n- d`. Keep each item's
-  gap from the source, as `listItemsPatch` does for other list edits.
-- Enter in a loose list inside a quote (`> 1. a\n> 2. b\n>\n> 3. c`) writes
-  the whole quote again and drops its blank `>` line: `listItemsPatch` gives
-  up when a gap holds `>`.
-- Shift+Tab out of a loose list writes the list it joins tight:
-  `- alpha\n\n  - beta\n\n- gamma` becomes `alpha\n\n- beta\n- gamma`, since
-  the style comes from the one-item nested list. Keep it loose when the
-  original list was.
+- In a quote, Tab on an item after one that opens with a list
+  (`> - - b\n> - c`) is refused: the parser ends the inner list after the next
+  line's quote mark, so the island it is has another name afterwards.
 - After a held line break (Shift+Enter at the end of a line), Home, PageUp
   and the arrow keys with Alt, Ctrl or Meta take the break out, then move from
   the end of the line above.

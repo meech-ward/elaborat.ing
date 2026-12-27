@@ -1186,10 +1186,10 @@ test("a list typed under one of its kind in a quote stays a list of its own", as
     const next = doc.copy(Fragment.from(quote.copy(quote.content.replaceChild(1, fluidSchema.nodes[list].create(null, item)))));
     return (await edit(text, changeTo(doc, next).steps.map((step) => step.toJSON()))).text;
   };
-  expect(await typed("> - one\n>\n> x", "bullet_list")).toBe("> - one\n> \n> * two");
-  expect(await typed("> 1. one\n>\n> x", "ordered_list")).toBe("> 1. one\n> \n> 1) two");
+  expect(await typed("> - one\n>\n> x", "bullet_list")).toBe("> - one\n>\n> * two");
+  expect(await typed("> 1. one\n>\n> x", "ordered_list")).toBe("> 1. one\n>\n> 1) two");
   // The list after it keeps its marker.
-  expect(await typed("> - one\n>\n> x\n>\n> + three", "bullet_list")).toBe("> - one\n> \n> * two\n> \n> + three");
+  expect(await typed("> - one\n>\n> x\n>\n> + three", "bullet_list")).toBe("> - one\n>\n> * two\n>\n> + three");
 });
 
 test("Enter right before a space splits there, and the new paragraph or heading starts with the next word", async () => {
@@ -1215,7 +1215,7 @@ test("Enter right before a space splits there, and the new paragraph or heading 
   // More than one space, two words of a heading, and a line in a quote.
   expect((await enter("One.   Two.", 4)).text).toBe("One.\n\nTwo.");
   expect(await enter("## Two words\n", "## Two".length)).toEqual({ text: "## Two\n\n## words\n", nearest: true, caret: ["words", 0] });
-  expect((await enter("> Quoted. Line.\n", "> Quoted.".length)).text).toBe("> Quoted.\n> \n> Line.\n");
+  expect((await enter("> Quoted. Line.\n", "> Quoted.".length)).text).toBe("> Quoted.\n>\n> Line.\n");
   // A split Markdown holds exactly is written as before: after the space, or in a code span.
   expect(await enter("First. Second.", "First. ".length)).toMatchObject({ text: "First. \n\nSecond.", nearest: false });
   expect(await enter("A `b c` d", "A `b".length)).toMatchObject({ text: "A `b`\n\n` c` d", nearest: false });

@@ -192,7 +192,7 @@ for (const format of ["md", "mdx"] as const) {
       ["1. a\n2. b", "1. a\n2. b\n\n   1. ", "1. a\n2. b\n   1. n"],
       ["1) a\n2) b", "1) a\n2) b\n\n   1) ", "1) a\n2) b\n   1) n"],
       ["- a\n  - b", "- a\n  - b\n\n    - ", "- a\n  - b\n    - n"],
-      ["> - a\n> - b", "> - a\n> - b\n> \n>   - ", "> - a\n> - b\n>   - n"],
+      ["> - a\n> - b", "> - a\n> - b\n>\n>   - ", "> - a\n> - b\n>   - n"],
     ] as const) {
       // Enter, Tab, then typing: the standard way to start a nested item.
       const sunk = await press(await press(caret(await note(list, format), "b"), enter), tab);
@@ -454,12 +454,57 @@ for (const format of ["md", "mdx"] as const) {
   test(`${format}: a list in a quote moves around a block on more than one line that stays where it is`, async () => {
     const fenced = "> - a\n> - b\n>\n> ```js\n> x\n> ```";
     const entered = await press(caret(await note(fenced, format), "a"), enter);
-    expect(entered.text).toBe("> - a\n> - \n> - b\n> \n> ```js\n> x\n> ```");
+    expect(entered.text).toBe("> - a\n> - \n> - b\n>\n> ```js\n> x\n> ```");
     expect(islandSources(entered)).toEqual(islandSources(await note(fenced, format)));
-    expect((await press(caret(await note(fenced, format), "b"), tab)).text).toBe("> - a\n>   - b\n> \n> ```js\n> x\n> ```");
-    expect((await press(caret(await note("> ```js\n> x\n> ```\n>\n> - a\n> - b", format), "a"), enter)).text).toBe("> ```js\n> x\n> ```\n> \n> - a\n> - \n> - b");
+    expect((await press(caret(await note(fenced, format), "b"), tab)).text).toBe("> - a\n>   - b\n>\n> ```js\n> x\n> ```");
+    expect((await press(caret(await note("> ```js\n> x\n> ```\n>\n> - a\n> - b", format), "a"), enter)).text).toBe("> ```js\n> x\n> ```\n>\n> - a\n> - \n> - b");
     if (format === "mdx")
-      expect((await press(caret(await note("> - a\n> - b\n>\n> <Counter\n>   initial={1}\n> />", format), "a"), enter)).text).toBe("> - a\n> - \n> - b\n> \n> <Counter\n>   initial={1}\n> />");
+      expect((await press(caret(await note("> - a\n> - b\n>\n> <Counter\n>   initial={1}\n> />", format), "a"), enter)).text).toBe("> - a\n> - \n> - b\n>\n> <Counter\n>   initial={1}\n> />");
+  });
+}
+
+for (const format of ["md", "mdx"] as const) {
+  test(`${format}: an edit in a quote leaves the rest of the quote as it is written`, async () => {
+    // Enter, Tab and Shift+Tab: the blank lines between items, and those of the quote's other blocks.
+    for (const [text, block, command, expected] of [
+      ["> 1. a\n> 2. b\n>\n> 3. c", "b", enter, "> 1. a\n> 2. b\n>\n> 3. \n>\n> 4. c"],
+      ["> - a\n> - b\n> - c", "b", enter, "> - a\n> - b\n> - \n> - c"],
+      ["> text\n>\n> - a\n>\n> - b\n>\n> after\n> it", "a", enter, "> text\n>\n> - a\n>\n> - \n>\n> - b\n>\n> after\n> it"],
+      ["> - a\n>\n> - b\n>\n> - c", "b", tab, "> - a\n>\n>   - b\n>\n> - c"],
+      ["> - a\n>   - b\n>\n> - c", "b", untab, "> - a\n>\n> - b\n>\n> - c"],
+      ["> - a\n>   - b\n>\n>   - c\n> - d", "b", enter, "> - a\n>   - b\n>\n>   - \n>\n>   - c\n> - d"],
+      // A quote in a quote, and one in a list's item, under the item's text with a blank line.
+      [">> - a\n>> - b\n>\n> after", "b", enter, ">> - a\n>> - b\n>> - \n>\n> after"],
+      ["- x\n\n  > - a\n  >\n  > - b\n- y", "a", enter, "- x\n\n  > - a\n  >\n  > - \n  >\n  > - b\n- y"],
+      // A block of another kind, one taken out of a list, and a list's end.
+      ["> # Top\n> text\n>\n> last\n> line", "text", headingFrom(2), "> # Top\n> ## text\n>\n> last\n> line"],
+      ["> - a\n> - b\n>\n> last\n> line", "b", untab, "> - a\n>\n> b\n>\n> last\n> line"],
+    ] as const)
+      expect((await press(caret(await note(text, format), block), command)).text, text).toBe(expected);
+  });
+
+  test(`${format}: the items after one that leaves its list keep the blank lines between them`, async () => {
+    for (const [text, block, command, expected] of [
+      ["- a\n\n  - b\n\n- c", "a", liftItem, "a\n\n- b\n\n- c"],
+      ["- a\n- b\n- c\n\n- d", "b", untab, "- a\n\nb\n\n- c\n\n- d"],
+      ["- a\n\n- b\n\n- c\n- d", "b", untab, "- a\n\nb\n\n- c\n- d"],
+      ["1. a\n2. b\n3. c\n\n4. d", "b", untab, "1. a\n\nb\n\n1. c\n\n2. d"],
+      ["- a\n- \n- c\n\n- d", "", enter, "- a\n\n\n\n* c\n\n* d"],
+    ] as const)
+      expect((await press(caret(await note(text, format), block), command)).text, text).toBe(expected);
+  });
+
+  test(`${format}: Tab under an item that opens with a list gives the new nested list another bullet`, async () => {
+    for (const [text, expected] of [
+      ["- - b\n- c", "- - b\n  * c"],
+      ["* * b\n* c\n* d", "* * b\n  - c\n* d"],
+      ["1. 1. b\n2. c\n3. d", "1. 1. b\n   1) c\n2. d"],
+      ["- - b\n\n- c", "- - b\n\n  * c"],
+      // Of another kind already, or with a list of its own there.
+      ["- 1. b\n- c", "- 1. b\n  - c"],
+      ["- - b\n  * x\n- c", "- - b\n  * x\n  * c"],
+    ] as const)
+      expect((await press(caret(await note(text, format), "c"), tab)).text, text).toBe(expected);
   });
 }
 
@@ -522,7 +567,7 @@ for (const format of ["md", "mdx"] as const)
       ["one\ntwo\n", "one\n\ntwo\n"],
       ["one\r\ntwo\r\n", "one\n\ntwo\n"],
       ["one\\\ntwo\n", "one\n\ntwo\n"],
-      ["> one\n> two\n", "> one\n> \n> two\n"],
+      ["> one\n> two\n", "> one\n>\n> two\n"],
       ["- one\n  two\n- c\n", "- one\n- two\n- c\n"],
     ])
       for (const side of ["before", "after"]) {
@@ -601,7 +646,7 @@ for (const format of ["md", "mdx"] as const)
       expect((await type(await at(text, 3), "xy")).text, text).toBe(text.replace("one", "onexy"));
     }
     // Enter in it.
-    expect((await press(await at("> **one** a\n> two\n", 1), enter)).text).toBe("> **o**\n> \n> **ne** a\n> two\n");
+    expect((await press(await at("> **one** a\n> two\n", 1), enter)).text).toBe("> **o**\n>\n> **ne** a\n> two\n");
     expect((await press(await at("- **one** a **b**\n  two\n", 1), enter)).text).toBe("- **o**\n- **ne** a **b**\n  two\n");
   });
 

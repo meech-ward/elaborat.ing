@@ -70,7 +70,7 @@ const both: Array<[string, string, string, string]> = [
   ["and in place of an empty one, with the list going on", "1. a\n2. |\n3. b\n", code, `1. a\n\n${code}¦\n\n2. b\n`],
   ["a paragraph with a list under it goes into an empty item", "- a\n- |\n", "To buy:\n\n- x", "- a\n- To buy:\n  - x|\n"],
   ["a list stays its own under another", "- a\n- b\n\nText|\n", "- one", "- a\n- b\n\nText\n\n- one|\n"],
-  ["in a quote all of it is quoted", "> a|\n\nb\n", `- one\n\n${fence}\nx\n${fence}`, `> a\n> \n> - one\n> \n> ${fence}\n> x\n> ${fence}¦\n\nb\n`],
+  ["in a quote all of it is quoted", "> a|\n\nb\n", `- one\n\n${fence}\nx\n${fence}`, `> a\n>\n> - one\n>\n> ${fence}\n> x\n> ${fence}¦\n\nb\n`],
   // What the copied text says elsewhere in it.
   ["a reference has its address where it is used", "|\n", "[Docs][1], [Site] and ![pic][P].\n\n[1]: https://a.com \"A title\"\n[site]: <https://b.com/a b>\n[p]: images/p.png", "[Docs](https://a.com \"A title\"), [Site](<https://b.com/a b>) and ![pic](images/p.png).|\n"],
   ["blank lines between blocks are one", "Text|\n", `a\n\n\n\n${fence}\nx\n\n\n\ny\n${fence}\n\n\n\n\nb`, `Texta\n\n${fence}\nx\n\n\n\ny\n${fence}\n\nb|\n`],
