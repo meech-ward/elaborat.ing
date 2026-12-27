@@ -2442,6 +2442,14 @@ the person that they appeared.
   formatting and the title stay as written (`linkDestinationPatch` in
   `fluidProjection.ts`). An agent's edit made meanwhile moves the link, and the
   change still goes to it.
+- Command+K (Ctrl+K) in the note's text is for a link where there can be one:
+  Add link for the words selected, Edit link for the link that they or the caret
+  are in. Elsewhere it opens the app's commands, as before. A web address pasted
+  over words links them too, unless they are an address themselves or Shift is
+  held (`linkWords`). Either is one step to undo, and typing goes on after the
+  words. Words can become a link when they are in one block, with no inline code,
+  picture or line break among them (`linkableWords`). Edit link can take the link
+  off again, but for an address, which Markdown links by itself.
 - A link whose text is its address, as one Markdown makes by itself, gets the
   new address as its text too, and the dialog says so. It stays a bare address
   where Markdown links all of the new one, and gets brackets where it does not,

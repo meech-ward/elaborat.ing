@@ -944,9 +944,13 @@ matters.
   links side by side that go to the same place are edited as one.
 - A link in a table or a component opens on a click and cannot be edited there.
   Offer Open link and Edit link on it too, with a source edit of its own.
-- Open link and Edit link in a note's Rendered view need a click or a tap. Give
-  the link at the caret a key, and have a screen reader say that they appeared.
-  Until then a press by assistive technology opens the link at once.
+- Open link in a note's Rendered view needs a click or a tap: Command+K opens
+  Edit link for the link at the caret, but no key opens the link. Give it one, and
+  have a screen reader say that the actions appeared. Until then a press by
+  assistive technology opens the link at once.
+- In a table's cell and a component's text, an address pasted over words takes
+  their place, and Command+K opens the app's commands. In the rest of a note
+  they link the words.
 - In a note's Rendered view, a link that names its address elsewhere in the note
   (`[words][name]`) opens on a click, and neither it nor its words can be edited
   there: the editor holds it as an object.
@@ -1056,7 +1060,9 @@ matters.
 - In a note's Rendered view, a click on a link puts the caret in its words and
   offers Open link and Edit link, which changes where it goes and leaves the
   rest of its Markdown as written. Command-click or Ctrl-click opens it at once,
-  as does a click by someone who can only read the note.
+  as does a click by someone who can only read the note. Command+K or Ctrl+K, and
+  a web address pasted over words, make a link of the words selected, and Edit
+  link can take a link off.
   `rendered-links.spec.ts` covers it in Chromium, Firefox and on a phone.
 
 - What is pasted in Rendered comes in as headings, lists, tasks, tables, code

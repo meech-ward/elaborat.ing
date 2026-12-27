@@ -61,6 +61,8 @@ import { opensFormatting } from "../features/document/formattingMarks";
 import { textBeside } from "./blankClick";
 import { shownIn } from "./copyHtml";
 import { copiedText } from "../features/rendered/copyMarkdown";
+import { isAddress, linkableWords } from "../features/rendered/linkRange";
+import { linkWords } from "./linkActions";
 import { changeTo, openingSpaces, rebaseSteps, textBefore } from "../features/rendered/nearestForm";
 import type { DocumentFormat } from "../features/document";
 import type {
@@ -863,6 +865,7 @@ export class FluidEditor {
           else if (clip) this.asked.typed += clip.text.replace(/\r\n?/g, "\n");
           return true;
         }
+        if (clip && this.links(clip)) return true;
         if (clip && !goesAsTyped(slice, clip, view.state.selection.$from.marks())) {
           this.paste(clip);
           return true;
@@ -1103,11 +1106,8 @@ export class FluidEditor {
     if (keys !== null) this.type(keys);
     const next = this.asked ? undefined : this.later.shift();
     if (!next) return;
-    if (!("direction" in next.then)) {
-      this.paste(next.then, next.typed);
-      return;
-    }
-    this.history(next.then);
+    if ("direction" in next.then) this.history(next.then);
+    else if (!this.links(next.then)) return this.paste(next.then, next.typed);
     if (this.asked) this.asked.typed = next.typed;
     else {
       this.kept = next.typed;
@@ -1804,6 +1804,18 @@ export class FluidEditor {
     this.asked = { pos, sent: false, typed: "", component: path === undefined ? { element } : { element, path } };
     this.group++;
     this.flush();
+  }
+
+  /**
+   * An address pasted over words makes them a link to it. With Shift it takes
+   * their place, as it does when they are an address too. True when it did.
+   */
+  private links({ text, plain }: Clip): boolean {
+    const { doc, selection } = this.view.state;
+    const address = text.trim();
+    if (plain || !(selection instanceof TextSelection) || !isAddress(address)) return false;
+    const words = linkableWords(doc, selection.from, selection.to);
+    return words !== null && !isAddress(words.text) && linkWords(this.view, words, address);
   }
 
   /**
