@@ -34,17 +34,18 @@ const commentMarks = StateField.define<DecorationSet>({
   },
   provide: field => EditorView.decorations.from(field),
 })
-/** Words someone else just wrote, marked for a moment. `batch` says which leave together. */
-const changeOutside = StateEffect.define<{ batch: object; ranges?: { from: number; to: number }[] }>()
+/** Words marked for a moment: someone else just wrote them, or they are being shown. `batch` says which leave together. */
+type Moment = { batch: object; name: string; ranges?: { from: number; to: number }[] }
+const changeOutside = StateEffect.define<Moment>()
 const outsideMarks = StateField.define<DecorationSet>({
   create: () => Decoration.none,
   update(marks, transaction) {
     marks = marks.map(transaction.changes)
     for (const effect of transaction.effects) {
       if (!effect.is(changeOutside)) continue
-      const { batch, ranges } = effect.value
+      const { batch, name, ranges } = effect.value
       marks = marks.update(ranges
-        ? { add: ranges.map(({ from, to }) => Decoration.mark({ class: OUTSIDE_CHANGE, batch }).range(from, to)), sort: true }
+        ? { add: ranges.map(({ from, to }) => Decoration.mark({ class: name, batch }).range(from, to)), sort: true }
         : { filter: (_from, _to, mark) => (mark.spec as { batch: object }).batch !== batch })
     }
     return marks
@@ -58,11 +59,14 @@ function markOutside(editor: EditorView, changes: readonly { from: number; to: n
     shift += insert.length - (to - from)
     return insert ? [{ from: start, to: start + insert.length }] : []
   })
+  markMoment(editor, ranges, OUTSIDE_CHANGE)
+}
+function markMoment(editor: EditorView, ranges: { from: number; to: number }[], name: string) {
   if (!ranges.length || editor.composing) return
   const batch = {}
-  editor.dispatch({ effects: changeOutside.of({ batch, ranges }) })
+  editor.dispatch({ effects: changeOutside.of({ batch, name, ranges }) })
   window.setTimeout(() => {
-    if (editor.dom.isConnected) editor.dispatch({ effects: changeOutside.of({ batch }) })
+    if (editor.dom.isConnected) editor.dispatch({ effects: changeOutside.of({ batch, name }) })
   }, OUTSIDE_CHANGE_MS)
 }
 const highlighting = HighlightStyle.define([
@@ -260,7 +264,11 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
     const detach = handoff.attachSurface({
       applyOutside,
       focus: () => reveal({ anchor: sourceOffset(handoff.buffer.getValue(), editor.state.selection.main.anchor), head: sourceOffset(handoff.buffer.getValue(), editor.state.selection.main.head) }, true, true),
-      revealRange: (from, to, focus) => reveal({ anchor: from, head: to }, focus),
+      revealRange(from, to, focus) {
+        reveal({ anchor: from, head: to }, focus)
+        const source = handoff.buffer.getValue(), shown = { from: displayOffset(source, from), to: displayOffset(source, to) }
+        if (shown.to > shown.from) markMoment(editor, [shown], commentHighlightClass({ active: true, flash: true }))
+      },
       place() {
         if (!used.current) return null
         const source = handoff.buffer.getValue()

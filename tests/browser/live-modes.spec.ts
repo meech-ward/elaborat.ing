@@ -215,7 +215,9 @@ test("when it cannot be told who is here, nobody is shown and nothing is wrong",
   await other.close()
 })
 
-test("what others changed since the person last looked, passage by passage", { tag: "@mobile-parity" }, async ({ page, browser }) => {
+test("what others changed since the person last looked, passage by passage", { tag: "@mobile-parity" }, async ({ page, browser, appErrors }) => {
+  // WebKit says this of a request that loading the page again cuts off.
+  appErrors.expect("due to access control checks")
   const note = await liveProject(page)
   await openNote(page, note)
   await isHere(note)

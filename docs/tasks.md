@@ -741,6 +741,17 @@ See the scope for exact evidence and remaining host-specific checks.
 
 ## Small things
 
+- With a panel open beside the editor in a window of 900 px, the tab line has no
+  room left: "+1" for the open files lies over the view switch. It was so with the
+  comments, and the panel of a live note does the same. Some of the buttons after
+  the view switch could go into the "..." menu there.
+- In a live note, a version saved outside the app shows in "What changed" as
+  written by "Someone": the live text that starts from it does not say whose it is.
+  `list_file_authors` knows.
+- When live editing is switched off while a passage of the person's waits for a
+  choice, the passage is on screen until the page is loaded again, and not after.
+- When someone is taken out of a project, the project and the open live note each
+  say so. One of them would do.
 - The version history says that an agent made an edit only in a note that was
   edited live, and not which agent: readers cannot select `agent_client_id`, and
   `list_file_authors` names the agent of the current version only.

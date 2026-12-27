@@ -198,3 +198,24 @@ test("a note that was started again keeps its list, with the change that came wi
   expect(ada.list()[0]).toBe("bob: -One +First")
   expect(ada.list()[1]).toEndWith(": -Two +Second")
 })
+
+test("a copy of the note from before the list does not make the person's own words news", async () => {
+  const all = world(),
+    bob = await open(all, "bob"),
+    ada = await open(all, "ada")
+  await ada.pull()
+  ada.changes.looking("here")
+  await bob.write("Two", "Second")
+  await ada.pull()
+  await ada.write("One line.", "One line. Mine.")
+  await ada.write("Three", "")
+  await all.pass(3_000)
+  expect(ada.list()).toEqual(["bob: -Two +Second"])
+  await settle()
+  // Another tab begins with the saved version, which has none of it.
+  const again = await open(all, "ada", "later")
+  expect(again.list()).toEqual([])
+  await again.pull()
+  await all.pass(300)
+  expect(again.list()).toEqual(["bob: -Two +Second"])
+})

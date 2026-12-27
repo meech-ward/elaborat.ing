@@ -62,7 +62,8 @@ export function LiveNotice({ note }: { note: LiveHeaderNote }) {
       <FloatingPanel
         role={notice.bad ? "alert" : "status"}
         data-live-notice={notice.key}
-        className="pointer-events-auto absolute top-3 right-3 flex w-[min(420px,calc(100%-24px))] items-start gap-2.5 rounded-menu py-2.5 pr-2 pl-3 text-[13px] leading-snug"
+        // On a phone it is under the source view's own buttons.
+        className="pointer-events-auto absolute top-3 right-3 max-[650px]:top-[56px] flex w-[min(420px,calc(100%-24px))] items-start gap-2.5 rounded-menu py-2.5 pr-2 pl-3 text-[13px] leading-snug"
       >
         <StateDot tone={notice.bad ? "bad" : notice.save ? "draft" : "quiet"} className="mt-[5px]" />
         <p className="min-w-0 flex-1 self-center">

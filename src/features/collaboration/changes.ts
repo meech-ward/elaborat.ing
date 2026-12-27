@@ -40,7 +40,8 @@ export class Changes {
   private lookedAt = 0
   /** There was no memory of this note: what the server's first answer brings was never missed. */
   private first = false
-  private older = false
+  /** The list from before, while this copy of the note may be older than it: only the server's answer brings them together. */
+  private held: { list: Kept; away: Remembered["away"] } | null = null
   /** What the list was last brought in line with. */
   private state = ""
   private readonly early: SharedEvent[] = []
@@ -72,18 +73,22 @@ export class Changes {
       this.lookedAt = kept ? (list === kept.away ? kept.away.leftAt : kept.lookedAt) : now
       this.unseen = new Unseen(text)
       for (const event of this.early.splice(0)) this.arrived(event)
-      // This copy of the note may be older than the list. Only the server's answer brings them together.
-      this.older = list !== null && list.text !== session.sharedText()
-      if (list) this.unseen = this.brought(list)
+      const held = list && { list, away: list === kept ? kept.away : undefined }
+      if (held && list.text !== session.sharedText() && !session.answered) this.held = held
+      else if (held) this.bringBack(held)
       else if (!this.first) this.unseen = new Unseen(session.sharedText())
-      // The page was loaded again a moment after it went away. They may not come back to it.
-      if (list && list === kept && kept.away) {
-        this.away = { unseen: this.brought(kept.away), at: kept.away.leftAt }
-        this.at("away", kept.away.leftAt + AWAY_AFTER - now, () => this.leave())
-      }
       this.settled()
       this.touched()
     })
+  }
+
+  private bringBack({ list, away }: NonNullable<Changes["held"]>) {
+    this.held = null
+    this.unseen = this.brought(list)
+    if (!away) return
+    // The page was loaded again a moment after it went away. They may not come back to it.
+    this.away = { unseen: this.brought(away), at: away.leftAt }
+    this.at("away", away.leftAt + AWAY_AFTER - this.clock.now(), () => this.leave())
   }
 
   snapshot = () => this.value
@@ -109,7 +114,7 @@ export class Changes {
   }
 
   private get unsure() {
-    return this.first || (this.older && !this.session.answered)
+    return this.first || this.held !== null
   }
   /** The server has answered, or what waited was taken in, or the mode is another. */
   settled() {
@@ -117,6 +122,7 @@ export class Changes {
       state = `${answered} ${incoming} ${mode}`
     if (!this.unseen || !answered || state === this.state) return
     this.state = state
+    if (this.held) this.bringBack(this.held)
     if (this.first) {
       this.first = false
       this.unseen = new Unseen(this.session.sharedText())
@@ -168,6 +174,7 @@ export class Changes {
   /** They have been away for long enough: what was on the screen then has been seen. */
   private leave() {
     this.stop("away")
+    if (this.held) this.away = null
     if (!this.away) return
     this.unseen = this.away.unseen
     this.lookedAt = this.away.at
@@ -325,8 +332,9 @@ export class Changes {
   private async adopt() {
     const kept = await this.recall()
     if (this.closed || !this.unseen || this.first || !kept || kept.lookedAt <= this.lookedAt) return
-    this.unseen = this.brought(kept)
     this.lookedAt = kept.lookedAt
+    if (this.held) return void (this.held = { list: kept, away: undefined })
+    this.unseen = this.brought(kept)
     this.show()
   }
   private remember(): Promise<void> {
