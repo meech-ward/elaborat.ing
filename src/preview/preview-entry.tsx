@@ -35,7 +35,7 @@ import {
 } from "react";
 import { createRoot } from "react-dom/client";
 import { createPortal, flushSync } from "react-dom";
-import { captureSourceDrafts, finishSourceDraftRender, onSourceDraftsIdle, queueComponentValueEdit, queueRangeEdit, sendOpenField, setSourceDraftContext, settleSourceDraft, sourceDraftsBusy, takenText, type DraftRegion } from './sourceDrafts';
+import { captureSourceDrafts, finishSourceDraftRender, queueComponentValueEdit, queueRangeEdit, sendOpenField, setSourceDraftContext, settleSourceDraft, sourceDraftsBusy, takeTurnsWith, takenText, type DraftRegion } from './sourceDrafts';
 import { historyKey, holdKeyboard, leaveForHistory, returnFromHistory } from './fieldHistory';
 import { FluidEditor } from "./fluidEditor";
 import { headingFor, linkClicks, opensAtOnce, showLinkActions } from "./linkActions";
@@ -310,7 +310,12 @@ window.addEventListener(
 // browser's would take back typing somewhere else on the page.
 window.addEventListener("keydown", (event) => {
   const step = historyKey(event), { target } = event;
-  if (!step || event.defaultPrevented || !fluidEditor || isShownOnly() || !(target instanceof HTMLElement)) return;
+  if (!step || !fluidEditor || isShownOnly() || !(target instanceof HTMLElement)) return;
+  if (event.defaultPrevented) {
+    // Asked for already. From the note's own text, no object gets the keyboard back.
+    if (!target.closest("[data-fluid-object]")) leaveForHistory(null);
+    return;
+  }
   if (target.isContentEditable || target.matches("textarea,input:not([type=checkbox],[type=radio],[type=button])")) return;
   event.preventDefault();
   leaveForHistory(target);
@@ -1026,7 +1031,7 @@ async function renderDocument(pending: PendingRender): Promise<void> {
           },
           leave: (element, where) => editor.leaveObject(element, where),
         });
-        onSourceDraftsIdle(() => editor.resume());
+        takeTurnsWith(editor);
       }
       if (!fluidContent || runtimeKey !== pending.fluid.runtimeKey) {
         const modules = pending.modules ?? [];
@@ -1111,7 +1116,7 @@ async function renderDocument(pending: PendingRender): Promise<void> {
           editor.view.focus();
       } else if (!pending.focusHandoff?.capture) savedFocusLease.cancel();
       finishSourceDraftRender(props);
-      const returned = (whole?.selection || whole?.reset) && returnFromHistory(!editor.view.state.doc.eq(shown.doc));
+      const returned = (whole?.selection || editor.answersHistory) && returnFromHistory(!editor.view.state.doc.eq(shown.doc));
       // What undo, a paste or a new component did is seen: the page scrolls to the caret it left.
       if (whole?.selection && !returned) editor.showCaret();
       giveKeyboardBack();
@@ -1902,6 +1907,13 @@ function reportSelection(): void {
   postToParent({ kind: "comment-selection", session: activeSession, revision: activeRevision, range: selected?.range ?? null, rect: selected?.rect ?? null, edge: selected?.edge ?? null });
 }
 
+function settleSelection(): void {
+  if (!selectionTimer) return;
+  window.clearTimeout(selectionTimer);
+  selectionTimer = 0;
+  reportSelection();
+}
+
 let hoveredHeading: Element | null = null;
 function reportHeading(heading: Element | null): void {
   if (!canComment() || !fluidEditor) return;
@@ -1933,10 +1945,12 @@ function resetCommentReports(): void {
 
 document.addEventListener("selectionchange", () => {
   window.clearTimeout(selectionTimer);
-  selectionTimer = window.setTimeout(() => {
-    selectionTimer = 0;
-    reportSelection();
-  }, 120);
+  selectionTimer = window.setTimeout(settleSelection, 120);
+});
+// Someone who goes on to the page around has made it: a Comment pressed there is about all of it.
+window.addEventListener("blur", settleSelection);
+document.documentElement.addEventListener("mouseleave", (event) => {
+  if (!event.buttons) settleSelection();
 });
 document.addEventListener("mouseover", (event) => {
   const heading = headingOf(event.target instanceof Node ? event.target : null);

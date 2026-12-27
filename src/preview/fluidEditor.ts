@@ -491,6 +491,8 @@ export class FluidEditor {
   private pressedOn: Element | null = null;
   private flashTimer = 0;
   private asked: Asked | null = null;
+  /** The version of the note just taken is what undo or redo, asked for here, made of it. Another can come before that one. */
+  answersHistory = false;
   /** Pasted or undone while something else was `asked`, each with what was typed after it: done one by one. */
   private later: Array<{ then: Clip | HistoryStep; typed: string }> = [];
   /** Shift is down: what is pasted is only text. */
@@ -1676,6 +1678,9 @@ export class FluidEditor {
     view.focus();
   }
 
+  /** An edit is on its way to the page, or one the page was asked for: not undo, which in a live note waits for the texts in the note's objects. */
+  get sending(): boolean { return this.inFlight || (!!this.asked?.sent && !this.asked.history); }
+
   /** What `busy` waited for is over: the edits held back go. */
   resume() {
     if (this.queue.length || this.asked) this.flush();
@@ -1909,6 +1914,7 @@ export class FluidEditor {
 
   private take(message: Parameters<FluidEditor["receive"]>[0]) {
     const fluid = message.fluid;
+    this.answersHistory = false;
     if (!fluid) return;
     const reset = "doc" in fluid && (fluid.reset || fluid.epoch !== this.epoch);
     const preserveSelection = this.epoch >= 0 && this.session === message.session;
@@ -1921,6 +1927,7 @@ export class FluidEditor {
       const { asked } = this;
       // The parent takes steps in the note's history whatever it prepares: there were none left.
       const made = asked?.sent && asked.history ? asked : null;
+      this.answersHistory = made !== null;
       if (made) this.asked = null;
       else if (asked) asked.sent = false;
       this.settleRender(preparing, made);
@@ -1940,6 +1947,7 @@ export class FluidEditor {
     // The new document has what was asked for, if the parent made it.
     let made = reset ? this.asked : null;
     if (reset) {
+      this.answersHistory = !!made?.history;
       this.asked = null;
       if (made?.paste && !fluid.answersPaste) {
         // Another change came first: the paste goes into this document.

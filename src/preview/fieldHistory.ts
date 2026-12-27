@@ -176,19 +176,22 @@ function focusPlace(place: Place, scope: Element, end: boolean): boolean {
  * the table's cell, it goes back there, and when it changed another place,
  * that is where it goes, as from the note's own text.
  */
-let asked: { place: Place | null } | null = null;
+let asked: Place | null = null;
+/** Where the keyboard was when the note was last about to be drawn. */
+let had: Place | null = null;
 
-/** Note the place of what has the keyboard: undo or redo is about to be asked for from there. */
+/** Note the place of what has the keyboard: undo or redo is asked for from there. */
 export function leaveForHistory(element: Element | null) {
-  asked = { place: placeOf(element) };
+  asked = placeOf(element);
 }
 
 /**
  * The note that undo or redo made is on the page: `changed`, or as it was,
- * with nothing left to undo. Whether the keyboard went back to an object.
+ * with nothing left to undo. Whether the keyboard went back to an object. Of
+ * two quick presses the first one's note has used the place they left.
  */
 export function returnFromHistory(changed: boolean): boolean {
-  const place = asked?.place;
+  const place = asked ?? had;
   asked = null;
   const scope = place && scopeOf(place);
   return !!scope && !(changed && holdsNow(scope) === place.holds) && focusPlace(place, scope, changed);
@@ -201,9 +204,9 @@ export function returnFromHistory(changed: boolean): boolean {
  * keyboard is already on its next control, and so does someone else's edit.
  */
 export function holdKeyboard(): () => void {
-  const place = document.hasFocus() ? placeOf(document.activeElement) : null;
+  const place = had = document.hasFocus() ? placeOf(document.activeElement) : null;
   return () => {
     const scope = place && (!document.activeElement || document.activeElement === document.body) ? scopeOf(place) : null;
-    if (scope) focusPlace(place!, scope, false);
+    if (place && scope) focusPlace(place, scope, false);
   };
 }
