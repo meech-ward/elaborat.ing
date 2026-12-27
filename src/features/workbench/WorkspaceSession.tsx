@@ -2293,7 +2293,7 @@ export function WorkspaceSession({
                 documentId={viewDocument.docId}
                 documentPath={initial.path}
                 componentFileId={server?.id}
-                documentEmbedHost={review ? undefined : documentEmbeds?.host(initial.path)}
+                documentEmbedHost={review || proposal ? undefined : documentEmbeds?.host(initial.path)}
                 onSave={save}
                 imageResources={imageResources}
                 imageDimensions={imageDimensions}
@@ -2311,8 +2311,8 @@ export function WorkspaceSession({
                 typing={typing}
                 resources={resourcePixels}
                 allowedResourcePaths={allowedResourcePaths}
-                availableResourcePaths={review ? [] : availableResourcePaths}
-                resourcePathsLoading={!review && filesLoading}
+                availableResourcePaths={review || proposal ? [] : availableResourcePaths}
+                resourcePathsLoading={!review && !proposal && filesLoading}
                 onEditResource={handleEditResource}
                 onOpenLink={handleOpenLink}
                 readOnly={Boolean(editorReadOnly)}
