@@ -385,7 +385,10 @@ ordinary editor; where someone else changed the same words, both are in it.
 Signing out keeps what was typed for that account, as it keeps ordinary drafts,
 and the next account never sees it: every journal, mode and suggestion is under
 its account. Deleting the account, leaving a project or deleting one takes them
-from the device (`forgetLiveText`).
+from the device (`forgetLiveText`). A tab that has the note open then writes
+nothing more here: a journal writes only while its record is there. What a tab
+remembers of its own journals (`live-writers` in its session storage) is random
+names, with no account, project or file.
 
 Nothing goes out as anyone but the account it belongs to. The session of a browser
 can become another account's at any moment, also from another tab, so what belongs

@@ -140,7 +140,14 @@ let device: LiveDatabase | null = null
 /** This page's connection to the device's live notes. The database is made with the first one. */
 export const liveDatabase = () => (device ??= new LiveDatabase())
 
+/**
+ * It writes only while its record is there. A project that was left, or an
+ * account that was deleted, in another tab took it from this device, and
+ * nothing that is typed or answered here after that brings any of it back.
+ */
 export class LiveJournal {
+  /** The record is, or was, on this device. Before that the first write makes it. */
+  private made = false
   constructor(
     private readonly db: LiveDatabase,
     readonly key: string,
@@ -148,11 +155,22 @@ export class LiveJournal {
   private async write(work: (updates: IDBObjectStore, batches: IDBObjectStore, rooms: IDBObjectStore) => void): Promise<void> {
     try {
       const tx = (await this.db.get()).transaction(["updates", "batches", "rooms"], "readwrite", { durability: "strict" })
-      work(tx.objectStore("updates"), tx.objectStore("batches"), tx.objectStore("rooms"))
+      const go = () => work(tx.objectStore("updates"), tx.objectStore("batches"), tx.objectStore("rooms"))
       await new Promise<void>((resolve, reject) => {
         tx.oncomplete = () => resolve()
         tx.onabort = tx.onerror = () => reject(tx.error ?? new Error("The browser did not store this."))
+        if (!this.made) return go()
+        const there = tx.objectStore("rooms").getKey(this.key)
+        there.onsuccess = () => {
+          try {
+            if (there.result !== undefined) return go()
+          } catch (error) {
+            reject(error)
+          }
+          tx.abort()
+        }
       })
+      this.made = true
     } catch (error) {
       this.db.reset()
       throw error
@@ -165,6 +183,7 @@ export class LiveJournal {
       answer<Edit[]>(tx.objectStore("updates").index("room").getAll(this.key)),
       answer<Batch | undefined>(tx.objectStore("batches").get(this.key)),
     ])
+    if (document) this.made = true
     return document ? { ...document, edits: edits.sort((a, b) => a.order - b.order), batch: batch ?? null } : null
   }
   private record({ order, update }: { order: number; update: Uint8Array }): Edit {

@@ -5,7 +5,7 @@ import type { StoreState } from "@/lib/documentStore"
 import { accountClient } from "@/lib/supabase/client"
 import type { LiveBinding, LiveShown, LiveState, LiveTextStore, LiveTextView } from "./binding"
 import { LiveConnection, type LiveStatus } from "./connection"
-import { liveDatabase, type LiveJournal, type SyncMode } from "./journal"
+import { holdsText, liveDatabase, type LiveJournal, type SyncMode } from "./journal"
 import { LiveStore } from "./liveStore"
 import { LiveView } from "./liveView"
 import { acquireJournal, takeDraft } from "./recovery"
@@ -54,7 +54,8 @@ export function notSaved(error: unknown): string {
 
 function stateOf({ connection, refusal, canEdit, pending, sending, stored, mode }: LiveStatus, { stopped, ended }: LiveSession): LiveState {
   if (stopped === "off") return "off"
-  if (!stored) return "not-kept"
+  // Someone who left the project in another tab took its text from this device.
+  if (!stored && !(stopped === "access" && !pending)) return "not-kept"
   if (stopped === "archived") return "archived"
   if (stopped === "access") return "no-access"
   if (ended && !pending) return "ended"
@@ -77,6 +78,9 @@ export async function openLive({ scope, projectId, fileId, saved, mode, fromBefo
     await takeDraft(db, { scope, fileId }, session, draft, discard)
     return new Binding(remote, session, journal, release, mode, fromBefore)
   } catch (error) {
+    // The project may have left this device meanwhile. Text that was here before stays for the next try.
+    const stored = await journal.load().catch(() => null)
+    if (stored && !holdsText(stored)) await journal.remove().catch(() => {})
     release()
     throw error
   }
@@ -213,6 +217,7 @@ class Binding implements LiveBinding {
   atRisk() {
     const { connection, refusal } = this.connection.snapshot(),
       { session } = this
+    if (session.stopped === "access" && !session.pending) return false
     return !session.stored || session.unwritten || (session.sending && (connection === "offline" || connection === "waiting" || refusal !== null))
   }
   text() {

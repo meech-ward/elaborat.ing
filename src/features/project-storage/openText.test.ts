@@ -60,9 +60,9 @@ test("a project that leaves this device takes its settings along, and leaves oth
     items.set(`view:${scope(project)}`, "kept")
   }
   // A project that never was live here has nothing to look for.
-  await forgetLiveText("ada", "one")
+  await forgetLiveText("ada", "three")
   expect(items.size).toBe(8)
-  items.set(`live-kept:${scope("one")}`, "1")
+  // No text of it was left the last time someone looked, so `live-kept:` is gone, and the others are not.
   globalThis.indexedDB = new IDBFactory() as unknown as globalThis.IDBFactory
   await forgetLiveText("ada", "one")
   expect([...items.keys()].filter((key) => key.includes("one"))).toEqual([`view:${scope("one")}`])

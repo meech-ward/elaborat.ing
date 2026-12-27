@@ -48,6 +48,9 @@ function withJournal<T>(locks: LockManager, key: string, wait: number, work: (fr
     }) as Promise<T>
 }
 
+/** The journals this tab wrote last, newest first, by their random names alone: nothing here says whose or of what. */
+const OWN = "live-writers"
+
 /**
  * The journal for a note being opened, and the lock that keeps other tabs out
  * of it. Reloading a tab finds its own again; a new tab continues one that a
@@ -59,9 +62,8 @@ export async function acquireJournal(
   tab: Pick<Storage, "getItem" | "setItem"> = sessionStorage,
   locks: LockManager = navigator.locks,
 ): Promise<{ journal: LiveJournal; release: () => void }> {
-  const remembered = `live-journal:${JSON.stringify([note.scope, note.fileId])}`,
-    own = tab.getItem(remembered)
-  const rank = ({ writer, stored }: { writer: string; stored: Stored | null }) => (writer === own ? 0 : stored && holdsText(stored) ? 1 : 2)
+  const own = new Set((tab.getItem(OWN) ?? "").split(" "))
+  const rank = ({ writer, stored }: { writer: string; stored: Stored | null }) => (own.has(writer) ? 0 : stored && holdsText(stored) ? 1 : 2)
   const writers = (await loadAll(db, note)).sort((a, b) => rank(a) - rank(b)).map(({ writer }) => writer)
   for (;;) {
     const writer = writers.shift() ?? crypto.randomUUID(),
@@ -72,9 +74,10 @@ export async function acquireJournal(
       })
     const isSending = async () => Boolean((await locks.query()).held?.some(({ name }) => name === sendingName(key)))
     // After a reload the page before may still hold its own. A copied tab gives up and gets a new one.
-    const release = writer === own ? await take(1000) : ((await take(0)) ?? (await take((await isSending()) ? 1000 : 0)))
+    const release = own.has(writer) ? await take(1000) : ((await take(0)) ?? (await take((await isSending()) ? 1000 : 0)))
+    own.delete(writer)
     if (!release) continue
-    tab.setItem(remembered, writer)
+    tab.setItem(OWN, [writer, ...own].slice(0, 200).join(" ").trim())
     return { journal: new LiveJournal(db, key), release }
   }
 }

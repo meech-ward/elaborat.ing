@@ -163,6 +163,33 @@ for (const where of ["right after closing the note", "with the note open in anot
   })
 }
 
+test("nothing of a deleted account stays on the device, also while another tab types", async ({ page }) => {
+  const project = await liveProject(page, { [PLAN]: NOTE })
+  await openNote(page, project, PLAN)
+  await isLive(project, PLAN)
+  const other = await secondTab(page, project)
+  await other.getByRole("banner").getByRole("button", { name: `Signed in as ${person.email}` }).click()
+  await other.getByRole("menuitem", { name: "Settings" }).click()
+  await other.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: "Delete account..." }).click()
+  const dialog = other.getByRole("alertdialog", { name: "Delete your account?" })
+  await dialog.getByLabel(`Type ${person.email} to confirm`).fill(person.email)
+  await caretAfter(page, "First paragraph.")
+  // The tab types on for as long as it shows the note.
+  let typing = true
+  const typed = (async () => {
+    for (let letter = 0; typing && letter < 200; letter++) await page.keyboard.type("abcdefgh "[letter % 9], { delay: 25 }).catch(() => {})
+  })()
+  await dialog.getByRole("button", { name: "Delete account" }).click()
+  await expect(other.getByText("Your account was deleted, and you are signed out.")).toBeVisible()
+  await other.waitForTimeout(9_000)
+  typing = false
+  await typed
+  expect(await kept(other)).toEqual(nothing)
+  const names = await page.evaluate((id) => [localStorage, sessionStorage].flatMap((storage) => Object.keys(storage).filter((key) => key.includes(id))), person.id)
+  expect(names).toEqual([])
+  expect(await page.evaluate(() => sessionStorage.getItem("live-writers"))).toMatch(/^[0-9a-f -]+$/)
+})
+
 test("a passage of this person's that is not in the note counts, when they leave or delete the project or take a copy", async ({ page, appErrors }) => {
   appErrors.expect("Not left: Live notes")
   const project = await liveProject(page, { [PLAN]: NOTE })
@@ -229,4 +256,21 @@ test("a note that was just closed is copied and downloaded with the words that w
   await page.getByRole("button", { name: /, project menu$/ }).click()
   await page.getByRole("menuitem", { name: "Download project" }).click()
   expect(await planIn(await pending)).toBe(words)
+})
+
+test("a project that is left takes its live notes' settings along, also when no text of them was here any more", async ({ page }) => {
+  const project = await liveProject(page, { [PLAN]: NOTE }, { live: "manual" })
+  await project.fake.server.remote(person.id).transferProject(project.id, somebodyElse.id)
+  await openNote(page, project, PLAN)
+  await isLive(project, PLAN)
+  await page.waitForTimeout(700)
+  await page.evaluate((scope) => {
+    localStorage.setItem(`live-mode:${JSON.stringify([scope, "a file"])}`, "manual")
+    for (const key of Object.keys(localStorage)) if (key.startsWith("live-kept:")) localStorage.removeItem(key)
+  }, await page.evaluate(() => Object.keys(localStorage).find((key) => key.startsWith("live-on:"))!.slice("live-on:".length)))
+  await page.goto(APP_URL)
+  page.on("dialog", (dialog) => void dialog.accept())
+  await projectAction(page, "Leave project")
+  await expect(page.getByText("Left Live notes.")).toBeVisible()
+  expect(await kept(page)).toEqual(nothing)
 })

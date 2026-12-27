@@ -143,6 +143,17 @@ test("whoever counts unsent text waits a moment for what another tab is sending,
   await letArrive(note.scope, disk, locks)
   expect(performance.now() - from).toBeLessThan(1_500)
 })
+test("a tab that types on after its project was taken from this device keeps nothing here", async () => {
+  const { disk, note, type } = await world()
+  const { session } = await type(" Mine.", "live")
+  await forgetLiveNotes((scope) => scope === note.scope, disk)
+  session.change([{ from: 0, to: 0, insert: "More. " }])
+  await session.persist().catch(() => {})
+  await session.send().catch(() => {})
+  await session.setMode("manual-live")
+  expect(session.stored).toBe(false)
+  expect(await disk.journals()).toEqual({ all: [], typed: [], edits: [] })
+})
 test("forgetting a project takes its live notes and no one else's", async () => {
   const { disk, look, note, type } = await world()
   await type(" Mine.", "manual-live")

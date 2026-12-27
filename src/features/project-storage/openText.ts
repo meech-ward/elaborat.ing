@@ -147,14 +147,18 @@ const SETTINGS = ["live-mode:", "live-on:", KEPT, "elaborating:unsent-suggestion
 /** A project leaves this device, or a whole account does, and its live notes with it. */
 export async function forgetLiveText(partition: string, projectId?: string): Promise<void> {
   const start = projectId === undefined ? JSON.stringify([partition]).slice(0, -1) + "," : JSON.stringify([partition, projectId])
-  const mine = (scope: string) => scope.startsWith(start)
-  if (projectId === undefined ? !keptScopes(partition).length : !mayKeepText(start)) return
-  await (await leftTexts.load()).forgetLiveNotes(mine)
-  try {
-    // In a longer key the project's own is a string inside a list.
-    const inside = JSON.stringify(start).slice(1, -1)
-    for (const key of Object.keys(localStorage)) if (SETTINGS.some((name) => key.startsWith(name)) && (key.includes(start) || key.includes(inside))) localStorage.removeItem(key)
-  } catch {
-    // Storage may be blocked; then nothing of it was kept.
+  // In a longer key the project's own is a string inside a list.
+  const inside = JSON.stringify(start).slice(1, -1)
+  const settings = () => {
+    try {
+      return Object.keys(localStorage).filter((key) => SETTINGS.some((name) => key.startsWith(name)) && (key.includes(start) || key.includes(inside)))
+    } catch {
+      // Storage may be blocked; then nothing of it was kept.
+      return []
+    }
   }
+  // KEPT goes when no text was left the last time someone looked, and the others stay. Without any of them no note was ever live here.
+  if (!settings().length) return
+  await (await leftTexts.load()).forgetLiveNotes((scope) => scope.startsWith(start))
+  for (const key of settings()) localStorage.removeItem(key)
 }

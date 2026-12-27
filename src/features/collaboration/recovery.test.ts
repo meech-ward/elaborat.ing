@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { FakeLiveNotes } from "../../../supabase/functions/_shared/fakeLiveNotes"
-import { IDBFactory } from "fake-indexeddb"
+import { IDBFactory, IDBObjectStore } from "fake-indexeddb"
 import { LiveDatabase, LiveJournal, type SyncMode } from "./journal"
 import { acquireJournal, journalKey, journalName, sendWaiting, takeDraft, textLeft } from "./recovery"
 import { LiveSession } from "./session"
@@ -296,4 +296,21 @@ test("a connection the browser closed is opened again, and nothing typed meanwhi
   await close()
   const again = await open(tab, "manual-live")
   expect(again.session.text()).toContain("Before.Meanwhile.After.")
+})
+test("a write that the browser refuses rejects with its reason, and is no error of the page", async () => {
+  const { disk, open } = await world()
+  const { key, type } = await open(new Tab())
+  await type("Kept.")
+  const journal = new LiveJournal(disk, key)
+  await journal.load()
+  const { put } = IDBObjectStore.prototype
+  IDBObjectStore.prototype.put = () => {
+    throw new DOMException("The quota has been exceeded.", "QuotaExceededError")
+  }
+  try {
+    await expect(journal.append({ order: 9, update: new Uint8Array() })).rejects.toThrow("The quota has been exceeded.")
+  } finally {
+    IDBObjectStore.prototype.put = put
+  }
+  await journal.append({ order: 9, update: new Uint8Array() })
 })
