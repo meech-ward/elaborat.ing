@@ -2,11 +2,12 @@ import { useCallback, useEffect } from "react"
 import type { LiveNote } from "@/features/collaboration/useLiveNote"
 import type { WorkspaceStore } from "./workspaceStore"
 
-/** What a browser or a phone calls every picture that has no name of its own. Two people who paste at once would both make `image.png`. */
-const NAMELESS = /^(image|original)$/i
-
-/** The name for a picture put in a live note: one without a name of its own gets one that nobody else's picture has. */
-export const liveImageName = (stem: string, id: string): string => (NAMELESS.test(stem) ? `${stem}-${id.replace(/[^a-z0-9]/gi, "").slice(0, 8)}` : stem)
+/**
+ * The name for a picture put in a live note, which nobody else's picture has.
+ * Two people who add a `Screenshot.png` at once would both link to that one
+ * name, and only one of the pictures could have it.
+ */
+export const liveImageName = (stem: string, id: string): string => `${stem}-${id.replace(/[^a-z0-9]/gi, "").slice(0, 8)}`
 
 /**
  * In Live, what is typed is with everyone at once, so a picture is stored as

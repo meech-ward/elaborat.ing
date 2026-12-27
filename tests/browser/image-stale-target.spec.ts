@@ -43,7 +43,7 @@ test("changing the active note while the picker is open refuses the stale insert
   await page.getByRole("button", { name: "Source", exact: true }).click()
   await expect(source).toContainText("Anchor paragraph.")
   await expect(source).not.toContainText("![")
-  await expect(page.getByRole("button", { name: "Actions for images/stale.png", exact: true })).toHaveCount(0)
+  await expect(page.getByRole("button", { name: /^Actions for images\/stale/ })).toHaveCount(0)
 })
 
 const FRAME = 'iframe[title="Isolated document preview"]:visible'
@@ -115,7 +115,7 @@ for (const action of ["insert", "replace"] as const) {
     await picker.getByRole("button", { name: "Insert image", exact: true }).click()
     await expect(picker.getByRole("alert")).toContainText("The document changed while choosing images")
     await picker.getByRole("button", { name: "Cancel", exact: true }).click()
-    await expect(page.getByRole("button", { name: "Actions for images/uncommitted.png", exact: true })).toHaveCount(0)
+    await expect(page.getByRole("button", { name: /^Actions for images\/uncommitted/ })).toHaveCount(0)
     await expect(page.getByRole("tab", { name: "note.mdx, unsaved changes", exact: true })).toHaveCount(0)
     await showView(page, "Source")
     const source = page.locator(".monaco-editor:visible .view-lines").first()

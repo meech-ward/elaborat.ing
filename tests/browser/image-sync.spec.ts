@@ -1,5 +1,5 @@
 import { expect, test } from "./fixtures.ts"
-import { fakeSupabase, person, signedIn } from "./fake-supabase.ts"
+import { addedPicture, fakeSupabase, person, signedIn } from "./fake-supabase.ts"
 import { APP_URL } from "./urls.ts"
 import { showView } from "./views.ts"
 
@@ -28,11 +28,11 @@ test("signed-in image Save uploads binary bytes and a fresh device downloads pri
   await expect(frame.getByRole("img", { name: "A synced red pixel", exact: true })).toBeVisible()
   await page.getByRole("button", { name: "Save", exact: true }).click()
   await expect(page.getByRole("tab", { name: "note.mdx", exact: true })).toBeVisible()
-  await expect.poll(() => fake.server.content(id, "note.mdx")).toContain("![A synced red pixel](images/private.png)")
+  await expect.poll(() => fake.server.content(id, "note.mdx")).toMatch(addedPicture("private", "![A synced red pixel](", ")"))
   const upload = fake.requests.find(request => new URL(request.url()).pathname === "/functions/v1/images")!
   expect(upload.postDataBuffer()).toEqual(png)
   expect(upload.headers()["authorization"]).toMatch(/^Bearer /)
-  const savedImage = fake.server.projects.get(id)!.files.get("images/private.png")!
+  const savedImage = [...fake.server.projects.get(id)!.files].find(([path]) => addedPicture("private").test(path))![1]
   expect(savedImage.content).toBe("")
   expect(savedImage.asset?.byte_length).toBe(png.length)
   const fresh = await browser.newContext({ viewport: { width: 1280, height: 900 }, serviceWorkers: "block" })

@@ -37,6 +37,6 @@ installed("a picture chosen on a phone is stored at once in a Live note, where o
   await dialog.getByRole("button", { name: "Insert image", exact: true }).click()
   await expect(dialog).toBeHidden()
   await expect(frame(page).getByRole("img", { name: "A tide pool", exact: true })).toHaveAttribute("src", /^data:image/)
-  await expect.poll(() => shared(live, PATH), { timeout: 15_000 }).toContain("Above. First paragraph.\n\n![A tide pool](images/tide.png)")
-  await expect.poll(() => fake.server.paths(id), { timeout: 15_000 }).toEqual(["images/tide.png", PATH])
+  await expect.poll(() => shared(live, PATH), { timeout: 15_000 }).toMatch(/Above\. First paragraph\.\n\n!\[A tide pool\]\(images\/tide-[0-9a-f]{8}\.png\)/)
+  await expect.poll(() => fake.server.paths(id), { timeout: 15_000 }).toEqual([expect.stringMatching(/^images\/tide-[0-9a-f]{8}\.png$/), PATH])
 })

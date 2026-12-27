@@ -633,7 +633,8 @@ export function WorkspaceSession({
           let originalPath = image.originalPath;
           if (image.original && !originalPath) {
             const original = image.original;
-            const originalStem = original.name.normalize("NFC").replace(/\.[^.]+$/, "").replace(/[\\/:\u0000-\u001f\u007f]/g, "_").replace(/^\.+/, "").slice(0, 100) || "original";
+            const originalNamed = original.name.normalize("NFC").replace(/\.[^.]+$/, "").replace(/[\\/:\u0000-\u001f\u007f]/g, "_").replace(/^\.+/, "").slice(0, 100) || "original";
+            const originalStem = binding ? liveImageName(originalNamed, original.asset.id) : originalNamed;
             const originalExtension = imageExtension(original.asset.media_type);
             originalPath = `images/${originalStem}.${originalExtension}`;
             let number = 2;

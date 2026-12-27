@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "./fixtures.ts"
-import { fakeSupabase, person, signedIn, SUPABASE } from "./fake-supabase.ts"
+import { addedPicture, fakeSupabase, person, signedIn, SUPABASE } from "./fake-supabase.ts"
 import { APP_URL } from "./urls.ts"
 import { showView } from "./views.ts"
 import { imageDigest, imageObjectKeys } from "../../src/features/images/types.ts"
@@ -60,9 +60,9 @@ test("explicit URL import saves a project copy and reloads offline without conta
   await expect(image).toBeVisible()
   await expect(image).toHaveAttribute("src", /^data:image\//)
   await page.getByRole("button", { name: "Save", exact: true }).click()
-  await expect.poll(() => fake.server.content(id, "note.mdx")).toContain("![An imported red pixel](images/remote-pixel.png)")
+  await expect.poll(() => fake.server.content(id, "note.mdx")).toMatch(addedPicture("remote-pixel", "![An imported red pixel](", ")"))
   await expect(page.getByRole("status").filter({ hasText: "Synced" })).toBeVisible()
-  const asset = fake.server.projects.get(id)!.files.get("images/remote-pixel.png")!
+  const asset = [...fake.server.projects.get(id)!.files].find(([path]) => addedPicture("remote-pixel").test(path))![1]
   expect(asset.kind).toBe("image")
   expect(asset.content).toBe("")
   expect(asset.asset?.sha256).toBe(await imageDigest(new Uint8Array(png)))
@@ -70,7 +70,7 @@ test("explicit URL import saves a project copy and reloads offline without conta
   await page.reload()
   await expect(image).toBeVisible({ timeout: 15_000 })
   await showView(page, "Source")
-  await expect(source(page)).toContainText("![An imported red pixel](images/remote-pixel.png)")
+  await expect(source(page)).toContainText(addedPicture("remote-pixel", "![An imported red pixel](", ")"))
   await expect(source(page)).not.toContainText(publicURL)
   await expect(source(page)).not.toContainText("data:image")
   expect(imported).toHaveLength(1)

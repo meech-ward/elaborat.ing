@@ -23,6 +23,8 @@ async function insert(page: Page, alt: string, name?: string) {
   await expect(dialog).toBeHidden()
 }
 const picture = (page: Page, alt: string) => frame(page).getByRole("img", { name: alt, exact: true })
+/** Nobody else's picture has the name of one in a live note. */
+const RED = /^images\/red-[0-9a-f]{8}\.png$/
 const images = ({ fake, id }: LiveProject) => [...fake.server.projects.get(id)!.files.keys()].filter((path) => path.startsWith("images/"))
 
 test("a picture put in a Live note is with everyone at once, where it was put, while others write", async ({ page, browser }) => {
@@ -42,8 +44,8 @@ test("a picture put in a Live note is with everyone at once, where it was put, w
   await expect(picture(page, "A red pixel")).toHaveAttribute("src", /^data:image/)
   // Nobody chose Save.
   await expect(picture(other.page, "A red pixel")).toHaveAttribute("src", /^data:image/, { timeout: 20_000 })
-  await expect.poll(() => shared(project, PATH)).toBe("# Plan\n\nAbove. First paragraph.\n\n![A red pixel](images/red.png)\n\n\n\nSecond paragraph. Typed below.\n\nThird paragraph.\n")
-  expect(images(project)).toEqual(["images/red.png"])
+  await expect.poll(() => shared(project, PATH)).toMatch(/^# Plan\n\nAbove\. First paragraph\.\n\n!\[A red pixel\]\(images\/red-[0-9a-f]{8}\.png\)\n\n\n\nSecond paragraph\. Typed below\.\n\nThird paragraph\.\n$/)
+  expect(images(project)).toEqual([expect.stringMatching(RED)])
   await expect(page.getByRole("button", { name: "Save", exact: true })).toHaveCount(0)
   // Undo takes the picture out for everyone, and nothing that others wrote.
   await rendered(page).getByText("Third paragraph.").click()
@@ -53,13 +55,13 @@ test("a picture put in a Live note is with everyone at once, where it was put, w
   await other.close()
 })
 
-test("two people who paste a picture at the same moment each have their own", async ({ page, browser }) => {
+// What a browser calls every pasted picture, and a name that two computers give to different ones.
+for (const name of ["image.png", "Screenshot.png"]) test(`two people who add a different ${name} at the same moment each have their own`, async ({ page, browser }) => {
   const project = await liveProject(page, { [PATH]: NOTE })
   await openNote(page, project, PATH, "Rendered")
   await isLive(project, PATH)
   const other = await join(browser, project, PATH)
-  // What a browser calls every pasted picture.
-  const mine = await choose(page, "image.png"), theirs = await choose(other.page, "image.png")
+  const mine = await choose(page, name), theirs = await choose(other.page, name)
   await mine.getByLabel("Image description", { exact: true }).fill("Mine")
   await theirs.getByLabel("Image description", { exact: true }).fill("Theirs")
   await Promise.all([mine, theirs].map((dialog) => dialog.getByRole("button", { name: "Insert image", exact: true }).click()))
@@ -81,8 +83,8 @@ test("a picture in a private draft is this person's until Save, and then everyon
   expect(shared(project, PATH)).toBe(NOTE)
   await rendered(page).getByText("Third paragraph.").click()
   await save(page)
-  await expect.poll(() => shared(project, PATH)).toContain("![A red pixel](images/red.png)")
-  await expect.poll(() => images(project)).toEqual(["images/red.png"])
+  await expect.poll(() => shared(project, PATH)).toMatch(/!\[A red pixel\]\(images\/red-[0-9a-f]{8}\.png\)/)
+  await expect.poll(() => images(project)).toEqual([expect.stringMatching(RED)])
 })
 
 test("a picture the server refuses says so, and takes nothing else out of a Live note", async ({ page, appErrors }) => {
@@ -98,7 +100,7 @@ test("a picture the server refuses says so, and takes nothing else out of a Live
   await caretAfter(page, "Second paragraph.")
   await page.keyboard.type(" Still typed.")
   await theyType(project, PATH, "Third", "Theirs. ")
-  await expect.poll(() => shared(project, PATH)).toBe("# Plan\n\nFirst paragraph.\n\n![A red pixel](images/red.png)\n\n\n\nSecond paragraph. Still typed.\n\nTheirs. Third paragraph.\n")
+  await expect.poll(() => shared(project, PATH)).toMatch(/^# Plan\n\nFirst paragraph\.\n\n!\[A red pixel\]\(images\/red-[0-9a-f]{8}\.png\)\n\n\n\nSecond paragraph\. Still typed\.\n\nTheirs\. Third paragraph\.\n$/)
   await expect(rendered(page)).toContainText("Theirs. Third paragraph.")
   await expect(picture(page, "A red pixel")).toHaveAttribute("src", /^data:image/)
   await page.screenshot({ path: test.info().outputPath("refused.png") })
@@ -109,15 +111,15 @@ test("a picture put in while offline goes out with the words when the network is
   await openNote(page, project, PATH, "Rendered")
   await isLive(project, PATH)
   await insert(page, "Warm up")
-  await expect.poll(() => images(project)).toEqual(["images/red.png"])
+  await expect.poll(() => images(project)).toEqual([expect.stringMatching(RED)])
   project.fake.offline = true
   await insert(page, "Away", "away.png")
   await expect(picture(page, "Away")).toHaveAttribute("src", /^data:image/)
   await expect(page.getByText("You are offline. Your changes are kept on this device")).toBeVisible({ timeout: 20_000 })
   project.fake.offline = false
   await page.evaluate(() => window.dispatchEvent(new Event("online")))
-  await expect.poll(() => shared(project, PATH), { timeout: 20_000 }).toContain("![Away](images/away.png)")
-  await expect.poll(() => images(project), { timeout: 20_000 }).toEqual(["images/red.png", "images/away.png"])
+  await expect.poll(() => shared(project, PATH), { timeout: 20_000 }).toMatch(/!\[Away\]\(images\/away-[0-9a-f]{8}\.png\)/)
+  await expect.poll(() => images(project), { timeout: 20_000 }).toEqual([expect.stringMatching(RED), expect.stringMatching(/^images\/away-/)])
 })
 
 test("a pasted picture goes after the block it was pasted in, also when others write above while it is read", async ({ page }) => {

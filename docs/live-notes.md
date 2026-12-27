@@ -408,9 +408,9 @@ app work.
 In Live, a picture is stored as soon as it is in the text
 (`src/features/workbench/useLiveImages.ts`), so others have it as soon as it is
 uploaded. In the other modes it goes with Save, as the words do. A picture
-without a name of its own (`image.png`, which browsers call every pasted one)
-gets one with part of its id: two people who paste at once each have theirs.
-What the server refuses is said above the file list, and the text goes on.
+in a live note has part of its id at the end of its name, such as `Screenshot-1f0c9a7e.png`: two
+people who add a picture of one name at once each have theirs. What the server
+refuses is said above the file list, and the text goes on.
 
 ## The client library
 
