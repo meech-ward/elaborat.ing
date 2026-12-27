@@ -255,7 +255,7 @@ test("leaving a shared project removes it from the list and from this device", a
   await expect(page.getByText("No projects yet.")).toBeVisible()
 })
 
-test("leaving a shared project with an edit that has not synced is refused, naming the file", async ({ page, appErrors }) => {
+test("leaving a shared project with an edit that has not synced is refused, naming the file", { tag: "@ordinary-editor" }, async ({ page, appErrors }) => {
   const server = new FakeProjectServer()
   const id = await sharedWithMe(server, "Their notes", { "a.md": "# From them" }, true)
   const fake = await fakeSupabase(page, { server })

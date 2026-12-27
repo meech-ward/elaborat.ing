@@ -741,6 +741,10 @@ See the scope for exact evidence and remaining host-specific checks.
 
 ## Small things
 
+- The random edits in `liveStore.test.ts` fail with `LIVE_SEED=812236864`: a kept
+  place ends beside another character than the one it was put at. No text is lost
+  or doubled. Find out whether the place or the test's rule is wrong when a
+  character is taken out and brought back.
 - A note that is deleted elsewhere while it is closed here takes its file from the
   list, and a private draft typed in it on live text stays in this browser with no
   place that shows it (`leftText.ts`). An ordinary draft of a deleted file is

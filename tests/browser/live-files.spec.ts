@@ -1,4 +1,4 @@
-import { fakeSupabase, person, session, signedIn, somebodyElse } from "./fake-supabase.ts"
+import { fakeSupabase, person, quiet, session, signedIn, somebodyElse } from "./fake-supabase.ts"
 import { expect, test, type Page } from "./fixtures.ts"
 import { address, caretAfter, file, fileList, fileMenu, isLive, join, liveProject, NOTE, openFileAction, openNote, rendered, save, shared, source, theyType } from "./live-notes-support.ts"
 import { APP_URL } from "./urls.ts"
@@ -286,4 +286,30 @@ test("a private draft goes on in the ordinary editor when live editing was switc
   await later.keyboard.type(" After.")
   await save(later)
   await expect.poll(() => file(project, PLAN), { timeout: 20_000 }).toBe(NOTE.replace("First paragraph.", "First paragraph. Still mine.").replace("Third paragraph.", "Third paragraph. After."))
+})
+
+test("with live editing off, nothing of it loads, asks or stays in the browser, whatever is done with the files", async ({ page }) => {
+  const project = await liveProject(page, { [PLAN]: NOTE, [GUIDE]: "# Guide\n" }, { live: false })
+  const scripts: string[] = []
+  page.on("request", (request) => { if (request.resourceType() === "script") scripts.push(new URL(request.url()).pathname) })
+  await openNote(page, project, PLAN)
+  await caretAfter(page, "First paragraph.")
+  await page.keyboard.type(" Mine.")
+  await expect(unsavedMark(page)).toHaveCount(1)
+  await save(page)
+  await expect.poll(() => file(project, PLAN)).toContain("Mine.")
+  await fileMenu(page, PLAN, "Duplicate")
+  await expect.poll(() => file(project, "notes/plan copy.mdx") ?? "").toContain("Mine.")
+  await openNote(page, project, GUIDE)
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+  await page.goto(APP_URL)
+  await expect(page.getByRole("button", { name: "Actions for Live notes" })).toBeVisible()
+  await quiet(project.fake)
+  expect(scripts.filter((path) => /(leftText|recovery|openLive|journal|session-live|privateLinks)-/.test(path))).toEqual([])
+  const asked = project.fake.requests.map((request) => new URL(request.url()).pathname.split("/").pop()!).filter((name) => /live/.test(name))
+  // Once for each page that opened a note.
+  expect(asked).toEqual(asked.map(() => "read_live_note"))
+  expect(asked.length).toBeLessThanOrEqual(2)
+  const kept = await page.evaluate(async () => ({ databases: (await indexedDB.databases()).map(({ name }) => name).filter((name) => name?.includes("live")), keys: Object.keys(localStorage).filter((key) => /^live-/.test(key)) }))
+  expect(kept).toEqual({ databases: [], keys: [] })
 })
