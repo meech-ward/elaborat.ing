@@ -1,4 +1,4 @@
-import type { Page, Route } from "@playwright/test"
+import type { Locator, Page, Route } from "@playwright/test"
 import AxeBuilder from "./axe.ts"
 import { person, somebodyElse } from "./fake-supabase.ts"
 import { expect, test } from "./fixtures.ts"
@@ -130,6 +130,29 @@ test("a private draft can be thrown away, and Undo brings it back", async ({ pag
   await caretAfter(page, "First paragraph.")
   await page.keyboard.press("ControlOrMeta+z")
   await expect(source(page)).toContainText("Not good.")
+})
+
+test("in a narrow window the name of the file, the state and Save are beside each other, also after the panel was open", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 700 })
+  const note = await liveProject(page, { live: "manual" })
+  await openNote(page, note, "Split")
+  await isHere(note)
+  await caretAfter(page, "First paragraph.")
+  await page.keyboard.type(" Mine.")
+  await expect(word(page)).toHaveText("Private draft")
+  await theyType(note, "Third", "Theirs. ")
+  await expect(changes(page)).toBeVisible()
+  const row = async (parts: Locator[]) => {
+    const boxes = await Promise.all(parts.map((part) => part.boundingBox()))
+    for (const [index, box] of boxes.entries()) if (index) expect(box!.x).toBeGreaterThanOrEqual(boxes[index - 1]!.x + boxes[index - 1]!.width - 1)
+  }
+  const save = page.getByRole("button", { name: /^Save(, unsaved changes)?$/ })
+  await row([page.getByRole("tab", { name: /^note\.md/ }), changes(page), state(page), save])
+  await openChanges(page)
+  await page.keyboard.press("Escape")
+  await expect(panel(page)).toHaveCount(0)
+  // The keyboard goes to a control of the header, not to nowhere.
+  await expect(page.locator("[data-live-changes]:focus, [data-live-state]:focus")).toHaveCount(1)
 })
 
 test("steady typing changes the word twice, not at every key", async ({ page }) => {
@@ -489,6 +512,41 @@ test("closing the tab of a private draft says once where it is", async ({ page }
   await openNote(page, note)
   await expect(source(page)).toContainText("Private.", { timeout: 30_000 })
   await expect(word(page)).toHaveText("Private draft")
+})
+
+test("the phone app, whose header is its own, opens the same menu from the file's actions", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 })
+  await page.addInitScript(() => {
+    if (window !== window.top) return
+    const mark = () => document.documentElement?.setAttribute("data-native-chrome", "1")
+    mark()
+    new MutationObserver(mark).observe(document, { childList: true })
+    window.addEventListener("elaborating:chrome-state:v1", (event) => Object.assign(window, { chrome_: (event as CustomEvent).detail }))
+  })
+  const note = await liveProject(page, { live: "manual" })
+  await page.goto(new URL(`projects/${note.id}/${note.path}`, APP_URL).href)
+  await expect(rendered(page)).toContainText("Plan", { timeout: 30_000 })
+  await isHere(note)
+  await expect(state(page)).toHaveCount(0)
+  const command = () =>
+    page.evaluate((label) => {
+      const { scope, actions } = (window as unknown as { chrome_: { scope: string; actions: { id: string; label: string }[] } }).chrome_
+      const id = actions.find((action) => action.label === label)?.id
+      if (id) window.dispatchEvent(new CustomEvent("elaborating:chrome-command:v1", { detail: { scope, id } }))
+      return id !== undefined
+    }, "Saving and updates")
+  await expect.poll(command).toBe(true)
+  await expect(menu(page)).toContainText("What you type next is private until you save.")
+  await noViolations(page, '[role="menu"]')
+  await menu(page).getByRole("menuitemradio", { name: "Live", exact: true }).click()
+  await page.keyboard.press("Escape")
+  await caretAfter(page, "First paragraph.")
+  await page.keyboard.type(" From the app.")
+  await expect.poll(() => sharedText(note), { timeout: 15_000 }).toContain("From the app.")
+  // The app's header has no word for this, so the note says it.
+  note.fake.offline = true
+  await page.keyboard.type(" Offline.")
+  await expect(page.locator("[data-live-notice]")).toContainText("Offline. Your changes are kept on this device", { timeout: 20_000 })
 })
 
 test("with live editing off a note has none of this, and asks for none of it", { tag: "@mobile-parity" }, async ({ page }) => {

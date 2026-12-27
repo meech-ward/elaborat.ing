@@ -102,9 +102,14 @@ export function ChangesSurface({
   }, [])
   const close = () => {
     onClose()
-    // Where there is no room for the button, the panel was opened from the state's menu.
-    const back = button?.current?.checkVisibility() ? button.current : document.querySelector<HTMLElement>("[data-live-state]")
-    back?.focus({ preventScroll: true })
+    // Where there is no room for the button, the panel was opened from the state's menu. In a small window both
+    // come back only once the header is as wide as it was.
+    const giveBack = (frames: number) => {
+      const back = [button?.current, document.querySelector<HTMLElement>("[data-live-state]")].find((element) => element?.checkVisibility())
+      if (back) back.focus({ preventScroll: true })
+      else if (frames > 0 && document.activeElement === document.body) requestAnimationFrame(() => giveBack(frames - 1))
+    }
+    requestAnimationFrame(() => giveBack(60))
   }
   if (phone)
     return (
@@ -124,7 +129,7 @@ export function ChangesSurface({
         event.preventDefault()
         close()
       }}
-      className="flex h-full w-[320px] max-w-full shrink-0 flex-col overflow-hidden outline-none"
+      className="flex h-full w-[320px] max-w-full shrink-0 max-[1000px]:w-[270px] flex-col overflow-hidden outline-none"
     >
       <Body note={note} changes={changes} phone={false} title={<h2 className="text-[13px] font-semibold">What changed</h2>} onClose={close} />
     </FloatingPanel>,

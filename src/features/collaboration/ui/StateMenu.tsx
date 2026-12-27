@@ -33,11 +33,22 @@ export const StateDot = ({ tone, className }: { tone: Tone; className?: string }
   <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", DOT[tone], className)} />
 )
 
+/** Where there is little room (`short`) a private draft is "Private". */
+function Word({ word, short, className }: { word: string; short: string; className?: string }) {
+  const [first, ...rest] = word === "Private draft" ? word.split(" ") : [word]
+  return (
+    <span data-live-word="" className={className}>
+      {first}
+      {rest.length > 0 && <span className={short}> {rest.join(" ")}</span>}
+    </span>
+  )
+}
+
 type Asking = "share" | "discard" | null
 
 /** The state on the tab line, which opens what it means and how the note is saved. */
 export function StateButton(props: LiveControlProps) {
-  const { live } = props.note
+  const { note: { live }, saves } = props
   if (!live.shown) return null
   const { word, tone } = liveWords(live.shown, live.kept.length)
   return (
@@ -49,10 +60,14 @@ export function StateButton(props: LiveControlProps) {
           variant="ghost"
           size="sm"
           data-live-state={live.shown.state}
-          className="relative min-w-[98px] justify-start @max-[620px]/header:min-w-0 gap-1.5 px-2 font-medium text-foreground pointer-coarse:after:absolute pointer-coarse:after:-inset-y-0.5 pointer-coarse:after:inset-x-0"
+          className={cn(
+            "relative min-w-[98px] justify-start gap-1.5 px-2 font-medium text-foreground @max-[620px]/header:min-w-0 pointer-coarse:after:absolute pointer-coarse:after:-inset-y-0.5 pointer-coarse:after:inset-x-0",
+            // Beside an open panel in a small window there is only room for Save, which says that there is a draft.
+            saves && "@max-[400px]/header:hidden",
+          )}
         >
           <StateDot tone={tone} />
-          <span data-live-word="">{word}</span>
+          <Word word={word} short="@max-[620px]/header:hidden" />
           <span className="sr-only">, saving and updates</span>
           <ChevronDown aria-hidden="true" className="ml-auto size-3.5! text-muted-foreground @max-[620px]/header:hidden" />
         </Button>
@@ -81,7 +96,7 @@ export function PhoneTitle(props: LiveControlProps) {
           </span>
           <span className="mx-auto flex w-fit max-w-full items-center gap-[3px] text-[11px] leading-tight tracking-tight text-muted-foreground">
             <StateDot tone={tone} className="size-1.5" />
-            <span data-live-word="" className="truncate">{word}</span>
+            <Word word={word} short="max-[374px]:hidden" className="truncate" />
             <span className="sr-only">, saving and updates</span>
             <ChevronDown aria-hidden="true" className="size-3 shrink-0 max-[430px]:hidden" />
           </span>

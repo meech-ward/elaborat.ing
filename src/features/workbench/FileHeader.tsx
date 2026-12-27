@@ -105,7 +105,7 @@ export function FileHeader({
             <ViewSwitch aria-label={view.label} views={view.views} names={view.names} value={view.value} onValueChange={view.onChange} />
           </span>
         )}
-        {save && <SaveButton disabled={save.disabled} onClick={save.onSave} />}
+        {save && <SaveButton disabled={save.disabled} onClick={save.onSave} className={LiveUi ? "@max-[620px]/header:[&>span]:hidden" : undefined} />}
       </TablineActions>
     );
   if (!navigation) return null;
