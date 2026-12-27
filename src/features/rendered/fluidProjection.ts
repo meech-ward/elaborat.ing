@@ -2760,6 +2760,21 @@ function taskBoxPatch(
   };
 }
 
+/** The line end a note is written with: its first one. */
+const lineEnd = (text: string) => /\r\n|\n|\r/.exec(text)?.[0] ?? "\n";
+
+/**
+ * Where the source of a typed line, `root`, starts for the block that takes its
+ * place. A new line at the end of a note that ends with a line break is written
+ * after three of them. Beside a block the third shows as an empty line, so it
+ * goes, unless an empty line already shows there.
+ */
+function blockStart({ doc, text }: FluidProjection, root: MappedNode): number {
+  const above = doc.resolve(root.pos).nodeBefore;
+  const third = /(?:\r\n|\n|\r(?!\n)){2}(\r\n|\n|\r)$/.exec(text.slice(0, root.from))?.[1] ?? "";
+  return root.from - (above && !isBlank(above) ? third.length : 0);
+}
+
 /**
  * A top-level paragraph that is only a typed code fence opening (```js)
  * becomes an empty code block: its source is replaced by the fence, and
@@ -2773,15 +2788,11 @@ export function codeFenceFromParagraph(
   const root = projection.mapping.roots.find((entry) => entry.pos === pos);
   const opener = root ? codeFenceOpener(root.node) : null;
   if (!root || !opener) return null;
-  const open = opener.ticks + opener.info;
+  const from = blockStart(projection, root);
+  const open = opener.ticks + opener.info + lineEnd(projection.text);
   return {
-    patch: {
-      from: root.from,
-      to: root.to,
-      insert: `${open}\n${opener.ticks}`,
-      expected: projection.text.slice(root.from, root.to),
-    },
-    focus: root.from + open.length + 1,
+    patch: { from, to: root.to, insert: open + opener.ticks, expected: projection.text.slice(from, root.to) },
+    focus: from + open.length,
   };
 }
 
@@ -2798,16 +2809,9 @@ export function componentFromParagraph(
 ): { patch: SourcePatch; focus: number; typed: number } | null {
   const root = projection.mapping.roots.find((entry) => entry.pos === pos);
   if (!root || !typedComponent(root.node)) return null;
-  const { doc, text } = projection;
-  const newline = /\r\n|\n|\r/.exec(text)?.[0] ?? "\n";
-  const blank = (node: PMNode | null) => node?.type === fluidSchema.nodes.paragraph && node.content.size === 0;
-  // A new line at the end of a note that ends with a line break is written
-  // after three of them. Beside a block the third shows as an empty line, so
-  // it goes, unless an empty line already shows there.
-  const above = doc.resolve(pos).nodeBefore;
-  const third = /(?:\r\n|\n|\r(?!\n)){2}(\r\n|\n|\r)$/.exec(text.slice(0, root.from))?.[1] ?? "";
-  const extra = above && !blank(above) ? third.length : 0;
-  const from = root.from - extra;
+  const { text } = projection;
+  const newline = lineEnd(text);
+  const from = blockStart(projection, root);
   const block = markup.replace(/\r\n|\r|\n/g, newline);
   // Then the caret's empty line, in place of the blank lines there: two line
   // breaks at the end of the note, or four, which show it before another

@@ -861,10 +861,6 @@ matters.
   as "this chat does not let it run D2's engine".
 - A host that allows `blob:` workers but not WebAssembly takes the same path
   in the card as one that allows neither, with no test of its own.
-- A code fence typed at the end of a note whose source ends in a line break
-  leaves an empty line above the new code block in Rendered.
-  `codeFenceFromParagraph` in `src/features/rendered/fluidProjection.ts` could
-  drop the extra line break as `componentFromParagraph` does.
 - A delete or a format change in a note's Rendered view that leaves italics
   or bold ending in a quote or other punctuation right before a letter writes
   that letter as a numeric reference (`*"*&#116;hese`, `**(two)**&#116;hree`):

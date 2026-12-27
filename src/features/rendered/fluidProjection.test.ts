@@ -921,6 +921,22 @@ for (const format of ["md", "mdx"] as const) {
   });
 }
 
+test("a code block typed on a new line at the end of a note has one blank line above it", async () => {
+  for (const [text, saved, open] of [
+    // As Enter at the end of a note that ends with a line break leaves it, and one that does not.
+    ["Intro.\n\n\n\\`\\`\\`js", "Intro.\n\n```js\n```", "Intro.\n\n```js\n"],
+    ["Intro.\n\n\\`\\`\\`js", "Intro.\n\n```js\n```", "Intro.\n\n```js\n"],
+    // An empty line that shows above it stays.
+    ["Intro.\n\n\n\n\n\\`\\`\\`js", "Intro.\n\n\n\n\n```js\n```", "Intro.\n\n\n\n\n```js\n"],
+    ["Intro.\r\n\r\n\r\n\\`\\`\\`js", "Intro.\r\n\r\n```js\r\n```", "Intro.\r\n\r\n```js\r\n"],
+  ]) {
+    const before = await projectFluidSource(text, "mdx");
+    const made = codeFenceFromParagraph(before, before.mapping.roots.at(-1)!.pos)!;
+    expect(applySourcePatches({ text, format: "mdx", revision: 1 }, 1, [made.patch]).text).toBe(saved);
+    expect(saved.slice(0, made.focus)).toBe(open);
+  }
+});
+
 test("only a top-level paragraph holding just a fence opening becomes a code block", async () => {
   const text = "Not a fence.\n\nSay \\`\\`\\`js\n\n\\`\\`js\n\n- \\`\\`\\`js\n\n\\`\\`\\`js \\`\n\n**\\`\\`\\`js**\n";
   const projection = await projectFluidSource(text, "md");
