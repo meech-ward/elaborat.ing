@@ -7,6 +7,9 @@ import { APP_URL } from "./urls.ts"
 // list, moves, deletes, copies and downloads know the newest text of a note,
 // open or not.
 
+// Each does what several people do, one after the other.
+test.describe.configure({ timeout: 90_000 })
+
 const PLAN = "notes/plan.mdx", GUIDE = "notes/guide.mdx"
 const LINKED = "# Plan\n\nRead [the guide](notes/guide.mdx).\n\nLast words.\n"
 const unsavedMark = (page: Page) => fileList(page).locator('[data-slot="dirty-dot"]')

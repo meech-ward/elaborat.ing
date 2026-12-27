@@ -5,6 +5,8 @@ import { LiveRemoteError, LiveSession, storedIn, storedText, type LiveRemote } f
 export { journalKey, journalName, type JournalName } from "./journal"
 
 export const lockName = (key: string) => `live-journal:${key}`
+/** Held beside a journal's lock by `sendWaiting`, which has it for a moment. An open tab keeps it. */
+const sendingName = (key: string) => `live-sending:${key}`
 
 /** Every journal on this device that belongs to this account, or to one note. */
 async function journals(db: LiveDatabase, wanted: { account: string } | { scope: string; fileId?: string }) {
@@ -62,12 +64,13 @@ export async function acquireJournal(
   for (;;) {
     const writer = writers.shift() ?? crypto.randomUUID(),
       key = journalKey({ ...note, writer })
-    // Its own may be held for a moment by `sendWaiting` in another tab. A copied tab gives up and gets a new one.
-    const release = await new Promise<(() => void) | null>((resolve, reject) => {
-      withJournal(locks, key, writer === own ? 1000 : 0, (free) =>
-        free ? new Promise<void>((done) => resolve(done)) : Promise.resolve(resolve(null)),
-      ).catch(reject)
-    })
+    const take = (wait: number) =>
+      new Promise<(() => void) | null>((resolve, reject) => {
+        withJournal(locks, key, wait, (free) => (free ? new Promise<void>((done) => resolve(done)) : Promise.resolve(resolve(null)))).catch(reject)
+      })
+    const isSending = async () => Boolean((await locks.query()).held?.some(({ name }) => name === sendingName(key)))
+    // After a reload the page before may still hold its own. A copied tab gives up and gets a new one.
+    const release = writer === own ? await take(1000) : ((await take(0)) ?? (await take((await isSending()) ? 1000 : 0)))
     if (!release) continue
     tab.setItem(remembered, writer)
     return { journal: new LiveJournal(db, key), release }
@@ -173,7 +176,7 @@ export async function sendWaiting(
     const name = { scope, fileId, writer },
       key = journalKey(name)
     // An open tab holds its journal and sends it itself.
-    await withJournal(locks, key, 0, async (free) => {
+    const send = async (free: boolean) => {
       if (!free) return
       const journal = new LiveJournal(db, key),
         stored = await journal.load()
@@ -190,7 +193,8 @@ export async function sendWaiting(
       if (session.pending) left.push({ ...name, mode, reason: session.stopped === "off" ? "off" : !session.sending ? "private" : refused ? "refused" : "waiting" })
       else if (session.kept.length) left.push({ ...name, mode, reason: "passage" })
       else if (!stored.drafts.length) await journal.remove()
-    })
+    }
+    await locks.request(sendingName(key), { ifAvailable: true }, (first) => quiet(first ? withJournal(locks, key, 0, send) : Promise.resolve()))
   }
   return left
 }
