@@ -210,7 +210,7 @@ test("a note whose suggestions the project does not have yet stays open where it
   expect(await tabs(page)).toEqual(["roadmap.md"])
 })
 
-test("edits kept on this device say so when a newer version was saved since, and Save does not replace it unseen", async ({ page, appErrors }) => {
+test("edits kept on this device say so when a newer version was saved since, and Save does not replace it unseen", { tag: "@ordinary-editor" }, async ({ page, appErrors }) => {
   const project = await openNote(page)
   await typeMine(page)
   await expect(page.getByRole("tab", { name: "plan.md, unsaved changes" })).toBeVisible()

@@ -638,8 +638,10 @@ export function WorkspaceWorkbench({
     appliedCommand.current = command.version;
     const tab = state.tabs.find(tab => tab.path === command.path);
     const saved = tab && (savedSessions.current.has(tab.path) || Boolean(tab.revision) && tab.savedContent !== null);
-    void navigate(projectId, saved ? tab.path : null, command.replace);
-  }, [state.locationCommand, state.tabs, navigate, projectId]);
+    // The file a component's link is to, under its new name.
+    const hash = saved && tab.path === canonicalComponentPath ? componentHash : undefined;
+    void navigate(projectId, saved ? tab.path : null, command.replace, false, hash);
+  }, [state.locationCommand, state.tabs, navigate, projectId, canonicalComponentPath, componentHash]);
 
   useEffect(() => {
     let cancelled = false;
