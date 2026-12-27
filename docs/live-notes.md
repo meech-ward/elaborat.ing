@@ -81,8 +81,9 @@ The change signal of a save that holds only typing has `quiet: true`. The app
 fetches those versions at most every 30 seconds (`QuietPulls` in
 `src/features/projects/quietPulls.ts`), because everyone who shows such a note has
 its text already. What works with saved files fetches what is waiting first: a
-move, a delete, a copy, an export, a download, and Save. An older app ignores
-`quiet` and fetches after each. With three people typing in three notes for a
+move, a delete, a copy, an export, a download, and Save. A version that does not
+directly follow the last one heard of is fetched at once: what is between can be a
+picture the text shows. An older app ignores `quiet` and fetches after each. With three people typing in three notes for a
 minute, each app fetched the project 2 times instead of 11 (14 requests instead
 of about 100).
 

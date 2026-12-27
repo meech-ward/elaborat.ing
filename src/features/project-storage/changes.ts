@@ -62,7 +62,9 @@ export class ProjectChanges {
     if (this.closed) return
     const signal = ChangeSignal.safeParse(payload)
     if (!signal.success || signal.data.revision <= this.latest) return
+    // A revision not heard of can hold more than typing, such as a picture the typed text shows.
+    const quiet = Boolean(signal.data.quiet) && signal.data.revision === this.latest + 1
     this.latest = signal.data.revision
-    this.onNewer(signal.data.revision, signal.data.quiet ?? false)
+    this.onNewer(signal.data.revision, quiet)
   }
 }
