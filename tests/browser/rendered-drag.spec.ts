@@ -147,6 +147,38 @@ test("a drawing is dragged into a list item, and out of it", async ({ page }) =>
   await expect(refused(page)).toHaveCount(0)
 })
 
+for (const [kind, first, second, one] of [
+  ["bullet", "- a\n- b", "- c\n- d", "- a\n- b\n- c\n- d"],
+  ["numbered", "1. a\n2. b", "1. c\n2. d", "1. a\n2. b\n3. c\n4. d"],
+] as const)
+  test(`a drawing dragged from between two ${kind} lists leaves them one list`, async ({ page }) => {
+    await openHarness(page)
+    await show(page, `Zebra\n\n${first}\n\n${DRAWING}\n\n${second}\n\nYak\n`)
+    await select(page, objects(page).first())
+    await drag(page, await middle(objects(page).first()), await point(page, "Yak", 2))
+    await expect.poll(() => source(page)).toBe(`Zebra\n\n${one}\n\nYak\n\n${DRAWING}\n`)
+    await show(page, `Zebra\n\n${first}\n\n${DRAWING}\n\n${second}\n\nYak\n`)
+    await select(page, objects(page).first())
+    await drag(page, await middle(objects(page).first()), await point(page, "Zebra", 0))
+    await expect.poll(() => source(page)).toBe(`${DRAWING}\n\nZebra\n\n${one}\n\nYak\n`)
+    await expect(refused(page)).toHaveCount(0)
+  })
+
+test("a component is dragged by its number too, and all that is typed next arrives", async ({ page }) => {
+  const errors = await openHarness(page)
+  await show(page, "One\n\nTwo\n\n<Counter initial={7} />\n")
+  const number = objects(page).first().locator("output").first()
+  const from = await middle(number)
+  await number.click()
+  // The next press is not the second click of one series.
+  await page.waitForTimeout(700)
+  await drag(page, from, await point(page, "Two", 0))
+  await expect.poll(() => source(page)).toBe("One\n\n<Counter initial={7} />\n\nTwo\n")
+  await page.keyboard.type("w26q", { delay: 60 })
+  await expect.poll(() => source(page)).toBe("One\n\n<Counter initial={7} />\n\nw26q\n\nTwo\n")
+  expectNoErrors(errors)
+})
+
 const CODE = "```js\nconst a = 1\n```"
 const NOTE = '<Note title="A">\n  Words here\n</Note>'
 for (const [where, block, find] of [
@@ -225,6 +257,47 @@ test("what is dragged in from another app comes in where it is dropped, as a pas
   await drop(await point(page, "First.", 5), { "text/uri-list": "https://example.com/a", "text/plain": "https://example.com/a", "text/html": '<a href="https://example.com/a">A page</a>' })
   await expect.poll(() => source(page)).toBe("First[A page](https://example.com/a).\n\nLaplain words st.\n")
   await expect(refused(page)).toHaveCount(0)
+})
+
+test("in the app, words dragged out of the note and let go there stay in it, and it goes on taking text", async ({ page }) => {
+  const fake = await fakeSupabase(page), id = crypto.randomUUID()
+  const remote = fake.server.remote(person.id)
+  await remote.createProject(id, "Notes")
+  await remote.saveFiles(id, crypto.randomUUID(), [{ op: "put", path: "a.mdx", content: "One two three.\n\nLast.\n" }])
+  await signedIn(page)
+  await page.goto(new URL(`projects/${id}/a.mdx`, APP_URL).href)
+  await showView(page, "Rendered")
+  await expect(frameOf(page).locator(".ProseMirror")).toHaveAttribute("contenteditable", "true", { timeout: 15_000 })
+  const word = await point(page, "One two three.", 5)
+  const files = (await page.getByRole("navigation", { name: "Workspace files" }).first().boundingBox())!
+  // Slowly, over the note's margin, and in one go from its text to the files.
+  for (const steps of [30, 1]) {
+    await page.mouse.dblclick(word.x, word.y)
+    await page.waitForTimeout(700)
+    await page.mouse.move(word.x, word.y)
+    await page.mouse.down()
+    await page.waitForTimeout(250)
+    const start = { x: word.x + 12, y: word.y + 2 }, to = { x: files.x + files.width / 2, y: word.y + 60 }
+    await page.mouse.move(word.x + 6, word.y + 1)
+    await page.mouse.move(start.x, start.y)
+    await page.waitForTimeout(60)
+    for (let step = 1; step <= steps; step++) {
+      await page.mouse.move(start.x + ((to.x - start.x) * step) / steps, start.y + ((to.y - start.y) * step) / steps)
+      await page.waitForTimeout(30)
+    }
+    await page.mouse.move(to.x + 4, to.y + 4)
+    await page.waitForTimeout(100)
+    await page.mouse.up()
+    await page.waitForTimeout(500)
+    await expect(line(page)).toHaveCount(0)
+    await expect(page.getByText(/^Preview failed/)).toHaveCount(0)
+  }
+  await clickAt(page, "Last.", 4)
+  await page.keyboard.type("!")
+  await expect.poll(async () => {
+    await press(page, "ControlOrMeta+s")
+    return fake.server.content(id, "a.mdx")
+  }).toBe("One two three.\n\nLast!.\n")
 })
 
 test("in the app, one undo puts a dragged drawing back, and Save stores the move", async ({ page }) => {

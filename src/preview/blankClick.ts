@@ -85,9 +85,15 @@ function writeIn({ field, x, y }: { field: HTMLElement; x: number; y: number }) 
   field.focus();
   const at = page.caretPositionFromPoint?.(x, y);
   const range = at ? null : page.caretRangeFromPoint?.(x, y);
-  const node = at?.offsetNode ?? range?.startContainer;
+  const node = at?.offsetNode ?? range?.startContainer, offset = at?.offset ?? range?.startOffset ?? 0;
+  if (field instanceof HTMLInputElement) {
+    // A property's field: the place is one in its value.
+    const place = node === field ? offset : field.value.length;
+    field.setSelectionRange(place, place);
+    return;
+  }
   const selection = page.getSelection();
-  if (node && field.contains(node)) selection?.collapse(node, at?.offset ?? range!.startOffset);
+  if (node && field.contains(node)) selection?.collapse(node, offset);
   else selection?.collapse(field, field.childNodes.length);
 }
 

@@ -902,13 +902,20 @@ schema is `supabase/schemas/search.sql`.
   are written), and a passage whose input the file already has an embedding
   for, in its current passages or kept, is not embedded again. So an edit
   embeds only the passages it changed, and a long file that needs more than
-  one request's 2 s of CPU finishes over several tries instead of starting over.
-  When the runtime is about to stop a request (`beforeunload`, reason "cpu"),
-  the request starts no more embeddings, and if it kept a new one it makes its
-  unfinished jobs visible again after 2 seconds (`pgmq.set_vt`), so the next
-  try comes within seconds. A stop that kept nothing new, a job that failed on
-  its own, a worker killed outright at the hard CPU limit and a failed
-  `set_vt` all leave jobs to the 5-minute visibility timeout.
+  one worker's 2 s of CPU, about three embeddings, finishes over several tries
+  instead of starting over. A worker is often killed at that limit in the
+  middle of an embedding, with no time to bring its jobs back. So as soon as a
+  worker has kept a new embedding, the unfinished jobs of its requests are
+  hidden for 5 seconds only (`pgmq.set_vt`), and the next try comes within
+  seconds however the worker ends. The limit counts all of a worker's requests,
+  of which it can have several at once, so one that has embedded before does
+  this at the start of a request. A stop that kept nothing new and a failed
+  `set_vt` leave jobs to the 5-minute visibility timeout. Each run spreads the
+  waiting files over all ten requests it may send, and a file that has had a new
+  embedding and needs more goes to the end of the queue, so every file gets its
+  turn. In a simulation of an import of 383 notes with 6,200 passages, half were
+  done in 15 minutes and all in 40, and a small edit made meanwhile waited one
+  to six minutes.
 - **Embedding model:** Supabase's built-in `gte-small`, run inside Edge
   Functions with no API key and no extra cost, on any Supabase Cloud project.
 - **Function auth:** `embed` is called by the database, not a user, so it sets
