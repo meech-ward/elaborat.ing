@@ -23,7 +23,7 @@ import {
   wrapInList,
 } from "prosemirror-schema-list";
 import { DOMParser, DOMSerializer, Fragment, Mark, Slice, type Node as PMNode, type ParseOptions } from "prosemirror-model";
-import { dropPoint, ReplaceStep, Step, Transform, type Mapping } from "prosemirror-transform";
+import { dropPoint, Mapping, ReplaceStep, Step, Transform } from "prosemirror-transform";
 import { dropCursor } from "prosemirror-dropcursor";
 import { fluidSchema } from "../features/rendered/fluidSchema";
 import {
@@ -455,6 +455,15 @@ function keepsObjects(tr: Transaction, { doc, selection }: EditorState): boolean
 /** What in the note takes a press itself, and the keys typed after it, rather than the text around it. */
 const OWN_PRESS = "button,input,select,textarea,[data-authoring-from],.task-list-box,.document-code";
 
+/** Whether an element an event names can be asked anything: one of another page cannot, nor even be tested, in Firefox. */
+const isOfThisPage = (target: EventTarget | null) => {
+  try {
+    return target === null || target instanceof Node;
+  } catch {
+    return false;
+  }
+};
+
 /** One persistent source-derived view. No history plugin, serializer, or IO. */
 export class FluidEditor {
   readonly view: EditorView;
@@ -822,6 +831,14 @@ export class FluidEditor {
           view.dispatch(view.state.tr.insertText(text).scrollIntoView());
           return true;
         },
+        // A drag that leaves the frame leaves for an element of the app, and
+        // Firefox lets nothing be asked of it: the drop cursor would fail.
+        dragleave: (view, event) => {
+          if (isOfThisPage(event.relatedTarget)) return false;
+          event.stopImmediatePropagation();
+          view.dom.dispatchEvent(new DragEvent("dragleave"));
+          return true;
+        },
         keyup: (_view, event) => {
           if (event.key === "Shift") this.shift = false;
           return false;
@@ -1160,8 +1177,8 @@ export class FluidEditor {
             // Keep its native mouse/keyboard selection out of atom selection.
             "button,input,select,textarea,[data-authoring-from],.document-code",
           ) ||
-            // A click beside a component's text or in a table's cell is for that text.
-            (event instanceof MouseEvent && event.button === 0 && textBeside(target, event.clientX, event.clientY) !== null));
+            // A click beside a component's text or in a table's cell is for that text. A drag from there is the object's.
+            (event instanceof MouseEvent && !(event instanceof DragEvent) && event.button === 0 && textBeside(target, event.clientX, event.clientY) !== null));
       },
       ignoreMutation: () => true,
       destroy: () => {
@@ -1719,9 +1736,12 @@ export class FluidEditor {
       next = redone.docs[at];
       mapping = redone.mapping(at);
     } else {
-      // An edit made since no longer applies there (rare): the document alone is taken.
-      this.queue = [];
-      mapping = changeTo(state.doc, doc).mapping;
+      // An edit made since has no place there, as a letter typed between two
+      // spaces that went: what is on screen goes to the parent as one edit.
+      const before = mapSelection(this.queue[0].before, changeTo(sent, doc).mapping);
+      this.queue = [{ ...this.queue.at(-1)!, steps: changeTo(doc, state.doc).steps.map((step) => step.toJSON()), before, doc: state.doc }];
+      next = state.doc;
+      mapping = new Mapping();
     }
     const tr = state.tr.setMeta("nearest", true);
     for (const step of changeTo(state.doc, next).steps) tr.step(step);
