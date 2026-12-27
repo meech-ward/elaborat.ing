@@ -6,9 +6,9 @@
 import { accountOf } from "@/features/project-storage/model"
 import { keepsNoText, type NewestText } from "@/features/project-storage/openText"
 import { liveKnown, rememberLive } from "./enabled"
-import { journalName, liveDatabase, type LiveDatabase } from "./journal"
+import { journalKey, journalName, liveDatabase, type LiveDatabase } from "./journal"
 import { openNotes } from "./openNotes"
-import type { OrdinaryFiles } from "./recovery"
+import type { OrdinaryFiles, WholeText } from "./recovery"
 
 type Left = Map<string, (saved: string) => NewestText>
 const known = new Map<string, { edits: string; left: Left }>()
@@ -26,21 +26,51 @@ export async function leftTexts(scope: string, db: LiveDatabase = liveDatabase()
   const now = JSON.stringify([edits.filter((id) => mine(id.replace(/#\d+$/, ""))), [...held].filter((name) => name?.includes(JSON.stringify(scope)))])
   const before = known.get(scope)
   if (before?.edits === now) return before.left
-  const { journalKey, lockName, textLeft } = await import("./recovery")
+  const { lockName, textLeft } = await import("./recovery")
   const left: Left = new Map()
   for (const note of await textLeft(db, scope)) {
-    // An open tab sends what is typed in Live by itself, within seconds.
-    if (!note.private && held.has(lockName(journalKey(note)))) continue
     const others = left.get(note.fileId)
+    // An open tab sends what is typed in Live by itself, mostly within seconds: no mark for that in a list.
+    if (!note.private && held.has(lockName(journalKey(note)))) {
+      left.set(note.fileId, (saved) => ({ ...(others?.(saved) ?? { text: saved, unsaved: null }), typing: true }))
+      continue
+    }
     left.set(note.fileId, (saved) => {
       const under = others?.(saved),
-        { text } = note.placedIn(under?.text ?? saved)
+        text = note.textIn(under?.text ?? saved)
       // A draft that says what the file says is none.
-      return { text, unsaved: text === saved ? null : note.private || under?.unsaved === "private" ? "private" : "waiting" }
+      return { ...under, text, unsaved: text === saved ? null : note.private || under?.unsaved === "private" ? "private" : "waiting" }
     })
   }
   known.set(scope, { edits: now, left })
   return left
+}
+
+/** The newest text of every note this device knows something of, for copying, leaving and deleting (`recovery.ts`). */
+export async function everyText(scope: string, fileId?: string, db: LiveDatabase = liveDatabase()): Promise<ReadonlyMap<string, WholeText>> {
+  if (!(await db.journals()).all.some((key) => journalName(key)?.scope === scope)) return new Map()
+  return (await import("./recovery")).wholeTexts(db, scope, fileId)
+}
+
+/** How long an action that counts unsent text waits for what is on its way. */
+const ARRIVES_WITHIN = 2_000
+/**
+ * What was typed in Live a moment ago is about to arrive: from a note that was
+ * just closed here, or one that is open in another tab. Whoever counts what is
+ * only on this device waits a little for it, and counts what is left then.
+ */
+export async function letArrive(scope: string, db: LiveDatabase = liveDatabase(), locks: LockManager = navigator.locks): Promise<void> {
+  const until = Date.now() + ARRIVES_WITHIN,
+    pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+  await Promise.race([openNotes.closeLeft((key) => (JSON.parse(key) as string[])[0] === scope), pause(ARRIVES_WITHIN)])
+  for (;;) {
+    const typed = (await db.journals()).typed.filter((key) => journalName(key)?.scope === scope)
+    if (!typed.length || Date.now() >= until) return
+    const { lockName, textLeft } = await import("./recovery")
+    const { held } = await locks.query()
+    if (!(await textLeft(db, scope)).some((note) => !note.private && held?.some(({ name }) => name === lockName(journalKey(note))))) return
+    await pause(200)
+  }
 }
 
 /** Takes the live notes of a project or an account from this device: their text here, and what was not sent. */

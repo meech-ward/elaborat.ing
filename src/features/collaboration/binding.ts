@@ -95,6 +95,8 @@ export type LiveShown = {
  */
 export type LiveBinding = {
   readonly fileId: string;
+  /** The journal it keeps its text in on this device. */
+  readonly journal: string;
   readonly shown: { snapshot(): LiveShown; subscribe(listener: () => void): () => void };
   /** The store for the note's editors, going on from the text and revision they have. The one before it stops. */
   store(from: StoreState): LiveTextStore;

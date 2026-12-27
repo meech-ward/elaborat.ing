@@ -47,6 +47,9 @@ const documentOf = (state: Uint8Array) => {
 }
 const cloneOf = (doc: Y.Doc) => documentOf(Y.encodeStateAsUpdate(doc))
 
+/** The text everyone shared when a journal's note was last in touch with the server. */
+export const storedShared = ({ room }: Stored): string => textOf(documentOf(room.snapshot))
+
 /** The text a journal holds, as its editor would show it. */
 export function storedText({ room, shown, edits }: Stored): string {
   const doc = documentOf(shown ?? room.snapshot)

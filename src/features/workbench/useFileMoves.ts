@@ -49,6 +49,7 @@ export async function projectFiles(client: WorkspaceStore, open: ReadonlySet<str
       }
       const file = await client.read(ref.path);
       return { path: file.path, revision: file.revision ?? "", saved: file.savedContent, draft: file.draft ? file.content : null, conflict: file.conflict,
+        ...(ref.typing && !open.has(ref.path) ? { typing: true } : {}),
         ...(ref.unsent && !open.has(ref.path) && client.readNewest ? { unsent: (await client.readNewest(ref.path)).content } : {}) };
     }),
   );

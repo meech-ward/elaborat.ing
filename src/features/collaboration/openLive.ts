@@ -84,6 +84,7 @@ export async function openLive({ scope, projectId, fileId, saved, mode, fromBefo
 
 class Binding implements LiveBinding {
   readonly fileId: string
+  readonly journal: string
   private readonly connection: LiveConnection
   private current: LiveStore | null = null
   private value: LiveShown
@@ -96,13 +97,14 @@ class Binding implements LiveBinding {
   constructor(
     private readonly remote: SupabaseLiveRemote,
     private readonly session: LiveSession,
-    private readonly journal: LiveJournal,
+    private readonly disk: LiveJournal,
     private readonly release: () => void,
     /** The mode the person chose. A private draft from before keeps the note in another until it is saved. */
     private chosen: SyncMode,
     private fromBefore: boolean,
   ) {
     this.fileId = remote.fileId
+    this.journal = disk.key
     this.connection = new LiveConnection(session, remote)
     this.value = this.look()
     const here = setInterval(() => this.here("viewing"), HERE_EVERY)
@@ -233,7 +235,7 @@ class Binding implements LiveBinding {
     return this.session.placedIn(content)
   }
   abandon() {
-    return this.end(() => this.journal.remove())
+    return this.end(() => this.disk.remove())
   }
   refresh() {
     this.connection.refresh()

@@ -10,22 +10,28 @@
 import { moduleLoader } from "@/lib/moduleLoader"
 import type { LocalFile } from "./model"
 
-/** `unsaved`: something typed here is on this device only. `waiting` goes by itself when it can, `private` waits for Save. */
-export type NewestText = { text: string; unsaved: null | "private" | "waiting" }
+/**
+ * `unsaved`: something typed here is on this device only. `waiting` goes by itself when it can, `private` waits for Save.
+ * `typing`: another tab has the note open, and is sending text that is not in `text`.
+ * `shared`: with a private draft, what everyone has by now, where that is newer than the saved file.
+ */
+export type NewestText = { text: string; unsaved: null | "private" | "waiting"; typing?: boolean; shared?: string }
 export type OpenText = {
   /** `WorkspaceStore.persistenceKey`: account and project. */
   scope: string
   /** The file's id on the server, which it keeps when it moves. */
   fileId: string
+  /** The journal it keeps its text in on this device. */
+  journal?: string
   /** Null when the saved file says it. */
   look(): NewestText | null
 }
-/** The text for a file's id, placed in its saved copy, or null when it has none of its own. */
-export type NewestTexts = (fileId: string, saved: string) => NewestText | null
+/** The text for a file's id, placed in its saved copy, or null when it has none of its own. `version`: the server's, when the copy is that. */
+export type NewestTexts = (fileId: string, saved: string, version?: number) => NewestText | null
 
 /** A file with a draft of the ordinary editor is not live yet: that draft is what its editor shows. */
 export const newestOf = (file: LocalFile, texts: NewestTexts): NewestText | null =>
-  file.kind === "image" || !file.base || file.content === null || file.draft ? null : texts(file.base.id, file.content)
+  file.kind === "image" || !file.base || file.content === null || file.draft ? null : texts(file.base.id, file.content, file.content === file.base.content ? file.base.version : undefined)
 
 const open = new Set<OpenText>()
 const listeners = new Set<(scope: string) => void>()
@@ -101,6 +107,28 @@ export async function newestTexts(scope: string): Promise<NewestTexts | null> {
     const note = here.get(fileId)
     return note ? note.look() : (closed?.get(fileId)?.(saved) ?? null)
   }
+}
+/**
+ * The same with every word this device has: what was typed and did not reach
+ * the server, whichever tab has the note, passages that lost their place, and
+ * what others wrote since the last version. It is what counts when a project
+ * is copied, left or deleted, so unlike `newestTexts` it rejects when it
+ * cannot know. It takes longer than a list may.
+ */
+export async function wholeTexts(scope: string, fileId?: string): Promise<NewestTexts | null> {
+  const here = new Map([...open].filter((note) => note.scope === scope).map((note) => [note.fileId, note]))
+  const all = mayKeepText(scope) ? await (await leftTexts.load()).everyText(scope, fileId) : null
+  if (!here.size && !all?.size) return null
+  return (fileId, saved, version) => {
+    const note = here.get(fileId),
+      shown = note?.look() ?? null,
+      whole = all?.get(fileId)
+    return whole ? whole(saved, version, shown, note?.journal) : shown
+  }
+}
+/** Before that is counted: text typed in Live a moment ago gets a little time to arrive. */
+export async function letTextArrive(scope: string): Promise<void> {
+  if (mayKeepText(scope)) await (await leftTexts.load()).letArrive(scope)
 }
 
 /**

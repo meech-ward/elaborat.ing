@@ -4,6 +4,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import type { ProjectLibrary } from "@/features/project-storage/library"
+import { letTextArrive } from "@/features/project-storage/openText"
 import { RemoteError } from "@/features/project-storage/remote"
 import { versionOpenNotes } from "@/features/collaboration/openVersions"
 import { downloadBlob } from "@/features/workbench/download"
@@ -75,6 +76,7 @@ export function useProjectDownload(library: ProjectLibrary, onError: (message: s
       const store = fileStoreFor(library, projectId)
       const live = await versionOpenNotes(workspacePersistenceKey(library.partition, projectId))
       if (live) await library.syncProject(projectId)
+      await letTextArrive(workspacePersistenceKey(library.partition, projectId))
       const snapshot = await prepareProjectDownload(signal, () => library.openComplete(projectId), () => store.snapshot())
       if (signal.aborted) return
       if (snapshot.files.some((file) => file.draft !== null)) setAsking({ title, snapshot, signal, library })

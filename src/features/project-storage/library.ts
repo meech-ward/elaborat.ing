@@ -1,7 +1,7 @@
 import { personName } from "@/features/auth/accountName"
 import type { ProjectDatabase } from "./database"
 import { isDirty, type LocalFile, type LocalProject, type Role } from "./model"
-import { forgetLiveText, newestOf, newestTexts } from "./openText"
+import { forgetLiveText, letTextArrive, newestOf, wholeTexts } from "./openText"
 import { RemoteError, type MemberRole, type ProjectRemote, type RemoteInvitation, type RemoteProject } from "./remote"
 import { ProjectSync, type SyncOutcome } from "./sync"
 
@@ -273,7 +273,7 @@ export class ProjectLibrary {
 
   /** The files with something only this device has, with their text here: changes not sent, and what was typed in a live note. */
   private async unsent(projectId: string, files: LocalFile[]): Promise<Array<{ path: string; content: string | null }>> {
-    const texts = await newestTexts(JSON.stringify([this.partition, projectId])), changed = new Set(waiting(files))
+    const texts = await wholeTexts(JSON.stringify([this.partition, projectId])), changed = new Set(waiting(files))
     return files.flatMap((file) => {
       const live = texts && newestOf(file, texts)
       if (live?.unsaved) return [{ path: file.path, content: live.text }]
@@ -480,6 +480,7 @@ export class ProjectLibrary {
    * edits, or a conflict), named, or a new title still to send.
    */
   async leaveProblem(projectId: string): Promise<string | null> {
+    await letTextArrive(JSON.stringify([this.partition, projectId]))
     const [project, files] = await this.db.transaction(this.partition, "readonly", async (tx) => [await tx.getProject(projectId), await tx.listFiles(projectId)] as const)
     if (!project) return null
     const paths = (await this.unsent(projectId, files)).map((file) => file.path)
@@ -615,6 +616,7 @@ export class ProjectLibrary {
 
   /** How many of the project's files on this device have changes the server does not have. */
   async unsyncedFiles(projectId: string): Promise<number> {
+    await letTextArrive(JSON.stringify([this.partition, projectId]))
     return (await this.unsent(projectId, await this.db.transaction(this.partition, "readonly", (tx) => tx.listFiles(projectId)))).length
   }
 

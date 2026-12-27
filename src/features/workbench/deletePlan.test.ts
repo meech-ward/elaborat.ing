@@ -24,6 +24,9 @@ const refusal = (run: () => unknown) => {
 const scene = '{"type":"excalidraw","version":2,"elements":[],"appState":{},"files":{}}\n'
 
 describe("deleting a file", () => {
+  test("waits for what another tab is still sending", () => {
+    expect(planDelete([file("plan.md", "# Plan\n", { typing: true })], [], [], { path: "plan.md" }).blockers).toEqual([{ path: "plan.md", reason: "It has unsaved edits in another tab. Wait until they are saved there before deleting it." }])
+  })
   test('lists embedded documents as dependencies without rewriting the parent', () => {
     const tag = '<Document src="details.md" title="Details" defaultCollapsed />';
     const plan = planDelete([file('details.md','# Details\n'),file('parent.mdx',tag)], [], [], {path:'details.md'});

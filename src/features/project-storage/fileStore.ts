@@ -1,6 +1,6 @@
 import { editedBatch } from "./conflictCopies"
 import type { ProjectDatabase, StorageTransaction } from "./database"
-import { newestOf, newestTexts } from "./openText"
+import { newestOf, newestTexts, wholeTexts } from "./openText"
 import {
   byteLength,
   canEdit,
@@ -39,6 +39,8 @@ export type FileRef = {
   draft: boolean
   /** A live note with text typed here that is on this device only: until Save, or until it can be sent. */
   unsent?: "private" | "waiting"
+  /** Another tab has it open, and text typed there in Live is on its way. */
+  typing?: boolean
   /** Saved on this device but not yet on the server. */
   unsynced: boolean
   /** A save of this file was refused because the server copy changed; see the sync layer to resolve. */
@@ -223,9 +225,9 @@ export class ProjectFileStore {
     }
   }
 
-  /** The files' newest texts where notes are live (`openText.ts`), or null. */
-  private newest() {
-    return newestTexts(JSON.stringify([this.partition, this.projectId]))
+  /** The project's key where live notes are named (`openText.ts`). */
+  private get scope() {
+    return JSON.stringify([this.partition, this.projectId])
   }
 
   /**
@@ -237,13 +239,14 @@ export class ProjectFileStore {
       const [, files, folders] = await Promise.all([this.project(tx), tx.listFiles(this.projectId), tx.listFolders(this.projectId)])
       return { files, folders }
     })
-    const refs: FileRef[] = [], texts = await this.newest()
+    const refs: FileRef[] = [], texts = await newestTexts(this.scope)
     for (const file of files) {
       const stored = await this.ref(file)
       if (!stored) continue
       const { content: _content, savedContent: _saved, draftRevision: _from, ...ref } = stored
-      const unsent = texts && newestOf(file, texts)?.unsaved
-      if (unsent) ref.unsent = unsent
+      const live = texts && newestOf(file, texts)
+      if (live?.unsaved) ref.unsent = live.unsaved
+      if (live?.typing) ref.typing = true
       void _content
       void _saved
       void _from
@@ -270,12 +273,12 @@ export class ProjectFileStore {
       const folders = (await tx.listFolders(this.projectId)).filter((folder) => folder.local).map((folder) => folder.path)
       return { files, assets, folders }
     })
-    const texts = await this.newest()
+    const texts = await wholeTexts(this.scope)
     const files = await Promise.all(snapshot.files.map(async (file) => {
       const text = { path: file.path, saved: file.content, draft: file.draft?.content ?? null }
       const live = texts && newestOf(file, texts)
       // What everyone has by now is the note's text, whether or not it is a version yet.
-      if (live) return live.unsaved === "private" ? { ...text, draft: live.text } : { ...text, saved: live.text }
+      if (live) return live.unsaved === "private" ? { ...text, saved: live.shared ?? file.content, draft: live.text } : { ...text, saved: live.text }
       if (file.kind !== "image") return text
       const original = file.asset && snapshot.assets.get(file.asset.id)?.bytes
       const draft = file.draft?.asset && snapshot.assets.get(file.draft.asset.id)?.bytes
@@ -403,10 +406,8 @@ export class ProjectFileStore {
   /** A file with the text its note shows, also when that is live or was typed here and not sent. For what copies or shows a file, never for what saves one. */
   async readNewest(path: string): Promise<StoredFile> {
     checkPath(path)
-    const [file, texts] = await Promise.all([
-      this.db.transaction(this.partition, "readonly", (tx) => tx.getFile(this.projectId, path)),
-      this.newest(),
-    ])
+    const file = await this.db.transaction(this.partition, "readonly", (tx) => tx.getFile(this.projectId, path))
+    const texts = file?.base ? await wholeTexts(this.scope, file.base.id) : null
     const stored = await this.read(path)
     const live = file && texts && newestOf(file, texts)
     return live ? { ...stored, content: live.text, size: byteLength(live.text), ...(live.unsaved ? { unsent: live.unsaved } : {}) } : stored

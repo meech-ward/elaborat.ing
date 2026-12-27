@@ -355,6 +355,15 @@ copies a file uses these:
 - Leaving, deleting and downloading a deleted project count such text as changes
   that are only on this device.
 
+`listEntries` is quick and tells only of text that waits. The others read every
+journal of the project (`wholeTexts`), because for them all text counts that has not
+reached the server, whichever tab has the note: what another tab is still
+sending, and a passage that lost its place and waits above the note. They also
+know what others wrote since the last version. Text on its way gets two seconds to
+arrive first (`letTextArrive`), so a note that was just closed is not in the
+way. When the journals cannot be read, the action fails and nothing is left out in
+silence. Deleting a file that another tab is typing in waits for that text.
+
 A component that a note imports still comes from the saved file: a version is
 made when typing rests, and half a word of someone else's code would break every
 note that uses it.

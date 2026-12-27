@@ -115,6 +115,7 @@ export function useLiveNote({ client, path, server, wanted, reads, store, openin
     const gone = addOpenText({
       scope,
       fileId: binding.fileId,
+      journal: binding.journal,
       // In Manual the text here is the one this person last took in, which can be older than the saved file.
       look: () => (binding.shown.snapshot().mode === "manual" && !unsaved() ? null : { text: store.snapshot().text, unsaved: unsaved() }),
     })

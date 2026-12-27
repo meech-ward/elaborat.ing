@@ -119,3 +119,114 @@ for (const where of ["in another tab", "in the same tab"]) {
     expect(notAs(held.sent)).toEqual([])
   })
 }
+
+for (const where of ["right after closing the note", "with the note open in another tab"]) {
+  const go = async (page: Page, project: LiveProject) => {
+    if (where === "right after closing the note") {
+      await allProjects(page)
+      return page
+    }
+    const tab = await secondTab(page, project)
+    await expect(tab.getByRole("button", { name: "Actions for Live notes" })).toBeVisible()
+    return tab
+  }
+  test(`${where}, leaving the project is refused while words did not arrive, and works once they did`, async ({ page, appErrors }) => {
+    appErrors.expect("Not left: Live notes has changes on this device that have not synced")
+    const { project, held } = await unsent(page, { owner: false })
+    const home = await go(page, project), asked: string[] = []
+    home.on("dialog", (dialog) => { asked.push(dialog.message()); void dialog.accept() })
+    await projectAction(home, "Leave project")
+    await expect(home.getByRole("alert").filter({ hasText: "Not left:" })).toContainText(PLAN)
+    expect(asked).toEqual([])
+    held.on = false
+    // Coming back to the page sends it, wherever it is.
+    for (const tab of [page, home]) await tab.evaluate(() => window.dispatchEvent(new Event("focus")))
+    await expect.poll(() => shared(project, PLAN), { timeout: 45_000 }).toContain("ZEBRA")
+    await projectAction(home, "Leave project")
+    await expect(home.getByText("Left Live notes.")).toBeVisible()
+    expect(await kept(home)).toMatchObject({ rows: [], inStorage: [] })
+  })
+
+  test(`${where}, deleting the project says that words did not arrive`, async ({ page }) => {
+    const { project } = await unsent(page)
+    const home = await go(page, project)
+    await projectAction(home, "Delete permanently")
+    await expect(home.getByRole("dialog", { name: "Delete Live notes permanently" })).toContainText("1 file on this device has changes that have not synced.")
+  })
+
+  test(`${where}, a download of the project has the words that did not arrive`, async ({ page }) => {
+    const { project } = await unsent(page)
+    const home = await go(page, project)
+    const pending = home.waitForEvent("download")
+    await projectAction(home, "Download project")
+    expect(await planIn(await pending)).toBe(NOTE.replace("First paragraph.", "First paragraph. ZEBRA"))
+  })
+}
+
+test("a passage of this person's that is not in the note counts, when they leave or delete the project or take a copy", async ({ page, appErrors }) => {
+  appErrors.expect("Not left: Live notes")
+  const project = await liveProject(page, { [PLAN]: NOTE })
+  await openNote(page, project, PLAN)
+  await isLive(project, PLAN)
+  project.fake.offline = true
+  await source(page).getByText("Second paragraph.").first().click()
+  await page.keyboard.press("End")
+  await page.keyboard.press("Shift+Home")
+  await page.keyboard.type("Written again, by me.")
+  await expect(page.getByText("You are offline. Your changes are kept on this device")).toBeVisible({ timeout: 20_000 })
+  const { fake, id } = project, remote = fake.server.remote(somebodyElse.id)
+  const now = fake.server.projects.get(id)!.files.get(PLAN)!
+  const change: SaveChange = { op: "put", path: PLAN, content: now.content.replace("Second paragraph.", "Written again, by someone else."), base_version: now.version }
+  await remote.saveFiles(id, crypto.randomUUID(), [change])
+  project.fake.offline = false
+  await page.evaluate(() => window.dispatchEvent(new Event("online")))
+  await expect(page.getByText("Someone else changed a passage that you changed too.")).toBeVisible({ timeout: 20_000 })
+  await allProjects(page)
+  await projectAction(page, "Delete permanently")
+  const dialog = page.getByRole("dialog", { name: "Delete Live notes permanently" })
+  await expect(dialog).toContainText("1 file on this device has changes that have not synced.")
+  await dialog.getByRole("button", { name: "Cancel" }).click()
+  await projectAction(page, "Download project")
+  const question = page.getByRole("dialog", { name: "Download Live notes" })
+  await expect(question).toContainText("1 file has unsaved changes.")
+  await question.getByRole("switch", { name: "Include unsaved changes" }).click()
+  const pending = page.waitForEvent("download")
+  await question.getByRole("button", { name: "Download", exact: true }).click()
+  const text = await planIn(await pending)
+  expect(text).toContain("Written again, by someone else")
+  expect(text).toContain("Written again, by me.")
+  await fake.server.remote(person.id).transferProject(id, somebodyElse.id)
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+  const asked: string[] = []
+  page.on("dialog", (asks) => { asked.push(asks.message()); void asks.accept() })
+  await projectAction(page, "Leave project")
+  await expect(page.getByRole("alert").filter({ hasText: "Not left:" })).toContainText(PLAN)
+  expect(asked).toEqual([])
+  // Dismissed, nothing is in the way any more.
+  await page.goto(address(project, PLAN))
+  await page.getByRole("button", { name: "Dismiss" }).click()
+  await page.waitForTimeout(700)
+  await allProjects(page)
+  await projectAction(page, "Leave project")
+  await expect(page.getByText("Left Live notes.")).toBeVisible()
+  expect(await kept(page)).toEqual(nothing)
+})
+
+test("a note that was just closed is copied and downloaded with the words that were on screen", async ({ page }) => {
+  const project = await liveProject(page, { [PLAN]: NOTE, [GUIDE]: "# Guide\n" })
+  await openNote(page, project, PLAN)
+  await isLive(project, PLAN)
+  await theyType(project, PLAN, "Third", "TheirNewWords ")
+  await expect(source(page)).toContainText("TheirNewWords Third")
+  await page.getByRole("tab", { name: /^notes\/plan\.mdx/ }).press("Delete")
+  await expect(page.getByRole("tab", { name: /^notes\/plan\.mdx/ })).toHaveCount(0)
+  const words = NOTE.replace("Third", "TheirNewWords Third")
+  expect(file(project, PLAN)).toBe(NOTE)
+  await fileMenu(page, PLAN, "Duplicate")
+  await expect.poll(() => file(project, "notes/plan copy.mdx"), { timeout: 20_000 }).toBe(words)
+  await expect(fileList(page).getByText("plan copy.mdx")).toBeVisible()
+  const pending = page.waitForEvent("download")
+  await page.getByRole("button", { name: /, project menu$/ }).click()
+  await page.getByRole("menuitem", { name: "Download project" }).click()
+  expect(await planIn(await pending)).toBe(words)
+})

@@ -1,6 +1,8 @@
 import { holdsText, journalKey, journalName, LiveJournal, type JournalName, type LiveDatabase, type Stored, type SyncMode } from "./journal"
-import { applyChanges, type Merge } from "../../../shared/text-merge"
-import { LiveRemoteError, LiveSession, storedIn, storedText, type LiveRemote } from "./session"
+import { applyChanges } from "../../../shared/text-merge"
+import type { NewestText } from "@/features/project-storage/openText"
+import { placeKept } from "./kept"
+import { LiveRemoteError, LiveSession, storedIn, storedShared, storedText, type LiveRemote } from "./session"
 
 export { journalKey, journalName, type JournalName } from "./journal"
 
@@ -107,18 +109,68 @@ export function takeDraft(
 
 /**
  * A project's notes with text that is only on this device, also in other tabs,
- * for what works with files that are not open: a download, a move, the list of
- * unsaved files. `placedIn` puts what was typed in the saved file as it is now.
+ * for what works with files that are not open: a move, the list of unsaved
+ * files. `textIn` puts what was typed in the saved file as it is now.
  */
-export async function textLeft(db: LiveDatabase, scope: string): Promise<(JournalName & { mode: SyncMode; text: string; private: boolean; placedIn: (content: string) => Merge })[]> {
+export async function textLeft(db: LiveDatabase, scope: string): Promise<(JournalName & { mode: SyncMode; text: string; private: boolean; textIn: (content: string) => string })[]> {
   const found = await Promise.all(
     (await journals(db, { scope })).map(async (name) => ({ name, stored: await new LiveJournal(db, journalKey(name)).load() })),
   )
   return found.flatMap(({ name: { fileId, writer }, stored }) => {
-    if (!stored || !(stored.edits.length || stored.batch)) return []
+    if (!stored || !typedIn(stored)) return []
     const { mode } = stored
-    return [{ scope, fileId, writer, mode, text: storedText(stored), private: mode !== "live" && stored.approved === null, placedIn: (content: string) => storedIn(stored, content) }]
+    return [{ scope, fileId, writer, mode, text: storedText(stored), private: mode !== "live" && stored.approved === null, textIn: (content: string) => allIn({ ...stored, kept: [] }, content) }]
   })
+}
+
+const typedIn = ({ edits, batch }: Stored) => edits.length > 0 || batch !== null
+/** A passage of this person's that the note does not have. Words they took out are nothing to lose. */
+const keptIn = ({ kept }: Stored) => kept.filter(({ mine }) => mine.trim())
+/**
+ * Everything of this person's that a journal holds, put in other text. Where
+ * someone else changed the same words both are there, and a passage whose
+ * place cannot be told any more stands at the end: no word is left out.
+ */
+function allIn(stored: Stored, content: string): string {
+  const { changes, clashes } = typedIn(stored) ? storedIn(stored, content) : { changes: [], clashes: [] }
+  const both = [...changes, ...clashes.filter(({ mine }) => mine).map(({ to, mine, theirs }) => ({ from: to, to, insert: `${/\n/.test(mine + theirs) ? "\n" : " "}${mine}` }))]
+  return keptIn(stored).reduce((text, kept) => {
+    const changes = placeKept(text, kept, "both")
+    return changes ? applyChanges(text, changes) : `${text.trimEnd()}\n\n${kept.mine.trim()}\n`
+  }, applyChanges(content, both.sort((a, b) => a.from - b.from || a.to - b.to)))
+}
+
+/** `shown`: what this page's open note says of itself, and `own` the journal it writes. */
+export type WholeText = (saved: string, version: number | undefined, shown: NewestText | null, own: string | undefined) => NewestText | null
+/**
+ * The newest text of each of a project's notes that this device knows, whichever
+ * tab has it open: what others wrote and no version has yet, and everything
+ * typed here that did not reach the server, for whoever copies the project or
+ * takes it from this device. It reads every journal, so not for lists.
+ */
+export async function wholeTexts(db: LiveDatabase, scope: string, only?: string): Promise<Map<string, WholeText>> {
+  const found = await Promise.all((await journals(db, { scope, fileId: only })).map(async (name) => ({ key: journalKey(name), fileId: name.fileId, stored: await new LiveJournal(db, journalKey(name)).load() })))
+  const notes = new Map<string, { key: string; stored: Stored }[]>()
+  for (const { key, fileId, stored } of found) if (stored) notes.set(fileId, [...(notes.get(fileId) ?? []), { key, stored }])
+  return new Map([...notes].map(([fileId, tabs]): [string, WholeText] => {
+    const newest = tabs.map(({ stored }) => stored).sort((a, b) => b.room.saved_version - a.room.saved_version || b.room.sequence - a.room.sequence)[0]
+    return [fileId, (saved, version, shown, own) => {
+      const { room } = newest,
+        ahead = version !== undefined && room.session !== null && (room.saved_version > version || (room.saved_version === version && room.sequence > room.saved_sequence))
+      const from = shown?.text ?? (ahead ? storedShared(newest) : saved)
+      let text = from,
+        unsaved = shown?.unsaved ?? null
+      for (const { key, stored } of tabs) {
+        const typed = typedIn(stored),
+          mine = key === own ? { ...stored, edits: [], batch: null } : stored,
+          next = allIn(mine, text)
+        const isPrivate = keptIn(stored).length > 0 || (typed && stored.mode !== "live" && stored.approved === null)
+        if (next !== text || (typed && key === own && stored.mode === "live")) unsaved = isPrivate || unsaved === "private" ? "private" : "waiting"
+        text = next
+      }
+      return unsaved || text !== saved ? { text, unsaved, ...(!shown && from !== saved ? { shared: from } : {}) } : null
+    }]
+  }))
 }
 
 /** The project's files as the ordinary editor keeps them (`ProjectFileStore`, `WorkspaceStore`). */
@@ -140,14 +192,12 @@ export async function handOver(db: LiveDatabase, scope: string, files: OrdinaryF
       const journal = new LiveJournal(db, journalKey(name)),
         stored = await journal.load()
       if (!stored) return
-      if (stored.edits.length || stored.batch) {
+      if (typedIn(stored) || keptIn(stored).length) {
         const file = (await files.listEntries()).files.find(({ server }) => server?.id === name.fileId)
         if (!file || file.draft || file.unsynced || file.conflict) return
         const { savedContent, revision } = await files.read(file.path)
         if (savedContent === null) return
-        const { changes, clashes } = storedIn(stored, savedContent)
-        const both = [...changes, ...clashes.filter(({ mine }) => mine).map(({ to, mine, theirs }) => ({ from: to, to, insert: `${/\n/.test(mine + theirs) ? "\n" : " "}${mine}` }))]
-        const content = applyChanges(savedContent, both.sort((a, b) => a.from - b.from || a.to - b.to))
+        const content = allIn(stored, savedContent)
         if (content !== savedContent) await files.persistDrafts([{ path: file.path, content, baseRevision: revision }])
       }
       await journal.remove()

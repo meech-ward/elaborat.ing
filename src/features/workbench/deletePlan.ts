@@ -72,6 +72,7 @@ export function planDelete(
   const blockers: DeletePlan["blockers"] = []
   for (const file of going) {
     if (file.draft !== null || file.unsent) blockers.push({ path: file.path, reason: `It has unsaved edits. Save or discard them before ${action}.` })
+    else if (file.typing) blockers.push({ path: file.path, reason: `It has unsaved edits in another tab. Wait until they are saved there before ${action}.` })
     if (file.conflict) blockers.push({ path: file.path, reason: `It has a sync conflict. Resolve it before ${action}.` })
   }
 

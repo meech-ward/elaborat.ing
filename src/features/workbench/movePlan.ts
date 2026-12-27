@@ -16,6 +16,8 @@ export type MoveSourceFile = {
   draft: string | null
   /** A live note that is not open: its text with what was typed here and is on this device only. It goes along by itself. */
   unsent?: string
+  /** Another tab has it open, and text typed there is on its way. */
+  typing?: boolean
   /** A sync conflict on this file is waiting to be resolved. */
   conflict: boolean
 }
