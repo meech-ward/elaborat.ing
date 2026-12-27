@@ -518,3 +518,48 @@ test("a note that is embedded in another shows its own text, and not what is sug
   await expect(child).toContainText("Child paragraph.", { timeout: 20_000 })
   await expect(child).not.toContainText("Suggested")
 })
+
+test("someone who suggests goes on suggesting when the note is renamed", async ({ page }) => {
+  const note = await project(page)
+  await open(page, note)
+  await isLive(note)
+  await suggest(page)
+  await caretAfter(page, "First paragraph.")
+  await page.keyboard.type(" Before.")
+  await expect.poll(() => stored(note)).toEqual([["", " Before."]])
+  const { revision, files } = note.fake.server.projects.get(note.id)!
+  const { version } = [...files.values()].find(({ path }) => path === note.path)!
+  await note.fake.server.remote(person.id).saveFiles(note.id, crypto.randomUUID(), [{ op: "move", path: note.path, to: "plans.md", base_version: version }])
+  note.fake.signal(note.id, revision + 1)
+  await expect(page.getByRole("tab", { name: "plans.md" })).toBeVisible({ timeout: 20_000 })
+  await expect(panel(page).getByRole("button", { name: "Back to writing" })).toBeVisible({ timeout: 15_000 })
+  await expect(panel(page)).toHaveCount(1)
+  await caretAfter(page, "Second paragraph.")
+  await page.keyboard.type(" After.")
+  await expect.poll(() => stored(note)).toEqual([["", " Before."], ["", " After."]])
+  expect(note.fake.live.note(note.id, "plans.md").source()).toBe(NOTE)
+})
+
+test("a note that goes live under someone who suggests keeps suggesting, and their words stay out of the note", async ({ page }) => {
+  const note = await project(page)
+  // The first answer about live editing takes its time.
+  let answer = () => {}
+  const held = new Promise<void>((resolve) => (answer = resolve))
+  await page.route(/\/rpc\/read_live_note$/, async (route) => {
+    await held
+    await route.fallback()
+  })
+  await open(page, note)
+  await suggest(page)
+  await caretAfter(page, "First paragraph.")
+  await page.keyboard.type(" Before.")
+  await expect.poll(() => stored(note)).toEqual([["", " Before."]])
+  answer()
+  await isLive(note)
+  await expect(panel(page).getByRole("button", { name: "Back to writing" })).toBeVisible({ timeout: 15_000 })
+  await expect(panel(page)).toHaveCount(1)
+  await caretAfter(page, "Second paragraph.")
+  await page.keyboard.type(" After.")
+  await expect.poll(() => stored(note)).toEqual([["", " Before."], ["", " After."]])
+  expect(shared(note)).toBe(NOTE)
+})

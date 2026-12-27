@@ -15,11 +15,19 @@ const LOOK_AFTER = 150
 /** What the ids of a suggestion's marks start with, beside those of comments. */
 const MARK = "suggestion:"
 
+/**
+ * The notes someone was suggesting in when their view of it went away, and
+ * when. A renamed note comes back under its new name, and what they type there
+ * must not land in the note itself.
+ */
+const left = new Map<string, number>()
+const COMES_BACK = 10_000
+
 const never = () => () => {}
 const NO_MARKS: readonly CommentMark[] = []
 
 /** The suggestions on a note whose text is live, or null while there are none to speak of: an ordinary note, or code still on its way. */
-export function useLiveReview({ active, binding, client, fileId, format, canDecide, canPropose }: {
+export function useLiveReview({ active, binding, client, fileId, format, canDecide, canPropose, resume }: {
   /** The note is on screen. One behind another tab asks for its suggestions when it is shown. */
   active: boolean
   binding: LiveBinding | null
@@ -30,6 +38,8 @@ export function useLiveReview({ active, binding, client, fileId, format, canDeci
   canDecide: boolean
   /** They may suggest now. */
   canPropose: boolean
+  /** They were suggesting in the ordinary review when the note went live, and go on with it. */
+  resume: boolean
 }) {
   const [held, setHeld] = useState<{ binding: LiveBinding; open: LiveReviewBinding; code: Code } | null>(null)
   const [wasShown, setWasShown] = useState(active)
@@ -37,12 +47,17 @@ export function useLiveReview({ active, binding, client, fileId, format, canDeci
   const { persistenceKey: scope, projectId } = client
   const userId = client.sharedReviews?.userId
   const role = useRef(canDecide)
+  const resumes = useRef(resume)
+  useEffect(() => {
+    resumes.current = resume
+  }, [resume])
   useEffect(() => {
     role.current = canDecide
     held?.open.allow(canDecide)
   }, [canDecide, held])
   useEffect(() => {
     if (!wasShown || !binding || !projectId || !fileId || !userId) return
+    const key = JSON.stringify([scope, fileId])
     let open: LiveReviewBinding | null = null
     let gone = false
     let again: ReturnType<typeof setTimeout> | undefined
@@ -51,6 +66,8 @@ export function useLiveReview({ active, binding, client, fileId, format, canDeci
         (code) => {
           if (gone) return
           open = code.openLiveReview({ client: loadedClient(), scope, projectId, fileId, userId, canDecide: role.current, format, binding })
+          if (resumes.current || Date.now() - (left.get(key) ?? 0) < COMES_BACK) open.start()
+          left.delete(key)
           setHeld({ binding, open, code })
         },
         () => {
@@ -81,6 +98,7 @@ export function useLiveReview({ active, binding, client, fileId, format, canDeci
       window.removeEventListener("online", look)
       window.removeEventListener("focus", look)
       document.removeEventListener("visibilitychange", look)
+      if (open?.snapshot().suggesting) left.set(key, Date.now())
       open?.dispose()
       setHeld(null)
     }

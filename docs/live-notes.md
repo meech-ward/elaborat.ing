@@ -376,8 +376,8 @@ review in the project, so it goes on where the other left it.
   its suggestions has no place or others are open. An export has the suggestions
   with a place.
 
-An agent has no tool for suggestions, so it comments and edits. The database
-never lets one accept a suggestion in a live note.
+An agent has no tool for suggestions, so it comments and edits. `accept` in the
+`live-notes` function, which the app uses here, refuses an agent.
 
 ## The client library
 

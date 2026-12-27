@@ -744,8 +744,10 @@ See the scope for exact evidence and remaining host-specific checks.
 - Suggestions in a live note: words a suggestion takes out are struck through in
   the panel only, not in the text, and Rendered has no marker beside a line with a
   suggestion. An agent has no tool to suggest, and `suggestion_authors` cannot
-  name an agent, so a person's agent would show as that person. Outside live
-  notes `decide_note_review` does not refuse an agent that accepts.
+  name an agent, so a person's agent would show as that person.
+  `decide_note_review` does not refuse an agent that accepts, as
+  `accept_live_suggestions` does. The person's name is on a mark's hover only, and
+  in the panel for the keyboard and screen readers.
 - A commenter in a note that nobody has written in lately gets the ordinary review
   instead of the live one, and has to choose **Suggest changes** there.
 - `select * from note_review_decisions` by suggestion id has no index: the app asks

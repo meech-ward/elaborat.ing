@@ -219,9 +219,13 @@ export function WorkspaceSession({
   );
   // The ordinary store remains the sole authority for saves, drafts and exports.
   // Review source gets a separate identity and never enters that store on typing.
-  const [localReview, setLocalReview] = useState<LocalReviewSession | null>(null);
+  const [ordinaryReview, setLocalReview] = useState<LocalReviewSession | null>(null);
   // Suggestions on live text have a session of their own (useLiveReview): the ordinary one is for the ordinary editor.
   const [isLive, setIsLive] = useState(false);
+  const localReview = isLive ? null : ordinaryReview;
+  /** This person wrote suggestions in the ordinary review: when the note goes live under them, that goes on. */
+  const suggestedHere = useRef(false);
+  const [resume, setResume] = useState(false);
   const reviewFileIdentity = localFileId ?? null;
   const reviewImportInput = useRef<HTMLInputElement>(null);
   const [reviewTransferError, setReviewTransferError] = useState<string | null>(null);
@@ -284,7 +288,7 @@ export function WorkspaceSession({
       return new sessionModule.LocalReviewSession(client.persistenceKey, localFileId, initial.path, formatForFilename(initial.path), remote);
     });
   }, [supportsReview, sessionModule, remoteModule, client, initial.path, localFileId, reviewServerId, reviewServerVersion, isLive]);
-  useEffect(() => () => localReview?.dispose(), [localReview]);
+  useEffect(() => () => ordinaryReview?.dispose(), [ordinaryReview]);
   useEffect(() => {
     if (!active || !localReview || kindForPath(initial.path) !== "note") return;
     if (!client.sharedReviews) {
@@ -413,7 +417,10 @@ export function WorkspaceSession({
       setOpenFile((file) => markSaved(file, initial.path, revision));
       setSnapshot(store.snapshot());
       setIsLive(to === "live");
-      if (to === "live") setLocalReview(null);
+      if (to === "live") {
+        setResume(suggestedHere.current && Boolean(localReview?.snapshot().review));
+        setLocalReview(null);
+      }
       else if (unsentSuggestions.current) setFact("Live editing was turned off. Suggestions that were not sent yet are kept in this browser. They come back when it is on again.");
       setSaveFailure(null);
       setDraftFailure(null);
@@ -427,15 +434,16 @@ export function WorkspaceSession({
   const canPropose = !accessNotice && (!readOnly || commenter);
   // The suggestions on live text. While this person suggests, `proposal` is the
   // text in their editors, and the note goes on in `store` with everyone's writing.
-  const liveReview = useLiveReview({ active, binding, client, fileId: server?.id, format: snapshot.format, canDecide: !projectReadOnly,
+  const liveReview = useLiveReview({ active, binding, client, fileId: server?.id, format: snapshot.format, canDecide: !projectReadOnly, resume,
     canPropose: canPropose && liveShown?.state !== "no-access" && liveShown?.state !== "archived" });
   const proposal = liveReview?.proposal ?? null;
   const liveReviewOpen = liveReview?.open;
+  if (resume && proposal) setResume(false);
   const proposed = useSyncExternalStore(proposal?.subscribe ?? noReviewSubscription, proposal ? liveReview!.open.document : noProposal);
   const viewDocument = proposed ?? reviewDocument ?? snapshot;
   const shownRenderError = useSettledError(renderError?.message ?? null, typing, renderError?.text === viewDocument.text);
   const shownSourceError = useSettledError(sourceError?.message ?? null, typing, sourceError?.text === viewDocument.text);
-  const editorReadOnly = ((review || proposal) && commenter && liveShown?.state !== "no-access" && liveShown?.state !== "archived" ? null : readOnly) ?? (reviewSnapshot.busy ? "Finishing the suggestion decision." : null);
+  const editorReadOnly = ((review || proposal) && commenter && liveShown?.state !== "no-access" && liveShown?.state !== "archived" ? null : readOnly) ?? (reviewSnapshot.busy ? "Finishing the suggestion decision." : resume && binding && !liveReview ? "Opening your suggestions." : null);
   const dirty = liveShown ? liveShown.dirty : snapshot.dirty;
   // Someone else changed the note's code since this person last allowed it to
   // run: from then on it is not theirs to run without a question.
@@ -1009,8 +1017,10 @@ export function WorkspaceSession({
       typed();
       setPatchError(null);
       try {
-        if (localReview?.snapshot().review) localReview.changeSource(text, patches);
-        else {
+        if (localReview?.snapshot().review) {
+          localReview.changeSource(text, patches);
+          suggestedHere.current = true;
+        } else {
           const next = target.setText(text, patches, edit);
           if (!store.tells()) setSnapshot(next);
         }
@@ -1037,8 +1047,10 @@ export function WorkspaceSession({
       try {
         if (!editorApi.current) throw new Error("Source editor is not ready.");
         let next: StoreState | null = null;
-        if (localReview?.snapshot().review) localReview.applyPatches(revision, patches);
-        else next = (proposal ?? store).applyPatches(revision, patches);
+        if (localReview?.snapshot().review) {
+          localReview.applyPatches(revision, patches);
+          suggestedHere.current = true;
+        } else next = (proposal ?? store).applyPatches(revision, patches);
         // Text that tells its changes has shown this one in Source already.
         if (next && store.tells()) return true;
         editorApi.current.applyExternalPatches(patches, options);
@@ -1309,6 +1321,7 @@ export function WorkspaceSession({
     try {
       setImageRequest(null);
       localReview.start(store.snapshot().text, openFile.baseRevision);
+      suggestedHere.current = true;
       resetEditorMessages();
     } catch (error) {
       setNotice(error instanceof Error ? error.message : String(error));
