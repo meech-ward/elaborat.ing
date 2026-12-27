@@ -594,3 +594,31 @@ for (const view of ["Source", "Rendered"])
     await expect(items(page).filter({ hasText: "part" })).toHaveAttribute("aria-current", "true")
     await other.close()
   })
+
+test("an editor who reloads and types at once goes on writing, although others suggest", async ({ page, browser }) => {
+  const note = await project(page)
+  await open(page, note)
+  await isLive(note)
+  const other = await join(browser, note, "commenter")
+  await caretAfter(other.page, "First paragraph.")
+  await other.page.keyboard.type(" one.")
+  await expect.poll(() => stored(note)).toEqual([["", " one."]])
+  // The live text takes its time, so what is typed first is typed in the ordinary editor.
+  let slow = false
+  await page.route(/\/assets\/openLive-[^/]*\.js$/, async (route) => {
+    if (slow) await new Promise((resolve) => setTimeout(resolve, 4_000))
+    await route.fallback()
+  })
+  slow = true
+  await page.reload()
+  await expect(source(page)).toContainText("Plan", { timeout: 30_000 })
+  await page.waitForTimeout(1_500)
+  await caretAfter(page, "Third paragraph.")
+  await page.keyboard.type(" LATER")
+  await expect.poll(() => shared(note), { timeout: 30_000 }).toBe(NOTE.replace("Third paragraph.", "Third paragraph. LATER"))
+  await page.keyboard.type(" on")
+  await expect.poll(() => shared(note)).toContain("Third paragraph. LATER on")
+  await expect(panel(page).getByRole("heading", { name: "1 suggestion", exact: true })).toBeVisible()
+  expect(stored(note)).toEqual([["", " one."]])
+  await other.close()
+})

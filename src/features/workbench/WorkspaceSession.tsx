@@ -222,9 +222,11 @@ export function WorkspaceSession({
   const [ordinaryReview, setLocalReview] = useState<LocalReviewSession | null>(null);
   // Suggestions on live text have a session of their own (useLiveReview): the ordinary one is for the ordinary editor.
   const [isLive, setIsLive] = useState(false);
-  const localReview = isLive ? null : ordinaryReview;
-  /** This person wrote suggestions in the ordinary review: when the note goes live under them, that goes on. */
-  const suggestedHere = useRef(false);
+  const loadedReview = isLive ? null : ordinaryReview;
+  /** This person suggests in the ordinary review: when the note goes live under them, that goes on. */
+  const [suggests, setSuggests] = useState(false);
+  /** Going live was tried and did not work, or not yet: the ordinary editor goes on. */
+  const [stays, setStays] = useState(false);
   const [resume, setResume] = useState(false);
   const reviewFileIdentity = localFileId ?? null;
   const reviewImportInput = useRef<HTMLInputElement>(null);
@@ -242,7 +244,12 @@ export function WorkspaceSession({
     return () => { live = false; };
   }, [active, client, initial.path, localFileId]);
   const [showCompletedReview, setShowCompletedReview] = useState(false);
-  const reviewSnapshot = useSyncExternalStore(localReview?.subscribe ?? noReviewSubscription, localReview?.snapshot ?? noReview);
+  const loadedSnapshot = useSyncExternalStore(loadedReview?.subscribe ?? noReviewSubscription, loadedReview?.snapshot ?? noReview);
+  // In a note that is about to go live, someone who can write in it writes, although others suggest:
+  // the ordinary review would make a suggestion of their first words, and leave them suggesting.
+  const withheld = Boolean(loadedSnapshot.review) && !suggests && !projectReadOnly && (!stays || snapshot.dirty) && liveKnown(client.persistenceKey) === true;
+  const localReview = withheld ? null : loadedReview;
+  const reviewSnapshot = useMemo(() => withheld ? { ...loadedSnapshot, review: null, document: null } : loadedSnapshot, [loadedSnapshot, withheld]);
   const review = reviewSnapshot.review;
   // Review identities are separate from the canonical store's positive IDs.
   // Ordinary editing keeps its exact snapshot and identity.
@@ -290,9 +297,9 @@ export function WorkspaceSession({
   }, [supportsReview, sessionModule, remoteModule, client, initial.path, localFileId, reviewServerId, reviewServerVersion, isLive]);
   useEffect(() => () => ordinaryReview?.dispose(), [ordinaryReview]);
   useEffect(() => {
-    if (!active || !localReview || kindForPath(initial.path) !== "note") return;
+    if (!active || !loadedReview || kindForPath(initial.path) !== "note") return;
     if (!client.sharedReviews) {
-      if (!projectReadOnly) void localReview.restore();
+      if (!projectReadOnly) void loadedReview.restore();
       return;
     }
     // A review read belongs to the visible note. WebKit can refuse a new
@@ -305,7 +312,7 @@ export function WorkspaceSession({
       reads.abort();
     };
     const reload = () => {
-      if (!reads.signal.aborted && document.visibilityState !== "hidden") void localReview.refresh(reads.signal);
+      if (!reads.signal.aborted && document.visibilityState !== "hidden") void loadedReview.refresh(reads.signal);
     };
     const resume = () => {
       if (reads.signal.aborted) reads = new AbortController();
@@ -335,7 +342,7 @@ export function WorkspaceSession({
       window.removeEventListener("online", reload);
       window.removeEventListener("focus", resume);
     };
-  }, [active, client, initial.path, localReview, projectReadOnly]);
+  }, [active, client, initial.path, loadedReview, projectReadOnly]);
   // Split is desktop only: at compact widths a stored Split shows Rendered.
   const compact = useCompactWorkbench();
   const [mode, setMode] = useState<Mode>(() => {
@@ -418,7 +425,8 @@ export function WorkspaceSession({
       setSnapshot(store.snapshot());
       setIsLive(to === "live");
       if (to === "live") {
-        setResume(suggestedHere.current && Boolean(localReview?.snapshot().review));
+        setResume(suggests && Boolean(localReview?.snapshot().review));
+        setSuggests(false);
         setLocalReview(null);
       }
       else if (unsentSuggestions.current) setFact("Live editing was turned off. Suggestions that were not sent yet are kept in this browser. They come back when it is on again.");
@@ -426,6 +434,7 @@ export function WorkspaceSession({
       setDraftFailure(null);
       if (to === "ordinary") setNotice("Live editing was turned off. Save to keep what you typed here.");
     },
+    onStay: () => setStays(true),
   });
   const { binding, shown: liveShown } = live;
   /** Its text tells its changes: live text, or what was live until live editing was switched off. */
@@ -1019,7 +1028,7 @@ export function WorkspaceSession({
       try {
         if (localReview?.snapshot().review) {
           localReview.changeSource(text, patches);
-          suggestedHere.current = true;
+          setSuggests(true);
         } else {
           const next = target.setText(text, patches, edit);
           if (!store.tells()) setSnapshot(next);
@@ -1049,7 +1058,7 @@ export function WorkspaceSession({
         let next: StoreState | null = null;
         if (localReview?.snapshot().review) {
           localReview.applyPatches(revision, patches);
-          suggestedHere.current = true;
+          setSuggests(true);
         } else next = (proposal ?? store).applyPatches(revision, patches);
         // Text that tells its changes has shown this one in Source already.
         if (next && store.tells()) return true;
@@ -1312,7 +1321,7 @@ export function WorkspaceSession({
       if (canPropose && isNote) liveReview.open.start();
       return;
     }
-    if (!localReview || !localReview.snapshot().ready || !canPropose || blocked || (frozen.current && !commenter) || !isNote) return;
+    if (!loadedReview || !loadedReview.snapshot().ready || !canPropose || blocked || (frozen.current && !commenter) || !isNote) return;
     if (store.snapshot().dirty || renderedPendingRef.current || pendingOperation.current || savingRef.current ||
       !openFile.baseRevision || conflicted || openFile.serverChanged || openFile.save.stage === "conflict") {
       setNotice("Save your edits and finish resolving this file before suggesting changes.");
@@ -1320,13 +1329,14 @@ export function WorkspaceSession({
     }
     try {
       setImageRequest(null);
-      localReview.start(store.snapshot().text, openFile.baseRevision);
-      suggestedHere.current = true;
+      // A review that others began is there already.
+      if (!loadedReview.snapshot().review) loadedReview.start(store.snapshot().text, openFile.baseRevision);
+      setSuggests(true);
       resetEditorMessages();
     } catch (error) {
       setNotice(error instanceof Error ? error.message : String(error));
     }
-  }, [blocked, canPropose, commenter, conflicted, isNote, liveReview, localReview, openFile, resetEditorMessages, store]);
+  }, [blocked, canPropose, commenter, conflicted, isNote, liveReview, loadedReview, openFile, resetEditorMessages, store]);
 
   const importSuggestions = useCallback(async (file: File) => {
     if (liveReview) {
@@ -2058,7 +2068,7 @@ export function WorkspaceSession({
   const fileActions: MenuEntry[] = [
     ...(editorReadOnly ? [] : [{ label: proposal ? "Save suggestions" : review ? (client.sharedReviews ? "Save suggestions" : "Keep review locally") : "Save", disabled: saveDisabled || reviewSnapshot.busy, onSelect: save }]),
     ...(retrySuggestions ? [{ label: "Retry loading suggestions", disabled: reviewSnapshot.loading, onSelect: () => void localReview?.refresh() }] : []),
-    ...(localReview && isNote && canPropose && !review && !retrySuggestions ? [{ label: !reviewSnapshot.ready && reviewSnapshot.loading ? "Loading suggestions…" : client.sharedReviews ? "Suggest changes" : "Suggest changes locally", disabled: !reviewSnapshot.ready || reviewSnapshot.loading || pendingShown || !hasFile, onSelect: () => void startReview() }] : []),
+    ...(loadedReview && isNote && canPropose && !review && !retrySuggestions ? [{ label: !reviewSnapshot.ready && reviewSnapshot.loading ? "Loading suggestions…" : client.sharedReviews ? "Suggest changes" : "Suggest changes locally", disabled: !reviewSnapshot.ready || reviewSnapshot.loading || pendingShown || !hasFile, onSelect: () => void startReview() }] : []),
     ...(liveReview && isNote && canPropose && !proposal ? [{ label: "Suggest changes", onSelect: () => void startReview() }] : []),
     ...(liveReview && isNote && !readOnly ? [{ label: "Import suggestions", disabled: pendingShown, onSelect: () => reviewImportInput.current?.click() }] : []),
     ...(localReview && isNote && !readOnly && !review ? [{ label: "Import suggestions", disabled: !reviewSnapshot.ready || reviewSnapshot.loading || pendingShown || !hasFile || dirty || conflicted || blocked, onSelect: () => reviewImportInput.current?.click() }] : []),

@@ -52,6 +52,8 @@ export type LiveNoteOptions = {
   busy: () => boolean
   /** The text is live from now on, or the ordinary editor's again. `revision` is the saved version it goes on from. */
   onSwitch: (to: "live" | "ordinary", revision: string) => void
+  /** The text does not go live now. It may later, when that is tried again. */
+  onStay: () => void
 }
 
 export type LiveNote = {
@@ -77,7 +79,7 @@ const never = () => () => {}
  * the editors that show it: nothing is replaced, nothing on screen moves, and
  * nobody waits. Until then, and whenever that fails, the ordinary editor has it.
  */
-export function useLiveNote({ client, path, server, wanted, reads, store, opening, base, busy, onSwitch }: LiveNoteOptions): LiveNote {
+export function useLiveNote({ client, path, server, wanted, reads, store, opening, base, busy, onSwitch, onStay }: LiveNoteOptions): LiveNote {
   const [held, setHeld] = useState<{ key: string; binding: LiveBinding } | null>(null)
   const [code, setCode] = useState<{ module: Awaited<ReturnType<typeof liveCode.load>>; from: DocumentSnapshot } | null>(null)
   const [left, setLeft] = useState<readonly Kept[]>(NO_CLASHES)
@@ -89,10 +91,10 @@ export function useLiveNote({ client, path, server, wanted, reads, store, openin
   /** The draft is from before this visit until something was saved. */
   const fromBefore = useRef(opening.savedContent !== undefined && opening.content !== (opening.savedContent ?? ""))
   const crossing = useRef<Promise<void> | null>(null)
-  const latest = useRef({ base, busy, onSwitch })
+  const latest = useRef({ base, busy, onSwitch, onStay })
   useLayoutEffect(() => {
     if (latest.current.base !== null && base !== latest.current.base && !store.snapshot().dirty) fromBefore.current = false
-    latest.current = { base, busy, onSwitch }
+    latest.current = { base, busy, onSwitch, onStay }
   })
 
   const fileId = server?.id
@@ -196,9 +198,11 @@ export function useLiveNote({ client, path, server, wanted, reads, store, openin
     void goLive()
       .then(() => {
         failed.current = 0
+        if (!gone) latest.current.onStay()
       })
       .catch(() => {
         if (gone) return
+        latest.current.onStay()
         again = setTimeout(() => setAttempt((count) => count + 1), Math.min(AGAIN_FIRST * 2 ** failed.current++, AGAIN_MAX))
       })
       .finally(() => {

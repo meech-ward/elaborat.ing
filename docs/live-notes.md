@@ -353,6 +353,8 @@ review in the project, so it goes on where the other left it.
   nobody has to finish a review. For a commenter it starts by itself, and **Back
   to reading** shows the note without them. A commenter in a note without live
   text has the ordinary review until someone writes in the note.
+  An editor who opens a note with others' suggestions writes from the first
+  moment: the ordinary review does not come up while the note is about to go live.
 - **The panel** (`LiveSuggestionsPanel.tsx`) is a line with their number for
   whoever writes, and a list for whoever suggests or opens it: who, when, the
   words, **Accept**, **Decline** or **Take back**, **Show in note**. More than five
