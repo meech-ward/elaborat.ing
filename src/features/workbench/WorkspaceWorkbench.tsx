@@ -46,6 +46,7 @@ import { kindForPath } from "./session";
 import { useMobileFiles } from "./mobileFiles";
 import { LazyWorkspaceImageSession } from "./LazyWorkspaceImageSession";
 import { LazyWorkspaceSession } from "./LazyWorkspaceSession";
+import type { LinkedPlace } from "./WorkspaceSession";
 import { DocumentEmbedSessions } from "./documentEmbeds";
 import { TablineProvider } from "./tabline";
 import { EditorHeader, EmptyState, IconButton, PhoneHeader, RoundIconButton, commandShortcut, commentsShortcut, isApplePlatform } from "@/features/design-system";
@@ -548,6 +549,11 @@ export function WorkspaceWorkbench({
     },
     [client, selectFolder],
   );
+  // A link in a note can name a place in the file it opens, where that file's editor then goes.
+  const [linked, setLinked] = useState<LinkedPlace | null>(null);
+  const openLinked = useCallback(async (path: string, id: string | null = null) => {
+    if ((await openPath(path)) && id !== null) setLinked({ path, id });
+  }, [openPath]);
   // A choice can give a file another name, as when the one it was given here is taken. It is opened again under that.
   const renamedTo = useRef(new Map<string, string>());
   const closeSettled = async (path: string) => {
@@ -1578,7 +1584,8 @@ export function WorkspaceWorkbench({
                             workspacePaths={workspacePaths}
                             filesLoading={partlyListed}
                             active={!hideSessions && state.active === tab.path}
-                            onOpen={openPath}
+                            onOpen={openLinked}
+                            linked={linked?.path === tab.path ? linked : null}
                             refreshList={refreshFiles}
                             onState={onState}
                             onNotice={setNotice}

@@ -6,7 +6,8 @@ import { showView } from "./views.ts"
 // Switching a note between Rendered and Source keeps the person's place: the
 // caret or the selection in one view is where the other opens, in view and
 // with the keyboard, and with neither, the text at the top of one is what the
-// other shows. On a phone the views are switched from the "..." menu.
+// other shows. On a phone the views are switched from the "..." menu. A link to
+// a heading of another file opens it at that heading, in the view it has.
 
 test.describe.configure({ timeout: 60_000 })
 
@@ -23,12 +24,12 @@ const sourceEditor = (page: Page) => page.locator(".monaco-editor:visible, .touc
 // A line of the source editor starting paragraph n (the editor draws spaces as no-break spaces).
 const sourceLine = (page: Page, n: number) => sourceEditor(page).locator(".view-line, .cm-line").filter({ hasText: new RegExp(`^Paragraph\\s${n}\\s`) })
 
-async function openNote(page: Page): Promise<{ fake: FakeSupabase; id: string }> {
+async function openNote(page: Page, others: Record<string, string> = {}): Promise<{ fake: FakeSupabase; id: string }> {
   const fake = await fakeSupabase(page)
   const remote = fake.server.remote(person.id)
   const id = crypto.randomUUID()
   await remote.createProject(id, "Notes")
-  await remote.saveFiles(id, crypto.randomUUID(), [{ op: "put", path: PATH, content: NOTE }])
+  await remote.saveFiles(id, crypto.randomUUID(), Object.entries({ ...others, [PATH]: NOTE }).map(([path, content]) => ({ op: "put" as const, path, content })))
   await signedIn(page)
   await page.goto(projectUrl(id, PATH))
   await expect(page.getByRole("tabpanel", { name: PATH })).toBeVisible({ timeout: 15_000 })
@@ -190,6 +191,57 @@ function journeys() {
 
 journeys()
 
+// Every part has its paragraph under its heading, so the first paragraph in view says which part is at the top.
+const PARTS = `# Parts\n\n${Array.from({ length: 60 }, (_, index) => `## Part ${index + 1}, *in words*\n\n${line(index + 1)}`).join("\n\n")}\n`
+const linkTo = (part: number) => `[part ${part}](./parts.mdx#part-${part}-in-words)`
+const LINKS = `# Links\n\n${linkTo(30)}, ${linkTo(12)} and [nowhere](parts.mdx#nowhere)\n`
+
+const noteIn = (page: Page, path: string) => page.getByRole("tabpanel", { name: path }).frameLocator(FRAME)
+
+/** Open a link of links.md with its actions, as a click and a tap both can. */
+async function follow(page: Page, name: string) {
+  const note = noteIn(page, "notes/links.md")
+  await note.getByRole("link", { name, exact: true }).click()
+  await note.getByRole("group", { name: "Link actions" }).getByRole("button", { name: "Open link" }).click()
+}
+
+test("a link to a heading of another file opens it there, in Source and in Rendered", async ({ page }) => {
+  await openNote(page, { "notes/links.md": LINKS, "notes/parts.mdx": PARTS })
+  const parts = page.getByRole("tab", { name: "notes/parts.mdx" })
+  const shown = noteIn(page, "notes/parts.mdx")
+  await page.getByRole("navigation", { name: "Workspace files" }).first().getByRole("button", { name: "notes/links.md", exact: true }).click()
+  await showView(page, "Rendered")
+  await follow(page, "part 30")
+  // A note not opened before shows its source.
+  await expect(parts).toHaveAttribute("aria-selected", "true")
+  await expect.poll(() => sourceShows(page, "## Part 30, *in words*"), { timeout: 15_000 }).toBe(true)
+  expect(await firstParagraphInSource(page)).toBe(30)
+
+  await showView(page, "Rendered")
+  await expect(shown.getByRole("heading", { name: "Part 30, in words" })).toBeInViewport()
+  const back = page.getByRole("tab", { name: "notes/links.md" })
+  await back.click()
+  await follow(page, "part 12")
+  await expect(parts).toHaveAttribute("aria-selected", "true")
+  const heading = shown.getByRole("heading", { name: "Part 12, in words" })
+  const top = () => heading.evaluate((node) => node.getBoundingClientRect().top)
+  await expect.poll(async () => (await top()) >= 0 && (await top()) < 60).toBe(true)
+
+  // Shown again, it stays where the person went since.
+  await page.locator(FRAME).filter({ visible: true }).hover()
+  await page.mouse.wheel(0, 1500)
+  await expect(heading).not.toBeInViewport()
+  await back.click()
+  await parts.click()
+  await expect(shown.getByRole("heading", { name: "Parts" })).toBeAttached()
+  await expect(heading).not.toBeInViewport()
+
+  await back.click()
+  await follow(page, "nowhere")
+  await expect(page.getByText("There's no heading #nowhere in this note.").filter({ visible: true })).toBeVisible()
+  await expect(parts).toHaveAttribute("aria-selected", "true")
+})
+
 // Split keeps the pane the person was in and adds the other one.
 test.describe("the pane Split adds shows the text the other one is at", () => {
   test.use({ viewport: { width: 1400, height: 800 } })
@@ -226,4 +278,11 @@ test.describe("the pane Split adds shows the text the other one is at", () => {
 test.describe("on a phone", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
   journeys()
+
+  test("a link to a heading of another file opens it there", async ({ page }) => {
+    await openNote(page, { "notes/links.md": LINKS, "notes/parts.mdx": PARTS })
+    await page.goto(page.url().replace(/[^/]+$/, "links.md"))
+    await follow(page, "part 30")
+    await expect(noteIn(page, "notes/parts.mdx").getByRole("heading", { name: "Part 30, in words" })).toBeInViewport({ timeout: 15_000 })
+  })
 })

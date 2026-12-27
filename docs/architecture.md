@@ -647,11 +647,28 @@ refers to it is rewritten. The moves and rewrites are saved together, so sync
 sends them as one `save_files` call and no one ever sees a moved file with
 stale references to it. A file with unsaved edits or a sync conflict that the
 move would touch stops it until that is settled, and so does a reference the
-planner cannot rewrite safely (a document-relative link, or a computed embed).
-The move is planned again just before saving, and if anything changed since
-the preview the person sees the new preview first. There is no move journal on
-the server: the device's save is atomic, and the mutation id covers a lost
-answer. The planner is `src/features/workbench/movePlan.ts`.
+planner cannot rewrite safely (such as a computed embed, or a custom component's
+`href` that would have to change). The move is planned again just before saving,
+and if anything changed since the preview the person sees the new preview first.
+There is no move journal on the server: the device's save is atomic, and the
+mutation id covers a lost answer. The planner is
+`src/features/workbench/movePlan.ts`.
+
+**Decision: a click, a move and a delete read a link in one way.** A link
+without a scheme is a path from the note's folder, or from the project's root
+when it starts with "/" (`openedFile` in `src/features/workspace/noteLinks.ts`).
+When nothing is there from the folder and a file is there from the root, the
+link means that file, since agents write paths from the root, as
+`<Drawing src>` takes them. A file in the folder always wins. A "%" that two
+letters or digits do not follow, as in `<100% done.md>`, is part of the name, as
+it is where the page encodes the address. A move writes a
+link again only when, as it is, it would no longer open the same file, so a
+folder that moves changes no link between its own files. The link keeps its
+style: "/", "./", a path from the root, or a name without its extension, where
+that still opens the file. This goes for Markdown links and definitions, and in
+an MDX note for `<a>` with a quoted `href`. Shared pages and exports read links
+without the step to the root. Drawing hyperlinks, D2 destinations and HTML in a
+`.md` note are still read from the root, and stop a move of the file they name.
 
 **Decision: open files follow what happens to them elsewhere.** When another
 person, an agent or another device moves a file that is open here, its tab goes

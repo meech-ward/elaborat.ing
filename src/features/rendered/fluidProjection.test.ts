@@ -921,6 +921,22 @@ for (const format of ["md", "mdx"] as const) {
   });
 }
 
+test("a code block typed on a new line at the end of a note has one blank line above it", async () => {
+  for (const [text, saved, open] of [
+    // As Enter at the end of a note that ends with a line break leaves it, and one that does not.
+    ["Intro.\n\n\n\\`\\`\\`js", "Intro.\n\n```js\n```", "Intro.\n\n```js\n"],
+    ["Intro.\n\n\\`\\`\\`js", "Intro.\n\n```js\n```", "Intro.\n\n```js\n"],
+    // An empty line that shows above it stays.
+    ["Intro.\n\n\n\n\n\\`\\`\\`js", "Intro.\n\n\n\n\n```js\n```", "Intro.\n\n\n\n\n```js\n"],
+    ["Intro.\r\n\r\n\r\n\\`\\`\\`js", "Intro.\r\n\r\n```js\r\n```", "Intro.\r\n\r\n```js\r\n"],
+  ]) {
+    const before = await projectFluidSource(text, "mdx");
+    const made = codeFenceFromParagraph(before, before.mapping.roots.at(-1)!.pos)!;
+    expect(applySourcePatches({ text, format: "mdx", revision: 1 }, 1, [made.patch]).text).toBe(saved);
+    expect(saved.slice(0, made.focus)).toBe(open);
+  }
+});
+
 test("only a top-level paragraph holding just a fence opening becomes a code block", async () => {
   const text = "Not a fence.\n\nSay \\`\\`\\`js\n\n\\`\\`js\n\n- \\`\\`\\`js\n\n\\`\\`\\`js \\`\n\n**\\`\\`\\`js**\n";
   const projection = await projectFluidSource(text, "md");
@@ -1186,10 +1202,10 @@ test("a list typed under one of its kind in a quote stays a list of its own", as
     const next = doc.copy(Fragment.from(quote.copy(quote.content.replaceChild(1, fluidSchema.nodes[list].create(null, item)))));
     return (await edit(text, changeTo(doc, next).steps.map((step) => step.toJSON()))).text;
   };
-  expect(await typed("> - one\n>\n> x", "bullet_list")).toBe("> - one\n> \n> * two");
-  expect(await typed("> 1. one\n>\n> x", "ordered_list")).toBe("> 1. one\n> \n> 1) two");
+  expect(await typed("> - one\n>\n> x", "bullet_list")).toBe("> - one\n>\n> * two");
+  expect(await typed("> 1. one\n>\n> x", "ordered_list")).toBe("> 1. one\n>\n> 1) two");
   // The list after it keeps its marker.
-  expect(await typed("> - one\n>\n> x\n>\n> + three", "bullet_list")).toBe("> - one\n> \n> * two\n> \n> + three");
+  expect(await typed("> - one\n>\n> x\n>\n> + three", "bullet_list")).toBe("> - one\n>\n> * two\n>\n> + three");
 });
 
 test("Enter right before a space splits there, and the new paragraph or heading starts with the next word", async () => {
@@ -1215,7 +1231,7 @@ test("Enter right before a space splits there, and the new paragraph or heading 
   // More than one space, two words of a heading, and a line in a quote.
   expect((await enter("One.   Two.", 4)).text).toBe("One.\n\nTwo.");
   expect(await enter("## Two words\n", "## Two".length)).toEqual({ text: "## Two\n\n## words\n", nearest: true, caret: ["words", 0] });
-  expect((await enter("> Quoted. Line.\n", "> Quoted.".length)).text).toBe("> Quoted.\n> \n> Line.\n");
+  expect((await enter("> Quoted. Line.\n", "> Quoted.".length)).text).toBe("> Quoted.\n>\n> Line.\n");
   // A split Markdown holds exactly is written as before: after the space, or in a code span.
   expect(await enter("First. Second.", "First. ".length)).toMatchObject({ text: "First. \n\nSecond.", nearest: false });
   expect(await enter("A `b c` d", "A `b".length)).toMatchObject({ text: "A `b`\n\n` c` d", nearest: false });

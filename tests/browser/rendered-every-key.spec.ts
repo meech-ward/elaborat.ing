@@ -260,6 +260,26 @@ test.describe("in a note", () => {
     await expect.poll(() => source(page)).toBe(note.replace("= 1", "= 10;"))
   })
 
+  test("Home and End work on a line that starts with a picture or a value, and what is typed goes there", async ({ page }) => {
+    for (const object of ["{1 + 1}", "![a](a.png)"])
+      for (const [keys, line] of [
+        [["Home"], `X${object} words after`],
+        [["Home", "ArrowRight"], `${object}X words after`],
+        [["Shift+Home"], "Xords after"],
+        // The line a browser sees ends beside a picture, so this is about a value only.
+        ...(object.startsWith("{") ? [[["Home", "Shift+End"], "X"], [["Home", "End"], `${object} words afterX`]] as const : []),
+      ] as const) {
+        await load(page, `Top\n\n${object} words after\n\nEnd\n`, "mdx", "End")
+        const words = frameOf(page).locator("p").filter({ hasText: "words after" })
+        // The object has text of its own, some of it hidden. The words are the last.
+        const at = await pointIn(page, words, (await words.evaluate((node) => node.textContent!.length)) - "ords after".length)
+        await page.mouse.click(at.x, at.y)
+        for (const key of keys) await press(page, key)
+        await page.keyboard.type("X")
+        await expect.poll(() => source(page), { message: `${object} ${keys.join(" ")}` }).toBe(`Top\n\n${line}\n\nEnd\n`)
+      }
+  })
+
   test("Select all in shown code takes all of it, and the next key deletes or replaces that", async ({ page }) => {
     const code = "let alpha = 1\nlet beta = 2"
     const note = `Top\n\n\`\`\`js\n${code}\n\`\`\`\n\nEnd\n`
@@ -465,7 +485,7 @@ test.describe("in a note", () => {
   test("a code block in a list or a quote is deleted when selected, with a line to write on in its place", async ({ page }) => {
     for (const [note, below, left, typed] of [
       ["- one\n\n  ```js\n  a\n  ```\n\n  more\n- two\n", "more", "- one\n\n  more\n- two\n", "- one\n\n  New\n\n  more\n- two\n"],
-      ["> before\n>\n> ```js\n> a\n> ```\n>\n> after\n", "after", "> before\n> \n> after\n", "> before\n> \n> New\n> \n> after\n"],
+      ["> before\n>\n> ```js\n> a\n> ```\n>\n> after\n", "after", "> before\n>\n> after\n", "> before\n>\n> New\n>\n> after\n"],
     ]) {
       await show(page, note)
       await clickAt(page, below, 1)
@@ -598,7 +618,7 @@ test.describe("in the app", () => {
     ["under a table that ends the note", `Top\n\n${TABLE}\n`, "under", `Top changed\n\n${TABLE}\n`, `Top changed\n\n${TABLE}\n\nMine\n`],
     ["under a drawing, with text added at the end", `Top\n\n${DRAWING}\n`, "under", `Top changed\n\n${DRAWING}\n\nAdded.\n`, `Top changed\n\n${DRAWING}\n\nMine\n\nAdded.\n`],
     ["between two tables", `Top\n\n${TABLE}\n\n***\n\n${TABLE}\n\nEnd\n`, "after 1", `Top changed\n\n${TABLE}\n\n***\n\n${TABLE}\n\nEnd\n`, `Top changed\n\n${TABLE}\n\nMine\n\n***\n\n${TABLE}\n\nEnd\n`],
-    ["at the end of a quote", "Top\n\n> said\n\nEnd\n", "quote", "Top changed\n\n> said\n\nEnd\n", "Top changed\n\n> said\n> \n> Mine\n\nEnd\n"],
+    ["at the end of a quote", "Top\n\n> said\n\nEnd\n", "quote", "Top changed\n\n> said\n\nEnd\n", "Top changed\n\n> said\n>\n> Mine\n\nEnd\n"],
   ] as const) {
     test(`a line open ${name} stays open when a save arrives from elsewhere, and what is typed goes on it`, line === "under" ? { tag: "@mobile-parity" } : {}, async ({ page }) => {
       const { elsewhere, saved } = await open(page, note)

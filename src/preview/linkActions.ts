@@ -226,26 +226,6 @@ export function showLinkActions(view: EditorView, link: HTMLAnchorElement, y: nu
   changes.observe(view.dom, { childList: true, subtree: true, characterData: true });
 }
 
-/**
- * The heading of the note a link to "#id" names, by GitHub's rule, as other
- * Markdown renderers have it: the heading's text in small letters without its
- * punctuation, with a hyphen for each space, and a number after a repeated one.
- */
-export function headingFor<Heading extends { textContent: string | null }>(headings: Iterable<Heading>, id: string): Heading | undefined {
-  const seen = new Map<string, number>();
-  for (const heading of headings) {
-    const name = (heading.textContent ?? "").trim().toLowerCase().replace(/[^\p{L}\p{M}\p{N}\p{Pc} -]/gu, "").replace(/ /g, "-");
-    let own = name;
-    while (seen.has(own)) {
-      const times = seen.get(name)! + 1;
-      seen.set(name, times);
-      own = `${name}-${times}`;
-    }
-    seen.set(own, 0);
-    if (own === id.toLowerCase()) return heading;
-  }
-}
-
 /** What a link in a note can open: a file, a heading, an email link or a web page (src/features/workbench/noteLinks.ts). */
 export function isDestination(value: string): boolean {
   if (!value || value.startsWith("//") || [...value].some((char) => char < " " || char === "\x7f")) return false;

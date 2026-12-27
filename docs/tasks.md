@@ -874,10 +874,6 @@ matters.
   as "this chat does not let it run D2's engine".
 - A host that allows `blob:` workers but not WebAssembly takes the same path
   in the card as one that allows neither, with no test of its own.
-- A code fence typed at the end of a note whose source ends in a line break
-  leaves an empty line above the new code block in Rendered.
-  `codeFenceFromParagraph` in `src/features/rendered/fluidProjection.ts` could
-  drop the extra line break as `componentFromParagraph` does.
 - A delete or a format change in a note's Rendered view that leaves italics
   or bold ending in a quote or other punctuation right before a letter writes
   that letter as a numeric reference (`*"*&#116;hese`, `**(two)**&#116;hree`):
@@ -902,20 +898,9 @@ matters.
   where the container's prefix is not plain spaces. Make it strip quote
   markers exactly, and test that the island's bytes and id are unchanged
   after the move.
-- Tab on an item after one whose text starts with a list on its marker's line
-  (`- - b\n- c`) is refused, since Markdown would merge the item into that
-  list. Write the new nested list with another bullet, so it stays apart.
-- Shift+Tab on a top-level item, and splitting a list around an empty
-  paragraph, write the gaps between the items they rewrite anew: in
-  `- a\n- b\n- c\n\n- d`, Shift+Tab on b writes `- c\n- d`. Keep each item's
-  gap from the source, as `listItemsPatch` does for other list edits.
-- Enter in a loose list inside a quote (`> 1. a\n> 2. b\n>\n> 3. c`) writes
-  the whole quote again and drops its blank `>` line: `listItemsPatch` gives
-  up when a gap holds `>`.
-- Shift+Tab out of a loose list writes the list it joins tight:
-  `- alpha\n\n  - beta\n\n- gamma` becomes `alpha\n\n- beta\n- gamma`, since
-  the style comes from the one-item nested list. Keep it loose when the
-  original list was.
+- In a quote, Tab on an item after one that opens with a list
+  (`> - - b\n> - c`) is refused: the parser ends the inner list after the next
+  line's quote mark, so the island it is has another name afterwards.
 - After a held line break (Shift+Enter at the end of a line), Home, PageUp
   and the arrow keys with Alt, Ctrl or Meta take the break out, then move from
   the end of the line above.
@@ -923,9 +908,6 @@ matters.
   quote (HTML, a table, JSX, math) beside a paragraph in a list item writes a
   blank line between them, which makes the list loose (`followsTightly` in
   `fluidProjection.ts`).
-- In Chromium, Home or ArrowLeft before an image at the start of a line puts
-  the caret inside the image island's hidden controls, so typing there does
-  nothing. Keep the caret out of an island's inactive controls in the frame.
 - An island edit (a code block, a table cell, a component's prop) renders
   every island again, though none starts again. Charts get new data arrays,
   so with Recharts' default animation each runs a 400 to 1500 ms animation
@@ -945,19 +927,27 @@ matters.
 - In a note's Rendered view a table cannot be dragged by its cells, which take
   the press for their own text. Select it from the text beside it with an arrow
   key, then cut and paste it.
-- Lines added to a note with Windows line ends get plain ones, so the note has
-  both kinds.
+- Code, and text in a component, that is changed in the Rendered view of a note
+  with Windows line ends gets plain ones, so the note has both kinds. The frame
+  compares that text with the source letter by letter (`sourceDrafts.ts`).
 - Text pasted into a note's Rendered view that is code, but does not say so, such
   as a YAML list from a Copy button, comes in as text or a list. Offer it as a
   code block. A link's address given on a line of its own (`[name]: https://…`)
   is dropped when no link in the paste names it.
-- Moving or renaming a note leaves links behind. A click reads `[x](plan.md)` from
-  the note's folder (`resolveNoteLink`), but `src/features/workspace/moveRefs.ts`
-  reads it from the project's root, so links between notes in a folder stop working
-  without a word, and a link to another file can be written again by mistake. One
-  that starts with `./` or `../` stops the move instead. Read them as a click does
-  and write them again, as copied text has it (`relinked` in
-  `src/features/rendered/paste.ts`).
+- An agent's `move_file` (`supabase/functions/mcp-server/tools/projects.ts`), and
+  a `move` in `save_files`, leave links in other notes, and in the moved note, as
+  they are, and do not say which. A move in the app writes them again
+  (`src/features/workspace/moveRefs.ts`).
+- A link by its path from the project's root (`[x](docs/plan.md)` in
+  `notes/a.md`), copied from one note and pasted into a note in another folder,
+  is written as a path from the first note's folder, where there is no such file.
+  `relinked` in `src/features/rendered/paste.ts` does not know the project's
+  files, so it cannot tell such a link as a click does (`openedFile` in
+  `src/features/workspace/noteLinks.ts`).
+- A note that starts with a byte order mark and has a picture cannot move: the
+  move planner reads the picture's place one letter off and refuses. Links,
+  which had the same fault, take the mark into account (`offsetNode` in
+  `src/features/workspace/moveRefs.ts`).
 - The Source editor can log "Token length and text length do not match!" when a
   line is emptied, typed in and joined to the one above before it is coloured
   again. It is Monaco's: `ContiguousTokensEditing.insert` leaves such a line
@@ -973,20 +963,14 @@ matters.
 - In a note's Rendered view, a link that names its address elsewhere in the note
   (`[words][name]`) opens on a click, and neither it nor its words can be edited
   there: the editor holds it as an object.
-- A link to a heading in another file (`plan.md#goals`) opens the file at its
-  top. Go to the heading, as a link to one in the same note does.
 - On an iPhone, Open link on a heading of an embedded document does not move the
   page: Safari does not scroll a page from inside a frame. Tell the outer page
   where the heading is.
 - In a note's Rendered view, bold beside italics that end in punctuation, with
   no space between (`**a?***b*`), refuses some edits at the place they touch.
-- After an image is inserted, and after a reload straight into Rendered, the
-  workbench reads the pixels after the note's first render, so the picture
-  still pushes the note down when they come: a whole render carries sizes
-  only for pixels the workbench already has. Hand the inserted image's
-  preview over with the edit, keep previews across a reload, or give sizes
-  from the image file's metadata (`WorkspaceSession.tsx`,
-  `RenderedEditor.tsx`).
+- An inserted image's box gets its size a frame after the note first shows it,
+  so what is below moves twice. Hand the size over with the edit
+  (`chooseImages` in `WorkspaceSession.tsx`).
 - An embedded document's header gets its Open separately and Save document
   buttons only at the first expansion, which reflows the header row
   (`src/preview/DocumentEmbed.tsx`).
@@ -1085,6 +1069,13 @@ matters.
   brought the place into view (about 1 run in 50). That one may be the app's.
 
 ## Done
+
+- After a file or folder is renamed or moved in the app, each link in a note
+  opens the file it opened before, written again only where it would not. The
+  move, the delete dialog and a click read a link in one way: from the note's
+  folder, or from the project's root when nothing is there. Links with `./` and
+  `../` no longer stop a move. `moveLinks.test.ts` covers this, also in random
+  projects, and `moves.spec.ts` in Chromium and Firefox.
 
 - In a note's Rendered view, a click on a link puts the caret in its words and
   offers Open link and Edit link, which changes where it goes and leaves the

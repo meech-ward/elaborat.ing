@@ -1,5 +1,6 @@
 import { Fragment, Slice } from "prosemirror-model";
 import { Transform } from "prosemirror-transform";
+import { linkSegments, relativeLink } from "../workspace/noteLinks";
 import { applySourcePatches, type DocumentSnapshot, type SourcePatch } from "../document";
 import { changeOf, islandSources, prepareFluidTransaction, projectFluidSource, type FluidProjection } from "./fluidProjection";
 import { fluidSchema } from "./fluidSchema";
@@ -31,15 +32,13 @@ const folderOf = (path: string) => path.slice(0, path.lastIndexOf("/") + 1);
 export function relinked(href: string, from: string, to: string): string {
   const [, path, rest] = /^([^?#]*)(.*)$/s.exec(href)!;
   if (/^(?:[a-z][a-z\d+.-]*:|\/)/i.test(path) || !href) return href;
-  const at = to.split("/").slice(0, -1).map(encodeURIComponent), target = from.split("/").map(encodeURIComponent);
+  const target = linkSegments(from);
   if (path) target.pop();
   for (const part of path.split("/")) {
     if (part === "..") target.pop();
     else if (part && part !== ".") target.push(part);
   }
-  let shared = 0;
-  while (shared < at.length && shared < target.length - 1 && at[shared] === target[shared]) shared++;
-  return [...at.slice(shared).map(() => ".."), ...target.slice(shared)].join("/") + rest;
+  return relativeLink(linkSegments(to), target) + rest;
 }
 
 /** A copy from another note, with its links as they are from this one, and in another folder its pictures' paths too, as when a note is moved. */
@@ -57,7 +56,8 @@ async function fromNote(copy: Rich, place?: Place): Promise<Copied> {
   const pictured = (source: string) => /!\[|<img\b/i.test(source);
   if (folderOf(from) === folderOf(place.path) || ![...copy.sources.values()].some(pictured)) return here;
   const { planMoveReferences } = await import("../workspace/moveRefs");
-  const moved = (content: string) => planMoveReferences([{ path: from, content }], [{ from, to: place.path }]).updates[0]?.content ?? content;
+  // Only the pictures: with no project to look in, the plan finds no file that a link opens.
+  const moved = (content: string) => planMoveReferences([{ path: from, content }], [{ from, to: place.path }], []).updates[0]?.content ?? content;
   return { ...here, sources: new Map([...copy.sources].map(([id, source]) => [id, pictured(source) ? moved(source) : source])) };
 }
 
