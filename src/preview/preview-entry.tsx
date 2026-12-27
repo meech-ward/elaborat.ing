@@ -38,7 +38,8 @@ import { createPortal, flushSync } from "react-dom";
 import { captureSourceDrafts, finishSourceDraftRender, queueComponentValueEdit, queueRangeEdit, sendOpenField, setSourceDraftContext, settleSourceDraft, sourceDraftsBusy, takeTurnsWith, takenText, type DraftRegion } from './sourceDrafts';
 import { historyKey, holdKeyboard, leaveForHistory, returnFromHistory } from './fieldHistory';
 import { FluidEditor } from "./fluidEditor";
-import { headingFor, linkClicks, opensAtOnce, showLinkActions } from "./linkActions";
+import { linkClicks, opensAtOnce, showLinkActions } from "./linkActions";
+import { headingFor, linkedId } from "../features/workspace/headingNames";
 import { clickToWrite } from "./blankClick";
 import { typeIn, typeInPlugin, type TypeIn } from "./typeIn";
 import { componentPopup } from "./componentPopup";
@@ -1995,17 +1996,13 @@ document.addEventListener("click", (event) => {
 });
 function openLink(href: string): void {
   if (href.startsWith("#")) {
-    let id = href.slice(1);
-    try {
-      id = decodeURIComponent(id);
-    } catch {
-      // Use the id as written.
-    }
+    const id = linkedId(href);
+    if (id === null) return;
     const headings = (fluidEditor?.view.dom ?? document).querySelectorAll("h1, h2, h3, h4, h5, h6");
     const place = headingFor(headings, id) ?? document.getElementById(id) ?? document.getElementsByName(id)[0];
     place?.scrollIntoView({ block: "start" });
     // The app says when there is none.
-    if (place || !id) return;
+    if (place) return;
   }
   if (activeSession && href.trim()) postLinkToParent({ kind: "open-link", session: activeSession, revision: activeRevision, href: href.slice(0, 2048) });
 }
