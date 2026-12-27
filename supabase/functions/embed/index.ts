@@ -22,6 +22,7 @@ const store = postgresStore(sql)
 // Loaded on the first job, so a failed load fails that batch's jobs (they
 // return to the queue) instead of stopping the worker.
 const embed = lazyEmbedder(() => new Supabase.ai.Session('gte-small'))
+const worker = { embedded: false }
 
 export default {
   // 'secret:*' accepts any of the project's secret keys, so the database can
@@ -35,7 +36,7 @@ export default {
     // the reason: "cpu" when the request has used most of its CPU time.
     const stopping = new AbortController()
     addEventListener('beforeunload', (event) => stopping.abort((event as CustomEvent).detail?.reason ?? 'worker stopped'))
-    const outcome = await processBatch(jobs.data, store, embed, stopping.signal)
+    const outcome = await processBatch(jobs.data, store, embed, stopping.signal, worker)
 
     console.log('finished processing jobs:', { completed: outcome.completed.length, failed: outcome.failed.length })
     return Response.json(outcome, {

@@ -62,5 +62,13 @@ export function postgresStore(sql: postgres.Sql): PassageStore {
     async retryIn(jobIds, seconds) {
       await sql`select pgmq.set_vt(${QUEUE}, id, ${seconds}::integer) from unnest(${jobIds}::bigint[]) as id`
     },
+    async toTheEnd({ jobId, fileId }, seconds) {
+      return await sql.begin(async (tx) => {
+        const [job] = await tx`select pgmq.delete(${QUEUE}, ${jobId}::bigint) as deleted`
+        if (!job.deleted) return null
+        const [moved] = await tx`select pgmq.send(${QUEUE}, jsonb_build_object('fileId', ${fileId}::text), ${seconds}::integer) as id`
+        return Number(moved.id)
+      })
+    },
   }
 }
