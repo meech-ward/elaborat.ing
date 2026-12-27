@@ -472,6 +472,8 @@ export class FluidEditor {
   private group = 0;
   private lastInput = 0;
   private keysSinceFocus = false;
+  /** A key was pressed last, not the pointer. */
+  private keyed = false;
   /** Until when Tab and Shift+Tab leave the text, after Escape (see `indenting`). */
   private tabLeaves = 0;
   private held: HeldBreak | null = null;
@@ -722,7 +724,7 @@ export class FluidEditor {
             return false;
           return true;
         }
-        this.keysSinceFocus = true;
+        this.keysSinceFocus = this.keyed = true;
         // On a phone ProseMirror sends its own Enter once the browser has
         // split the text: the caret is then in a block the document lacks.
         if (event.isTrusted) adoptDOMCaret(view, this.clicked);
@@ -740,6 +742,19 @@ export class FluidEditor {
           view.endOfTextblock(event.key === "ArrowRight" ? "right" : "left")
         )
           return true;
+        // With Shift too, it selects that far. ProseMirror would stop at the
+        // other side of an object the selection's end is at.
+        if (
+          event.metaKey && event.shiftKey && !event.altKey && !event.ctrlKey &&
+          (event.key === "ArrowRight" || event.key === "ArrowLeft") && view.state.selection instanceof TextSelection
+        ) {
+          const { $head } = view.state.selection;
+          const beside = event.key === "ArrowRight" ? $head.nodeAfter : $head.nodeBefore;
+          if (beside?.type === fluidSchema.nodes.inline_object) {
+            document.getSelection()?.modify("extend", event.key === "ArrowRight" ? "right" : "left", "lineboundary");
+            return true;
+          }
+        }
         if (event.key === "Escape") this.tabLeaves = performance.now() + 2000;
         else if (event.key !== "Tab" && !MODIFIER_KEYS.has(event.key)) this.tabLeaves = 0;
         const line = this.heldLine();
@@ -791,6 +806,7 @@ export class FluidEditor {
           // an object island; focusing prose would restore its old caret.
           // A click after Escape puts Tab back to moving items.
           this.tabLeaves = 0;
+          this.keyed = false;
           this.press();
           this.pressedOn = event.target instanceof Element ? event.target : null;
           if (event.pointerType !== "touch" && !this.pressedOn?.closest(OWN_PRESS)) view.focus();
@@ -1163,7 +1179,10 @@ export class FluidEditor {
             // A click beside a component's text or in a table's cell is for that text.
             (event instanceof MouseEvent && event.button === 0 && textBeside(target, event.clientX, event.clientY) !== null));
       },
-      ignoreMutation: () => true,
+      // A caret pressed into an object is the object's own. One a key put there (in
+      // Firefox, Home on a line that starts with an object) would type nothing:
+      // ProseMirror takes it, and puts it beside the object.
+      ignoreMutation: (mutation) => !(mutation.type === "selection" && this.keyed && document.getSelection()?.isCollapsed),
       destroy: () => {
         if (this.islands.get(id) === dom) this.islands.delete(id);
         queueMicrotask(this.notifyIslands);

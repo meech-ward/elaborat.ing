@@ -895,9 +895,6 @@ matters.
   quote (HTML, a table, JSX, math) beside a paragraph in a list item writes a
   blank line between them, which makes the list loose (`followsTightly` in
   `fluidProjection.ts`).
-- In Chromium, Home or ArrowLeft before an image at the start of a line puts
-  the caret inside the image island's hidden controls, so typing there does
-  nothing. Keep the caret out of an island's inactive controls in the frame.
 - An island edit (a code block, a table cell, a component's prop) renders
   every island again, though none starts again. Charts get new data arrays,
   so with Recharts' default animation each runs a 400 to 1500 ms animation

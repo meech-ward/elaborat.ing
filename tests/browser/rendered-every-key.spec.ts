@@ -260,6 +260,26 @@ test.describe("in a note", () => {
     await expect.poll(() => source(page)).toBe(note.replace("= 1", "= 10;"))
   })
 
+  test("Home and End work on a line that starts with a picture or a value, and what is typed goes there", async ({ page }) => {
+    for (const object of ["{1 + 1}", "![a](a.png)"])
+      for (const [keys, line] of [
+        [["Home"], `X${object} words after`],
+        [["Home", "ArrowRight"], `${object}X words after`],
+        [["Shift+Home"], "Xords after"],
+        // The line a browser sees ends beside a picture, so this is about a value only.
+        ...(object.startsWith("{") ? [[["Home", "Shift+End"], "X"], [["Home", "End"], `${object} words afterX`]] as const : []),
+      ] as const) {
+        await load(page, `Top\n\n${object} words after\n\nEnd\n`, "mdx", "End")
+        const words = frameOf(page).locator("p").filter({ hasText: "words after" })
+        // The object has text of its own, some of it hidden. The words are the last.
+        const at = await pointIn(page, words, (await words.evaluate((node) => node.textContent!.length)) - "ords after".length)
+        await page.mouse.click(at.x, at.y)
+        for (const key of keys) await press(page, key)
+        await page.keyboard.type("X")
+        await expect.poll(() => source(page), { message: `${object} ${keys.join(" ")}` }).toBe(`Top\n\n${line}\n\nEnd\n`)
+      }
+  })
+
   test("Select all in shown code takes all of it, and the next key deletes or replaces that", async ({ page }) => {
     const code = "let alpha = 1\nlet beta = 2"
     const note = `Top\n\n\`\`\`js\n${code}\n\`\`\`\n\nEnd\n`
