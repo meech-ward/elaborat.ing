@@ -1639,6 +1639,10 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
             // does, nothing was left to undo or redo: the frame, which keeps
             // what is typed until it hears back, gets its document again.
             historyAsked.current = true;
+            const shown = authority.current;
+            // Typed in a field and taken back there: a step already undone.
+            const patch = taken && shown && takenPatch(shown.text, shown.format, shown.instrumentation.leaves, shown.slots, taken);
+            if (patch) onPatch(shown.revision, [patch], { taken: true });
             resetFrame.current = () => {
               historyAsked.current = false;
               const current = authority.current;

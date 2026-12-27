@@ -1445,8 +1445,9 @@ export function WorkspaceSession({
         await live.settled();
         if (frozen.current || store.snapshot().docId !== identity) return false;
         if (!savingRef.current) break;
-        // Pressed while a save is on its way: what that one left out goes next.
-        if (!(await savingRef.current)) return false;
+        // Pressed while a save is on its way: what that one left out goes next,
+        // for which the one of a live note says that not everything is saved.
+        if (!(await savingRef.current) && !saveLive.current) return false;
         if (!saveLive.current && !store.snapshot().dirty) return true;
       }
       let stored = false;

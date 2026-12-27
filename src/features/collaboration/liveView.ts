@@ -324,8 +324,25 @@ export class LiveView implements LiveTextView {
     this.publish()
   }
 
+  /** The edit is a step of the note's history that is undone already. One with no place in the note is left out: there is nothing to redo then. */
+  private takenBack(revision: number, patches: readonly SourcePatch[]) {
+    const { shown, store } = this
+    const changed = composed(this.log.map(({ set }) => set))
+    try {
+      if (applySourcePatches(shown, revision, [...patches]) === shown) return
+      if (changed && patches.some((patch) => fieldGone(shown.text, listed(changed), patch))) return
+      const own = changeSet(patches.flatMap(narrowed), shown.text.length)
+      const before = store.snapshot().revision
+      if (store.edit(listed(changed ? own.map(changed, true) : own), { origin: "rendered" }).revision === before) return
+    } catch {
+      return
+    }
+    store.history("undo")
+  }
+
   /** Throws for the text of a field (`options.field`) that others took out: there is no place for it. */
   patch(revision: number, patches: readonly SourcePatch[], options?: RenderedPatchOptions) {
+    if (options?.taken) return this.takenBack(revision, patches)
     const { shown, log, selection } = this
     const next = applySourcePatches(shown, revision, [...patches])
     if (next === shown) return

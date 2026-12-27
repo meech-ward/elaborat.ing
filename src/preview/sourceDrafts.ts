@@ -602,7 +602,7 @@ export function textNow({ from, to, revision }: TextPlace): HTMLElement | null |
   }
   return (place && [...document.querySelectorAll<HTMLElement>(selector)].find(element => {
     const region = regionOfElement(element);
-    return region !== null && inside(region, place);
+    return region !== null && (inside(region, place) || inside(place, region));
   })) ?? null;
 }
 
