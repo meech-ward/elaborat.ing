@@ -24,6 +24,7 @@ import { DeletedProjectPage } from "./DeletedProject"
 import { useProjectDownload } from "./DownloadProject"
 import { LazyMembersDialog } from "./LazyMembersDialog"
 import { projectMenuEntries } from "./projectMenu"
+import { QuietPulls } from "./quietPulls"
 import { readOnlyReason } from "./readOnly"
 import { syncDot } from "./statusLabel"
 import { useBackgroundRefresh } from "./useBackgroundRefresh"
@@ -83,7 +84,9 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
   const accessNotice = entry?.stopped === "access-lost" ? stoppedSyncMessage(entry.stopped) : null
   const [syncRequests] = useState(() => new SyncRequests())
 
+  const [quietPulls] = useState(() => new QuietPulls())
   const syncNow = useCallback(async (retryStopped = false) => {
+    quietPulls.pulling()
     const isCurrent = syncRequests.start()
     setError(null)
     try {
@@ -106,7 +109,7 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
     } catch (cause) {
       if (isCurrent() && !projectRequests.controller.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause))
     }
-  }, [library, navigate, projectId, projectRequests, syncRequests])
+  }, [library, navigate, projectId, projectRequests, quietPulls, syncRequests])
 
   // Download on first open, then sync. A new local project's welcome note
   // first opens in its Rendered view, on a desktop too.
@@ -174,11 +177,14 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
       void syncNow()
       refreshDiscussion()
     }
+    const stopQuiet = quietPulls.start(syncNow)
     const changes = new ProjectChanges(
       loadedClient(),
       projectId,
       0,
-      (revision) => {
+      (revision, typing) => {
+        // Nothing but typing in live notes: no comment, no agent's change, and who shows the note has it.
+        if (typing) return quietPulls.heard()
         void syncNow()
         comments?.store.changed(revision)
         agentChanges?.changed()
@@ -194,10 +200,11 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
     window.addEventListener(MOBILE_FOREGROUND, catchUp)
     return () => {
       window.removeEventListener(MOBILE_FOREGROUND, catchUp)
+      stopQuiet()
       seenRevisions.listen(null)
       void changes.close()
     }
-  }, [agentChanges, agentFollow, comments, listening, projectId, seenRevisions, syncNow])
+  }, [agentChanges, agentFollow, comments, listening, projectId, quietPulls, seenRevisions, syncNow])
 
   // The person's own name, set in Settings, shows with their comments at once.
   const auth = useAuth()
@@ -220,9 +227,10 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
           if (account.online) delayedSync.run(() => void syncNow())
         },
         subscribeSync: (listener) => library.subscribeFiles(projectId, listener),
+        catchUp: () => quietPulls.now(),
         beforeRead: (path, signal) => library.requestFile(projectId, path, signal ? AbortSignal.any([signal, projectRequests.controller.signal]) : projectRequests.controller.signal),
       }), account.local ? {} : { sharedReviews: { userId: account.userId, commenter, refresh: async () => { await syncNow() } } }),
-    [account.local, account.online, account.userId, commenter, delayedSync, library, projectId, projectRequests, syncNow],
+    [account.local, account.online, account.userId, commenter, delayedSync, library, projectId, projectRequests, quietPulls, syncNow],
   )
 
   // The files panel's search: the server's search in this project.
@@ -339,7 +347,7 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
     ...(account.local ? [{ label: "Home", group: "home", onSelect: () => go("/") }] : projectMenuEntries(state.entries, projectId, go)),
     ...(embedded
       ? [{ label: "Open in elaborat.ing", group: "actions", onSelect: openOnSite }]
-      : [{ label: "Download project", group: "actions", onSelect: () => void download.start(projectId, projectName) }]),
+      : [{ label: "Download project", group: "actions", onSelect: () => void (async () => { await quietPulls.now(); await download.start(projectId, projectName) })() }]),
   ]
   const stoppedMessage = entry?.stopped && !entry.archived ? stoppedSyncMessage(entry.stopped, entry.stoppedDetail) : null
   const problem = departureError ?? error ?? (syncing ? null : stoppedMessage)

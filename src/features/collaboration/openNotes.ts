@@ -1,4 +1,8 @@
+import { importAgain, moduleLoader } from "@/lib/moduleLoader"
 import type { LiveBinding } from "./binding"
+
+/** Yjs and everything that needs it. Only a note that goes live loads it. */
+export const liveCode = moduleLoader(importAgain(() => import("./openLive")))
 
 /** A note that was closed stays open this long: a rename or a tab that comes right back goes on in it. */
 const CLOSE_AFTER = 5_000
@@ -44,6 +48,16 @@ export class OpenNotes {
       note.binding.then((binding) => binding.close()).catch(() => {})
     }, after)
   }
+  /** Closes the notes that nothing shows now, without waiting for them to come back. */
+  async closeLeft(mine: (key: string) => boolean): Promise<void> {
+    const left = [...this.notes].filter(([key, note]) => note.users <= 0 && mine(key))
+    await Promise.allSettled(
+      left.map(([key, note]) => {
+        this.drop(key)
+        return note.binding.then((binding) => binding.close())
+      }),
+    )
+  }
   /** The note is not live any more: whoever opens it next starts anew. Its binding is the caller's to end. */
   drop(key: string) {
     const note = this.notes.get(key)
@@ -65,3 +79,5 @@ export class OpenNotes {
     }
   }
 }
+
+export const openNotes = new OpenNotes()

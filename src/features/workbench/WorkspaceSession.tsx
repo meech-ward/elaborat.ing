@@ -37,7 +37,7 @@ import type { ConflictChoice, ConflictResolution } from "@/features/project-stor
 import { settleChoice } from "./conflictChoice";
 import type { DocumentConflict } from "./conflictWords";
 import { ConflictBanner } from "./ConflictBanner";
-import type { WorkspaceStore } from "./workspaceStore";
+import { newestWorkspace, type WorkspaceStore } from "./workspaceStore";
 import { createDocumentStore, type StoreState } from "@/lib/documentStore";
 import { formatForFilename, saveSourceText } from "@/lib/fileAdapter";
 import { diagnoseSource } from "@/lib/sourceDiagnostics";
@@ -674,8 +674,8 @@ export function WorkspaceSession({
   );
   useEffect(() => { if (!told) editedAt.current = performance.now(); }, [snapshot.text, told]);
   useEffect(() => {
-    // Live text is kept on this device by itself.
-    if (binding || frozen.current || choosing.current || readOnly || notAnEdit(snapshot.dirty)) return;
+    // Live text is kept on this device by itself, also while the note is not on it yet.
+    if (binding || (initial.live && snapshot.text === initial.content) || frozen.current || choosing.current || readOnly || notAnEdit(snapshot.dirty)) return;
     let alive = true;
     void client.persistDrafts([{ path: initial.path, content: snapshot.text, baseRevision: openFile.baseRevision }]).then(() => {
       if (alive) setDraftFailure(null);
@@ -683,7 +683,7 @@ export function WorkspaceSession({
       if (alive) setDraftFailure(error instanceof Error ? error.message : String(error));
     });
     return () => { alive = false; };
-  }, [binding, client, initial.path, notAnEdit, openFile.baseRevision, readOnly, snapshot.dirty, snapshot.text]);
+  }, [binding, client, initial.content, initial.live, initial.path, notAnEdit, openFile.baseRevision, readOnly, snapshot.dirty, snapshot.text]);
   const renderedApi = useRef<RenderedEditorApi | null>(null);
   const renderedText = useRef<LiveTextView | null>(null);
   // Whether a rendered edit is on its way to the source: at once, for every
@@ -814,6 +814,7 @@ export function WorkspaceSession({
       persistDraft,
       version: binding ? () => binding.version() : undefined,
       text: binding ? () => store.snapshot().text : undefined,
+      followMove: binding ? async (moves) => (await import("./privateLinks")).followMoveInPrivateText(binding, store, initial.path, moves) : undefined,
       whenEditFinished: () =>
         renderedPendingRef.current ? new Promise<void>((resolve) => { editWaiters.current.push(resolve); }) : Promise.resolve(),
       place: async () => {
@@ -1552,6 +1553,8 @@ export function WorkspaceSession({
         const images = client.saveImages ? await newImages(initial.path, store.snapshot().text) : [];
         if (images.length) await client.saveImages!(images);
         await binding.save();
+        // The version just made is this device's saved copy now, not once in a while.
+        void client.sharedReviews?.refresh().catch(() => {});
         setSaveFailure(null);
         setNotice(`Saved ${initial.path}.`);
         return !binding.unsaved();
@@ -1825,6 +1828,8 @@ export function WorkspaceSession({
     }
   }, [displayName, editLanded, settle, store]);
 
+  /** The project's files as their notes show them, live text included. */
+  const shownFiles = useMemo(() => newestWorkspace(client), [client]);
   const captureNotionSources = useCallback(async () => {
     settle();
     if (renderedPendingRef.current) throw new Error("Finish the current edit before exporting.");
@@ -1882,7 +1887,7 @@ export function WorkspaceSession({
     if (review || !client.projectId || !localFileId || !editorApi.current || openFile.baseRevision === ARRIVING_REVISION) return null;
     const current = store.snapshot();
     return {
-      ...current, projectId: client.projectId, path: initial.path, identity: current.docId,
+      ...current, live: binding !== null, projectId: client.projectId, path: initial.path, identity: current.docId,
       recoveryKey: JSON.stringify([client.persistenceKey, localFileId]),
       editable: !frozen.current && !renderedPendingRef.current && !savingRef.current && !conflict && !conflicted && !openFile.serverChanged,
       place: () => editorApi.current?.place() ?? null,
@@ -1894,7 +1899,13 @@ export function WorkspaceSession({
         return { start: Math.min(anchor, head), end: Math.max(anchor, head) };
       },
       persist: () => binding ? binding.keep() : client.persistDrafts([{ path: initial.path, content: current.text, baseRevision: openFile.baseRevision }]),
-      save: saveDocument,
+      save: async () => {
+        if (await saveDocument()) return true;
+        // Offline, a live note's Save is on this device and goes out by itself.
+        if (binding?.shown.snapshot().state !== "offline") return false;
+        await binding.keep();
+        return true;
+      },
       complete: async at => {
         const { completeSource } = await import("../source/completions");
         return completeSource({ text: current.text, offset: at, language: editorLanguageForPath(initial.path),
@@ -2207,7 +2218,7 @@ export function WorkspaceSession({
           return importProjectImageURL(client.projectId!, url, signal);
         }} />}
     </div>
-    {documentExportFormat && <LazyNotionExportDialog key={documentExportFormat} path={displayName} client={client} format={documentExportFormat} componentLinkRoot={client.persistenceKey.startsWith('["local"') ? null : notionProjectFileUrl(displayName)}
+    {documentExportFormat && <LazyNotionExportDialog key={documentExportFormat} path={displayName} client={shownFiles} format={documentExportFormat} componentLinkRoot={client.persistenceKey.startsWith('["local"') ? null : notionProjectFileUrl(displayName)}
       capture={captureNotionSources} existingSnapshot={existingNotionSnapshot} projectFileUrl={notionProjectFileUrl}
       onClose={() => setDocumentExportFormat(null)} />}
     {/* A nested engine accepts its private port once. Keep that connection

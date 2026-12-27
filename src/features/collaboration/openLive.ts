@@ -4,7 +4,7 @@ import type { DocumentSnapshot } from "@/features/document"
 import type { StoreState } from "@/lib/documentStore"
 import type { LiveBinding, LiveShown, LiveState, LiveTextStore, LiveTextView } from "./binding"
 import { LiveConnection, type LiveStatus } from "./connection"
-import { LiveDatabase, type LiveJournal, type SyncMode } from "./journal"
+import { liveDatabase, type LiveJournal, type SyncMode } from "./journal"
 import { LiveStore } from "./liveStore"
 import { LiveView } from "./liveView"
 import { acquireJournal, takeDraft } from "./recovery"
@@ -22,9 +22,6 @@ const HERE_EVERY = 30_000
 
 /** For one rendered view, starting from the document it has on screen. It listens while it has subscribers. */
 export const viewOf = (text: LiveTextStore, document: DocumentSnapshot): LiveTextView => new LiveView(text, document)
-
-let database: LiveDatabase | null = null
-const liveDatabase = () => (database ??= new LiveDatabase())
 
 export type LiveOpening = {
   client: SupabaseClient
@@ -215,6 +212,12 @@ class Binding implements LiveBinding {
     const { connection, refusal } = this.connection.snapshot(),
       { session } = this
     return !session.stored || session.unwritten || (session.sending && (connection === "offline" || connection === "waiting" || refusal !== null))
+  }
+  text() {
+    return this.session.text()
+  }
+  takenText() {
+    return this.session.takenText()
   }
   async setMode(mode: SyncMode) {
     this.chosen = mode

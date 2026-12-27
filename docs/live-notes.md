@@ -18,7 +18,8 @@ version check they always had.
 | Project sync: a save from this device that meets typed text | Built. Does nothing special while live editing is off |
 | Browser client library (`src/features/collaboration/`, `src/features/suggestions/live*.ts`) | Built and tested. The editor uses the first folder, and does not use live suggestions yet |
 | The note editor on live text, in Source, Split, Rendered and embedded notes | Built and tested in the browser against the stand-in server. Used only where live editing is on |
-| Who is here, the choice of saving by hand, suggestions on live text, images, exports and project downloads of what is typed | Not built. See [What comes next](#what-comes-next) |
+| Images, Format, copies, exports, downloads, moves, the assistant, and text left on a device, on live text | Built and tested against the stand-in server |
+| Who is here, the choice of saving by hand, suggestions on live text | Not built. See [What comes next](#what-comes-next) |
 
 While live editing is off, every note is edited as before: drafts stay on the
 device until Save. The app asks once per project, and does nothing else.
@@ -76,8 +77,12 @@ it before the person has looked again. Version numbers are the project's revisio
 so in a live note many are missing. The history says so, and marks the versions an
 agent saved (`list_agent_versions`).
 
-The change signal of a save that holds only typing has `quiet: true`. Nobody
-reads it yet. An app that ignores it pulls the newer text, as after any save.
+The change signal of a save that holds only typing has `quiet: true`. The app
+fetches those versions at most every 30 seconds (`QuietPulls` in
+`src/features/projects/quietPulls.ts`), because everyone who shows such a note has
+its text already. What works with saved files fetches what is waiting first: a
+move, a delete, a copy, an export, a download, and Save. An older app ignores
+`quiet` and fetches after each.
 
 On December 26, 2026, a simulated hour of three people writing without a break
 made 7 versions on a local database, and 6 with pauses. With agents, saves by
@@ -329,8 +334,53 @@ Yjs. `openLive.ts` and everything that needs Yjs loads when a note goes live.
 What works with saved files asks for a version first
 (`versionLiveNotes` in `operationSession.ts`): moves, deletes and folders. It
 refuses only when typed text could not reach the server. A project's download
-asks for them too (`openVersions.ts`), and says how many open notes still have
-text that is in no version, such as a private draft.
+asks for them too (`openVersions.ts`).
+
+One place knows the newest text of a project's notes, open or not
+(`src/features/project-storage/openText.ts`): an open note says its own, and of a
+closed one the device's journals know what was typed and not sent
+(`leftText.ts`), placed in the saved file as it is now. The file store asks it.
+Its `read` stays the saved file with the ordinary editor's draft, which the
+editor itself, moves and the version checks need. Everything that shows or
+copies a file uses these:
+
+- `listEntries` marks a private draft as unsaved and text on its way as waiting,
+  also when the note is closed.
+- `readNewest` is what Duplicate, the exports and the assistant read.
+- `snapshot`, for a download, counts a private draft as an unsaved change, so the
+  person is asked. Text on its way is in the download.
+- Leaving, deleting and downloading a deleted project count such text as changes
+  that are only on this device.
+
+A component that a note imports still comes from the saved file: a version is
+made when typing rests, and half a word of someone else's code would break every
+note that uses it.
+
+A move rewrites links in the shared text, for everyone. Links to the moved files
+in a private draft of an open note go along too (`privateLinks.ts`). In a closed
+one they cannot, so the move says which note to open and save first. Others may
+type while a plan is on screen or being saved: only what the preview says has to
+stay the same, and the app plans again by itself when a live note was saved in
+between.
+
+A note that was closed with text on this device opens with that text at once
+(`openAgain.ts`). What was typed in Live and did not arrive goes out when the app
+starts, comes back or is online again, without opening the note: one tab does it
+for an account (`sendLeftText`). A private draft is never sent. Where live
+editing was switched off meanwhile, the text goes on as an unsaved draft of the
+ordinary editor; where someone else changed the same words, both are in it.
+
+Signing out keeps what was typed for that account, as it keeps ordinary drafts,
+and the next account never sees it: every journal, mode and suggestion is under
+its account. Deleting the account, leaving a project or deleting one takes them
+from the device (`forgetLiveText`).
+
+Format is a change of only what it changes, one step to undo, beside whatever
+came in while it worked. The phone app's own source editor says which text its
+edit is of, and the edit is placed in the text as it is now
+(`mobileSource.ts`); where someone changed the same words, the phone reads the
+note again and shows both. Its messages are as before, so older versions of the
+app work.
 
 In Live, a picture is stored as soon as it is in the text
 (`src/features/workbench/useLiveImages.ts`), so others have it as soon as it is
@@ -343,12 +393,12 @@ What the server refuses is said above the file list, and the text goes on.
 
 | File | What it does |
 | --- | --- |
-| `enabled.ts`, `useLiveNote.ts`, `openLive.ts`, `openNotes.ts` | The note editor's way to it, above |
+| `enabled.ts`, `useLiveNote.ts`, `openLive.ts`, `openNotes.ts`, `openAgain.ts` | The note editor's way to it, above |
 | `localTextStore.ts` | The text of a note after live editing was switched off: on this device alone, and it still tells its changes |
 | `session.ts` | One tab's copy of a note: typing, incoming changes, undo, batches |
 | `liveStore.ts` | The document store the note editor works with, over one session (`LiveTextStore` in `binding.ts`) |
 | `connection.ts` | When to send, read and make a version: after 10 seconds without typing, and at the latest after 60 |
-| `journal.ts`, `recovery.ts` | Text that has not arrived, in IndexedDB, and how another tab or a later visit picks it up |
+| `journal.ts`, `recovery.ts`, `leftText.ts` | Text that has not arrived, in IndexedDB, and how another tab or a later visit picks it up |
 | `remote.ts` | The calls to the function and the database |
 | `mode.ts` | Live, or a private draft until Save |
 | `liveView.ts` | What one rendered view shows, which can be behind the text, and where its edits go in the text as it is. Why it can be behind is in [Rendered editing](architecture.md#rendered-editing) |
@@ -491,15 +541,10 @@ delivery, and phones. The first build's staging results do not count for this on
 ## What comes next
 
 1. In the editor: who is here, a private draft until Save as a choice, and
-   passages that both changed side by side. Then everything that reads a note's
-   saved version or its draft: live suggestions, images, Format, exports, downloads,
-   the assistant, and text left on the device by a note that was not opened again.
-2. Signing out and removing a device's data must then cover the library's own
-   IndexedDB database, `elaborating-live-notes`, and the unsent suggestions in
-   local storage (`elaborating:unsent-suggestions:`).
-3. Checks on a hosted project with two computers, a phone and an agent, then
+   passages that both changed side by side. Then live suggestions.
+2. Checks on a hosted project with two computers, a phone and an agent, then
    switching it on for some owners, then for everyone.
-4. When `unread` is 0 everywhere, the parts for the first build can be removed.
+3. When `unread` is 0 everywhere, the parts for the first build can be removed.
 
 References: [Yjs updates](https://docs.yjs.dev/api/document-updates),
 [Supabase Broadcast](https://supabase.com/docs/guides/realtime/broadcast).

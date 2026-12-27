@@ -7,6 +7,7 @@ import { ProjectFileStore } from "@/features/project-storage/fileStore"
 import { ProjectLibrary, offlineRemote, type LibraryState } from "@/features/project-storage/library"
 import { LOCAL_PARTITION, ensureLocalProject, moveLocalProject, type StarterFiles } from "@/features/project-storage/localProject"
 import { partitionKey } from "@/features/project-storage/model"
+import { forgetLiveText } from "@/features/project-storage/openText"
 import { SupabaseProjectRemote } from "@/features/project-storage/remote"
 import { MOBILE_FORGET, MOBILE_FORGET_PREFIX } from "../../../shared/mobileLifecycle"
 
@@ -83,6 +84,7 @@ export async function forgetAccountOnDevice(userId: string): Promise<void> {
   for (const key of [...libraries.keys()]) if (key.startsWith(`${partition}\n`)) libraries.delete(key)
   database ??= new IndexedProjectDatabase()
   await deleteAccountProjects(database, partition)
+  await forgetLiveText(partition)
   const { forgetProjectCategories } = await import("@/features/project-categories")
   forgetProjectCategories(userId)
   try {

@@ -1,21 +1,10 @@
-import { holdsText, LiveJournal, type LiveDatabase, type Stored, type SyncMode } from "./journal"
-import { LiveRemoteError, LiveSession, storedText, type LiveRemote } from "./session"
+import { holdsText, journalKey, journalName, LiveJournal, type JournalName, type LiveDatabase, type Stored, type SyncMode } from "./journal"
+import { applyChanges, type Merge } from "../../../shared/text-merge"
+import { LiveRemoteError, LiveSession, storedIn, storedText, type LiveRemote } from "./session"
 
-/** One tab's journal of one note. `scope` is the project's key in this browser (`WorkspaceStore.persistenceKey`): account and project. */
-export type JournalName = { scope: string; fileId: string; writer: string }
-export const journalKey = ({ scope, fileId, writer }: JournalName) => JSON.stringify([scope, fileId, writer])
-/** Null for the keys of an earlier test version, which had four parts: those records stay as they are. */
-export function journalName(key: string): (JournalName & { account: string; projectId: string }) | null {
-  try {
-    const [scope, fileId, writer, ...rest] = JSON.parse(key) as unknown[]
-    if (typeof scope !== "string" || typeof fileId !== "string" || typeof writer !== "string" || rest.length) return null
-    const [account, projectId] = JSON.parse(scope) as unknown[]
-    return typeof account === "string" && typeof projectId === "string" ? { scope, account, projectId, fileId, writer } : null
-  } catch {
-    return null
-  }
-}
-const lockName = (key: string) => `live-journal:${key}`
+export { journalKey, journalName, type JournalName } from "./journal"
+
+export const lockName = (key: string) => `live-journal:${key}`
 
 /** Every journal on this device that belongs to this account, or to one note. */
 async function journals(db: LiveDatabase, wanted: { account: string } | { scope: string; fileId?: string }) {
@@ -116,20 +105,54 @@ export function takeDraft(
 /**
  * A project's notes with text that is only on this device, also in other tabs,
  * for what works with files that are not open: a download, a move, the list of
- * unsaved files.
+ * unsaved files. `placedIn` puts what was typed in the saved file as it is now.
  */
-export async function textLeft(db: LiveDatabase, scope: string): Promise<(JournalName & { mode: SyncMode; text: string })[]> {
+export async function textLeft(db: LiveDatabase, scope: string): Promise<(JournalName & { mode: SyncMode; text: string; private: boolean; placedIn: (content: string) => Merge })[]> {
   const found = await Promise.all(
     (await journals(db, { scope })).map(async (name) => ({ name, stored: await new LiveJournal(db, journalKey(name)).load() })),
   )
   return found.flatMap(({ name: { fileId, writer }, stored }) => {
     if (!stored || !(stored.edits.length || stored.batch)) return []
-    return [{ scope, fileId, writer, mode: stored.mode, text: storedText(stored) }]
+    const { mode } = stored
+    return [{ scope, fileId, writer, mode, text: storedText(stored), private: mode !== "live" && stored.approved === null, placedIn: (content: string) => storedIn(stored, content) }]
   })
 }
 
-/** `waiting` is sent at the next chance; the others need the person. */
-export type LeftText = JournalName & { mode: SyncMode; reason: "waiting" | "private" | "refused" | "passage" }
+/** The project's files as the ordinary editor keeps them (`ProjectFileStore`, `WorkspaceStore`). */
+export type OrdinaryFiles = {
+  listEntries(): Promise<{ files: { path: string; server: { id: string } | null; draft: boolean; unsynced: boolean; conflict: boolean }[] }>
+  read(path: string): Promise<{ savedContent: string | null; revision: string | null }>
+  persistDrafts(entries: { path: string; content: string; baseRevision: string | null }[]): Promise<void>
+}
+/**
+ * Live editing was switched off for a project: what was typed in its closed
+ * live notes and is only on this device goes on as unsaved text of the
+ * ordinary editor. Where someone else changed the same words, both stay. A
+ * file that has a draft or something to settle first is left for the next time.
+ */
+export async function handOver(db: LiveDatabase, scope: string, files: OrdinaryFiles, locks: LockManager = navigator.locks): Promise<void> {
+  for (const name of await journals(db, { scope }))
+    await withJournal(locks, journalKey(name), 0, async (free) => {
+      if (!free) return
+      const journal = new LiveJournal(db, journalKey(name)),
+        stored = await journal.load()
+      if (!stored) return
+      if (stored.edits.length || stored.batch) {
+        const file = (await files.listEntries()).files.find(({ server }) => server?.id === name.fileId)
+        if (!file || file.draft || file.unsynced || file.conflict) return
+        const { savedContent, revision } = await files.read(file.path)
+        if (savedContent === null) return
+        const { changes, clashes } = storedIn(stored, savedContent)
+        const both = [...changes, ...clashes.filter(({ mine }) => mine).map(({ to, mine, theirs }) => ({ from: to, to, insert: `${/\n/.test(mine + theirs) ? "\n" : " "}${mine}` }))]
+        const content = applyChanges(savedContent, both.sort((a, b) => a.from - b.from || a.to - b.to))
+        if (content !== savedContent) await files.persistDrafts([{ path: file.path, content, baseRevision: revision }])
+      }
+      await journal.remove()
+    })
+}
+
+/** `waiting` is sent at the next chance, `off` says that live editing is off now; the others need the person. */
+export type LeftText = JournalName & { mode: SyncMode; reason: "waiting" | "private" | "refused" | "passage" | "off" }
 /**
  * Sends what was typed in Live in notes that are not open now: offline, or in a
  * tab that closed before it arrived. A private draft goes only as far as a Save
@@ -141,9 +164,12 @@ export async function sendWaiting(
   account: string,
   remoteOf: (note: { projectId: string; fileId: string }) => LiveRemote,
   locks: LockManager = navigator.locks,
+  /** Projects where live editing is known to be off are not asked about. */
+  on: (scope: string) => boolean = () => true,
 ): Promise<LeftText[]> {
   const left: LeftText[] = []
   for (const { scope, projectId, fileId, writer } of await journals(db, { account })) {
+    if (!on(scope)) continue
     const name = { scope, fileId, writer },
       key = journalKey(name)
     // An open tab holds its journal and sends it itself.
@@ -161,7 +187,7 @@ export async function sendWaiting(
         if (!(error instanceof LiveRemoteError)) throw error
       }
       const refused = !session.canEdit || (session.stopped !== null && session.stopped !== "off")
-      if (session.pending) left.push({ ...name, mode, reason: !session.sending ? "private" : refused ? "refused" : "waiting" })
+      if (session.pending) left.push({ ...name, mode, reason: session.stopped === "off" ? "off" : !session.sending ? "private" : refused ? "refused" : "waiting" })
       else if (session.kept.length) left.push({ ...name, mode, reason: "passage" })
       else if (!stored.drafts.length) await journal.remove()
     })

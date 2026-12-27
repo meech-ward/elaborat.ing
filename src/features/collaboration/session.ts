@@ -54,6 +54,14 @@ export function storedText({ room, shown, edits }: Stored): string {
   return textOf(doc)
 }
 
+/** What was typed here of the text a journal holds, placed in other text: the saved file, or a copy. */
+export function storedIn({ room, edits }: Stored, content: string): Merge {
+  const server = documentOf(room.snapshot),
+    mine = cloneOf(server)
+  for (const edit of edits) Y.applyUpdate(mine, edit.update)
+  return mergeText(textOf(server), textOf(mine), content)
+}
+
 /** Exact changes, with offsets into `before`. `remote` is anything this person did not just type. */
 export type LiveTextEvent = { before: string; text: string; changes: TextChange[]; remote: boolean }
 

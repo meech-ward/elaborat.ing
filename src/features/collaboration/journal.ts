@@ -37,6 +37,31 @@ type Document = Pick<Stored, "room" | "shown" | "mode" | "approved" | "kept" | "
 /** Whether a journal holds something the server may not have. */
 export const holdsText = ({ edits, batch, kept }: Stored) => edits.length > 0 || batch !== null || kept.length > 0
 
+/** One tab's journal of one note. `scope` is the project's key in this browser (`WorkspaceStore.persistenceKey`): account and project. */
+export type JournalName = { scope: string; fileId: string; writer: string }
+export const journalKey = ({ scope, fileId, writer }: JournalName) => JSON.stringify([scope, fileId, writer])
+/** Null for the keys of an earlier test version, which had four parts: those records stay as they are. */
+export function journalName(key: string): (JournalName & { account: string; projectId: string }) | null {
+  try {
+    const [scope, fileId, writer, ...rest] = JSON.parse(key) as unknown[]
+    if (typeof scope !== "string" || typeof fileId !== "string" || typeof writer !== "string" || rest.length) return null
+    const [account, projectId] = JSON.parse(scope) as unknown[]
+    return typeof account === "string" && typeof projectId === "string" ? { scope, account, projectId, fileId, writer } : null
+  } catch {
+    return null
+  }
+}
+
+/** The project's key that a record of any of the stores is under, or "". An edit's id is its journal's key, `#` and its order. */
+function scopeIn(key: string): string {
+  try {
+    const [scope] = JSON.parse(key.replace(/#\d+$/, "")) as unknown[]
+    return typeof scope === "string" ? scope : ""
+  } catch {
+    return ""
+  }
+}
+
 const answer = <T>(request: IDBRequest<T>) =>
   new Promise<T>((resolve, reject) => {
     request.onsuccess = () => resolve(request.result)
@@ -74,6 +99,32 @@ export class LiveDatabase {
     void this.opening?.then((db) => db.close()).catch(() => {})
     this.opening = null
   }
+  /** The journals on this device, and which of them hold text that was typed here and may not have arrived. */
+  async journals(): Promise<{ all: string[]; typed: string[]; edits: string[] }> {
+    const tx = (await this.get()).transaction(["updates", "batches", "rooms"], "readonly")
+    const [all, batches, edits] = (await Promise.all([
+      answer(tx.objectStore("rooms").getAllKeys()),
+      answer(tx.objectStore("batches").getAllKeys()),
+      answer(tx.objectStore("updates").getAllKeys()),
+    ])) as string[][]
+    return { all, typed: [...new Set([...batches, ...edits.map((id) => id.replace(/#\d+$/, ""))])], edits: [...batches, ...edits] }
+  }
+  /** Takes everything of a project's or an account's live notes from this device, text that was not sent too. */
+  async forget(mine: (scope: string) => boolean): Promise<void> {
+    const tx = (await this.get()).transaction(["updates", "batches", "rooms", "notes"], "readwrite", { durability: "strict" })
+    const done = new Promise<void>((resolve, reject) => {
+      tx.oncomplete = () => resolve()
+      tx.onabort = tx.onerror = () => reject(tx.error ?? new Error("The browser did not store this."))
+    })
+    for (const name of ["updates", "batches", "rooms", "notes"]) {
+      const store = tx.objectStore(name),
+        keys = store.getAllKeys()
+      keys.onsuccess = () => {
+        for (const key of keys.result) if (mine(scopeIn(String(key)))) store.delete(key)
+      }
+    }
+    return done
+  }
   /** What this device remembers about a note for an account, whichever tab it is open in: what the person last looked at. */
   async recall<T>(scope: string, fileId: string): Promise<T | null> {
     const notes = (await this.get()).transaction("notes", "readonly").objectStore("notes")
@@ -84,6 +135,10 @@ export class LiveDatabase {
     await answer(notes.put(value, JSON.stringify([scope, fileId])))
   }
 }
+
+let device: LiveDatabase | null = null
+/** This page's connection to the device's live notes. The database is made with the first one. */
+export const liveDatabase = () => (device ??= new LiveDatabase())
 
 export class LiveJournal {
   constructor(

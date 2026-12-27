@@ -88,6 +88,6 @@ export async function fileMenu(page: Page, path: string, item: string) {
 export async function openFileAction(page: Page, path: string, item: string) {
   const more = page.locator('[data-slot="phone-header"]:visible').getByRole("button", { name: "File actions" })
   if (await more.isVisible()) await more.click()
-  else await page.getByRole("tab", { name: path.split("/").pop()!, exact: true }).click({ button: "right" })
+  else await page.getByRole("tab", { name: new RegExp(`^${path.replaceAll(".", "\\.")}(,|$)`) }).click({ button: "right" })
   await page.getByRole("menuitem", { name: item, exact: true }).click()
 }

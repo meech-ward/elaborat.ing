@@ -110,6 +110,10 @@ export type LiveBinding = {
   unsaved(): boolean;
   /** Leaving the page now could lose text that is not on this device yet, or leave text unsent that waits for the network or was refused. */
   atRisk(): boolean;
+  /** The text as it is on screen here. */
+  text(): string;
+  /** The shared text as this person has it, without what only this device has. */
+  takenText(): string;
   setMode(mode: SyncMode): Promise<void>;
   holdIncoming(on: boolean): void;
   settle(passage: Kept): void;

@@ -36,6 +36,8 @@ export interface OperationSession {
   whenEditFinished?: () => Promise<void>;
   /** A live note: its text as it is on screen, which the saved copy follows. */
   text?: () => string;
+  /** A live note: links to moved files in text that only this device has go along. The move rewrites the shared ones. */
+  followMove?: (moves: Array<{ from: string; to: string }>) => Promise<void>;
   /** Where the person is in it, to open it again there: with their selection only while it has the keyboard. */
   place?: () => Promise<ViewPlace | null>;
   /** Its saved copy is gone: go on with the text as a file not saved yet, without opening it again. */

@@ -1,0 +1,132 @@
+/**
+ * The newest text of a project's notes on live text, open or not. A live
+ * note's text is not in the project's own files here until the server has made
+ * a version of it, so the file store asks here, and everything that reads
+ * files with it is right at once.
+ *
+ * It loads with every project, also where live editing is off: nothing here
+ * may load Yjs, and the device's live notes are read only where there are some.
+ */
+import { moduleLoader } from "@/lib/moduleLoader"
+import type { LocalFile } from "./model"
+
+/** `unsaved`: something typed here is on this device only. `waiting` goes by itself when it can, `private` waits for Save. */
+export type NewestText = { text: string; unsaved: null | "private" | "waiting" }
+export type OpenText = {
+  /** `WorkspaceStore.persistenceKey`: account and project. */
+  scope: string
+  /** The file's id on the server, which it keeps when it moves. */
+  fileId: string
+  /** Null when the saved file says it. */
+  look(): NewestText | null
+}
+/** The text for a file's id, placed in its saved copy, or null when it has none of its own. */
+export type NewestTexts = (fileId: string, saved: string) => NewestText | null
+
+/** A file with a draft of the ordinary editor is not live yet: that draft is what its editor shows. */
+export const newestOf = (file: LocalFile, texts: NewestTexts): NewestText | null =>
+  file.kind === "image" || !file.base || file.content === null || file.draft ? null : texts(file.base.id, file.content)
+
+const open = new Set<OpenText>()
+const listeners = new Set<(scope: string) => void>()
+
+/** A note goes on live text on this page. Returns what takes it out again. */
+export function addOpenText(note: OpenText): () => void {
+  open.add(note)
+  keepsText(note.scope)
+  return () => {
+    open.delete(note)
+    openTextChanged(note.scope)
+  }
+}
+/** A note started or stopped having text that is only on this device. */
+export function openTextChanged(scope: string) {
+  for (const listener of [...listeners]) listener(scope)
+}
+export function subscribeOpenText(scope: string, listener: () => void): () => void {
+  const hear = (changed: string) => {
+    if (changed === scope) listener()
+  }
+  listeners.add(hear)
+  return () => {
+    listeners.delete(hear)
+  }
+}
+
+/** That a project may have text of notes that are not open now. Set when a note goes live, and taken away when a look finds none. */
+const KEPT = "live-kept:"
+function keepsText(scope: string) {
+  try {
+    localStorage.setItem(KEPT + scope, "1")
+  } catch {
+    // Without browser storage nothing is left on this device either.
+  }
+}
+export function mayKeepText(scope: string): boolean {
+  try {
+    return localStorage.getItem(KEPT + scope) !== null
+  } catch {
+    return false
+  }
+}
+export function keepsNoText(scope: string) {
+  if ([...open].some((note) => note.scope === scope)) return
+  try {
+    localStorage.removeItem(KEPT + scope)
+  } catch {
+    // It looks again the next time.
+  }
+}
+
+/** The projects of an account (`ProjectLibrary.partition`) that may have such text. */
+function keptScopes(account: string): string[] {
+  const start = KEPT + JSON.stringify([account]).slice(0, -1) + ","
+  try {
+    return Object.keys(localStorage).flatMap((key) => (key.startsWith(start) ? [key.slice(KEPT.length)] : []))
+  } catch {
+    return []
+  }
+}
+
+/** What reads the device's live notes. It loads only where there are some. */
+export const leftTexts = moduleLoader(() => import("@/features/collaboration/leftText"))
+
+/** Null when no note of the project has text of its own: always where live editing is off. */
+export async function newestTexts(scope: string): Promise<NewestTexts | null> {
+  const here = new Map([...open].filter((note) => note.scope === scope).map((note) => [note.fileId, note]))
+  // What cannot be read now is read the next time: the saved files are not kept from anyone for it.
+  const closed = mayKeepText(scope) ? await leftTexts.load().then((code) => code.leftTexts(scope)).catch(() => null) : null
+  if (!here.size && !closed?.size) return null
+  return (fileId, saved) => {
+    const note = here.get(fileId)
+    return note ? note.look() : (closed?.get(fileId)?.(saved) ?? null)
+  }
+}
+
+/**
+ * When the app starts, comes back, or is online again: what was typed in live
+ * notes that are closed goes out, without opening them. One tab does it.
+ * Returns the projects where something went.
+ */
+export async function sendLeftText(account: string, filesOf: Parameters<Awaited<ReturnType<typeof leftTexts.load>>["sendLeft"]>[2]): Promise<string[]> {
+  const scopes = keptScopes(account)
+  if (!scopes.length) return []
+  return navigator.locks.request(`live-send:${account}`, { ifAvailable: true }, async (lock) => (lock ? (await leftTexts.load()).sendLeft(account, scopes, filesOf) : []))
+}
+
+/** What a project's live notes keep in this browser besides their text: how each is saved, and suggestions that were not sent. */
+const SETTINGS = ["live-mode:", "live-on:", KEPT, "elaborating:unsent-suggestions:"]
+/** A project leaves this device, or a whole account does, and its live notes with it. */
+export async function forgetLiveText(partition: string, projectId?: string): Promise<void> {
+  const start = projectId === undefined ? JSON.stringify([partition]).slice(0, -1) + "," : JSON.stringify([partition, projectId])
+  const mine = (scope: string) => scope.startsWith(start)
+  if (projectId === undefined ? !keptScopes(partition).length : !mayKeepText(start)) return
+  await (await leftTexts.load()).forgetLiveNotes(mine)
+  try {
+    // In a longer key the project's own is a string inside a list.
+    const inside = JSON.stringify(start).slice(1, -1)
+    for (const key of Object.keys(localStorage)) if (SETTINGS.some((name) => key.startsWith(name)) && (key.includes(start) || key.includes(inside))) localStorage.removeItem(key)
+  } catch {
+    // Storage may be blocked; then nothing of it was kept.
+  }
+}

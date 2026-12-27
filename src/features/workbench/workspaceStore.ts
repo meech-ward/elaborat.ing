@@ -1,4 +1,5 @@
 import { FileStoreError, type ConflictCopies, type FileRef, type FileStoreChange, type LocalChange, type ProjectFileStore, type StoredFile } from "@/features/project-storage/fileStore"
+import { subscribeOpenText } from "@/features/project-storage/openText"
 import type { ImageAsset } from "@/features/images/types"
 
 /**
@@ -28,6 +29,10 @@ export interface WorkspaceStore {
   /** `directories` holds every folder, including file/folder ancestors; `folders` only the explicit ones. */
   listEntries(): Promise<{ files: WorkspaceFileRef[]; directories: string[]; folders: string[] }>
   read(path: string, signal?: AbortSignal): Promise<WorkspaceFile>
+  /** Fetches versions of live notes that were announced and not fetched yet, before something works with the saved files. */
+  catchUp?(): Promise<void>
+  /** The file with the text its note shows, for what copies or exports it: live, and with what is typed here and not sent (`openText.ts`). */
+  readNewest?(path: string): Promise<WorkspaceFile>
   /** Stable identity on this device, when the store supports identity-checked writes. */
   fileIdentity?(path: string): Promise<string>
   /** Both versions of a file whose sync conflicts (this device's and the server's), or null when it has none. */
@@ -79,7 +84,7 @@ export const workspacePersistenceKey = (partition: string, projectId: string): s
  */
 export function projectWorkspace(
   store: ProjectFileStore,
-  { afterSave, subscribeSync, beforeRead }: { afterSave: () => void; subscribeSync: (listener: () => void) => () => void; beforeRead?: (path: string, signal?: AbortSignal) => Promise<void> },
+  { afterSave, subscribeSync, beforeRead, catchUp }: { afterSave: () => void; subscribeSync: (listener: () => void) => () => void; catchUp?: () => Promise<void>; beforeRead?: (path: string, signal?: AbortSignal) => Promise<void> },
 ): WorkspaceStore {
   return {
     persistenceKey: workspacePersistenceKey(store.partition, store.projectId),
@@ -126,6 +131,12 @@ export function projectWorkspace(
       const { draftRevision, ...read } = file
       return { ...read, revision: revisionOf(file.revision), ...(draftRevision === undefined ? {} : { draftRevision: revisionOf(draftRevision) }) }
     },
+    catchUp,
+    async readNewest(path) {
+      await catchUp?.()
+      const { draftRevision, ...read } = await store.readNewest(path)
+      return { ...read, revision: revisionOf(read.revision), ...(draftRevision === undefined ? {} : { draftRevision: revisionOf(draftRevision) }) }
+    },
     readConflict: (path) => store.conflictCopies(path),
     fileIdentity: (path) => store.fileIdentity(path),
     async write(path, { content, expectedRevision, expectedIdentity }) {
@@ -151,10 +162,15 @@ export function projectWorkspace(
     subscribe(listener) {
       const local = store.subscribe(listener)
       const synced = subscribeSync(() => listener("files"))
+      const live = subscribeOpenText(workspacePersistenceKey(store.partition, store.projectId), () => listener("unsaved"))
       return () => {
         local()
+        live()
         synced()
       }
     },
   }
 }
+
+/** The same files, each with the text its note shows: for exports and copies. */
+export const newestWorkspace = (client: WorkspaceStore): WorkspaceStore => ({ ...client, read: (path, signal) => client.readNewest?.(path) ?? client.read(path, signal) })

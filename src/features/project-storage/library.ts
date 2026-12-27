@@ -1,6 +1,7 @@
 import { personName } from "@/features/auth/accountName"
 import type { ProjectDatabase } from "./database"
 import { isDirty, type LocalFile, type LocalProject, type Role } from "./model"
+import { forgetLiveText, newestOf, newestTexts } from "./openText"
 import { RemoteError, type MemberRole, type ProjectRemote, type RemoteInvitation, type RemoteProject } from "./remote"
 import { ProjectSync, type SyncOutcome } from "./sync"
 
@@ -205,7 +206,7 @@ export class ProjectLibrary {
         },
       })
       if (project.syncError === "deleted") {
-        deleted.push({ id: project.id, title: project.pendingTitle ?? project.title, unsaved: waiting(files).length })
+        deleted.push({ id: project.id, title: project.pendingTitle ?? project.title, unsaved: (await this.unsent(project.id, files)).length })
         continue
       }
       const assets = project.partial ? new Set(cached.filter(asset => asset.preview).map(asset => asset.id)) : null
@@ -255,28 +256,42 @@ export class ProjectLibrary {
       // Read again with its files: the person may have removed it since, files and all, which is not having nothing unsaved.
       const project = await this.db.transaction(this.partition, "readonly", async (tx) => {
         const current = await tx.getProject(listed.id)
-        return current && waiting(await tx.listFiles(current.id)).length === 0 ? current : null
+        const files = current && await tx.listFiles(current.id)
+        return files && waiting(files).length === 0 ? { ...current, files } : null
       })
-      if (!project) continue
+      if (!project || (await this.unsent(project.id, project.files)).length) continue
       this.removed.set(project.id, { id: project.id, title: project.pendingTitle ?? project.title, unsaved: 0 })
-      await this.sync.forget(project.id)
+      await this.forget(project.id)
     }
   }
 
   /** The files of a deleted project with changes the server never got, as they are on this device, for a download. */
   async unsavedChanges(projectId: string): Promise<Array<{ path: string; content: string }>> {
     const files = await this.db.transaction(this.partition, "readonly", (tx) => tx.listFiles(projectId))
-    return waiting(files).flatMap((file) => {
-      const content = file.draft?.content ?? file.content
-      return content === null ? [] : [{ path: file.path, content }]
+    return (await this.unsent(projectId, files)).flatMap(({ path, content }) => content === null ? [] : [{ path, content }])
+  }
+
+  /** The files with something only this device has, with their text here: changes not sent, and what was typed in a live note. */
+  private async unsent(projectId: string, files: LocalFile[]): Promise<Array<{ path: string; content: string | null }>> {
+    const texts = await newestTexts(JSON.stringify([this.partition, projectId])), changed = new Set(waiting(files))
+    return files.flatMap((file) => {
+      const live = texts && newestOf(file, texts)
+      if (live?.unsaved) return [{ path: file.path, content: live.text }]
+      return changed.has(file) ? [{ path: file.path, content: file.draft?.content ?? file.content }] : []
     })
+  }
+
+  /** Take a project from this device, with what its live notes keep here. */
+  private async forget(projectId: string): Promise<void> {
+    await this.sync.forget(projectId)
+    await forgetLiveText(this.partition, projectId)
   }
 
   /** Remove a project its owner deleted from this device, unsaved changes and all, and stop telling the person about it. */
   async removeDeleted(projectId: string): Promise<void> {
     this.removed.delete(projectId)
     const project = await this.db.transaction(this.partition, "readonly", (tx) => tx.getProject(projectId))
-    if (project?.syncError === "deleted") await this.sync.forget(projectId)
+    if (project?.syncError === "deleted") await this.forget(projectId)
     await this.load()
   }
 
@@ -467,7 +482,7 @@ export class ProjectLibrary {
   async leaveProblem(projectId: string): Promise<string | null> {
     const [project, files] = await this.db.transaction(this.partition, "readonly", async (tx) => [await tx.getProject(projectId), await tx.listFiles(projectId)] as const)
     if (!project) return null
-    const paths = waiting(files).map((file) => file.path)
+    const paths = (await this.unsent(projectId, files)).map((file) => file.path)
     if (paths.length === 0 && project.pendingTitle === null) return null
     const title = project.pendingTitle ?? project.title
     const what = paths.length > 0 ? paths.join(", ") : "its new title"
@@ -489,7 +504,7 @@ export class ProjectLibrary {
       throw error
     }
     this.put(projectId, null)
-    await this.sync.forget(projectId)
+    await this.forget(projectId)
     await this.load()
   }
 
@@ -600,7 +615,7 @@ export class ProjectLibrary {
 
   /** How many of the project's files on this device have changes the server does not have. */
   async unsyncedFiles(projectId: string): Promise<number> {
-    return waiting(await this.db.transaction(this.partition, "readonly", (tx) => tx.listFiles(projectId))).length
+    return (await this.unsent(projectId, await this.db.transaction(this.partition, "readonly", (tx) => tx.listFiles(projectId)))).length
   }
 
   /**
@@ -620,7 +635,7 @@ export class ProjectLibrary {
       }
     }
     this.put(projectId, null)
-    await this.sync.forget(projectId)
+    await this.forget(projectId)
     await this.load()
   }
 
