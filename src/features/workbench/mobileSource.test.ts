@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
 import { SOURCE_TEXT_LIMIT, type SourceCommand, type SourceMeta, type SourceResult } from "../../../shared/sourceContract"
+import { createSourceSession } from "../../../mobile/src/sourceSession"
 import { createSourceBuffer } from "../source/sourceBuffer"
 import { installMobileSource, type MobileSourceDocument } from "./mobileSource"
 
@@ -116,4 +117,92 @@ test("a transient save failure accepts an identical retry", async () => {
   expect(await f.send(save)).toMatchObject({ ok: false, code: "failed" })
   f.ctx.fail = false
   expect(await f.send(save)).toMatchObject({ ok: true })
+})
+
+/** The installed app's own editor of an older shell, with the workbench over the bridge between them, and someone else who types. */
+function phone(start: string) {
+  const host = new EventTarget(), path = "notes/tide.md", href = `/projects/${projectId}/${path}`
+  let text = start, revision = 1
+  const put = (next: string) => { text = next; revision++ }
+  const kept: string[] = []
+  const during = { persist: () => {} }
+  const adapter = installMobileSource(host, () => ({
+    live: true, projectId, path, recoveryKey: "one", identity: 1, editable: true, revision, text, dirty: false,
+    place: () => null,
+    apply(edit) { put(text.slice(0, edit.from) + edit.insert + text.slice(edit.to)); return true },
+    history: () => { put(start); return { start: 0, end: 0 } },
+    async persist() { kept.push(text); during.persist() },
+    save: async () => true, complete: async () => [], advanced: () => {},
+  }), () => href)
+  const origin = "https://app.example.com", journal = new Map<string, unknown>()
+  const session = createSourceSession(origin, "capability", (script) => {
+    const command = JSON.parse(/const command = (.*);\n/.exec(script)![1]) as SourceCommand
+    host.dispatchEvent(new CustomEvent("elaborating:source-command:v1", { detail: { command, reply: (result: SourceResult) => report({ type: "source-result", id: command.id, scope: command.scope, result }) } }))
+  }, () => crypto.randomUUID(), { read: (key) => (journal.get(key) as never) ?? null, write: (key, draft) => void journal.set(key, draft), remove: (key) => void journal.delete(key) })
+  const report = (body: object) => session.receive(`${origin}${href}`, JSON.stringify({ ...body, capability: "capability" }))
+  host.addEventListener("elaborating:source-state:v1", (event) => report({ type: "source-state", state: (event as CustomEvent).detail }))
+  host.dispatchEvent(new Event("elaborating:source-probe:v1"))
+  const rest = () => new Promise((resolve) => setTimeout(resolve, 5))
+  return {
+    session, rest, kept, during,
+    text: () => text,
+    shown: () => session.snapshot().editor!,
+    /** Typed at the phone's own caret, as its input reports it. */
+    async type(words: string) {
+      const { editor } = session.snapshot(), at = editor!.selection.end
+      session.edit(editor!.scope, editor!.generation, editor!.text.slice(0, at) + words + editor!.text.slice(at), { start: at + words.length, end: at + words.length })
+    },
+    caret(at: number) { const { editor } = session.snapshot(); session.edit(editor!.scope, editor!.generation, editor!.text, { start: at, end: at }) },
+    theirs(change: (text: string) => string, heard = true) { put(change(text)); if (heard) adapter.refresh() },
+  }
+}
+
+test("an older app's edits go into a live note beside others' words, whenever those come", async () => {
+  const f = phone("One.\nTwo.\n")
+  f.session.open()
+  await f.rest()
+  f.caret(4)
+  await f.type(" Mine")
+  await f.rest()
+  // Before the phone heard of it, while its edit is stored, and after.
+  f.theirs((text) => `Above.\n${text}`, false)
+  await f.type(" goes")
+  f.during.persist = () => { f.during.persist = () => {}; f.theirs((text) => text.replace("Two.", "Two. Theirs.")) }
+  await f.rest()
+  await f.type(" on.")
+  await f.rest()
+  expect(f.text()).toBe("Above.\nOne. Mine goes on.\nTwo. Theirs.\n")
+  expect(f.shown()).toMatchObject({ text: f.text(), remoteText: null })
+  expect(f.session.snapshot().error).toBeNull()
+  f.theirs((text) => `First.\n${text}`)
+  await f.rest()
+  await f.type(" Still here.")
+  await f.rest()
+  expect(f.text()).toBe("First.\nAbove.\nOne. Mine goes on. Still here.\nTwo. Theirs.\n")
+  expect(f.kept.at(-1)).toBe(f.text())
+})
+test("where someone else changed the same words, the phone shows both and nothing is lost", async () => {
+  const f = phone("One old line.\n")
+  f.session.open()
+  await f.rest()
+  f.theirs((text) => text.replace("old", "newer"), false)
+  const { scope, generation } = f.shown()
+  f.session.edit(scope, generation, "One ancient line.\n")
+  await f.rest()
+  expect(f.text()).toContain("newer")
+  expect(f.shown().text + (f.shown().remoteText ?? "")).toContain("ancient")
+})
+test("Save and Undo with others writing are done, not refused", async () => {
+  const f = phone("One.\n")
+  f.session.open()
+  await f.rest()
+  f.theirs((text) => `${text}Two.\n`, false)
+  f.session.act("save")
+  await f.rest()
+  expect(f.session.snapshot().error).toBeNull()
+  f.theirs((text) => `${text}Three.\n`, false)
+  f.session.act("undo")
+  await f.rest()
+  expect(f.session.snapshot().error).toBeNull()
+  expect(f.shown().text).toBe(f.text())
 })
