@@ -2,8 +2,10 @@ import { Fragment, Slice } from "prosemirror-model";
 import { Transform } from "prosemirror-transform";
 import { linkSegments, relativeLink } from "../workspace/noteLinks";
 import { applySourcePatches, type DocumentSnapshot, type SourcePatch } from "../document";
+import { listsJoined } from "./fluidCommands";
 import { changeOf, islandSources, prepareFluidTransaction, projectFluidSource, type FluidProjection } from "./fluidProjection";
 import { fluidSchema } from "./fluidSchema";
+import { changeTo } from "./nearestForm";
 import { readHtml, type Rich } from "./pasteHtml";
 import { fenced, markdownIn, pasteMarkdown, readMarkdown, type Copied, type Pasted } from "./pasteMarkdown";
 import type { Clip } from "./protocol";
@@ -102,8 +104,11 @@ export async function pasteClip(
 ): Promise<Pasted | null> {
   if (cut) {
     const out = new Transform(projection.doc).deleteRange(cut.from, cut.to);
-    const left = await prepareFluidTransaction(snapshot, projection, out.steps.map((step) => step.toJSON()), undefined, project);
-    const to = out.mapping.map(range.to), at = left.nearest?.(to) ?? to;
+    // Two lists it stood between are one without it, in the same step: each is checked on its own.
+    const lists = listsJoined(projection.doc, out.doc);
+    const { steps } = lists ? changeTo(projection.doc, lists.doc) : out;
+    const left = await prepareFluidTransaction(snapshot, projection, steps.map((step) => step.toJSON()), undefined, project);
+    const gone = out.mapping.map(range.to), to = lists?.mapping.map(gone) ?? gone, at = left.nearest?.(to) ?? to;
     const own = new Set(code);
     rememberCode(own, projection);
     const made = await pasteClip({ ...snapshot, text: left.text }, left.projection, { from: at, to: at }, clip, own, project, place);

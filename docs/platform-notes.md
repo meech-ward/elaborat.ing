@@ -174,6 +174,11 @@ Realtime's own source in `supabase/realtime`.
   [semantic search example](https://supabase.com/docs/guides/functions/examples/semantic-search)
 - **Hosted function limits:** 2 s CPU per request, 256 MB memory, 150 s wall
   clock on Free. [Limits](https://supabase.com/docs/guides/functions/limits)
+  The CPU time is counted for a worker as a whole (`cpu_time_used` in its
+  `shutdown` log). A worker can have several requests at once, and an idle one
+  takes later requests for a minute or more. So a request can find most of it used, and be stopped with a 546 before
+  it has done much. `beforeunload` comes a little before the limit, too late
+  when the work under way takes longer than what is left.
 - **Self-hosted Supabase (Docker)** is a different setup from running your own
   copy on Supabase Cloud, and elaborat.ing doesn't target it yet. There,
   functions default to 150 MB and 60 s with one global `verify_jwt` setting,

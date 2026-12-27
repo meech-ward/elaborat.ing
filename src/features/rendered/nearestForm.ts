@@ -101,10 +101,10 @@ export function textBefore(doc: PMNode, pos: number): string {
   return parent.isTextblock && at ? textIn(parent, at - 1, at) : "";
 }
 
-/** The spaces at `pos` when they start a line of text, where Markdown drops them (`markdownForm`). */
+/** The spaces at `pos` when they start a line of text, or only spaces are before them there: Markdown drops them all (`markdownForm`). */
 export function openingSpaces(doc: PMNode, pos: number): Fragment | null {
   const { parent, parentOffset: at } = doc.resolve(pos);
-  if (!parent.isTextblock || !/^\n?$/.test(textBefore(doc, pos))) return null;
+  if (!parent.isTextblock || !/(?:^|\n)[ \t]*$/.test(textIn(parent, 0, at))) return null;
   const [, spaces] = /^([ \t]+)\S/.exec(textIn(parent, at, parent.content.size)) ?? [];
   return spaces ? parent.content.cut(at, at + spaces.length) : null;
 }

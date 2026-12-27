@@ -362,6 +362,23 @@ test.describe("in a note", () => {
     await expect(refused(page)).toHaveCount(0)
   })
 
+  test("a click beside a component's number puts the caret in its field, and the note goes on taking text", async ({ page }) => {
+    await show(page, "One\n\n<Counter initial={7} />\n\nEnd\n")
+    const counter = frameOf(page).locator(".ProseMirror > [data-fluid-object]"), field = counter.locator("input")
+    for (const [index, side] of (["middle", "right"] as const).entries()) {
+      const box = (await counter.boundingBox())!, at = (await field.boundingBox())!
+      await page.mouse.click(side === "middle" ? box.x + box.width / 2 : box.x + box.width - 20, at.y + at.height / 2)
+      await expect(field).toBeFocused()
+      await page.keyboard.type("5")
+      await expect(field).toHaveValue(`7${"5".repeat(index + 1)}`)
+      await page.waitForTimeout(600)
+    }
+    await clickAt(page, "End", 2)
+    await page.keyboard.type("x")
+    await expect.poll(() => source(page)).toBe("One\n\n<Counter initial={755} />\n\nEnxd\n")
+    await expect(page.getByText(/^Preview failed/)).toHaveCount(0)
+  })
+
   test("a click in the words of a link in a table's cell puts the caret there, and a double-click takes the word", async ({ page }) => {
     const table = (name: string, address: string) => `Words.\n\n| Site | More |\n| - | - |\n| [${name}](https://example.com) | x |\n| ${address} | y |\n`
     await show(page, table("the long words", "https://example.com/path"))
@@ -453,6 +470,8 @@ test.describe("in a note", () => {
 
 test.describe("in the app", () => {
   test.describe.configure({ timeout: 60_000 })
+  // In WebKit, requests pass the fake server by once a service worker has the page.
+  test.use({ serviceWorkers: "block" })
   const NOTE = `# Title\n\n${TABLE}\n`
 
   async function open(page: Page, viewer = false, note = NOTE) {

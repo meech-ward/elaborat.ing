@@ -1,7 +1,8 @@
 import { Plugin, TextSelection } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
-import { AddMarkStep } from "prosemirror-transform";
-import { linkRange, typedDestination, type LinkRange } from "../features/rendered/linkRange";
+import { AddMarkStep, RemoveMarkStep } from "prosemirror-transform";
+import { fluidSchema } from "../features/rendered/fluidSchema";
+import { linkableWords, linkRange, typedDestination, type LinkRange } from "../features/rendered/linkRange";
 import { mapReadingAnchor, readingAnchor } from "./readingPosition";
 
 /**
@@ -164,7 +165,7 @@ export function showLinkActions(view: EditorView, link: HTMLAnchorElement, y: nu
     panel.append(button);
   };
   offer("Open link", open);
-  if (range) offer("Edit link", () => editLink(view, range, before, link));
+  if (range) offer("Edit link", () => editLink(view, range));
 
   // A link that wraps has a box on each line: the one clicked.
   const lines = [...link.getClientRects()];
@@ -236,17 +237,56 @@ export function isDestination(value: string): boolean {
   }
 }
 
+type Words = { from: number; to: number };
+
+/** Make `words` one link to what a person gave as its address. False when that is none. The caret goes after it, to write on. */
+export function linkWords(view: EditorView, { from, to }: Words, typed: string): boolean {
+  const next = typedDestination(typed);
+  if (!next || !isDestination(next.href)) return false;
+  const { doc, tr } = view.state;
+  const there = linkRange(doc, from + 1);
+  const title = there?.from === from && there.to === to ? there.mark.attrs.title : null;
+  // One step, also over links there are: `addMark` would take those off first. An undo step of its own, as a paste is.
+  tr.step(new AddMarkStep(from, to, fluidSchema.marks.link.create({ href: next.href, title })));
+  view.dispatch(tr.setSelection(TextSelection.create(tr.doc, to)).setMeta("uiEvent", "paste").scrollIntoView());
+  return true;
+}
+
+/**
+ * What Command+K (Ctrl+K) is for in a note's text: a link for the words
+ * selected, or another address for the link that they or the caret are in.
+ * False where there is nothing to link, and the app has the key.
+ */
+export function linkFromKeyboard(view: EditorView): boolean {
+  const { doc, selection } = view.state;
+  if (!(selection instanceof TextSelection)) return false;
+  const { from, to, empty } = selection;
+  const link = linkRange(doc, empty ? from : from + 1);
+  if (link && (empty ? from > link.from && from < link.to : to <= link.to)) editLink(view, link);
+  else {
+    const words = linkableWords(doc, from, to);
+    if (!words) return false;
+    editLink(view, words);
+  }
+  return true;
+}
+
 /**
  * Change where a link goes, keeping its words, formatting and title as
  * written. A link whose text is its address gets the new address as its text.
+ * Words that are no link yet become one.
  */
-function editLink(view: EditorView, range: LinkRange, before: EditorView["state"]["doc"], link: HTMLAnchorElement) {
-  const { mark, address } = range;
-  const href = String(mark.attrs.href);
+function editLink(view: EditorView, range: LinkRange | Words) {
+  // Opened with the key, which the actions do not hear: left there, they would take the dialog's Escape.
+  dismiss?.();
+  const before = view.state.doc;
+  const { mark, address } = "mark" in range ? range : { mark: null, address: false };
+  const href = String(mark?.attrs.href ?? "");
   const words = before.textBetween(range.from, range.to);
+  const title = mark ? "Edit link" : "Add link";
   const dialog = document.createElement("dialog");
   dialog.className = "document-link-editor";
-  dialog.setAttribute("aria-label", "Edit link");
+  dialog.setAttribute("aria-label", title);
   const label = document.createElement("label");
   label.textContent = address ? "Address" : "Link destination";
   const input = document.createElement("input");
@@ -290,18 +330,31 @@ function editLink(view: EditorView, range: LinkRange, before: EditorView["state"
     control.addEventListener("click", action);
     actions.append(control);
   };
+  /** The link, or the words for one, in the note as it is now. */
+  const placeNow = (): Words | null => {
+    const { doc } = view.state;
+    if (doc === before) return range;
+    const at = (position: number) => mapReadingAnchor(readingAnchor(before, position), doc);
+    if (!mark) return linkableWords(doc, at(range.from + 1) - 1, at(range.to - 1) + 1);
+    const link = linkRange(doc, at(range.from + 1));
+    return link?.mark.eq(mark) ? link : null;
+  };
   const apply = () => {
     // Left as it was: how it would read, typed anew, does not matter.
-    if (input.value === opened) return close();
+    if (mark && input.value === opened) return close();
     const typed = input.value.trim();
     const next = typedDestination(typed);
     if (!isDestination(next?.href ?? typed)) return refuse("Enter a file path, heading, email link or web address.");
     // The note may have changed since, for example by an agent's edit: the link is where it moved to.
     const { doc, tr } = view.state;
-    const now = doc === before ? range : linkRange(doc, mapReadingAnchor(readingAnchor(before, range.from + 1), doc));
-    if (!view.editable || !now?.mark.eq(mark) || doc.textBetween(now.from, now.to) !== words)
-      return refuse("The note changed. Close this and choose the link again.");
+    const now = placeNow();
+    if (!view.editable || !now || doc.textBetween(now.from, now.to) !== words)
+      return refuse(`The note changed. Close this and ${mark ? "choose the link" : "select the words"} again.`);
     if (!next) return refuse("Enter each email address in full, such as me@example.com, with a comma between two.");
+    if (!mark) {
+      linkWords(view, now, typed);
+      return close();
+    }
     const text = address ? next.text : words;
     const changed = mark.type.create({ href: next.href, title: mark.attrs.title });
     if (address && text !== words) {
@@ -312,6 +365,13 @@ function editLink(view: EditorView, range: LinkRange, before: EditorView["state"
     }
     close();
   };
+  // An address is a link by itself in Markdown: there is no taking the link off.
+  if (mark && !address) button("Remove link", () => {
+    const now = placeNow();
+    if (!view.editable || !now) return refuse("The note changed. Close this and choose the link again.");
+    view.dispatch(view.state.tr.step(new RemoveMarkStep(now.from, now.to, mark)).setMeta("uiEvent", "paste"));
+    close();
+  });
   button("Cancel", close);
   button("Apply link", apply);
   // Forms are forbidden by the frame's sandbox.
@@ -340,7 +400,8 @@ function editLink(view: EditorView, range: LinkRange, before: EditorView["state"
   // frame's middle, and the frame grows to hold it, also as a message makes it taller.
   const hold = () => {
     if (!dialog.isConnected) return;
-    const top = link.isConnected ? Math.round(link.getBoundingClientRect().bottom + GAP) : parseFloat(dialog.style.marginTop);
+    const now = placeNow();
+    const top = now ? Math.round(view.coordsAtPos(now.to, -1).bottom + GAP) : parseFloat(dialog.style.marginTop);
     dialog.style.marginTop = `${top}px`;
     if (dialog.open) document.body.style.minHeight = `${top + dialog.offsetHeight + GAP}px`;
   };

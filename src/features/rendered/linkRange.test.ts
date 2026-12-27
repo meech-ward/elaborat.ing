@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test"
-import { AddMarkStep, Transform } from "prosemirror-transform"
+import { AddMarkStep, RemoveMarkStep, Transform } from "prosemirror-transform"
 import { prepareFluidTransaction, projectFluidSource, type FluidProjection } from "./fluidProjection"
 import { fluidSchema as schema } from "./fluidSchema"
-import { addressHref, linkRange, typedDestination } from "./linkRange"
+import { addressHref, isAddress, linkableWords, linkRange, typedDestination } from "./linkRange"
 
 const link = (href: string, title: string | null = null) => schema.marks.link.create({ href, title })
 const paragraph = (...content: ReturnType<typeof schema.node>[]) => schema.node("doc", null, [schema.node("paragraph", null, content)])
@@ -35,6 +35,64 @@ test("a link that goes on past what could be changed here is not found: code, a 
   expect(linkRange(pictured, 2)).toBeNull()
   // A line break after a link, before other words, is not in it.
   expect(linkRange(paragraph(schema.text("two", [mark]), schema.node("hard_break"), schema.text("lines")), 2)).not.toBeNull()
+})
+
+test("the words that can become one link: in one block, without the spaces at their ends, and with no code, picture or line break", () => {
+  const strong = schema.marks.strong.create()
+  const doc = schema.node("doc", null, [
+    schema.node("paragraph", null, [schema.text("Read "), schema.text("the plan", [strong]), schema.text(" today "), schema.text("npm", [schema.marks.code.create()]), schema.node("hard_break"), schema.text("now")]),
+    schema.node("paragraph", null, [schema.text("Below")]),
+  ])
+  const words = (from: number, to: number) => linkableWords(doc, from, to)
+  expect(words(5, 20)).toEqual({ from: 6, to: 20, text: "the plan today" })
+  expect(words(6, 21)).toEqual({ from: 6, to: 20, text: "the plan today" })
+  expect(words(10, 12)).toEqual({ from: 10, to: 12, text: "pl" })
+  expect(words(6, 6)).toBeNull()
+  expect(words(20, 21)).toBeNull() // A space.
+  expect(words(6, 23)).toBeNull() // Some of the code.
+  expect(words(25, 28)).toEqual({ from: 25, to: 28, text: "now" })
+  expect(words(24, 28)).toBeNull() // The line break.
+  expect(words(6, doc.content.size - 1)).toBeNull() // Two paragraphs.
+})
+
+test("an address pasted over words is a link for them, and other text is not", () => {
+  for (const address of ["https://example.com/a?b=(c)#d", "http://localhost:3000", "www.example.com", "mailto:me@example.com"]) expect(isAddress(address)).toBe(true)
+  for (const text of ["", "https://", "see https://example.com", "https://example.com and more", "example.com", "me@example.com", "notes/plan.md", "javascript:alert(1)"]) expect(isAddress(text)).toBe(false)
+})
+
+test.each([
+  ["See the plan here.\n", "the plan", "See [the plan](x.md) here.\n"],
+  ["# My plan today\n", "plan", "# My [plan](x.md) today\n"],
+  ["- one\n- two words\n", "two words", "- one\n- [two words](x.md)\n"],
+  ["> - [ ] do this thing\n", "this thing", "> - [ ] do [this thing](x.md)\n"],
+  ["Some **bold** words here.\n", "bold words", "Some [**bold** words](x.md) here.\n"],
+  ["Some **bold words** here.\n", "words", "Some **bold [words](x.md)** here.\n"],
+  ["An [x] or a ]b here.\n", "[x] or a ]b", "An [\\[x\\] or a \\]b](x.md) here.\n"],
+  ["One line\nand the next one.\n", "line\nand", "One [line\nand](x.md) the next one.\n"],
+  // Over links there are: one link for all the words, and a whole link's title stays.
+  ["A [link](y.md) and more.\n", "link and more", "A [link and more](x.md).\n"],
+  ['A [link](y.md "T") and more.\n', "link", 'A [link](x.md "T") and more.\n'],
+  ["A [long link](y.md) and more.\n", "long", "A [long](x.md)[ link](y.md) and more.\n"],
+])("words of %j become a link, and only they change", async (text, words, expected) => {
+  for (const format of ["md", "mdx"] as const) {
+    const projection = await projectFluidSource(text, format)
+    let from = -1
+    projection.doc.descendants((node, pos) => {
+      if (from < 0 && node.isTextblock && node.textContent.includes(words)) from = pos + 1 + node.textContent.indexOf(words)
+    })
+    const range = linkableWords(projection.doc, from, from + words.length)!
+    const there = linkRange(projection.doc, range.from + 1)
+    const step = new AddMarkStep(range.from, range.to, link("x.md", there?.to === range.to ? there.mark.attrs.title : null))
+    expect((await prepareFluidTransaction({ text, format, revision: 0 }, projection, [step.toJSON()])).text).toBe(expected)
+  }
+})
+
+test("a link taken off leaves its words with their formatting", async () => {
+  const text = 'A [some **bold** link](x.md "T") and [more](y.md).\n'
+  const projection = await projectFluidSource(text, "mdx")
+  const { from, to, mark } = linkRange(projection.doc, 5)!
+  const written = await prepareFluidTransaction({ text, format: "mdx", revision: 0 }, projection, [new RemoveMarkStep(from, to, mark).toJSON()])
+  expect(written.text).toBe("A some **bold** link and [more](y.md).\n")
 })
 
 test("an address goes where Markdown takes it", () => {

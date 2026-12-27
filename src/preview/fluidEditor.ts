@@ -23,7 +23,7 @@ import {
   wrapInList,
 } from "prosemirror-schema-list";
 import { DOMParser, DOMSerializer, Fragment, Mark, Slice, type Node as PMNode, type ParseOptions } from "prosemirror-model";
-import { dropPoint, ReplaceStep, Step, Transform, type Mapping } from "prosemirror-transform";
+import { dropPoint, Mapping, ReplaceStep, Step, Transform } from "prosemirror-transform";
 import { dropCursor } from "prosemirror-dropcursor";
 import { fluidSchema } from "../features/rendered/fluidSchema";
 import {
@@ -61,6 +61,8 @@ import { opensFormatting } from "../features/document/formattingMarks";
 import { textBeside } from "./blankClick";
 import { shownIn } from "./copyHtml";
 import { copiedText } from "../features/rendered/copyMarkdown";
+import { isAddress, linkableWords } from "../features/rendered/linkRange";
+import { linkWords } from "./linkActions";
 import { changeTo, openingSpaces, rebaseSteps, textBefore } from "../features/rendered/nearestForm";
 import type { DocumentFormat } from "../features/document";
 import type {
@@ -568,6 +570,14 @@ const OWN_PRESS = "button,input,select,textarea,[data-authoring-from],.task-list
 
 /** Words the document has no more: the caret was `start` letters into them, or in a field of the block that ends at `at` in `doc`. */
 export type LostWords = { text: string; start: number; doc: PMNode; at: number };
+/** Whether an element an event names can be asked anything: one of another page cannot, nor even be tested, in Firefox. */
+const isOfThisPage = (target: EventTarget | null) => {
+  try {
+    return target === null || target instanceof Node;
+  } catch {
+    return false;
+  }
+};
 
 /** One persistent source-derived view. No history plugin, serializer, or IO. */
 export class FluidEditor {
@@ -958,6 +968,14 @@ export class FluidEditor {
           view.dispatch(view.state.tr.insertText(text).scrollIntoView());
           return true;
         },
+        // A drag that leaves the frame leaves for an element of the app, and
+        // Firefox lets nothing be asked of it: the drop cursor would fail.
+        dragleave: (view, event) => {
+          if (isOfThisPage(event.relatedTarget)) return false;
+          event.stopImmediatePropagation();
+          view.dom.dispatchEvent(new DragEvent("dragleave"));
+          return true;
+        },
         keyup: (_view, event) => {
           if (event.key === "Shift") this.shift = false;
           return false;
@@ -983,6 +1001,7 @@ export class FluidEditor {
           else if (clip) this.asked.typed += clip.text.replace(/\r\n?/g, "\n");
           return true;
         }
+        if (clip && this.links(clip)) return true;
         if (clip && !goesAsTyped(slice, clip, view.state.selection.$from.marks())) {
           this.paste(clip);
           return true;
@@ -1223,11 +1242,8 @@ export class FluidEditor {
     if (keys !== null) this.type(keys);
     const next = this.asked ? undefined : this.later.shift();
     if (!next) return;
-    if (!("direction" in next.then)) {
-      this.paste(next.then, next.typed);
-      return;
-    }
-    this.history(next.then);
+    if ("direction" in next.then) this.history(next.then);
+    else if (!this.links(next.then)) return this.paste(next.then, next.typed);
     if (this.asked) this.asked.typed = next.typed;
     else {
       this.kept = next.typed;
@@ -1296,8 +1312,8 @@ export class FluidEditor {
             // Keep its native mouse/keyboard selection out of atom selection.
             "button,input,select,textarea,[data-authoring-from],.document-code",
           ) ||
-            // A click beside a component's text or in a table's cell is for that text.
-            (event instanceof MouseEvent && event.button === 0 && textBeside(target, event.clientX, event.clientY) !== null));
+            // A click beside a component's text or in a table's cell is for that text. A drag from there is the object's.
+            (event instanceof MouseEvent && !(event instanceof DragEvent) && event.button === 0 && textBeside(target, event.clientX, event.clientY) !== null));
       },
       // A caret pressed into an object is the object's own. One a key put there (in
       // Firefox, Home on a line that starts with an object) would type nothing:
@@ -1912,9 +1928,12 @@ export class FluidEditor {
       next = redone.docs[at];
       mapping = redone.mapping(at);
     } else {
-      // An edit made since no longer applies there (rare): the document alone is taken.
-      this.queue = [];
-      mapping = changeTo(state.doc, doc).mapping;
+      // An edit made since has no place there, as a letter typed between two
+      // spaces that went: what is on screen goes to the parent as one edit.
+      const before = mapSelection(this.queue[0].before, changeTo(sent, doc).mapping);
+      this.queue = [{ ...this.queue.at(-1)!, steps: changeTo(doc, state.doc).steps.map((step) => step.toJSON()), before, doc: state.doc }];
+      next = state.doc;
+      mapping = new Mapping();
     }
     const tr = state.tr.setMeta("nearest", true);
     for (const step of changeTo(state.doc, next).steps) tr.step(step);
@@ -1978,6 +1997,18 @@ export class FluidEditor {
     this.asked = { pos, sent: false, typed: "", component: path === undefined ? { element } : { element, path } };
     this.group++;
     this.flush();
+  }
+
+  /**
+   * An address pasted over words makes them a link to it. With Shift it takes
+   * their place, as it does when they are an address too. True when it did.
+   */
+  private links({ text, plain }: Clip): boolean {
+    const { doc, selection } = this.view.state;
+    const address = text.trim();
+    if (plain || !(selection instanceof TextSelection) || !isAddress(address)) return false;
+    const words = linkableWords(doc, selection.from, selection.to);
+    return words !== null && !isAddress(words.text) && linkWords(this.view, words, address);
   }
 
   /**

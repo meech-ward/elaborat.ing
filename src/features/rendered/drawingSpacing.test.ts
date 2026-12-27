@@ -92,7 +92,7 @@ test('a compact CRLF gap owns only the final line break when it is typed into or
   const position = projection.mapping.roots[1].pos + 1
   const tr = new Transform(projection.doc).insert(position, projection.doc.type.schema.text('Typed.'))
   const next = await prepareFluidTransaction({ text: note, format: 'mdx', revision: 0 }, projection, tr.steps.map(step => step.toJSON()))
-  expect(next.text).toBe(`${drawing}\r\n\r\nTyped.\n\n${paragraph}\r\n`)
+  expect(next.text).toBe(`${drawing}\r\n\r\nTyped.\r\n\r\n${paragraph}\r\n`)
   const state = EditorState.create({ doc: projection.doc, selection: TextSelection.create(projection.doc, position) })
   let deletion: Transaction | undefined
   baseKeymap.Backspace(state, tr => { deletion = tr })

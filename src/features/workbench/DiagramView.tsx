@@ -11,6 +11,7 @@ import type { ConflictChoice, ConflictResolution } from "@/features/project-stor
 import { SourceEditor, type SourceEditorApi } from "@/features/source";
 import { d2ErrorLines } from "@/features/structured/d2ErrorLines";
 import { compileD2Diagram } from "@/features/structured/compiler";
+import { conflictNotes, diagramNotes } from "@/features/structured/diagramNotes";
 import { diagramSidecarText } from "@/features/structured/diagramPersistence";
 import { changedGeneratedLabels, isNodeLabel, synchronizeLabels, type LabelEdit } from "@/features/structured/labelSync";
 import {
@@ -776,7 +777,7 @@ export function DiagramView({
 
   const duplicateKey = commandShortcut("D", isApplePlatform());
   const errors = diagnostics.filter((entry) => entry.severity === "error");
-  const warnings = diagnostics.filter((entry) => entry.severity !== "error");
+  const notes = diagramNotes(diagnostics);
   // In Split the canvas is view-only while the code does not compile.
   const canvasViewOnly = Boolean(readOnly) || (view === "split" && errors.length > 0);
 
@@ -827,25 +828,18 @@ export function DiagramView({
           <p className="mt-1">The last valid canvas is kept, and saved files are untouched.</p>
         </Banner>
       )}
-      {warnings.length > 0 && (
+      {notes.length > 0 && (
         <Banner className="mt-2">
-          {warnings.map((entry, index) => (
-            <p key={index} className="font-mono text-xs">
-              [{entry.code}] {entry.message}
-            </p>
+          {notes.map((note) => (
+            <p key={note}>{note}</p>
           ))}
         </Banner>
       )}
       {conflicts.length > 0 && (
         <Banner role="alert" className="mt-2">
-          <p className="font-medium">Where the code and your canvas changes disagree, your version was kept:</p>
-          <ul className="mt-1 list-disc pl-5 font-mono text-xs">
-            {conflicts.map((entry, index) => (
-              <li key={index}>
-                {entry.elementId} ({entry.kind}): {entry.message}
-              </li>
-            ))}
-          </ul>
+          {conflictNotes(conflicts).map((note) => (
+            <p key={note}>{note}</p>
+          ))}
           <p className="mt-1">Reset layout takes the generated version instead.</p>
         </Banner>
       )}

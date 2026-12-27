@@ -31,6 +31,26 @@ test("an edit shows Save and the tree row's dot, and saving hides them and write
   await expect.poll(() => fake.server.content(id, "a.md")).toContain("More.")
 })
 
+test("a save whose request gets no answer is sent again within seconds, without anyone's help", async ({ page }) => {
+  const fake = await fakeSupabase(page)
+  const id = crypto.randomUUID()
+  const remote = fake.server.remote(person.id)
+  await remote.createProject(id, "Notes")
+  await remote.saveFiles(id, crypto.randomUUID(), [{ op: "put", path: "a.md", content: "# A\n" }])
+  await signedIn(page)
+  await page.goto(new URL(`projects/${id}/a.md`, APP_URL).href)
+  const status = page.getByRole("status")
+  await expect(status.filter({ hasText: "Synced" })).toBeVisible({ timeout: 15_000 })
+  await page.route("**/rest/v1/rpc/save_files", (route) => route.abort("connectionreset"), { times: 1 })
+  await page.locator(".monaco-editor:visible .view-lines").first().click()
+  await page.keyboard.press("ControlOrMeta+End")
+  await page.keyboard.type("More.")
+  await page.getByRole("button", { name: "Save", exact: true }).click()
+  await expect(status.filter({ hasText: "waiting to sync" })).toBeVisible()
+  await expect.poll(() => fake.server.content(id, "a.md"), { timeout: 15_000 }).toContain("More.")
+  await expect(status.filter({ hasText: "Synced" })).toBeVisible()
+})
+
 // Full storage, or a browser that refuses it, must not look like a saved edit:
 // the message stays until the edits are on the device.
 for (const path of ["a.md", "sketch.excalidraw"]) {

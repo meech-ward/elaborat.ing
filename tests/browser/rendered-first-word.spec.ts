@@ -116,3 +116,27 @@ test("another first word typed before the note has answered keeps the space, and
   }
   expectNoErrors(errors)
 })
+
+test("a space typed first in place of a line's first word keeps the word typed after it whole, and the space before the next", async ({ page }) => {
+  const errors = await openHarness(page)
+  const editor = frameOf(page).locator(".ProseMirror")
+  // The next letters before the note has taken the space, and after.
+  for (const wait of [false, true]) {
+    await load(page, "Budget review\n\nEnd\n", "mdx", "Budget")
+    const at = await pointIn(page, editor.locator("p").first(), 6)
+    await page.mouse.click(at.x - 1, at.y)
+    await press(page, "Shift+ArrowLeft", 6)
+    if (!wait) await page.evaluate(() => { window.transactionGate.enabled = true })
+    await page.keyboard.type(" ")
+    if (wait) await settled(page)
+    else await expect.poll(() => page.evaluate(() => window.transactionGate.held.length)).toBeGreaterThan(0)
+    await page.keyboard.type("Plan")
+    if (!wait) await releaseTransactions(page)
+    // Markdown shows none of the spaces a line starts with.
+    await expect.poll(() => source(page)).toMatch(/^ *Plan review\n\nEnd\n$/)
+    await settled(page)
+    await page.keyboard.type("s")
+    await expect.poll(() => source(page)).toMatch(/^ *Plans review\n\nEnd\n$/)
+  }
+  expectNoErrors(errors)
+})

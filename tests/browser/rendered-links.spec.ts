@@ -2,7 +2,7 @@ import type { Locator } from "@playwright/test"
 import AxeBuilder from "./axe.ts"
 import { expect, test, type Page } from "./fixtures.ts"
 import { fakeSupabase, person, quiet, signedIn } from "./fake-supabase.ts"
-import { clickAt, expectNoErrors, frameOf as harnessFrame, load, openHarness, paragraph, point, pointIn, press, selection, settled, source } from "./rendered-support.ts"
+import { clickAt, expectNoErrors, frameOf as harnessFrame, load, openHarness, paragraph, pasteText, point, pointIn, press, selection, settled, source } from "./rendered-support.ts"
 import { APP_URL } from "./urls.ts"
 import { showView } from "./views.ts"
 
@@ -275,6 +275,90 @@ test.describe("writing in and around a link", () => {
     await expect.poll(() => source(page)).toBe("Plain and [linked words](other.md) in this.\n")
   })
 
+  test("an address pasted over words links them, and typing goes on after them", async ({ page }) => {
+    const editor = harnessFrame(page).locator(".ProseMirror")
+    const over = async (text: string, words: string, address: string) => {
+      const paragraph = harnessFrame(page).locator(".ProseMirror p").filter({ hasText: words }).first()
+      const start = (await paragraph.textContent())!.indexOf(words)
+      const [from, to] = [await pointIn(page, paragraph, start), await pointIn(page, paragraph, start + words.length)]
+      await page.mouse.move(from.x, from.y)
+      await page.mouse.down()
+      await page.mouse.move(to.x, to.y, { steps: 4 })
+      await page.mouse.up()
+      await expect.poll(async () => (await selection(page)).text).toBe(words)
+      await pasteText(editor, address)
+      await page.keyboard.type(text)
+      await settled(page)
+    }
+    await load(page, "First words.\n\nRead the plan today.\n", "md", "First words.")
+    await over("!", "the plan", "https://example.com/plan")
+    await expect.poll(() => source(page)).toBe("First words.\n\nRead [the plan](https://example.com/plan)! today.\n")
+
+    // Another address for a link, over its words. Its title stays.
+    await load(page, 'Next words.\n\nRead [the plan](old.md "Ours") today.\n', "md", "Next words.")
+    await over("", "the plan", " https://example.com/new \n")
+    await expect.poll(() => source(page)).toBe('Next words.\n\nRead [the plan](https://example.com/new "Ours") today.\n')
+
+    // Over an address the new one takes its place, and so does other text over words.
+    await load(page, "Then words.\n\nSee https://example.com/old today.\n", "md", "Then words.")
+    await over("", "https://example.com/old", "https://example.com/new")
+    await expect.poll(() => source(page)).toBe("Then words.\n\nSee https://example.com/new today.\n")
+    await over("", "today", "example.com tomorrow")
+    await expect.poll(() => source(page)).toBe("Then words.\n\nSee https://example.com/new example.com tomorrow.\n")
+
+    // With Shift it goes in as text, in the words' place.
+    await load(page, "Last words.\n\nRead the plan today.\n", "md", "Last words.")
+    await clickAt(page, "Read the plan", "Read ".length)
+    await press(page, "Shift+ArrowRight", "the plan".length)
+    await page.keyboard.down("Shift")
+    await pasteText(editor, "https://example.com/plan")
+    await page.keyboard.up("Shift")
+    await expect.poll(() => source(page)).toBe("Last words.\n\nRead https://example.com/plan today.\n")
+  })
+
+  test("Command+K or Ctrl+K links the words selected, changes the link the caret is in, and can take it off", async ({ page, appErrors }) => {
+    const frame = harnessFrame(page)
+    await load(page, "First words.\n\nRead the plan today.\n", "mdx", "First words.")
+    await clickAt(page, "Read the plan", "Read ".length)
+    await press(page, "Shift+ArrowRight", "the plan ".length)
+    await page.keyboard.press("ControlOrMeta+k")
+    const add = frame.getByRole("dialog", { name: "Add link" })
+    await expect(add.getByLabel("Link destination")).toBeFocused()
+    await expect(add.getByLabel("Link destination")).toHaveValue("")
+    await expect(add.getByRole("button")).toHaveText(["Cancel", "Apply link"])
+    // The key again, as when it is held down, opens nothing else.
+    await page.keyboard.press("ControlOrMeta+k")
+    appErrors.expect("Enter a file path, heading, email link or web address.")
+    await page.keyboard.press("Enter")
+    await expect(add.getByRole("alert")).toHaveText("Enter a file path, heading, email link or web address.")
+    await page.keyboard.type("example.com/plan")
+    await page.keyboard.press("Enter")
+    await page.keyboard.type("!")
+    await expect(add).toHaveCount(0)
+    await expect.poll(() => source(page)).toBe("First words.\n\nRead [the plan](https://example.com/plan)! today.\n")
+
+    // The actions that the click offered make way, or they would take the dialog's Escape.
+    await clickAt(page, "Read the plan", "Read the".length)
+    await expect(actions(page)).toBeVisible()
+    await page.keyboard.press("ControlOrMeta+k")
+    await expect(actions(page)).toHaveCount(0)
+    const edit = frame.getByRole("dialog", { name: "Edit link" })
+    await expect(edit.getByLabel("Link destination")).toHaveValue("https://example.com/plan")
+    await expect(edit.getByRole("button")).toHaveText(["Remove link", "Cancel", "Apply link"])
+    await edit.getByRole("button", { name: "Remove link" }).click()
+    await expect(edit).toHaveCount(0)
+    await page.keyboard.type("XY")
+    await expect.poll(() => source(page)).toBe("First words.\n\nRead theXY plan! today.\n")
+
+    // An address is a link by itself: it can go elsewhere, and be no plain text.
+    await load(page, "Next words.\n\nSee https://example.com today.\n", "md", "Next words.")
+    await clickAt(page, "See https", "See https".length)
+    await page.keyboard.press("ControlOrMeta+k")
+    await expect(edit.getByRole("button")).toHaveText(["Cancel", "Apply link"])
+    await page.keyboard.press("Escape")
+    await expect(edit).toHaveCount(0)
+  })
+
   test("on a phone's width the actions in dense text cover no other link", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 800 })
     const plain = "Some plain words to fill these lines with. ".repeat(12).trim()
@@ -381,6 +465,43 @@ test.describe("in a project", () => {
     await link.click()
     await actions(page).getByRole("button", { name: "Open link" }).click()
     await expect(page.getByRole("tab", { name: "a new place.md" })).toHaveAttribute("aria-selected", "true")
+  })
+
+  test("a link made with the keyboard or a paste is one step to undo, and without words the key opens the app's commands", async ({ page }) => {
+    const { fake, id } = await openNote(page, { note: "# Links\n\nKeep [my](other.md) words in this note.\n" })
+    const editor = frameOf(page).locator(".ProseMirror")
+    const words = () => frameOf(page).getByRole("link", { name: "words", exact: true })
+    const clickIn = async (text: string, offset: number, clickCount = 1) => {
+      const at = await point(page, text, offset, `${FRAME}:visible`)
+      await page.mouse.click(at.x, at.y, { clickCount })
+    }
+    await clickIn("Keep my words", "Keep my wo".length, 2)
+    await page.keyboard.press("ControlOrMeta+k")
+    await page.keyboard.type("a new place.md")
+    await page.keyboard.press("Enter")
+    await expect(words()).toHaveAttribute("href", "a new place.md")
+    await page.keyboard.type(" here")
+    await expect(editor).toContainText("words here in this note")
+    await page.keyboard.press("ControlOrMeta+z")
+    await expect(editor).not.toContainText("here")
+    await expect(words()).toHaveAttribute("href", "a new place.md")
+    await page.keyboard.press("ControlOrMeta+z")
+    await expect(words()).toHaveCount(0)
+
+    await clickIn("Keep my words", "Keep my wo".length, 2)
+    await pasteText(editor, "https://example.com/a")
+    await expect(words()).toHaveAttribute("href", "https://example.com/a")
+    await page.keyboard.press("ControlOrMeta+z")
+    await expect(words()).toHaveCount(0)
+    await page.keyboard.press("ControlOrMeta+Shift+z")
+    await expect(words()).toHaveAttribute("href", "https://example.com/a")
+    await page.getByRole("button", { name: "Save", exact: true }).click()
+    await expect.poll(() => fake.server.content(id, "note.md")).toBe("# Links\n\nKeep [my](other.md) [words](https://example.com/a) in this note.\n")
+
+    await clickIn("in this note", "in th".length)
+    await page.keyboard.press("ControlOrMeta+k")
+    await expect(page.getByRole("dialog", { name: "Commands" }).getByLabel("Search commands")).toBeFocused()
+    await expect(frameOf(page).getByRole("dialog")).toHaveCount(0)
   })
 
   test("a link moved by an agent's edit while its dialog is open is still the one changed", async ({ page }) => {

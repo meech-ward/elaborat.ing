@@ -38,7 +38,7 @@ import { createPortal, flushSync } from "react-dom";
 import { captureSourceDrafts, finishSourceDraftRender, placeIn, queueComponentValueEdit, queueRangeEdit, sendOpenField, sendTouchedField, setSourceDraftContext, settleSourceDraft, sourceDraftsBusy, takeTurnsWith, takenText, type DraftRegion } from './sourceDrafts';
 import { historyKey, holdKeyboard, leaveForHistory, returnFromHistory } from './fieldHistory';
 import { FluidEditor, sameWords, type LostWords } from "./fluidEditor";
-import { linkClicks, opensAtOnce, showLinkActions } from "./linkActions";
+import { linkClicks, linkFromKeyboard, opensAtOnce, showLinkActions } from "./linkActions";
 import { headingFor, linkedId } from "../features/workspace/headingNames";
 import { clickToWrite } from "./blankClick";
 import { typeIn, typeInPlugin, type TypeIn } from "./typeIn";
@@ -301,6 +301,9 @@ window.addEventListener(
     if (key === 's' && !event.isTrusted) return;
     event.preventDefault();
     event.stopPropagation();
+    // In the note's text this key is for a link, where there can be one. Held down, it comes again in the link's dialog.
+    if (key === "k" && event.target instanceof Element && (event.target.closest(".document-link-editor") ||
+      (fluidEditor?.takesText && event.target === fluidEditor.view.dom && linkFromKeyboard(fluidEditor.view)))) return;
     sendOpenField();
     const message = { kind: "shortcut", session: activeSession, key, meta: event.metaKey, ctrl: event.ctrlKey, alt: event.altKey, ...(key === "s" ? { press: ++savePresses } : {}) };
     postToParent(message);

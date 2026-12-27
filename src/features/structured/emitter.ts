@@ -305,7 +305,7 @@ function emitTable(
     ctx.diagnostics.push({
       severity: 'warning',
       code: 'emit/table-overflow',
-      message: `Table "${shape.id}" rows overflow D2's measured box; rows are kept and may need a wider table.`,
+      message: `The rows of the table "${shape.id}" are taller than its box. All of them are kept.`,
       elementId: id,
     });
   }
@@ -329,7 +329,7 @@ function emitShape(shape: D2Shape, ctx: EmitContext, frameId: string | null): vo
     ctx.diagnostics.push({
       severity: 'warning',
       code: 'emit/shape-no-size',
-      message: `Shape "${shape.id}" has no measured size; defaulted to 120x60.`,
+      message: `"${shape.id}" came without a size, so it is drawn 120 by 60.`,
       elementId: id,
     });
     if (!isFinitePositive(width)) width = 120;
@@ -370,6 +370,7 @@ function emitShape(shape: D2Shape, ctx: EmitContext, frameId: string | null): vo
       code: 'emit/shape-fallback',
       message: `D2 shape "${fallback}" (id "${shape.id}") has no native counterpart; emitted as ${type}.`,
       elementId: id,
+      shape: fallback,
     });
   }
 
@@ -490,7 +491,7 @@ function emitConnection(conn: D2Connection, ctx: EmitContext): void {
     ctx.diagnostics.push({
       severity: 'warning',
       code: 'emit/unbound-connection',
-      message: `Connection "${conn.id}" references unknown shape(s): ${missing}. Emitted without that binding.`,
+      message: `The connection "${conn.id}" is not attached to ${missing}, which is not in the diagram.`,
       elementId: id,
     });
   }
@@ -515,7 +516,7 @@ function emitConnection(conn: D2Connection, ctx: EmitContext): void {
     ctx.diagnostics.push({
       severity: 'warning',
       code: 'emit/connection-no-route',
-      message: `Connection "${conn.id}" has no D2 route; emitted as a straight line.`,
+      message: `The connection "${conn.id}" came without a path, so it is drawn as a straight line.`,
       elementId: id,
     });
   }
@@ -535,7 +536,7 @@ function emitConnection(conn: D2Connection, ctx: EmitContext): void {
     if (srcId) moveAlong(route[0], route[1]);
     if (dstId) moveAlong(route[route.length - 1], route[route.length - 2]);
   } else {
-    ctx.diagnostics.push({ severity: 'warning', code: 'emit/non-elbow-route', message: `Connection "${conn.id}" has a non-orthogonal${conn.isCurve ? ' Bezier-control' : ''} route; retained as a non-elbow arrow.`, elementId: id });
+    ctx.diagnostics.push({ severity: 'info', code: 'emit/non-elbow-route', message: `Connection "${conn.id}" has a non-orthogonal${conn.isCurve ? ' Bezier-control' : ''} route; retained as a non-elbow arrow.`, elementId: id });
   }
   const start = route[0] as AngularPoint;
   const xs = route.map((p) => p.x);
@@ -616,7 +617,7 @@ export function emitNativeScene(diagram: D2Diagram): EmitResult {
       ctx.diagnostics.push({
         severity: 'warning',
         code: 'emit/shape-no-id',
-        message: 'Skipped a D2 shape with no string id; it cannot get a stable element id.',
+        message: 'A shape without a name was left out.',
       });
     }
   }
@@ -626,7 +627,7 @@ export function emitNativeScene(diagram: D2Diagram): EmitResult {
       ctx.diagnostics.push({
         severity: 'warning',
         code: 'emit/connection-no-endpoints',
-        message: 'Skipped a D2 connection with missing src/dst.',
+        message: 'A connection without two ends was left out.',
       });
     }
   }

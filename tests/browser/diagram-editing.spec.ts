@@ -149,6 +149,46 @@ test("a code change reaches the canvas on Regenerate, and a syntax error keeps t
   expect(await elementCount(page)).toBe(second)
 })
 
+test("new code in place of the old shows the diagram with nothing over it, and a shape the canvas does not have is one short note", async ({ page }) => {
+  await openProject(page, { "flow.d2": "start -> check -> ship -> fix -> start\n" }, "flow.d2")
+  await compiled(page)
+  const view = page.getByRole("group", { name: "Diagram view" }), notes = page.locator(".wb-native-view").getByRole("status")
+  const write = async (code: string) => {
+    await view.getByRole("button", { name: "Code", exact: true }).click()
+    await page.locator(".monaco-editor:visible .view-lines").first().click()
+    await page.keyboard.press("ControlOrMeta+a")
+    await page.keyboard.press("Delete")
+    await page.keyboard.insertText(code)
+    await menuAction(page, "Regenerate")
+    await expect(status(page)).toContainText("Regenerated.", { timeout: 30_000 })
+    await view.getByRole("button", { name: "Canvas", exact: true }).click()
+  }
+  await write("one -> two")
+  await expect.poll(() => elementCount(page)).toBe(5)
+  await expect(notes).toHaveCount(0)
+  await write("one -> two; one.shape: cylinder; two.shape: person")
+  await expect(notes).toHaveText(['The canvas has no cylinder or person shape, so "one" and "two" are drawn as simpler ones.'])
+  expect((await notes.boundingBox())!.height).toBeLessThan(80)
+})
+
+test("what someone moved is named in plain words when the code changes under it", async ({ page, appErrors }) => {
+  appErrors.expect("no longer in the code")
+  const { elements } = await savedDiagram(page, "one -> two\n")
+  const two = await onScreen(page, elements, "d2:two")
+  await page.mouse.click(two.x, two.y)
+  await page.keyboard.press("Shift+ArrowRight")
+  await page.keyboard.press("Shift+ArrowRight")
+  await page.getByRole("group", { name: "Diagram view" }).getByRole("button", { name: "Code", exact: true }).click()
+  await page.locator(".monaco-editor:visible .view-lines").first().click()
+  await page.keyboard.press("ControlOrMeta+a")
+  await page.keyboard.press("Delete")
+  await page.keyboard.insertText("one -> three")
+  await menuAction(page, "Regenerate")
+  const kept = page.locator(".wb-native-view").getByRole("alert")
+  // Its connection moved with it.
+  await expect(kept).toHaveText('"two" and "one -> two" are no longer in the code, and are still here because you changed them on the canvas.Reset layout takes the generated version instead.', { timeout: 30_000 })
+})
+
 test("opening an invalid D2 source shows each diagnostic on its own line", async ({ page, appErrors }) => {
   appErrors.expect("connection missing destination")
   await openProject(page, { "broken.d2": "x -> {\n" }, "broken.d2")
