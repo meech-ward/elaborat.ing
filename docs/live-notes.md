@@ -410,7 +410,10 @@ In Live, a picture is stored as soon as it is in the text
 uploaded. In the other modes it goes with Save, as the words do. A picture
 in a live note has part of its id at the end of its name, such as `Screenshot-1f0c9a7e.png`: two
 people who add a picture of one name at once each have theirs. What the server
-refuses is said above the file list, and the text goes on.
+refuses is said above the file list, and the text goes on. A server that cannot
+take a picture now (502, 503 or 504) is asked again after one and four seconds, and
+then every minute or sooner, and the page says so until it worked. That is the
+same for a note that is not live.
 
 ## The client library
 

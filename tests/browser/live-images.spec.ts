@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "./fixtures.ts"
-import { caretAfter, frame, isLive, join, liveProject, NOTE, openNote, rendered, save, shared, theyType, type LiveProject } from "./live-notes-support.ts"
+import { caretAfter, file, fileList, fileMenu, frame, isLive, join, liveProject, NOTE, openNote, rendered, save, shared, theyType, type LiveProject } from "./live-notes-support.ts"
 
 // Pictures in a note on live text: in Live they are with everyone as the words
 // are, and in the other modes they go with Save.
@@ -120,6 +120,47 @@ test("a picture put in while offline goes out with the words when the network is
   await page.evaluate(() => window.dispatchEvent(new Event("online")))
   await expect.poll(() => shared(project, PATH), { timeout: 20_000 }).toMatch(/!\[Away\]\(images\/away-[0-9a-f]{8}\.png\)/)
   await expect.poll(() => images(project), { timeout: 20_000 }).toEqual([expect.stringMatching(RED), expect.stringMatching(/^images\/away-/)])
+})
+
+/** The image service is out of reach for the first `times` uploads, or as long as `down` says: a gateway answers for it. */
+async function unavailable(page: Page, times: number) {
+  const seen = { uploads: 0, down: false }
+  await page.route("**/functions/v1/images**", (route) => {
+    if (route.request().method() !== "POST" || (++seen.uploads > times && !seen.down)) return route.fallback()
+    return route.fulfill({ status: 503, headers: { "access-control-allow-origin": "*" }, contentType: "application/json", body: JSON.stringify({ message: "Service Unavailable" }) })
+  })
+  return seen
+}
+
+test("a picture the server could not take for a moment is with everyone soon, and nobody hears of it", async ({ page, browser }) => {
+  const project = await liveProject(page, { [PATH]: NOTE }), seen = await unavailable(page, 1)
+  await openNote(page, project, PATH, "Rendered")
+  await isLive(project, PATH)
+  const other = await join(browser, project, PATH)
+  await insert(page, "A red pixel")
+  await expect(picture(other.page, "A red pixel")).toHaveAttribute("src", /^data:image/, { timeout: 20_000 })
+  expect(seen.uploads).toBe(2)
+  await expect(page.getByRole("alert").filter({ hasText: /refused|uploaded/ })).toHaveCount(0)
+  await other.close()
+})
+
+test("a picture that does not go is named, and goes by itself later, with what waited behind it", async ({ page, appErrors }) => {
+  appErrors.expect("is not uploaded yet")
+  const project = await liveProject(page, { [PATH]: NOTE, "other.md": "Other\n" })
+  const seen = await unavailable(page, 1)
+  seen.down = true
+  await openNote(page, project, PATH, "Rendered")
+  await isLive(project, PATH)
+  await insert(page, "A red pixel")
+  const waiting = page.getByRole("alert").filter({ hasText: /images\/red-[0-9a-f]{8}\.png is not uploaded yet, because the server did not answer\. It is kept on this device and tried again by itself\./ })
+  await expect(waiting).toBeVisible({ timeout: 20_000 })
+  await fileMenu(page, "other.md", "Duplicate")
+  await expect(fileList(page).getByText("other copy.md")).toBeVisible()
+  expect(file(project, "other copy.md")).toBeUndefined()
+  seen.down = false
+  await expect.poll(() => images(project), { timeout: 70_000 }).toEqual([expect.stringMatching(RED)])
+  await expect(waiting).toHaveCount(0)
+  await expect.poll(() => file(project, "other copy.md"), { timeout: 20_000 }).toBe("Other\n")
 })
 
 test("a pasted picture goes after the block it was pasted in, also when others write above while it is read", async ({ page }) => {

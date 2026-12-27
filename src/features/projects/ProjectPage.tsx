@@ -36,6 +36,8 @@ const WorkspaceWorkbench = lazy(() => loadWorkbench().then((module) => ({ defaul
 
 /** Wait this long after a save before syncing, so a burst of saves is sent together. */
 const SYNC_DELAY_MS = 1_000
+/** How soon a sync that the server could not finish is tried again: this much later each time, up to a minute. */
+const SYNC_AGAIN_MS = 15_000
 
 /**
  * One project at its URL: downloaded on first open, kept in sync, and edited
@@ -85,6 +87,8 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
   const [syncRequests] = useState(() => new SyncRequests())
 
   const [quietPulls] = useState(() => new QuietPulls())
+  /** The last sync could not finish and is tried again by itself, `times` in a row now. It is said until it worked. */
+  const [again, setAgain] = useState<{ times: number; message: string } | null>(null)
   const syncNow = useCallback(async (retryStopped = false) => {
     quietPulls.pulling()
     const isCurrent = syncRequests.start()
@@ -99,7 +103,9 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
       } else if (isCurrent()) {
         // Stopped errors come from the refreshed project, so a late older
         // request cannot restore its refusal after a successful retry.
-        setError(outcome.status === "incomplete" ? outcome.message : null)
+        const waits = outcome.status === "incomplete" && outcome.again === true
+        setError(outcome.status === "incomplete" && !waits ? outcome.message : null)
+        setAgain((last) => (waits ? { times: (last?.times ?? 0) + 1, message: outcome.message } : null))
         if (outcome.status === "synced") {
           const { notice, waiting } = outcome
           // A copy waiting for room is found again by every sync: say it once, until there is room.
@@ -110,6 +116,11 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
       if (isCurrent() && !projectRequests.controller.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause))
     }
   }, [library, navigate, projectId, projectRequests, quietPulls, syncRequests])
+  useEffect(() => {
+    if (!again) return
+    const timer = setTimeout(() => void syncNow(), Math.min(again.times * SYNC_AGAIN_MS, 60_000))
+    return () => clearTimeout(timer)
+  }, [again, syncNow])
 
   // Download on first open, then sync. A new local project's welcome note
   // first opens in its Rendered view, on a desktop too.
@@ -350,7 +361,7 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
       : [{ label: "Download project", group: "actions", onSelect: () => void (async () => { await quietPulls.now(); await download.start(projectId, projectName) })() }]),
   ]
   const stoppedMessage = entry?.stopped && !entry.archived ? stoppedSyncMessage(entry.stopped, entry.stoppedDetail) : null
-  const problem = departureError ?? error ?? (syncing ? null : stoppedMessage)
+  const problem = departureError ?? error ?? again?.message ?? (syncing ? null : stoppedMessage)
   const notices = (
     <>
       {readOnly ? (
