@@ -1,4 +1,4 @@
-import { test, type Page, type Request, type Route, type WebSocketRoute } from "@playwright/test"
+import type { Page, Request, Route, WebSocketRoute } from "@playwright/test"
 import { randomBytes } from "node:crypto"
 import { accountName } from "../../src/features/auth/accountName.ts"
 import { FakeProjectServer } from "../../src/features/project-storage/fakeServer.ts"
@@ -241,7 +241,8 @@ export async function fakeSupabase(page: Page, options: Options = {}): Promise<F
       for (const socket of sockets) socket.send(JSON.stringify([null, null, `realtime:live:${fileId}`, "broadcast", { type: "broadcast", event, payload }]))
     },
   }
-  const { tags } = test.info()
+  // Loaded only then: released iPhone apps run their own tests with this file, beside a Playwright of theirs.
+  const tags = liveEverywhere ? (await import("@playwright/test")).test.info().tags : []
   const live = options.live ?? (tags.includes("@ordinary-editor") ? false : liveEverywhere && tags.includes("@private-draft") ? "manual" : liveEverywhere)
   if (live) fake.live.enabled = true
   if (live === "manual")
