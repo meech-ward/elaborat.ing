@@ -202,20 +202,23 @@ function focusPlace(place: Place, scope: Element, end: boolean): boolean {
  * the table's cell, it goes back there, and when it changed another place,
  * that is where it goes, as from the note's own text.
  */
-let asked: { place: Place | null } | null = null;
+let asked: Place | null = null;
+/** Where the keyboard was when the note was last about to be drawn. */
+let had: Place | null = null;
 
-/** Note the place of what has the keyboard: undo or redo is about to be asked for from there. */
+/** Note the place of what has the keyboard: undo or redo is asked for from there. */
 export function leaveForHistory(element: Element | null) {
-  asked = { place: placeOf(element) };
+  asked = placeOf(element);
 }
 
 /**
  * The note that undo or redo made is on the page: `changed`, or as it was,
- * with nothing left to undo. Whether the keyboard went back to an object. In a
+ * with nothing left to undo. Whether the keyboard went back to an object. Of
+ * two quick presses the first one's note has used the place they left. In a
  * `live` note a text typed in meanwhile kept it, wherever its row is now.
  */
 export function returnFromHistory(changed: boolean, live = false): boolean {
-  const place = asked?.place;
+  const place = asked ?? had;
   asked = null;
   const open = place && live ? placeOf(document.activeElement) : null;
   if (open?.kind === TEXT) return !changed || open.holds !== place!.holds;
@@ -230,9 +233,9 @@ export function returnFromHistory(changed: boolean, live = false): boolean {
  * keyboard is already on its next control, and so does someone else's edit.
  */
 export function holdKeyboard(): () => void {
-  const place = document.hasFocus() ? placeOf(document.activeElement) : null;
+  const place = had = document.hasFocus() ? placeOf(document.activeElement) : null;
   return () => {
     const scope = place && (!document.activeElement || document.activeElement === document.body) ? scopeOf(place) : null;
-    if (scope) focusPlace(place!, scope, false);
+    if (place && scope) focusPlace(place, scope, false);
   };
 }
