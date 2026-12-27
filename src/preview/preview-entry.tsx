@@ -1557,6 +1557,10 @@ function onParentMessage(event: MessageEvent): void {
     if (fluidEditor?.shownRevision === message.revision) fluidEditor.revealCommentRange(message.from, message.to, message.focus);
     return;
   }
+  if (message.kind === "outside-changes") {
+    if (fluidEditor?.shownRevision === message.revision) fluidEditor.markOutside(message.ranges);
+    return;
+  }
   if (message.kind === "place-request") {
     answerPlace();
     return;

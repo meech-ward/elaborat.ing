@@ -72,7 +72,10 @@ sandbox's existing permissions.
 live editing is on. It is off, so notes keep their drafts on the device until Save
 on both. The shared version history names versions that were typed live, on both.
 Phone browser profiles check going live, an earlier draft, and offline and
-back (`tests/browser/live-editor.spec.ts`). Installed devices still need their own
+back (`tests/browser/live-editor.spec.ts`), and who is in a note, what changed and
+how it is saved (`tests/browser/live-modes.spec.ts`). The phone app opens that from
+"Saving and updates" in the file's actions, because the header is its own.
+Installed devices still need their own
 checks of composition, dictation, backgrounding and recovery, and the app's own
 source bridge does not tell others' changes yet.
 

@@ -21,7 +21,7 @@ import { hideGeneratedFiles } from "./folderTree";
 import type { WriteIn } from "@/features/document/writeIn";
 import { preloadRenderedEditor } from "./LazyRenderedEditor";
 import { EmbeddedNoteView, NoteView, type LiveNoteProps } from "./NoteView";
-import { LiveNotice, liveReadOnly, liveStatus } from "./LiveNotice";
+import { embeddedStatus, LiveNotice, liveReadOnly, liveStatus } from "./LiveNotice";
 import type { LiveHeaderNote } from "@/features/collaboration/ui/header";
 import { placeKept } from "@/features/collaboration/kept";
 import { useComponentText, useLiveComponents } from "./liveComponents";
@@ -1599,8 +1599,9 @@ export function WorkspaceSession({
       readOnly: Boolean(readOnly) || blocked,
       needsCodeConsent: asking,
       error: shownRenderError ?? patchError ?? (conflictMessage(openFile, notice)),
+      ...(binding && liveShown && { live: embeddedStatus(liveShown), savesItself: liveShown.mode === "live" && !liveShown.fromBefore }),
     });
-  }, [documentEmbeds, initial.path, ownDirty, pendingShown, openFile, readOnly, blocked, asking, shownRenderError, patchError, notice]);
+  }, [binding, liveShown, documentEmbeds, initial.path, ownDirty, pendingShown, openFile, readOnly, blocked, asking, shownRenderError, patchError, notice]);
 
   // An action chosen while a rendered edit is on its way waits for the edit,
   // as Save does, then runs with it: the menu offers the action in an edit's
@@ -1936,7 +1937,7 @@ export function WorkspaceSession({
   // A menu opened in an edit's first moments shows them on: each action that
   // needs the edit waits for it when chosen (editLanded, doWrite).
   const liveHeader: LiveHeaderNote | null = told ? {
-    live, scope: client.persistenceKey, path: initial.path, reads: Boolean(projectReadOnly), onScreen: active || previewActive,
+    live, scope: client.persistenceKey, path: initial.path, reads: projectReadOnly, onScreen: active || previewActive,
     text: () => store.snapshot().text, onSave: save, onNotice: setNotice,
     onShow: (place) => review ? setNotice("Return to editing to see the passage in the note.") : revealPassage(place, false),
     onUse: (passage) => {

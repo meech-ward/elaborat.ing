@@ -281,7 +281,7 @@ export function createSourceHandoff(text: string, docId: number): SourceHandoff 
         const shown = buffer.getValue();
         const exact = changesFrom(shown, changes, before, next);
         buffer.applyOutside(exact, next, selection);
-        surface?.applyOutside(exact, shown, next, selection);
+        surface?.applyOutside(exact, shown, next, selection, theirs);
       },
       focus() {
         if (surface) surface.focus();

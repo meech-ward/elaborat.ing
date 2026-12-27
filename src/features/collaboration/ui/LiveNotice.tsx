@@ -11,15 +11,19 @@ import { liveWords } from "./words"
 const CAN_WRITE = new Set<LiveState>(["saved", "saving", "private", "offline", "retrying", "refused", "not-kept"])
 
 /** The one thing that stops the person now, or null. `could`: they could write in this note a moment ago. */
-function stop({ live: { binding, shown }, reads }: LiveHeaderNote, could: boolean, switchedOff: boolean, native: boolean): { key: string; text: string; bad?: boolean; copy?: boolean; save?: boolean } | null {
-  if (!binding || !shown) return switchedOff ? { key: "off", text: "Live editing is off for now. Save as usual." } : null
+function stop({ live: { binding, shown }, reads }: LiveHeaderNote, could: boolean, over: LiveState | null, native: boolean): { key: string; text: string; bad?: boolean; copy?: boolean; save?: boolean } | null {
+  const reading = reads?.includes("archived") ? reads : "You cannot change this note any more."
+  if (!binding || !shown) {
+    if (over === "off") return { key: over, text: "Live editing is off for now. Save as usual." }
+    return over && could ? { key: "view-only", text: reading } : null
+  }
   const { state, dirty, fromBefore } = shown
   if (state === "not-kept") return { key: state, text: "This browser cannot keep your changes on this device. Keep this page open until they are saved.", bad: true, copy: true }
   if (state === "refused") return { key: state, text: "This note is full, so your last changes are only on this device. Make it shorter, or export a copy.", bad: true, copy: true }
   if (state === "no-access") return { key: state, text: "This note was deleted, or you no longer have access to it. Its text is still here.", bad: true, copy: true }
   const last = dirty ? " What you typed last is only on this device." : ""
   if (state === "archived" && (could || dirty)) return { key: state, text: `This project was archived. Nobody can change its notes now.${last}`, copy: dirty }
-  if (state === "view-only" && (could || dirty)) return { key: state, text: `You cannot change this note any more.${last}`, copy: dirty }
+  if (state === "view-only" && (could || dirty)) return { key: state, text: `${reading}${last}`, copy: dirty }
   if (fromBefore && !reads) return { key: "before", text: "You have changes from before that nobody else has seen. Others see them when you save.", save: true }
   // The phone app's own header has no place for the state.
   if (native && (state === "offline" || state === "retrying")) return { key: state, text: liveWords(shown).sentence }
@@ -44,10 +48,12 @@ export function LiveNotice({ note }: { note: LiveHeaderNote }) {
   const state = live.shown?.state
   const [could, setCould] = useState(false)
   if (!could && state && CAN_WRITE.has(state)) setCould(true)
-  const [was, setWas] = useState(live.binding !== null)
-  if (!was && live.binding) setWas(true)
+  // Why it is an ordinary note again.
+  const [over, setOver] = useState<LiveState | null>(null)
+  const ends = state === "off" || state === "ended" ? state : live.binding ? null : over
+  if (ends !== over) setOver(ends)
   const [closed, setClosed] = useState<string | null>(null)
-  const notice = stop(note, could, was, nativeChrome())
+  const notice = stop(note, could, over, nativeChrome())
   // Another time it is news again.
   if (closed !== null && closed !== notice?.key) setClosed(null)
   if (!notice || closed === notice.key) return null

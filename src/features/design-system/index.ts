@@ -100,7 +100,7 @@ export {
   type CommentsSheetProps,
   type CommentsStatus,
 } from "./ui/CommentsPanel"
-export { commentHighlightClass } from "./ui/commentHighlightClass"
+export { commentHighlightClass, OUTSIDE_CHANGE, OUTSIDE_CHANGE_MS } from "./ui/commentHighlightClass"
 export { COMMENT_MAX_LENGTH, absoluteTime, commentLength, relativeTime, type CommentLength } from "./ui/commentText"
 export {
   CommentAnchorLine,

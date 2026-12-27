@@ -15,6 +15,8 @@ export type IncomingDocument = {
   readonly document: DocumentSnapshot;
   /** What turns the text shown into this one: exact, in order, with offsets into the text shown. */
   readonly changes: readonly TextChange[];
+  /** Where words that someone else wrote are in this text, to be marked for a moment. */
+  readonly theirs?: readonly { from: number; to: number }[];
   /** Where Undo or Redo puts the caret, in this text. */
   readonly selection?: SourceSelection;
   /** With `selection`, when it holds more than Undo or Redo did: that alone, for a view that cannot show the rest yet. */

@@ -272,12 +272,23 @@ export class LiveView implements LiveTextView {
         id,
         document: { ...this.shown, text: this.store.snapshot().text, revision: this.shown.revision + 1 },
         changes: listed(all),
+        theirs: this.theirs(),
         ...(this.selection && { selection: this.selected(this.selection) }),
         ...(undone && { undone }),
       }
     }
     this.value = { document: this.shown, incoming }
     for (const listener of [...this.listeners]) listener()
+  }
+
+  /** The words others wrote in the log, in the text after it. */
+  private theirs(): { from: number; to: number }[] {
+    let words: { from: number; to: number }[] = []
+    for (const { set, own } of this.log) {
+      words = words.map(({ from, to }) => ({ from: set.mapPos(from, 1), to: set.mapPos(to, -1) }))
+      if (!own) set.iterChanges((_from, _to, from, to) => void words.push({ from, to }), true)
+    }
+    return words.filter(({ from, to }) => to > from).slice(0, 200)
   }
 
   private selected({ after, value: { anchor, head } }: { after: number; value: SourceSelection }): SourceSelection {

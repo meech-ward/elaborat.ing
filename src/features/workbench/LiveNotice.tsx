@@ -13,6 +13,13 @@ export function liveStatus({ state, fromBefore }: LiveShown): string | undefined
   return words[state];
 }
 
+/** The word an embedded live note shows. It does not change while someone types. */
+export function embeddedStatus(shown: LiveShown): string | undefined {
+  if (shown.state === "saving") return shown.mode === "live" ? "Live" : undefined;
+  if (shown.state === "private") return "Private draft";
+  return liveStatus(shown) ?? (shown.mode === "live" ? "Live" : undefined);
+}
+
 /** Why the text of a live note cannot be changed now, or null. */
 export function liveReadOnly(shown: LiveShown | null): string | null {
   if (shown?.state === "archived") return "This project is archived.";

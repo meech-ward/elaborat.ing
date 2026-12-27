@@ -71,6 +71,7 @@ export const savedText = ({ fake, id, path }: LiveNote) => fake.server.content(i
 export async function caretAfter(page: Page, words: string) {
   const edit = page.getByRole("button", { name: "Edit source", exact: true })
   if (await edit.isVisible()) await edit.click()
+  await expect.poll(async () => (await source(page).isVisible()) || (await rendered(page).isVisible()), { timeout: 30_000 }).toBe(true)
   const on: Locator = (await source(page).isVisible()) ? source(page) : rendered(page)
   await on.getByText(words, { exact: false }).first().click()
   await page.keyboard.press("End")

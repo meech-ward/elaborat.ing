@@ -18,7 +18,8 @@ version check they always had.
 | Project sync: a save from this device that meets typed text | Built. Does nothing special while live editing is off |
 | Browser client library (`src/features/collaboration/`, `src/features/suggestions/live*.ts`) | Built and tested. The editor uses the first folder, and does not use live suggestions yet |
 | The note editor on live text, in Source, Split, Rendered and embedded notes | Built and tested in the browser against the stand-in server. Used only where live editing is on |
-| Who is here, the choice of saving by hand, suggestions on live text, images, exports and project downloads of what is typed | Not built. See [What comes next](#what-comes-next) |
+| What people see: how the note is saved and the choice of it, who is here, what changed since they last looked, what stops them | Built and tested in the browser against the stand-in server. Shown only where live editing is on. See [What people see](#what-people-see) |
+| Suggestions on live text, images, and exports of what is typed | Not built. See [What comes next](#what-comes-next) |
 
 While live editing is off, every note is edited as before: drafts stay on the
 device until Save. The app asks once per project, and does nothing else.
@@ -309,12 +310,11 @@ Yjs. `openLive.ts` and everything that needs Yjs loads when a note goes live.
 - **Save** makes a version of everything that has arrived, also when nothing is
   unsaved. A version that comes back is only the new base: it never replaces the
   text, and there is no "changed on another device".
-- **What a person sees**: nothing while text arrives within 4 seconds. Then, or
-  offline, or when the server refuses, the tab has its dot, the header a word, and
-  the note a sentence above it. Closing a tab or the page asks nothing unless the
-  text is not on the device yet, or could not be sent.
+- **Closing** a tab or the page asks nothing unless the text is not on the device
+  yet, or could not be sent. Closing the tab of a private draft says once that the
+  draft is kept on this device.
 - **A passage both changed** while one of them was offline or in a draft keeps the
-  shared text. The other version is offered above the note to copy.
+  shared text. The other version is kept until the person chooses, below.
 - **A viewer or commenter** follows live text that is there and never starts it.
 - **A role that is lost, a project that is archived, a note that is deleted**: the
   text stays on screen, read only, to copy or export. What was not sent goes when
@@ -335,6 +335,54 @@ text that is in no version, such as a private draft.
 An image put in a live note is on this device until Save, as in any note: until
 then others see its place without a picture.
 
+## What people see
+
+`src/features/collaboration/ui/` has all of it, and loads when the first note goes
+live. It is in the tab line on a desktop, before the view switch, and in the
+header on a phone, where the file's name and its state are one button. A note that
+is not live, a local project, a drawing and a diagram show none of it.
+
+- **How the note is saved** is one button: "Live", "Saving…", "Saved", "Private
+  draft", "Offline", "Not saved" or "View only", with a dot. Its menu says it in a
+  sentence and has the three ways of saving, "Use for all notes", and only the
+  actions that apply now. While someone types it says "Saving…" once, and "Live"
+  again a second after everything has arrived. A choice is for this note on this
+  device. "Use for all notes" is for every note of the account on this device
+  that has no choice of its own (`mode.ts`). Going live with a private draft asks
+  first whether to share it.
+- **Save** is not in the header of a note that is saved as it is typed. It is there
+  with a private draft, or when a file embedded in the note is not saved. ⌘S and
+  the file's menu always work.
+- **Who is here**: initials, with a ring around whoever is writing, and a list of
+  what each is doing. An agent is named with the person it works for. Alone, or
+  when it cannot be told, there is no button. A screen reader hears who came, left
+  or began to write, at most once in 10 seconds.
+- **What changed since the person last looked** (`changes.ts`, `sinceLooked.ts`):
+  one entry for each passage that others changed, with who, when, and the words
+  that went and came. Their own edits are never in it, from any device. "Looked"
+  is when the note was on screen for 3 seconds or more and was then left, or was
+  hidden for 30 seconds, or when they press Mark as seen. The first visit on a
+  device starts with an empty list. It is kept in the library's own database on
+  this device, for each account and note. A restored version, an undone one and a
+  change of most of the note are one entry with the number of lines.
+- **With changes taken in by hand** the same list has what waits, and Take in
+  changes. That never sends the person's own draft.
+- **Text that arrives** has a soft colour for two seconds, in every view. Nothing
+  scrolls.
+- **A passage of the person's that is not in the note** is a word on the state's
+  button, and in the same panel with both versions: Use mine, Copy, Leave it out.
+- **What stops the person** is a card over the top right of the note, so no line
+  moves: they may only read now, the project was archived, the note was deleted,
+  it is full, this browser cannot keep text, or live editing was switched off.
+- **The phone app** draws its own header, so the same menu opens from "Saving and
+  updates" in the file's actions, and the card also says when the note is offline.
+- **Embedded notes** have the state's word beside their name.
+
+A narrow header leaves out the people first, then the changes. The state's menu
+then says who is writing and opens the list of changes.
+`tests/browser/live-modes.spec.ts` checks all of this with a second person and an
+agent.
+
 ## The client library
 
 | File | What it does |
@@ -346,7 +394,10 @@ then others see its place without a picture.
 | `connection.ts` | When to send, read and make a version: after 10 seconds without typing, and at the latest after 60 |
 | `journal.ts`, `recovery.ts` | Text that has not arrived, in IndexedDB, and how another tab or a later visit picks it up |
 | `remote.ts` | The calls to the function and the database |
-| `mode.ts` | Live, or a private draft until Save |
+| `mode.ts` | Live, or a private draft until Save, for one note or for all |
+| `people.ts` | Who is in the note, from the database's presence and from what arrives |
+| `changes.ts`, `sinceLooked.ts` | What others changed since the person last looked. The second has no I/O |
+| `ui/` | [What people see](#what-people-see) |
 | `liveView.ts` | What one rendered view shows, which can be behind the text, and where its edits go in the text as it is. Why it can be behind is in [Rendered editing](architecture.md#rendered-editing) |
 | `kept.ts` | A passage that others changed too: where the person's own words belong now |
 | `decisions.ts` | Restore a version, or undo one, once however often the request is sent |
@@ -486,13 +537,13 @@ delivery, and phones. The first build's staging results do not count for this on
 
 ## What comes next
 
-1. In the editor: who is here, a private draft until Save as a choice, and
-   passages that both changed side by side. Then everything that reads a note's
+1. In the editor: everything that reads a note's
    saved version or its draft: live suggestions, images, Format, exports, downloads,
    the assistant, and text left on the device by a note that was not opened again.
 2. Signing out and removing a device's data must then cover the library's own
    IndexedDB database, `elaborating-live-notes`, and the unsent suggestions in
-   local storage (`elaborating:unsent-suggestions:`).
+   local storage (`elaborating:unsent-suggestions:`), and the ways of saving
+   (`live-mode:`).
 3. Checks on a hosted project with two computers, a phone and an agent, then
    switching it on for some owners, then for everyone.
 4. When `unread` is 0 everywhere, the parts for the first build can be removed.

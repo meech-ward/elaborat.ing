@@ -140,9 +140,9 @@ export function DocumentEmbed({src, title, defaultCollapsed = false, from}: {
         <span aria-hidden="true">{expanded ? '▾' : '▸'}</span> {title || src || 'Document'}
       </button>
       {title && src ? <span className="document-embed-path">{src}</span> : null}
-      {state.dirty ? <span className="document-embed-status">Unsaved</span> : null}
+      {state.live || state.dirty ? <span className="document-embed-status">{state.live ?? 'Unsaved'}</span> : null}
       {opened ? <button type="button" onClick={event => {if (event.nativeEvent.isTrusted) action('open');}}>Open separately</button> : null}
-      {opened && !state.readOnly ? <button type="button" disabled={!state.dirty || state.pending} onClick={event => {if (event.nativeEvent.isTrusted) action('save');}}>Save document</button> : null}
+      {opened && !state.readOnly && !state.savesItself ? <button type="button" disabled={!state.dirty || state.pending} onClick={event => {if (event.nativeEvent.isTrusted) action('save');}}>Save document</button> : null}
     </div>
     <div id={region} hidden={!expanded} className="document-embed-body">
       {!valid ? <p role="status">Use a literal project Markdown or MDX file path.</p> : null}

@@ -1,5 +1,5 @@
 import { ChevronDown } from "lucide-react"
-import { useId, useState, useSyncExternalStore, type ReactElement } from "react"
+import { useId, useRef, useState, useSyncExternalStore, type ReactElement } from "react"
 import { Button } from "@/components/ui/button"
 import { AlertDialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import {
@@ -101,6 +101,8 @@ function StateMenu({ note, open, setOpen, trigger, align }: LiveControlProps & {
   const [asking, setAsking] = useState<Asking>(null)
   /** Shown at once: the change itself may wait for what is being sent. */
   const [chosen, setChosen] = useState<SyncMode | null>(null)
+  /** What a choice in the menu opens. The menu closes after it. */
+  const after = useRef<"changes" | null>(null)
   const { binding, shown } = live
   if (!binding || !shown) return null
   const mode = chosen ?? shown.mode
@@ -120,10 +122,13 @@ function StateMenu({ note, open, setOpen, trigger, align }: LiveControlProps & {
   }
   return (
     <>
-      <DropdownMenu open={open === "menu"} onOpenChange={(next) => setOpen(next ? "menu" : null)}>
+      <DropdownMenu open={open === "menu"} onOpenChange={(next) => {
+        setOpen(next ? "menu" : after.current)
+        after.current = null
+      }}>
         <DropdownMenuTrigger render={trigger} />
         <DropdownMenuContent align={align} aria-label="Saving and updates" className="w-[330px]">
-          <MenuBody note={note} binding={binding} shown={shown} mode={mode} choose={choose} change={change} discard={() => setAsking("discard")} show={() => setOpen("changes")} />
+          <MenuBody note={note} binding={binding} shown={shown} mode={mode} choose={choose} change={change} discard={() => setAsking("discard")} show={() => { after.current = "changes" }} />
         </DropdownMenuContent>
       </DropdownMenu>
       <Question
@@ -176,7 +181,7 @@ function MenuBody({
   const [usual, setUsual] = useState(() => defaultMode(scope))
   const { state, dirty, waiting } = shown
   const kept = live.kept.length
-  const only = reads || state === "view-only" || state === "archived" || state === "no-access"
+  const only = reads !== null || state === "view-only" || state === "archived" || state === "no-access"
   const people = peopleHere(useSyncExternalStore(binding.people.subscribe, binding.people.snapshot) ?? [])
   const mine = dirty && mode !== "live" && !only
   const changes = binding.changes.snapshot().passages.length
@@ -203,7 +208,7 @@ function MenuBody({
     <>
       <DropdownMenuRadioGroup value={only && mode === "manual-live" ? "live" : mode} onValueChange={(next) => choose(next as SyncMode)}>
         <DropdownMenuLabel className="px-2.5 pt-1.5 pb-2 text-[13px] leading-snug font-normal tracking-normal text-foreground normal-case">
-          {liveWords(shown, kept).sentence}
+          {(state === "view-only" && reads) || liveWords(shown, kept).sentence}
           {people && <span className="block text-muted-foreground">{people}</span>}
         </DropdownMenuLabel>
         {modes.map(({ value, label, description }) => (

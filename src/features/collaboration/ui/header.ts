@@ -7,8 +7,8 @@ export type LiveHeaderNote = {
   /** `WorkspaceStore.persistenceKey`: account and project. */
   scope: string
   path: string
-  /** This person can only read the project. */
-  reads: boolean
+  /** Why this person can only read the project, or null. */
+  reads: string | null
   /** Its tab is shown, or a note that has it in it. */
   onScreen: boolean
   text: () => string

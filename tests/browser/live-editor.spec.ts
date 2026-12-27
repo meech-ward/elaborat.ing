@@ -155,6 +155,8 @@ async function hold(page: Page, path: string) {
   })
   return release
 }
+/** What the header says of the note's text. */
+const stateWord = (page: Page) => page.locator("[data-live-word]")
 const save = async (page: Page) => page.keyboard.press((await page.evaluate(() => navigator.userAgent.includes("iPhone"))) ? "Meta+s" : "ControlOrMeta+s")
 async function menu(page: Page, path: string, item: string) {
   await page.getByRole("navigation", { name: "Workspace files" }).first().getByRole("button", { name: `Actions for ${path}`, exact: true }).click()
@@ -204,7 +206,7 @@ test("an old draft waits for Save, and then the note is live", { tag: "@mobile-p
   page.on("dialog", (dialog) => void dialog.accept())
   await page.reload()
   await isLive(note)
-  await expect(page.getByText("Unsaved changes from before are only on this device.")).toBeVisible({ timeout: 20_000 })
+  await expect(page.getByText("You have changes from before that nobody else has seen.")).toBeVisible({ timeout: 20_000 })
   await expect(source(page)).toContainText("An old draft.")
   await theyType(note, "Third", "Theirs. ")
   await expect(source(page)).toContainText("Theirs. Third paragraph.")
@@ -215,7 +217,7 @@ test("an old draft waits for Save, and then the note is live", { tag: "@mobile-p
   expect(shared(note)).not.toContain("And more.")
   await save(page)
   await expect.poll(() => shared(note)).toBe(NOTE.replace("First paragraph.", "First paragraph. An old draft.").replace("Second paragraph.", "Second paragraph. And more.").replace("Third", "Theirs. Third"))
-  await expect(page.getByText("Unsaved changes from before are only on this device.")).toHaveCount(0)
+  await expect(page.getByText("You have changes from before that nobody else has seen.")).toHaveCount(0)
   // From now on it is live, as this person chose for every note.
   await page.keyboard.type(" Live now.")
   await expect.poll(() => shared(note)).toContain("And more. Live now.")
@@ -248,14 +250,14 @@ test("what is typed offline is kept, and sent when the network is back", { tag: 
   note.fake.offline = true
   await caretAfter(page, "First paragraph.")
   await page.keyboard.type(" Offline words.")
-  await expect(page.getByText("You are offline. Your changes are kept on this device")).toBeVisible({ timeout: 20_000 })
+  await expect(stateWord(page)).toHaveText("Offline", { timeout: 20_000 })
   await theyType(note, "Third", "Meanwhile. ")
   note.fake.offline = false
   await page.evaluate(() => window.dispatchEvent(new Event("online")))
   const all = NOTE.replace("First paragraph.", "First paragraph. Offline words.").replace("Third", "Meanwhile. Third")
   await expect.poll(() => shared(note), { timeout: 20_000 }).toBe(all)
   await expect(source(page)).toContainText("Meanwhile. Third paragraph.")
-  await expect(page.getByText("You are offline. Your changes are kept on this device")).toHaveCount(0)
+  await expect(stateWord(page)).toHaveText("Live")
 })
 
 test("a page that closes in the middle of a word loses nothing", async ({ page, context }) => {
@@ -310,7 +312,7 @@ for (const view of ["Source", "Rendered"])
     const text = view === "Source" ? source(page) : rendered(page)
     const all = NOTE.replace("First paragraph.", "First paragraph. Before. While it was switched off, typing goes on without a pause until the very end.")
     await expect(text).toContainText("goes on without a pause until the very end.")
-    await expect(page.getByText("Live editing was turned off.")).toBeAttached({ timeout: 20_000 })
+    await expect(page.getByText("Live editing is off for now. Save as usual.")).toBeVisible({ timeout: 20_000 })
     await expect(page.getByRole("tab", { name: "note.md, unsaved changes" })).toBeVisible()
     // Undo is of what is typed from here, and typing goes on where the caret is.
     await page.keyboard.type(" More.")
@@ -406,7 +408,8 @@ test("a note renamed elsewhere and here while someone types keeps its text and i
   await expect.poll(() => shared({ ...note, path: "final.md" }), { timeout: 15_000 }).toContain("Third paragraph. End.")
 })
 
-test("a note deleted elsewhere stays on screen, read only, to copy or export", async ({ page }) => {
+test("a note deleted elsewhere stays on screen, read only, to copy or export", async ({ page, appErrors }) => {
+  appErrors.expect("This note was deleted")
   const note = await project(page)
   await open(page, note)
   await isLive(note)
@@ -416,7 +419,7 @@ test("a note deleted elsewhere stays on screen, read only, to copy or export", a
   await changeFile(note, ({ base_version }) => ({ op: "delete", path: "note.md", base_version }))
   await expect(page.getByText("This note was deleted, or you no longer have access to it.").first()).toBeVisible({ timeout: 20_000 })
   await expect(source(page)).toContainText("Kept.")
-  await expect(page.getByRole("button", { name: "Copy text" })).toBeVisible()
+  await expect(page.getByRole("button", { name: "Export a copy" })).toBeVisible()
   await page.waitForTimeout(3000)
   expect(note.fake.server.paths(note.id)).toEqual([])
   await expect(source(page)).toContainText("Kept.")
@@ -474,20 +477,24 @@ test("a passage that both changed keeps the shared text, and offers this person'
   await page.keyboard.press("End")
   await page.keyboard.press("Shift+Home")
   await page.keyboard.type("Written again, by me.")
-  await expect(page.getByText("You are offline. Your changes are kept on this device")).toBeVisible({ timeout: 20_000 })
+  await expect(stateWord(page)).toHaveText("Offline", { timeout: 20_000 })
   // The other version becomes the file's, as when the note was started again meanwhile.
   await changeFile(note, ({ content, base_version }) => ({ op: "put", path: "note.md", content: content.replace("Second paragraph.", "Written again, by someone else."), base_version }))
   note.fake.offline = false
   await page.evaluate(() => window.dispatchEvent(new Event("online")))
   await expect(source(page)).toContainText("by someone else.", { timeout: 20_000 })
   await expect.poll(() => shared(note)).toContain("by someone else.")
+  await expect(stateWord(page)).toHaveText("1 left out")
+  await page.getByRole("button", { name: "1 passage of yours is not in the note" }).click()
   await expect(page.getByText("Someone else changed a passage that you changed too.")).toBeVisible()
   // Never the clipboard of whoever runs the tests.
   await page.evaluate(() => {
     const clipboard = { writeText: async (text: string) => void Object.assign(window, { copied: text }) }
     Object.defineProperty(navigator, "clipboard", { value: clipboard })
   })
-  await page.getByRole("button", { name: "Copy my version" }).click()
+  await page.getByRole("button", { name: "Copy", exact: true }).click()
+  await expect(page.getByText("Copied.")).toBeVisible()
+  await page.getByRole("button", { name: "Leave it out" }).click()
   await expect(page.getByText("Someone else changed a passage that you changed too.")).toHaveCount(0)
   expect(await page.evaluate(() => (window as { copied?: string }).copied)).toContain("Written again, by me")
   expect(await shared(note)).not.toContain("by me.")
@@ -538,7 +545,8 @@ test("a project's download has what was typed, and says so when a private draft 
   await expect(page.getByText("1 open note has changes that are not saved yet.")).toBeVisible()
 })
 
-test("a browser that cannot keep what is typed says so, and it is saved all the same", async ({ page }) => {
+test("a browser that cannot keep what is typed says so, and it is saved all the same", async ({ page, appErrors }) => {
+  appErrors.expect("This browser cannot keep your changes")
   const note = await project(page)
   await open(page, note)
   await isLive(note)
