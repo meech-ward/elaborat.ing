@@ -3,6 +3,7 @@ import {
   embeddingInput,
   type FileRow,
   type Job,
+  newWorker,
   type PassageRow,
   type PassageStore,
   processBatch,
@@ -262,7 +263,7 @@ Deno.test('a stop before the request kept any new embedding leaves its jobs to t
   assertEquals(retried, [])
 })
 
-Deno.test('a job that failed on its own waits out its visibility timeout, even when its batch stops after progress', async () => {
+Deno.test('a job that failed before any progress waits out its visibility timeout, even when its batch stops after progress', async () => {
   const broken: FileRow = { ...note, id: '00000000-0000-4000-8000-000000000005', path: 'broken.md', content: '# Broken\n\nUnreadable.\n' }
   const { store, retried } = fakeStore([broken, recipes])
   const failing = async (text: string) => {
@@ -341,12 +342,31 @@ Deno.test('a worker killed without a word has its jobs come back within seconds,
 
 Deno.test('a worker that made an embedding for an earlier request may have no time for another: its jobs come back within seconds from the start', async () => {
   const { store, retried } = fakeStore([small, note])
-  const worker = { embedded: false }
+  const worker = newWorker()
   const { killed, embed: killedEmbed } = killedAt(2)
   await processBatch([job(23, small.id)], store, killedEmbed, goesOn, worker)
   retried.length = 0
   assertEquals(await Promise.race([processBatch([job(24, note.id)], store, killedEmbed, goesOn, worker), killed]), 'killed')
   assertEquals(retried, [{ jobIds: [24], seconds: RETRY_AFTER_PROGRESS_SECONDS }])
+})
+
+Deno.test('when a worker has several requests at once, one new embedding brings back the jobs of all of them', async () => {
+  const { store, retried } = fakeStore([recipes, note, small])
+  const worker = newWorker()
+  const { killed, embed: killedEmbed } = killedAt(4)
+  // Each request is at its first embedding when the worker keeps one, and it is killed soon after.
+  const batches = [[job(27, recipes.id)], [job(28, note.id), job(29, small.id)]].map((jobs) => processBatch(jobs, store, killedEmbed, goesOn, worker))
+  assertEquals(await Promise.race([...batches, killed]), 'killed')
+  assertEquals(retried, [
+    { jobIds: [27], seconds: RETRY_AFTER_PROGRESS_SECONDS },
+    { jobIds: [28, 29], seconds: RETRY_AFTER_PROGRESS_SECONDS },
+  ])
+
+  // One that has answered is no longer under way: its jobs are done, or wait out their timeout.
+  const answered = fakeStore([small])
+  const later = newWorker()
+  await processBatch([job(30, small.id)], answered.store, embed, goesOn, later)
+  assertEquals(later.underWay.size, 0)
 })
 
 Deno.test('a file moved to the end of the queue finishes the job it has there', async () => {
@@ -359,7 +379,7 @@ Deno.test('a file moved to the end of the queue finishes the job it has there', 
   assertEquals(gone.replaced.map((write) => [write.jobId, write.rows.length]), [[26, 4]])
 })
 
-Deno.test('many long notes, each worker killed at its third embedding: all finish, nothing is embedded twice, and a small edit does not wait for them', async () => {
+Deno.test('many long notes, each worker killed at its third embedding: all finish, nothing is embedded twice, and a small edit waits for one turn of each at most', async () => {
   inputs.length = 0
   const long = Array.from({ length: 12 }, (_, index): FileRow => ({
     ...note,

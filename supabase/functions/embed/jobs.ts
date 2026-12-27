@@ -103,7 +103,7 @@ export async function processJob(job: Job, store: PassageStore, embed: Embed): P
       await store.keep(file.id, hash, embedding)
       known.set(hash, embedding)
       // A file with more to come has had its turn in this request. The next
-      // ones take the others first, so many long notes hold up no small edit.
+      // ones take the others first, so each gets one however long the rest are.
       if (!hadTurn && ordinal < passages.length - 1) {
         hadTurn = true
         jobId = (await store.toTheEnd(job, RETRY_AFTER_PROGRESS_SECONDS)) ?? jobId
@@ -153,25 +153,32 @@ export async function processJobs(
  */
 export const RETRY_AFTER_PROGRESS_SECONDS = 5
 
-/** What the requests of one worker share: whether it has made an embedding, so that one fits in its CPU time. */
-export type Worker = { embedded: boolean }
+/**
+ * What the requests of one worker share, and it can have several at once:
+ * whether it has made an embedding, so that one fits in its CPU time, and how
+ * each request under way has its jobs come back soon.
+ */
+export type Worker = { embedded: boolean; underWay: Set<() => Promise<void>> }
+export const newWorker = (): Worker => ({ embedded: false, underWay: new Set() })
 
 /**
  * Processes one request's batch for as long as its worker lives. The runtime
  * gives a worker 2 s of CPU time for all its requests together, which is about
  * three embeddings, and then kills it: often in the middle of one, with no
- * time left to bring a job back. So the jobs come back by themselves. Once the
- * request has kept a new embedding, those not done yet are hidden for seconds
- * only, and a file too long for one request finishes over several, each
- * carrying on from the embeddings kept before it. A worker that made one for
- * an earlier request may have no time for another, so there the jobs are
- * hidden for seconds from the start.
+ * time left to bring a job back. So the jobs come back by themselves. Once a
+ * request has kept a new embedding, the jobs not done yet, its own and those of
+ * the worker's other requests under way, are hidden for seconds only, and a
+ * file too long for one request finishes over several, each carrying on from
+ * the embeddings kept before it. A worker that made one for an earlier request
+ * may have no time for another, so there the jobs are hidden for seconds from
+ * the start.
  *
  * Otherwise they wait out their visibility timeout, minutes: a stop that kept
  * nothing new (on a host where not even one embedding fits, say) must not
- * retry every few seconds forever, and neither must a job that failed on its
- * own. If bringing the jobs back early fails, the timeout still brings them
- * back.
+ * retry every few seconds forever. A job that fails on its own comes back
+ * within seconds only from a worker that has embedded, and so for as long as
+ * that one lives. If bringing the jobs back early fails, the timeout still
+ * brings them back.
  *
  * When the runtime says that it is about to stop the worker, `stopping` aborts
  * with the reason ("cpu" when most of its CPU time is used), and the jobs left
@@ -182,7 +189,7 @@ export async function processBatch(
   store: PassageStore,
   embed: Embed,
   stopping: AbortSignal,
-  worker: Worker = { embedded: false },
+  worker: Worker = newWorker(),
 ): Promise<Outcome> {
   const stopped = new Promise<'stopped'>((resolve) => stopping.addEventListener('abort', () => resolve('stopped'), { once: true }))
   const outcome: Outcome = { completed: [], failed: [] }
@@ -200,30 +207,35 @@ export async function processBatch(
       console.error('could not bring the jobs back early, so they return when their visibility timeout ends:', errorMessage(error))
     }
   }
-  if (worker.embedded) await comeBackSoon()
-  const work = processJobs(
-    jobs,
-    {
-      ...store,
-      keep: async (...args) => {
-        await store.keep(...args)
-        await comeBackSoon()
+  worker.underWay.add(comeBackSoon)
+  try {
+    if (worker.embedded) await comeBackSoon()
+    const work = processJobs(
+      jobs,
+      {
+        ...store,
+        keep: async (...args) => {
+          await store.keep(...args)
+          await Promise.all([...worker.underWay].map((comeBackSoon) => comeBackSoon()))
+        },
       },
-    },
-    // Starts no embedding once the worker is stopping, so the CPU time left
-    // goes to answering.
-    async (text) => {
-      stopping.throwIfAborted()
-      const embedding = await embed(text)
-      worker.embedded = true
-      return embedding
-    },
-    outcome,
-  )
-  if ((await Promise.race([work, stopped])) !== 'stopped') return outcome
-  return {
-    completed: [...outcome.completed],
-    failed: [...outcome.failed, ...left().map((job) => ({ ...job, error: String(stopping.reason) }))],
+      // Starts no embedding once the worker is stopping, so the CPU time left
+      // goes to answering.
+      async (text) => {
+        stopping.throwIfAborted()
+        const embedding = await embed(text)
+        worker.embedded = true
+        return embedding
+      },
+      outcome,
+    )
+    if ((await Promise.race([work, stopped])) !== 'stopped') return outcome
+    return {
+      completed: [...outcome.completed],
+      failed: [...outcome.failed, ...left().map((job) => ({ ...job, error: String(stopping.reason) }))],
+    }
+  } finally {
+    worker.underWay.delete(comeBackSoon)
   }
 }
 

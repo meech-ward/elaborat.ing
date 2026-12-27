@@ -175,8 +175,8 @@ Realtime's own source in `supabase/realtime`.
 - **Hosted function limits:** 2 s CPU per request, 256 MB memory, 150 s wall
   clock on Free. [Limits](https://supabase.com/docs/guides/functions/limits)
   The CPU time is counted for a worker as a whole (`cpu_time_used` in its
-  `shutdown` log), and an idle worker takes later requests for a minute or
-  more. So a request can find most of it used, and be stopped with a 546 before
+  `shutdown` log). A worker can have several requests at once, and an idle one
+  takes later requests for a minute or more. So a request can find most of it used, and be stopped with a 546 before
   it has done much. `beforeunload` comes a little before the limit, too late
   when the work under way takes longer than what is left.
 - **Self-hosted Supabase (Docker)** is a different setup from running your own

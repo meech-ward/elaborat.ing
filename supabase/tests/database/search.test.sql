@@ -6,7 +6,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(34);
+select plan(35);
 
 select table_privs_are('public', 'file_passages', 'anon', array[]::text[], 'Anonymous users cannot touch passages');
 select table_privs_are('public', 'file_passages', 'authenticated', array['SELECT'], 'Signed-in users can only read passages');
@@ -100,6 +100,23 @@ select is(
   0::bigint,
   'and reads no job, so each stays ready for the next run'
 );
+
+-- With them, the waiting files are spread over all the requests there may be.
+savepoint nothing_sent;
+delete from pgmq.q_file_passages;
+select pgmq.send('file_passages', jsonb_build_object('fileId', gen_random_uuid())) from generate_series(1, 23);
+select vault.create_secret('http://project.test', 'project_url');
+select vault.create_secret('a secret key', 'embed_secret_key');
+select private.process_file_passages();
+create temporary table sent_files as
+  select jsonb_array_length(convert_from(body, 'utf8')::jsonb) as files from net.http_request_queue
+  where url = 'http://project.test/functions/v1/embed';
+select results_eq(
+  'select files, count(*) from sent_files group by files order by files',
+  $$values (2, 7::bigint), (3, 3::bigint)$$,
+  'Twenty-three files go in ten requests, of two or three each'
+);
+rollback to savepoint nothing_sent;
 
 set local role authenticated;
 set local request.jwt.claims to '{"sub":"22222222-2222-4222-8222-222222222222","role":"authenticated"}';
