@@ -22,6 +22,8 @@ import type { WriteIn } from "@/features/document/writeIn";
 import { preloadRenderedEditor } from "./LazyRenderedEditor";
 import { EmbeddedNoteView, NoteView, type LiveNoteProps } from "./NoteView";
 import { LiveNotice, liveReadOnly, liveStatus } from "./LiveNotice";
+import type { LiveHeaderNote } from "@/features/collaboration/ui/header";
+import { placeKept } from "@/features/collaboration/kept";
 import { useComponentText, useLiveComponents } from "./liveComponents";
 import { useLiveNote } from "@/features/collaboration/useLiveNote";
 import type { LiveTextView } from "@/features/collaboration/binding";
@@ -405,7 +407,6 @@ export function WorkspaceSession({
       setSnapshot(store.snapshot());
       setSaveFailure(null);
       setDraftFailure(null);
-      if (to === "ordinary") setNotice("Live editing was turned off. Save to keep what you typed here.");
     },
   });
   const { binding, shown: liveShown } = live;
@@ -803,7 +804,7 @@ export function WorkspaceSession({
   useLayoutEffect(() => { keepDraft.current = persistDraft; }, [persistDraft]);
   useLayoutEffect(() => {
     onOperationSession?.(initial.path, {
-      state: () => ({live:binding !== null, dirty:store.snapshot().dirty || heldSuggestions(localReview?.snapshot()), suggesting:heldSuggestions(localReview?.snapshot()), pending:renderedPendingRef.current || pendingOperation.current > 0 || Boolean(localReview?.snapshot().busy),
+      state: () => ({live:binding !== null, draft:binding !== null && binding.shown.snapshot().mode !== "live" && binding.unsaved(), dirty:store.snapshot().dirty || heldSuggestions(localReview?.snapshot()), suggesting:heldSuggestions(localReview?.snapshot()), pending:renderedPendingRef.current || pendingOperation.current > 0 || Boolean(localReview?.snapshot().busy),
           choosing:choosing.current, editing:performance.now() - editedAt.current < EDITING_PAUSE_MS, saving:savingRef.current !== null || openFile.save.stage === "saving",
           reconciled:binding !== null || openFile.baseRevision !== null && openFile.save.stage !== "conflict" && openFile.serverChanged === null}),
       freeze: () => { if (!binding) frozen.current = true; },
@@ -1137,6 +1138,15 @@ export function WorkspaceSession({
 
   const apple = useMemo(() => isApplePlatform(), []);
 
+  /** Shows a passage of the text in the views on screen, marked for a moment. */
+  const revealPassage = (mark: { from: number; to: number }, focus: boolean) => {
+    const sourceShown = view !== "rendered" || !isNote;
+    if (sourceShown) editorApi.current?.revealRange(mark.from, mark.to, focus);
+    // The rendered view of a live note can be a moment behind the text the mark is in.
+    const inView = (offset: number) => renderedText.current?.toShown(offset) ?? offset;
+    if (isNote && view !== "source") renderedApi.current?.revealRange(inView(mark.from), inView(mark.to), focus && !sourceShown);
+  };
+
   // The note's comments: the panel's file while it is on screen, and the
   // commented text both views mark. The panel shows a thread's text in the
   // views on screen; the source takes the keyboard, or the note on its own.
@@ -1147,11 +1157,7 @@ export function WorkspaceSession({
     text: snapshot.text,
     onReveal: (mark, focus) => {
       if (review) { setNotice("Return to editing to locate comments in accepted text."); return; }
-      const sourceShown = view !== "rendered" || !isNote;
-      if (sourceShown) editorApi.current?.revealRange(mark.from, mark.to, focus);
-      // The rendered view of a live note can be a moment behind the text the mark is in.
-      const inView = (offset: number) => renderedText.current?.toShown(offset) ?? offset;
-      if (isNote && view !== "source") renderedApi.current?.revealRange(inView(mark.from), inView(mark.to), focus && !sourceShown);
+      revealPassage(mark, focus);
     },
   });
   const { marks: commentMarks, marksSource: commentSource, canComment, offline: commentsOffline, attaching: commentAttaching, open: openComment, comment } = noteComments;
@@ -1929,6 +1935,23 @@ export function WorkspaceSession({
   // The file's actions: its tab's menu on a desktop, "..." on a phone.
   // A menu opened in an edit's first moments shows them on: each action that
   // needs the edit waits for it when chosen (editLanded, doWrite).
+  const liveHeader: LiveHeaderNote | null = told ? {
+    live, scope: client.persistenceKey, path: initial.path, reads: Boolean(projectReadOnly), onScreen: active || previewActive,
+    text: () => store.snapshot().text, onSave: save, onNotice: setNotice,
+    onShow: (place) => review ? setNotice("Return to editing to see the passage in the note.") : revealPassage(place, false),
+    onUse: (passage) => {
+      const changes = placeKept(store.snapshot().text, passage, "mine");
+      try {
+        if (changes) store.text().edit(changes, { origin: "replace" });
+        return changes !== null;
+      } catch (error) {
+        setNotice(error instanceof Error ? error.message : String(error));
+        return false;
+      }
+    },
+  } : null;
+  // What is typed in Live is saved by itself. Drawings and other files embedded in the note are not.
+  const savesItself = liveShown?.mode === "live" && !liveShown.fromBefore && !descendantsDirty;
   const fileActions: MenuEntry[] = [
     ...(editorReadOnly ? [] : [{ label: review ? (client.sharedReviews ? "Save suggestions" : "Keep review locally") : "Save", disabled: saveDisabled || reviewSnapshot.busy, onSelect: save }]),
     ...(retrySuggestions ? [{ label: "Retry loading suggestions", disabled: reviewSnapshot.loading, onSelect: () => void localReview?.refresh() }] : []),
@@ -1972,8 +1995,9 @@ export function WorkspaceSession({
         active={active}
         navigation={navigation}
         view={isNote ? { value: view, views, names: "note", label: "Editor mode", onChange: switchMode, preload: preloadViews } : undefined}
-        save={!readOnly && !review && overallDirty ? { disabled: headerSaveDisabled, onSave: save } : null}
+        save={!readOnly && !review && overallDirty && !savesItself ? { disabled: headerSaveDisabled, onSave: save } : null}
         actions={fileActions}
+        live={liveHeader}
         status={liveShown && !projectReadOnly ? liveStatus(liveShown) : readOnly ? (commenter ? undefined : "View only") : draftFailure || saveFailure ? "Not saved" : conflicted || conflict || openFile.serverChanged ? "Conflict" : openFile.save.stage === "saving" ? "Saving" : undefined}
       />
       {(draftFailure || saveFailure) && <Banner role="alert" tone="danger" action={<BannerAction disabled={Boolean(readOnly)} onClick={() => {
@@ -1983,7 +2007,7 @@ export function WorkspaceSession({
       }}>Retry local save</BannerAction>}>
         Your latest edits are still open, but could not be saved on this device. {draftFailure ?? saveFailure}
       </Banner>}
-      <LiveNotice live={live} path={initial.path} text={() => store.snapshot().text} onSave={save} onNotice={setNotice} />
+      {liveHeader && <LiveNotice note={liveHeader} />}
       {transferred && <section className="local-suggestions" aria-label="Transferred suggestions">
         <h2>Suggestions from your local project</h2>
         <p>Your proposed changes moved with this note. Restore them to a shared review or export a copy from this device.</p>

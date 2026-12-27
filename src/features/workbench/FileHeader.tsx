@@ -1,5 +1,5 @@
-import { useRef, type ReactNode } from "react";
-import { useNativeFileHeader } from "./nativeChrome";
+import { useRef, useState, type ReactNode } from "react";
+import { nativeChrome, useNativeFileHeader } from "./nativeChrome";
 import { MoreHorizontal, Save } from "lucide-react";
 import {
   ActionMenu,
@@ -21,6 +21,9 @@ import { AssistantToggle } from "@/features/assistant";
 import { TablineActions, useDesktopFrame, useFileActions } from "./tabline";
 import { useFileStatus } from "./fileStatus";
 import { useFileHistory } from "../file-history/context";
+import { useModule } from "@/lib/moduleLoader";
+import { liveUi } from "./liveUi";
+import type { LiveHeaderNote, LiveOpen } from "@/features/collaboration/ui/header";
 
 export type FileHeaderView = {
   value: EditorView;
@@ -53,6 +56,7 @@ export function FileHeader({
   save,
   actions,
   status: ownStatus,
+  live = null,
   fillsScreen = false,
 }: {
   path: string;
@@ -65,21 +69,37 @@ export function FileHeader({
   actions: readonly MenuEntry[];
   /** What only the open editor knows, such as a save that failed; otherwise the project's own record is shown. */
   status?: string;
+  /** A live note: its header also shows who is here, what changed and how the text is saved. */
+  live?: LiveHeaderNote | null;
   /** Whether the file runs under the phone's controls, leaving no room for its name. */
   fillsScreen?: boolean;
 }) {
   const { storedStatus } = useFileStatus(path);
   const showHistory = useFileHistory();
-  const fileActions = showHistory ? [...actions, { label: "Version history", onSelect: () => showHistory(path) }] : actions;
+  const LiveUi = useModule(liveUi, live !== null).module;
+  const [liveOpen, setLiveOpen] = useState<LiveOpen>(null);
+  const liveProps = live && { note: live, saves: save !== null, open: liveOpen, setOpen: setLiveOpen };
+  const fileActions = [
+    ...actions,
+    ...(showHistory ? [{ label: "Version history", onSelect: () => showHistory(path) }] : []),
+    // The phone app draws this header itself, and has no place in it for the state.
+    ...(liveProps && LiveUi && nativeChrome() ? [{ label: "Saving and updates", onSelect: () => setLiveOpen("menu") }] : []),
+  ];
   useFileActions(path, fileActions);
   const comments = useRef<HTMLDivElement>(null);
   const native = useNativeFileHeader({ path, active, view, save, actions: fileActions,
     comments: () => comments.current?.querySelector<HTMLButtonElement>("[data-comments-toggle]")?.click() });
   const desktop = useDesktopFrame();
-  if (native) return <div hidden ref={comments}><CommentsToggle size="touch" /></div>;
+  if (native) return (
+    <>
+      <div hidden ref={comments}><CommentsToggle size="touch" /></div>
+      {active && LiveUi && liveProps && <LiveUi.NativeControls {...liveProps} />}
+    </>
+  );
   if (desktop)
     return (
       <TablineActions active={active}>
+        {LiveUi && liveProps && <LiveUi.LineControls {...liveProps} />}
         {view && (
           <span className="contents" onPointerEnter={view.preload} onFocus={view.preload}>
             <ViewSwitch aria-label={view.label} views={view.views} names={view.names} value={view.value} onValueChange={view.onChange} />
@@ -103,13 +123,14 @@ export function FileHeader({
   return (
     <PhoneHeader
       back={navigation}
-      title={!fillsScreen && (
+      title={LiveUi && liveProps ? <LiveUi.PhoneTitle {...liveProps} /> : !fillsScreen && (
         <div className="min-w-0 flex-1 text-center">
           <p className="truncate text-xs leading-tight font-medium" title={path}>{path.split("/").at(-1)}</p>
           <p role="status" className="truncate text-[11px] leading-tight text-muted-foreground">{ownStatus ?? (save ? "Unsaved" : storedStatus)}</p>
         </div>
       )}
     >
+      {LiveUi && liveProps && <LiveUi.PhoneControls {...liveProps} />}
       <CommentsToggle size="touch" />
       {import.meta.env.VITE_CHATGPT_PLAN && <AssistantToggle size="touch" />}
       <ActionMenu

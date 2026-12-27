@@ -1,0 +1,108 @@
+/** What a live note says about its text, in words. Everything here is for people. */
+import type { LiveChanges, LivePerson, LiveShown } from "../binding"
+import { personLabel } from "../people"
+import type { Part, Passage } from "../sinceLooked"
+
+/** `quiet`: nothing to see to. `busy`: it passes by itself. `draft`: private text. `bad`: something needs the person. */
+export type Tone = "ok" | "busy" | "draft" | "away" | "bad" | "quiet"
+export type Words = { word: string; sentence: string; tone: Tone }
+
+const count = (number: number, one: string, many = `${one}s`) => `${number} ${number === 1 ? one : many}`
+
+export function keptWords(kept: number): string {
+  return `${count(kept, "passage")} of yours ${kept === 1 ? "is" : "are"} not in the note`
+}
+
+/** The word on the button, and the sentence at the top of its menu. */
+export function liveWords({ mode, state, dirty, fromBefore, waiting }: LiveShown, kept = 0): Words {
+  if (kept && (state === "saved" || state === "saving" || state === "private"))
+    return { word: `${kept} left out`, sentence: `${keptWords(kept)}. Choose what to do with ${kept === 1 ? "it" : "them"}.`, tone: "bad" }
+  switch (state) {
+    case "saved":
+      if (waiting) return { word: "Saved", sentence: "Others changed this note. Take in their changes when you are ready.", tone: "ok" }
+      return mode === "live"
+        ? { word: "Live", sentence: "Saved for everyone in the project.", tone: "ok" }
+        : { word: "Saved", sentence: "Saved. What you type next is private until you save.", tone: "ok" }
+    case "saving":
+      return { word: "Saving…", sentence: "Saving what you typed.", tone: "busy" }
+    case "private":
+      return { word: "Private draft", sentence: `Private draft${fromBefore ? " from before" : ""}. Others see it when you save.`, tone: "draft" }
+    case "offline":
+      return {
+        word: "Offline",
+        sentence: !dirty
+          ? "Offline. What you type is kept on this device."
+          : mode === "live"
+            ? "Offline. Your changes are kept on this device and sent when you are back online."
+            : "Offline. Your draft is kept on this device. Save it when you are back online.",
+        tone: "away",
+      }
+    case "retrying":
+      return { word: "Not saved", sentence: "Not saved yet. Your changes are kept on this device and sent as soon as the server answers.", tone: "bad" }
+    case "not-kept":
+      return { word: "Not saved", sentence: "This browser cannot keep your changes on this device. Keep this page open until they are saved.", tone: "bad" }
+    case "refused":
+      return { word: "Not saved", sentence: "This note is full, so your last changes are only on this device. Make it shorter, or export a copy.", tone: "bad" }
+    case "view-only":
+      return { word: "View only", sentence: "You can read this note but not change it.", tone: "quiet" }
+    case "archived":
+      return { word: "View only", sentence: "This project is archived. Nobody can change its notes.", tone: "quiet" }
+    case "no-access":
+      return { word: "View only", sentence: "This note was deleted, or you no longer have access to it.", tone: "bad" }
+    case "off":
+    case "ended":
+      return { word: "Saved", sentence: "Live editing is off for now. Save as usual.", tone: "quiet" }
+  }
+}
+
+const names = (people: readonly string[]) => (people.length > 2 ? `${people[0]} and ${people.length - 1} others` : people.join(" and "))
+
+/** "3 changes", and with room "Claude changed 3 passages". */
+export function changesWords({ passages, waiting }: LiveChanges): { short: string; long: string } {
+  const waits = waiting ? passages.filter((passage) => passage.waiting) : passages
+  const short = waiting ? `${waits.length} waiting` : count(waits.length, "change")
+  const authors = new Map(waits.flatMap(({ by }) => by.map((author) => [author.key, author.short])))
+  const [only] = authors.values()
+  const whole = waits.length === 1 && waits[0].whole
+  if (authors.size !== 1 || waits.some(({ by }) => !by.length)) return { short, long: short }
+  return { short, long: `${only} changed ${whole ? "most of the note" : count(waits.length, "passage")}` }
+}
+
+export const authorsOf = ({ by }: Pick<Passage, "by">) => (by.length ? names(by.map(({ name }) => name)) : "Someone")
+export const wholeWords = ({ label, came, went }: NonNullable<Passage["whole"]>) => `${label}. ${count(came, "line")} came, ${count(went, "line")} went.`
+/** A passage's words without the lines around it that nobody changed. */
+export function trimmed(parts: readonly Part[]): Part[] {
+  const shown = parts.map((part) => ({ ...part }))
+  if (shown[0]) shown[0].text = shown[0].text.replace(/^\s+/, "")
+  const last = shown.at(-1)
+  if (last) last.text = last.text.replace(/\s+$/, "")
+  return shown.filter(({ text }) => text)
+}
+
+/** What a person in the list is doing. `ago` says how long ago something was. */
+export function doing({ writing, wroteAt }: LivePerson, ago: (time: number) => string): string {
+  if (writing) return "Writing now"
+  return wroteAt === null ? "Here" : `Wrote ${ago(wroteAt)}`
+}
+/** The people button's name. */
+export function peopleWords(people: readonly LivePerson[]): string {
+  const writing = people.filter((person) => person.writing).map(personLabel)
+  return `People in this note: ${people.length}${writing.length ? `. Writing now: ${names(writing)}` : ""}`
+}
+/** Who is here in one line, for where there is no room for the button. */
+export function peopleHere(people: readonly LivePerson[]): string {
+  if (!people.length) return ""
+  const writing = people.filter((person) => person.writing).map(personLabel)
+  if (writing.length) return `${names(writing)} ${writing.length === 1 ? "is" : "are"} writing now.`
+  return `${names(people.map(personLabel))} ${people.length === 1 ? "is" : "are"} here too.`
+}
+/** What a screen reader hears when the people have changed, or nothing. */
+export function peopleNews(before: readonly LivePerson[], now: readonly LivePerson[]): string {
+  const was = new Map(before.map((person) => [person.key, person]))
+  const is = new Set(now.map(({ key }) => key))
+  const came = now.filter(({ key }) => !was.has(key)).map(personLabel),
+    left = before.filter(({ key }) => !is.has(key)).map(personLabel),
+    writing = now.filter((person) => person.writing && !was.get(person.key)?.writing).map(personLabel)
+  const verb = (list: string[], one: string, many: string) => (list.length ? `${names(list)} ${list.length === 1 ? one : many}.` : "")
+  return [verb(came, "is here", "are here"), verb(left, "left", "left"), verb(writing, "is writing", "are writing")].filter(Boolean).join(" ")
+}

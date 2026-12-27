@@ -17,6 +17,8 @@ export interface OperationState {
   reconciled: boolean;
   /** Its text is live: kept on this device and sent by itself, wherever the file goes. */
   live?: boolean;
+  /** Live, with text that only this device has until the person saves. */
+  draft?: boolean;
   /** It holds suggestions that are not saved to the project: opening the note again would lose them. */
   suggesting?: boolean;
   /** A choice between its two versions is being stored, which settles its unsaved edits and what becomes of the file. */
