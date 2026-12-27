@@ -115,6 +115,8 @@ export type Diagnostic = {
   message: string;
   /** Generated element id this diagnostic refers to, when known. */
   elementId?: string;
+  /** The D2 shape the canvas does not have, for an element drawn as a simpler one. */
+  shape?: string;
 };
 
 /**
