@@ -955,13 +955,9 @@ matters.
   where the heading is.
 - In a note's Rendered view, bold beside italics that end in punctuation, with
   no space between (`**a?***b*`), refuses some edits at the place they touch.
-- After an image is inserted, and after a reload straight into Rendered, the
-  workbench reads the pixels after the note's first render, so the picture
-  still pushes the note down when they come: a whole render carries sizes
-  only for pixels the workbench already has. Hand the inserted image's
-  preview over with the edit, keep previews across a reload, or give sizes
-  from the image file's metadata (`WorkspaceSession.tsx`,
-  `RenderedEditor.tsx`).
+- An inserted image's box gets its size a frame after the note first shows it,
+  so what is below moves twice. Hand the size over with the edit
+  (`chooseImages` in `WorkspaceSession.tsx`).
 - An embedded document's header gets its Open separately and Save document
   buttons only at the first expansion, which reflows the header row
   (`src/preview/DocumentEmbed.tsx`).
