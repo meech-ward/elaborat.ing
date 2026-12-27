@@ -741,6 +741,14 @@ See the scope for exact evidence and remaining host-specific checks.
 
 ## Small things
 
+- A very long note (over about 500 kB of MDX or 1 MB of Markdown) never becomes
+  searchable: splitting it into passages (`extractPassages`) uses up a worker's 2 s
+  of CPU before anything is kept, and it is tried again every 5 minutes without an
+  end. Split it in parts over several requests, or set it aside after some tries.
+- During a large import a small edit is found after one to six minutes, since its
+  job waits behind the import's (`docs/architecture.md`, Automatic embeddings).
+  Edits could have a lane of their own: a mark in the queued message, which
+  `process_file_passages` reads first (`pgmq.read` takes a condition).
 - The version history says that an agent made an edit only in a note that was
   edited live, and not which agent: readers cannot select `agent_client_id`, and
   `list_file_authors` names the agent of the current version only.

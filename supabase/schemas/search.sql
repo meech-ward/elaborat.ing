@@ -105,8 +105,9 @@ revoke all on function private.is_searchable_path(text) from public, anon, authe
 -- queues and pg_cron jobs as extension intent, so these calls belong here.
 select pgmq.create('file_passages');
 
--- Sends queued files to the `embed` Edge Function in batches. pg_cron runs it
--- every 10 seconds. A job stays hidden while its batch is processed and comes
+-- Sends queued files to the `embed` Edge Function in batches, spread over as
+-- many requests as may go at once: a worker makes about three embeddings
+-- however many files it is sent. pg_cron runs it every 10 seconds. A job stays hidden while its batch is processed and comes
 -- back if the function fails, so failed jobs retry. Until the project URL and
 -- a secret key for the function are in Vault (see docs/architecture.md), jobs
 -- wait in the queue.
@@ -131,7 +132,7 @@ begin
   for batch in
     select jsonb_agg(job.message || jsonb_build_object('jobId', job.msg_id))
     from (
-      select message, msg_id, (row_number() over (order by msg_id) - 1) / batch_size as batch_number
+      select message, msg_id, ntile(max_requests) over (order by msg_id) as batch_number
       from pgmq.read('file_passages', timeout_milliseconds / 1000, max_requests * batch_size)
     ) as job
     group by job.batch_number
