@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from "react";
-import { nativeChrome, useNativeFileHeader } from "./nativeChrome";
+import { LIVE_ACTION, nativeChrome, useNativeFileHeader } from "./nativeChrome";
 import { MoreHorizontal, Save } from "lucide-react";
 import {
   ActionMenu,
@@ -83,7 +83,7 @@ export function FileHeader({
     ...actions,
     ...(showHistory ? [{ label: "Version history", onSelect: () => showHistory(path) }] : []),
     // The phone app draws this header itself, and has no place in it for the state.
-    ...(liveProps && LiveUi && nativeChrome() ? [{ label: "Saving and updates", onSelect: () => setLiveOpen("menu") }] : []),
+    ...(liveProps && LiveUi && nativeChrome() ? [{ id: LIVE_ACTION, label: "Saving and updates", onSelect: () => setLiveOpen("menu") }] : []),
   ];
   useFileActions(path, fileActions);
   const comments = useRef<HTMLDivElement>(null);

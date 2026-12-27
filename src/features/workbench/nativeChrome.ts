@@ -7,13 +7,16 @@ import { observeMobileWorkspaceInput } from "./mobileWorkspaceInput"
 
 export const nativeChrome = () => typeof document !== "undefined" && window === window.top && document.documentElement.dataset.nativeChrome === "1"
 
+/** The last of the actions, once a note is live: the places of the others stay, and so do their commands. */
+export const LIVE_ACTION = "live"
+
 type Header = { path: string; active: boolean; view?: FileHeaderView; save: { disabled: boolean; onSave(): void } | null; actions: readonly MenuEntry[]; comments(): void }
 export function useNativeFileHeader(header: Header) {
   const native = nativeChrome()
   const current = useRef(header)
   const previous = useRef("")
   const input = useRef<ReturnType<typeof observeMobileWorkspaceInput> | null>(null)
-  const shape = JSON.stringify([header.path, header.actions.map(a => [a.id, a.label]), header.view?.views])
+  const shape = JSON.stringify([header.path, header.actions.filter(a => a.id !== LIVE_ACTION).map(a => [a.id, a.label]), header.view?.views])
   // A changed menu invalidates commands queued for its previous item indices.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const scope = useMemo(() => crypto.randomUUID(), [shape])
