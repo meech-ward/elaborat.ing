@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { anchorView } from "./anchorView"
-import { DRAFT_MARK, noteMarks, notePlaces } from "./noteMarks"
+import { DRAFT_MARK, followPlaces, noteMarks, notePlaces } from "./noteMarks"
 import { sectionAnchor, textAnchor, type CommentAnchor } from "./placement"
 import type { RemoteThread } from "./remote"
 
@@ -57,5 +57,36 @@ describe("note marks", () => {
     const anchor = textAnchor(NOTE, ...at(NOTE, "One step"))
     const marks = noteMarks([], new Map(), null, { anchor, source: NOTE })
     expect(marks).toEqual([{ id: DRAFT_MARK, kind: "text", from: NOTE.indexOf("One step"), to: NOTE.indexOf("One step") + 8, active: true }])
+  })
+})
+
+describe("comments on text that others write in", () => {
+  const start = "# Plan\n\nThe first paragraph says hello.\n\nThe second one is short.\n",
+    on = thread("t", textAnchor(start, ...at(start, "The first paragraph says hello.")))
+  /** The place after each text in turn, as an open note finds it. */
+  const through = (...texts: string[]) => {
+    let known = { source: start, places: notePlaces([on], start) as ReadonlyMap<string, ReturnType<typeof notePlaces> extends Map<string, infer Place> ? Place : never> }
+    for (const source of texts) known = { source, places: followPlaces(known, source, notePlaces([on], source)) }
+    return known.places.get("t")
+  }
+
+  test("a sentence that is written anew keeps its comment", () => {
+    const anew = start.replace("The first paragraph says hello.", "Nobody greets anyone here now, and nothing else is left.")
+    expect(notePlaces([on], anew).get("t")).toEqual({ attached: false })
+    expect(through(anew)).toMatchObject({ attached: true, text: "Nobody greets anyone here now, and nothing else is left." })
+    // Also with more written above it at the same time, and again after that.
+    const above = `Above.\n\n${anew}`
+    expect(through(above)?.text).toContain("Nobody greets anyone here now")
+    expect(through(anew, above, above.replace("now, and nothing else is left", "today"))).toMatchObject({ text: "Nobody greets anyone here today." })
+  })
+
+  test("words that are gone have no comment, also when others come there later", () => {
+    const gone = start.replace("The first paragraph says hello.", "")
+    expect(through(gone)).toEqual({ attached: false })
+    expect(through(gone, gone.replace("# Plan\n\n", "# Plan\n\nSomething quite different stands here."))).toEqual({ attached: false })
+  })
+
+  test("a note that is replaced as a whole does not become one long comment", () => {
+    expect(through("Another text altogether, which goes on for quite a while and has nothing of the note in it at all.\n")).toEqual({ attached: false })
   })
 })

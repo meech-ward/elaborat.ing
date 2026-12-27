@@ -1,3 +1,4 @@
+import { textChanges, type TextChange } from "../../../shared/text-merge"
 import type { TextRange } from "./anchoring"
 import type { ThreadPlace } from "./controller"
 import { placeTextAnchor, type CommentAnchor } from "./placement"
@@ -21,6 +22,8 @@ export type CommentMark = {
   to: number
   /** The thread open in the panel, or the new comment: marked more strongly. */
   active: boolean
+  /** A suggestion's words instead of a comment's: who suggests them, as said on hover. */
+  suggestion?: string
 }
 
 /** Where an anchor is in a note's `source` now. Element anchors never attach to a note. */
@@ -42,6 +45,43 @@ export function notePlace(anchor: CommentAnchor, source: string): ThreadPlace {
 /** Every thread's place in `source`, by thread id. */
 export function notePlaces(threads: readonly RemoteThread[], source: string): Map<string, ThreadPlace> {
   return new Map(threads.map((thread) => [thread.id, notePlace(thread.anchor, source)]))
+}
+
+/** A passage after changes around it and in it. Null when nothing of it is left, or it went with much more than itself. */
+function follow({ start, end }: TextRange, changes: readonly TextChange[]): TextRange | null {
+  const long = end - start
+  let [from, to, moved] = [start, end, 0]
+  for (const change of changes) {
+    const grown = change.insert.length - (change.to - change.from)
+    if (change.to <= start) moved += grown
+    else if (change.from < end) {
+      if (Math.max(0, start - change.from) + Math.max(0, change.to - end) > long) return null
+      from = Math.min(from, change.from)
+      to = Math.max(to, change.to) + grown
+    }
+  }
+  return to > from ? { start: from + moved, end: to + moved } : null
+}
+
+/**
+ * The places in `source`, where people write at the same time: a comment whose
+ * words were changed too much to find them again stays with what they became,
+ * for as long as the note is open. `before` is where everything was until now.
+ */
+export function followPlaces(before: { source: string; places: ReadonlyMap<string, ThreadPlace> }, source: string, places: ReadonlyMap<string, ThreadPlace>): ReadonlyMap<string, ThreadPlace> {
+  const lost = [...places].flatMap(([id, { attached }]) => {
+    const range = attached ? undefined : before.places.get(id)?.range
+    return range ? [{ id, range }] : []
+  })
+  if (!lost.length) return places
+  const changes = textChanges(before.source, source),
+    next = new Map(places)
+  for (const { id, range: was } of lost) {
+    const range = follow(was, changes),
+      text = range && source.slice(range.start, range.end)
+    if (range && text?.trim()) next.set(id, { attached: true, range, text })
+  }
+  return next
 }
 
 /**
