@@ -139,7 +139,7 @@ test.describe("in a note", () => {
   test("a copy is Markdown for a text box, and tables, code and text for other apps", async ({ page }) => {
     await selectAll(page, ALL)
     const { "text/plain": text, "text/html": html } = await take(editor(page), "copy")
-    expect(text).toBe(ALL.trim().replace("> \n> - a\n", ">\n> - a\n>\n"))
+    expect(text).toBe(ALL.trim().replace(">\n> - a\n", ">\n> - a\n>\n"))
     const shown = await page.evaluate((html) => {
       const { body } = new DOMParser().parseFromString(html, "text/html")
       return {
