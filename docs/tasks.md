@@ -917,8 +917,9 @@ matters.
 - In a note's Rendered view a table cannot be dragged by its cells, which take
   the press for their own text. Select it from the text beside it with an arrow
   key, then cut and paste it.
-- Lines added to a note with Windows line ends get plain ones, so the note has
-  both kinds.
+- Code, and text in a component, that is changed in the Rendered view of a note
+  with Windows line ends gets plain ones, so the note has both kinds. The frame
+  compares that text with the source letter by letter (`sourceDrafts.ts`).
 - Text pasted into a note's Rendered view that is code, but does not say so, such
   as a YAML list from a Copy button, comes in as text or a list. Offer it as a
   code block. A link's address given on a line of its own (`[name]: https://…`)

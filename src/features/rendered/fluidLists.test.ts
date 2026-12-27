@@ -508,6 +508,25 @@ for (const format of ["md", "mdx"] as const) {
   });
 }
 
+test("a note with Windows line ends keeps them, and its lists their spacing", async () => {
+  const windows = (text: string) => text.replaceAll("\n", "\r\n");
+  for (const [text, block, command] of [
+    ["one\n\ntwo\nmore\n", "one", enter],
+    ["- a\n- b\n- c\n", "b", enter],
+    ["- a\n\n- b\n\n- c\n", "b", tab],
+    ["- a\n\n- b\n\n- c\n", "a", untab],
+    ["> - a\n>\n> - b\n", "b", tab],
+    ["1. a\n2. b\n   more\n3. c\n", "a", enter],
+    ["one\n\ntwo\n", "one", headingFrom(2)],
+    ["one\n\ntwo\n", "one", wrapInList(nodes.bullet_list)],
+  ] as const) {
+    const plain = await press(caret(await note(text, "md"), block), command);
+    expect((await press(caret(await note(windows(text), "md"), block), command)).text, text).toBe(windows(plain.text));
+  }
+  // The text typed on a new line, too.
+  expect((await type(await press(caret(await note("one\r\n\r\ntwo\r\n", "md"), "one"), enter), "x")).text).toBe("one\r\n\r\nx\r\n\r\ntwo\r\n");
+});
+
 test("components in a list move with their items", async () => {
   const text = "- a\n  <Counter initial={1} />\n- b";
   expect((await press(caret(await note(text), "b"), tab)).text).toBe("- a\n  <Counter initial={1} />\n  - b");

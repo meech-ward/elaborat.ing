@@ -1815,7 +1815,7 @@ const LIST_MARKER = /^(?:[-+*]|\d{1,9}[.)])/;
 const isList = (node: PMNode) =>
   node.type === fluidSchema.nodes.bullet_list ||
   node.type === fluidSchema.nodes.ordered_list;
-const blankLine = (source: string) => /\n[ \t>]*\n/.test(source);
+const blankLine = (source: string) => /\n[ \t>]*\r?\n/.test(source);
 
 /**
  * How `list`, a list in the source, writes items: with its bullet, spaced
@@ -2762,6 +2762,11 @@ function taskBoxPatch(
 
 /** The line end a note is written with: its first one. */
 const lineEnd = (text: string) => /\r\n|\n|\r/.exec(text)?.[0] ?? "\n";
+/** `source` with the line ends `text`, the note it goes in, is written with. */
+const withLineEnds = (source: string, text: string) => {
+  const end = lineEnd(text);
+  return end === "\n" ? source : source.replace(/\r\n|\n|\r/g, end);
+};
 
 /**
  * Where the source of a typed line, `root`, starts for the block that takes its
@@ -2812,7 +2817,7 @@ export function componentFromParagraph(
   const { text } = projection;
   const newline = lineEnd(text);
   const from = blockStart(projection, root);
-  const block = markup.replace(/\r\n|\r|\n/g, newline);
+  const block = withLineEnds(markup, text);
   // Then the caret's empty line, in place of the blank lines there: two line
   // breaks at the end of the note, or four, which show it before another
   // block and also show the two empty lines a note can end with. With any
@@ -3058,7 +3063,7 @@ export async function prepareFluidTransaction(
         const updated = applySourcePatches(
           { ...snapshot, text: candidate.text },
           snapshot.revision,
-          [patch],
+          [{ ...patch, insert: withLineEnds(patch.insert, snapshot.text) }],
         );
         let projecting = projections.get(updated.text);
         if (!projecting) {
