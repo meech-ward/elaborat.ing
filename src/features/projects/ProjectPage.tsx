@@ -18,7 +18,7 @@ import { projectWorkspace, workspacePersistenceKey } from "@/features/workbench/
 import { writeProjectView } from "@/features/workbench/projectViews"
 import { loadWorkbench } from "@/features/workbench/load"
 import { projectHits, type SearchPassage } from "@/features/workbench/contentSearch"
-import { loadedClient } from "@/lib/supabase/client"
+import { accountClient } from "@/lib/supabase/client"
 import { fileStoreFor, libraryFor, openLocalProject, useLibraryState, type ProjectAccount } from "./account"
 import { DeletedProjectPage } from "./DeletedProject"
 import { useProjectDownload } from "./DownloadProject"
@@ -144,14 +144,14 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
     account.local
       ? null
       : {
-          store: new ProjectComments(new SupabaseCommentsRemote(loadedClient()), projectId, seenRevisions.seen),
+          store: new ProjectComments(new SupabaseCommentsRemote(accountClient(account.userId)), projectId, seenRevisions.seen),
           controller: new CommentsController(),
         },
   )
 
   // The versions agents saved here: the count of those new to this person, and the view.
   const [agentChanges] = useState(() =>
-    account.local ? null : new ProjectAgentChanges(new SupabaseAgentChangesRemote(loadedClient()), projectId),
+    account.local ? null : new ProjectAgentChanges(new SupabaseAgentChangesRemote(accountClient(account.userId)), projectId),
   )
   useEffect(() => () => agentChanges?.dispose(), [agentChanges])
   // In a chat's panel the workbench follows the agent: the newest save one of
@@ -179,7 +179,7 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
     }
     const stopQuiet = quietPulls.start(syncNow)
     const changes = new ProjectChanges(
-      loadedClient(),
+      accountClient(account.userId),
       projectId,
       0,
       (revision, typing) => {
@@ -204,7 +204,7 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
       seenRevisions.listen(null)
       void changes.close()
     }
-  }, [agentChanges, agentFollow, comments, listening, projectId, quietPulls, seenRevisions, syncNow])
+  }, [account.userId, agentChanges, agentFollow, comments, listening, projectId, quietPulls, seenRevisions, syncNow])
 
   // The person's own name, set in Settings, shows with their comments at once.
   const auth = useAuth()
@@ -236,7 +236,7 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
   // The files panel's search: the server's search in this project.
   const searchFiles = useCallback(
     async (query: string) => {
-      const { data, error } = await loadedClient().functions.invoke<{ results: SearchPassage[] }>("search", {
+      const { data, error } = await accountClient(account.userId).functions.invoke<{ results: SearchPassage[] }>("search", {
         body: { query, matchCount: 30, projectId },
       })
       if (error) {
@@ -247,7 +247,7 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
       }
       return projectHits(data?.results ?? [], projectId)
     },
-    [projectId],
+    [account.userId, projectId],
   )
 
   const unarchive = useCallback(async () => {

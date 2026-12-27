@@ -87,7 +87,7 @@ export function makeAssistantHost(projectId: string, client: WorkspaceStore, lat
       const { safeImagePath } = await import("../images/paths");
       if (!safeImagePath(path) || known(path)) throw new Error("Choose a new image path in this project.");
       const { importProjectImageURL } = await import("../images/importURL");
-      const image = await importProjectImageURL(client.projectId, url);
+      const image = await importProjectImageURL(client, url);
       await client.stageImage(path, image.bytes, image.asset, [], image.preview);
       await deps.latest().refreshList();
       return { asset: image.asset };

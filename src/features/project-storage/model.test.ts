@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { companionPaths, fileState, isValidProjectPath, LocalFile, LocalFolder, LocalProject, partitionKey } from "./model"
+import { accountOf, companionPaths, fileState, isValidProjectPath, LocalFile, LocalFolder, LocalProject, partitionKey } from "./model"
 
 test("paths follow the database rule", () => {
   for (const path of ["a.md", "notes/a.md", "Ünïcode/名前.md", "a b/c-d_e.md", "x".repeat(2 ** 10)]) expect(isValidProjectPath(path)).toBe(true)
@@ -42,6 +42,9 @@ test("the partition key names the backend origin and the account", () => {
   const user = "5f0c6f9e-2d7b-4a57-9d63-1d3f6f0b9c11"
   expect(partitionKey("https://abc.supabase.co/rest/v1", user)).toBe(JSON.stringify(["https://abc.supabase.co", user]))
   expect(() => partitionKey("https://abc.supabase.co", "not-a-uuid")).toThrow()
+  // Whose a key is, also that of a project in the partition.
+  const partition = partitionKey("https://abc.supabase.co", user)
+  expect([accountOf(partition), accountOf(JSON.stringify([partition, "a project"]))]).toEqual([user, user])
 })
 
 test("stored rows are checked as they are read: a folder from before batches gets none, and bad rows are refused", () => {

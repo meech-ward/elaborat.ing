@@ -3,6 +3,7 @@
  * project's files (`openText.ts`): private drafts, and text that did not reach
  * the server. Yjs loads only when there is some.
  */
+import { accountOf } from "@/features/project-storage/model"
 import { keepsNoText, type NewestText } from "@/features/project-storage/openText"
 import { liveKnown, rememberLive } from "./enabled"
 import { journalName, liveDatabase, type LiveDatabase } from "./journal"
@@ -62,8 +63,9 @@ export async function sendLeft(account: string, scopes: readonly string[], files
   for (const scope of scopes) if (!held(all, scope)) keepsNoText(scope)
   const some = scopes.filter((scope) => held(typed, scope))
   if (!some.length) return []
-  const [{ handOver, sendWaiting }, { SupabaseLiveRemote }, { loadClient }] = await Promise.all([import("./recovery"), import("./remote"), import("@/lib/supabase/client")])
-  const client = await loadClient()
+  const [{ handOver, sendWaiting }, { SupabaseLiveRemote }, { accountClient, loadClient }] = await Promise.all([import("./recovery"), import("./remote"), import("@/lib/supabase/client")])
+  await loadClient()
+  const client = accountClient(accountOf(account))
   const on = (scope: string) => liveKnown(scope) === true
   const left = await sendWaiting(db, account, ({ projectId, fileId }) => new SupabaseLiveRemote(client, projectId, fileId), locks, on)
   for (const { scope, reason } of left) if (reason === "off") rememberLive(scope, false)

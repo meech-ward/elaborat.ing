@@ -378,6 +378,14 @@ and the next account never sees it: every journal, mode and suggestion is under
 its account. Deleting the account, leaving a project or deleting one takes them
 from the device (`forgetLiveText`).
 
+Nothing goes out as anyone but the account it belongs to. The session of a browser
+can become another account's at any moment, also from another tab, so what belongs
+to an account uses a client of its own (`accountClient` in
+`src/lib/supabase/client.ts`): it asks for the session at each request, and sends
+the token it checked or nothing. For whoever else is signed in, or nobody, that
+is as if there were no network, and the text waits for its own account. Ordinary
+saves, uploads, comments, searches and the Realtime channels use it too.
+
 Format is a change of only what it changes, one step to undo, beside whatever
 came in while it worked. The phone app's own source editor says which text its
 edit is of, and the edit is placed in the text as it is now

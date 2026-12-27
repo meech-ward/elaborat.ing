@@ -1,7 +1,8 @@
 /** Opens a live note. Loads with Yjs, the first time a project where live editing is on shows a note. */
-import type { SupabaseClient } from "@supabase/supabase-js"
 import type { DocumentSnapshot } from "@/features/document"
+import { accountOf } from "@/features/project-storage/model"
 import type { StoreState } from "@/lib/documentStore"
+import { accountClient } from "@/lib/supabase/client"
 import type { LiveBinding, LiveShown, LiveState, LiveTextStore, LiveTextView } from "./binding"
 import { LiveConnection, type LiveStatus } from "./connection"
 import { liveDatabase, type LiveJournal, type SyncMode } from "./journal"
@@ -24,7 +25,6 @@ const HERE_EVERY = 30_000
 export const viewOf = (text: LiveTextStore, document: DocumentSnapshot): LiveTextView => new LiveView(text, document)
 
 export type LiveOpening = {
-  client: SupabaseClient
   /** `WorkspaceStore.persistenceKey`: account and project. */
   scope: string
   projectId: string
@@ -66,9 +66,9 @@ function stateOf({ connection, refusal, canEdit, pending, sending, stored, mode 
   return connection === "waiting" ? "retrying" : "saving"
 }
 
-export async function openLive({ client, scope, projectId, fileId, saved, mode, fromBefore, draft, discard }: LiveOpening): Promise<LiveBinding> {
+export async function openLive({ scope, projectId, fileId, saved, mode, fromBefore, draft, discard }: LiveOpening): Promise<LiveBinding> {
   const db = liveDatabase(),
-    remote = new SupabaseLiveRemote(client, projectId, fileId),
+    remote = new SupabaseLiveRemote(accountClient(accountOf(scope)), projectId, fileId),
     { journal, release } = await acquireJournal(db, { scope, fileId })
   try {
     const session = await LiveSession.open(remote, journal, saved, fromBefore ? "manual-live" : mode)

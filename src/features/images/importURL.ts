@@ -1,15 +1,18 @@
-import { loadClient } from '@/lib/supabase/client'
+import { accountOf } from '@/features/project-storage/model'
+import { accountClient, loadClient } from '@/lib/supabase/client'
 import { ImageAssetSchema, imageExtension } from './types'
 const retries = new Map<string, { id: string; started: number }>()
 
 import { prepareImage } from './prepare'
 
 /** Only the explicit Import button calls this; document URLs never trigger it. */
-export async function importProjectImageURL(projectId: string, url: string,signal?:AbortSignal) {
+export async function importProjectImageURL({ projectId, persistenceKey }: { projectId?: string; persistenceKey: string }, url: string,signal?:AbortSignal) {
   signal?.throwIfAborted()
+  if (!projectId) throw new Error("This project cannot import images.");
   const parsed = new URL(url);
   if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.port || url.length > 2048) throw new Error("Use a public HTTPS image URL without credentials or a custom port.");
-  const client = await loadClient()
+  await loadClient()
+  const client = accountClient(accountOf(persistenceKey))
   signal?.throwIfAborted()
   const retryKey = `${projectId}:${url}`;
   const previous = retries.get(retryKey);

@@ -28,10 +28,9 @@ async function openAgain(client: WorkspaceStore, path: string, file: WorkspaceFi
   const open = async () => {
     if (!(await newestTexts(scope))?.(server.id, savedContent)?.unsaved) return null
     const key = JSON.stringify([scope, server.id])
-    const [supabase, { openLive }] = await Promise.all([loadClient(), liveCode.load()])
+    const [{ openLive }] = await Promise.all([liveCode.load(), loadClient()])
     const opening = openNotes.join(key, () =>
       openLive({
-        client: supabase,
         scope,
         projectId,
         fileId: server.id,

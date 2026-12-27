@@ -2215,7 +2215,7 @@ export function WorkspaceSession({
         readImage={client.readImage} onChoose={choice => chooseImages([choice])} onChooseMany={chooseImages}
         importFromURL={client.persistenceKey.startsWith('["local"') ? undefined : async (url, signal) => {
           const { importProjectImageURL } = await import("../images/importURL");
-          return importProjectImageURL(client.projectId!, url, signal);
+          return importProjectImageURL(client, url, signal);
         }} />}
     </div>
     {documentExportFormat && <LazyNotionExportDialog key={documentExportFormat} path={displayName} client={shownFiles} format={documentExportFormat} componentLinkRoot={client.persistenceKey.startsWith('["local"') ? null : notionProjectFileUrl(displayName)}

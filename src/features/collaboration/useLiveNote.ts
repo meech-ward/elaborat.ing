@@ -5,7 +5,8 @@ import type { NoteStore } from "@/features/workbench/noteStore"
 import type { TabFile } from "@/features/workbench/tabs"
 import type { WorkspaceStore } from "@/features/workbench/workspaceStore"
 import { addOpenText, openTextChanged, type NewestText } from "@/features/project-storage/openText"
-import { loadClient } from "@/lib/supabase/client"
+import { accountOf } from "@/features/project-storage/model"
+import { accountClient, loadClient } from "@/lib/supabase/client"
 import type { LiveBinding, LiveShown, LiveTextView } from "./binding"
 import { askLive, liveIsOn, rememberLive } from "./enabled"
 import { keptPassages, type Kept } from "./kept"
@@ -151,7 +152,8 @@ export function useLiveNote({ client, path, server, wanted, reads, store, openin
     let gone = false
     let joined = false
     const goLive = async () => {
-      const supabase = await loadClient()
+      await loadClient()
+      const supabase = accountClient(accountOf(scope))
       if (!(await liveIsOn(scope, async () => (await askLive(supabase, projectId, fileId)).on)) || gone) return
       if (reads && !(await askLive(supabase, projectId, fileId)).room) return
       const { openLive } = await liveCode.load()
@@ -181,7 +183,6 @@ export function useLiveNote({ client, path, server, wanted, reads, store, openin
         joined = true
         const next = await openNotes.join(key, () =>
           openLive({
-            client: supabase,
             scope,
             projectId,
             fileId,

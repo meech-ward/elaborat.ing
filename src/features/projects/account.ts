@@ -1,7 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react"
 import { readOfflineAccount, retryAuth, useAuth } from "@/features/auth"
 import { parseConfig } from "@/lib/config"
-import { clientLoaded, loadedClient } from "@/lib/supabase/client"
+import { accountClient, clientLoaded } from "@/lib/supabase/client"
 import { deleteAccountProjects, IndexedProjectDatabase } from "@/features/project-storage/database"
 import { ProjectFileStore } from "@/features/project-storage/fileStore"
 import { ProjectLibrary, offlineRemote, type LibraryState } from "@/features/project-storage/library"
@@ -61,7 +61,7 @@ export function libraryFor(account: ProjectAccount): ProjectLibrary {
   let library = libraries.get(key)
   if (!library) {
     database ??= new IndexedProjectDatabase()
-    library = new ProjectLibrary(database, account.online ? new SupabaseProjectRemote(loadedClient()) : offlineRemote, partition)
+    library = new ProjectLibrary(database, account.online ? new SupabaseProjectRemote(accountClient(account.userId)) : offlineRemote, partition)
     libraries.set(key, library)
   }
   return library
