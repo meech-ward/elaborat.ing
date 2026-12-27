@@ -299,7 +299,7 @@ function beforeFocusCheck(first: () => boolean) {
 }
 
 /** Commented text to mark, as document ranges; `active` is the thread open in the panel. */
-export type CommentMarkRange = { id: string; from: number; to: number; active: boolean };
+export type CommentMarkRange = { id: string; from: number; to: number; active: boolean; suggestion?: string };
 
 type Flash = { from: number; to: number };
 type CommentMarksState = { marks: CommentMarkRange[]; flash: Flash | null; set: DecorationSet };
@@ -322,6 +322,7 @@ function commentMarksPlugin() {
         const to = clamp(doc, mark.to);
         if (from >= to) return [];
         const classes = mark.active ? "comment-highlight comment-highlight-active" : "comment-highlight";
+        if (mark.suggestion) return [Decoration.inline(from, to, { class: "suggestion-highlight", title: mark.suggestion, "data-comment-thread": mark.id })];
         return [Decoration.inline(from, to, { class: classes, "data-comment-thread": mark.id })];
       }),
       ...(flash && clamp(doc, flash.from) < clamp(doc, flash.to)

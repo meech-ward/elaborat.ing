@@ -83,6 +83,16 @@ test("announces each newer revision once and ignores older, repeated and malform
   expect(announced).toEqual([4, 6])
 })
 
+test("says when a revision holds nothing but typing in live notes", () => {
+  const { client, channels } = realtime()
+  const announced: [number, boolean][] = []
+  new ProjectChanges(client, PROJECT, 0, (...signal) => announced.push(signal))
+  channels[0].deliver("changed", { revision: 1, quiet: true })
+  channels[0].deliver("changed", { revision: 2 })
+  channels[0].deliver("changed", { revision: 3, quiet: "yes" })
+  expect(announced).toEqual([[1, true], [2, false], [3, false]])
+})
+
 test("a revision the device already has, such as from its own save, is not announced", () => {
   const { client, channels } = realtime()
   const announced: number[] = []

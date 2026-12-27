@@ -4,11 +4,13 @@ import type { ReviewRow } from "./liveReview"
 import { LiveReviewError, type LiveReviewRemote, type LiveReviewSource } from "./liveSession"
 import { SharedReviewError, type SharedReviewRecord, type SupabaseReviewRemote } from "./remote"
 
+/** Said when the server did not answer. */
+export const NEEDS_CONNECTION = "Suggestions need a connection. Yours are kept in this browser."
 const MESSAGES = {
   changed: "These suggestions changed. Look at them again.",
   passage: "The text of this suggestion changed. Look at it again before accepting it.",
   busy: "This note is changing quickly. Try again.",
-  network: "Suggestions need a connection. Yours are kept in this browser.",
+  network: NEEDS_CONNECTION,
   access: "You can no longer change these suggestions.",
   off: "Live editing is off now. Open the note again to accept suggestions.",
   invalid: "This change was refused. Your words are still here.",

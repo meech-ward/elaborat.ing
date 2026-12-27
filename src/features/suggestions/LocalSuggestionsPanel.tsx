@@ -3,7 +3,7 @@ import type { LocalReviewSnapshot } from "./session";
 import type { ReviewAnnotation, ReviewState } from "./review";
 import "./suggestions.css";
 
-function Annotation({ annotation }: { annotation: ReviewAnnotation }) {
+export function Annotation({ annotation }: { annotation: ReviewAnnotation }) {
   const labels: Record<string, string> = {
     ins: "Inserted text", insertion: "Inserted text", del: "Deleted text", deletion: "Deleted text",
     replacement: "Replacement", rPrChange: "Text formatting", pPrChange: "Paragraph formatting",
@@ -36,7 +36,7 @@ export function OriginalReviewDetails({ review, completed = false }: { review: R
   </details> : null;
 }
 
-function SourceChanges({ label, change }: { label: string; change: { expected: string; insert: string } }) {
+export function SourceChanges({ label, change }: { label: string; change: { expected: string; insert: string } }) {
   return <div className="local-suggestion-text" tabIndex={0} aria-label={label}>
     {change.expected && <div><span className="sr-only">Remove: </span><del>{change.expected.slice(0, 4000)}</del>{change.expected.length > 4000 && "…"}</div>}
     {change.insert && <div><span className="sr-only">Add: </span><ins>{change.insert.slice(0, 4000)}</ins>{change.insert.length > 4000 && "…"}</div>}

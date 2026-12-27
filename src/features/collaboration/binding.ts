@@ -9,6 +9,8 @@ import type { DocumentStore, StoreState } from "@/lib/documentStore";
 import type { Merge, TextChange } from "../../../shared/text-merge";
 import type { Kept } from "./kept";
 import type { SyncMode } from "./journal";
+import type { SupabaseLiveRemote } from "./remote";
+import type { LiveSession } from "./session";
 
 /** `remote` is anything this person did not just do here; `replace` is a whole new text, such as a restored version. */
 export type LiveOrigin = "remote" | "source" | "rendered" | "history" | "replace";
@@ -95,6 +97,8 @@ export type LiveShown = {
  */
 export type LiveBinding = {
   readonly fileId: string;
+  /** What the suggestions on this note follow and are decided with (suggestions/openLiveReview.ts). */
+  readonly parts: { session: Pick<LiveSession, "text" | "pull" | "onText">; remote: Pick<SupabaseLiveRemote, "decide" | "save" | "saved"> };
   readonly shown: { snapshot(): LiveShown; subscribe(listener: () => void): () => void };
   /** The store for the note's editors, going on from the text and revision they have. The one before it stops. */
   store(from: StoreState): LiveTextStore;

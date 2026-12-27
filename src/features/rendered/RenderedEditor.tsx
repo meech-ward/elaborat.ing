@@ -1437,7 +1437,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     if (!port) return;
     const marks = commentMarks.flatMap((mark) => {
       const range = fluidRangeForSource(exposed, mark.from, mark.to);
-      return range ? [{ id: mark.id, from: range.from, to: range.to, active: mark.active }] : [];
+      return range ? [{ id: mark.id, from: range.from, to: range.to, active: mark.active, ...(mark.suggestion && { suggestion: mark.suggestion.slice(0, 400) }) }] : [];
     }).slice(0, 1000);
     const key = JSON.stringify([commentReports, marks]);
     const sent = marksSent.current;

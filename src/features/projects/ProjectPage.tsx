@@ -137,6 +137,7 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
   // The project's comments, in memory while it is open. Its own writes are
   // marked as seen, so they do not come back as a change to pull.
   const [seenRevisions] = useState(() => new SeenRevisions())
+  const [reviewChanges] = useState(() => new Set<() => void>())
   const [comments] = useState(() =>
     account.local
       ? null
@@ -165,7 +166,9 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
   const listening = account.online && opened === "open" && !deleted && entry?.stopped !== "access-lost"
   useEffect(() => {
     if (!listening) return
+    const reviewsChanged = () => reviewChanges.forEach((listener) => listener())
     const refreshDiscussion = () => {
+      reviewsChanged()
       comments?.store.refresh()
       void agentChanges?.refresh()
       void agentFollow?.refresh()
@@ -178,8 +181,9 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
       loadedClient(),
       projectId,
       0,
-      (revision) => {
+      (revision, quiet) => {
         void syncNow()
+        if (!quiet) reviewsChanged()
         comments?.store.changed(revision)
         agentChanges?.changed()
         agentFollow?.changed()
@@ -197,7 +201,7 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
       seenRevisions.listen(null)
       void changes.close()
     }
-  }, [agentChanges, agentFollow, comments, listening, projectId, seenRevisions, syncNow])
+  }, [agentChanges, agentFollow, comments, listening, projectId, reviewChanges, seenRevisions, syncNow])
 
   // The person's own name, set in Settings, shows with their comments at once.
   const auth = useAuth()
@@ -221,8 +225,11 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
         },
         subscribeSync: (listener) => library.subscribeFiles(projectId, listener),
         beforeRead: (path, signal) => library.requestFile(projectId, path, signal ? AbortSignal.any([signal, projectRequests.controller.signal]) : projectRequests.controller.signal),
-      }), account.local ? {} : { sharedReviews: { userId: account.userId, commenter, refresh: async () => { await syncNow() } } }),
-    [account.local, account.online, account.userId, commenter, delayedSync, library, projectId, projectRequests, syncNow],
+      }), account.local ? {} : { sharedReviews: { userId: account.userId, commenter, refresh: async () => { await syncNow() }, subscribe: (listener: () => void) => {
+        reviewChanges.add(listener)
+        return () => reviewChanges.delete(listener)
+      } } }),
+    [account.local, account.online, account.userId, commenter, delayedSync, library, projectId, projectRequests, reviewChanges, syncNow],
   )
 
   // The files panel's search: the server's search in this project.

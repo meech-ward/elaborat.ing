@@ -426,7 +426,7 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
       const lines = new Map<number, { ids: string[]; active: boolean }>();
       for (const { decoration, mark } of marked) {
         const range = model.getDecorationRange(decoration);
-        if (!range || range.isEmpty() || mark.id === DRAFT_MARK) continue;
+        if (!range || range.isEmpty() || mark.id === DRAFT_MARK || mark.suggestion) continue;
         const group = lines.get(range.startLineNumber) ?? { ids: [], active: false };
         group.ids.push(mark.id);
         group.active ||= mark.active;
@@ -472,7 +472,8 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
           marks.map((mark) => ({
             range: monaco.Range.fromPositions(positionAt(model, mark.from), positionAt(model, mark.to)),
             options: {
-              inlineClassName: commentHighlightClass({ active: mark.active }),
+              inlineClassName: mark.suggestion ? "suggestion-highlight" : commentHighlightClass({ active: mark.active }),
+              hoverMessage: mark.suggestion ? { value: "```text\n" + mark.suggestion + "\n```" } : undefined,
               stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
             },
           })),

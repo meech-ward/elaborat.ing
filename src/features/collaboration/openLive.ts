@@ -87,6 +87,7 @@ export async function openLive({ client, scope, projectId, fileId, saved, mode, 
 
 class Binding implements LiveBinding {
   readonly fileId: string
+  readonly parts: LiveBinding["parts"]
   private readonly connection: LiveConnection
   private current: LiveStore | null = null
   private value: LiveShown
@@ -106,6 +107,7 @@ class Binding implements LiveBinding {
     private fromBefore: boolean,
   ) {
     this.fileId = remote.fileId
+    this.parts = { session, remote }
     this.connection = new LiveConnection(session, remote)
     this.value = this.look()
     const here = setInterval(() => this.here("viewing"), HERE_EVERY)

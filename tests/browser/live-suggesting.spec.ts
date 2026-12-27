@@ -1,0 +1,520 @@
+import type { Browser } from "@playwright/test"
+import * as Y from "yjs"
+import { encodeBytes, hydrateLiveRoom, type LiveRead } from "../../shared/live-note.ts"
+import { fakeSupabase, person, session, signedIn, somebodyElse, type FakeSupabase } from "./fake-supabase.ts"
+import { expect, test, type Page } from "./fixtures.ts"
+import AxeBuilder from "./axe.ts"
+import { APP_URL } from "./urls.ts"
+import { showView } from "./views.ts"
+
+// Suggestions and comments on a note that others are changing, in the whole app: what is
+// suggested never reaches the note until someone accepts it, everyone's writing
+// goes on meanwhile, and no suggestion is lost or applied by a guess.
+
+test.describe.configure({ timeout: 120_000 })
+test.use({ viewport: { width: 1280, height: 900 } })
+
+const NOTE = "# Plan\n\nFirst paragraph.\n\nSecond paragraph.\n\nThird paragraph.\n"
+type Note = { fake: FakeSupabase; id: string; path: string }
+type Role = "viewer" | "commenter" | "editor"
+
+const source = (page: Page) => page.locator(".monaco-editor:visible .view-lines, .touch-source:visible .cm-content").first()
+const rendered = (page: Page) => page.frameLocator('iframe[title="Isolated document preview"]:visible').first().locator(".ProseMirror")
+const panel = (page: Page) => page.getByRole("region", { name: "Suggestions", exact: true })
+const items = (page: Page) => panel(page).locator("[data-suggestion]")
+
+/** A project of this person, or of someone else who shared it with them. */
+async function project(page: Page, { content = NOTE, path = "note.md", role, live = true }: { content?: string; path?: string; role?: Role; live?: true | "manual" } = {}): Promise<Note> {
+  const fake = await fakeSupabase(page, { live })
+  const id = crypto.randomUUID()
+  const owner = role ? somebodyElse.id : person.id
+  await fake.server.remote(owner).createProject(id, "Live notes")
+  await fake.server.remote(owner).saveFiles(id, crypto.randomUUID(), [{ op: "put", path, content }])
+  if (role) fake.server.share(id, person.id, role)
+  await signedIn(page)
+  return { fake, id, path }
+}
+const keys = ({ fake, id, path }: Note) => ({ project_id: id, file_id: fake.live.note(id, path).fileId })
+const isLive = (note: Note, user: string = person.id) =>
+  expect.poll(async () => ((await note.fake.live.rpc(user, "read_live_note_presence", keys(note))) as { actor_id: string }[]).some(({ actor_id }) => actor_id === user), { timeout: 30_000 }).toBe(true)
+async function open(page: Page, { id, path }: Note, view = "Source") {
+  await page.goto(new URL(`projects/${id}/${path}`, APP_URL).href)
+  await showView(page, view)
+  if (view !== "Rendered") await expect(source(page)).toContainText("Plan", { timeout: 30_000 })
+  if (view !== "Source") await expect(rendered(page)).toContainText("Plan", { timeout: 30_000 })
+}
+async function join(browser: Browser, note: Note, role: Role, view = "Source") {
+  note.fake.server.share(note.id, somebodyElse.id, role)
+  // Someone wrote in the note before: a note nobody writes in has no live text for people who cannot edit.
+  await note.fake.live.request(person.id, { action: "open", ...keys(note) })
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+  const page = await context.newPage()
+  const fake = await fakeSupabase(page, { server: note.fake.server, live: true, as: somebodyElse })
+  await signedIn(page, session(somebodyElse))
+  await open(page, { ...note, fake }, view)
+  // Only who can write in the note itself is said to be in it.
+  if (role === "editor") await isLive(note, somebodyElse.id)
+  else await expect(panel(page).getByRole("heading", { name: "Suggesting", exact: true })).toBeVisible({ timeout: 30_000 })
+  return { page, fake, close: () => context.close() }
+}
+/** Someone types in the note itself without an app: the same function, with the same checks. */
+async function typeInNote(note: Note, before: string, words: string, user = person.id, take = 0) {
+  const at = keys(note)
+  const room = ((await note.fake.live.request(user, { action: "open", ...at })) as LiveRead).room!
+  const doc = hydrateLiveRoom(room), vector = Y.encodeStateVector(doc), text = doc.getText("source")
+  const place = text.toString().indexOf(before)
+  if (place < 0) throw new Error(`The note has no "${before}"`)
+  doc.transact(() => {
+    if (take) text.delete(place, take)
+    text.insert(place, words)
+  })
+  await note.fake.live.request(user, { action: "update", ...at, session_id: room.session_id, mutation_id: crypto.randomUUID(), update: encodeBytes(Y.encodeStateAsUpdate(doc, vector)) })
+}
+const shared = ({ fake, id, path }: Note) => fake.live.note(id, path).source()
+const review = ({ fake }: Note) => [...fake.reviews.records.values()].find(({ status }) => status === "open")
+const stored = (note: Note) => review(note)?.payload.suggestions.map(({ expected, insert }) => [expected, insert]) ?? []
+
+async function menu(page: Page, action: string) {
+  await page.getByRole("button", { name: "File actions", exact: true }).click()
+  await page.getByRole("menuitem", { name: action, exact: true }).click()
+}
+async function suggest(page: Page) {
+  await menu(page, "Suggest changes")
+  await expect(panel(page).getByRole("heading", { name: "Suggesting", exact: true })).toBeVisible()
+}
+/** Put the caret at the end of the line with these words. */
+async function caretAfter(page: Page, words: string) {
+  const edit = page.getByRole("button", { name: "Edit source", exact: true })
+  if (await edit.isVisible()) await edit.click()
+  if ((await rendered(page).isVisible()) && !(await source(page).isVisible())) await rendered(page).getByText(words, { exact: false }).first().click()
+  else await source(page).getByText(words, { exact: false }).first().click()
+  await page.keyboard.press("End")
+}
+
+test("an editor suggests while someone else and an agent write, and goes back to writing", async ({ page, browser }) => {
+  const note = await project(page)
+  await open(page, note, "Split")
+  await isLive(note)
+  const other = await join(browser, note, "editor", "Rendered")
+  await suggest(page)
+  await caretAfter(page, "First paragraph.")
+  await page.keyboard.type(" Suggested.")
+  await expect(rendered(page)).toContainText("First paragraph. Suggested.")
+  await expect.poll(() => stored(note)).toEqual([["", " Suggested."]])
+  await caretAfter(other.page, "Second paragraph.")
+  await other.page.keyboard.type(" Theirs.")
+  await note.fake.live.note(note.id, note.path).agent("Third paragraph.", "Third paragraph, by an agent.")
+  for (const view of [source(page), rendered(page)]) {
+    await expect(view).toContainText("Second paragraph. Theirs.", { timeout: 10_000 })
+    await expect(view).toContainText("Third paragraph, by an agent.", { timeout: 10_000 })
+    await expect(view).toContainText("First paragraph. Suggested.")
+  }
+  // The others have the note without it, and hear that there is a suggestion.
+  await expect(rendered(other.page)).not.toContainText("Suggested")
+  await expect(panel(other.page).getByRole("heading", { name: "1 suggestion", exact: true })).toBeVisible({ timeout: 10_000 })
+  expect(shared(note)).not.toContain("Suggested")
+  await page.screenshot({ path: test.info().outputPath("suggesting.png") })
+  await panel(other.page).getByRole("button", { name: "Show suggestions" }).click()
+  await other.page.screenshot({ path: test.info().outputPath("other.png") })
+  await panel(page).getByRole("button", { name: "Back to writing" }).click()
+  await expect(source(page)).not.toContainText("Suggested")
+  await expect(rendered(page)).not.toContainText("Suggested")
+  await caretAfter(page, "First paragraph.")
+  await page.keyboard.type(" Written.")
+  await expect.poll(() => shared(note)).toContain("First paragraph. Written.")
+  await expect.poll(() => stored(note)).toEqual([["", " Suggested."]])
+  await other.close()
+})
+
+test("a commenter's writing is a suggestion from the start, and an editor accepts it while typing", async ({ page, browser }) => {
+  const note = await project(page)
+  await open(page, note)
+  await isLive(note)
+  const other = await join(browser, note, "commenter", "Rendered")
+  await expect(panel(other.page).getByRole("heading", { name: "Suggesting", exact: true })).toBeVisible()
+  await caretAfter(other.page, "Second paragraph.")
+  await other.page.keyboard.type(" Theirs.")
+  await expect.poll(() => stored(note)).toEqual([["", " Theirs."]])
+  // Nobody accepts their own without the right to change the note.
+  await expect(items(other.page).getByRole("button", { name: "Accept" })).toHaveCount(0)
+  await expect(items(other.page).getByRole("button", { name: "Take back" })).toBeVisible()
+  await panel(page).getByRole("button", { name: "Show suggestions" }).click()
+  await expect(items(page)).toContainText(somebodyElse.email)
+  await caretAfter(page, "First paragraph.")
+  await page.keyboard.type(" Mine")
+  await items(page).getByRole("button", { name: "Accept" }).click()
+  await caretAfter(page, "First paragraph.")
+  await page.keyboard.type(" and more.")
+  const all = NOTE.replace("First paragraph.", "First paragraph. Mine and more.").replace("Second paragraph.", "Second paragraph. Theirs.")
+  await expect.poll(() => shared(note)).toBe(all)
+  await expect(source(page)).toContainText("Second paragraph. Theirs.")
+  await expect(items(other.page)).toHaveCount(0, { timeout: 10_000 })
+  await expect(rendered(other.page)).toContainText("First paragraph. Mine and more.")
+  await other.close()
+})
+
+test("declining and taking back leave the note as it is", async ({ page, browser }) => {
+  const note = await project(page)
+  await open(page, note)
+  await isLive(note)
+  const other = await join(browser, note, "commenter")
+  await caretAfter(other.page, "First paragraph.")
+  await other.page.keyboard.type(" One.")
+  await caretAfter(other.page, "Second paragraph.")
+  await other.page.keyboard.type(" Two.")
+  await expect.poll(() => stored(note)).toEqual([["", " One."], ["", " Two."]])
+  await panel(page).getByRole("button", { name: "Show suggestions" }).click()
+  await items(page).filter({ hasText: "One." }).getByRole("button", { name: "Decline" }).click()
+  await expect(source(other.page)).not.toContainText("One.", { timeout: 10_000 })
+  await expect(items(other.page)).toHaveCount(1)
+  await items(other.page).getByRole("button", { name: "Take back" }).click()
+  await expect(source(other.page)).not.toContainText("Two.")
+  await expect.poll(() => stored(note)).toEqual([])
+  await expect(items(page)).toHaveCount(0, { timeout: 10_000 })
+  expect(shared(note)).toBe(NOTE)
+  // The keyboard's undo has nothing of the note's to take back.
+  await other.page.keyboard.press("ControlOrMeta+z")
+  expect(shared(note)).toBe(NOTE)
+  await other.close()
+})
+
+test("of two people who decide at once, the second hears who was first", async ({ page, browser }) => {
+  const note = await project(page)
+  await open(page, note)
+  await isLive(note)
+  const other = await join(browser, note, "editor")
+  await suggest(page)
+  await caretAfter(page, "First paragraph.")
+  await page.keyboard.type(" Mine.")
+  await panel(other.page).getByRole("button", { name: "Show suggestions" }).click()
+  await expect(items(other.page).getByRole("button", { name: "Accept" })).toBeEnabled()
+  // Their page does not hear that this one was decided.
+  await other.page.route(/get_note_review|note_review_decisions/, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1500))
+    await route.fallback()
+  })
+  await items(page).getByRole("button", { name: "Accept" }).click()
+  await items(other.page).getByRole("button", { name: "Decline" }).click()
+  await expect(panel(other.page).getByRole("alert")).toContainText(`${person.email} accepted this suggestion before you did.`, { timeout: 15_000 })
+  await expect.poll(() => shared(note)).toBe(NOTE.replace("First paragraph.", "First paragraph. Mine."))
+  await other.close()
+})
+
+test("suggestions made offline are kept over a reload and sent when the connection is back", async ({ page }) => {
+  const note = await project(page)
+  await open(page, note)
+  await isLive(note)
+  await suggest(page)
+  note.fake.offline = true
+  await caretAfter(page, "First paragraph.")
+  await page.keyboard.type(" Offline.")
+  await expect(panel(page)).toContainText("only on this device", { timeout: 10_000 })
+  await page.screenshot({ path: test.info().outputPath("offline.png") })
+  await page.reload()
+  note.fake.offline = false
+  await expect(panel(page)).toBeVisible({ timeout: 30_000 })
+  await expect.poll(() => stored(note), { timeout: 40_000 }).toEqual([["", " Offline."]])
+  expect(shared(note)).toBe(NOTE)
+})
+
+test("a suggestion whose words were changed stands apart, and is copied or declined", async ({ page }) => {
+  const note = await project(page)
+  await open(page, note)
+  await isLive(note)
+  await suggest(page)
+  await caretAfter(page, "Second paragraph.")
+  for (let count = 0; count < "paragraph.".length; count++) await page.keyboard.press("Backspace")
+  await page.keyboard.type("sentence.")
+  await expect.poll(() => stored(note)).toEqual([["paragraph", "sentence"]])
+  await page.waitForTimeout(2_200)
+  await typeInNote(note, "Second paragraph.", "Something else entirely.", person.id, "Second paragraph.".length)
+  await expect(panel(page).getByRole("heading", { name: "The text of these changed" })).toBeVisible({ timeout: 15_000 })
+  await expect(items(page).getByRole("button", { name: "Accept" })).toHaveCount(0)
+  await expect(items(page)).toContainText("sentence")
+  await expect(source(page)).toContainText("Something else entirely.")
+  await page.screenshot({ path: test.info().outputPath("changed.png") })
+  await items(page).getByRole("button", { name: "Copy" }).click()
+  await items(page).getByRole("button", { name: "Take back" }).click()
+  await expect(items(page)).toHaveCount(0)
+  expect(shared(note)).toBe(NOTE.replace("Second paragraph.", "Something else entirely."))
+})
+
+const RICH = `# Plan
+
+| Name | State |
+| --- | --- |
+| Alpha | open |
+
+\`\`\`js
+const one = 1
+\`\`\`
+
+<Callout tone="info">
+Inside words.
+</Callout>
+
+- First item
+- Second item
+`
+test("suggestions in a table, in code, in a component and across a list are accepted as they are", async ({ page, browser }) => {
+  const note = await project(page, { content: RICH, path: "note.mdx" })
+  await open(page, note)
+  await isLive(note)
+  const other = await join(browser, note, "commenter", "Split")
+  const theirs = async (words: string, added: string) => {
+    await source(other.page).getByText(words, { exact: false }).first().click()
+    await other.page.keyboard.press("End")
+    await other.page.keyboard.type(added)
+  }
+  await source(other.page).getByText("Alpha").first().click()
+  await other.page.keyboard.press("Home")
+  for (let count = 0; count < 2; count++) await other.page.keyboard.press("ArrowRight")
+  for (let count = 0; count < "Alpha".length; count++) await other.page.keyboard.press("Shift+ArrowRight")
+  await other.page.keyboard.type("Beta")
+  await theirs("const one", "0")
+  await theirs("Inside words", " More.")
+  await theirs("First item", " here")
+  await theirs("Second item", " there")
+  const all = RICH.replace("Alpha", "Beta").replace("= 1", "= 10").replace("words.", "words. More.").replace("First item", "First item here").replace("Second item", "Second item there")
+  await expect(rendered(other.page)).toContainText("Beta")
+  await expect.poll(() => stored(note).length).toBe(5)
+  await typeInNote(note, "# Plan", "Above.\n\n")
+  await other.page.screenshot({ path: test.info().outputPath("rich.png") })
+  await panel(page).getByRole("button", { name: "Show suggestions" }).click()
+  await page.screenshot({ path: test.info().outputPath("rich-editor.png") })
+  await panel(page).getByRole("button", { name: "Accept all" }).click()
+  await expect.poll(() => shared(note), { timeout: 20_000 }).toBe(`Above.\n\n${all}`)
+  await expect(items(other.page)).toHaveCount(0, { timeout: 10_000 })
+  await other.close()
+})
+
+test("deciding about more than five asks first, and importing and exporting work", async ({ page }) => {
+  const words = ["One", "Two", "Three", "Four", "Five", "Six"]
+  const content = `# Plan\n\n${words.map((word) => `${word} is here.`).join("\n\n")}\n`
+  const note = await project(page, { content })
+  await open(page, note)
+  await isLive(note)
+  await page.evaluate(() => { Object.defineProperty(window, "showSaveFilePicker", { configurable: true, value: undefined }) })
+  const bundle = {
+    format: "elaborating-review", version: 1, path: note.path, base: content,
+    suggestions: words.map((word, index) => ({ id: `change-${index}`, from: content.indexOf(word), to: content.indexOf(word) + word.length, expected: word, insert: `${word}!`, sourceIds: [`source:${index}`] })),
+    provenance: { label: "Imported from a Word document", annotations: words.map((_, index) => ({ id: `source:${index}`, sourceId: String(index), kind: "ins", author: "Original reviewer" })) },
+  }
+  // The note went on since the file was made.
+  await typeInNote(note, "# Plan", "Above.\n\n")
+  await expect(source(page)).toContainText("Above.")
+  await page.getByRole("button", { name: "File actions", exact: true }).click()
+  const choosing = page.waitForEvent("filechooser")
+  await page.getByRole("menuitem", { name: "Import suggestions", exact: true }).click()
+  await (await choosing).setFiles({ name: "note.review.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(bundle)) })
+  await expect(panel(page).getByRole("heading", { name: "6 suggestions", exact: true })).toBeVisible({ timeout: 15_000 })
+  await panel(page).getByRole("button", { name: "Show suggestions" }).click()
+  await expect(panel(page)).toContainText("Imported from a Word document")
+  await page.getByRole("button", { name: "File actions", exact: true }).click()
+  const downloading = page.waitForEvent("download")
+  await page.getByRole("menuitem", { name: "Export suggestions", exact: true }).click()
+  const { suggestions, provenance } = JSON.parse(await (await import("node:fs/promises")).readFile((await (await downloading).path())!, "utf8"))
+  expect(suggestions.map((item: { insert: string; sourceIds: string[] }) => [item.insert, item.sourceIds])).toEqual(words.map((word, index) => [`${word}!`, [`source:${index}`]]))
+  expect(provenance).toEqual(bundle.provenance)
+  const asked: string[] = []
+  let answer = false
+  page.on("dialog", (dialog) => { asked.push(dialog.message()); void (answer ? dialog.accept() : dialog.dismiss()) })
+  await panel(page).getByRole("button", { name: "Accept all" }).click()
+  await expect.poll(() => asked).toEqual(["Accept all 6 suggestions?"])
+  await page.waitForTimeout(500)
+  expect(shared(note)).toBe(`Above.\n\n${content}`)
+  answer = true
+  await panel(page).getByRole("button", { name: "Accept all" }).click()
+  await expect.poll(() => shared(note), { timeout: 20_000 }).toBe(`Above.\n\n${words.reduce((text, word) => text.replace(word, `${word}!`), content)}`)
+})
+
+test("undo takes back only what this person suggested", async ({ page }) => {
+  const note = await project(page)
+  await open(page, note, "Rendered")
+  await isLive(note)
+  await caretAfter(page, "First paragraph.")
+  await page.keyboard.type(" Written.")
+  await expect.poll(() => shared(note)).toContain("First paragraph. Written.")
+  await suggest(page)
+  await caretAfter(page, "Second paragraph.")
+  await page.keyboard.type(" Suggested.")
+  await expect.poll(() => stored(note)).toEqual([["", " Suggested."]])
+  await typeInNote(note, "Third", "New. ")
+  await expect(rendered(page)).toContainText("New. Third")
+  for (let count = 0; count < 4; count++) await page.keyboard.press("ControlOrMeta+z")
+  await expect(rendered(page)).not.toContainText("Suggested.")
+  await expect(rendered(page)).toContainText("First paragraph. Written.")
+  await expect.poll(() => stored(note)).toEqual([])
+  expect(shared(note)).toBe(NOTE.replace("First paragraph.", "First paragraph. Written.").replace("Third", "New. Third"))
+})
+
+test("a commenter's review goes on in place once someone writes in the note", async ({ page }) => {
+  const note = await project(page, { role: "commenter" })
+  await open(page, note)
+  // Nobody writes in it: the review of any other note.
+  await menu(page, "Suggest changes")
+  await caretAfter(page, "First paragraph.")
+  await page.keyboard.type(" Before.")
+  await page.keyboard.press("ControlOrMeta+s")
+  await expect.poll(() => stored(note)).toEqual([["", " Before."]])
+  await typeInNote(note, "Third", "Live. ", somebodyElse.id)
+  await note.fake.live.rpc(somebodyElse.id, "save_live_note", keys(note))
+  await expect(source(page)).toContainText("Live. Third paragraph.", { timeout: 30_000 })
+  await expect(panel(page).getByRole("button", { name: "Back to reading" })).toBeVisible()
+  await caretAfter(page, "Second paragraph.")
+  await page.keyboard.type(" After.")
+  await expect.poll(() => stored(note)).toEqual([["", " Before."], ["", " After."]])
+  await panel(page).getByRole("button", { name: "Back to reading" }).click()
+  await expect(source(page)).not.toContainText("Before.")
+  await expect(source(page)).toContainText("Live. Third paragraph.")
+})
+
+const comments = (page: Page) => page.getByRole("complementary", { name: "Comments" })
+async function comment(page: Page, body: string) {
+  const button = page.getByRole("button", { name: "Comment", exact: true })
+  await button.hover()
+  await page.waitForTimeout(150)
+  await button.click()
+  const field = comments(page).getByRole("textbox", { name: "New comment" })
+  await expect(field).toBeFocused()
+  await field.fill(body)
+  await field.press("ControlOrMeta+Enter")
+}
+/** Selects words that were typed just now, right before the caret. */
+async function selectBack(page: Page, words: string) {
+  for (let count = 0; count < words.length; count++) await page.keyboard.press("Shift+ArrowLeft")
+}
+const marked = (page: Page) => rendered(page).locator(".comment-highlight")
+
+for (const view of ["Source", "Rendered"])
+  test(`a comment on words typed a moment ago stays with them while others write before, after and in them, in ${view}`, async ({ page, browser }) => {
+    const note = await project(page)
+    await open(page, note, view)
+    await isLive(note)
+    const other = await join(browser, note, "editor", "Rendered")
+    await caretAfter(page, "Second paragraph.")
+    await page.keyboard.type(" Words of mine to talk about.")
+    await selectBack(page, "Words of mine to talk about.")
+    await comment(page, "What about these?")
+    await expect(comments(page).getByRole("article").getByText("What about these?")).toBeVisible()
+    other.fake.signal(note.id, note.fake.server.projects.get(note.id)!.revision)
+    await expect(marked(other.page)).toHaveText(["Words of mine to talk about."], { timeout: 15_000 })
+    await typeInNote(note, "# Plan", "Above.\n\n")
+    await typeInNote(note, "to talk", "really ")
+    await typeInNote(note, "Third", "After. ")
+    await note.fake.live.note(note.id, note.path).agent("talk about.", "talk about, says an agent.")
+    await expect(rendered(other.page)).toContainText("After. Third")
+    await expect(marked(other.page)).toContainText(["Words of mine really to talk about"], { timeout: 15_000 })
+    if (view === "Rendered") await expect(marked(page)).toContainText(["Words of mine really to talk about"], { timeout: 15_000 })
+    // An agent asked in the thread answers there, after it changed the text.
+    const [{ id: thread, fileId }] = note.fake.comments.threads
+    note.fake.comments.call(person.id, "reply_comment", { project_id: note.id, file_id: fileId, comment_id: crypto.randomUUID(), thread_id: thread, body: "Changed as you asked." }, { agent: true })
+    note.fake.signal(note.id, note.fake.server.projects.get(note.id)!.revision)
+    await expect(comments(page).getByRole("article")).toContainText("Changed as you asked.", { timeout: 15_000 })
+    await expect(comments(page).getByRole("article")).toHaveCount(1)
+    await other.close()
+  })
+
+test("a comment on words of a private draft says that others cannot see them yet", { tag: "@private-draft" }, async ({ page }) => {
+  const note = await project(page, { live: "manual" })
+  await open(page, note)
+  await isLive(note)
+  await caretAfter(page, "Second paragraph.")
+  await page.keyboard.type(" Not saved yet.")
+  await selectBack(page, "Not saved yet.")
+  await comment(page, "Is this right?")
+  const said = page.getByRole("status").filter({ hasText: "Others cannot see these words yet." })
+  await expect(said).toBeVisible()
+  await expect(comments(page).getByRole("article").getByText("Is this right?")).toBeVisible()
+  await page.screenshot({ path: test.info().outputPath("draft-comment.png") })
+  await said.getByRole("button", { name: "Dismiss" }).click()
+  await expect(said).toHaveCount(0)
+  // Words that everyone has say nothing.
+  await caretAfter(page, "First paragraph.")
+  await selectBack(page, "paragraph.")
+  await comment(page, "And this?")
+  await expect(comments(page).getByRole("article").getByText("And this?")).toBeVisible()
+  await expect(said).toHaveCount(0)
+})
+
+test("while suggesting, a comment is on the note's own words, and not on words that are only suggested", async ({ page }) => {
+  const note = await project(page)
+  await open(page, note, "Split")
+  await isLive(note)
+  await suggest(page)
+  await caretAfter(page, "First paragraph.")
+  await page.keyboard.type(" Suggested.")
+  await expect.poll(() => stored(note)).toEqual([["", " Suggested."]])
+  await selectBack(page, "Suggested.")
+  await page.getByRole("button", { name: "Comment", exact: true }).click()
+  await expect(page.getByRole("status").filter({ hasText: "only a suggestion" })).toBeVisible()
+  await caretAfter(page, "Second paragraph.")
+  await selectBack(page, "Second paragraph.")
+  await comment(page, "Which one?")
+  await expect(comments(page).getByRole("article")).toContainText("Second paragraph.")
+  await expect(marked(page)).toHaveText(["Second paragraph."])
+  await expect(rendered(page).locator(".suggestion-highlight")).toHaveAttribute("title", "You suggest this")
+  expect(note.fake.comments.threads.map(({ anchor }) => anchor)).toMatchObject([{ position: { start: NOTE.indexOf("Second") } }])
+  await rendered(page).locator(".suggestion-highlight").click()
+  await page.screenshot({ path: test.info().outputPath("comment.png") })
+})
+
+test("on a phone, suggestions are made, accepted and left again while others write", { tag: "@mobile-parity" }, async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const note = await project(page)
+  await open(page, note, "Rendered")
+  await isLive(note)
+  await suggest(page)
+  await caretAfter(page, "First paragraph.")
+  await page.keyboard.type(" Suggested.")
+  await expect.poll(() => stored(note)).toEqual([["", " Suggested."]])
+  await typeInNote(note, "Third", "Meanwhile. ")
+  await expect(rendered(page)).toContainText("Meanwhile. Third paragraph.")
+  await expect(rendered(page)).toContainText("First paragraph. Suggested.")
+  await page.screenshot({ path: test.info().outputPath("phone.png") })
+  const results = await new AxeBuilder({ page }).include('[aria-label="Suggestions"]').analyze()
+  expect(results.violations.map((violation) => ({ id: violation.id, nodes: violation.nodes.map((node) => node.target) }))).toEqual([])
+  if (test.info().project.name.endsWith("shared"))
+    for (const button of await panel(page).getByRole("button").all()) expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+  await items(page).getByRole("button", { name: "Accept" }).click()
+  await expect.poll(() => shared(note)).toBe(NOTE.replace("First paragraph.", "First paragraph. Suggested.").replace("Third", "Meanwhile. Third"))
+  await expect(items(page)).toHaveCount(0)
+  await panel(page).getByRole("button", { name: "Back to writing" }).click()
+  await expect(panel(page)).toHaveCount(0)
+  await expect(rendered(page)).toContainText("First paragraph. Suggested.")
+})
+
+test("live editing is switched off while someone suggests: the note goes on, and nothing suggested is lost", async ({ page }) => {
+  const note = await project(page)
+  await open(page, note)
+  await isLive(note)
+  await suggest(page)
+  await caretAfter(page, "First paragraph.")
+  await page.keyboard.type(" Stored.")
+  await expect.poll(() => stored(note)).toEqual([["", " Stored."]])
+  note.fake.live.enabled = false
+  await page.keyboard.type(" And more.")
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+  await expect(page.getByText("Live editing was turned off.").first()).toBeAttached({ timeout: 30_000 })
+  // The ordinary review has what the project has, and the text is still the note's.
+  await expect(panel(page)).toContainText("Stored.", { timeout: 20_000 })
+  expect(note.fake.server.content(note.id, note.path)).toBe(NOTE)
+  await page.screenshot({ path: test.info().outputPath("off.png") })
+})
+
+test("a note that is embedded in another shows its own text, and not what is suggested for it", async ({ page }) => {
+  const note = await project(page, { content: "# Plan\n\nChild paragraph.\n", path: "child.md" })
+  const parent = '# Plan\n\nParent paragraph.\n\n<Document src="child.md" title="Child" />\n'
+  await note.fake.server.remote(person.id).saveFiles(note.id, crypto.randomUUID(), [{ op: "put", path: "parent.mdx", content: parent }])
+  await open(page, note)
+  await isLive(note)
+  await suggest(page)
+  await caretAfter(page, "Child paragraph.")
+  await page.keyboard.type(" Suggested.")
+  await expect.poll(() => stored(note)).toEqual([["", " Suggested."]])
+  await page.getByRole("button", { name: "parent.mdx", exact: true }).click()
+  await showView(page, "Rendered")
+  const child = rendered(page).locator('[data-document-embed="child.md"]').frameLocator("iframe").locator("body")
+  await expect(child).toContainText("Child paragraph.", { timeout: 20_000 })
+  await expect(child).not.toContainText("Suggested")
+})

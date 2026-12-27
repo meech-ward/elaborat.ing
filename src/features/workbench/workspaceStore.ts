@@ -18,6 +18,8 @@ export interface WorkspaceStore {
     readonly commenter: boolean
     /** Pull canonical files after an atomic server-side review decision. */
     refresh(): Promise<void>
+    /** Hears that a suggestion may be new, declined or accepted: a review is not a file, so `subscribe` does not tell of it. */
+    subscribe?(listener: () => void): () => void
   }
   stageImage?(path: string, bytes: Blob, asset: ImageAsset, noteDrafts?: Array<{ path: string; content: string; baseRevision: string | null }>, preview?: Blob): Promise<WorkspaceFile>
   readImage?(path: string, preview?: boolean, signal?: AbortSignal, expectedAssetId?: string): Promise<Blob>

@@ -24,6 +24,9 @@ import { EmbeddedNoteView, NoteView, type LiveNoteProps } from "./NoteView";
 import { LiveNotice, liveReadOnly, liveStatus } from "./LiveNotice";
 import { useComponentText, useLiveComponents } from "./liveComponents";
 import { useLiveNote } from "@/features/collaboration/useLiveNote";
+import { liveKnown } from "@/features/collaboration/enabled";
+import { useStays } from "@/lib/useStays";
+import { useLiveReview } from "../suggestions/useLiveReview";
 import type { LiveTextView } from "@/features/collaboration/binding";
 import type { TypedEdit } from "@/lib/documentStore";
 import { codeOf } from "@/features/rendered/offer";
@@ -84,6 +87,9 @@ type Mode = EditorView;
 const NO_REVIEW: LocalReviewSnapshot = { review: null, document: null, baseRevision: null, busy: false, keeping: false, kept: true, error: null, readUnavailable: false, durability: "browser", ready: true, loading: false, completedReview: null, sharedReview: null, displaced: [] };
 const noReview = () => NO_REVIEW;
 const noReviewSubscription = () => () => {};
+const noProposal = () => null;
+/** A note goes live within this long after someone else wrote in it. */
+const GOES_LIVE = 6_000;
 /** Where the person was in a note opened again (TabFile.place), if that was in this view. */
 const placeIn = (file: TabFile, view: ViewPlace["view"]) => (file.place?.view === view ? file.place.at : null);
 /** Suggestions only this editor has: the project does not have them yet, or there is no project to keep them. */
@@ -214,6 +220,8 @@ export function WorkspaceSession({
   // The ordinary store remains the sole authority for saves, drafts and exports.
   // Review source gets a separate identity and never enters that store on typing.
   const [localReview, setLocalReview] = useState<LocalReviewSession | null>(null);
+  // Suggestions on live text have a session of their own (useLiveReview): the ordinary one is for the ordinary editor.
+  const [isLive, setIsLive] = useState(false);
   const reviewFileIdentity = localFileId ?? null;
   const reviewImportInput = useRef<HTMLInputElement>(null);
   const [reviewTransferError, setReviewTransferError] = useState<string | null>(null);
@@ -237,10 +245,11 @@ export function WorkspaceSession({
   // Keeping a sidecar changes status, never the document sent to the renderer.
   const reviewDocument = useMemo(() => reviewSnapshot.document
     ? { ...reviewSnapshot.document, docId: -reviewSnapshot.document.docId } : null, [reviewSnapshot.document]);
-  const viewDocument = reviewDocument ?? snapshot;
   const reviewStale = Boolean(review?.suggestions.length && (localReview?.path !== initial.path || localReview?.scope !== client.persistenceKey ||
     localReview?.fileKey !== reviewFileIdentity || review.base !== store.snapshot().text || conflicted || openFile.serverChanged || blocked ||
     (reviewSnapshot.sharedReview && (reviewSnapshot.sharedReview.path !== initial.path || reviewSnapshot.sharedReview.file_id !== server?.id || reviewSnapshot.sharedReview.base_version !== server?.version))));
+  // Where live editing is on, a note that others began to write in goes live in a moment, and its suggestions follow it.
+  const staleShown = useStays(reviewStale, liveKnown(client.persistenceKey) ? GOES_LIVE : 0);
   const commenter = Boolean(client.sharedReviews?.commenter);
   const accessNotice = useContext(FileStatusContext).sync?.accessNotice;
   const reviewing = Boolean(review);
@@ -262,7 +271,7 @@ export function WorkspaceSession({
   const sessionModule = sessionCode.module, remoteModule = remoteCode.module;
   const reviewLoadError = active && supportsReview && (sessionCode.error || (client.sharedReviews && remoteCode.error));
   useEffect(() => {
-    if (!supportsReview || !sessionModule || !localFileId) return;
+    if (!supportsReview || !sessionModule || !localFileId || isLive) return;
     let remote: SharedReviewPersistence | undefined;
     if (client.sharedReviews) {
       if (!remoteModule || !client.projectId || !reviewServerId || !reviewServerVersion) return;
@@ -274,7 +283,7 @@ export function WorkspaceSession({
       if (current?.scope === client.persistenceKey && current.path === initial.path && current.fileKey === localFileId && current.snapshot().review) return current;
       return new sessionModule.LocalReviewSession(client.persistenceKey, localFileId, initial.path, formatForFilename(initial.path), remote);
     });
-  }, [supportsReview, sessionModule, remoteModule, client, initial.path, localFileId, reviewServerId, reviewServerVersion]);
+  }, [supportsReview, sessionModule, remoteModule, client, initial.path, localFileId, reviewServerId, reviewServerVersion, isLive]);
   useEffect(() => () => localReview?.dispose(), [localReview]);
   useEffect(() => {
     if (!active || !localReview || kindForPath(initial.path) !== "note") return;
@@ -348,11 +357,11 @@ export function WorkspaceSession({
   // half-typed text waits until they pause, or until they act on the text (a
   // view switch, Save, Export, Format) and it shows at once (lib/settledError.ts).
   const { typing, typed, settle } = useTyping();
-  const shownRenderError = useSettledError(renderError?.message ?? null, typing, renderError?.text === viewDocument.text);
-  const shownSourceError = useSettledError(sourceError?.message ?? null, typing, sourceError?.text === viewDocument.text);
   const [patchError, setPatchError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [draftFailure, setDraftFailure] = useState<string | null>(null);
+  /** What a live note says above its text until it is put away. */
+  const [fact, setFact] = useState<string | null>(null);
   const [saveFailure, setSaveFailure] = useState<string | null>(null);
   const [documentExportFormat, setDocumentExportFormat] = useState<DocumentExportFormat | null>(null);
   const previewActive = (active && view !== "source") || embeddedViews.some(embed => embed.active !== false) || documentExportFormat !== null;
@@ -399,10 +408,13 @@ export function WorkspaceSession({
     store,
     opening,
     base: openFile.baseRevision,
-    busy: () => blocked || savingRef.current !== null || checkingSaved.current || choosing.current || composing.current || pendingOperation.current > 0 || Boolean(localReview?.snapshot().review),
+    busy: () => blocked || savingRef.current !== null || checkingSaved.current || choosing.current || composing.current || pendingOperation.current > 0 || (Boolean(localReview?.snapshot().review) && !localReview?.snapshot().kept),
     onSwitch: (to, revision) => {
       setOpenFile((file) => markSaved(file, initial.path, revision));
       setSnapshot(store.snapshot());
+      setIsLive(to === "live");
+      if (to === "live") setLocalReview(null);
+      else if (unsentSuggestions.current) setFact("Live editing was turned off. Suggestions that were not sent yet are kept in this browser. They come back when it is on again.");
       setSaveFailure(null);
       setDraftFailure(null);
       if (to === "ordinary") setNotice("Live editing was turned off. Save to keep what you typed here.");
@@ -413,23 +425,49 @@ export function WorkspaceSession({
   const told = live.view !== null;
   const readOnly = projectReadOnly ?? liveReadOnly(liveShown);
   const canPropose = !accessNotice && (!readOnly || commenter);
-  const editorReadOnly = (review && commenter ? null : readOnly) ?? (reviewSnapshot.busy ? "Finishing the suggestion decision." : null);
+  // The suggestions on live text. While this person suggests, `proposal` is the
+  // text in their editors, and the note goes on in `store` with everyone's writing.
+  const liveReview = useLiveReview({ active, binding, client, fileId: server?.id, format: snapshot.format, canDecide: !projectReadOnly,
+    canPropose: canPropose && liveShown?.state !== "no-access" && liveShown?.state !== "archived" });
+  const proposal = liveReview?.proposal ?? null;
+  const liveReviewOpen = liveReview?.open;
+  const proposed = useSyncExternalStore(proposal?.subscribe ?? noReviewSubscription, proposal ? liveReview!.open.document : noProposal);
+  const viewDocument = proposed ?? reviewDocument ?? snapshot;
+  const shownRenderError = useSettledError(renderError?.message ?? null, typing, renderError?.text === viewDocument.text);
+  const shownSourceError = useSettledError(sourceError?.message ?? null, typing, sourceError?.text === viewDocument.text);
+  const editorReadOnly = ((review || proposal) && commenter && liveShown?.state !== "no-access" && liveShown?.state !== "archived" ? null : readOnly) ?? (reviewSnapshot.busy ? "Finishing the suggestion decision." : null);
   const dirty = liveShown ? liveShown.dirty : snapshot.dirty;
   // Someone else changed the note's code since this person last allowed it to
   // run: from then on it is not theirs to run without a question.
   const [othersCode, setOthersCode] = useState(false);
   const editedAt = useRef(0);
+  const proposalRef = useRef(proposal);
+  const unsentSuggestions = useRef(false);
+  const suggestionsKept = liveReview?.shown.kept ?? true;
+  // Read once the note is the ordinary editor's again, and before this says that nothing waits.
+  useLayoutEffect(() => { if (liveReview) unsentSuggestions.current = !suggestionsKept; }, [liveReview, suggestionsKept]);
   useLayoutEffect(() => store.subscribe((change) => {
     const { origin, before, state } = change;
-    // A proposal is this person's own text: it stays as it is, and shows the note again when it ends.
-    if (origin !== "source" && !localReview?.snapshot().review) editorApi.current?.applyOutside(change.changes, before, state.text, change.selection, origin === "remote");
+    // While this person suggests, the editors show the text with suggestions, which takes the note's changes in by itself.
+    if (origin !== "source" && !proposalRef.current) editorApi.current?.applyOutside(change.changes, before, state.text, change.selection, origin === "remote");
     if (origin === "remote" || origin === "replace") {
       if (codeOf(before) !== codeOf(state.text)) setOthersCode(true);
       // Half a word of theirs is no error to show yet.
       typed();
     } else editedAt.current = performance.now();
     setSnapshot(state);
-  }), [localReview, store, typed]);
+  }), [store, typed]);
+  useLayoutEffect(() => {
+    proposalRef.current = proposal;
+    // Suggested code asks before it runs, as someone else's does in the note.
+    if (proposal && codeOf(proposal.snapshot().text) !== codeOf(store.snapshot().text)) setOthersCode(true);
+    return proposal?.subscribe(({ origin, before, changes, state, selection }) => {
+      if (origin !== "source") editorApi.current?.applyOutside(changes, before, state.text, selection, origin === "remote");
+      if (origin !== "remote") return;
+      if (codeOf(before) !== codeOf(state.text)) setOthersCode(true);
+      typed();
+    });
+  }, [proposal, store, typed]);
 
   const [componentGeneration, setComponentGeneration] = useState(0);
   const loadComponentSource = useCallback(async (path: string) => {
@@ -458,7 +496,7 @@ export function WorkspaceSession({
     ? shownComponents.environment ?? null : null;
   const liveComponents = useLiveComponents(told && !reviewing, `${viewDocument.docId}:${componentGeneration}`, componentText, checkedComponents, componentState.error,
     componentGate.kind === "ask" || Boolean(componentState.pending));
-  if (othersCode && checkedComponents && codeOf(checkedComponents.source) === codeOf(snapshot.text)) setOthersCode(false);
+  if (othersCode && checkedComponents && codeOf(checkedComponents.source) === codeOf(viewDocument.text)) setOthersCode(false);
   const [imageRequest, setImageRequest] = useState<{ files?: readonly File[]; initialAlt?: string; commit: (images: readonly { path: string; alt: string }[]) => Promise<boolean> } | null>(null);
   const requestedImageFiles = useMemo(() => imageRequest?.files ? [...imageRequest.files] : undefined, [imageRequest]);
   const [imageEntries, setImageEntries] = useState<Awaited<ReturnType<WorkspaceStore["listEntries"]>>["files"]>([]);
@@ -791,7 +829,7 @@ export function WorkspaceSession({
   const fileNow = useRef(openFile);
   useLayoutEffect(() => { fileNow.current = openFile; }, [openFile]);
   // Live text is not a file being moved or saved: what is typed meanwhile goes in like any other edit.
-  const locked = (blocked && !binding) || Boolean(readOnly && !(review && commenter));
+  const locked = (blocked && !binding) || (proposal ? editorReadOnly !== null : Boolean(readOnly && !(review && commenter)));
   useLayoutEffect(() => { frozen.current = locked; }, [locked]);
   const persistDraft = useCallback(async () => {
     if (binding) return binding.keep();
@@ -801,9 +839,14 @@ export function WorkspaceSession({
   // As of the latest render, for a choice that outlives the render it began in.
   const keepDraft = useRef(persistDraft);
   useLayoutEffect(() => { keepDraft.current = persistDraft; }, [persistDraft]);
+  /** Suggestions that are nowhere but on this page: the browser could not keep them. */
+  const heldLive = useCallback(() => {
+    const now = liveReviewOpen?.review.snapshot();
+    return Boolean(now && !now.kept && !now.safe);
+  }, [liveReviewOpen]);
   useLayoutEffect(() => {
     onOperationSession?.(initial.path, {
-      state: () => ({live:binding !== null, dirty:store.snapshot().dirty || heldSuggestions(localReview?.snapshot()), suggesting:heldSuggestions(localReview?.snapshot()), pending:renderedPendingRef.current || pendingOperation.current > 0 || Boolean(localReview?.snapshot().busy),
+      state: () => ({live:binding !== null, dirty:store.snapshot().dirty || heldSuggestions(localReview?.snapshot()), suggesting:heldSuggestions(localReview?.snapshot()) || heldLive(), pending:renderedPendingRef.current || pendingOperation.current > 0 || Boolean(localReview?.snapshot().busy),
           choosing:choosing.current, editing:performance.now() - editedAt.current < EDITING_PAUSE_MS, saving:savingRef.current !== null || openFile.save.stage === "saving",
           reconciled:binding !== null || openFile.baseRevision !== null && openFile.save.stage !== "conflict" && openFile.serverChanged === null}),
       freeze: () => { if (!binding) frozen.current = true; },
@@ -826,7 +869,7 @@ export function WorkspaceSession({
       },
     });
     return () => onOperationSession?.(initial.path,null);
-  }, [binding,initial.path,localReview,locked,onOperationSession,openFile,persistDraft,store,suggesting]);
+  }, [binding,heldLive,initial.path,localReview,locked,onOperationSession,openFile,persistDraft,store,suggesting]);
 
   const displayName = openFile.path ?? openFile.pendingName ?? "No file open";
   const isNote = openFile.kind === "note";
@@ -861,7 +904,7 @@ export function WorkspaceSession({
   }, [active, displayName, overallDirty]);
 
   // Live text is on this device and on its way: leaving asks only when it is not.
-  const holdsPage = binding ? pendingShown || Boolean(review && !reviewSnapshot.kept) : overallDirty;
+  const holdsPage = binding ? pendingShown || Boolean(liveReview && !liveReview.shown.kept && !liveReview.shown.safe) : overallDirty;
   useEffect(() => {
     if (!binding) return;
     const onBeforeUnload = (event: BeforeUnloadEvent) => { if (binding.atRisk()) event.preventDefault(); };
@@ -961,13 +1004,14 @@ export function WorkspaceSession({
     (text: string, patches?: SourcePatch[], edit?: TypedEdit) => {
       if (frozen.current || localReview?.snapshot().busy) return;
       // Text that arrived (a rendered edit, an agent's save, a reload) is in the store already.
-      if (text === (localReview?.snapshot().document?.text ?? store.snapshot().text)) return;
+      const target = proposal ?? store;
+      if (text === (localReview?.snapshot().document?.text ?? target.snapshot().text)) return;
       typed();
       setPatchError(null);
       try {
         if (localReview?.snapshot().review) localReview.changeSource(text, patches);
         else {
-          const next = store.setText(text, patches, edit);
+          const next = target.setText(text, patches, edit);
           if (!store.tells()) setSnapshot(next);
         }
       } catch (error) {
@@ -975,12 +1019,12 @@ export function WorkspaceSession({
         if (!store.tells()) return;
         // The editor is in the middle of telling: it takes the text back in a moment.
         queueMicrotask(() => {
-          const now = store.snapshot().text;
+          const now = target.snapshot().text;
           editorApi.current?.applyOutside([sourceReplacement(text, now)], text, now, edit?.before);
         });
       }
     },
-    [localReview, store, typed],
+    [localReview, proposal, store, typed],
   );
 
   const handlePatch = useCallback(
@@ -994,7 +1038,7 @@ export function WorkspaceSession({
         if (!editorApi.current) throw new Error("Source editor is not ready.");
         let next: StoreState | null = null;
         if (localReview?.snapshot().review) localReview.applyPatches(revision, patches);
-        else next = store.applyPatches(revision, patches);
+        else next = (proposal ?? store).applyPatches(revision, patches);
         // Text that tells its changes has shown this one in Source already.
         if (next && store.tells()) return true;
         editorApi.current.applyExternalPatches(patches, options);
@@ -1009,7 +1053,7 @@ export function WorkspaceSession({
         return false;
       }
     },
-    [localReview, store],
+    [localReview, proposal, store],
   );
 
   /** An edit made in a rendered view of text that others change too: the view knows where it belongs in the text now. */
@@ -1025,11 +1069,12 @@ export function WorkspaceSession({
     }
   }, []);
   const historyOwner = useCallback((direction: "undo" | "redo") =>
-    frozen.current || localReview?.snapshot().review ? null : store.history(direction), [localReview, store]);
+    frozen.current || localReview?.snapshot().review ? null : proposal ? proposal.history(direction) : store.history(direction), [localReview, proposal, store]);
   const handleComposing = useCallback((on: boolean) => {
     composing.current = on;
     binding?.holdIncoming(on);
-  }, [binding]);
+    liveReviewOpen?.composing(on);
+  }, [binding, liveReviewOpen]);
 
   const handleHistory = useCallback((direction: "undo" | "redo") => {
     if (frozen.current || localReview?.snapshot().busy) throw new Error("This session is waiting for an operation to finish.");
@@ -1038,8 +1083,8 @@ export function WorkspaceSession({
   }, [localReview]);
 
   const handleRenderError = useCallback((message: string | null) => {
-    setRenderError(message === null ? null : { text: localReview?.snapshot().document?.text ?? store.snapshot().text, message });
-  }, [localReview, store]);
+    setRenderError(message === null ? null : { text: localReview?.snapshot().document?.text ?? (proposal ?? store).snapshot().text, message });
+  }, [localReview, proposal, store]);
 
   const handleEditResource = useCallback(
     (path: string) => {
@@ -1140,35 +1185,60 @@ export function WorkspaceSession({
   // The note's comments: the panel's file while it is on screen, and the
   // commented text both views mark. The panel shows a thread's text in the
   // views on screen; the source takes the keyboard, or the note on its own.
+  const revealPlace = (from: number, to: number, focus: boolean) => {
+    const sourceShown = view !== "rendered" || !isNote;
+    if (sourceShown) editorApi.current?.revealRange(from, to, focus);
+    // The rendered view of a live note can be a moment behind the text the mark is in.
+    const inView = (offset: number) => renderedText.current?.toShown(offset) ?? offset;
+    if (isNote && view !== "source") renderedApi.current?.revealRange(inView(from), inView(to), focus && !sourceShown);
+  };
   const noteComments = useNoteComments({
     path: initial.path,
     server,
     active,
     text: snapshot.text,
+    live: binding !== null,
     onReveal: (mark, focus) => {
       if (review) { setNotice("Return to editing to locate comments in accepted text."); return; }
-      const sourceShown = view !== "rendered" || !isNote;
-      if (sourceShown) editorApi.current?.revealRange(mark.from, mark.to, focus);
-      // The rendered view of a live note can be a moment behind the text the mark is in.
-      const inView = (offset: number) => renderedText.current?.toShown(offset) ?? offset;
-      if (isNote && view !== "source") renderedApi.current?.revealRange(inView(mark.from), inView(mark.to), focus && !sourceShown);
+      if (proposal && liveReview) revealPlace(liveReview.onScreen(mark.from, "start"), liveReview.onScreen(mark.to, "end"), focus);
+      else revealPlace(mark.from, mark.to, focus);
     },
   });
   const { marks: commentMarks, marksSource: commentSource, canComment, offline: commentsOffline, attaching: commentAttaching, open: openComment, comment } = noteComments;
   const onComment = useCallback((request: NoteCommentRequest, source: string) => {
-    const problem = comment(request, source);
+    let asked = request, text = source;
+    if (proposal && liveReview) {
+      const place = liveReview.inNote(request.kind === "text" ? request : { from: request.offset, to: request.offset }, source);
+      if (!place) {
+        setFact("Some of this text is only a suggestion, so a comment cannot stay with it yet. Select words that are in the note, or comment once the suggestion is accepted.");
+        return;
+      }
+      text = place.source;
+      asked = request.kind === "text" ? { ...request, from: place.from, to: place.to } : { ...request, offset: place.from };
+    }
+    const problem = comment(asked, text);
     if (problem) setNotice(problem);
-  }, [comment]);
+    else if (binding?.unsaved() && liveShown?.mode !== "live" && asked.kind === "text") {
+      const words = text.slice(asked.from, asked.to).trim();
+      void client.read(initial.path).then(({ savedContent }) => {
+        if (!savedContent?.includes(words)) setFact("Others cannot see these words yet. They see your comment beside them once you save the note.");
+      }).catch(() => {});
+    }
+  }, [binding, client, comment, initial.path, liveReview, liveShown?.mode, proposal]);
+  const { marks: textMarks, source: textSource } = useMemo(
+    () => liveReview?.marks(commentMarks, commentSource) ?? { marks: commentMarks, source: commentSource }, [commentMarks, commentSource, liveReview]);
+  const chooseSuggestion = liveReview?.choose;
+  const openMark = useCallback((id: string, focus?: boolean) => { if (!chooseSuggestion?.(id)) openComment(id, focus); }, [chooseSuggestion, openComment]);
   const commentProps = useMemo(() => ({
-    marks: commentMarks,
-    source: commentSource,
+    marks: textMarks,
+    source: textSource,
     canComment,
     offline: commentsOffline,
     attaching: commentAttaching,
     shortcut: apple ? { label: "⌘⌥M", aria: "Meta+Alt+M" } : { label: "Ctrl+Alt+M", aria: "Control+Alt+M" },
-    onOpen: openComment,
+    onOpen: openMark,
     onComment,
-  }), [apple, canComment, commentAttaching, commentMarks, commentSource, commentsOffline, onComment, openComment]);
+  }), [apple, canComment, commentAttaching, commentsOffline, onComment, openMark, textMarks, textSource]);
   const sourceComments = useMemo(() => ({ ...commentProps, sections: isNote }), [commentProps, isNote]);
   // A phone has no room to split.
   const views = useMemo<EditorView[]>(() => (compact ? ["source", "rendered"] : ["source", "split", "rendered"]), [compact]);
@@ -1210,38 +1280,59 @@ export function WorkspaceSession({
     } catch (error) { setReviewTransferError(error instanceof Error ? error.message : String(error)); }
   }, [client.sharedReviews, localReview]);
 
-  /** The saved version with the text on screen, for what works with saved versions. A live note makes one. */
-  const versionOnScreen = useCallback(async (): Promise<string | null> => {
-    if (!binding) return openFile.baseRevision;
-    await binding.save();
-    await client.sharedReviews?.refresh();
-    const file = await client.read(initial.path);
-    if (file.savedContent !== store.snapshot().text || !file.revision) throw new Error("The note changed at the same time. Try again.");
-    setOpenFile((open) => markSaved(open, initial.path, file.revision!));
-    return file.revision;
-  }, [binding, client, initial.path, openFile.baseRevision, store]);
+  /** Save while suggesting: a private draft of the note first, since suggestions on its words wait for it. */
+  const saveProposal = useCallback(async (): Promise<boolean> => {
+    if (!liveReview) return false;
+    try {
+      if (!projectReadOnly && binding?.unsaved()) await binding.save();
+      await liveReview.open.save();
+      setNotice("Suggestions saved to the project. The note has not changed.");
+      return true;
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : String(error));
+      return false;
+    }
+  }, [binding, liveReview, projectReadOnly]);
 
   const startReview = useCallback(async () => {
+    if (liveReview) {
+      if (renderedPendingRef.current) await new Promise<void>((resolve) => { editWaiters.current.push(resolve); });
+      if (canPropose && isNote) liveReview.open.start();
+      return;
+    }
     if (!localReview || !localReview.snapshot().ready || !canPropose || blocked || (frozen.current && !commenter) || !isNote) return;
-    if ((store.snapshot().dirty && !binding) || renderedPendingRef.current || pendingOperation.current || savingRef.current ||
+    if (store.snapshot().dirty || renderedPendingRef.current || pendingOperation.current || savingRef.current ||
       !openFile.baseRevision || conflicted || openFile.serverChanged || openFile.save.stage === "conflict") {
       setNotice("Save your edits and finish resolving this file before suggesting changes.");
       return;
     }
     try {
       setImageRequest(null);
-      if (!binding) localReview.start(store.snapshot().text, openFile.baseRevision);
-      else {
-        const revision = await versionOnScreen();
-        if (revision) localReview.start(store.snapshot().text, revision);
-      }
+      localReview.start(store.snapshot().text, openFile.baseRevision);
       resetEditorMessages();
     } catch (error) {
       setNotice(error instanceof Error ? error.message : String(error));
     }
-  }, [binding, blocked, canPropose, commenter, conflicted, isNote, localReview, openFile, resetEditorMessages, store, versionOnScreen]);
+  }, [blocked, canPropose, commenter, conflicted, isNote, liveReview, localReview, openFile, resetEditorMessages, store]);
 
   const importSuggestions = useCallback(async (file: File) => {
+    if (liveReview) {
+      if (!isNote || readOnly) return;
+      setReviewTransferError(null);
+      pendingOperation.current++;
+      try {
+        const { MAX_REVIEW_BUNDLE_BYTES, parseReviewBundle } = await import("../suggestions/portable");
+        if (file.size > MAX_REVIEW_BUNDLE_BYTES) throw new Error("The review bundle is larger than 4 MiB.");
+        await liveReview.open.bring(parseReviewBundle(await file.text()), initial.path);
+        setNotice("Suggestions imported and saved to the project. The note has not changed.");
+        return true;
+      } catch (error) {
+        setReviewTransferError(error instanceof Error ? error.message : String(error));
+        return;
+      } finally {
+        pendingOperation.current--;
+      }
+    }
     if (!localReview || !localReview.snapshot().ready || !isNote || readOnly || frozen.current) return;
     if (store.snapshot().dirty || renderedPendingRef.current || pendingOperation.current || savingRef.current ||
       !openFile.baseRevision || conflicted || openFile.serverChanged || openFile.save.stage === "conflict" || localReview.snapshot().review) {
@@ -1277,7 +1368,7 @@ export function WorkspaceSession({
     } finally {
       pendingOperation.current--;
     }
-  }, [client, conflicted, initial.path, isNote, localReview, openFile, readOnly, resetEditorMessages, store]);
+  }, [client, conflicted, initial.path, isNote, liveReview, localReview, openFile, readOnly, resetEditorMessages, store]);
 
   const recoverTransferredReview = async (restore: boolean) => {
     if (!transferred || !localFileId) return;
@@ -1319,9 +1410,7 @@ export function WorkspaceSession({
             await client.fileIdentity?.(initial.path) !== localReview.fileKey || store.snapshot().dirty) {
             throw new Error("The suggestion was accepted on the server. Reload the project to see its saved version.");
           }
-          // Live text takes the accepted version in by itself: put in here too, its words would be there twice.
-          if (binding) binding.refresh();
-          else setSnapshot(store.replaceDocument(current.content, formatForFilename(initial.path)));
+          setSnapshot(store.replaceDocument(current.content, formatForFilename(initial.path)));
           setOpenFile(file => markSaved(file, current.path, current.revision!));
           await refreshList();
         });
@@ -1344,7 +1433,7 @@ export function WorkspaceSession({
     } catch (error) {
       setNotice(error instanceof Error ? error.message : String(error));
     }
-  }, [binding, client, initial.path, localReview, readOnly, refreshList, resetEditorMessages, reviewSnapshot.durability, reviewStale, settle, store]);
+  }, [client, initial.path, localReview, readOnly, refreshList, resetEditorMessages, reviewSnapshot.durability, reviewStale, settle, store]);
 
   const rejectSuggestion = useCallback(async (id: string | null) => {
     if (!localReview || readOnly || frozen.current || renderedPendingRef.current || localReview.snapshot().busy) return;
@@ -1359,34 +1448,50 @@ export function WorkspaceSession({
   }, [localReview, readOnly, resetEditorMessages]);
 
   const exportProposedSource = useCallback(async () => {
-    if (!localReview?.snapshot().document || renderedPendingRef.current) return;
+    if (!(proposal || localReview?.snapshot().document) || renderedPendingRef.current) return;
     try {
-      const text = localReview.snapshot().document!.text;
+      const { text } = proposal?.snapshot() ?? localReview!.snapshot().document!;
       await saveSourceText(displayName.replace(/(\.mdx?)$/i, ".proposed$1"), text);
     } catch (error) { setNotice(error instanceof Error ? error.message : String(error)); }
-  }, [displayName, localReview]);
+  }, [displayName, localReview, proposal]);
 
   const exportSuggestions = useCallback(async () => {
-    const current = localReview?.snapshot().review;
-    if (!localReview || !current || renderedPendingRef.current) return;
+    const current = liveReview?.open.portable() ?? localReview?.snapshot().review;
+    if (!current || renderedPendingRef.current) return;
     setReviewTransferError(null);
     try {
       const { serializeReviewBundle } = await import("../suggestions/portable");
       const filename = displayName.split("/").pop()!.replace(/\.mdx?$/i, ".review.json");
-      downloadText(serializeReviewBundle(localReview.path, current), filename, "application/json");
+      downloadText(serializeReviewBundle(localReview?.path ?? initial.path, current), filename, "application/json");
     } catch (error) { setReviewTransferError(error instanceof Error ? error.message : String(error)); }
-  }, [displayName, localReview]);
+  }, [displayName, initial.path, liveReview, localReview]);
 
+  const completedReview = reviewSnapshot.completedReview ?? liveReview?.shown.completed ?? null;
   const exportPreviousReview = useCallback(async () => {
-    const completed = localReview?.snapshot().completedReview;
+    const completed = completedReview;
     if (!completed) return;
     try {
       const { serializeReviewBundle } = await import("../suggestions/portable");
       const filename = displayName.split("/").pop()!.replace(/\.mdx?$/i, ".original-review.json");
       downloadText(serializeReviewBundle(completed.path, completed.original_bundle), filename, "application/json");
     } catch (error) { setReviewTransferError(error instanceof Error ? error.message : String(error)); }
-  }, [displayName, localReview]);
+  }, [completedReview, displayName]);
 
+  const copySuggestion = (text: string) => {
+    navigator.clipboard.writeText(text).then(() => setNotice("Copied."), () => setFact("The text could not be copied. Select it and copy it yourself."));
+  };
+  /** Back to the note itself. What is still being typed in the text with suggestions is in it first. */
+  const stopSuggesting = async () => {
+    if (await renderedApi.current?.finishEdits()) setNotice("Finishing edit…");
+    if (renderedPendingRef.current) await new Promise<void>((resolve) => { editWaiters.current.push(resolve); });
+    await liveReviewOpen?.stop();
+    setNotice(null);
+  };
+  const revealLive = (id: string) => {
+    const place = liveReview?.placeOf(id);
+    // Words that are only taken out have no place of their own: what is beside them shows where.
+    if (place) revealPlace(place.from < place.to ? place.from : Math.max(0, place.from - 1), place.from < place.to ? place.to : Math.min(viewDocument.text.length, place.to + 1), false);
+  };
   const revealSuggestion = useCallback((id: string) => {
     const current = localReview?.snapshot().review;
     if (!current) return;
@@ -1440,6 +1545,7 @@ export function WorkspaceSession({
         if (frozen.current || store.snapshot().docId !== identity) return false;
       }
       if (localReview?.snapshot().review) return keepReview();
+      if (proposal) return saveProposal();
       for (;;) {
         // Text on its way to live text is no draft to write any more.
         await live.settled();
@@ -1536,7 +1642,7 @@ export function WorkspaceSession({
         settled(stored);
       }
     },
-    [client, keepReview, live, localReview, newImages, refreshList, settle, store],
+    [client, keepReview, live, localReview, newImages, proposal, refreshList, saveProposal, settle, store],
   );
   // Save in a live note: what was typed goes to the server, and becomes a version in the history also when it is there already.
   const saveLive = useRef<(() => Promise<boolean>) | null>(null);
@@ -1558,10 +1664,14 @@ export function WorkspaceSession({
     return () => { saveLive.current = null; };
   }, [binding, client, initial.path, newImages, store]);
   const saveDocument = useCallback(async (): Promise<boolean> => {
-    if (readOnly && !(commenter && localReview?.snapshot().review)) return false;
+    if (readOnly && !(commenter && (proposal || localReview?.snapshot().review))) return false;
     if (localReview?.snapshot().review) {
       if (renderedPendingRef.current) await new Promise<void>(resolve => editWaiters.current.push(resolve));
       return keepReview();
+    }
+    if (proposal) {
+      if (renderedPendingRef.current) await new Promise<void>(resolve => editWaiters.current.push(resolve));
+      return saveProposal();
     }
     const identity = store.snapshot().docId;
     if (renderedPendingRef.current) {
@@ -1574,7 +1684,7 @@ export function WorkspaceSession({
     const ownSaved = (!binding && !store.snapshot().dirty && !savingRef.current && fileNow.current.baseRevision !== null) || await doWrite();
     if (failures.length) setNotice(failures.join(" "));
     return ownSaved && failures.length === 0;
-  }, [binding, commenter, documentEmbeds, initial.path, keepReview, localReview, doWrite, readOnly, store]);
+  }, [binding, commenter, documentEmbeds, initial.path, keepReview, localReview, doWrite, proposal, readOnly, saveProposal, store]);
   // A registry save calls this file's own writer. Descendants are traversed
   // once by the registry, so repeated embeds never write the same file twice.
   useLayoutEffect(() => documentEmbeds?.register(initial.path, {
@@ -1582,8 +1692,8 @@ export function WorkspaceSession({
     run: () => { if (componentGate.kind === "ask") componentGate.run(); },
     sourceSnapshot: () => ({text: store.snapshot().text, pending: renderedPendingRef.current}),
     live: binding && !readOnly ? () => ({ unsaved: binding.unsaved() }) : undefined,
-    exportSnapshot: signal => localReview?.snapshot().review ? null : renderedApi.current?.exportSnapshot(signal) ?? null,
-  }), [binding, documentEmbeds, initial.path, localReview, readOnly, doWrite, componentGate, store]);
+    exportSnapshot: signal => localReview?.snapshot().review || proposal ? null : renderedApi.current?.exportSnapshot(signal) ?? null,
+  }), [binding, documentEmbeds, initial.path, localReview, proposal, readOnly, doWrite, componentGate, store]);
   // What embedded copies show. A save of the tree also asks each session
   // whether an edit has just begun (sourceSnapshot), so none is skipped.
   useEffect(() => {
@@ -1832,8 +1942,8 @@ export function WorkspaceSession({
   const existingNotionSnapshot = useCallback((path: string, source: string, signal?: AbortSignal) => {
     const registered = documentEmbeds?.exportSnapshot(path, source, signal);
     if (registered) return registered;
-    return !localReview?.snapshot().review && path === displayName && source === store.snapshot().text ? renderedApi.current?.exportSnapshot(signal) ?? null : null;
-  }, [displayName, documentEmbeds, localReview, store]);
+    return !localReview?.snapshot().review && !proposal && path === displayName && source === store.snapshot().text ? renderedApi.current?.exportSnapshot(signal) ?? null : null;
+  }, [displayName, documentEmbeds, localReview, proposal, store]);
   const notionProjectFileUrl = useCallback((path: string) => client.projectId
     ? `${location.origin}/projects/${encodeURIComponent(client.projectId)}/${path.split('/').map(encodeURIComponent).join('/')}` : null,
   [client.projectId]);
@@ -1874,7 +1984,7 @@ export function WorkspaceSession({
   const conflict = openFile.save.stage === "conflict" ? openFile.save : null;
 
   useMobileSource(active, () => {
-    if (review || !client.projectId || !localFileId || !editorApi.current || openFile.baseRevision === ARRIVING_REVISION) return null;
+    if (review || proposal || !client.projectId || !localFileId || !editorApi.current || openFile.baseRevision === ARRIVING_REVISION) return null;
     const current = store.snapshot();
     return {
       ...current, projectId: client.projectId, path: initial.path, identity: current.docId,
@@ -1905,7 +2015,10 @@ export function WorkspaceSession({
   const liveNote = useMemo<LiveNoteProps | null>(() => liveView && liveFrom && {
     view: liveView, from: liveFrom, text: store.snapshot, onPatch: handleViewPatch, components: liveComponents,
   }, [handleViewPatch, liveComponents, liveFrom, liveView, store]);
-  const standaloneLive = useMemo(() => liveNote && { ...liveNote, onView: (view: LiveTextView | null) => { renderedText.current = view; }, onShowSource: showSource }, [liveNote, showSource]);
+  const proposalNote = useMemo<LiveNoteProps | null>(() => liveNote && proposal && liveReviewOpen ? {
+    ...liveNote, view: liveReviewOpen.view, from: liveReviewOpen.document(), text: liveReviewOpen.document,
+  } : null, [liveNote, liveReviewOpen, proposal]);
+  const standaloneLive = useMemo(() => liveNote && { ...(proposalNote ?? liveNote), onView: (view: LiveTextView | null) => { renderedText.current = view; }, onShowSource: showSource }, [liveNote, proposalNote, showSource]);
   const sourceSave = useCallback(() => {
     if (editorReadOnly) {
       setNotice(editorReadOnly);
@@ -1930,15 +2043,17 @@ export function WorkspaceSession({
   // A menu opened in an edit's first moments shows them on: each action that
   // needs the edit waits for it when chosen (editLanded, doWrite).
   const fileActions: MenuEntry[] = [
-    ...(editorReadOnly ? [] : [{ label: review ? (client.sharedReviews ? "Save suggestions" : "Keep review locally") : "Save", disabled: saveDisabled || reviewSnapshot.busy, onSelect: save }]),
+    ...(editorReadOnly ? [] : [{ label: proposal ? "Save suggestions" : review ? (client.sharedReviews ? "Save suggestions" : "Keep review locally") : "Save", disabled: saveDisabled || reviewSnapshot.busy, onSelect: save }]),
     ...(retrySuggestions ? [{ label: "Retry loading suggestions", disabled: reviewSnapshot.loading, onSelect: () => void localReview?.refresh() }] : []),
     ...(localReview && isNote && canPropose && !review && !retrySuggestions ? [{ label: !reviewSnapshot.ready && reviewSnapshot.loading ? "Loading suggestions…" : client.sharedReviews ? "Suggest changes" : "Suggest changes locally", disabled: !reviewSnapshot.ready || reviewSnapshot.loading || pendingShown || !hasFile, onSelect: () => void startReview() }] : []),
+    ...(liveReview && isNote && canPropose && !proposal ? [{ label: "Suggest changes", onSelect: () => void startReview() }] : []),
+    ...(liveReview && isNote && !readOnly ? [{ label: "Import suggestions", disabled: pendingShown, onSelect: () => reviewImportInput.current?.click() }] : []),
     ...(localReview && isNote && !readOnly && !review ? [{ label: "Import suggestions", disabled: !reviewSnapshot.ready || reviewSnapshot.loading || pendingShown || !hasFile || dirty || conflicted || blocked, onSelect: () => reviewImportInput.current?.click() }] : []),
-    ...(!review && reviewSnapshot.completedReview ? [{ label: "Previous review", onSelect: () => setShowCompletedReview(true) }, { label: "Export previous review", onSelect: () => void exportPreviousReview() }] : []),
-    ...(review ? [{ label: "Export proposed source", disabled: pendingShown, onSelect: () => void exportProposedSource() }] : []),
-    ...(review ? [{ label: "Export suggestions", disabled: pendingShown || reviewSnapshot.busy, onSelect: () => void exportSuggestions() }] : []),
+    ...(!review && completedReview ? [{ label: "Previous review", onSelect: () => setShowCompletedReview(true) }, { label: "Export previous review", onSelect: () => void exportPreviousReview() }] : []),
+    ...(review || proposal ? [{ label: "Export proposed source", disabled: pendingShown, onSelect: () => void exportProposedSource() }] : []),
+    ...(review || liveReview?.shown.suggestions.length ? [{ label: "Export suggestions", disabled: pendingShown || reviewSnapshot.busy, onSelect: () => void exportSuggestions() }] : []),
     // Off while a rendered edit is finishing, as Save is, so the copy has it.
-    ...(onDuplicate ? [{ label: "Duplicate", shortcut: duplicateKey.label, keyShortcuts: duplicateKey.aria, disabled: pendingShown || Boolean(review), onSelect: onDuplicate }] : []),
+    ...(onDuplicate ? [{ label: "Duplicate", shortcut: duplicateKey.label, keyShortcuts: duplicateKey.aria, disabled: pendingShown || Boolean(review || proposal), onSelect: onDuplicate }] : []),
     // Read-only, the file follows its saved copy by itself.
     ...(readOnly || binding ? [] : [{ label: "Reload", disabled: pendingShown || Boolean(review) || !openFile.path, onSelect: () => void doReload(openFile) }]),
     { label: "Export", disabled: pendingShown, onSelect: () => void handleExport() },
@@ -1946,13 +2061,13 @@ export function WorkspaceSession({
       { label: "Export to Notion", disabled: pendingShown, onSelect: () => void openDocumentExport('notion') },
       { label: "Export to Google Docs", disabled: pendingShown, onSelect: () => void openDocumentExport('google-docs') },
     ] : []),
-    ...(isNote && !readOnly ? [{ label: "Format", disabled: pendingShown || Boolean(review), onSelect: () => void handleFormat() }] : []),
+    ...(isNote && !readOnly ? [{ label: "Format", disabled: pendingShown || Boolean(review || proposal), onSelect: () => void handleFormat() }] : []),
     ...visibleRefs.map((ref) => ({ label: `${ref.label} → ${ref.path}`, onSelect: () => openPath(ref.path) })),
   ];
 
   return (
     <>
-    {localReview && isNote && <input
+    {(localReview || liveReview) && isNote && <input
       ref={reviewImportInput}
       type="file"
       className="sr-only"
@@ -1987,21 +2102,26 @@ export function WorkspaceSession({
       {transferred && <section className="local-suggestions" aria-label="Transferred suggestions">
         <h2>Suggestions from your local project</h2>
         <p>Your proposed changes moved with this note. Restore them to a shared review or export a copy from this device.</p>
-        <BannerAction disabled={Boolean(readOnly || review || !localReview || !reviewSnapshot.ready || blocked || dirty)}
+        <BannerAction disabled={Boolean(readOnly || review || !liveReview && (!localReview || !reviewSnapshot.ready || dirty) || blocked)}
           onClick={() => void recoverTransferredReview(true)}>Restore transferred suggestions</BannerAction>
         <BannerAction onClick={() => void recoverTransferredReview(false)}>Export transferred suggestions</BannerAction>
       </section>}
-      {review && <LocalSuggestionsPanel snapshot={reviewSnapshot} stale={reviewStale}
+      {fact && <Banner role="status" tone="info" className="w-auto" action={<BannerAction onClick={() => setFact(null)}>Dismiss</BannerAction>}>{fact}</Banner>}
+      {liveReview && <liveReview.Panel shown={liveReview.shown} canDecide={!projectReadOnly} chosen={liveReview.chosen}
+        readOnly={accessNotice || liveShown?.state === "archived" || liveShown?.state === "no-access" ? "This note cannot be changed now." : null}
+        onAccept={id => void liveReview.open.accept(id)} onDecline={id => void liveReview.open.decline(id)} onReveal={revealLive}
+        onStop={() => void stopSuggesting()} onDismiss={() => liveReview.open.dismiss()} onCopy={copySuggestion} />}
+      {review && <LocalSuggestionsPanel snapshot={reviewSnapshot} stale={staleShown}
         disabled={pendingShown || blocked || openFile.save.stage === "saving"} readOnly={Boolean(readOnly)} canPropose={canPropose}
         onAccept={id => void acceptSuggestion(id)} onReject={id => void rejectSuggestion(id)} onStop={() => void stopReview()}
         onKeep={() => void keepReview()} onRefresh={() => void localReview?.refresh()} onReload={() => void reloadReview()} onReveal={revealSuggestion} />}
       {!review && !reviewSnapshot.ready && reviewSnapshot.loading && <p role="status" className="sr-only">Loading suggestions…</p>}
       {!review && !accessNotice && !retrySuggestions && reviewSnapshot.error && <Banner role={client.sharedReviews ? "status" : "alert"}
         action={<BannerAction disabled={reviewSnapshot.loading} onClick={() => void localReview?.restore()}>Try loading suggestions again</BannerAction>}>{reviewSnapshot.error}</Banner>}
-      {!review && showCompletedReview && reviewSnapshot.completedReview && <section aria-label="Previous review" className="local-suggestions">
+      {!review && showCompletedReview && completedReview && <section aria-label="Previous review" className="local-suggestions">
         <div className="local-suggestion-heading"><h2>Previous review</h2><BannerAction onClick={() => setShowCompletedReview(false)}>Close previous review</BannerAction></div>
         <p>This completed review and its original details are retained with the project.</p>
-        <OriginalReviewDetails review={reviewSnapshot.completedReview.original_bundle} completed />
+        <OriginalReviewDetails review={completedReview.original_bundle} completed />
         <BannerAction onClick={() => void exportPreviousReview()}>Export original review</BannerAction>
       </section>}
       {reviewLoadError && <Banner tone="danger" action={<BannerAction onClick={() => window.location.reload()}>Reload page</BannerAction>}>
@@ -2123,7 +2243,7 @@ export function WorkspaceSession({
           start={
           <div hidden={!inSource} className="wb-source-stage">
             <SourceEditor
-              initialText={reviewDocument?.text ?? opening.content}
+              initialText={proposed?.text ?? reviewDocument?.text ?? opening.content}
               documentText={viewDocument.text}
               format={viewDocument.format}
               documentId={viewDocument.docId}
@@ -2141,7 +2261,7 @@ export function WorkspaceSession({
               onCursor={noCursor}
               readOnly={editorReadOnly}
               comments={review ? undefined : sourceComments}
-              writeIn={isNote && !review ? arrived : null}
+              writeIn={isNote && !review && !proposal ? arrived : null}
               onShown={embedded ? sourceShown : undefined}
               onSave={sourceSave}
               apiRef={editorApi}
@@ -2165,7 +2285,7 @@ export function WorkspaceSession({
                 imageResources={imageResources}
                 imageDimensions={imageDimensions}
                 onReadImage={readImageOriginal}
-                onInsertImage={!review && !readOnly && client.stageImage && client.projectId ? setImageRequest : undefined}
+                onInsertImage={!review && !proposal && !readOnly && client.stageImage && client.projectId ? setImageRequest : undefined}
                 componentEnvironment={shownComponents?.environment}
                 componentError={shownComponents?.error}
                 componentPending={asking || shownComponents?.pending}
@@ -2184,7 +2304,7 @@ export function WorkspaceSession({
                 onOpenLink={handleOpenLink}
                 readOnly={Boolean(editorReadOnly)}
                 comments={review ? undefined : commentProps}
-                writeIn={review ? null : arrived}
+                writeIn={review || proposal ? null : arrived}
                 onShown={embedded ? renderedShown : undefined}
                 onActivity={onActivity}
                 place={renderedPlace}
@@ -2239,7 +2359,7 @@ export function WorkspaceSession({
       resourcePathsLoading={filesLoading}
       onEditResource={handleEditResource}
       onOpenLink={handleOpenLink}
-      readOnly={Boolean(readOnly) || blocked || Boolean(review)}
+      readOnly={Boolean(readOnly) || blocked || Boolean(review || proposal)}
       onSave={save}
       onActivity={onActivity}
     />)}

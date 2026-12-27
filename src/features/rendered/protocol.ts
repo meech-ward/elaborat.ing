@@ -579,10 +579,12 @@ export const commentMarksMessageSchema = z.strictObject({
   revision: whole,
   canComment: z.boolean(),
   marks: z.array(z.strictObject({
-    id: z.string().check(z.minLength(1), z.maxLength(64)),
+    id: z.string().check(z.minLength(1), z.maxLength(300)),
     from: whole,
     to: whole,
     active: z.boolean(),
+    /** Suggested words instead of commented ones, and who suggests them. */
+    suggestion: z.optional(z.string().check(z.maxLength(400))),
   })).check(z.maxLength(1000)),
 });
 export type CommentMarksMessage = z.infer<typeof commentMarksMessageSchema>;
@@ -973,7 +975,7 @@ export const childMessageSchema = z.discriminatedUnion("kind", [
     kind: z.literal("comment-open"),
     session: z.string().check(z.minLength(1)),
     revision: whole,
-    id: z.string().check(z.minLength(1), z.maxLength(64)),
+    id: z.string().check(z.minLength(1), z.maxLength(300)),
   }),
   // The comment key in the frame: comment on the selection, or on the heading holding the caret (from = to).
   z.strictObject({

@@ -15,8 +15,8 @@ import { z } from "zod/mini"
  * `SUBSCRIBED`, which happens on every join, including rejoins.
  */
 
-/** A signal's payload. Realtime adds a message `id`, which is not needed here. */
-const ChangeSignal = z.object({ revision: z.int().check(z.positive()) })
+/** A signal's payload. Realtime adds a message `id`, which is not needed here. `quiet`: only typing in live notes is new. */
+const ChangeSignal = z.object({ revision: z.int().check(z.positive()), quiet: z.optional(z.unknown()) })
 
 export function projectChangesTopic(projectId: string): string {
   return `project:${projectId}`
@@ -35,7 +35,7 @@ export class ProjectChanges {
     private readonly supabase: Pick<SupabaseClient, "channel" | "removeChannel">,
     readonly projectId: string,
     revision: number,
-    private readonly onNewer: (revision: number) => void,
+    private readonly onNewer: (revision: number, quiet: boolean) => void,
     onStatus?: (status: REALTIME_SUBSCRIBE_STATES, error?: Error) => void,
   ) {
     this.latest = revision
@@ -62,6 +62,6 @@ export class ProjectChanges {
     const signal = ChangeSignal.safeParse(payload)
     if (!signal.success || signal.data.revision <= this.latest) return
     this.latest = signal.data.revision
-    this.onNewer(signal.data.revision)
+    this.onNewer(signal.data.revision, signal.data.quiet === true)
   }
 }

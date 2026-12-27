@@ -1,0 +1,164 @@
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import type { LiveBinding } from "@/features/collaboration/binding"
+import type { CommentMark } from "@/features/comments"
+import type { WorkspaceStore } from "@/features/workbench/workspaceStore"
+import type { StoreState } from "@/lib/documentStore"
+import { moduleLoader } from "@/lib/moduleLoader"
+import { loadedClient } from "@/lib/supabase/client"
+import type { LiveReviewBinding } from "./openLiveReview"
+
+/** Loads with the live text it is about, and never without it. */
+const liveReviewCode = moduleLoader(() => import("./openLiveReview"))
+type Code = Awaited<ReturnType<typeof liveReviewCode.load>>
+/** Several notifications tell of one change of the project. */
+const LOOK_AFTER = 150
+/** What the ids of a suggestion's marks start with, beside those of comments. */
+const MARK = "suggestion:"
+
+const never = () => () => {}
+const NO_MARKS: readonly CommentMark[] = []
+
+/** The suggestions on a note whose text is live, or null while there are none to speak of: an ordinary note, or code still on its way. */
+export function useLiveReview({ active, binding, client, fileId, format, canDecide, canPropose }: {
+  /** The note is on screen. One behind another tab asks for its suggestions when it is shown. */
+  active: boolean
+  binding: LiveBinding | null
+  client: WorkspaceStore
+  fileId: string | undefined
+  format: StoreState["format"]
+  /** The person's role lets them edit the note, and so accept and decline. */
+  canDecide: boolean
+  /** They may suggest now. */
+  canPropose: boolean
+}) {
+  const [held, setHeld] = useState<{ binding: LiveBinding; open: LiveReviewBinding; code: Code } | null>(null)
+  const [wasShown, setWasShown] = useState(active)
+  if (active && !wasShown) setWasShown(true)
+  const { persistenceKey: scope, projectId } = client
+  const userId = client.sharedReviews?.userId
+  const role = useRef(canDecide)
+  useEffect(() => {
+    role.current = canDecide
+    held?.open.allow(canDecide)
+  }, [canDecide, held])
+  useEffect(() => {
+    if (!wasShown || !binding || !projectId || !fileId || !userId) return
+    let open: LiveReviewBinding | null = null
+    let gone = false
+    let again: ReturnType<typeof setTimeout> | undefined
+    const load = () => {
+      liveReviewCode.load().then(
+        (code) => {
+          if (gone) return
+          open = code.openLiveReview({ client: loadedClient(), scope, projectId, fileId, userId, canDecide: role.current, format, binding })
+          setHeld({ binding, open, code })
+        },
+        () => {
+          if (!gone) again = setTimeout(load, 5_000)
+        },
+      )
+    }
+    load()
+    let soon: ReturnType<typeof setTimeout> | undefined
+    const look = () => {
+      soon = undefined
+      if (document.visibilityState !== "hidden") open?.keep()
+    }
+    const changed = () => (soon ??= setTimeout(look, LOOK_AFTER))
+    const stop = client.subscribe((change) => {
+      if (change === "files") changed()
+    })
+    const stopReviews = client.sharedReviews?.subscribe?.(changed)
+    window.addEventListener("online", look)
+    window.addEventListener("focus", look)
+    document.addEventListener("visibilitychange", look)
+    return () => {
+      gone = true
+      clearTimeout(again)
+      clearTimeout(soon)
+      stop()
+      stopReviews?.()
+      window.removeEventListener("online", look)
+      window.removeEventListener("focus", look)
+      document.removeEventListener("visibilitychange", look)
+      open?.dispose()
+      setHeld(null)
+    }
+  }, [binding, client, fileId, format, projectId, scope, userId, wasShown])
+
+  const current = held?.binding === binding ? held : null,
+    open = current?.open ?? null,
+    code = current?.code ?? null
+  const shown = useSyncExternalStore(open?.subscribe ?? never, () => open?.snapshot() ?? null)
+  const suggesting = Boolean(shown?.suggesting)
+  const proposal = suggesting && open ? open.text : null
+
+  // Whoever may only suggest writes suggestions from the start.
+  const began = useRef<LiveReviewBinding | null>(null)
+  useEffect(() => {
+    if (!open || began.current === open || canDecide || !canPropose) return
+    began.current = open
+    open.start()
+  }, [canDecide, canPropose, open])
+
+  /** Marks of the suggestions in the text on screen, and of the note's comments where they are in it. */
+  const marks = useCallback(
+    (comments: readonly CommentMark[], commentSource: string): { marks: readonly CommentMark[]; source: string } => {
+      if (!shown || !code) return { marks: comments, source: commentSource }
+      const { base, suggestions, proposed } = shown
+      if (!suggestions.length) return { marks: comments, source: commentSource }
+      const label = (id: string) => {
+        const { you, name } = shown.maker(id)
+        return you ? "You suggest this" : `${name ?? "Someone"} suggests this`
+      }
+      const places = suggesting ? code.proposedRanges(suggestions) : new Map(suggestions.map(({ id, from, to }) => [id, { from, to }]))
+      const own = [...places].flatMap(([id, range]): CommentMark[] =>
+        range.from < range.to ? [{ id: MARK + id, kind: "text", ...range, active: false, suggestion: suggesting ? label(id) : `${label(id).replace(" this", "")} a change here` }] : [])
+      // The comments were placed a moment ago: the next ones are for this text.
+      const known = commentSource === base ? comments : NO_MARKS
+      const placed = suggesting
+        ? known.map((mark) => ({ ...mark, from: code.toProposed(suggestions, mark.from, "start"), to: code.toProposed(suggestions, mark.to, "end") })).filter(({ from, to }) => from < to)
+        : known
+      return { marks: [...placed, ...own].sort((a, b) => a.from - b.from || a.to - b.to), source: suggesting ? proposed : base }
+    },
+    [code, shown, suggesting],
+  )
+  /** A passage of the text on screen, in the note. Null when some of it is only suggested, or the text changed just now. */
+  const inNote = useCallback(
+    (range: { from: number; to: number }, source: string) => {
+      const now = open?.review.snapshot()
+      if (!now || !code || source !== now.proposed) return null
+      const place = code.toNote(now.suggestions, range)
+      return place && { ...place, source: now.base }
+    },
+    [code, open],
+  )
+  /** Where a place of the note is in the text on screen while suggesting. */
+  const onScreen = useCallback(
+    (offset: number, edge: "start" | "end") => (code && open ? code.toProposed(open.review.snapshot().suggestions, offset, edge) : offset),
+    [code, open],
+  )
+  const [chosen, setChosen] = useState<{ id: string; turn: number } | null>(null)
+  /** Opens the panel at a mark's suggestion. False for a comment's mark. */
+  const choose = useCallback((mark: string) => {
+    if (!mark.startsWith(MARK)) return false
+    setChosen((before) => ({ id: mark.slice(MARK.length), turn: (before?.turn ?? 0) + 1 }))
+    return true
+  }, [])
+  /** Where a suggestion is in the text on screen. */
+  const placeOf = useCallback(
+    (id: string) => {
+      const now = open?.review.snapshot()
+      if (!now || !code) return null
+      if (now.suggesting) return code.proposedRanges(now.suggestions).get(id) ?? null
+      const item = now.suggestions.find((one) => one.id === id)
+      return item ? { from: item.from, to: item.to } : null
+    },
+    [code, open],
+  )
+  const Panel = code?.LiveSuggestionsPanel ?? null
+  return useMemo(
+    () => (open && shown && Panel ? { open, shown, suggesting, proposal, marks, inNote, onScreen, chosen, choose, placeOf, Panel } : null),
+    [Panel, choose, chosen, inNote, marks, onScreen, open, placeOf, proposal, shown, suggesting],
+  )
+}

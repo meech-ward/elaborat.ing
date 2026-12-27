@@ -4,7 +4,7 @@ import { accountName } from "../../src/features/auth/accountName.ts"
 import { FakeProjectServer } from "../../src/features/project-storage/fakeServer.ts"
 import { RemoteError } from "../../src/features/project-storage/remote.ts"
 import { FakeAgentChanges } from "./fake-agent-changes.ts"
-import { FakeComments } from "./fake-comments.ts"
+import { commentsFor, FakeComments } from "./fake-comments.ts"
 import { FakeLiveServer, liveNotesFor, LostReply } from "./fake-live-notes.ts"
 import { FakeProjectCategories } from "./fake-project-categories.ts"
 import { FakeNoteReviewError, FakeNoteReviews, noteReviewsFor } from "./fake-note-reviews.ts"
@@ -215,7 +215,7 @@ export async function fakeSupabase(page: Page, options: Options = {}): Promise<F
   const panelPasses = new Set<string>()
   const fake: FakeSupabase = {
     server,
-    comments: new FakeComments(server),
+    comments: commentsFor(server),
     categories: new FakeProjectCategories(server),
     agentChanges: new FakeAgentChanges(server),
     reviews: noteReviewsFor(server),
@@ -547,6 +547,8 @@ export async function fakeSupabase(page: Page, options: Options = {}): Promise<F
     // Version history, which orders, filters and pages the rows themselves.
     if (path.endsWith("/file_versions") && query("project_id", "eq") && query("version", "gt") === undefined)
       return answer(route, async () => readVersions(server, person.id, url, request.headers().accept))
+
+    if (path.endsWith("/note_review_decisions")) return answer(route, async () => fake.reviews.decisionRows(person.id, url.searchParams))
 
     // Table reads (everything fits in the first page here)
     if (url.searchParams.has("or") || (path.endsWith("/project_folders") && query("path", "gt") !== undefined)) return json(route, [])

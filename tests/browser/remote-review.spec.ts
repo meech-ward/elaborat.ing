@@ -99,7 +99,7 @@ async function exportedReview(page: Page): Promise<PortableReviewBundle> {
   return JSON.parse(readFileSync((await download.path())!, "utf8")) as PortableReviewBundle
 }
 
-test("a fresh browser loads all pending changes and original records from the project without an import", async ({ page, browser }) => {
+test("a fresh browser loads all pending changes and original records from the project without an import", { tag: "@ordinary-editor" }, async ({ page, browser }) => {
   const value = bundle()
   const { fake, projectId, url } = await seed(page, value)
   await open(page, url, 30)
@@ -120,7 +120,7 @@ test("a fresh browser loads all pending changes and original records from the pr
   expect(fake.server.calls.filter(call => call.method === "saveFiles")).toHaveLength(1)
 })
 
-test("suggestions that lost their place in a live note are shown and can be rejected, so the review can be finished", async ({ page }) => {
+test("suggestions that lost their place in a live note are shown and can be rejected, so the review can be finished", { tag: "@ordinary-editor" }, async ({ page }) => {
   const value = bundle(3)
   const { fake, projectId, reviewId, url } = await seed(page, value)
   // As a review that followed a live note: two of its suggestions had their text changed.
@@ -151,7 +151,7 @@ test("suggestions that lost their place in a live note are shown and can be reje
   expect(fake.server.content(projectId, PATH)).toBe(accepted)
 })
 
-test("partial acceptance and rejection persist atomically, and finishing retains original comments in the database", async ({ page, browser }) => {
+test("partial acceptance and rejection persist atomically, and finishing retains original comments in the database", { tag: "@ordinary-editor" }, async ({ page, browser }) => {
   const value = bundle(2)
   const { fake, projectId, reviewId, url } = await seed(page, value)
   const review = await open(page, url, 2)
@@ -200,7 +200,7 @@ test("partial acceptance and rejection persist atomically, and finishing retains
   })
 })
 
-test("another editor's newer review prevents stale acceptance while preserving the open proposal for export", async ({ page, appErrors }) => {
+test("another editor's newer review prevents stale acceptance while preserving the open proposal for export", { tag: "@ordinary-editor" }, async ({ page, appErrors }) => {
   appErrors.expect("This review or its saved file changed. Export your review before reloading the shared version.")
   const value = bundle(2)
   const { fake, projectId, reviewId, url } = await seed(page, value)

@@ -35,10 +35,11 @@ const listed = (set: ChangeSet) => {
  * A note's text on this device only, told change by change as live text is: for
  * a note that was live when live editing was switched off. Its editors go on as
  * they are, and saving is explicit again. Undo starts new here, and has only
- * this person's own edits. `others` is a change someone else made, for tests
- * and for a newer saved version.
+ * this person's own edits. `others` is a change someone else made, for tests,
+ * for a newer saved version and for suggestions. `own` hears each of this
+ * person's changes first: when it throws, nothing changes here.
  */
-export function createLocalTextStore(from: StoreState, saved: string) {
+export function createLocalTextStore(from: StoreState, saved: string, own: (changes: readonly TextChange[], before: string) => void = () => {}) {
   const store = createDocumentStore(saved, from.format, from)
   const listeners = new Set<(change: LiveChange) => void>()
   const undo: Steps = []
@@ -48,6 +49,7 @@ export function createLocalTextStore(from: StoreState, saved: string) {
   const commit = (changes: readonly TextChange[], origin: LiveOrigin, rest: Pick<LiveChange, "view" | "selection"> = {}): StoreState => {
     const before = store.snapshot().text
     const set = setOf(changes, before.length)
+    if (origin !== "remote") own(changes, before)
     const state = store.setText(applyChanges(before, changes))
     if (origin === "remote" || origin === "replace") {
       undo.push(set)
@@ -108,7 +110,10 @@ export function createLocalTextStore(from: StoreState, saved: string) {
       return state
     },
     history(direction): SourceHistoryResult {
-      const step = newest(direction === "undo" ? undo : redo)
+      const steps = direction === "undo" ? undo : redo
+      let step = newest(steps)
+      // One that others took the text of shows nothing: the one before it is next.
+      while (step?.inverse.empty) step = newest(steps)
       const text = store.snapshot().text
       if (!step) return { text, selection: { anchor: 0, head: 0 } }
       const changes = listed(step.inverse)
