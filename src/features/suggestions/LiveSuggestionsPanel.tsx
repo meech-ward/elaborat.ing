@@ -16,8 +16,8 @@ export type LiveSuggestionsPanelProps = {
   canDecide: boolean
   /** Why nothing can be decided now, or null. */
   readOnly: string | null
-  /** The suggestion chosen in the text: the panel opens at it. `turn` counts up, so one can be chosen again. */
-  chosen: { id: string; turn: number } | null
+  /** The suggestion chosen in the text: the panel opens at it. `turn` counts up, so one can be chosen again. `focus` takes the keyboard there too, which a click in the text does not: the caret is where it was clicked. */
+  chosen: { id: string; turn: number; focus: boolean } | null
   onAccept: Decide
   onDecline: Decide
   onReveal: (id: string) => void
@@ -49,13 +49,14 @@ export function LiveSuggestionsPanel({ shown, canDecide, readOnly, chosen, onAcc
     pressed.current = false
     heading.current?.focus()
   }, [count])
-  const chosenId = chosen?.id
+  const chosenId = chosen?.id,
+    toItem = chosen?.focus
   useEffect(() => {
     if (!chosenId || !turn) return
     const item = list.current?.querySelector<HTMLElement>(`[data-suggestion="${CSS.escape(chosenId)}"]`)
     item?.scrollIntoView({ block: "nearest" })
-    item?.focus({ preventScroll: true })
-  }, [chosenId, turn])
+    if (toItem) item?.focus({ preventScroll: true })
+  }, [chosenId, toItem, turn])
 
   if (!suggesting && !count && !message) return null
   const decide = (then: Decide, id: string | null) => {
@@ -78,7 +79,7 @@ export function LiveSuggestionsPanel({ shown, canDecide, readOnly, chosen, onAcc
       choice = deciding.get(item.id),
       sources = (stored.get(item.id)?.sourceIds ?? []).flatMap((id) => imported.get(id) ?? [])
     return (
-      <li key={item.id} data-suggestion={item.id} tabIndex={-1} aria-label={`Suggestion by ${you ? "you" : (name ?? "someone")}`} className="local-suggestion">
+      <li key={item.id} data-suggestion={item.id} tabIndex={-1} aria-current={item.id === chosenId || undefined} aria-label={`Suggestion by ${you ? "you" : (name ?? "someone")}`} className="local-suggestion">
         <div className="local-suggestion-heading">
           <span>{name ?? "Someone"}</span>
           <span className="font-normal text-muted-foreground">{made ? <time dateTime={made}>{relativeTime(made)}</time> : you && !stored.has(item.id) ? "just now" : null}</span>

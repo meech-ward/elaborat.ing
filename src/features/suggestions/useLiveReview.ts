@@ -169,11 +169,11 @@ export function useLiveReview({ active, binding, client, fileId, format, canDeci
     (offset: number, edge: "start" | "end") => (code && open ? code.toProposed(open.review.snapshot().suggestions, offset, edge) : offset),
     [code, open],
   )
-  const [chosen, setChosen] = useState<{ id: string; turn: number } | null>(null)
-  /** Opens the panel at a mark's suggestion. False for a comment's mark. */
-  const choose = useCallback((mark: string) => {
+  const [chosen, setChosen] = useState<{ id: string; turn: number; focus: boolean } | null>(null)
+  /** Opens the panel at a mark's suggestion, and takes the keyboard there when `focus`. False for a comment's mark. */
+  const choose = useCallback((mark: string, focus = false) => {
     if (!mark.startsWith(MARK)) return false
-    setChosen((before) => ({ id: mark.slice(MARK.length), turn: (before?.turn ?? 0) + 1 }))
+    setChosen((before) => ({ id: mark.slice(MARK.length), turn: (before?.turn ?? 0) + 1, focus }))
     return true
   }, [])
   /** Where a suggestion is in the text on screen. */

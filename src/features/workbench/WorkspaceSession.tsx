@@ -1240,7 +1240,7 @@ export function WorkspaceSession({
   const { marks: textMarks, source: textSource } = useMemo(
     () => liveReview?.marks(commentMarks, commentSource) ?? { marks: commentMarks, source: commentSource }, [commentMarks, commentSource, liveReview]);
   const chooseSuggestion = liveReview?.choose;
-  const openMark = useCallback((id: string, focus?: boolean) => { if (!chooseSuggestion?.(id)) openComment(id, focus); }, [chooseSuggestion, openComment]);
+  const openMark = useCallback((id: string, focus?: boolean) => { if (!chooseSuggestion?.(id, focus)) openComment(id, focus); }, [chooseSuggestion, openComment]);
   const commentProps = useMemo(() => ({
     marks: textMarks,
     source: textSource,
