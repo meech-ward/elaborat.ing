@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import type { MarkType, Node as PMNode } from "prosemirror-model";
 import { Transform } from "prosemirror-transform";
 import { fluidSchema } from "./fluidSchema";
-import { changeTo, rebaseSteps, sameMarkdownForm } from "./nearestForm";
+import { changeTo, openingSpaces, rebaseSteps, sameMarkdownForm } from "./nearestForm";
 
 const { em, strong, link } = fluidSchema.marks;
 const text = (value: string, ...marks: MarkType[]) =>
@@ -70,6 +70,18 @@ test("a space the source drops at the start of a line is back when a word is put
   expect(after((tr) => (type("Plan")(tr), type("x", 2)(tr))).redone.docs.at(-1)!.eq(doc(p(text("Ax")), p(text("Plan b "), text("c", strong))))).toBe(true);
   expect(after((tr) => (type("Pl")(tr), void tr.delete(4, 6))).redone.docs.at(-1)!.eq(taken)).toBe(true);
   expect(after(type("x", 6)).redone.docs.at(-1)!.eq(doc(p(text("A")), p(text("bx "), text("c", strong))))).toBe(true);
+});
+
+test("of several spaces the source drops at the start of a line, those after a word put between them are back", () => {
+  const made = doc(p(text("A")), p(text("  b")));
+  const taken = doc(p(text("A")), p(text("b")));
+  // Typed before both, the word has them all after it.
+  const first = new Transform(made).insert(4, text("Plan"));
+  expect(rebaseSteps(first.steps, made, taken)!.docs.at(-1)!.eq(doc(p(text("A")), p(text("Plan  b"))))).toBe(true);
+  // Once one space is typed in place of a word, the caret is between the two: that place is gone from the note.
+  expect(rebaseSteps(new Transform(made).insert(5, text("P")).steps, made, taken)).toBeNull();
+  expect([4, 5, 6].map((at) => openingSpaces(made, at)?.textBetween(0, openingSpaces(made, at)!.size) ?? null)).toEqual(["  ", " ", null]);
+  expect(openingSpaces(doc(p(text("a  b"))), 3)).toBeNull();
 });
 
 test("taking the link of an address moves no position, so the caret in it stays put", () => {
