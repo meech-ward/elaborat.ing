@@ -166,6 +166,7 @@ export function useLiveNote({ client, path, server, wanted, reads, store, openin
         const next = await openNotes.join(key, () =>
           openLive({
             client: supabase,
+            userId: client.sharedReviews?.userId ?? "",
             scope,
             projectId,
             fileId,

@@ -9,6 +9,7 @@ import type { DocumentStore, StoreState } from "@/lib/documentStore";
 import type { Merge, TextChange } from "../../../shared/text-merge";
 import type { Kept } from "./kept";
 import type { SyncMode } from "./journal";
+import type { Passage } from "./sinceLooked";
 
 /** `remote` is anything this person did not just do here; `replace` is a whole new text, such as a restored version. */
 export type LiveOrigin = "remote" | "source" | "rendered" | "history" | "replace";
@@ -89,13 +90,51 @@ export type LiveShown = {
   readonly kept: readonly Kept[];
 };
 
+/** Someone else who has the note open, or an agent that wrote in it. */
+export type LivePerson = {
+  readonly key: string;
+  /** The person, also for their agent. */
+  readonly name: string;
+  /** The agent's name, or null for a person themselves. */
+  readonly agent: string | null;
+  /** It is the reader's own agent. */
+  readonly own: boolean;
+  readonly writing: boolean;
+  /** When something of theirs last arrived. */
+  readonly wroteAt: number | null;
+};
+
+/** What others changed since the person last looked at the note on this device. */
+export type LiveChanges = {
+  readonly passages: readonly Passage[];
+  /** Some of them are not on the screen yet: the person takes changes in by hand. */
+  readonly waiting: boolean;
+  readonly lookedAt: number;
+};
+/** `hidden`: the page is out of sight, perhaps for a moment. `left`: the person went to something else. */
+export type LiveLooking = "here" | "hidden" | "left";
+type Slice<T> = { snapshot(): T; subscribe(listener: () => void): () => void };
+
 /**
  * One open live note, shared by everything on the page that shows it: its tab,
  * the notes that embed it, and the editor a rename mounts anew.
  */
 export type LiveBinding = {
   readonly fileId: string;
-  readonly shown: { snapshot(): LiveShown; subscribe(listener: () => void): () => void };
+  readonly shown: Slice<LiveShown>;
+  /** Null when it cannot be read who is here. Apart from `shown`, so somebody else's typing renders no editor. */
+  readonly people: Slice<readonly LivePerson[] | null>;
+  readonly changes: Slice<LiveChanges>;
+  /** Where the person is, for what they have seen. */
+  looking(place: LiveLooking): void;
+  /** They have seen all of it. */
+  seen(): void;
+  /** Where a passage that others changed is in the text now, or null when it is not on the screen. */
+  placeOf(passage: number): { from: number; to: number } | null;
+  /** What others wrote and what waits comes in. A private draft stays private. */
+  takeIn(): Promise<void>;
+  /** A private draft goes. Undo brings it back while the note is open. */
+  discard(): Promise<void>;
   /** The store for the note's editors, going on from the text and revision they have. The one before it stops. */
   store(from: StoreState): LiveTextStore;
   /** This person's edits from `base` to `text`, put into the live text as one step. Under one `name` they are added once. */

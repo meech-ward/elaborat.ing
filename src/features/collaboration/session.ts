@@ -9,8 +9,10 @@ import {
   LIVE_REMOTE,
   LIVE_UPDATE_LIMIT,
   seedLiveDocument,
+  type LiveOperation,
   type LiveRead,
   type LiveRoom,
+  type LiveWriter,
 } from "../../../shared/live-note"
 import { holdsText, type Batch, type KnownRoom, type LiveJournal, type Stored, type SyncMode } from "./journal"
 import { keptPassages, type Kept } from "./kept"
@@ -56,6 +58,19 @@ export function storedText({ room, shown, edits }: Stored): string {
 
 /** Exact changes, with offsets into `before`. `remote` is anything this person did not just type. */
 export type LiveTextEvent = { before: string; text: string; changes: TextChange[]; remote: boolean }
+
+/** One change of the text everyone has, whether or not it is on this screen yet. */
+export type SharedEvent = {
+  text: string
+  changes: TextChange[]
+  sequence: number
+  /** Typed in this copy of the note. */
+  own: boolean
+  /** What it came with: one edit, or those that are part of a whole document. */
+  operations: readonly LiveOperation[]
+  writers: readonly LiveWriter[] | null
+  doc: Y.Doc
+}
 
 export class LiveSession {
   /**
@@ -111,6 +126,9 @@ export class LiveSession {
   private taken = ""
   private readonly textListeners = new Set<(event: LiveTextEvent) => void>()
   private readonly replacedListeners = new Set<() => void>()
+  private readonly sharedListeners = new Set<(event: SharedEvent) => void>()
+  /** The newest change of the shared document, until its listeners hear of it. */
+  private arrived: TextChange[] = []
   private group: string | undefined
 
   private constructor(
@@ -171,6 +189,7 @@ export class LiveSession {
   }
   private use(server: Y.Doc, doc: Y.Doc, known: Omit<KnownRoom, "snapshot">) {
     this.server = server
+    server.getText("source").observe((event) => void (this.arrived = changesFromDelta(event.delta)))
     this.doc = doc
     this.known = known
     this.last = textOf(doc)
@@ -217,6 +236,24 @@ export class LiveSession {
       this.textListeners.delete(listener)
     }
   }
+  /** What others do, also while it waits, and what arrived from here. */
+  onShared(listener: (event: SharedEvent) => void) {
+    this.sharedListeners.add(listener)
+    return () => {
+      this.sharedListeners.delete(listener)
+    }
+  }
+  private share(about: Partial<SharedEvent> & { sequence: number }, changes = this.arrived) {
+    this.arrived = []
+    if (!this.sharedListeners.size) return
+    const event = { text: textOf(this.server), changes, own: false, operations: [], writers: null, doc: this.server, ...about }
+    for (const listener of [...this.sharedListeners]) listener(event)
+  }
+  /** Where an offset of the shared text is in the text on screen: beside the same words. */
+  placeOf(offset: number, side: "before" | "after"): number {
+    const place = Y.createRelativePositionFromTypeIndex(this.server.getText("source"), offset, side === "before" ? -1 : 0)
+    return Y.createAbsolutePositionFromRelativePosition(place, this.doc)?.index ?? Math.min(offset, this.last.length)
+  }
   onReplaced(listener: () => void) {
     this.replacedListeners.add(listener)
     return () => {
@@ -229,6 +266,17 @@ export class LiveSession {
   /** What the note holds for everyone, which a person in Manual has not taken in yet. */
   serverText() {
     return this.ahead?.room ? textOf(hydrateLiveRoom(this.ahead.room)) : textOf(this.server)
+  }
+  /** The shared document of this device, without one that waits to replace it. Only for reading. */
+  get shared() {
+    return this.server
+  }
+  sharedText() {
+    return textOf(this.server)
+  }
+  /** The server has said how the note is now. */
+  get answered() {
+    return this.path !== null
   }
   /** The shared text as the person last took it in: in Manual without the updates that wait. */
   takenText() {
@@ -412,8 +460,16 @@ export class LiveSession {
       this.incoming = this.mode === "manual"
       return
     }
-    if (room.snapshot) Y.applyUpdate(this.server, decodeBytes(room.snapshot), LIVE_REMOTE)
-    for (const operation of room.operations) if (operation.update) Y.applyUpdate(this.server, decodeBytes(operation.update), LIVE_REMOTE)
+    if (room.snapshot) {
+      Y.applyUpdate(this.server, decodeBytes(room.snapshot), LIVE_REMOTE)
+      const operations = room.operations.filter((operation) => !operation.update && operation.sequence > sequence)
+      this.share({ sequence: room.snapshot_sequence, operations, writers: room.writers })
+    }
+    for (const operation of room.operations) {
+      if (!operation.update) continue
+      Y.applyUpdate(this.server, decodeBytes(operation.update), LIVE_REMOTE)
+      this.share({ sequence: operation.sequence, operations: [operation] })
+    }
     this.known = {
       session: room.session_id,
       seed_version: room.seed_version,
@@ -476,7 +532,8 @@ export class LiveSession {
     const room = read.room as LiveRoom,
       next = hydrateLiveRoom(room),
       doc = cloneOf(next),
-      before = this.text()
+      before = this.text(),
+      shared = textOf(this.server)
     const withEdits = (updates: Uint8Array[]) => {
       const mine = cloneOf(this.server)
       for (const update of updates) Y.applyUpdate(mine, update)
@@ -514,6 +571,7 @@ export class LiveSession {
       saved_version: room.saved_version,
       saved_sequence: room.saved_sequence,
     })
+    this.share({ sequence: room.sequence, operations: room.operations, writers: room.writers }, textChanges(shared, textOf(next)))
     for (const listener of [...this.replacedListeners]) listener()
     if (before !== text) this.tell({ before, text, changes: textChanges(before, text), remote: true })
     await this.store(() => this.journal.replace(this.document(), this.unsent, null))
@@ -562,6 +620,7 @@ export class LiveSession {
       this.look()
       const next = sequence === this.known.sequence + 1
       if (next) this.known = { ...this.known, sequence }
+      this.share({ sequence: this.known.sequence, own: true })
       this.batch = null
       if (this.unfit) this.stopped = null
       this.unsent = this.unsent.filter((edit) => edit.order > batch.upTo)
