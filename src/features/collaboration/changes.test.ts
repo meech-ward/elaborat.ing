@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { FakeLiveNotes } from "../../../supabase/functions/_shared/fakeLiveNotes"
 import { Changes } from "./changes"
-import { LiveJournal, type LiveDatabase, type SyncMode } from "./journal"
+import { LiveJournal, type Beside, type LiveDatabase, type SyncMode } from "./journal"
 import { LiveSession } from "./session"
 import { testDatabase, testRemote } from "./testing"
 
@@ -32,8 +32,10 @@ function world(note = NOTE) {
 }
 type World = ReturnType<typeof world>
 async function open({ db, disk, clock }: Pick<World, "db" | "disk" | "clock">, user: string, tab = user, mode: SyncMode = "live") {
-  const session = await LiveSession.open(testRemote(db, user), new LiveJournal(disk as LiveDatabase, tab), { version: db.version, content: db.content! }, mode)
-  const changes = new Changes(session, user, { recall: () => disk.recall(user, "note"), keep: (value, over) => disk.keep(user, "note", value, over) }, clock)
+  const journal = new LiveJournal(disk as LiveDatabase, tab),
+    session = await LiveSession.open(testRemote(db, user), journal, { version: db.version, content: db.content! }, mode)
+  const memory = { recall: () => disk.recall(user, "note"), keep: (beside: Beside) => disk.keep(user, "note", beside), accompany: (beside: Beside) => journal.accompany(user, "note", beside) }
+  const changes = new Changes(session, user, memory, clock)
   await settle()
   return {
     session,
@@ -218,4 +220,39 @@ test("a copy of the note from before the list does not make the person's own wor
   await again.pull()
   await all.pass(300)
   expect(again.list()).toEqual(["bob: -Two +Second"])
+})
+
+test("a page loaded again the moment something arrived still knows whose it was", async () => {
+  const all = world(),
+    bob = await open(all, "bob"),
+    ada = await open(all, "ada")
+  await ada.pull()
+  ada.changes.looking("here")
+  await all.pass(3_000)
+  await ada.write("One line.", "One line. Mine.")
+  await ada.write("Three", "")
+  await bob.write("Two", "Second")
+  await ada.pull()
+  // No timer has run, and nothing told the page that it is going away.
+  const again = await open(all, "ada")
+  await again.pull()
+  await all.pass(300)
+  expect(again.list()).toEqual(["bob: -Two +Second"])
+})
+
+test("a list that cannot be stored does not take the note's own text with it", async () => {
+  const { db, disk } = world(),
+    journal = new LiveJournal(disk as LiveDatabase, "ada")
+  journal.accompany("ada", "note", () => {
+    throw new Error("no list")
+  })
+  const session = await LiveSession.open(testRemote(db, "ada"), journal, { version: db.version, content: db.content! }, "live")
+  await session.pull()
+  // A function cannot be stored.
+  journal.accompany("ada", "note", () => ({ value: () => {}, over: () => true }))
+  session.change([{ from: 0, to: 0, insert: "Mine. " }])
+  await session.send()
+  expect(session.stored).toBe(true)
+  expect((await journal.load())!.room.sequence).toBeGreaterThan(0)
+  expect(await disk.recall("ada", "note")).toBeNull()
 })

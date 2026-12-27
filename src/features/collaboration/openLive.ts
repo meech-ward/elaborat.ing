@@ -43,6 +43,8 @@ export type LiveOpening = {
   mode: SyncMode
   /** There is an unsaved draft from before this visit. It stays private until the person saves. */
   fromBefore: boolean
+  /** The project can only be read here, as far as this device knows. The server's first answer decides. */
+  reads: boolean
   /** The ordinary editor's draft, or null. `name` is the same for the same draft. */
   draft: () => Promise<{ name: string; base: string; text: string } | null>
   /** Removes that draft: the live note has it. */
@@ -74,16 +76,21 @@ function stateOf({ connection, refusal, canEdit, pending, sending, stored, mode 
   return connection === "waiting" ? "retrying" : "saving"
 }
 
-export async function openLive({ client, userId, scope, projectId, fileId, saved, mode, fromBefore, draft, discard }: LiveOpening): Promise<LiveBinding> {
+export async function openLive({ client, userId, scope, projectId, fileId, saved, mode, fromBefore, reads, draft, discard }: LiveOpening): Promise<LiveBinding> {
   const db = liveDatabase(),
     remote = new SupabaseLiveRemote(client, projectId, fileId),
     { journal, release } = await acquireJournal(db, { scope, fileId })
   try {
     const session = await LiveSession.open(remote, journal, saved, fromBefore ? "manual-live" : mode)
+    if (reads) session.canEdit = false
     // Text typed in Live that has not arrived still goes, and the draft beside it stays here.
     if (fromBefore && session.mode === "live") await session.setMode("manual-live")
     await takeDraft(db, { scope, fileId }, session, draft, discard)
-    const changes = new Changes(session, userId, { recall: () => db.recall(scope, fileId), keep: (value, over) => db.keep(scope, fileId, value, over) })
+    const changes = new Changes(session, userId, {
+      recall: () => db.recall(scope, fileId),
+      keep: (beside) => db.keep(scope, fileId, beside),
+      accompany: (beside) => journal.accompany(scope, fileId, beside),
+    })
     return new Binding(remote, session, journal, changes, userId, release, mode, fromBefore)
   } catch (error) {
     release()
@@ -170,6 +177,7 @@ class Binding implements LiveBinding {
     return {
       mode,
       state,
+      projectFull: state === "refused" && status.refusal === "limit",
       dirty: pending && (mode !== "live" || state !== "saving" || late),
       fromBefore: this.fromBefore && pending,
       waiting: incoming,
@@ -297,10 +305,12 @@ class Binding implements LiveBinding {
     return (this.closing ??= (async () => {
       this.remote.presence(this.peer, "left").catch(() => {})
       try {
-        await this.changes.close()
+        this.changes.looking("left")
+        // What is typed last still arrives, and is the person's own.
         await this.connection.close()
         await last()
       } finally {
+        await this.changes.close()
         for (const stop of this.stops) stop()
         this.current?.dispose()
         this.release()

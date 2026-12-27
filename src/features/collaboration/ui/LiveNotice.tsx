@@ -18,8 +18,8 @@ function stop({ live: { binding, shown }, reads }: LiveHeaderNote, could: boolea
     return over && could ? { key: "view-only", text: reading } : null
   }
   const { state, dirty, fromBefore } = shown
-  if (state === "not-kept") return { key: state, text: "This browser cannot keep your changes on this device. Keep this page open until they are saved.", bad: true, copy: true }
-  if (state === "refused") return { key: state, text: "This note is full, so your last changes are only on this device. Make it shorter, or export a copy.", bad: true, copy: true }
+  if (state === "not-kept") return { key: state, text: liveWords(shown).sentence, bad: true, copy: true }
+  if (state === "refused") return { key: state, text: liveWords(shown).sentence, bad: true, copy: true }
   if (state === "no-access") return { key: state, text: "This note was deleted, or you no longer have access to it. Its text is still here.", bad: true, copy: true }
   const last = dirty ? " What you typed last is only on this device." : ""
   if (state === "archived" && (could || dirty)) return { key: state, text: `This project was archived. Nobody can change its notes now.${last}`, copy: dirty }

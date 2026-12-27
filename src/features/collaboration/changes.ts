@@ -8,6 +8,7 @@ import * as Y from "yjs"
 import type { LiveOperation, LiveWriter } from "../../../shared/live-note"
 import { textChanges, type TextChange } from "../../../shared/text-merge"
 import type { LiveChanges, LiveLooking } from "./binding"
+import type { Beside } from "./journal"
 import { personKey, personLabel } from "./people"
 import type { LiveSession, SharedEvent } from "./session"
 import { Unseen, wholeLabel, type Arrived, type Author, type By, type Hunk } from "./sinceLooked"
@@ -20,7 +21,8 @@ const KEEP_AFTER = 2_000
 type Kept = { text: string; hunks: Hunk[] }
 /** `away`: what the list is when the person does not come back soon after `leftAt`. */
 type Remembered = Kept & { lookedAt: number; away?: Kept & { leftAt: number } }
-export type ChangesMemory = { recall(): Promise<unknown>; keep(value: unknown, over: (kept: unknown) => boolean): Promise<void> }
+/** `accompany`: whenever the copy of the note is stored, the list is stored with it. */
+export type ChangesMemory = { recall(): Promise<unknown>; keep(beside: Beside): Promise<void>; accompany(beside: Beside): void }
 type Writer = Pick<LiveWriter, "actor_id" | "actor_name" | "via_agent" | "agent_name">
 export type ChangesClock = { now(): number; after(ms: number, work: () => void): () => void }
 const browserClock: ChangesClock = {
@@ -64,6 +66,7 @@ export class Changes {
     private readonly clock: ChangesClock = browserClock,
   ) {
     this.stops = [session.onShared((event) => (this.unseen ? this.arrived(event) : void this.early.push(event)))]
+    memory.accompany(this.beside)
     const text = session.sharedText()
     void this.recall().then((kept) => {
       if (this.closed) return
@@ -79,6 +82,7 @@ export class Changes {
       else if (!this.first) this.unseen = new Unseen(session.sharedText())
       this.settled()
       this.touched()
+      void this.remember()
     })
   }
 
@@ -339,7 +343,14 @@ export class Changes {
   }
   private remember(): Promise<void> {
     this.stop("keep")
-    if (!this.unseen || this.unsure || this.closed) return this.memorised
+    if (this.closed) return this.memorised
+    // Without the browser's storage it is known until the note closes.
+    return (this.memorised = this.memorised.then(() => this.memory.keep(this.beside).catch(() => {})))
+  }
+  private readonly beside: Beside = () => {
+    // The document that is being stored may be the server's first answer.
+    this.settled()
+    if (!this.unseen || this.unsure) return null
     const { unseen, away, lookedAt } = this,
       value: Remembered = {
         text: unseen.text,
@@ -347,9 +358,7 @@ export class Changes {
         lookedAt,
         ...(away ? { away: { text: away.unseen.text, hunks: away.unseen.hunks, leftAt: away.at } } : {}),
       }
-    // Without the browser's storage it is known until the note closes.
-    const over = (kept: unknown) => ((kept as Remembered | null)?.lookedAt ?? 0) <= lookedAt
-    return (this.memorised = this.memorised.then(() => this.memory.keep(value, over).catch(() => {})))
+    return { value, over: (kept) => ((kept as Remembered | null)?.lookedAt ?? 0) <= lookedAt }
   }
 }
 

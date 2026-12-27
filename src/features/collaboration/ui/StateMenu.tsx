@@ -63,10 +63,11 @@ export function StateButton(props: LiveControlProps) {
           className={cn(
             "relative min-w-[98px] justify-start gap-1.5 px-2 font-medium text-foreground @max-[620px]/header:min-w-0 pointer-coarse:after:absolute pointer-coarse:after:-inset-y-0.5 pointer-coarse:after:inset-x-0",
             // Beside an open panel in a small window there is only room for Save, which says that there is a draft.
-            saves && "@max-[400px]/header:hidden",
+            saves ? "@max-[400px]/header:hidden" : "@max-[400px]/header:pl-[22px]",
           )}
         >
-          <StateDot tone={tone} />
+          {/* There the tabs have no room at all, and their "+1" needs this place. */}
+          <StateDot tone={tone} className="@max-[400px]/header:hidden" />
           <Word word={word} short="@max-[620px]/header:hidden" />
           <span className="sr-only">, saving and updates</span>
           <ChevronDown aria-hidden="true" className="ml-auto size-3.5! text-muted-foreground @max-[620px]/header:hidden" />

@@ -29,6 +29,8 @@ test("the button has one of a few words, and the sentence says what happens to t
   expect(liveWords(shown({ state: "offline", dirty: true, mode: "manual-live" })).sentence).toContain("Save it when")
   expect(liveWords(shown(), 1)).toMatchObject({ word: "1 left out", sentence: "1 passage of yours is not in the note. Choose what to do with it." })
   expect(liveWords(shown({ state: "offline" }), 1).word).toBe("Offline")
+  expect(liveWords(shown({ state: "refused" })).sentence).toStartWith("This note is full, so")
+  expect(liveWords(shown({ state: "refused", projectFull: true })).sentence).toStartWith("This project is full, so")
 })
 
 test("no sentence uses the words of the code, or a long dash", () => {

@@ -316,6 +316,7 @@ Yjs. `openLive.ts` and everything that needs Yjs loads when a note goes live.
 - **A passage both changed** while one of them was offline or in a draft keeps the
   shared text. The other version is kept until the person chooses, below.
 - **A viewer or commenter** follows live text that is there and never starts it.
+  The note says "View only" from the start, also before the server has answered.
 - **A role that is lost, a project that is archived, a note that is deleted**: the
   text stays on screen, read only, to copy or export. What was not sent goes when
   the person may edit again.
@@ -363,7 +364,10 @@ is not live, a local project, a drawing and a diagram show none of it.
   is when the note was on screen for 3 seconds or more and was then left, or was
   hidden for 30 seconds, or when they press Mark as seen. The first visit on a
   device starts with an empty list. It is kept in the library's own database on
-  this device, for each account and note. A restored version, an undone one and a
+  this device, for each account and note, and stored in the same transaction as the
+  copy of the note (`accompany` in `journal.ts`). If the copy were ahead of the list
+  after a reload, the server would not send that part again and nobody could say
+  whose it was. A restored version, an undone one and a
   change of most of the note are one entry with the number of lines.
 - **With changes taken in by hand** the same list has what waits, and Take in
   changes. That never sends the person's own draft.
@@ -373,7 +377,7 @@ is not live, a local project, a drawing and a diagram show none of it.
   button, and in the same panel with both versions: Use mine, Copy, Leave it out.
 - **What stops the person** is a card over the top right of the note, so no line
   moves: they may only read now, the project was archived, the note was deleted,
-  it is full, this browser cannot keep text, or live editing was switched off.
+  it or its project is full, this browser cannot keep text, or live editing was switched off.
 - **The phone app** draws its own header, so the same menu opens from "Saving and
   updates" in the file's actions, and the card also says when the note is offline.
 - **Embedded notes** have the state's word beside their name.

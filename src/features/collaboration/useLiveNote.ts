@@ -173,6 +173,7 @@ export function useLiveNote({ client, path, server, wanted, reads, store, openin
             saved: { version: file.server!.version, content: savedContent },
             mode: rememberedMode(scope, fileId),
             fromBefore: Boolean(file.draft) && fromBefore.current,
+            reads,
             draft: async () => {
               await client.flushLocalDrafts()
               const { draft, content } = await client.read(path)

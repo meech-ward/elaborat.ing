@@ -114,7 +114,7 @@ export function ChangesSurface({
   if (phone)
     return (
       <Sheet open onOpenChange={(next) => !next && onClose()}>
-        <SheetContent side="bottom" showCloseButton={false} className="flex h-[75svh] flex-col gap-0 rounded-t-panel p-0 pb-[env(safe-area-inset-bottom)]">
+        <SheetContent side="bottom" showCloseButton={false} className="flex flex-col gap-0 data-[side=bottom]:h-[75svh] rounded-t-panel p-0 pb-[env(safe-area-inset-bottom)]">
           <Body note={note} changes={changes} phone title={<SheetTitle className="text-[15px] font-semibold">What changed</SheetTitle>} onClose={onClose} />
         </SheetContent>
       </Sheet>

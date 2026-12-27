@@ -80,6 +80,8 @@ export type LiveState = "saved" | "saving" | "private" | "offline" | "retrying" 
 export type LiveShown = {
   readonly mode: SyncMode;
   readonly state: LiveState;
+  /** With `refused`: it is the project that has no room left, not the note. */
+  readonly projectFull?: boolean;
   /** The dot on the tab: a private draft, or text that takes longer to arrive than it should. */
   readonly dirty: boolean;
   /** A private draft from before this visit. It is not sent until the person saves. */

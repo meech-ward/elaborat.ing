@@ -133,7 +133,9 @@ test("a device remembers what was last looked at for each account and note, and 
   })
   const disk = new LiveDatabase(factory)
   expect(await disk.recall("ada", "note")).toBeNull()
-  await disk.keep("ada", "note", { sequence: 4 })
+  await disk.keep("ada", "note", () => ({ value: { sequence: 4 }, over: (kept) => kept === null }))
+  // Something newer is there: it stays.
+  await disk.keep("ada", "note", () => ({ value: { sequence: 3 }, over: (kept) => (kept as { sequence: number }).sequence < 3 }))
   expect(await disk.recall<{ sequence: number }>("ada", "note")).toEqual({ sequence: 4 })
   expect(await disk.recall("bob", "note")).toBeNull()
   const rooms = (await disk.get()).transaction("rooms").objectStore("rooms").getAllKeys()

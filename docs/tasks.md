@@ -742,8 +742,8 @@ See the scope for exact evidence and remaining host-specific checks.
 ## Small things
 
 - With a panel open beside the editor in a window of 900 px, the tab line has no
-  room left: "+1" for the open files lies over the view switch. It was so with the
-  comments, and the panel of a live note does the same. Some of the buttons after
+  room left: with unsaved text, "+1" for the open files lies over the view switch. It
+  was so with the comments, and the panel of a live note does the same. Some of the buttons after
   the view switch could go into the "..." menu there.
 - In a live note, a version saved outside the app shows in "What changed" as
   written by "Someone": the live text that starts from it does not say whose it is.

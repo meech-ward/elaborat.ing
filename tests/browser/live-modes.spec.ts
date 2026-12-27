@@ -198,7 +198,7 @@ test("who is in the note, and who is writing", { tag: "@mobile-parity" }, async 
   // They stop, and that shows by itself.
   await expect(list.getByRole("listitem").filter({ hasText: /^.*O?other@example\.comWrote/ }).first()).toContainText("Wrote just now", { timeout: 20_000 })
   await page.keyboard.press("Escape")
-  await expect(page.locator("[data-live-news]")).toContainText("is here")
+  await expect(page.locator("[data-live-news]")).toContainText(/ (is|are) here\./)
   await other.close()
 })
 
@@ -215,9 +215,7 @@ test("when it cannot be told who is here, nobody is shown and nothing is wrong",
   await other.close()
 })
 
-test("what others changed since the person last looked, passage by passage", { tag: "@mobile-parity" }, async ({ page, browser, appErrors }) => {
-  // WebKit says this of a request that loading the page again cuts off.
-  appErrors.expect("due to access control checks")
+test("what others changed since the person last looked, passage by passage", { tag: "@mobile-parity" }, async ({ page, browser }) => {
   const note = await liveProject(page)
   await openNote(page, note)
   await isHere(note)
@@ -247,12 +245,31 @@ test("what others changed since the person last looked, passage by passage", { t
   await page.reload()
   await expect(changes(page)).toHaveAccessibleName("2 changes since you last looked", { timeout: 30_000 })
   await openChanges(page)
+  await expect(passages(page).nth(0)).toContainText(OTHER)
+  await expect(passages(page).nth(1)).toContainText(`Claude, for ${OTHER}`)
   await panel(page).getByRole("button", { name: "Mark as seen" }).click()
   await expect(panel(page)).toHaveCount(0)
   await expect(changes(page)).toHaveCount(0)
   await theyType(note, "The last", "Now: ")
   await expect(changes(page)).toHaveAccessibleName(`${OTHER} changed 1 passage since you last looked`, { timeout: 10_000 })
   await other.close()
+})
+
+test("a list longer than the screen scrolls in its panel, and offers the version history", { tag: "@mobile-parity" }, async ({ page }) => {
+  const lines = Array.from({ length: 110 }, (_, line) => `Line ${line} of the note.`)
+  const note = await liveProject(page, { content: `# Plan\n\n${lines.join("\n\n")}\n` })
+  await openNote(page, note)
+  await isHere(note)
+  for (let line = 0; line < lines.length; line++) await theyType(note, `Line ${line} of`, "New. ")
+  await expect(changes(page)).toHaveAttribute("aria-label", / changed 110 passages since you last looked$/, { timeout: 30_000 })
+  await openChanges(page)
+  await expect(panel(page)).toContainText("110 passages changed. The first 100 are here.")
+  await expect(passages(page)).toHaveCount(100)
+  for (const button of ["Close", "Mark as seen", "Open the version history"]) await expect(panel(page).getByRole("button", { name: button, exact: true })).toBeInViewport({ ratio: 1 })
+  await passages(page).last().scrollIntoViewIfNeeded()
+  await expect(panel(page).getByRole("button", { name: "Close", exact: true })).toBeInViewport({ ratio: 1 })
+  await panel(page).getByRole("button", { name: "Mark as seen" }).click()
+  await expect(changes(page)).toHaveCount(0)
 })
 
 test("the list begins again when the person has looked and goes to another file", async ({ page }) => {
@@ -425,12 +442,14 @@ for (const [what, happens, says, copies] of [
 
 test("text that cannot be kept on this device, and a note that is full, say what to do", async ({ page, appErrors }) => {
   appErrors.expect("This note is full")
+  appErrors.expect("This project is full")
   appErrors.expect("This browser cannot keep your changes")
   const note = await liveProject(page)
   await openNote(page, note)
   await isHere(note)
+  let code = "too-large"
   const full = (route: Route) =>
-    route.request().postData()?.includes('"update"') ? route.fulfill({ status: 413, json: { error: "The note is full.", code: "limit" } }) : route.fallback()
+    route.request().postData()?.includes('"update"') ? route.fulfill({ status: 413, json: { error: "It is full.", code } }) : route.fallback()
   await page.route("**/functions/v1/live-notes", full)
   await caretAfter(page, "First paragraph.")
   await page.keyboard.type(" Too much.")
@@ -441,6 +460,11 @@ test("text that cannot be kept on this device, and a note that is full, say what
   const download = page.waitForEvent("download")
   await notice.getByRole("button", { name: "Export a copy" }).click()
   expect((await download).suggestedFilename()).toBe("note.md")
+  // The project can be what has no room left.
+  code = "limit"
+  await caretAfter(page, "First paragraph.")
+  await page.keyboard.type(" And this.")
+  await expect(notice).toContainText("This project is full, so your last changes are only on this device. Make room in it, or export a copy.", { timeout: 20_000 })
   await page.unroute("**/functions/v1/live-notes", full)
   await page.evaluate(() => {
     for (const method of ["put", "add"] as const) {
@@ -477,8 +501,24 @@ test("an embedded live note says so in a word, and has no Save of its own", asyn
 test("someone who could only ever read is told nothing", async ({ page }) => {
   const note = await liveProject(page, { role: "viewer" })
   await theyType(note, "Third", "Live. ")
+  // Also while the server's answer takes its time: never a word of editing first.
+  await page.route("**/rpc/read_live_note", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 2000))
+    await route.fallback()
+  })
+  await page.addInitScript(() => {
+    if (window !== window.top) return
+    const said = new Set<string>()
+    Object.assign(window, { said })
+    new MutationObserver(() => {
+      const word = document.querySelector("[data-live-word]")?.textContent
+      if (word) said.add(word)
+    }).observe(document, { childList: true, characterData: true, subtree: true })
+  })
   await openNote(page, note, "Rendered")
   await expect(word(page)).toHaveText("View only", { timeout: 30_000 })
+  await page.waitForTimeout(3000)
+  expect(await page.evaluate(() => [...(window as unknown as { said: Set<string> }).said])).toEqual(["View only"])
   await expect(page.locator("[data-live-notice]")).toHaveCount(0)
   await state(page).click()
   await expect(menu(page).getByRole("menuitemradio")).toHaveText([/^Live/, /^Take in changes by hand/])

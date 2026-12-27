@@ -37,10 +37,35 @@ type Document = Pick<Stored, "room" | "shown" | "mode" | "approved" | "kept" | "
 /** Whether a journal holds something the server may not have. */
 export const holdsText = ({ edits, batch, kept }: Stored) => edits.length > 0 || batch !== null || kept.length > 0
 
+/**
+ * What is remembered about a note beside its text, asked for just before it is
+ * written, so that an older one never follows a newer one. Null: nothing yet.
+ * `over` says whether it may take the place of what is there.
+ */
+export type Beside = () => { value: unknown; over(kept: unknown): boolean } | null
+const noteKey = (scope: string, fileId: string) => JSON.stringify([scope, fileId])
+function putBeside(notes: IDBObjectStore, key: string, beside: Beside) {
+  const kept: IDBRequest<unknown> = notes.get(key)
+  kept.onsuccess = () => {
+    // Whatever is wrong with it, the note's text beside it is still stored.
+    try {
+      const now = beside()
+      if (now?.over(kept.result ?? null)) notes.put(now.value, key).onerror = (event) => event.preventDefault()
+    } catch {
+      // It is written again with the next change.
+    }
+  }
+}
+
 const answer = <T>(request: IDBRequest<T>) =>
   new Promise<T>((resolve, reject) => {
     request.onsuccess = () => resolve(request.result)
     request.onerror = () => reject(request.error)
+  })
+const finished = (tx: IDBTransaction) =>
+  new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve()
+    tx.onabort = tx.onerror = () => reject(tx.error ?? new Error("The browser did not store this."))
   })
 /**
  * The page's connection to its journals. A phone may close it while the app is
@@ -77,13 +102,12 @@ export class LiveDatabase {
   /** What this device remembers about a note for an account, whichever tab it is open in: what the person last looked at. */
   async recall<T>(scope: string, fileId: string): Promise<T | null> {
     const notes = (await this.get()).transaction("notes", "readonly").objectStore("notes")
-    return (await answer<T | undefined>(notes.get(JSON.stringify([scope, fileId])))) ?? null
+    return (await answer<T | undefined>(notes.get(noteKey(scope, fileId)))) ?? null
   }
-  /** `over` says whether it may take the place of what is there. */
-  async keep(scope: string, fileId: string, value: unknown, over: (kept: unknown) => boolean = () => true): Promise<void> {
-    const notes = (await this.get()).transaction("notes", "readwrite").objectStore("notes"),
-      key = JSON.stringify([scope, fileId])
-    if (over(await answer(notes.get(key)))) await answer(notes.put(value, key))
+  async keep(scope: string, fileId: string, beside: Beside): Promise<void> {
+    const tx = (await this.get()).transaction("notes", "readwrite")
+    putBeside(tx.objectStore("notes"), noteKey(scope, fileId), beside)
+    await finished(tx)
   }
 }
 
@@ -92,14 +116,20 @@ export class LiveJournal {
     private readonly db: LiveDatabase,
     readonly key: string,
   ) {}
-  private async write(work: (updates: IDBObjectStore, batches: IDBObjectStore, rooms: IDBObjectStore) => void): Promise<void> {
+  private notes: { key: string; beside: Beside } | null = null
+  /**
+   * From now on this goes to the device with every new document, in the same
+   * transaction. A document that is ahead of it holds changes that the server
+   * does not send again, and then nobody can say whose they were.
+   */
+  accompany(scope: string, fileId: string, beside: Beside) {
+    this.notes = { key: noteKey(scope, fileId), beside }
+  }
+  private async write(work: (updates: IDBObjectStore, batches: IDBObjectStore, rooms: IDBObjectStore, notes: IDBObjectStore) => void): Promise<void> {
     try {
-      const tx = (await this.db.get()).transaction(["updates", "batches", "rooms"], "readwrite", { durability: "strict" })
-      work(tx.objectStore("updates"), tx.objectStore("batches"), tx.objectStore("rooms"))
-      await new Promise<void>((resolve, reject) => {
-        tx.oncomplete = () => resolve()
-        tx.onabort = tx.onerror = () => reject(tx.error ?? new Error("The browser did not store this."))
-      })
+      const tx = (await this.db.get()).transaction(["updates", "batches", "rooms", "notes"], "readwrite", { durability: "strict" })
+      work(tx.objectStore("updates"), tx.objectStore("batches"), tx.objectStore("rooms"), tx.objectStore("notes"))
+      await finished(tx)
     } catch (error) {
       this.db.reset()
       throw error
@@ -127,14 +157,16 @@ export class LiveJournal {
       batches.put(batch, this.key)
     })
   }
+  private put(document: Document, rooms: IDBObjectStore, notes: IDBObjectStore) {
+    rooms.put(document, this.key)
+    if (this.notes) putBeside(notes, this.notes.key, this.notes.beside)
+  }
   remember(document: Document) {
-    return this.write((_updates, _batches, rooms) => {
-      rooms.put(document, this.key)
-    })
+    return this.write((_updates, _batches, rooms, notes) => this.put(document, rooms, notes))
   }
   /** Exactly this and nothing else, all or nothing: after an answer, for another document, and when storage works again. */
   replace(document: Document, edits: readonly { order: number; update: Uint8Array }[], batch: Batch | null) {
-    return this.write((updates, batches, rooms) => {
+    return this.write((updates, batches, rooms, notes) => {
       const records = edits.map((edit) => this.record(edit)),
         ids = new Set<IDBValidKey>(records.map(({ id }) => id))
       const known = updates.index("room").getAllKeys(this.key)
@@ -144,7 +176,7 @@ export class LiveJournal {
       for (const record of records) updates.put(record)
       if (batch) batches.put(batch, this.key)
       else batches.delete(this.key)
-      rooms.put(document, this.key)
+      this.put(document, rooms, notes)
     })
   }
   remove() {

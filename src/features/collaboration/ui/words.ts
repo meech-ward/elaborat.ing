@@ -14,7 +14,7 @@ export function keptWords(kept: number): string {
 }
 
 /** The word on the button, and the sentence at the top of its menu. */
-export function liveWords({ mode, state, dirty, fromBefore, waiting }: LiveShown, kept = 0): Words {
+export function liveWords({ mode, state, projectFull, dirty, fromBefore, waiting }: LiveShown, kept = 0): Words {
   if (kept && (state === "saved" || state === "saving" || state === "private"))
     return { word: `${kept} left out`, sentence: `${keptWords(kept)}. Choose what to do with ${kept === 1 ? "it" : "them"}.`, tone: "bad" }
   switch (state) {
@@ -42,7 +42,11 @@ export function liveWords({ mode, state, dirty, fromBefore, waiting }: LiveShown
     case "not-kept":
       return { word: "Not saved", sentence: "This browser cannot keep your changes on this device. Keep this page open until they are saved.", tone: "bad" }
     case "refused":
-      return { word: "Not saved", sentence: "This note is full, so your last changes are only on this device. Make it shorter, or export a copy.", tone: "bad" }
+      return {
+        word: "Not saved",
+        sentence: `${projectFull ? "This project is full" : "This note is full"}, so your last changes are only on this device. ${projectFull ? "Make room in it" : "Make it shorter"}, or export a copy.`,
+        tone: "bad",
+      }
     case "view-only":
       return { word: "View only", sentence: "You can read this note but not change it.", tone: "quiet" }
     case "archived":

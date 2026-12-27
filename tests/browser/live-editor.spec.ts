@@ -334,10 +334,11 @@ test("a role that is lost makes the note read only with what was typed, and a ro
   const note = await project(page, { role: "editor" })
   await open(page, note)
   await isLive(note)
-  note.fake.server.share(note.id, person.id, "viewer")
   const release = await hold(page, "functions/v1/live-notes")
   await caretAfter(page, "First paragraph.")
   await page.keyboard.type(" Too late.")
+  // After it: a note that knows of it already takes no typing.
+  note.fake.server.share(note.id, person.id, "viewer")
   release()
   await expect(page.getByText("You cannot change this note any more.")).toBeVisible({ timeout: 20_000 })
   await expect(source(page)).toContainText("Too late.")
