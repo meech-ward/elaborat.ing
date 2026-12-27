@@ -16,7 +16,7 @@ import { appendedFrom, mapThroughText } from "../document/writeIn";
 import { typeInSource, type SourceTypeIn } from "./sourceTypeIn";
 import { sourceChangePatches } from "./sourceChangePatches";
 import { mapReadingOffset } from "./readingOffset";
-import { changesFrom } from "./sourceBuffer";
+import { changesFrom, formatPatches } from "./sourceBuffer";
 import { movedOffset, movedSelection } from "./movedOffset";
 import { createTypingSteps } from "./typingSteps";
 import { watchComposition } from "./composition";
@@ -630,8 +630,15 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
         // Prettier loads on the first Format.
         const formatted = await formatMarkdown(current);
         if (model.isDisposed()) return false;
-        if (file.getValue() !== bom + current) throw new Error("Format failed: the text changed while formatting. Try again.");
         if (formatted === current) return false;
+        // Others may write all the time. One step for Undo, beside whatever came in.
+        if (live.current.historyOwner) {
+          steps.stop();
+          api.applyExternalPatches(formatPatches(bom + current, bom + formatted, file.getValue()));
+          steps.stop();
+          return true;
+        }
+        if (file.getValue() !== bom + current) throw new Error("Format failed: the text changed while formatting. Try again.");
         file.withText(bom + formatted, () => applyFormatted(formatted));
         return true;
       },

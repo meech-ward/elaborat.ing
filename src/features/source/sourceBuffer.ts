@@ -3,7 +3,7 @@ import { formatMarkdown } from "./formatMarkdown";
 import { createModelDocumentSync, type TextModelLike } from "./modelSync";
 import { movedSelection } from "./movedOffset";
 import type { TypedEdit } from "@/lib/documentStore";
-import { textChanges, type TextChange } from "../../../shared/text-merge";
+import { mergeText, textChanges, type TextChange } from "../../../shared/text-merge";
 import type { NotePlace, RenderedPatchOptions, SourceHistoryResult, SourceSelection } from "./renderedHistory";
 
 /**
@@ -139,6 +139,10 @@ export function createSourceBuffer(initial: string, onChange: (text: string, pat
   };
 }
 
+/** What Format changes, in text that went on while it worked: what was typed meanwhile stays, and its passage as it was typed. */
+export const formatPatches = (before: string, formatted: string, now: string): SourcePatch[] =>
+  mergeText(before, formatted, now).changes.map((change) => ({ ...change, expected: now.slice(change.from, change.to) }));
+
 /** Patch offsets are into `text` as it was before any of them, as the editor applies an edit. */
 function applyPatches(text: string, patches: readonly SourcePatch[]): string {
   let result = "";
@@ -264,8 +268,12 @@ export function createSourceHandoff(text: string, docId: number): SourceHandoff 
         const formatted = await formatMarkdown(current);
         // The editor may have loaded meanwhile; it formats its own text.
         if (editor) return (editor as SourceEditorApi).formatSource();
-        if (buffer.getValue() !== current) throw new Error("Format failed: the text changed while formatting. Try again.");
         if (formatted === current) return false;
+        if (parent.historyOwner) {
+          buffer.applyPatches(formatPatches(current, formatted, buffer.getValue()));
+          return true;
+        }
+        if (buffer.getValue() !== current) throw new Error("Format failed: the text changed while formatting. Try again.");
         buffer.replaceAll(formatted);
         return true;
       },
