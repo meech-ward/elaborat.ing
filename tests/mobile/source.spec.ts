@@ -194,7 +194,7 @@ test("source patches at the BOM and inside CRLF retain exact code, cursor histor
   await expect.poll(() => fake.server.content(id,path)).toBe(final.text)
 })
 
-test("native actions respect the visible file, naming dialogs and version history without losing its draft", async ({ page, appErrors }) => {
+test("native actions respect the visible file, naming dialogs and version history without losing its draft", { tag: "@private-draft" }, async ({ page, appErrors }) => {
   const fake = await fakeSupabase(page)
   const projectId = crypto.randomUUID()
   const project = fake.server.remote(person.id)

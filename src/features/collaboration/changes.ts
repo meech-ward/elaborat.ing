@@ -20,7 +20,7 @@ const KEEP_AFTER = 2_000
 type Kept = { text: string; hunks: Hunk[] }
 /** `away`: what the list is when the person does not come back soon after `leftAt`. */
 type Remembered = Kept & { lookedAt: number; away?: Kept & { leftAt: number } }
-export type ChangesMemory = { recall(): Promise<unknown>; keep(value: unknown): Promise<void> }
+export type ChangesMemory = { recall(): Promise<unknown>; keep(value: unknown, over: (kept: unknown) => boolean): Promise<void> }
 type Writer = Pick<LiveWriter, "actor_id" | "actor_name" | "via_agent" | "agent_name">
 export type ChangesClock = { now(): number; after(ms: number, work: () => void): () => void }
 const browserClock: ChangesClock = {
@@ -348,10 +348,8 @@ export class Changes {
         ...(away ? { away: { text: away.unseen.text, hunks: away.unseen.hunks, leftAt: away.at } } : {}),
       }
     // Without the browser's storage it is known until the note closes.
-    return (this.memorised = this.memorised.then(async () => {
-      const kept = await this.recall()
-      if (!kept || kept.lookedAt <= lookedAt) await this.memory.keep(value).catch(() => {})
-    }))
+    const over = (kept: unknown) => ((kept as Remembered | null)?.lookedAt ?? 0) <= lookedAt
+    return (this.memorised = this.memorised.then(() => this.memory.keep(value, over).catch(() => {})))
   }
 }
 

@@ -70,7 +70,7 @@ test('expands lazily, retains edits when collapsed, grows with content and saves
   const inner = child(root(page))
   await expect(paragraph(inner)).toBeVisible()
   await append(page, inner, ' EDITED')
-  await expect(embed.getByText('Unsaved', {exact:true})).toBeVisible()
+  await expect(embed.getByText(/^(Unsaved|Private draft)$/)).toBeVisible()
   await expect.poll(() => inner.locator('html').evaluate(() => innerHeight)).toBeGreaterThan(1_000)
   const sizing = await inner.locator('html').evaluate(() => ({height:innerHeight, content:document.documentElement.scrollHeight}))
   expect(sizing.height).toBeGreaterThan(1_000)
@@ -83,7 +83,7 @@ test('expands lazily, retains edits when collapsed, grows with content and saves
   await saveParent(page)
   await expect.poll(() => fake.server.content(id, CHILD)).toBe(long.replace('Editable child paragraph.', 'Editable child paragraph. EDITED'))
   expect(fake.server.content(id, PARENT)).toBe(source)
-  await expect(embed.getByText('Unsaved', {exact:true})).toHaveCount(0)
+  await expect(embed.getByText(/^(Unsaved|Private draft)$/)).toHaveCount(0)
 })
 
 test('two embeds and the standalone tab share one draft and undo history', { tag: "@private-draft" }, async ({page}) => {
@@ -220,7 +220,7 @@ test('inline draft survives reload while the saved files stay unchanged', { tag:
   const {fake,id} = await open(page,source)
   await expect(paragraph(child(root(page)))).toBeVisible()
   await append(page,child(root(page)),' RECOVERED')
-  await expect(section(root(page)).getByText('Unsaved', {exact:true})).toBeVisible()
+  await expect(section(root(page)).getByText(/^(Unsaved|Private draft)$/)).toBeVisible()
   // A rendered edit is optimistic until its source patch and local storage
   // transaction finish, as in the ordinary offline-draft journey.
   await expect(section(root(page)).getByRole('button', {name:'Save document'})).toBeEnabled()

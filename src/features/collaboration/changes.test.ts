@@ -33,7 +33,7 @@ function world(note = NOTE) {
 type World = ReturnType<typeof world>
 async function open({ db, disk, clock }: Pick<World, "db" | "disk" | "clock">, user: string, tab = user, mode: SyncMode = "live") {
   const session = await LiveSession.open(testRemote(db, user), new LiveJournal(disk as LiveDatabase, tab), { version: db.version, content: db.content! }, mode)
-  const changes = new Changes(session, user, { recall: () => disk.recall(user, "note"), keep: (value) => disk.keep(user, "note", value) }, clock)
+  const changes = new Changes(session, user, { recall: () => disk.recall(user, "note"), keep: (value, over) => disk.keep(user, "note", value, over) }, clock)
   await settle()
   return {
     session,

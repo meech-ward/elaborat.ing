@@ -83,7 +83,7 @@ export async function openLive({ client, userId, scope, projectId, fileId, saved
     // Text typed in Live that has not arrived still goes, and the draft beside it stays here.
     if (fromBefore && session.mode === "live") await session.setMode("manual-live")
     await takeDraft(db, { scope, fileId }, session, draft, discard)
-    const changes = new Changes(session, userId, { recall: () => db.recall(scope, fileId), keep: (value) => db.keep(scope, fileId, value) })
+    const changes = new Changes(session, userId, { recall: () => db.recall(scope, fileId), keep: (value, over) => db.keep(scope, fileId, value, over) })
     return new Binding(remote, session, journal, changes, userId, release, mode, fromBefore)
   } catch (error) {
     release()

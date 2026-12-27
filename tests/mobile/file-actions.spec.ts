@@ -78,7 +78,7 @@ test("touch menus rename, move and delete unopened files without leaving the act
   await expect.poll(() => fake.server.paths(id)).toEqual(["index.md"])
 })
 
-test("the compact explorer closes an inactive tab and protects its unsaved text", async ({ page }) => {
+test("the compact explorer closes an inactive tab and protects its unsaved text", { tag: "@private-draft" }, async ({ page }) => {
   const { fake, id } = await notebook(page)
   const log = files(page).getByRole("button", { name: "log.md", exact: true })
   await log.tap()

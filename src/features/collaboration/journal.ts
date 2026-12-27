@@ -79,9 +79,11 @@ export class LiveDatabase {
     const notes = (await this.get()).transaction("notes", "readonly").objectStore("notes")
     return (await answer<T | undefined>(notes.get(JSON.stringify([scope, fileId])))) ?? null
   }
-  async keep(scope: string, fileId: string, value: unknown): Promise<void> {
-    const notes = (await this.get()).transaction("notes", "readwrite").objectStore("notes")
-    await answer(notes.put(value, JSON.stringify([scope, fileId])))
+  /** `over` says whether it may take the place of what is there. */
+  async keep(scope: string, fileId: string, value: unknown, over: (kept: unknown) => boolean = () => true): Promise<void> {
+    const notes = (await this.get()).transaction("notes", "readwrite").objectStore("notes"),
+      key = JSON.stringify([scope, fileId])
+    if (over(await answer(notes.get(key)))) await answer(notes.put(value, key))
   }
 }
 

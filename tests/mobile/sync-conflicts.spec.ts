@@ -34,7 +34,7 @@ async function phoneSource(page: Page) {
   return source
 }
 
-test("Keep both recovers the offline phone save and the desktop save after reconnect and reopen", async ({ page, browser, appErrors }) => {
+test("Keep both recovers the offline phone save and the desktop save after reconnect and reopen", { tag: "@ordinary-editor" }, async ({ page, browser, appErrors }) => {
   appErrors.expect("was changed on another device too, so its sync stopped.")
   appErrors.expect("Changed in two places: choose which version to keep")
   const phone = await fakeSupabase(page, { origin: phoneBackend })
