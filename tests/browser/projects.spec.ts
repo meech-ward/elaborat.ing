@@ -348,7 +348,7 @@ test("an archived project moves to its own section and refuses edits until it is
   await expect.poll(() => server.content(id, "a.md")).toBe("# Notes edited")
 })
 
-test("deleting a project permanently needs its title typed, and removes it from the server and this device", async ({ page, appErrors }) => {
+test("deleting a project permanently needs its title typed, and removes it from the server and this device", { tag: "@ordinary-editor" }, async ({ page, appErrors }) => {
   const server = new FakeProjectServer()
   const id = await serverProject(server, "Notes", { "a.md": "# Notes" })
   const fake = await fakeSupabase(page, { server })

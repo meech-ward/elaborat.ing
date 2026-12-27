@@ -741,6 +741,13 @@ See the scope for exact evidence and remaining host-specific checks.
 
 ## Small things
 
+- A note that is deleted elsewhere while it is closed here takes its file from the
+  list, and a private draft typed in it on live text stays in this browser with no
+  place that shows it (`leftText.ts`). An ordinary draft of a deleted file is
+  offered as a file of its own; do the same with this one.
+- The code of a component that a note imports comes from that file's last saved
+  version, up to about a minute and a half behind what someone types in it live.
+  Show it sooner only where the text is one that renders.
 - The version history says that an agent made an edit only in a note that was
   edited live, and not which agent: readers cannot select `agent_client_id`, and
   `list_file_authors` names the agent of the current version only.

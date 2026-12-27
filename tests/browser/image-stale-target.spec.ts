@@ -71,7 +71,7 @@ const note =
   'import { TestImageCard } from "workspace:card.mdx"\n\nAnchor paragraph.\n\n![Keep this picture](original.png)\n\n<TestImageCard />\n'
 
 for (const action of ["insert", "replace"] as const) {
-  test(`a pending image ${action} preserves the note and rolls back staging when its component ${action === "insert" ? "rebuilds" : "loses approval"}`, async ({
+  test(`a pending image ${action} preserves the note and rolls back staging when its component ${action === "insert" ? "rebuilds" : "loses approval"}`, { tag: action === "replace" ? "@ordinary-editor" : [] }, async ({
     page,
     appErrors,
   }) => {

@@ -7,7 +7,7 @@ const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
 test.use({ viewport: { width: 1280, height: 900 } })
 test.describe.configure({ timeout: 60_000 })
 
-test("signed-in image Save uploads binary bytes and a fresh device downloads private originals and previews", async ({ page, browser }) => {
+test("signed-in image Save uploads binary bytes and a fresh device downloads private originals and previews", { tag: "@private-draft" }, async ({ page, browser }) => {
   const fake = await fakeSupabase(page)
   const remote = fake.server.remote(person.id)
   const id = crypto.randomUUID()

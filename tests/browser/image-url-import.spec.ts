@@ -48,7 +48,7 @@ async function setup(page: Page, delayed = false) {
   return { fake, id, imported, external, picker, release, finished: () => finished }
 }
 
-test("explicit URL import saves a project copy and reloads offline without contacting the image host", async ({ page }) => {
+test("explicit URL import saves a project copy and reloads offline without contacting the image host", { tag: "@private-draft" }, async ({ page }) => {
   const { fake, id, imported, external, picker } = await setup(page)
   expect(imported).toEqual([])
   expect(external).toEqual([])

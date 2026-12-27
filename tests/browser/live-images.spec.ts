@@ -70,7 +70,7 @@ test("two people who paste a picture at the same moment each have their own", as
   await other.close()
 })
 
-test("a picture in a private draft is this person's until Save, and then everyone's", { tag: "@mobile-parity" }, async ({ page }) => {
+test("a picture in a private draft is this person's until Save, and then everyone's", async ({ page }) => {
   const project = await liveProject(page, { [PATH]: NOTE }, { live: "manual" })
   await openNote(page, project, PATH, "Rendered")
   await isLive(project, PATH)
@@ -104,7 +104,7 @@ test("a picture the server refuses says so, and takes nothing else out of a Live
   await page.screenshot({ path: test.info().outputPath("refused.png") })
 })
 
-test("a picture put in while offline goes out with the words when the network is back", { tag: "@mobile-parity" }, async ({ page }) => {
+test("a picture put in while offline goes out with the words when the network is back", async ({ page }) => {
   const project = await liveProject(page, { [PATH]: NOTE })
   await openNote(page, project, PATH, "Rendered")
   await isLive(project, PATH)

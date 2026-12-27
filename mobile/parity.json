@@ -3,7 +3,7 @@
     "name": "Live notes, switched off",
     "delivery": "shared",
     "surfaces": ["src/features/collaboration", "src/features/suggestions/liveSession.ts"],
-    "checks": ["tests/browser/live-editor.spec.ts", "tests/browser/live-files.spec.ts", "tests/browser/live-images.spec.ts", "tests/browser/live-output.spec.ts", "tests/browser/live-notes.spec.ts", "tests/browser/live-rendered.spec.ts", "src/features/project-storage/liveNotes.test.ts", "src/features/collaboration/document.test.ts", "src/features/collaboration/session.test.ts", "src/features/collaboration/liveView.test.ts", "src/features/collaboration/liveStore.test.ts", "tests/browser/source-live.spec.ts", "src/features/suggestions/liveSession.test.ts", "src/features/suggestions/liveGames.test.ts"],
+    "checks": ["tests/mobile/live-images.spec.ts", "tests/mobile/sync-conflicts.spec.ts", "tests/browser/live-editor.spec.ts", "tests/browser/live-files.spec.ts", "tests/browser/live-images.spec.ts", "tests/browser/live-output.spec.ts", "tests/browser/live-notes.spec.ts", "tests/browser/live-rendered.spec.ts", "src/features/project-storage/liveNotes.test.ts", "src/features/collaboration/document.test.ts", "src/features/collaboration/session.test.ts", "src/features/collaboration/liveView.test.ts", "src/features/collaboration/liveStore.test.ts", "tests/browser/source-live.spec.ts", "src/features/suggestions/liveSession.test.ts", "src/features/suggestions/liveGames.test.ts"],
     "deviceCheck": "Where live editing is on: marked text, dictation, Undo, reconnect, app backgrounding and recovery after relaunch while someone else edits another passage, on signed installations."
   },
   {

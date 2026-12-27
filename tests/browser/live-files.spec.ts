@@ -1,6 +1,7 @@
-import { fakeSupabase, session, signedIn, somebodyElse } from "./fake-supabase.ts"
+import { fakeSupabase, person, session, signedIn, somebodyElse } from "./fake-supabase.ts"
 import { expect, test, type Page } from "./fixtures.ts"
 import { address, caretAfter, file, fileList, fileMenu, isLive, join, liveProject, NOTE, openFileAction, openNote, rendered, save, shared, source, theyType } from "./live-notes-support.ts"
+import { APP_URL } from "./urls.ts"
 
 // What works with a project's files, where its notes are on live text: the
 // list, moves, deletes, copies and downloads know the newest text of a note,
@@ -226,4 +227,63 @@ test("versions with only typing in them are fetched once in a while, and before 
   expect(pulls() - before).toBeLessThanOrEqual(2)
   await fileMenu(page, PLAN, "Duplicate")
   await expect.poll(() => file(project, "notes/plan copy.mdx"), { timeout: 20_000 }).toBe(NOTE.replace("Third", "0 1 2 3 4 5 6 7 8 9 10 11 Third"))
+})
+
+test("leaving a project is refused while a closed note has text that is only here, and leaves nothing of it behind", async ({ page, appErrors }) => {
+  const project = await liveProject(page, { [PLAN]: NOTE, [GUIDE]: "# Guide\n" }, { live: "manual" })
+  // The other person owns it, so this one can leave.
+  await project.fake.server.remote(person.id).transferProject(project.id, somebodyElse.id)
+  await openNote(page, project, PLAN)
+  await isLive(project, PLAN)
+  await caretAfter(page, "First paragraph.")
+  await page.keyboard.type(" Only here.")
+  await page.waitForTimeout(700)
+  const home = async () => {
+    await page.goto(APP_URL)
+    await page.getByRole("button", { name: "Actions for Live notes" }).click()
+    await page.getByRole("menuitem", { name: "Leave project" }).click()
+  }
+  page.on("dialog", (dialog) => void dialog.accept())
+  appErrors.expect("Not left: Live notes has changes on this device that have not synced (notes/plan.mdx).")
+  await home()
+  await expect(page.getByRole("alert").filter({ hasText: "Not left:" })).toContainText("notes/plan.mdx")
+  await openNote(page, project, PLAN)
+  await expect(source(page)).toContainText("Only here.")
+  await save(page)
+  await expect.poll(() => file(project, PLAN)).toContain("Only here.")
+  await expect(unsavedMark(page)).toHaveCount(0)
+  await home()
+  await expect(page.getByText("Left Live notes.")).toBeVisible()
+  const kept = await page.evaluate(async () => {
+    const opening = indexedDB.open("elaborating-live-notes")
+    const db = await new Promise<IDBDatabase>((resolve, reject) => { opening.onsuccess = () => resolve(opening.result); opening.onerror = () => reject(opening.error) })
+    const counts = await Promise.all([...db.objectStoreNames].map((name) => new Promise<number>((resolve) => {
+      const count = db.transaction(name).objectStore(name).count()
+      count.onsuccess = () => resolve(count.result)
+    })))
+    db.close()
+    return { inDatabase: counts.reduce((sum, count) => sum + count, 0), inStorage: Object.keys(localStorage).filter((key) => /^live-(mode|on|kept):|unsent-suggestions/.test(key)) }
+  })
+  expect(kept).toEqual({ inDatabase: 0, inStorage: [] })
+})
+
+test("a private draft goes on in the ordinary editor when live editing was switched off meanwhile", async ({ page }) => {
+  const project = await liveProject(page, { [PLAN]: NOTE, [GUIDE]: "# Guide\n" }, { live: "manual" })
+  await openNote(page, project, PLAN)
+  await isLive(project, PLAN)
+  await caretAfter(page, "First paragraph.")
+  await page.keyboard.type(" Still mine.")
+  await page.waitForTimeout(700)
+  project.fake.live.enabled = false
+  const later = await page.context().newPage()
+  await page.close()
+  await fakeSupabase(later, { server: project.fake.server, live: false })
+  await signedIn(later)
+  await openNote(later, project, PLAN)
+  await expect(source(later)).toContainText("First paragraph. Still mine.")
+  await expect(unsavedMark(later)).toHaveCount(1, { timeout: 15_000 })
+  await caretAfter(later, "Third paragraph.")
+  await later.keyboard.type(" After.")
+  await save(later)
+  await expect.poll(() => file(project, PLAN), { timeout: 20_000 }).toBe(NOTE.replace("First paragraph.", "First paragraph. Still mine.").replace("Third paragraph.", "Third paragraph. After."))
 })

@@ -54,7 +54,7 @@ test("with the project open, the person is told its owner deleted it, and it lea
   await expect(page.getByText("Their notes")).toHaveCount(0)
 })
 
-test("on the projects home, the person is told, and unsaved changes are offered as a .zip before the project is removed", async ({ page }) => {
+test("on the projects home, the person is told, and unsaved changes are offered as a .zip before the project is removed", { tag: "@private-draft" }, async ({ page }) => {
   const server = new FakeProjectServer()
   const id = await theirProject(server)
   await fakeSupabase(page, { server })
@@ -100,7 +100,7 @@ test("on the projects home, the person is told, and unsaved changes are offered 
   await expect(page.getByText("No projects yet.")).toBeVisible()
 })
 
-test("with unsaved changes on the open project, the page offers them and removes the project when asked", async ({ page }) => {
+test("with unsaved changes on the open project, the page offers them and removes the project when asked", { tag: "@private-draft" }, async ({ page }) => {
   const server = new FakeProjectServer()
   const id = await theirProject(server)
   await fakeSupabase(page, { server })
