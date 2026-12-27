@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { anchorView } from "./anchorView"
-import { DRAFT_MARK, followPlaces, noteMarks, notePlaces } from "./noteMarks"
+import { DRAFT_MARK, followPlaces, noteMarks, notePlaces, type KnownPlaces } from "./noteMarks"
 import { sectionAnchor, textAnchor, type CommentAnchor } from "./placement"
 import type { RemoteThread } from "./remote"
 
@@ -63,11 +63,14 @@ describe("note marks", () => {
 describe("comments on text that others write in", () => {
   const start = "# Plan\n\nThe first paragraph says hello.\n\nThe second one is short.\n",
     on = thread("t", textAnchor(start, ...at(start, "The first paragraph says hello.")))
+  const placeOf = (one: RemoteThread, first: string, ...texts: string[]) => {
+    let known: KnownPlaces = { source: first, threads: [one], places: notePlaces([one], first) }
+    for (const source of texts) known = { source, threads: [one], places: followPlaces(known, source, [one], notePlaces([one], source)) }
+    return known.places.get(one.id)
+  }
   /** The place after each text in turn, as an open note finds it. */
   const through = (...texts: string[]) => {
-    let known = { source: start, places: notePlaces([on], start) as ReadonlyMap<string, ReturnType<typeof notePlaces> extends Map<string, infer Place> ? Place : never> }
-    for (const source of texts) known = { source, places: followPlaces(known, source, notePlaces([on], source)) }
-    return known.places.get("t")
+    return placeOf(on, start, ...texts)
   }
 
   test("a sentence that is written anew keeps its comment", () => {
@@ -88,5 +91,45 @@ describe("comments on text that others write in", () => {
 
   test("a note that is replaced as a whole does not become one long comment", () => {
     expect(through("Another text altogether, which goes on for quite a while and has nothing of the note in it at all.\n")).toEqual({ attached: false })
+  })
+
+  const todos = "# Plan\n\nTODO write intro\n\nTODO write end\n",
+    table = "| Task | State |\n| --- | --- |\n| Write intro | open |\n| Write end | open |\n"
+  const first = (text: string, words: string) => thread("t", textAnchor(text, ...at(text, words)))
+
+  test("a comment on a word that is changed does not move to the same word somewhere else", () => {
+    for (const [text, word, other, later] of [[todos, "TODO", "DONE", "DONE today"], [table, "open", "closed", "closed today"]] as const) {
+      const changed = text.replace(word, other)
+      // Its quote is found at the other one.
+      expect(notePlaces([first(text, word)], changed).get("t")?.range?.start).toBe(changed.indexOf(word))
+      const [start, end] = at(changed, other)
+      expect(placeOf(first(text, word), text, changed)).toEqual({ attached: true, range: { start, end }, text: other })
+      // Also with more written above it, and changed back.
+      expect(placeOf(first(text, word), text, changed, `Above.\n\n${changed}`)?.range?.start).toBe(start + 8)
+      expect(placeOf(first(text, word), text, changed, text)).toMatchObject({ range: { start: text.indexOf(word) }, text: word })
+      expect(placeOf(first(text, word), text, changed, changed.replace(other, later))?.range?.start).toBe(start)
+    }
+  })
+
+  test("a comment on a word that is taken out is detached, and comes back only with its own word", () => {
+    const gone = table.replace("| Write intro | open |\n", "")
+    expect(placeOf(first(table, "open"), table, gone)).toEqual({ attached: false })
+    expect(placeOf(first(table, "open"), table, gone, `${gone}| Write more | open |\n`)).toEqual({ attached: false })
+    expect(placeOf(first(table, "open"), table, gone, table)).toMatchObject({ attached: true, range: { start: table.indexOf("open") } })
+  })
+
+  test("a comment goes with a sentence that is moved", () => {
+    const text = "# Plan\n\nThe first paragraph says hello to everyone.\n\nThe second one is short.\n",
+      words = "The first paragraph says hello to everyone.",
+      cut = text.replace(`${words}\n\n`, ""),
+      moved = `${cut}\n${words}\n`
+    for (const steps of [[moved], [cut, moved]]) expect(placeOf(first(text, words), text, ...steps)).toMatchObject({ attached: true, range: { start: moved.indexOf(words) }, text: words })
+  })
+
+  test("a comment that someone attached to other words is there at once", () => {
+    const before = first(todos, "TODO"),
+      after = thread("t", textAnchor(todos, ...at(todos, "end")))
+    const places = followPlaces({ source: todos, threads: [before], places: notePlaces([before], todos) }, todos, [after], notePlaces([after], todos))
+    expect(places.get("t")).toMatchObject({ attached: true, text: "end" })
   })
 })

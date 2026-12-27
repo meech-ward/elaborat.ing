@@ -750,6 +750,11 @@ See the scope for exact evidence and remaining host-specific checks.
   in the panel for the keyboard and screen readers.
 - A commenter in a note that nobody has written in lately gets the ordinary review
   instead of the live one, and has to choose **Suggest changes** there.
+- A comment on a short word (a TODO, a table's "open") whose word was changed can
+  be on the same word in another line for whoever opens the note later: they have
+  only its stored quote. While the note is open it stays where it was. Have the app
+  store the comment's new place once someone's screen has followed it, or ask more
+  of the text around a short quote (`anchoring.ts` and its copy for the functions).
 - `select * from note_review_decisions` by suggestion id has no index: the app asks
   it once for each suggestion it has no time for, at most 30 at a time, and after
   each Accept and Decline. Measure it on a project with a long history.

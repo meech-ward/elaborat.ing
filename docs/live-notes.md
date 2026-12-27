@@ -367,8 +367,10 @@ review in the project, so it goes on where the other left it.
   and nothing for one that only adds words.
 - **Comments** stay with their words while others change them (`followPlaces` in
   `noteMarks.ts`), also when a sentence is written anew, for as long as the note is
-  open. Whoever opens the note later finds a comment by its stored quote, so one
-  whose words changed that much is detached there. Comments
+  open. The same words somewhere else do not take a comment over: one whose words
+  are gone is detached. Whoever opens the note later finds a comment by its stored
+  quote, so one whose words changed that much is detached there, or at the same
+  words elsewhere when they are short and stand between similar text. Comments
   made while suggesting are on the note's own words
   (`proposalPlaces.ts` finds them). On words that are only suggested the app says
   that a comment cannot stay with them yet. On words of a private draft it says

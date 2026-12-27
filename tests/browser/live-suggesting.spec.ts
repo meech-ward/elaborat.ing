@@ -622,3 +622,23 @@ test("an editor who reloads and types at once goes on writing, although others s
   expect(stored(note)).toEqual([["", " one."]])
   await other.close()
 })
+
+test("a comment on a word that others also use stays where it was when that word is changed", async ({ page }) => {
+  const table = "# Plan\n\n| Task | State |\n| --- | --- |\n| Write intro | open |\n| Write end | open |\n"
+  const note = await project(page, { content: table })
+  await open(page, note, "Split")
+  await isLive(note)
+  await source(page).getByText("Write intro").first().click()
+  await page.keyboard.press("End")
+  for (let count = 0; count < 2; count++) await page.keyboard.press("ArrowLeft")
+  await selectBack(page, "open")
+  await comment(page, "Is the intro still open?")
+  await expect(marked(page)).toHaveText(["open"])
+  await typeInNote(note, "open |\n| Write end", "closed", person.id, 4)
+  await expect(rendered(page)).toContainText("closed")
+  await expect(marked(page)).toHaveText(["closed"])
+  // Its row goes: the comment has no words left, and says so instead of moving to the other row.
+  await typeInNote(note, "| Write intro", "", person.id, "| Write intro | closed |\n".length)
+  await expect(rendered(page)).not.toContainText("Write intro")
+  await expect(marked(page)).toHaveCount(0)
+})
