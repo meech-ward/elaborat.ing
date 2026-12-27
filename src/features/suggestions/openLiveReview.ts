@@ -93,7 +93,6 @@ export class LiveReviewBinding {
     this.document = () => shown
     this.value = this.look()
     this.stops = [this.review.subscribe(() => this.changed()), session.onText(() => this.follow()), () => clearTimeout(this.followSoon)]
-    this.keep()
   }
 
   private patient(): LiveReviewRemote {

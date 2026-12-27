@@ -184,7 +184,7 @@ test("an embedded note deleted elsewhere says so once, and Save creates it again
   await expect.poll(() => saved(project)["child.md"]).toBe("Child words. Mine. More.\n")
 })
 
-test("a note whose suggestions the project does not have yet stays open where it was until they are settled", async ({ page, appErrors }) => {
+test("a note whose suggestions the project does not have yet stays open where it was until they are settled", { tag: "@ordinary-editor" }, async ({ page, appErrors }) => {
   const stale = "The accepted file changed or moved."
   appErrors.expect(stale)
   appErrors.expect("This review or its saved file changed.")

@@ -41,9 +41,33 @@ export function useLiveReview({ active, binding, client, fileId, format, canDeci
   /** They were suggesting in the ordinary review when the note went live, and go on with it. */
   resume: boolean
 }) {
-  const [held, setHeld] = useState<{ binding: LiveBinding; open: LiveReviewBinding; code: Code } | null>(null)
-  const [wasShown, setWasShown] = useState(active)
-  if (active && !wasShown) setWasShown(true)
+  const [held, setHeld] = useState<{ binding: LiveBinding; open: LiveReviewBinding } | null>(null)
+  const [code, setCode] = useState<Code | null>(null)
+  // Asked for once, the code goes on loading behind another tab, whose menu names its actions.
+  const [wanted, setWanted] = useState(false)
+  if (active && binding && !wanted) setWanted(true)
+  useEffect(() => {
+    if (!wanted || code) return
+    let again: ReturnType<typeof setTimeout> | undefined
+    let gone = false
+    const load = () => {
+      liveReviewCode.load().then(
+        (loaded) => {
+          if (!gone) setCode(loaded)
+        },
+        () => {
+          if (!gone) again = setTimeout(load, 5_000)
+        },
+      )
+    }
+    load()
+    return () => {
+      gone = true
+      clearTimeout(again)
+    }
+  }, [code, wanted])
+  /** The note has been on screen with its suggestions, and follows them from then on. */
+  const asked = useRef(false)
   const { persistenceKey: scope, projectId } = client
   const userId = client.sharedReviews?.userId
   const role = useRef(canDecide)
@@ -56,30 +80,16 @@ export function useLiveReview({ active, binding, client, fileId, format, canDeci
     held?.open.allow(canDecide)
   }, [canDecide, held])
   useEffect(() => {
-    if (!wasShown || !binding || !projectId || !fileId || !userId) return
+    if (!code || !binding || !projectId || !fileId || !userId) return
     const key = JSON.stringify([scope, fileId])
-    let open: LiveReviewBinding | null = null
-    let gone = false
-    let again: ReturnType<typeof setTimeout> | undefined
-    const load = () => {
-      liveReviewCode.load().then(
-        (code) => {
-          if (gone) return
-          open = code.openLiveReview({ client: loadedClient(), scope, projectId, fileId, userId, canDecide: role.current, format, binding })
-          if (resumes.current || Date.now() - (left.get(key) ?? 0) < COMES_BACK) open.start()
-          left.delete(key)
-          setHeld({ binding, open, code })
-        },
-        () => {
-          if (!gone) again = setTimeout(load, 5_000)
-        },
-      )
-    }
-    load()
+    const open = code.openLiveReview({ client: loadedClient(), scope, projectId, fileId, userId, canDecide: role.current, format, binding })
+    if (resumes.current || Date.now() - (left.get(key) ?? 0) < COMES_BACK) open.start()
+    left.delete(key)
+    setHeld({ binding, open })
     let soon: ReturnType<typeof setTimeout> | undefined
     const look = () => {
       soon = undefined
-      if (document.visibilityState !== "hidden") open?.keep()
+      if (asked.current && document.visibilityState !== "hidden") open.keep()
     }
     const changed = () => (soon ??= setTimeout(look, LOOK_AFTER))
     const stop = client.subscribe((change) => {
@@ -90,23 +100,26 @@ export function useLiveReview({ active, binding, client, fileId, format, canDeci
     window.addEventListener("focus", look)
     document.addEventListener("visibilitychange", look)
     return () => {
-      gone = true
-      clearTimeout(again)
       clearTimeout(soon)
       stop()
       stopReviews?.()
       window.removeEventListener("online", look)
       window.removeEventListener("focus", look)
       document.removeEventListener("visibilitychange", look)
-      if (open?.snapshot().suggesting) left.set(key, Date.now())
-      open?.dispose()
+      if (open.snapshot().suggesting) left.set(key, Date.now())
+      open.dispose()
       setHeld(null)
     }
-  }, [binding, client, fileId, format, projectId, scope, userId, wasShown])
+  }, [binding, client, code, fileId, format, projectId, scope, userId])
 
   const current = held?.binding === binding ? held : null,
-    open = current?.open ?? null,
-    code = current?.code ?? null
+    open = current?.open ?? null
+  // The code can arrive behind another tab: the suggestions are asked for when the note is shown.
+  useEffect(() => {
+    if (!active || !open) return
+    asked.current = true
+    open.keep()
+  }, [active, open])
   const shown = useSyncExternalStore(open?.subscribe ?? never, () => open?.snapshot() ?? null)
   const suggesting = Boolean(shown?.suggesting)
   const proposal = suggesting && open ? open.text : null
