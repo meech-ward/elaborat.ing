@@ -14,6 +14,7 @@ const Answer = z.object({ enabled: z.boolean() })
 const keyOf = (scope: string) => `live-on:${scope}`
 const answers = new Map<string, { on: boolean; at: number }>()
 const asking = new Map<string, Promise<boolean>>()
+const listeners = new Set<() => void>()
 
 /**
  * The newest answer for a project. "On" is remembered on this device, so the
@@ -27,6 +28,14 @@ export function rememberLive(scope: string, on: boolean, storage: Pick<Storage, 
     else storage.removeItem(keyOf(scope))
   } catch {
     // Without browser storage it is asked again after a reload.
+  }
+  for (const listener of [...listeners]) listener()
+}
+/** Hears when `liveKnown` can say something else. */
+export function onLiveKnown(listener: () => void): () => void {
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
   }
 }
 
