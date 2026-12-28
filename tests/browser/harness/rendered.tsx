@@ -166,6 +166,7 @@ function App() {
         documentPath="root.mdx"
         documentEmbedHost={embedHost}
         resources={resources}
+        allowedResourcePaths={Object.keys(resources ?? {})}
         availableResourcePaths={resourcePaths}
         resourcePathsLoading={resourcePathsLoading}
         imageResources={images}

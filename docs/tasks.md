@@ -932,12 +932,33 @@ matters.
   the regions in a registry in the frame, and give the controls of Counter,
   Callout and custom components a slot selector that ignores offsets, which
   they need only to commit.
-- In a note's Rendered view a table cannot be dragged by its cells, which take
-  the press for their own text. Select it from the text beside it with an arrow
-  key, then cut and paste it.
+- In a note's Rendered view a table cannot be dragged by the words in its cells,
+  which take the press for their own text, selected or not. Select it from the text
+  beside it with an arrow key, and drag it by the space in a cell, or cut and paste it.
 - Code, and text in a component, that is changed in the Rendered view of a note
   with Windows line ends gets plain ones, so the note has both kinds. The frame
   compares that text with the source letter by letter (`sourceDrafts.ts`).
+- Tab on an item of a quoted list rewrites the marker of quote lines it does not
+  change when they are not written as `> `: `> ` alone becomes `>`, and `>- one`
+  becomes `> - one`. In a note's Rendered view (`fluidProjection.ts`).
+- Enter over the selected first line of a wrapped paragraph in a quote, and Enter,
+  Shift+Enter, Enter at the start of a line there, are refused in a note's
+  Rendered view.
+- A line cut together with the start of the next block (Shift+Down) and pasted at
+  the start of a heading or a list item in a note's Rendered view becomes a
+  heading or an item.
+- An address pasted over part of some formatting in a note's Rendered view links
+  the right words but writes more than it must: `_the plan_` becomes
+  `*[the plan](…)*`, and over a part of an address there are three links side by
+  side. After undoing a pasted link the words are not selected again.
+- A paragraph in a quote whose text starts with an encoded line break (`&#10;`)
+  gets two spaces after the `#` when it is made a heading.
+- What a diagram says of its code stays when the change of the code is undone, and
+  in Split it can go at the next pause in typing. It names shapes by their keys in
+  the code and not by the words they show. A diagram opened with a mistake in its
+  code says that the last valid canvas is kept, also when there was none.
+- A save that waits in one project is sent only at the regular refresh, within a
+  minute, once another project is open.
 - Text pasted into a note's Rendered view that is code, but does not say so, such
   as a YAML list from a Copy button, comes in as text or a list. Offer it as a
   code block. A link's address given on a line of its own (`[name]: https://…`)

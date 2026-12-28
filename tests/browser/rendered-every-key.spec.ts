@@ -266,8 +266,9 @@ test.describe("in a note", () => {
         [["Home"], `X${object} words after`],
         [["Home", "ArrowRight"], `${object}X words after`],
         [["Shift+Home"], "Xords after"],
-        // The line a browser sees ends beside a picture, so this is about a value only.
-        ...(object.startsWith("{") ? [[["Home", "Shift+End"], "X"], [["Home", "End"], `${object} words afterX`]] as const : []),
+        // A browser takes the line to end beside a picture, on either side of it.
+        [["Home", "Shift+End"], "X"],
+        [["Home", "End"], `${object} words afterX`],
       ] as const) {
         await load(page, `Top\n\n${object} words after\n\nEnd\n`, "mdx", "End")
         const words = frameOf(page).locator("p").filter({ hasText: "words after" })
@@ -278,6 +279,85 @@ test.describe("in a note", () => {
         await page.keyboard.type("X")
         await expect.poll(() => source(page), { message: `${object} ${keys.join(" ")}` }).toBe(`Top\n\n${line}\n\nEnd\n`)
       }
+  })
+
+  test("Home and End go past every picture and value on the line, and no further than the line on screen", async ({ page }) => {
+    const image = "![a](a.png)"
+    for (const [line, keys, result] of [
+      [`Words ${image}`, ["End"], `Words ${image}X`],
+      [`Words ${image}`, ["End", "Shift+Home"], "X"],
+      [`Words {1 + 1}${image} more`, ["Home", "End"], `Words {1 + 1}${image} moreX`],
+      [`Words {1 + 1}${image} more`, ["End", "Home"], `XWords {1 + 1}${image} more`],
+      [`Words {1 + 1}${image} more`, ["Home", "Shift+End"], "X"],
+    ] as const) {
+      await load(page, `Top\n\n${line}\n\nEnd\n`, "mdx", "End")
+      await clickAt(page, "Words", 2)
+      for (const key of keys) await press(page, key)
+      await page.keyboard.type("X")
+      await expect.poll(() => source(page), { message: `${line}: ${keys.join(" ")}` }).toBe(`Top\n\n${result}\n\nEnd\n`)
+    }
+    // Words that fill three lines or more, with a picture first on one of them.
+    const words = "Some plain words to fill a line with. ".repeat(4)
+    await load(page, `Top\n\n${words}${image} ${words}\n\nEnd\n`, "mdx", "End")
+    await clickAt(page, "Some plain", 2)
+    await press(page, "End")
+    await page.keyboard.type("X")
+    await expect.poll(async () => (await source(page)).indexOf("X")).toBeGreaterThan(20)
+    expect((await source(page)).indexOf("X")).toBeLessThan(`Top\n\n${words}`.length)
+  })
+
+  for (const [name, object] of [["value", "{1 + 1}"], ["picture", "![a](a.png)"]] as const)
+    for (const [kind, lineBreak] of [["a line break", "\\\n"], ["a line of the source", "\n"]] as const)
+      test(`Home and End stay on the line that a ${name} starts or ends, beside ${kind}`, async ({ page }) => {
+        const under = `first${lineBreak}${object} some words`, over = `first ${object}${lineBreak}some words`
+        for (const [line, keys, result] of [
+          [under, ["Home"], `first${lineBreak}X${object} some words`],
+          [under, ["Home", "Home"], `first${lineBreak}X${object} some words`],
+          [under, ["Shift+Home"], `first${lineBreak}Xme words`],
+          [under, ["Home", "Shift+End"], `first${lineBreak}X`],
+          [under, ["End", "Shift+Home"], `first${lineBreak}X`],
+          [under, ["Home", "End"], `${under}X`],
+          [over, ["End"], `first ${object}X${lineBreak}some words`],
+          [over, ["End", "End"], `first ${object}X${lineBreak}some words`],
+          [over, ["Home", "Shift+End"], `X${lineBreak}some words`],
+          [over, ["End", "Shift+Home"], `X${lineBreak}some words`],
+        ] as const) {
+          await load(page, `Top\n\n${line}\n\nEnd\n`, "mdx", "End")
+          if (line === under) {
+            // The object has text of its own, some of it hidden: the words are the last.
+            const words = blocks(page).nth(1)
+            const at = await pointIn(page, words, (await words.evaluate((node) => node.textContent!.length)) - "me words".length)
+            await page.mouse.click(at.x, at.y)
+          } else await clickAt(page, "first", 2)
+          for (const key of keys) await press(page, key)
+          await page.keyboard.type("X")
+          await expect.poll(() => source(page), { message: `${JSON.stringify(line)}: ${keys.join(" ")}` }).toBe(`Top\n\n${result}\n\nEnd\n`)
+        }
+      })
+
+  test("Home and End stay on a row that starts with a picture where the line is full, and typing over a row adds no line break", async ({ page }) => {
+    const [first, second] = ["one two ![a](a.png) three four ", "![b](b.png) five six"]
+    for (const [word, keys, result] of [
+      ["five", ["Home"], `${first}X${second}`],
+      ["five", ["Home", "Home"], `${first}X${second}`],
+      ["five", ["Home", "Shift+End"], `${first}X`],
+      ["five", ["End", "Shift+Home"], `${first}X`],
+      ["five", ["Home", "End"], `${first}${second}X`],
+      ["three", ["End"], `${first}X${second}`],
+      ["three", ["End", "End"], `${first}X${second}`],
+      ["three", ["End", "Home"], `X${first}${second}`],
+      ["three", ["End", "Shift+Home"], `X${second}`],
+      ["three", ["Home", "Shift+End"], `X${second}`],
+    ] as const) {
+      await load(page, `Top\n\n${first}${second}\n\nEnd\n`, "mdx", "End")
+      const words = blocks(page).nth(1), text = await words.evaluate((node) => node.textContent!)
+      const [before, at] = [await pointIn(page, words, text.indexOf("three") + 2), await pointIn(page, words, text.indexOf(word) + 2)]
+      if (word === "five") expect(at.y).toBeGreaterThan(before.y + 10)
+      await page.mouse.click(at.x, at.y)
+      for (const key of keys) await press(page, key)
+      await page.keyboard.type("X")
+      await expect.poll(() => source(page), { message: `${word}: ${keys.join(" ")}` }).toBe(`Top\n\n${result}\n\nEnd\n`)
+    }
   })
 
   test("Select all in shown code takes all of it, and the next key deletes or replaces that", async ({ page }) => {
@@ -344,6 +424,28 @@ test.describe("in a note", () => {
       // The caret is where it was, on a line of its own.
       await page.keyboard.type("New.")
       await expect.poll(() => source(page)).toBe("Top\n\nNew.\n\nWords.\n")
+    })
+  }
+
+  for (const [name, object] of [["picture", "![p](a.png)"], ["value", "{1 + 1}"]] as const) {
+    test(`Backspace after a ${name} in a line, or Delete before it, selects it, and again deletes it`, async ({ page }) => {
+      for (const [key, note] of [["Backspace", `Top\n\n${object}after it\n`], ["Delete", `Top\n\nWords${object}\n`]] as const) {
+        await load(page, note, "mdx", "Top")
+        // Beside the object, whose own text, some of it hidden, comes first in the line.
+        const line = blocks(page).nth(1)
+        const at = key === "Delete" ? await pointIn(page, line, "Word".length) : await pointIn(page, line, (await line.evaluate((node) => node.textContent!.length)) - "fter it".length)
+        await page.mouse.click(at.x, at.y)
+        await press(page, key === "Backspace" ? "ArrowLeft" : "ArrowRight")
+        await expect(frameOf(page).locator("p .ProseMirror-selectednode")).toHaveCount(0)
+        await press(page, key)
+        await expect(frameOf(page).locator("p .ProseMirror-selectednode")).toHaveCount(1)
+        expect(await source(page)).toBe(note)
+        await press(page, key)
+        await expect.poll(() => source(page)).toBe(note.replace(object, ""))
+        await expect(refused(page)).toHaveCount(0)
+        await page.keyboard.type("X")
+        await expect.poll(() => source(page)).toBe(note.replace(object, "X"))
+      }
     })
   }
 

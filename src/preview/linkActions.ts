@@ -1,4 +1,5 @@
-import { Plugin, TextSelection } from "prosemirror-state";
+import { AllSelection, Plugin, Selection, TextSelection, type EditorState } from "prosemirror-state";
+import type { Node as PMNode } from "prosemirror-model";
 import type { EditorView } from "prosemirror-view";
 import { AddMarkStep, RemoveMarkStep } from "prosemirror-transform";
 import { fluidSchema } from "../features/rendered/fluidSchema";
@@ -12,9 +13,12 @@ import { mapReadingAnchor, readingAnchor } from "./readingPosition";
  * preview-entry.tsx has the click handler.
  */
 
-const APPLE = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent);
+export const APPLE = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent);
 /** Whether a click opens a link at once. */
 export const opensAtOnce = (event: MouseEvent) => (APPLE ? event.metaKey : event.ctrlKey);
+
+/** Markdown makes a link of an address by itself, also where other words are around it. */
+const HOLDS_ADDRESS = /(?:^|[\s(*_~])(?:https?:\/\/|www\.)\S|[^\s@]@[^\s@]+\.[^\s@]/i;
 
 const onLink = (event: MouseEvent) => event.target instanceof Element && event.target.closest("a[href]") !== null;
 
@@ -252,17 +256,23 @@ export function linkWords(view: EditorView, { from, to }: Words, typed: string):
   return true;
 }
 
+/** The text selected, from its first letter to its last, also with all of the note selected. Null for a selected drawing or table. */
+export function textSelected({ doc, selection }: EditorState): { from: number; to: number } | null {
+  if (selection instanceof AllSelection) return { from: Selection.atStart(doc).from, to: Selection.atEnd(doc).to };
+  return selection instanceof TextSelection ? selection : null;
+}
+
 /**
  * What Command+K (Ctrl+K) is for in a note's text: a link for the words
  * selected, or another address for the link that they or the caret are in.
  * False where there is nothing to link, and the app has the key.
  */
 export function linkFromKeyboard(view: EditorView): boolean {
-  const { doc, selection } = view.state;
-  if (!(selection instanceof TextSelection)) return false;
-  const { from, to, empty } = selection;
+  const { doc } = view.state, selected = textSelected(view.state);
+  if (!selected) return false;
+  const { from, to } = selected, empty = from === to;
   const link = linkRange(doc, empty ? from : from + 1);
-  if (link && (empty ? from > link.from && from < link.to : to <= link.to)) editLink(view, link);
+  if (link && (empty ? from > link.from && from < link.to : from >= link.from && to <= link.to)) editLink(view, link);
   else {
     const words = linkableWords(doc, from, to);
     if (!words) return false;
@@ -293,7 +303,6 @@ function editLink(view: EditorView, range: LinkRange | Words) {
   input.type = "text";
   const opened = address ? words : href;
   input.value = opened;
-  input.maxLength = 2048;
   input.autocomplete = "off";
   input.autocapitalize = "off";
   input.spellcheck = false;
@@ -369,7 +378,16 @@ function editLink(view: EditorView, range: LinkRange | Words) {
   if (mark && !address) button("Remove link", () => {
     const now = placeNow();
     if (!view.editable || !now) return refuse("The note changed. Close this and choose the link again.");
-    view.dispatch(view.state.tr.step(new RemoveMarkStep(now.from, now.to, mark)).setMeta("uiEvent", "paste"));
+    const { doc, selection, tr } = view.state;
+    if (HOLDS_ADDRESS.test(words)) {
+      // As if typed: an address in the words then links to itself.
+      const plain: PMNode[] = [];
+      doc.nodesBetween(now.from, now.to, (node) => {
+        if (node.isText) plain.push(node.mark(mark.removeFromSet(node.marks)));
+      });
+      tr.replaceWith(now.from, now.to, plain).setSelection(TextSelection.create(tr.doc, selection.anchor, selection.head));
+    } else tr.step(new RemoveMarkStep(now.from, now.to, mark));
+    view.dispatch(tr.setMeta("uiEvent", "paste"));
     close();
   });
   button("Cancel", close);
@@ -381,6 +399,15 @@ function editLink(view: EditorView, range: LinkRange | Words) {
     apply();
   });
   dialog.append(label, ...(address ? [about] : []), problem, actions);
+  // Tab goes round in the dialog: the app around the frame is not closed off by it, and would be next.
+  dialog.addEventListener("keydown", (event) => {
+    if (event.key !== "Tab") return;
+    const controls = [...dialog.querySelectorAll<HTMLElement>("input,button")];
+    const [end, other] = event.shiftKey ? [controls[0], controls.at(-1)!] : [controls.at(-1)!, controls[0]];
+    if (document.activeElement !== end) return;
+    event.preventDefault();
+    other.focus();
+  });
   // Escape, or a phone's Back.
   dialog.addEventListener("cancel", (event) => {
     event.preventDefault();

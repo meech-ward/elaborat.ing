@@ -51,6 +51,33 @@ test("a save whose request gets no answer is sent again within seconds, without 
   await expect(status.filter({ hasText: "Synced" })).toBeVisible()
 })
 
+test("a page loaded while the server does not answer says that a save waits here, and sends it once the server answers", async ({ page }) => {
+  const fake = await fakeSupabase(page)
+  const id = crypto.randomUUID()
+  const remote = fake.server.remote(person.id)
+  await remote.createProject(id, "Notes")
+  await remote.saveFiles(id, crypto.randomUUID(), [{ op: "put", path: "a.md", content: "# A\n" }])
+  await signedIn(page)
+  await page.goto(new URL(`projects/${id}/a.md`, APP_URL).href)
+  const account = page.getByRole("region", { name: "Account and app" })
+  await expect(account.getByRole("status").filter({ hasText: "Synced" })).toBeAttached({ timeout: 15_000 })
+  // The browser counts as online the whole time: only the server is away.
+  fake.offline = true
+  await page.locator(".monaco-editor:visible .view-lines").first().click()
+  await page.keyboard.press("ControlOrMeta+End")
+  await page.keyboard.type("More.")
+  await page.getByRole("button", { name: "Save", exact: true }).click()
+  await expect(account.getByRole("status").filter({ hasText: "waiting to sync (offline)" })).toBeVisible()
+  await page.reload()
+  await expect(page.locator(".monaco-editor:visible .view-lines").first()).toContainText("More.", { timeout: 15_000 })
+  await expect(account).toContainText(person.email)
+  await expect(account.getByRole("status").filter({ hasText: "waiting to sync (offline)" })).toBeVisible()
+  expect(fake.server.content(id, "a.md")).toBe("# A\n")
+  fake.offline = false
+  await expect.poll(() => fake.server.content(id, "a.md"), { timeout: 30_000 }).toContain("More.")
+  await expect(account.getByRole("status").filter({ hasText: "Synced" })).toBeAttached()
+})
+
 // Full storage, or a browser that refuses it, must not look like a saved edit:
 // the message stays until the edits are on the device.
 for (const path of ["a.md", "sketch.excalidraw"]) {

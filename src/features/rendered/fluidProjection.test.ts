@@ -1354,15 +1354,26 @@ test("an empty paragraph added before a heading, the note's first block or after
   const text = "## First heading\n\nSome text.\n\n## 2. Second heading\n\n| A |\n| --- |\n| x |\n";
   const projection = await projectFluidSource(text, "mdx");
   // Enter at the start of a heading, and on a selected table, add one empty paragraph.
-  const add = async (index: number) => {
+  const add = async (index: number, text: string, { doc }: { doc: PMNode }) => {
     let pos = 0;
-    for (let i = 0; i < index; i++) pos += projection.doc.child(i).nodeSize;
+    for (let i = 0; i < index; i++) pos += doc.child(i).nodeSize;
     const empty = new Slice(Fragment.from(fluidSchema.nodes.paragraph.create()), 0, 0);
-    return (await edit(text, [new ReplaceStep(pos, pos, empty).toJSON()])).text;
+    return edit(text, [new ReplaceStep(pos, pos, empty).toJSON()]);
   };
-  expect(await add(2)).toBe(text.replace("## 2.", "\n\n## 2."));
-  expect(await add(0)).toBe(`\n\n\n\n${text}`);
-  expect(await add(4)).toBe(`${text}\n`);
+  expect((await add(2, text, projection)).text).toBe(text.replace("## 2.", "\n\n## 2."));
+  expect((await add(0, text, projection)).text).toBe(`\n\n\n\n${text}`);
+  // After the last block, the note's last line break stays its last under what is typed there, and a note without one gets none.
+  for (const [note, blank, typed] of [
+    [text, `${text}\n\n`, `${text}\nNew\n`],
+    [text.trimEnd(), `${text}\n`, `${text}\nNew`],
+    ["> Quoted\r\n", "> Quoted\r\n\r\n\r\n", "> Quoted\r\n\r\nNew\r\n"],
+  ]) {
+    const before = await projectFluidSource(note, "mdx");
+    const line = await add(before.doc.childCount, note, before);
+    expect(line.text).toBe(blank);
+    const { doc } = line.projection;
+    expect((await edit(line.text, new Transform(doc).insert(doc.content.size - 1, fluidSchema.text("New")).steps.map((step) => step.toJSON()))).text).toBe(typed);
+  }
   // Enter at the start of the note's first paragraph splits it there.
   const first = "First paragraph.\n\nMore.\n";
   const split = new Transform((await projectFluidSource(first, "mdx")).doc).split(1);

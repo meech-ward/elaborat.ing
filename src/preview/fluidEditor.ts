@@ -62,7 +62,7 @@ import { textBeside } from "./blankClick";
 import { shownIn } from "./copyHtml";
 import { copiedText } from "../features/rendered/copyMarkdown";
 import { isAddress, linkableWords } from "../features/rendered/linkRange";
-import { linkWords } from "./linkActions";
+import { APPLE, linkWords, textSelected } from "./linkActions";
 import { changeTo, openingSpaces, rebaseSteps, textBefore } from "../features/rendered/nearestForm";
 import type { DocumentFormat } from "../features/document";
 import type {
@@ -263,6 +263,93 @@ function adoptDOMCaret(view: EditorView, clicked: boolean) {
   );
 }
 
+/** Which way a key goes to the start or end of the line, also with Shift. A Mac's own Home and End only scroll. */
+function lineKey({ key, metaKey, altKey, ctrlKey }: KeyboardEvent): -1 | 1 | null {
+  if (altKey || ctrlKey) return null;
+  if (metaKey) return key === "ArrowRight" ? 1 : key === "ArrowLeft" ? -1 : null;
+  return APPLE ? null : key === "End" ? 1 : key === "Home" ? -1 : null;
+}
+
+/**
+ * The places beside an object that `toLineEdge` went to, and which way. Where a
+ * line on screen is full, its end is the start of the next one too: this tells
+ * on which of the two the caret is.
+ */
+const edges = new WeakMap<EditorSelection, -1 | 1>();
+
+type Line = { top: number; bottom: number };
+/** Whether two things are on one line on screen: a picture and the words beside it are of other heights. */
+const areLevel = (a: Line, b: Line) => Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > Math.min(a.bottom - a.top, b.bottom - b.top) / 2;
+
+/**
+ * To the start (-1) or end (1) of the line with the caret, or select that far,
+ * past the pictures and values in it. A browser takes the line to end beside
+ * one, on either side of it, or to begin on the line above, or it puts the caret
+ * inside, where nothing can be typed; ProseMirror would stop at its other side.
+ * So where the browser goes counts only as far as it is on the line on screen.
+ * False when there is no object in the paragraph: the key is the browser's then.
+ */
+function toLineEdge(view: EditorView, side: -1 | 1, extend: boolean): boolean {
+  const { doc, selection } = view.state;
+  const { $anchor, $head } = selection, caret = document.getSelection();
+  const isObject = (node: PMNode | null | undefined) => node?.type === fluidSchema.nodes.inline_object;
+  if (!caret || !(selection instanceof TextSelection) || !$head.parent.children.some(isObject)) return false;
+  const back = side > 0 ? -1 : 1;
+  /** What is beside a place, on that side of it, unless the line or the paragraph ends there. */
+  const beside = (pos: number, way: -1 | 1) => {
+    const $pos = doc.resolve(pos), node = way > 0 ? $pos.nodeAfter : $pos.nodeBefore;
+    if (!node || node.type === fluidSchema.nodes.hard_break || (way > 0 ? node.text?.[0] : node.text?.at(-1)) === "\n") return null;
+    return { object: isObject(node), box: view.coordsAtPos(pos, way) };
+  };
+  let head = $head.pos, at = head;
+  const edge = edges.get(selection);
+  /** The line, by what is on it beside the caret. */
+  let lines: Line[] = (edge ? [edge > 0 ? -1 : 1] as const : [-1, 1] as const).flatMap((way) => beside(head, way)?.box ?? []);
+  const isLevel = (box: Line | undefined) => !!box && lines.some((line) => areLevel(line, box));
+  const go = (pos: number, box: Line) => {
+    head = pos;
+    lines = lines.filter((line) => areLevel(line, box));
+  };
+  const place = () => {
+    at = head;
+    const to = TextSelection.create(doc, extend ? $anchor.pos : head, head);
+    // Only the browser's caret went elsewhere, which ProseMirror would not see.
+    if (to.eq(view.state.selection)) view.focus();
+    else view.dispatch(view.state.tr.setSelection(to));
+    edges.set(view.state.selection, side);
+  };
+  const isInside = () => {
+    const node = caret.focusNode;
+    return !!(node instanceof Element ? node : node?.parentElement)?.closest("[data-fluid-object]");
+  };
+  for (;;) {
+    const from = head;
+    caret.modify(extend ? "extend" : "move", side > 0 ? "forward" : "backward", "lineboundary");
+    const node = caret.focusNode;
+    at = node && view.dom.contains(node) ? view.posAtDOM(node, caret.focusOffset, side) : -1;
+    const passed = at >= $head.start() && at <= $head.end() ? beside(at, back)?.box : undefined;
+    if (passed && isLevel(passed) && (at - head) * side >= 0) go(at, passed);
+    else {
+      // It went to another line, or nowhere. All that is level is on this one.
+      for (let pos = head, next = beside(pos, side); next; next = beside(pos, side)) {
+        if (lines.every((line) => (side > 0 ? next!.box.top >= line.bottom : next!.box.bottom <= line.top))) break;
+        pos += side;
+        if (isLevel(next.box)) go(pos, next.box);
+      }
+      break;
+    }
+    const next = beside(head, side);
+    if (next?.object && isLevel(next.box)) {
+      go(head + side, next.box);
+      place();
+    } else if (head === from || !beside(head, back)?.object) break;
+    // It stopped right past an object: the line may go on.
+    else if (isInside()) place();
+  }
+  if (at !== head || isInside()) place();
+  return true;
+}
+
 /**
  * ProseMirror's own focus handler runs straight after `handleDOMEvents.focus`
  * and sets a 20 ms timer that writes ProseMirror's selection back to the DOM
@@ -438,6 +525,16 @@ function objects(doc: PMNode): Array<{ id: string; pos: number }> {
   });
   return found;
 }
+/** Whether a picture or a value is among the words selected, or right beside the caret. */
+function isNearObject({ $from, $to, from, to, empty }: TextSelection): boolean {
+  const isObject = (node: PMNode | null) => node?.type === fluidSchema.nodes.inline_object;
+  if (empty) return isObject($from.nodeBefore) || isObject($from.nodeAfter);
+  let found = false;
+  $from.doc.nodesBetween(from, $to.sameParent($from) ? to : from, (node) => {
+    found ||= isObject(node);
+  });
+  return found;
+}
 /** What an island's name says of it: what it holds. The number after it tells those alike apart. */
 const contentOf = (id: string) => id.slice(0, id.lastIndexOf(":"));
 /**
@@ -570,6 +667,28 @@ const OWN_PRESS = "button,input,select,textarea,[data-authoring-from],.task-list
 
 /** Words the document has no more: the caret was `start` letters into them, or in a field of the block that ends at `at` in `doc`. */
 export type LostWords = { text: string; start: number; doc: PMNode; at: number };
+
+/**
+ * What is pulled inside an object is the object, wherever on it the press was.
+ * Only words selected in it, a field, and what a component itself lets be
+ * dragged go their own way.
+ */
+function ownDrag(target: Element | null, object: HTMLElement): boolean {
+  const own = target?.closest('input,select,textarea,[draggable="true"]');
+  if (own && own !== object && object.contains(own)) return true;
+  const selected = document.getSelection();
+  const inside = (node: Node | null | undefined) => !!node && node !== object && object.contains(node);
+  return !!selected && !selected.isCollapsed && inside(selected.anchorNode) && inside(selected.focusNode);
+}
+
+/** The picture a press is on, when the object is that picture: a drawing, a diagram or an image. Not one in a table or a component. */
+function pictureOf(target: Element | null, object: Element): HTMLElement | null {
+  const picture = target?.closest<HTMLElement>("[data-view-resource],.project-image-open") ?? null;
+  let around = picture?.parentElement;
+  while (around && around !== object && around.matches("figure,p,.project-image")) around = around.parentElement;
+  return around === object ? picture : null;
+}
+
 /** Whether an element an event names can be asked anything: one of another page cannot, nor even be tested, in Firefox. */
 const isOfThisPage = (target: EventTarget | null) => {
   try {
@@ -872,19 +991,6 @@ export class FluidEditor {
           view.endOfTextblock(event.key === "ArrowRight" ? "right" : "left")
         )
           return true;
-        // With Shift too, it selects that far. ProseMirror would stop at the
-        // other side of an object the selection's end is at.
-        if (
-          event.metaKey && event.shiftKey && !event.altKey && !event.ctrlKey &&
-          (event.key === "ArrowRight" || event.key === "ArrowLeft") && view.state.selection instanceof TextSelection
-        ) {
-          const { $head } = view.state.selection;
-          const beside = event.key === "ArrowRight" ? $head.nodeAfter : $head.nodeBefore;
-          if (beside?.type === fluidSchema.nodes.inline_object) {
-            document.getSelection()?.modify("extend", event.key === "ArrowRight" ? "right" : "left", "lineboundary");
-            return true;
-          }
-        }
         if (event.key === "Escape") this.tabLeaves = performance.now() + 2000;
         else if (event.key !== "Tab" && !MODIFIER_KEYS.has(event.key)) this.tabLeaves = 0;
         const line = this.heldLine();
@@ -909,7 +1015,8 @@ export class FluidEditor {
             return after && BACK_KEYS.has(event.key) && !event.altKey && !event.ctrlKey && !event.metaKey;
           }
         }
-        return false;
+        const side = lineKey(event);
+        return side !== null && toLineEdge(view, side, event.shiftKey);
       },
       handleDOMEvents: {
         focus: (view) => {
@@ -959,14 +1066,34 @@ export class FluidEditor {
           return false;
         },
         // Text that comes without a key (an emoji, dictated words) goes where
-        // typed text does with a block selected, not in the block's place.
+        // typed text does with a block selected, not in the block's place. And
+        // text over or right beside a picture or a value among words is the
+        // editor's own to put in: a browser puts it on the wrong side of a line
+        // break there, or takes the break along. Not what is written again, such
+        // as a letter that gets an accent.
         beforeinput: (view, event) => {
-          if (!(view.state.selection instanceof NodeSelection) || !event.cancelable || event.isComposing || !event.inputType.startsWith("insert")) return false;
+          const { selection } = view.state;
+          const near = selection instanceof TextSelection && isNearObject(selection) && (!selection.empty || event.getTargetRanges().every((range) => range.collapsed));
+          if (!(near || selection instanceof NodeSelection) || !event.cancelable || event.isComposing || !event.inputType.startsWith("insert")) return false;
           const text = event.data ?? event.dataTransfer?.getData("text/plain");
-          if (!text || !this.afterSelected()) return false;
+          if (!text || !(near || this.afterSelected())) return false;
           event.preventDefault();
-          view.dispatch(view.state.tr.insertText(text).scrollIntoView());
+          if (near) this.putIn(text);
+          else view.dispatch(view.state.tr.insertText(text).scrollIntoView());
           return true;
+        },
+        // An object that is pulled without a click first is what goes, not what was selected.
+        dragstart: (view, event) => {
+          const target = event.target instanceof Element ? event.target : null;
+          const object = target?.closest<HTMLElement>("[data-fluid-object]");
+          if (!object) return false;
+          const { doc, selection, tr } = view.state;
+          const pulled = objects(doc).find(({ id }) => id === object.dataset.fluidObject);
+          if (!pulled || (selection.from <= pulled.pos && pulled.pos < selection.to)) return false;
+          if (target === object || pictureOf(target, object)) view.dispatch(tr.setSelection(NodeSelection.create(doc, pulled.pos)));
+          // Something in it that a browser lets be dragged, such as an image in a table: not all of the table.
+          else event.preventDefault();
+          return event.defaultPrevented;
         },
         // A drag that leaves the frame leaves for an element of the app, and
         // Firefox lets nothing be asked of it: the drop cursor would fail.
@@ -1262,10 +1389,15 @@ export class FluidEditor {
         view.someProp("handleKeyDown", (handle) => handle(view, new KeyboardEvent("keydown", { key: "Enter", keyCode: 13 })));
         continue;
       }
-      const { from, to } = view.state.selection;
-      const plain = () => view.state.tr.insertText(key).scrollIntoView();
-      if (!view.someProp("handleTextInput", (handle) => handle(view, from, to, key, plain))) view.dispatch(plain());
+      this.putIn(key);
     }
+  }
+
+  /** Text as if it was typed, put in by the editor and not the browser. */
+  private putIn(text: string) {
+    const { view } = this, { from, to } = view.state.selection;
+    const plain = () => view.state.tr.insertText(text).scrollIntoView();
+    if (!view.someProp("handleTextInput", (handle) => handle(view, from, to, text, plain))) view.dispatch(plain());
   }
 
   private post(message: object) {
@@ -1280,11 +1412,38 @@ export class FluidEditor {
       if (at >= 0 && this.view.state.doc === tr.doc) this.openLine(at);
     }));
 
+  /**
+   * A drawing or an image is pulled by its picture, selected or not. The picture
+   * is a button that shows it whole, so its presses are not the editor's: the
+   * browser makes the drag, when the object says at the press that it can be
+   * dragged. A click during which the mouse slipped is a short drag to the
+   * browser, and still a click.
+   */
+  private pullByPicture(dom: HTMLElement) {
+    let press: { picture: HTMLElement; x: number; y: number; at: number } | null = null;
+    const release = () => {
+      if (!dom.classList.contains("ProseMirror-selectednode")) dom.removeAttribute("draggable");
+    };
+    dom.addEventListener("mousedown", ({ target, button, clientX: x, clientY: y, timeStamp: at }) => {
+      const picture = target instanceof Element ? pictureOf(target, dom) : null;
+      press = this.view.editable && button === 0 && picture ? { picture, x, y, at } : null;
+      if (!press) return;
+      dom.draggable = true;
+      window.addEventListener("mouseup", release, { once: true });
+    }, true);
+    dom.addEventListener("dragend", ({ clientX, clientY, timeStamp }) => {
+      release();
+      if (press && timeStamp - press.at < 400 && Math.hypot(clientX - press.x, clientY - press.y) < 8) press.picture.click();
+      press = null;
+    });
+  }
+
   private objectView(node: PMNode, inline: boolean): NodeView {
     let id: string = node.attrs.id;
     const dom = document.createElement(inline ? "span" : "div");
     dom.contentEditable = "false";
     dom.dataset.fluidObject = id;
+    this.pullByPicture(dom);
     this.islands.set(id, dom);
     queueMicrotask(this.notifyIslands);
     return {
@@ -1301,18 +1460,19 @@ export class FluidEditor {
         return true;
       },
       stopEvent: (event) => {
+        // A drag of selected words starts at their text node.
+        const target = event.target instanceof Text ? event.target.parentElement : event.target;
+        if (event.type === "dragstart") return ownDrag(target instanceof Element ? target : null, dom);
         // What is dragged from the note's text goes beside the object, where the
         // line under the pointer shows, wherever on the object it is dropped.
         if (event instanceof DragEvent && this.view.dragging) return false;
-        // A drag of selected words starts at their text node.
-        const target = event.target instanceof Text ? event.target.parentElement : event.target;
         return target instanceof Element &&
           (!!target.closest(
             // Code is displayed inside an opaque object, not ProseMirror text.
             // Keep its native mouse/keyboard selection out of atom selection.
             "button,input,select,textarea,[data-authoring-from],.document-code",
           ) ||
-            // A click beside a component's text or in a table's cell is for that text. A drag from there is the object's.
+            // A click beside a component's text or in a table's cell is for that text.
             (event instanceof MouseEvent && !(event instanceof DragEvent) && event.button === 0 && textBeside(target, event.clientX, event.clientY) !== null));
       },
       // A caret pressed into an object is the object's own. One a key put there (in
@@ -2000,14 +2160,14 @@ export class FluidEditor {
   }
 
   /**
-   * An address pasted over words makes them a link to it. With Shift it takes
-   * their place, as it does when they are an address too. True when it did.
+   * An address pasted over words makes them a link to it, also over all of a
+   * note that is one paragraph. With Shift it takes their place, as it does when
+   * they are an address too. True when it did.
    */
   private links({ text, plain }: Clip): boolean {
-    const { doc, selection } = this.view.state;
-    const address = text.trim();
-    if (plain || !(selection instanceof TextSelection) || !isAddress(address)) return false;
-    const words = linkableWords(doc, selection.from, selection.to);
+    const address = text.trim(), selected = textSelected(this.view.state);
+    if (plain || !selected || !isAddress(address)) return false;
+    const words = linkableWords(this.view.state.doc, selected.from, selected.to);
     return words !== null && !isAddress(words.text) && linkWords(this.view, words, address);
   }
 

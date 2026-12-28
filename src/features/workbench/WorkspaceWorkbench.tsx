@@ -145,6 +145,7 @@ export function WorkspaceWorkbench({
   onShare,
   onShareFile,
   projectNotices,
+  accountEmail,
   sync = null,
   onSyncNow,
   syncNowDisabled = false,
@@ -168,6 +169,8 @@ export function WorkspaceWorkbench({
   onShareFile?: (file: WorkspaceFileRef) => void;
   /** What the project needs to say (read-only, errors), under the project panel. */
   projectNotices?: ReactNode;
+  /** The email of the account whose projects these are, known also when the sign-in service does not answer. */
+  accountEmail?: string | null;
   /** The sync state, shown with the person. */
   sync?: PanelSync | null;
   /** Sync now, in the person's menu. */
@@ -1315,7 +1318,9 @@ export function WorkspaceWorkbench({
     { label: "New diagram", onSelect: () => newFromMenu("diagram") },
   ];
   const agentCount = useConnectedAgentCount(!local && !embedded && auth.status === "ready");
-  const person: PanelPerson | null = auth.status === "ready" ? personOf(auth.user, auth.email) : null;
+  // Known on this device while the sign-in service does not answer: the sync status sits with them.
+  const person: PanelPerson | null = auth.status === "ready" ? personOf(auth.user, auth.email)
+    : auth.status === "error" && sync ? personOf({}, accountEmail ?? null) : null;
   // In a chat's panel there is no Settings, and Connected agents are on the site.
   const personMenu: MenuEntry[] = [
     ...(embedded ? [] : [{ label: "Settings", onSelect: () => afterMenu(openSettings) }]),

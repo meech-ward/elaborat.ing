@@ -510,7 +510,7 @@ for (const format of ["md", "mdx"] as const) {
 
 test("a note with Windows line ends keeps them, and its lists their spacing", async () => {
   const windows = (text: string) => text.replaceAll("\n", "\r\n");
-  for (const [text, block, command] of [
+  for (const [text, block, command, at] of [
     ["one\n\ntwo\nmore\n", "one", enter],
     ["- a\n- b\n- c\n", "b", enter],
     ["- a\n\n- b\n\n- c\n", "b", tab],
@@ -519,9 +519,15 @@ test("a note with Windows line ends keeps them, and its lists their spacing", as
     ["1. a\n2. b\n   more\n3. c\n", "a", enter],
     ["one\n\ntwo\n", "one", headingFrom(2)],
     ["one\n\ntwo\n", "one", wrapInList(nodes.bullet_list)],
-  ] as const) {
-    const plain = await press(caret(await note(text, "md"), block), command);
-    expect((await press(caret(await note(windows(text), "md"), block), command)).text, text).toBe(windows(plain.text));
+    // In a quote, with a list inside a list, and with text under the list.
+    ["> - a\n>\n>   - b\n>\n>   - c\n>\n> - d\n", "d", enter],
+    ["> - a\n>\n>   - b\n>\n>   - c\n>\n> - d\n", "b", untab],
+    ["> - a\n>\n>   - b\n>\n>   - c\n>\n> - d\n", "a", enter],
+    ["> said\n>\n> - a\n> - b\n>\n> after\n", "said", backspace, 0],
+    ["> said\n>\n> - a\n> - b\n>\n> after\n", "after", enter, 0],
+  ] as Array<[string, string, Command, number?]>) {
+    const plain = await press(caret(await note(text, "md"), block, at), command);
+    expect((await press(caret(await note(windows(text), "md"), block, at), command)).text, text).toBe(windows(plain.text));
   }
   // The text typed on a new line, too.
   expect((await type(await press(caret(await note("one\r\n\r\ntwo\r\n", "md"), "one"), enter), "x")).text).toBe("one\r\n\r\nx\r\n\r\ntwo\r\n");

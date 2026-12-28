@@ -410,6 +410,7 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
           readOnly={readOnly}
           filesLoading={entry?.preparation?.initial === true && !entry.preparation.metadata}
           local={account.local}
+          accountEmail={account.email}
           follow={agentFollow}
         />
         {download.dialog}

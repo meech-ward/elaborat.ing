@@ -301,7 +301,7 @@ function emitTable(
     ctx.elements.push(rowEl);
     cursorY += rowHeight;
   });
-  if (cursorY > posY + height + 1) {
+  if (rows.length > 0 && cursorY > posY + height + 1) {
     ctx.diagnostics.push({
       severity: 'warning',
       code: 'emit/table-overflow',
@@ -486,7 +486,9 @@ function emitConnection(conn: D2Connection, ctx: EmitContext): void {
   const id = elementIdForConnection(conn.id);
   const srcId = resolveEndpoint(conn.src, ctx);
   const dstId = resolveEndpoint(conn.dst, ctx);
-  if (!srcId || !dstId) {
+  // The line under an actor of a sequence diagram ends in nothing, as D2 means it to.
+  const lifeline = /-lifeline-end-\d+$/.test(conn.dst);
+  if ((!srcId || !dstId) && !lifeline) {
     const missing = [!srcId ? conn.src : null, !dstId ? conn.dst : null].filter(Boolean).join(', ');
     ctx.diagnostics.push({
       severity: 'warning',

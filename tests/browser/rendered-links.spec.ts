@@ -299,6 +299,13 @@ test.describe("writing in and around a link", () => {
     await over("", "the plan", " https://example.com/new \n")
     await expect.poll(() => source(page)).toBe('Next words.\n\nRead [the plan](https://example.com/new "Ours") today.\n')
 
+    // Select all, in a note of one paragraph.
+    await load(page, "All of it.\n", "md", "All of it.")
+    await clickAt(page, "All of it.", 3)
+    await page.keyboard.press("ControlOrMeta+a")
+    await pasteText(editor, "https://example.com/all")
+    await expect.poll(() => source(page)).toBe("[All of it.](https://example.com/all)\n")
+
     // Over an address the new one takes its place, and so does other text over words.
     await load(page, "Then words.\n\nSee https://example.com/old today.\n", "md", "Then words.")
     await over("", "https://example.com/old", "https://example.com/new")
@@ -349,6 +356,46 @@ test.describe("writing in and around a link", () => {
     await expect(edit).toHaveCount(0)
     await page.keyboard.type("XY")
     await expect.poll(() => source(page)).toBe("First words.\n\nRead theXY plan! today.\n")
+
+    // One letter right before a link is not that link, and a long address goes in whole.
+    const long = `https://example.com/?key=${"a".repeat(2100)}`
+    await load(page, "Next words.\n\nRead (a[big plan](old.md)) today.\n", "md", "Next words.")
+    await clickAt(page, "Read (a", "Read (a".length)
+    await page.keyboard.press("Shift+ArrowLeft")
+    await page.keyboard.press("ControlOrMeta+k")
+    const letter = frame.getByRole("dialog", { name: "Add link" }).getByLabel("Link destination")
+    await expect(letter).toHaveValue("")
+    await letter.fill(long)
+    await letter.press("Enter")
+    await expect.poll(() => source(page)).toBe(`Next words.\n\nRead ([a](${long})[big plan](old.md)) today.\n`)
+
+    // All of a note of one paragraph.
+    await load(page, "All of it.\n", "md", "All of it.")
+    await clickAt(page, "All of it.", 3)
+    await page.keyboard.press("ControlOrMeta+a")
+    await page.keyboard.press("ControlOrMeta+k")
+    await letter.fill("https://example.com/all")
+    await letter.press("Enter")
+    await expect.poll(() => source(page)).toBe("[All of it.](https://example.com/all)\n")
+
+    // Words with an address in them: that is a link by itself then.
+    await load(page, "Other words.\n\nSee [the site https://example.com/a here](old.md) today.\n", "md", "Other words.")
+    await clickAt(page, "See the site", "See the".length)
+    await page.keyboard.press("ControlOrMeta+k")
+    // Tab goes round in the dialog.
+    for (const name of ["Remove link", "Cancel", "Apply link"]) {
+      await page.keyboard.press("Tab")
+      await expect(edit.getByRole("button", { name })).toBeFocused()
+    }
+    await page.keyboard.press("Tab")
+    await expect(edit.getByLabel("Link destination")).toBeFocused()
+    await page.keyboard.press("Shift+Tab")
+    await expect(edit.getByRole("button", { name: "Apply link" })).toBeFocused()
+    await edit.getByRole("button", { name: "Remove link" }).click()
+    await expect.poll(() => source(page)).toBe("Other words.\n\nSee the site https://example.com/a here today.\n")
+    await expect(frame.getByRole("link")).toHaveText(["https://example.com/a"])
+    await page.keyboard.type("XY")
+    await expect.poll(() => source(page)).toBe("Other words.\n\nSee theXY site https://example.com/a here today.\n")
 
     // An address is a link by itself: it can go elsewhere, and be no plain text.
     await load(page, "Next words.\n\nSee https://example.com today.\n", "md", "Next words.")
@@ -500,8 +547,14 @@ test.describe("in a project", () => {
 
     await clickIn("in this note", "in th".length)
     await page.keyboard.press("ControlOrMeta+k")
-    await expect(page.getByRole("dialog", { name: "Commands" }).getByLabel("Search commands")).toBeFocused()
+    const commands = page.getByRole("dialog", { name: "Commands" })
+    await expect(commands.getByLabel("Search commands")).toBeFocused()
     await expect(frameOf(page).getByRole("dialog")).toHaveCount(0)
+    // Closed again, typing goes on where it was.
+    await page.keyboard.press("Escape")
+    await expect(commands).toHaveCount(0)
+    await page.keyboard.type("XY")
+    await expect(editor).toContainText("in thXYis note")
   })
 
   test("a link moved by an agent's edit while its dialog is open is still the one changed", async ({ page }) => {
