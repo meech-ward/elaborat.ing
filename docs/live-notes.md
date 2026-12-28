@@ -430,15 +430,21 @@ is not live, a local project, a drawing and a diagram show none of it.
   actions that apply now. While someone types it says "Saving…" once, and "Live"
   again a second after everything has arrived. A choice is for this note on this
   device. "Use for all notes" is for every note of the account on this device
-  that has no choice of its own (`mode.ts`). Going live with a private draft asks
-  first whether to share it.
+  that has no choice of its own (`mode.ts`), also the ones that are open, here or
+  in another tab. Going live with a private draft asks first whether to share it,
+  and a choice made elsewhere never does it: such a note stays as its menu says,
+  also once the draft is saved. Only text that waits for a Save is a draft
+  (`draft` in `LiveShown`). What was typed in Live, or saved while the network was
+  gone, is on its way whatever is chosen next, and Discard draft leaves it. What
+  was typed in private and taken out again never leaves the device.
 - **Save** is not in the header of a note that is saved as it is typed. It is there
   with a private draft, or when a file embedded in the note is not saved. ⌘S and
   the file's menu always work.
 - **Who is here**: initials, with a ring around whoever is writing, and a list of
   what each is doing. An agent is named with the person it works for. Alone, or
   when it cannot be told, there is no button. A screen reader hears who came, left
-  or began to write, at most once in 10 seconds.
+  or began to write, at most once in 10 seconds, and nothing while that cannot be
+  told.
 - **What changed since the person last looked** (`changes.ts`, `sinceLooked.ts`):
   one entry for each passage that others changed, with who, when, and the words
   that went and came. Their own edits are not in it, from any device. "Looked"

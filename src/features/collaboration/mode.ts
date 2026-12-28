@@ -35,6 +35,20 @@ export function defaultMode(scope: string, storage: Pick<Storage, "getItem"> = l
 export function rememberedMode(scope: string, fileId: string, storage: Pick<Storage, "getItem"> = localStorage): SyncMode {
   return read(storage, keyOf(scope, fileId)) ?? defaultMode(scope, storage)
 }
+const listeners = new Set<() => void>()
+/** Hears when `rememberedMode` can say something else: a choice was made for all notes, or in another tab of this browser. */
+export function onModes(listener: () => void): () => void {
+  const elsewhere = ({ key }: StorageEvent) => {
+    if (key === null || key.startsWith("live-mode:")) listener()
+  }
+  listeners.add(listener)
+  window.addEventListener("storage", elsewhere)
+  return () => {
+    listeners.delete(listener)
+    window.removeEventListener("storage", elsewhere)
+  }
+}
+
 /** A choice that is the default's is none of its own. Without browser storage it holds until the note closes. */
 export function rememberMode(scope: string, fileId: string, mode: SyncMode, storage: Kept = localStorage): void {
   try {
@@ -53,4 +67,5 @@ export function rememberDefault(scope: string, fileId: string, mode: SyncMode | 
     // Said above.
   }
   rememberMode(scope, fileId, now, storage)
+  for (const listener of [...listeners]) listener()
 }

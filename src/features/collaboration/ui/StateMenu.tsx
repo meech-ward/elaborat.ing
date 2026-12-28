@@ -132,7 +132,7 @@ function StateMenu({ note, open, setOpen, trigger, align }: LiveControlProps & {
   }
   const choose = (next: SyncMode) => {
     if (next === mode) return
-    if (next !== "live" || mode === "live" || !shown.dirty) return change(next)
+    if (next !== "live" || mode === "live" || !shown.draft) return change(next)
     setOpen(null)
     setAsking("share")
   }
@@ -161,7 +161,11 @@ function StateMenu({ note, open, setOpen, trigger, align }: LiveControlProps & {
       <Question
         open={asking === "discard"}
         title="Discard your draft?"
-        description="The note goes back to what everyone has. Undo brings your draft back while the note is open."
+        description={
+          shown.thenLive
+            ? "The note goes back to what everyone has, and is live after that. Undo brings your draft back while the note is open, and shares it."
+            : "The note goes back to what everyone has. Undo brings your draft back while the note is open."
+        }
         yes="Discard draft"
         no="Keep it"
         onAnswer={(yes) => {
@@ -195,11 +199,11 @@ function MenuBody({
   const { live, scope, reads, path, text, onSave, onNotice } = note
   const id = useId()
   const [usual, setUsual] = useState(() => defaultMode(scope))
-  const { state, dirty, waiting } = shown
+  const { state, dirty, draft, waiting } = shown
   const kept = live.kept.length
   const only = reads !== null || state === "view-only" || state === "archived" || state === "no-access"
   const people = peopleHere(useSyncExternalStore(binding.people.subscribe, binding.people.snapshot) ?? [])
-  const mine = dirty && mode !== "live" && !only
+  const mine = draft && !only
   const changes = binding.changes.snapshot().passages.length
   const actions = [
     kept > 0 && { label: kept === 1 ? "Show your passage" : "Show your passages", onSelect: show },

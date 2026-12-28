@@ -14,7 +14,7 @@ export function keptWords(kept: number): string {
 }
 
 /** The word on the button, and the sentence at the top of its menu. */
-export function liveWords({ mode, state, projectFull, dirty, fromBefore, waiting }: LiveShown, kept = 0): Words {
+export function liveWords({ mode, state, projectFull, dirty, draft, fromBefore, thenLive, waiting }: LiveShown, kept = 0): Words {
   if (kept && (state === "saved" || state === "saving" || state === "private"))
     return { word: `${kept} left out`, sentence: `${keptWords(kept)}. Choose what to do with ${kept === 1 ? "it" : "them"}.`, tone: "bad" }
   switch (state) {
@@ -26,15 +26,15 @@ export function liveWords({ mode, state, projectFull, dirty, fromBefore, waiting
     case "saving":
       return { word: "Saving…", sentence: "Saving what you typed.", tone: "busy" }
     case "private":
-      return { word: "Private draft", sentence: `Private draft${fromBefore ? " from before" : ""}. Others see it when you save.`, tone: "draft" }
+      return { word: "Private draft", sentence: `Private draft${fromBefore ? " from before" : ""}. Others see it when you save.${thenLive ? " After that the note is live." : ""}`, tone: "draft" }
     case "offline":
       return {
         word: "Offline",
         sentence: !dirty
           ? "Offline. What you type is kept on this device."
-          : mode === "live"
-            ? "Offline. Your changes are kept on this device and sent when you are back online."
-            : "Offline. Your draft is kept on this device. Save it when you are back online.",
+          : draft
+            ? "Offline. Your draft is kept on this device. Save it when you are back online."
+            : "Offline. Your changes are kept on this device and sent when you are back online.",
         tone: "away",
       }
     case "retrying":
@@ -109,4 +109,13 @@ export function peopleNews(before: readonly LivePerson[], now: readonly LivePers
     writing = now.filter((person) => person.writing && !was.get(person.key)?.writing).map(personLabel)
   const verb = (list: string[], one: string, many: string) => (list.length ? `${names(list)} ${list.length === 1 ? one : many}.` : "")
   return [verb(came, "is here", "are here"), verb(left, "left", "left"), verb(writing, "is writing", "are writing")].filter(Boolean).join(" ")
+}
+/** The people a screen reader knows of, and when it was last told something. */
+export type Told = { people: readonly LivePerson[]; at: number }
+/** What it hears next. `people` is null while nobody can tell who is here: that nobody has left. */
+export function tellNews(told: Told, people: readonly LivePerson[] | null, now: number): { told: Told; news: string } {
+  if (!people) return { told, news: "" }
+  const news = peopleNews(told.people, people)
+  // Also without news they are known from now on: who stopped writing is news when they write again.
+  return { told: { people, at: news ? now : told.at }, news }
 }

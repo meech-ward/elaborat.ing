@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils"
 import type { LiveBinding, LivePerson } from "../binding"
 import { personLabel } from "../people"
 import type { LiveOpen } from "./header"
-import { doing, peopleNews, peopleWords } from "./words"
+import { doing, peopleWords, tellNews, type Told } from "./words"
 
 /** A round mark for a person, a squarer one with a robot for an agent. */
 function Mark({ person, className }: { person: LivePerson; className?: string }) {
@@ -28,12 +28,13 @@ function Mark({ person, className }: { person: LivePerson; className?: string })
 
 /** Who else is in the note. Nothing while there is nobody, or while that cannot be told. */
 export function PeopleButton({ binding, round = false, tight = false, open, setOpen }: { binding: LiveBinding; round?: boolean; /** Save is beside it. */ tight?: boolean; open: LiveOpen; setOpen: (open: LiveOpen) => void }) {
-  const people = useSyncExternalStore(binding.people.subscribe, binding.people.snapshot) ?? []
+  const known = useSyncExternalStore(binding.people.subscribe, binding.people.snapshot),
+    people = known ?? []
   // Whoever writes is among the marks. Otherwise their order never changes.
   const marked = people.length > 3 ? [...people.filter(({ writing }) => writing), ...people.filter(({ writing }) => !writing)].slice(0, 3) : people
   return (
     <>
-      <News people={people} />
+      <News people={known} />
       {people.length > 0 && (
         <Popover open={open === "people"} onOpenChange={(next) => setOpen(next ? "people" : null)}>
           <PopoverTrigger
@@ -116,15 +117,15 @@ function PeopleList({ people }: { people: readonly LivePerson[] }) {
 
 /** So often at most a screen reader hears who came, left or began to write. */
 const NEWS_EVERY = 10_000
-function News({ people }: { people: readonly LivePerson[] }) {
+function News({ people }: { people: readonly LivePerson[] | null }) {
   const [news, setNews] = useState("")
-  const told = useRef<{ people: readonly LivePerson[]; at: number }>({ people: [], at: 0 })
+  const told = useRef<Told>({ people: [], at: 0 })
   useEffect(() => {
     const tell = () => {
-      const next = peopleNews(told.current.people, people)
-      if (!next) return
-      told.current = { people, at: Date.now() }
-      setNews(next)
+      const next = tellNews(told.current, people, Date.now())
+      told.current = next.told
+      // Empty when there is nothing to say, or the same words would not be heard a second time.
+      setNews(next.news)
     }
     const timer = setTimeout(tell, Math.max(300, told.current.at + NEWS_EVERY - Date.now()))
     return () => clearTimeout(timer)

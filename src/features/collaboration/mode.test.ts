@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { defaultMode, rememberDefault, rememberedMode, rememberMode } from "./mode"
+import { defaultMode, onModes, rememberDefault, rememberedMode, rememberMode } from "./mode"
 
 const storage = () => {
   const values = new Map<string, string>()
@@ -39,6 +39,28 @@ test("a default is for all of an account's notes without a choice of their own",
   rememberDefault(one, "note", null, "manual-live", kept)
   expect(rememberedMode(one, "note", kept)).toBe("manual-live")
   expect(rememberedMode(two, "third", kept)).toBe("live")
+})
+
+test("open notes hear of a choice for all notes, and of any choice in another tab", () => {
+  const kept = storage(),
+    page = new EventTarget(),
+    tab = (key: string | null) => page.dispatchEvent(Object.assign(new Event("storage"), { key }))
+  Object.defineProperty(globalThis, "window", { value: page, configurable: true })
+  try {
+    const heard: string[] = []
+    const stop = onModes(() => heard.push(rememberedMode(one, "note", kept)))
+    rememberDefault(two, "another", "manual", "manual", kept)
+    rememberMode(one, "note", "live", kept)
+    tab("live-mode:every:account-a")
+    tab("something else")
+    tab(null)
+    stop()
+    tab(null)
+    rememberDefault(two, "another", null, "manual", kept)
+    expect(heard).toEqual(["manual", "live", "live"])
+  } finally {
+    Reflect.deleteProperty(globalThis, "window")
+  }
 })
 
 test("a browser that keeps nothing, or has something else there, means Live", () => {

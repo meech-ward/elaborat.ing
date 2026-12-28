@@ -116,6 +116,8 @@ export class LiveSession {
   private unsent: { order: number; update: Uint8Array }[] = []
   private typed: Uint8Array[] = []
   private order = 0
+  /** Up to this edit something can have been typed in private. What was deleted again of that stays on this device. */
+  private veiled = 0
   private writing: Promise<void> = Promise.resolve()
   /** The journal holds everything typed here. False while this browser's storage fails: keep the page open. */
   stored = true
@@ -173,7 +175,7 @@ export class LiveSession {
       session.batch = stored.batch
       session.approved = stored.approved
       session.unsent = stored.edits
-      session.order = stored.edits.at(-1)?.order ?? 0
+      session.order = session.veiled = stored.edits.at(-1)?.order ?? 0
       const { snapshot, ...known } = stored.room
       session.shown = session.mode === "manual" ? (stored.shown ?? snapshot) : null
       const server = documentOf(snapshot),
@@ -309,9 +311,27 @@ export class LiveSession {
     this.group = group
     applyTextChanges(this.doc, changes, LIVE_LOCAL)
   }
-  /** Throw a private draft away. It is a step of Undo like any other, until the note is closed. */
-  discard() {
-    this.change(textChanges(this.text(), this.taken))
+  /**
+   * Throw a private draft away. It is a step of Undo like any other, until the
+   * note is closed. What is on its way to everyone stays: it may be there already.
+   */
+  discard(): Promise<void> {
+    const { going } = this,
+      base = this.shown ?? Y.encodeStateAsUpdate(this.server)
+    const after = (updates: Uint8Array[]) => {
+      const doc = documentOf(base)
+      for (const update of updates) Y.applyUpdate(doc, update)
+      return textOf(doc)
+    }
+    const all = [...this.unsent.map(({ update }) => update), ...this.typed],
+      sent = this.unsent.filter(({ order }) => order <= going).map(({ update }) => update)
+    // On screen there can be less than the shared text has: what others wrote while a word was being composed.
+    this.change(mergeText(after(all), after(sent), this.text()).changes)
+    if (going) {
+      // The draft and its removal add up to nothing. They go along, so that nothing here is private any more.
+      this.approve()
+      void this.inTurn(() => this.written())
+    }
     return this.persist()
   }
   hasDraft(name: string) {
@@ -366,6 +386,16 @@ export class LiveSession {
   /** Text the person chose to share is on its way: everything in Live, what a Save covered otherwise. */
   get sending() {
     return this.mode === "live" ? this.pending : Boolean(this.batch) || this.approved !== null
+  }
+  /** The last edit that is on its way although the mode is not Live, or 0. */
+  private get going() {
+    return Math.max(this.approved ?? 0, this.batch?.upTo ?? 0)
+  }
+  /** Something typed here is private: it goes only with a Save. */
+  get draft() {
+    if (this.mode === "live" || !this.pending) return false
+    const { going } = this
+    return !going || this.typed.length > 0 || this.unsent.some(({ order }) => order > going)
   }
   /** The room as this device knows it. More than `saved_sequence` means text that is not a file version yet. */
   get room(): Readonly<Omit<KnownRoom, "snapshot">> {
@@ -442,14 +472,21 @@ export class LiveSession {
    */
   send(save = false): Promise<boolean> {
     if (!save || this.mode === "live") return this.inTurn(() => this.deliver())
+    this.approve()
+    return this.inTurn(async () => {
+      await this.written()
+      return this.deliver()
+    })
+  }
+  /** Everything typed up to this moment may go to everyone. `written` then puts that on this device. */
+  private approve() {
     const written = this.write()
     this.approved = this.order
     this.writing = Promise.allSettled([this.writing, written]).then(() => {})
-    return this.inTurn(async () => {
-      await this.writing
-      await this.store(() => this.journal.remember(this.document()))
-      return this.deliver()
-    })
+  }
+  private async written(): Promise<void> {
+    await this.writing
+    await this.store(() => this.journal.remember(this.document()))
   }
   private async receive(accept = this.takesIn): Promise<void> {
     const { session, sequence } = this.known
@@ -512,6 +549,7 @@ export class LiveSession {
       this.holding = false
       await this.persist().catch(() => {})
       this.approved = this.mode === "live" && mode !== "live" && this.pending ? this.order : mode === "live" ? null : this.approved
+      if (this.mode !== "live") this.veiled = this.order
       this.mode = mode
       if (mode !== "manual" && this.ahead) await this.startAgain(this.ahead)
       this.takeIn()
@@ -662,9 +700,9 @@ export class LiveSession {
       throw error
     }
   }
-  private outgoing(edits: { update: Uint8Array }[]): Uint8Array {
+  private outgoing(edits: { order: number; update: Uint8Array }[]): Uint8Array {
     // The edits themselves are the smallest; after a long time offline a document holds them in fewer pieces.
-    if (this.mode === "live")
+    if (this.mode === "live" && edits[0].order > this.veiled)
       return edits.length <= 500
         ? Y.mergeUpdates(edits.map((edit) => edit.update))
         : Y.encodeStateAsUpdate(this.doc, Y.encodeStateVector(this.server))

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { FakeLiveNotes } from "../../../supabase/functions/_shared/fakeLiveNotes"
 import { LiveJournal, type LiveDatabase } from "./journal"
-import { LiveRemoteError, LiveSession } from "./session"
+import { LiveRemoteError, LiveSession, type LiveRemote } from "./session"
 import { never, testDatabase, testRemote, type Network } from "./testing"
 
 /** What these tests watch inside. */
@@ -263,6 +263,86 @@ test("a private draft that is thrown away is no draft; Undo brings it back until
     await ada.session.send(true)
     expect(db.room!.sequence).toBe(before)
     expect(ada.session.text()).toBe(db.room!.source)
+    ada.crash()
+  }
+})
+test("Discard takes only what is private: text on its way to everyone stays, typed in Live or covered by a Save", async () => {
+  const { db, disk } = await world()
+  let cut = false
+  const ada = new Tab(db, disk, "ada", "a", { lost: () => (cut ? "request" : null) }),
+    bob = new Tab(db, disk, "bob", "b", good)
+  const now = () => [ada.session.pending, ada.session.sending, ada.session.draft]
+  for (const mode of ["manual-live", "manual"] as const)
+    for (const saved of [false, true]) {
+      await ada.start(saved ? mode : "live")
+      await bob.start()
+      await ada.session.pull(true)
+      cut = true
+      const goes = await ada.type()
+      if (saved) await expect(ada.session.send(true)).rejects.toThrow("network")
+      else await ada.session.setMode(mode)
+      expect(now()).toEqual([true, true, false])
+      const mine = await ada.type()
+      expect(now()).toEqual([true, true, true])
+      await ada.session.discard()
+      expect(now()).toEqual([true, true, false])
+      expect(ada.session.text()).toContain(goes)
+      expect(ada.session.text()).not.toContain(mine)
+      // Undo brings back a private draft, and it is one after a reload too.
+      expect(ada.session.history("undo")).toContain(mine)
+      await ada.session.persist()
+      ada.crash()
+      await ada.start(mode)
+      expect(now()).toEqual([true, true, true])
+      expect(ada.session.text()).toContain(mine)
+      await ada.session.discard()
+      cut = false
+      await bob.type()
+      await bob.session.send()
+      await ada.session.send()
+      await ada.session.pull(true)
+      expect(now()).toEqual([false, false, false])
+      expect(db.room!.source).toContain(goes)
+      expect(db.room!.source).not.toContain(mine)
+      expect(ada.session.text()).toBe(db.room!.source)
+      ada.crash()
+      bob.crash()
+    }
+})
+test("what was typed in private and taken out again never leaves this device, also when the person goes Live", async () => {
+  const { db, disk } = await world(),
+    ada = new Tab(db, disk, "ada", "a", good)
+  for (const reload of [false, true]) {
+    await ada.start("manual-live")
+    const sent: string[] = [],
+      { remote } = ada.session as unknown as { remote: LiveRemote },
+      watch = (remote: LiveRemote) => {
+        const { push } = remote
+        remote.push = (session, id, update) => {
+          sent.push(Buffer.from(update, "base64").toString("latin1"))
+          return push(session, id, update)
+        }
+      }
+    watch(remote)
+    await ada.session.pull()
+    const gone = await ada.type()
+    await ada.session.discard()
+    const kept = await ada.type()
+    if (reload) {
+      // The choice was made, and the page went before anything was sent.
+      await ada.session.setMode("live")
+      ada.crash()
+      await ada.start("live")
+      watch((ada.session as unknown as { remote: LiveRemote }).remote)
+    } else await ada.session.setMode("live")
+    await ada.session.send()
+    expect(db.room!.source).toContain(kept)
+    expect(sent.join()).toContain(kept)
+    expect(sent.join()).not.toContain(gone)
+    // In Live the edits go as they are again.
+    const last = await ada.type()
+    await ada.session.send()
+    expect(sent.at(-1)).toContain(last)
     ada.crash()
   }
 })

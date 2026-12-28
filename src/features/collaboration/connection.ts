@@ -18,6 +18,8 @@ export type LiveStatus = {
   pending: boolean
   /** It is on its way: everything in Live, otherwise what a Save covered. */
   sending: boolean
+  /** Some of it is private and waits for a Save. */
+  draft: boolean
   /** This browser's storage holds all of it. */
   stored: boolean
   /** In Manual: newer shared text waits to be taken in. */
@@ -107,9 +109,9 @@ export class LiveConnection {
     }
   }
   private look(): LiveStatus {
-    const { mode, stopped, canEdit, pending, sending, stored, incoming, kept, path } = this.session
+    const { mode, stopped, canEdit, pending, sending, draft, stored, incoming, kept, path } = this.session
     const refusal = stopped ?? (sending && !canEdit ? "access" : null)
-    return { mode, connection: this.connection, refusal, canEdit, pending, sending, stored, incoming, kept, path }
+    return { mode, connection: this.connection, refusal, canEdit, pending, sending, draft, stored, incoming, kept, path }
   }
   /** Tells the editor only when something it shows is different, so typing does not render it at every key. */
   private publish() {
@@ -275,6 +277,7 @@ export class LiveConnection {
   /** Throws a private draft away. Undo brings it back until the note is closed. */
   async discard() {
     await this.session.discard().finally(() => this.publish())
+    this.ask({ send: true })
   }
   /** The person settled a passage that both sides changed. */
   settle(passage: Kept) {

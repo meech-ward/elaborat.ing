@@ -1,6 +1,6 @@
 import type { Locator, Page, Route } from "@playwright/test"
 import AxeBuilder from "./axe.ts"
-import { person, somebodyElse } from "./fake-supabase.ts"
+import { fakeSupabase, person, signedIn, somebodyElse } from "./fake-supabase.ts"
 import { expect, test } from "./fixtures.ts"
 import {
   agentWrites,
@@ -115,6 +115,82 @@ test("a way of saving for all notes, and one for this note alone", async ({ page
   await expect(word(page)).toHaveText("Live", { timeout: 30_000 })
 })
 
+test("a choice for all notes reaches the ones that are open, also in another tab, and never shares a draft", async ({ page, context }) => {
+  const note = await liveProject(page)
+  await note.fake.server.remote(person.id).saveFiles(note.id, crypto.randomUUID(), [{ op: "put", path: "second.md", content: NOTE }])
+  await openNote(page, note)
+  await isHere(note)
+  const second = { ...note, path: "second.md" },
+    tab = await context.newPage()
+  await fakeSupabase(tab, { server: note.fake.server, live: true })
+  await signedIn(tab)
+  await openNote(tab, second)
+  await expect(word(tab)).toHaveText("Live", { timeout: 30_000 })
+  const forAll = async () => {
+    await state(page).click()
+    await menu(page).getByRole("menuitemcheckbox", { name: "Use for all notes" }).click()
+    await page.keyboard.press("Escape")
+  }
+  await page.bringToFront()
+  await chooseMode(page, "Save by hand")
+  await page.keyboard.press("Escape")
+  await expect(menu(page)).toHaveCount(0)
+  await forAll()
+  await expect(word(tab)).toHaveText("Saved")
+
+  await tab.bringToFront()
+  await caretAfter(tab, "First paragraph.")
+  await tab.keyboard.type(" Private.")
+  await expect(word(tab)).toHaveText("Private draft")
+  await page.bringToFront()
+  await forAll()
+  await tab.bringToFront()
+  // Live for all notes again: this one keeps its draft, after a reload too, and stays as its menu says once that is saved.
+  await tab.reload()
+  await expect(word(tab)).toHaveText("Private draft", { timeout: 30_000 })
+  await expect(source(tab)).toContainText("Private.")
+  await tab.waitForTimeout(3_000)
+  expect(sharedText(second)).not.toContain("Private.")
+  await tab.getByRole("button", { name: /^Save(, unsaved changes)?$/ }).click()
+  await expect.poll(() => sharedText(second)).toContain("First paragraph. Private.")
+  await expect(word(tab)).toHaveText("Saved")
+  await state(tab).click()
+  await expect(menu(tab).getByRole("menuitemradio", { name: "Save by hand", exact: true })).toBeChecked()
+})
+
+test("text typed in Live is no draft: it goes out, also when the person saves by hand from then on", async ({ page }) => {
+  const note = await liveProject(page)
+  await openNote(page, note)
+  await isHere(note)
+  const network = (on: boolean) => {
+    note.fake.offline = !on
+    return page.evaluate((name) => window.dispatchEvent(new Event(name)), on ? "online" : "offline")
+  }
+  // Nobody has to type to learn that the network is gone.
+  await network(false)
+  await expect(word(page)).toHaveText("Offline", { timeout: 5_000 })
+  await caretAfter(page, "First paragraph.")
+  await page.keyboard.type(" For everyone.")
+  await chooseMode(page, "Save by hand")
+  await expect(menu(page)).toContainText("Your changes are kept on this device and sent when you are back online.")
+  await expect(menu(page).getByRole("menuitem", { name: "Discard draft…" })).toHaveCount(0)
+  await page.keyboard.press("Escape")
+
+  // What is typed after that is private, and all that Discard takes away.
+  await caretAfter(page, "Second paragraph.")
+  await page.keyboard.type(" For me.")
+  await state(page).click()
+  await expect(menu(page)).toContainText("Your draft is kept on this device. Save it when you are back online.")
+  await menu(page).getByRole("menuitem", { name: "Discard draft…" }).click()
+  await page.getByRole("alertdialog", { name: "Discard your draft?" }).getByRole("button", { name: "Discard draft" }).click()
+  await expect(source(page)).not.toContainText("For me.")
+  await expect(source(page)).toContainText("For everyone.")
+  await network(true)
+  await expect.poll(() => sharedText(note), { timeout: 20_000 }).toContain("First paragraph. For everyone.")
+  await expect(word(page)).toHaveText("Saved")
+  expect(sharedText(note)).not.toContain("For me.")
+})
+
 test("a private draft can be thrown away, and Undo brings it back", async ({ page }) => {
   const note = await liveProject(page, { live: "manual" })
   await openNote(page, note)
@@ -185,6 +261,8 @@ test("who is in the note, and who is writing", { tag: "@mobile-parity" }, async 
   await expect(people(page)).toHaveCount(0)
   const other = await joinNote(browser, note)
   await expect(people(page)).toHaveAccessibleName("People in this note: 1")
+  const news = page.locator("[data-live-news]")
+  await expect(news).toHaveText(`${OTHER} is here.`)
   await caretAfter(other.page, "Second paragraph.")
   await other.page.keyboard.type(" Theirs.")
   await expect(people(page)).toHaveAccessibleName(`People in this note: 1. Writing now: ${OTHER}`)
@@ -195,10 +273,10 @@ test("who is in the note, and who is writing", { tag: "@mobile-parity" }, async 
   await expect(list.getByRole("listitem")).toHaveCount(2)
   await expect(list).toContainText("Writing now")
   await noViolations(page, '[data-slot="popover-content"]')
+  await expect(news).toContainText(/Claude, for other@example\.com is here\. .* writing\.$/, { timeout: 15_000 })
   // They stop, and that shows by itself.
   await expect(list.getByRole("listitem").filter({ hasText: /^.*O?other@example\.comWrote/ }).first()).toContainText("Wrote just now", { timeout: 20_000 })
   await page.keyboard.press("Escape")
-  await expect(page.locator("[data-live-news]")).toContainText(/ (is|are) here\./)
   await other.close()
 })
 

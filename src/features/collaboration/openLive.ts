@@ -79,17 +79,19 @@ export async function openLive({ scope, projectId, fileId, saved, mode, fromBefo
     remote = new SupabaseLiveRemote(accountClient(userId), projectId, fileId),
     { journal, release } = await acquireJournal(db, { scope, fileId })
   try {
-    const session = await LiveSession.open(remote, journal, saved, fromBefore ? "manual-live" : mode)
+    const first = fromBefore && mode === "live" ? "manual-live" : mode,
+      session = await LiveSession.open(remote, journal, saved, first)
     if (reads) session.canEdit = false
-    // Text typed in Live that has not arrived still goes, and the draft beside it stays here.
-    if (fromBefore && session.mode === "live") await session.setMode("manual-live")
+    // Text typed in Live that has not arrived still goes. Only a private draft that a live note kept holds the note in its own mode: Live would share it.
+    if (session.mode !== first && !(first === "live" && session.draft)) await session.setMode(first)
     await takeDraft(db, { scope, fileId }, session, draft, discard)
     const changes = new Changes(session, userId, {
       recall: () => db.recall(scope, fileId),
       keep: (beside) => journal.keep(scope, fileId, beside),
       accompany: (beside) => journal.accompany(scope, fileId, beside),
     }, remote)
-    return new Binding(remote, session, journal, changes, userId, release, mode, fromBefore)
+    // It stays in that mode when the draft is saved too, as its menu says.
+    return new Binding(remote, session, journal, changes, userId, release, fromBefore ? mode : session.mode, fromBefore)
   } catch (error) {
     // The project may have left this device meanwhile. Text that was here before stays for the next try.
     const stored = await journal.load().catch(() => null)
@@ -122,7 +124,7 @@ class Binding implements LiveBinding {
     readonly changes: Changes,
     userId: string,
     private readonly release: () => void,
-    /** The mode the person chose. A private draft from before keeps the note in another until it is saved. */
+    /** The mode the person chose. A draft of the ordinary editor from before keeps the note in another until it is saved. */
     private chosen: SyncMode,
     private fromBefore: boolean,
   ) {
@@ -173,7 +175,7 @@ class Binding implements LiveBinding {
 
   private look(): LiveShown {
     const status = this.connection.snapshot(),
-      { mode, pending, incoming, kept } = status,
+      { mode, pending, draft, incoming, kept } = status,
       state = stateOf(status, this.session),
       { waitingSince } = this.connection
     const late = waitingSince !== null && Date.now() - waitingSince >= LATE_AFTER
@@ -182,7 +184,9 @@ class Binding implements LiveBinding {
       state,
       projectFull: state === "refused" && status.refusal === "limit",
       dirty: pending && (mode !== "live" || state !== "saving" || late),
-      fromBefore: this.fromBefore && pending,
+      draft,
+      fromBefore: this.fromBefore && draft,
+      thenLive: this.fromBefore && draft && this.chosen === "live",
       waiting: incoming,
       kept,
     }
@@ -269,6 +273,10 @@ class Binding implements LiveBinding {
     // They chose to share it.
     if (mode === "live") this.fromBefore = false
     await this.connection.setMode(mode)
+  }
+  follow(mode: SyncMode) {
+    if (mode === this.chosen || (mode === "live" && this.session.draft)) return
+    this.setMode(mode).catch(() => {})
   }
   holdIncoming(on: boolean) {
     this.connection.holdIncoming(on).catch(() => {})

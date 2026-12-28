@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test"
 import type { LivePerson, LiveShown, LiveState } from "../binding"
 import type { Passage } from "../sinceLooked"
-import { changesWords, doing, liveWords, peopleHere, peopleNews, peopleWords, trimmed } from "./words"
+import { changesWords, doing, liveWords, peopleHere, peopleNews, peopleWords, tellNews, trimmed, type Told } from "./words"
 
-const shown = (more: Partial<LiveShown> = {}): LiveShown => ({ mode: "live", state: "saved", dirty: false, fromBefore: false, waiting: false, kept: [], ...more })
+const shown = (more: Partial<LiveShown> = {}): LiveShown => ({ mode: "live", state: "saved", dirty: false, draft: false, fromBefore: false, waiting: false, kept: [], ...more })
 const passage = (short: string | null, more: Partial<Passage> = {}): Passage => ({
   id: 1,
   from: 0,
@@ -25,8 +25,12 @@ test("the button has one of a few words, and the sentence says what happens to t
   expect(words({ state: "offline" })).toBe("Offline")
   for (const state of ["retrying", "not-kept", "refused"] as LiveState[]) expect(words({ state })).toBe("Not saved")
   for (const state of ["view-only", "no-access", "archived"] as LiveState[]) expect(words({ state })).toBe("View only")
-  expect(liveWords(shown({ state: "offline", dirty: true })).sentence).toContain("sent when you are back online")
-  expect(liveWords(shown({ state: "offline", dirty: true, mode: "manual-live" })).sentence).toContain("Save it when")
+  // Only a private draft waits for a Save. What was typed in Live, or saved before the network went, goes by itself.
+  for (const mode of ["live", "manual-live", "manual"] as const) expect(liveWords(shown({ state: "offline", dirty: true, mode })).sentence).toContain("sent when you are back online")
+  expect(liveWords(shown({ state: "offline", dirty: true, draft: true, mode: "manual-live" })).sentence).toContain("Save it when")
+  const before = { mode: "manual-live", state: "private", dirty: true, draft: true, fromBefore: true } as const
+  expect(liveWords(shown(before)).sentence).toBe("Private draft from before. Others see it when you save.")
+  expect(liveWords(shown({ ...before, thenLive: true })).sentence).toBe("Private draft from before. Others see it when you save. After that the note is live.")
   expect(liveWords(shown(), 1)).toMatchObject({ word: "1 left out", sentence: "1 passage of yours is not in the note. Choose what to do with it." })
   expect(liveWords(shown({ state: "offline" }), 1).word).toBe("Offline")
   expect(liveWords(shown({ state: "refused" })).sentence).toStartWith("This note is full, so")
@@ -70,6 +74,25 @@ test("people: who is here, who writes, and what is new", () => {
   expect(peopleNews([ana], [ana, { ...claude, writing: true }])).toBe("Claude, for Ana is here. Claude, for Ana is writing.")
   expect(peopleNews([ana, claude], [])).toBe("Ana and Claude, for Ana left.")
   expect(peopleNews([ana], [ana])).toBe("")
+})
+
+test("a screen reader hears each time that someone writes, and nobody leaves when that cannot be told", () => {
+  const ana = person("Ana"),
+    writing = { ...ana, writing: true }
+  let told: Told = { people: [], at: 0 }
+  const hear = (people: readonly LivePerson[] | null, at: number) => {
+    const next = tellNews(told, people, at)
+    told = next.told
+    return next.news
+  }
+  expect(hear([ana], 1)).toBe("Ana is here.")
+  expect(hear([writing], 2)).toBe("Ana is writing.")
+  expect(hear([ana], 3)).toBe("")
+  expect(told.at).toBe(2)
+  expect(hear([writing], 4)).toBe("Ana is writing.")
+  expect(hear(null, 5)).toBe("")
+  expect(hear([writing], 6)).toBe("")
+  expect(hear([], 7)).toBe("Ana left.")
 })
 
 test("a passage begins and ends with words", () => {

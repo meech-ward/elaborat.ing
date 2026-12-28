@@ -84,8 +84,12 @@ export type LiveShown = {
   readonly projectFull?: boolean;
   /** The dot on the tab: a private draft, or text that takes longer to arrive than it should. */
   readonly dirty: boolean;
-  /** A private draft from before this visit. It is not sent until the person saves. */
+  /** Something typed here is private: it waits for a Save. Any other text is on its way, whatever the mode is now. */
+  readonly draft: boolean;
+  /** That draft is from before this visit. */
   readonly fromBefore: boolean;
+  /** With `fromBefore`: once it is saved, the note is saved as it is typed again. */
+  readonly thenLive?: boolean;
   /** In Manual save, manual updates: others' changes wait to be taken in. */
   readonly waiting: boolean;
   /** This person's versions of passages that someone else changed too. The note has the other version. */
@@ -137,7 +141,7 @@ export type LiveBinding = {
   placeOf(passage: number): { from: number; to: number } | null;
   /** What others wrote and what waits comes in. A private draft stays private. */
   takeIn(): Promise<void>;
-  /** A private draft goes. Undo brings it back while the note is open. */
+  /** A private draft goes, and what is on its way stays. Undo brings it back while the note is open. */
   discard(): Promise<void>;
   /** The store for the note's editors, going on from the text and revision they have. The one before it stops. */
   store(from: StoreState): LiveTextStore;
@@ -158,6 +162,8 @@ export type LiveBinding = {
   /** The shared text as this person has it, without what only this device has. */
   takenText(): string;
   setMode(mode: SyncMode): Promise<void>;
+  /** The way of saving for this note was chosen elsewhere: for all notes, or in another tab of the browser. It never shares a private draft. */
+  follow(mode: SyncMode): void;
   holdIncoming(on: boolean): void;
   settle(passage: Kept): void;
   /** Everything typed here that the server does not have, placed in the saved file: live editing was switched off. */

@@ -10,7 +10,7 @@ import { accountClient, loadClient } from "@/lib/supabase/client"
 import type { LiveBinding, LiveShown, LiveTextView } from "./binding"
 import { askLive, liveIsOn, rememberLive } from "./enabled"
 import { keptPassages, type Kept } from "./kept"
-import { rememberedMode } from "./mode"
+import { onModes, rememberedMode } from "./mode"
 import { liveCode, openNotes } from "./openNotes"
 import { addOpenNote } from "./openVersions"
 
@@ -103,8 +103,8 @@ export function useLiveNote({ client, path, server, wanted, reads, store, openin
     const { binding } = held
     const out = addOpenNote({ scope, version: () => binding.version() })
     const unsaved = (): NewestText["unsaved"] => {
-      const { mode, dirty } = binding.shown.snapshot()
-      return mode === "live" ? (dirty ? "waiting" : null) : binding.unsaved() ? "private" : null
+      const { draft, dirty } = binding.shown.snapshot()
+      return draft ? "private" : dirty ? "waiting" : null
     }
     let told = unsaved()
     const stop = binding.shown.subscribe(() => {
@@ -119,10 +119,13 @@ export function useLiveNote({ client, path, server, wanted, reads, store, openin
       // In Manual the text here is the one this person last took in, which can be older than the saved file.
       look: () => (binding.shown.snapshot().mode === "manual" && !unsaved() ? null : { text: store.snapshot().text, unsaved: unsaved() }),
     })
+    // Open notes too take a choice for all notes, and one for this note in another tab.
+    const follows = onModes(() => binding.follow(rememberedMode(scope, binding.fileId)))
     return () => {
       out()
       stop()
       gone()
+      follows()
       openNotes.leave(held.key)
     }
   }, [held, scope, store])
@@ -283,11 +286,15 @@ export function useLiveNote({ client, path, server, wanted, reads, store, openin
       else back()
     }
     const leaving = () => binding?.flush()
+    // Nobody has to type to learn that the network is gone.
+    const cut = () => binding?.refresh()
+    window.addEventListener("offline", cut)
     window.addEventListener("online", back)
     window.addEventListener("focus", back)
     window.addEventListener("pagehide", leaving)
     document.addEventListener("visibilitychange", hidden)
     return () => {
+      window.removeEventListener("offline", cut)
       window.removeEventListener("online", back)
       window.removeEventListener("focus", back)
       window.removeEventListener("pagehide", leaving)

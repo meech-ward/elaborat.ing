@@ -820,7 +820,7 @@ export function WorkspaceSession({
   useLayoutEffect(() => { keepDraft.current = persistDraft; }, [persistDraft]);
   useLayoutEffect(() => {
     onOperationSession?.(initial.path, {
-      state: () => ({live:binding !== null, draft:binding !== null && binding.shown.snapshot().mode !== "live" && binding.unsaved(), dirty:store.snapshot().dirty || heldSuggestions(localReview?.snapshot()), suggesting:heldSuggestions(localReview?.snapshot()), pending:renderedPendingRef.current || pendingOperation.current > 0 || Boolean(localReview?.snapshot().busy),
+      state: () => ({live:binding !== null, draft:binding !== null && binding.shown.snapshot().draft, dirty:store.snapshot().dirty || heldSuggestions(localReview?.snapshot()), suggesting:heldSuggestions(localReview?.snapshot()), pending:renderedPendingRef.current || pendingOperation.current > 0 || Boolean(localReview?.snapshot().busy),
           choosing:choosing.current, editing:performance.now() - editedAt.current < EDITING_PAUSE_MS, saving:savingRef.current !== null || openFile.save.stage === "saving",
           reconciled:binding !== null || openFile.baseRevision !== null && openFile.save.stage !== "conflict" && openFile.serverChanged === null}),
       freeze: () => { if (!binding) frozen.current = true; },
