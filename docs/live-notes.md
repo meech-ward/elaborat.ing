@@ -388,7 +388,8 @@ its account. Deleting the account, leaving a project or deleting one takes them
 from the device (`forgetLiveText`). A tab that has the note open then writes
 nothing more here: a journal writes only while its record is there. What a tab
 remembers of its own journals (`live-writers` in its session storage) is random
-names, with no account, project or file.
+names, with no account, project or file. After an account is deleted its view
+settings are cleared once more, when the other tabs are signed out as well.
 
 Nothing goes out as anyone but the account it belongs to. The session of a browser
 can become another account's at any moment, also from another tab, so what belongs

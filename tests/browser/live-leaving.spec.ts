@@ -163,7 +163,9 @@ for (const where of ["right after closing the note", "with the note open in anot
   })
 }
 
-test("nothing of a deleted account stays on the device, also while another tab types", async ({ page }) => {
+test("nothing of a deleted account stays on the device, also while another tab types", async ({ page, appErrors }) => {
+  // What the other tab can say until it is signed out too.
+  appErrors.expect("This project is not on this device")
   const project = await liveProject(page, { [PLAN]: NOTE })
   await openNote(page, project, PLAN)
   await isLive(project, PLAN)

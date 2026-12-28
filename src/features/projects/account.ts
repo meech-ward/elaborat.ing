@@ -73,7 +73,7 @@ export function libraryFor(account: ProjectAccount): ProjectLibrary {
  * account's id). Other accounts' projects and the local project stay.
  */
 export async function forgetAccountOnDevice(userId: string): Promise<void> {
-  const partition = partitionKey(parseConfig(import.meta.env).supabaseUrl, userId)
+  const partition = partitionOf(userId)
   const receipt = MOBILE_FORGET_PREFIX + partition
   if (window === window.top && navigator.userAgent.includes("ElaboratingMobile/")) {
     // Persist the cleanup request before asynchronous web storage work. It
@@ -87,6 +87,13 @@ export async function forgetAccountOnDevice(userId: string): Promise<void> {
   await forgetLiveText(partition)
   const { forgetProjectCategories } = await import("@/features/project-categories")
   forgetProjectCategories(userId)
+  forgetAccountSettings(userId)
+}
+const partitionOf = (userId: string) => partitionKey(parseConfig(import.meta.env).supabaseUrl, userId)
+
+/** The view settings alone. A tab that has one of the account's projects open writes its own until it is signed out too. */
+export function forgetAccountSettings(userId: string): void {
+  const receipt = MOBILE_FORGET_PREFIX + partitionOf(userId)
   try {
     // All the names first: taking one out may put the others in another order.
     for (const key of Object.keys(localStorage))
