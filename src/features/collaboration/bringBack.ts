@@ -16,9 +16,9 @@ import { liveCode, openNotes } from "./openNotes"
 export const useLiveKnown = (scope: string): boolean | null => useSyncExternalStore(onLiveKnown, () => liveKnown(scope))
 
 /** The question that opening a note asks, for a view that can be there without one. A project is asked once. */
-export async function askWhetherLive(scope: string, projectId: string, fileId: string): Promise<void> {
+export async function askWhetherLive(scope: string, projectId: string, fileId: string): Promise<boolean> {
   await loadClient()
-  await liveIsOn(scope, async () => (await askLive(accountClient(accountOf(scope)), projectId, fileId)).on)
+  return liveIsOn(scope, async () => (await askLive(accountClient(accountOf(scope)), projectId, fileId)).on)
 }
 
 export type Deed = {

@@ -207,9 +207,10 @@ export function AgentChangeRow({
           {onRevert && typeof revertBlocked === "string" && revertBlocked && <span className={cn("text-dim", touch ? "text-[13px]" : "text-xs")}>{revertBlocked}</span>}
         </div>
       )}
-      {status && (
-        <p role="status" className={cn("m-0 flex items-start gap-1.5 text-muted-foreground", touch ? "text-[14px]" : "text-xs")}>
-          <FilePen aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+      {(status || revertStays) && (
+        // There before it says something, so a screen reader hears that.
+        <p role="status" className={cn("m-0 flex scroll-mb-3 items-start gap-1.5 text-muted-foreground", touch ? "text-[14px]" : "text-xs", !status && "sr-only")}>
+          {status && <FilePen aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />}
           {status}
         </p>
       )}

@@ -504,7 +504,8 @@ an agent's change that made, moved or deleted a file.
   is still the same request, and happens once.
 - **For everyone** it is one change in the text they have open, and a version of
   its own. The list shows that version without being opened again, and what was
-  pressed stays where it is on the screen.
+  pressed stays where it is on the screen (`src/lib/onScreen.ts`). The sentence
+  that says what happened comes onto the screen with it.
 - **What the person typed.** In Live it is sent first, so it is in the version
   before the restored one. A private draft stays private, on top of the restored
   text, and the list says so. Whoever takes in changes by hand sees a restored

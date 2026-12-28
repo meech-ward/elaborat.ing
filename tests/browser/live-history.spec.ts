@@ -13,7 +13,8 @@ test.describe.configure({ timeout: 120_000 })
 
 const DESKTOP = { width: 1280, height: 900 }
 const PHONE = { width: 390, height: 844 }
-const WIDTHS = [["", DESKTOP], [", on a phone's width", PHONE]] as const
+/** The phone profiles run the second one. */
+const WIDTHS = [["", DESKTOP, []], [", on a phone's width", PHONE, ["@mobile-parity"]]] as const
 /** The second version of the note. The first is NOTE. */
 const LATER = NOTE.replace("Third", "The third")
 
@@ -76,6 +77,18 @@ async function openAnother(page: Page, note: LiveNote) {
   await page.goto(new URL(`projects/${note.id}/other.d2`, APP_URL).href)
   await expect(page.getByRole("status").filter({ hasText: "Synced" })).toBeVisible({ timeout: 30_000 })
 }
+/** Nobody hears whether the notes are live until `answer`. */
+async function holdTheAnswer(page: Page) {
+  let questions = 0,
+    answer = () => {}
+  const held = new Promise<void>((resolve) => (answer = resolve))
+  await page.route("**/rest/v1/rpc/read_live_note", async (route) => {
+    questions++
+    await held
+    await route.fallback()
+  })
+  return { questions: () => questions, answer: () => answer() }
+}
 /** What the page asked about live notes, by name. */
 const liveRequests = (note: LiveNote) => note.fake.requests.map((request) => new URL(request.url()).pathname.split("/").pop()!).filter((name) => /live/.test(name))
 
@@ -118,8 +131,8 @@ async function choose(page: Page, mode: string) {
 }
 
 test.describe("Restore", () => {
-  for (const [where, viewport] of WIDTHS)
-    test(`a version is restored while somebody else types, once however often it is pressed${where}`, { tag: "@mobile-parity" }, async ({ page }) => {
+  for (const [where, viewport, tag] of WIDTHS)
+    test(`a version is restored while somebody else types, once however often it is pressed${where}`, { tag: [...tag] }, async ({ page }) => {
       await page.setViewportSize(viewport)
       const { note, second } = await twoVersions(page)
       await openNote(page, note)
@@ -466,8 +479,8 @@ test.describe("Restore", () => {
 })
 
 test.describe("Revert", () => {
-  for (const [where, viewport] of WIDTHS)
-    test(`an agent's change is undone while somebody else types, and what they wrote stays${where}`, { tag: "@mobile-parity" }, async ({ page }) => {
+  for (const [where, viewport, tag] of WIDTHS)
+    test(`an agent's change is undone while somebody else types, and what they wrote stays${where}`, { tag: [...tag] }, async ({ page }) => {
       await page.setViewportSize(viewport)
       const note = await liveProject(page)
       note.fake.server.names.set(somebodyElse.id, "Grace")
@@ -555,17 +568,10 @@ test.describe("Revert", () => {
     await agentWrites(note, "Third paragraph.", "The agent's third paragraph.")
     await theyType(note, "Second", "Theirs. ")
     await saveTyped(note)
-    let questions = 0
-    let answer = () => {}
-    const held = new Promise<void>((resolve) => (answer = resolve))
-    await page.route("**/rest/v1/rpc/read_live_note", async (route) => {
-      questions++
-      await held
-      await route.fallback()
-    })
+    const { questions, answer } = await holdTheAnswer(page)
     await openAnother(page, note)
     const change = await openAgents(page)
-    await expect.poll(() => questions).toBe(1)
+    await expect.poll(questions).toBe(1)
     // Until it is known nothing is said that the answer would take back.
     await expect(revert(change)).toBeDisabled()
     await expect(change.getByText("Changed again since")).toHaveCount(0)
@@ -575,8 +581,29 @@ test.describe("Revert", () => {
     await expect(says(change)).toHaveText("Reverted for everyone. Nothing else in the note changed.")
     expect(sharedText(note)).toBe(NOTE.replace("Second", "Theirs. Second"))
     expect(made(note, "revert")).toHaveLength(1)
-    expect(questions).toBe(1)
+    expect(questions()).toBe(1)
   })
+
+  for (const live of [true, false])
+    test(`pressed before it is known whether notes are live, it waits for the answer: ${live ? "they are" : "they are not"}`, async ({ page }) => {
+      const note = await withAnother(page, { live })
+      await note.fake.agentChanges.save(person.id, note.id, note.path, LATER)
+      const { questions, answer } = await holdTheAnswer(page)
+      await openAnother(page, note)
+      const change = await openAgents(page)
+      await expect.poll(questions).toBe(1)
+      // The agent's version is the newest, so nothing is in the way of either.
+      await expect(revert(change)).toBeEnabled()
+      await revert(change).click()
+      await expect(change.getByRole("button", { name: "Reverting…", exact: true })).toBeDisabled()
+      await page.waitForTimeout(500)
+      expect(savedText(note)).toBe(LATER)
+      answer()
+      await expect(says(change)).toHaveText(live ? "Reverted for everyone. Nothing else in the note changed." : "Reverted: version 1's text is saved as a new version.")
+      await expect.poll(() => savedText(note)).toBe(NOTE)
+      expect(made(note, "revert")).toHaveLength(live ? 1 : 0)
+      expect(questions()).toBe(1)
+    })
 
   test("a draft from before the note was live goes into it first, and stays on top of the text", async ({ page }) => {
     const note = await withAnother(page, { live: false })
@@ -656,6 +683,64 @@ test.describe("with a finger", () => {
     await restore(first, 1).tap()
     await expect(says(first)).toHaveText("Version 1 is restored for everyone.")
     expect(sharedText(note)).toBe(NOTE)
+  })
+
+  test("what they say comes onto the screen, also when the button is at its end", async ({ page }) => {
+    const { note } = await twoVersions(page)
+    await openNote(page, note)
+    await isHere(note)
+    await openHistory(page)
+    const first = await show(page, 1),
+      toTheEnd = (button: Locator) => button.evaluate((element) => element.scrollIntoView({ block: "end" }))
+    note.fake.offline = true
+    await toTheEnd(restore(first, 1))
+    await expect(says(first)).not.toBeInViewport()
+    await restore(first, 1).tap()
+    await expect(says(first)).toHaveText("Not restored: there is no connection. Try again when you are online.")
+    await expect(says(first)).toBeInViewport({ ratio: 1 })
+    note.fake.offline = false
+    // With new versions coming into the list above it too.
+    await toTheEnd(restore(first, 1))
+    await expect(says(first)).not.toBeInViewport()
+    await restore(first, 1).tap()
+    await expect(says(first)).toHaveText("Version 1 is restored for everyone.")
+    await expect(row(page, made(note, "restore")[0].version)).toBeAttached()
+    await expect(says(first)).toBeInViewport({ ratio: 1 })
+    await page.waitForTimeout(500)
+    await expect(says(first)).toBeInViewport({ ratio: 1 })
+    await page.keyboard.press("Escape")
+
+    await agentWrites(note, "First paragraph.", "The agent's first paragraph.")
+    await theyType(note, "first paragraph", "own ")
+    const change = await openAgents(page)
+    await expect(change.locator(".view-lines").last()).toBeVisible({ timeout: 30_000 })
+    await toTheEnd(revert(change))
+    await revert(change).tap()
+    await expect(says(change)).toHaveText(/^Not reverted: someone changed the same text since\./)
+    await expect(says(change)).toBeInViewport({ ratio: 1 })
+  })
+
+  test("whoever went on elsewhere in the list is not taken back", async ({ page }) => {
+    const { note } = await twoVersions(page)
+    await openNote(page, note)
+    await isHere(note)
+    let answer = () => {}
+    const slow = new Promise<void>((resolve) => (answer = resolve))
+    await page.route("**/functions/v1/live-notes", async (route) => {
+      if (actionOf(route) === "restore") await slow
+      await route.fallback()
+    })
+    await openHistory(page)
+    const first = await show(page, 1)
+    await restore(first, 1).tap()
+    const title = history(page).getByText(/^Restore brings the text/)
+    await title.evaluate((element) => element.scrollIntoView({ block: "start" }))
+    await expect(restore(first, 1)).toHaveCount(0)
+    const place = (await title.boundingBox())!
+    answer()
+    await expect(says(first)).toHaveText("Version 1 is restored for everyone.")
+    await page.waitForTimeout(500)
+    expect(Math.abs((await title.boundingBox())!.y - place.y)).toBeLessThanOrEqual(1)
   })
 })
 

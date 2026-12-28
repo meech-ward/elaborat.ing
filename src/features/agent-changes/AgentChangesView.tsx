@@ -2,6 +2,7 @@ import { ImageVersions } from "../images/ImageVersions"
 import { downloadImageAsset } from "../images/assetDownload"
 import { Bot, ChevronDown, CircleAlert, X } from "lucide-react"
 import { Fragment, useCallback, useEffect, useRef, useState } from "react"
+import { flushSync } from "react-dom"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
@@ -13,6 +14,7 @@ import { LocalConflictError } from "@/features/project-storage/fileStore"
 import { RemoteError } from "@/features/project-storage/remote"
 import { editorLanguageForPath, kindForPath } from "@/features/workbench/session"
 import type { WorkspaceFileRef } from "@/features/workbench/workspaceStore"
+import { showWords } from "@/lib/onScreen"
 import { cn } from "@/lib/utils"
 import type { AgentChangesSurfaceProps } from "./AgentChangesSurface"
 import { DIFF_LIMIT_BYTES, type AgentChange } from "./remote"
@@ -218,6 +220,7 @@ export function AgentChangesView({
       active = false
     }
   }, [asksAbout, scope, store])
+  const asking = (change: AgentChange) => asksAbout !== undefined && inNote(change)
 
   // The change a link opened comes into view and takes the keyboard.
   useEffect(() => {
@@ -279,10 +282,15 @@ export function AgentChangesView({
     if (!action) return
     setReverting(key)
     const say = (text: string, done: boolean) => setResults((current) => new Map(current).set(key, { text, done }))
-    if (byServer(change)) {
+    // Pressed before it is known whether notes are live, it waits for the answer.
+    if (byServer(change) || (asking(change) && (await askWhetherLive(scope, store.projectId, change.file_id).catch(() => false)))) {
       const outcome = await bringBack({ scope, projectId: store.projectId, fileId: change.file_id, action: "revert", version: change.version }, ids)
-      say(revertWords(outcome), outcome.result === "done" || outcome.result === "same")
-      setReverting((now) => (now === key ? null : now))
+      flushSync(() => {
+        say(revertWords(outcome), outcome.result === "done" || outcome.result === "same")
+        setReverting((now) => (now === key ? null : now))
+      })
+      const words = document.querySelector(`[data-change-key="${key}"] [role="status"]`)
+      showWords(words, words?.closest('[data-slot="scroll-area-viewport"]'))
       return
     }
     try {
@@ -363,6 +371,7 @@ export function AgentChangesView({
     const isExpanded = expanded.has(key)
     const diff = diffs.get(key)
     const thread = change.thread
+    const blocked = revertBlocked(change, local, result?.done === true, byServer(change))
     let body
     if (kind === "image") {
       body = isExpanded ? <ImageVersions projectId={store.projectId} before={change.previous?.asset ?? null} after={change.deleted ? null : change.asset ?? null} /> : null;
@@ -455,9 +464,9 @@ export function AgentChangesView({
             onOpen={local ? () => open(local.path) : undefined}
             onRevert={readOnly || !revertAction(change) ? undefined : () => void revert(change)}
             // While it is asked nothing is said that the answer takes back.
-            revertBlocked={asksAbout && inNote(change) ? true : revertBlocked(change, local, result?.done === true, byServer(change))}
+            revertBlocked={blocked && asking(change) ? true : blocked}
             reverting={reverting === key}
-            revertStays={byServer(change)}
+            revertStays={byServer(change) || asking(change)}
             status={result?.text}
           >
             {body}

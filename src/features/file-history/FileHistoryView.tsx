@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react"
+import { flushSync } from "react-dom"
 import { History, X } from "lucide-react"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
 import { bringBack, restoreWords, useLiveKnown } from "@/features/collaboration/bringBack"
 import { Banner, DiffBlock, LoadingLine } from "@/features/design-system"
+import { holdOnScreen, showWords, type Hold } from "@/lib/onScreen"
 import { loadClient } from "@/lib/supabase/client"
 import { cn } from "@/lib/utils"
 import { ImageVersions } from "../images/ImageVersions"
@@ -12,7 +14,6 @@ import { byteLength } from "../project-storage/model"
 import { editorLanguageForPath, kindForPath } from "../workbench/session"
 import type { WorkspaceFileRef } from "../workbench/workspaceStore"
 import type { FileHistoryViewProps } from "./context"
-import { holdPlace } from "./holdPlace"
 import { formatHistoryDay, formatHistoryTimestamp, groupVersions, historyAuthorNames, historyDay, historyOrigin, versionKey, withNewest, writtenLive, HISTORY_TIME_ZONE } from "./grouping"
 import { SupabaseFileHistoryRemote, type DeletedFile, type FileHistoryAuthor, type FileHistoryPage, type FileHistoryRemote, type FileVersion, type FileVersionContent } from "./remote"
 import { recoverDeletedVersion, restoreBlocked, restoreVersion } from "./restore"
@@ -83,7 +84,7 @@ export function FileHistoryView({ workspace, projectId, path, compact, readOnly,
   const [ids] = useState(() => new Map<string, string>())
   const area = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLDivElement>(null)
-  const held = useRef<(() => void) | null>(null)
+  const held = useRef<Hold | null>(null)
   const fileId = deleted?.file_id ?? baseline?.server?.id
   /** The server restores in the text as it is by then, so nothing typed since this list loaded is in the way. */
   const byServer = useLiveKnown(workspace.persistenceKey) === true && !deleted && kindForPath(current?.path ?? path) === "note"
@@ -195,15 +196,19 @@ export function FileHistoryView({ workspace, projectId, path, compact, readOnly,
     if (!remote || !fileId || blocked || restoring !== null) return
     const key = versionKey(version)
     setRestoring(key); setBroughtBack(null); setResults(new Map())
-    held.current?.()
-    held.current = area.current && list.current && holdPlace(button, area.current, list.current)
+    held.current?.end()
+    held.current = area.current && list.current && holdOnScreen(button, area.current, list.current)
     const outcome = await bringBack({ scope: workspace.persistenceKey, projectId, fileId, action: "restore", version: version.version }, ids)
     const done = outcome.result === "done"
     const newest = done || outcome.result === "changed" ? await loadNewest() : null
     const words = restoreWords(outcome, version.version, newest?.find(row => versionKey(row) === key)?.version)
-    setResults(new Map([[key, done && !newest ? `${words} The list did not load again. Close it and open it again to see the new version.` : words]]))
-    if (done) setBroughtBack(key)
-    setRestoring(null)
+    flushSync(() => {
+      setResults(new Map([[key, done && !newest ? `${words} The list did not load again. Close it and open it again to see the new version.` : words]]))
+      if (done) setBroughtBack(key)
+      setRestoring(null)
+    })
+    held.current?.keep()
+    showWords(button.nextElementSibling, area.current)
   }
   const toggle = <T,>(values: ReadonlySet<T>, value: T, open: boolean) => {
     const next = new Set(values)
@@ -265,7 +270,7 @@ export function FileHistoryView({ workspace, projectId, path, compact, readOnly,
                           // Whoever pressed it with a key is still on it when it is done.
                           focusableWhenDisabled disabled={Boolean(blocked) || Boolean(restoreBlocked(current, version, readOnly)) || restoring !== null || broughtBack === versionKey(version)}
                           onClick={event => void restoreLive(version, event.currentTarget)}>{restoring === versionKey(version) ? "Restoring…" : broughtBack === versionKey(version) ? "Restored" : `Restore version ${version.version}`}</Button>}
-                        <p role="status" className="m-0 min-w-0 flex-1 basis-60 text-xs">{results.get(versionKey(version))}</p>
+                        <p role="status" className="m-0 min-w-0 flex-1 scroll-mb-3 basis-60 text-xs">{results.get(versionKey(version))}</p>
                       </div>}
                       {!byServer && !readOnly && !version.deleted && <Button variant="secondary" className="self-start" size={compact ? "touch" : "sm"}
                         disabled={Boolean(blocked) || (!deleted && Boolean(restoreBlocked(current, version, readOnly, isDirty(current?.path ?? path)))) || restoring !== null || version.version === baseline?.server?.version}
