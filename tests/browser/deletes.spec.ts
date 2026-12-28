@@ -147,6 +147,18 @@ test("cancelling the confirmation sends nothing and keeps the file", async ({ pa
   expect(fake.server.content(id, "plan.md")).toBe("# Plan\n")
 })
 
+test("a confirmation whose code did not load says so, and nothing is deleted", async ({ page }) => {
+  const { fake, id } = await openProject(page, { "plan.md": "# Plan\n", "index.md": "# Index\n" }, [], "index.md")
+  await page.route((url) => url.pathname.includes("/assets/DeleteDialog-"), (route) => route.abort())
+  await deleteFrom(page, "plan.md")
+  const dialog = page.getByRole("dialog", { name: "Delete plan.md" })
+  await expect(dialog).toContainText("This could not load. Check your connection and try again.")
+  await expect(dialog.getByRole("button", { name: "Try again" })).toBeVisible()
+  await dialog.getByRole("button", { name: "Cancel" }).click()
+  await expect(dialog).toBeHidden()
+  expect(fake.server.content(id, "plan.md")).toBe("# Plan\n")
+})
+
 test("a note with unsaved edits cannot be deleted until they are saved", { tag: "@private-draft" }, async ({ page, appErrors }) => {
   // A live note says it itself, and any other the plan.
   const problem = liveEverywhere ? "notes/plan.md has unsaved changes. Save or discard them first." : "notes/plan.md: It has unsaved edits. Save or discard them before deleting it."

@@ -20,8 +20,8 @@ import { loadWorkbench } from "@/features/workbench/load"
 import { projectHits, type SearchPassage } from "@/features/workbench/contentSearch"
 import { accountClient } from "@/lib/supabase/client"
 import { fileStoreFor, libraryFor, openLocalProject, useLibraryState, type ProjectAccount } from "./account"
-import { DeletedProjectPage } from "./DeletedProject"
-import { useProjectDownload } from "./DownloadProject"
+import { useProjectDownload } from "./useProjectDownload"
+import { LazyDeletedProjectPage } from "./LazyDeletedProject"
 import { LazyMembersDialog } from "./LazyMembersDialog"
 import { projectMenuEntries } from "./projectMenu"
 import { QuietPulls } from "./quietPulls"
@@ -331,7 +331,7 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
     [account.userId, asksFirst, library, projectId],
   )
 
-  if (deleted) return <DeletedProjectPage library={library} project={deleted} onLeave={() => navigate({ to: "/" })} />
+  if (deleted) return <LazyDeletedProjectPage library={library} project={deleted} onLeave={() => navigate({ to: "/" })} />
   if (opened === "missing") {
     return (
       <PanelPage>

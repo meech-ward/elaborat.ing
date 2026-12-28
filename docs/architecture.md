@@ -3009,10 +3009,11 @@ and if the code takes longer than 100 ms the router's pending component
 after the first paint too: the session check starts it (`loadClient` in
 `src/lib/supabase/client.ts`), and code that runs only once someone is signed
 in uses `loadedClient`. Settings' sections,
-the command palette's list, the comments panel, the members and move dialogs,
-the zip code, the home page's picture of the app and the style guide's
-component sections each load in chunks of their own, behind a loading line or
-a placeholder of their size. The app validates with `zod/mini`, which bundles
+the command palette's list, the comments panel, the members, move and delete
+dialogs, a project's download with the zip code, what stands in for a deleted
+project, the home page's picture of the app and the style guide's component
+sections each load in chunks of their own, behind a loading line or a
+placeholder of their size. The app validates with `zod/mini`, which bundles
 only the parts of Zod it uses. Code that loads later uses it too: full Zod
 anywhere in the app shares Zod's core with the first paint, which then carries
 the parts only full Zod uses. Where people see Zod's messages, the code passes

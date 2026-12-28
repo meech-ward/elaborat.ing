@@ -91,7 +91,7 @@ import {
 } from "./folderPreferences";
 import { fileToOpen, type TabFile } from "./tabs";
 import { LazyMoveDialog } from "./LazyMoveDialog";
-import { DeleteDialog } from "./DeleteDialog";
+import { LazyDeleteDialog } from "./LazyDeleteDialog";
 import { LazyDiagramView as DiagramView, LazyDrawingView as DrawingView } from "./LazyCanvasViews";
 import { FLOW_D2_EXAMPLE } from "@/features/structured/examples";
 import { useFileMoves } from "./useFileMoves";
@@ -1742,7 +1742,7 @@ export function WorkspaceWorkbench({
         plan={moves.plan} pending={moves.pending} error={moves.error} stale={moves.stale}
         onFolder={moves.changeFolder} onPreview={() => void moves.preview()}
         onCommit={() => void moves.commit()} onClose={moves.close} />}
-      {deletes.request && <DeleteDialog request={deletes.request} plan={deletes.plan} pending={deletes.pending} deleting={deletes.deleting}
+      {deletes.request && <LazyDeleteDialog request={deletes.request} plan={deletes.plan} pending={deletes.pending} deleting={deletes.deleting}
         error={deletes.error} stale={deletes.stale} onCommit={deletes.commit} onClose={deletes.close} />}
 
     </div>
