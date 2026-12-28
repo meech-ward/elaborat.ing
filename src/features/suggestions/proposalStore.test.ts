@@ -74,3 +74,42 @@ test("a character that cannot be stored is refused, and nothing changes", () => 
   expect(w.review.snapshot().suggestions).toMatchObject([{ expected: "😀", insert: "😁" }])
   w.end()
 })
+
+test("a word made bold in Rendered is one suggestion, also after undo and redo, and none when it is taken off again", () => {
+  const text = "First words.\n\nSecond **words** here.\n",
+    w = world(text),
+    shown = () => w.review.snapshot().suggestions.map(({ expected, insert }) => [expected, insert]),
+    put = (...changes: { from: number; to: number; insert: string }[]) => w.store.edit(changes, { origin: "rendered" })
+  put({ from: 0, to: 0, insert: "**" }, { from: 5, to: 5, insert: "**" })
+  expect(shown()).toEqual([["First", "**First**"]])
+  w.store.history("undo")
+  expect(shown()).toEqual([])
+  w.store.history("redo")
+  expect(shown()).toEqual([["First", "**First**"]])
+  expect(w.store.snapshot().text).toBe(text.replace("First", "**First**"))
+  put({ from: 0, to: 2, insert: "" }, { from: 7, to: 9, insert: "" })
+  expect(shown()).toEqual([])
+  expect(w.store.snapshot().text).toBe(text)
+  // Marks that are in the note are taken off as one, too.
+  const at = text.indexOf("**words**")
+  put({ from: at, to: at + 2, insert: "" }, { from: at + 7, to: at + 9, insert: "" })
+  expect(shown()).toEqual([["**words**", "words"]])
+  w.end()
+})
+
+test("changes of one edit stay apart across paragraphs, around another suggestion, and in Source", () => {
+  const text = "One two three four.\n\nFive six.\n"
+  const shown = (first: ((w: ReturnType<typeof world>) => void) | null, origin: "rendered" | "source", places: (text: string) => number[]) => {
+    const w = world(text)
+    first?.(w)
+    w.store.edit(places(w.store.snapshot().text).map((at) => ({ from: at, to: at, insert: "*" })), { origin })
+    const { suggestions } = w.review.snapshot()
+    w.end()
+    return suggestions.map(({ insert }) => insert)
+  }
+  const ends = (now: string) => [0, now.indexOf(" four")]
+  expect(shown(null, "rendered", (now) => [0, now.indexOf("Five")])).toEqual(["*", "*"])
+  expect(shown((w) => w.type("two", " and a half"), "rendered", ends)).toEqual(["*", " and a half", "*"])
+  expect(shown(null, "source", ends)).toEqual(["*", "*"])
+  expect(shown(null, "rendered", ends)).toEqual(["*One two three*"])
+})

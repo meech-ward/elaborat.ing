@@ -737,3 +737,18 @@ test("what someone writes in another person's suggestion is theirs, and they can
   expect(stored(note)).toEqual([["", " alpha omega"]])
   await context.close()
 })
+
+test("making a word bold is one suggestion, and so is taking that away", async ({ page }) => {
+  const note = await project(page, { content: NOTE.replace("Third", "**Third**") })
+  await open(page, note, "Rendered")
+  await isLive(note)
+  await suggest(page)
+  await rendered(page).getByText("Second paragraph.").dblclick({ position: { x: 12, y: 8 } })
+  await page.keyboard.press("ControlOrMeta+b")
+  await expect.poll(() => stored(note)).toEqual([["Second", "**Second**"]])
+  await rendered(page).getByText("Third").dblclick()
+  await page.keyboard.press("ControlOrMeta+b")
+  await expect.poll(() => stored(note)).toEqual([["Second", "**Second**"], ["**Third**", "Third"]])
+  await items(page).first().getByRole("button", { name: "Accept" }).click()
+  await expect.poll(() => shared(note)).toBe(NOTE.replace("Second", "**Second**").replace("Third", "**Third**"))
+})

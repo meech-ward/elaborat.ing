@@ -3,11 +3,29 @@ import { createLocalTextStore } from "@/features/collaboration/localTextStore"
 import type { StoreState } from "@/lib/documentStore"
 import { LIVE_SOURCE_LIMIT } from "../../../shared/live-note"
 import { splitsPair } from "../../../shared/sourceText"
-import { applyChanges, textChanges } from "../../../shared/text-merge"
+import { applyChanges, textChanges, type TextChange } from "../../../shared/text-merge"
 import type { LiveReviewSession } from "./liveSession"
+import { proposedRanges } from "./proposalPlaces"
 
 /** Another document than the note itself, whose identities count up from 1. */
 let documents = 0
+
+/**
+ * What one edit in Rendered did to a paragraph, as one change: a word made bold
+ * gets marks on both sides, and each alone would be a suggestion that nobody
+ * can judge. Another suggestion between two changes keeps them apart.
+ */
+function joined(changes: readonly TextChange[], text: string, taken: Iterable<{ from: number; to: number }>): TextChange[] {
+  const others = [...taken],
+    all: TextChange[] = []
+  for (const change of [...changes].sort((a, b) => a.from - b.from || a.to - b.to)) {
+    const last = all.at(-1)
+    if (last && !/\n[ \t]*\r?\n/.test(text.slice(last.to, change.from)) && !others.some(({ from, to }) => from <= change.from && last.to <= to))
+      all[all.length - 1] = { from: last.from, to: change.to, insert: last.insert + text.slice(last.to, change.from) + change.insert }
+    else all.push(change)
+  }
+  return all
+}
 
 /**
  * The text of a live note with its open suggestions in it, for the editors of
@@ -34,5 +52,10 @@ export function createProposalStore(review: Pick<LiveReviewSession, "snapshot" |
   const stop = review.subscribe((outside) => {
     if (outside.length) text.others(outside)
   })
-  return { ...text, dispose: stop }
+  return {
+    ...text,
+    edit: (changes, options) =>
+      text.edit(options.origin === "rendered" && changes.length > 1 ? joined(changes, text.snapshot().text, proposedRanges(review.snapshot().suggestions).values()) : changes, options),
+    dispose: stop,
+  }
 }
