@@ -44,7 +44,10 @@ export function difference(before: ReadonlyMap<string, Words>, after: ReadonlyMa
   return { written, removed: [...before.keys()].filter((id) => !after.has(id)) }
 }
 
-/** The stored review with what this person changed since `seen`. `waiting` has no place in the stored text, or is beside another suggestion. */
+/** A review holds this many, with and without a place in the note together (note_reviews.sql). */
+export const MOST = 256
+
+/** The stored review with what this person changed since `seen`. `waiting` has no place in the stored text, is beside another suggestion, or is one more than a review holds. */
 export function storedReview(
   seen: ReadonlyMap<string, Words>,
   local: Local,
@@ -68,7 +71,8 @@ export function storedReview(
   // New words for a stored suggestion take its place. When they have to wait, it stays as it is: others still see it.
   for (const item of [...placed.suggestions].sort((a, b) => Number(before.has(b.id)) - Number(before.has(a.id)))) {
     const others = suggestions.filter((other) => other.id !== item.id)
-    if (others.some((other) => item.from <= other.to && other.from <= item.to) || stored.displaced.some((other) => other.id === item.id))
+    if (others.some((other) => item.from <= other.to && other.from <= item.to) || stored.displaced.some((other) => other.id === item.id) ||
+      (!before.has(item.id) && others.length + stored.displaced.length >= MOST))
       waiting.push(items(local).get(item.id)!)
     else {
       const { sourceIds } = before.get(item.id) ?? {}

@@ -642,3 +642,38 @@ test("a comment on a word that others also use stays where it was when that word
   await expect(rendered(page)).not.toContainText("Write intro")
   await expect(marked(page)).toHaveCount(0)
 })
+
+test("with as many suggestions as a note holds, one more waits, and a reload still shows them all", async ({ page, appErrors }) => {
+  appErrors.expect("A note holds at most 256 suggestions.")
+  const many = 256
+  const content = `# Plan\n\n${Array.from({ length: many }, (_, index) => `Row ${index}.`).join("\n\n")}\n\nThe end.\n`
+  const note = await project(page, { content })
+  await open(page, note)
+  await isLive(note)
+  note.fake.server.share(note.id, somebodyElse.id, "commenter")
+  const suggestions = Array.from({ length: many }, (_, index) => {
+    const at = content.indexOf(`Row ${index}.`) + `Row ${index}.`.length
+    return { id: `many-${index}`, from: at, to: at, expected: "", insert: " more" }
+  })
+  await note.fake.reviews.call(somebodyElse.id, "save_note_review", {
+    project_id: note.id, file_id: keys(note).file_id, review_id: crypto.randomUUID(), expected_version: null,
+    base_version: note.fake.live.note(note.id, note.path).version, mutation_id: crypto.randomUUID(), payload: { base: content, suggestions },
+  })
+  note.fake.signal(note.id, note.fake.server.projects.get(note.id)!.revision)
+  await suggest(page)
+  await expect(items(page)).toHaveCount(many, { timeout: 15_000 })
+  await caretAfter(page, "Plan")
+  await page.keyboard.type(" mine")
+  const full = "A note holds at most 256 suggestions."
+  await expect(panel(page).getByRole("alert")).toContainText(full)
+  await page.reload()
+  await suggest(page)
+  await expect(items(page)).toHaveCount(many + 1, { timeout: 30_000 })
+  await expect(panel(page).getByRole("alert")).toContainText(full)
+  await expect(panel(page)).not.toContainText("too_big")
+  expect(stored(note)).toHaveLength(many)
+  // One goes, and there is room.
+  await items(page).filter({ hasText: somebodyElse.email }).first().getByRole("button", { name: "Decline" }).click()
+  await expect.poll(() => stored(note).map(([, insert]) => insert), { timeout: 20_000 }).toContain(" mine")
+  expect(stored(note)).toHaveLength(many)
+})

@@ -49,13 +49,25 @@ export const ReviewFields = {
 export const ReviewSchema = z.strictObject(ReviewFields);
 export const reviewByteLength = (text: string): number => new TextEncoder().encode(text).byteLength;
 
+/** Suggestions that cannot be stored. The message is for the person. */
+export class InvalidReview extends Error {}
+
+/** `parse`, with a sentence instead of the checker's own list of what is wrong. */
+export function parsedReview<T>(schema: z.ZodMiniType<T>, value: unknown): T {
+  const result = schema.safeParse(value);
+  if (result.success) return result.data;
+  throw new InvalidReview(result.error.issues.some(({ code, path }) => code === "too_big" && path.length === 1 && path[0] === "suggestions")
+    ? `A note holds at most ${MAX_REVIEW_SUGGESTIONS} suggestions.`
+    : "These suggestions are not in a form that a note can hold.");
+}
+
 /** Runs the same source and metadata boundary checks for portable files and browser recovery. */
 export function checkedReview(value: unknown): ReviewState {
-  const parsed = ReviewSchema.parse(value);
+  const parsed = parsedReview(ReviewSchema, value);
   validateReview(parsed);
   if (reviewByteLength(parsed.base) > MAX_REVIEW_SOURCE_BYTES ||
       reviewByteLength(proposedSource(parsed)) > MAX_REVIEW_SOURCE_BYTES ||
       [parsed.provenance?.base, parsed.provenance?.proposed].some(source => source !== undefined && reviewByteLength(source) > MAX_REVIEW_SOURCE_BYTES))
-    throw new Error("Review source is larger than 2 MiB.");
+    throw new InvalidReview("Review source is larger than 2 MiB.");
   return parsed;
 }

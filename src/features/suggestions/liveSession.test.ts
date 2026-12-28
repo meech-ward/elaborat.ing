@@ -9,6 +9,7 @@ import { SupabaseLiveReviewRemote } from "./liveRemote"
 import { items, type Decided, type ReviewRow } from "./liveReview"
 import { LiveReviewError, LiveReviewSession, type LiveReviewRemote, type LiveReviewSource } from "./liveSession"
 import { UnsentSuggestions, type Choice, type Unsent } from "./unsent"
+import { checkedReview } from "./validation"
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 /** For what a timer or a lock does, however slow the machine is. The test then says what is missing. */
@@ -939,4 +940,39 @@ test("accepting while live editing is off says so, and not that the person lost 
   await expect(remote.accept(w.review() as never, [id], crypto.randomUUID())).rejects.toMatchObject({ code: "off", message: expect.stringContaining("Live editing is off") })
   await expect(ada.session.accept(id)).rejects.toMatchObject({ code: "off" })
   expect(ada.session.snapshot().suggestions.map((item) => item.id)).toEqual([id])
+})
+test("one suggestion more than a note holds waits, while others' are still seen and decided", async () => {
+  const w = world(Array.from({ length: 260 }, (_, n) => `Row ${n}.\n`).join("\n")),
+    cat = new Person("cat", w),
+    ada = new Person("ada", w)
+  for (let n = 0; n < 256; n++) cat.suggest(`Row ${n}.`, `Line ${n}.`)
+  await cat.session.keep()
+  expect(w.review().payload.suggestions).toHaveLength(256)
+  const mine = ada.suggest("Row 258.", "Mine.")!
+  // The tab that stays open, and one opened after a reload.
+  for (let turn = 0; turn < 2; turn++) {
+    await ada.session.keep()
+    expect(ada.session.snapshot().suggestions).toHaveLength(257)
+    expect([...ada.session.snapshot().waiting]).toEqual([mine])
+    expect(ada.session.snapshot()).toMatchObject({ kept: false, safe: true, error: null })
+    if (!turn) ada.open()
+  }
+  expect(w.review().payload.suggestions).toHaveLength(256)
+  await ada.session.accept(ada.session.snapshot().suggestions[0]!.id)
+  expect(w.text()).toStartWith("Line 0.\n")
+  await ada.session.keep()
+  expect(w.review().payload.suggestions.map(({ id }) => id)).toContain(mine)
+  expect(ada.session.snapshot().kept).toBe(true)
+}, 60_000)
+test("suggestions that this device refuses to send are refused in a sentence", async () => {
+  const w = world(),
+    cat = new Person("cat", w),
+    many = Array.from({ length: 257 }, (_, n) => ({ id: `${n}`, from: n * 2, to: n * 2, expected: "", insert: "x" }))
+  cat.suggest("word3b", "three")
+  await cat.session.keep()
+  const remote = new SupabaseLiveReviewRemote({ saveAs: async (_id: string, _expected: number, _version: number, payload: unknown) => checkedReview(payload) } as never, {} as never)
+  await expect(remote.save({ id: w.review().id, expected: 1, baseVersion: 1, payload: { base: BASE, suggestions: many } })).rejects.toMatchObject({
+    code: "invalid",
+    message: "A note holds at most 256 suggestions.",
+  })
 })

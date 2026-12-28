@@ -8,7 +8,7 @@ import { RemoteMember } from "@/features/project-storage/remote"
 import type { StoreState } from "@/lib/documentStore"
 import { placeSuggestions, type Suggestion } from "../../../shared/suggestion-placement"
 import { liveReviewSource, NEEDS_CONNECTION, SupabaseLiveReviewRemote } from "./liveRemote"
-import { authorOf, items, type ReviewRow } from "./liveReview"
+import { authorOf, items, MOST, type ReviewRow } from "./liveReview"
 import { LiveReviewError, LiveReviewSession, type LiveReviewRemote, type LiveReviewSnapshot } from "./liveSession"
 import type { PortableReviewBundle } from "./portable"
 import { createProposalStore } from "./proposalStore"
@@ -19,8 +19,6 @@ import { UnsentSuggestions, type Choice } from "./unsent"
 export { LiveSuggestionsPanel } from "./LiveSuggestionsPanel"
 export { proposedRanges, toNote, toProposed } from "./proposalPlaces"
 
-/** A review holds this many, with and without a place in the note together (note_reviews.sql). */
-const MOST = 256
 /** How many suggestions at once are asked for when they were made. */
 const ASKED = 30
 /** Someone writing in a note with suggestions sees their places again this long after a change. */
