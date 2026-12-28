@@ -87,6 +87,10 @@ picture the text shows. An older app ignores `quiet` and fetches after each. Wit
 minute, each app fetched the project 2 times instead of 11 (14 requests instead
 of about 100).
 
+Stored suggestions have `quiet: "suggestions"`: the app then reads the suggestions
+of the note it shows and no file. While someone types them they are stored at most
+every 3 seconds, and what a closed note had left a second after it closed.
+
 On December 26, 2026, a simulated hour of three people writing without a break
 made 7 versions on a local database, and 6 with pauses. With agents, saves by
 hand, accepted suggestions and large deletions in between it made 29. Each version

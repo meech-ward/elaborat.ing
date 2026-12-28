@@ -142,8 +142,8 @@ export type FakeSupabase = {
   offline: boolean
   /** Set once the `delete-account` function has deleted the person's account. */
   accountDeleted: boolean
-  /** Push a change signal for a project over Realtime. `quiet`: nothing but typing is new. */
-  signal(projectId: string, revision: number, quiet?: boolean): void
+  /** Push a change signal for a project over Realtime. `quiet`: nothing but typing is new, or nothing but suggestions. */
+  signal(projectId: string, revision: number, quiet?: boolean | "suggestions"): void
   liveSignal(fileId: string, event?: string, payload?: object): void
   /** The Realtime topics the page has left, such as `realtime:project:<id>`. */
   left: string[]

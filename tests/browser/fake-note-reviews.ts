@@ -54,7 +54,7 @@ export class FakeNoteReviews {
     return projects
       .flatMap(([, { decisions }]) => decisions.filter(({ selected }) => selected.some((item) => item.id === id)))
       .slice(-1)
-      .map(({ actor, decision }) => ({ actor_id: actor, action: decision }))
+      .map(({ actor, decision, selected }) => ({ actor_id: actor, action: decision, selected }))
   }
 
   /** One project's reviews. */
@@ -76,11 +76,11 @@ export class FakeNoteReviews {
         return found && { id: found.id, path: found.path, version: found.version, content: found.content, kind: found.kind ?? "text" }
       },
       room: (fileId) => (file(fileId) ? liveNotesFor(server).find(id, fileId) : null),
-      revise: () => {
+      revise: (only) => {
         const { revision } = Object.assign(project()!, { revision: project()!.revision + 1 }),
           live = liveNotesFor(server)
         // The ordinary editor's tests signal by themselves when they want to.
-        if (live.enabled) setTimeout(() => live.pages.forEach((page) => page.signal(id, revision)))
+        if (live.enabled) setTimeout(() => live.pages.forEach((page) => page.signal(id, revision, only)))
       },
       put: (user, mutation, path, base, content) =>
         server.saveFor(user, id, mutation, [{ op: "put", path, base_version: base, content }]).status === "saved",

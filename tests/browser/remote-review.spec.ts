@@ -229,6 +229,27 @@ test("suggestions that arrive before the version they were made on do not say th
   await expect(sourceOf(page)).toContainText("paragraph 1.")
 })
 
+test("what someone else suggests shows up without loading the project's files again", { tag: "@ordinary-editor" }, async ({ page }) => {
+  const value = bundle(2)
+  const { fake, projectId, reviewId, url } = await seed(page, value)
+  const review = await open(page, url, 2)
+  const suggests = async (words: string) => {
+    const stored = fake.reviews.records.get(reviewId)!
+    await fake.reviews.call(person.id, "save_note_review", { project_id: projectId, file_id: stored.file_id,
+      review_id: reviewId, expected_version: stored.version, base_version: stored.base_version, mutation_id: crypto.randomUUID(),
+      payload: { ...stored.payload, suggestions: stored.payload.suggestions.map((item, index) => index ? { ...item, insert: words } : item) } })
+    fake.signal(projectId, fake.server.projects.get(projectId)!.revision, "suggestions")
+    await expect(review.getByText(words).first()).toBeVisible({ timeout: 10_000 })
+    await expect(sourceOf(page)).toContainText(words)
+  }
+  // The page does not know what else is in the first revision it hears of, so it looks.
+  await suggests("Suggested by someone else.")
+  const files: string[] = []
+  page.on("request", request => { if (/\/rpc\/list_projects|\/project_files\?/.test(request.url())) files.push(request.url()) })
+  await suggests("Said in other words.")
+  expect(files).toEqual([])
+})
+
 test("another editor's newer review prevents stale acceptance while preserving the open proposal for export", { tag: "@ordinary-editor" }, async ({ page, appErrors }) => {
   appErrors.expect("This review or its saved file changed. Export your review before reloading the shared version.")
   const value = bundle(2)

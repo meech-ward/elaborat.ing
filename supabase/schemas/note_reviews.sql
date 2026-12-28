@@ -507,7 +507,10 @@ begin
     update public.note_reviews r set suggestion_authors = authors, payload = save_note_review.payload, version = r.version + 1, updated_by = uid, updated_at = now()
       where r.id = review.id returning * into review;
   end if;
+  -- Someone who suggests stores every few seconds, and nobody has to pull the project's files for that (change_signals.sql).
+  perform set_config('app.quiet_save', 'suggestions', true);
   update public.projects set revision = revision + 1, updated_at = now() where id = p.id;
+  perform set_config('app.quiet_save', '', true);
   result := jsonb_build_object('review', to_jsonb(review));
   insert into public.note_review_decisions(project_id,review_id,mutation_id,actor_id,action,request_hash,result)
     values(p.id,review.id,mutation_id,uid,'save',request_hash,private.note_review_compact_result(result));

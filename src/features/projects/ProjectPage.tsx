@@ -151,7 +151,7 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
   // The project's comments, in memory while it is open. Its own writes are
   // marked as seen, so they do not come back as a change to pull.
   const [seenRevisions] = useState(() => new SeenRevisions())
-  const [reviewChanges] = useState(() => new Set<() => void>())
+  const [reviewChanges] = useState(() => new Set<(files: Promise<void>) => void>())
   const [comments] = useState(() =>
     account.local
       ? null
@@ -180,7 +180,7 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
   const listening = account.online && opened === "open" && !deleted && entry?.stopped !== "access-lost"
   useEffect(() => {
     if (!listening) return
-    const reviewsChanged = () => reviewChanges.forEach((listener) => listener())
+    const reviewsChanged = (files = Promise.resolve()) => reviewChanges.forEach((listener) => listener(files))
     const refreshDiscussion = () => {
       reviewsChanged()
       comments?.store.refresh()
@@ -196,11 +196,11 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
       accountClient(account.userId),
       projectId,
       0,
-      (revision, typing) => {
-        // Nothing but typing in live notes: no comment, no suggestion, no agent's change, and who shows the note has it.
-        if (typing) return quietPulls.heard()
-        void syncNow()
-        reviewsChanged()
+      (revision, only) => {
+        // Who shows the note has what others type in it.
+        if (only === "typing") return quietPulls.heard()
+        if (only === "suggestions") return reviewsChanged()
+        reviewsChanged(syncNow())
         comments?.store.changed(revision)
         agentChanges?.changed()
         agentFollow?.changed()
@@ -244,7 +244,7 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
         subscribeSync: (listener) => library.subscribeFiles(projectId, listener),
         catchUp: () => quietPulls.now(),
         beforeRead: (path, signal) => library.requestFile(projectId, path, signal ? AbortSignal.any([signal, projectRequests.controller.signal]) : projectRequests.controller.signal),
-      }), account.local ? {} : { sharedReviews: { userId: account.userId, commenter, refresh: async () => { await syncNow() }, subscribe: (listener: () => void) => {
+      }), account.local ? {} : { sharedReviews: { userId: account.userId, commenter, refresh: async () => { await syncNow() }, subscribe: (listener: (files: Promise<void>) => void) => {
         reviewChanges.add(listener)
         return () => reviewChanges.delete(listener)
       } } }),

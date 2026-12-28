@@ -339,10 +339,13 @@ export function WorkspaceSession({
     reload();
     // A save publishes draft, file and sync notifications for the same change.
     // One refresh serves the burst while an explicit focus/online read stays immediate.
-    const unsubscribe = client.subscribe(change => {
-      if (change !== "files" || refreshTimer !== undefined || reads.signal.aborted) return;
+    const reloadSoon = () => {
+      if (refreshTimer !== undefined || reads.signal.aborted) return;
       refreshTimer = setTimeout(() => { refreshTimer = undefined; reload(); }, 150);
-    });
+    };
+    const unsubscribe = client.subscribe(change => { if (change === "files") reloadSoon(); });
+    // Suggestions can come with a new version of the note, and are about that one.
+    const stopReviews = client.sharedReviews.subscribe?.(files => { void files.then(reloadSoon); });
     window.addEventListener("beforeunload", pause);
     document.addEventListener("visibilitychange", visibility);
     window.addEventListener("pagehide", pause);
@@ -352,6 +355,7 @@ export function WorkspaceSession({
     return () => {
       pause();
       unsubscribe();
+      stopReviews?.();
       window.removeEventListener("beforeunload", pause);
       document.removeEventListener("visibilitychange", visibility);
       window.removeEventListener("pagehide", pause);

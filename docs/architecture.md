@@ -787,7 +787,9 @@ approach. Postgres Changes is not used: it delivers DELETE events to every
 subscriber regardless of RLS. When a project's revision goes up, a trigger
 sends `{ "revision": n }` as the event `changed` on `project:<id>`. Anyone who
 can read the project may receive it, and no client may send. Devices then
-fetch the changes through reads that check access every time.
+fetch the changes through reads that check access every time. `quiet` is added
+when nothing is new but typing in live notes, or suggestions on a note, so that
+nobody fetches the whole project for those ([Live notes](live-notes.md)).
 
 **Decision: background saves preserve the reader's place.** An incoming saved
 copy updates an open note in place. Rendered and Source views anchor the visible
