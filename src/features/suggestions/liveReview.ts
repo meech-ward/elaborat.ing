@@ -1,6 +1,6 @@
 // One person's open review of a live note, as plain data. No I/O.
 import { placeSuggestions, withoutPlace, type Displaced, type Suggestion } from "../../../shared/suggestion-placement"
-import { mergeText } from "../../../shared/text-merge"
+import { mergeText, textChanges } from "../../../shared/text-merge"
 import type { ReviewProvenance } from "./review"
 
 /** The stored review: a row of `note_reviews`, as far as this needs it. */
@@ -47,7 +47,23 @@ export function difference(before: ReadonlyMap<string, Words>, after: ReadonlyMa
 /** A review holds this many, with and without a place in the note together (note_reviews.sql). */
 export const MOST = 256
 
-/** The stored review with what this person changed since `seen`. `waiting` has no place in the stored text, is beside another suggestion, or is one more than a review holds. */
+/**
+ * Where `text` has words that `stored` does not: typed a moment ago, or in a
+ * private draft. An addition right beside them has the same place in `stored`
+ * as they will have, and could end up on their other side.
+ */
+function besideNew(stored: string, text: string): (item: Suggestion) => boolean {
+  if (stored === text) return () => false
+  let shift = 0
+  const added = textChanges(stored, text).flatMap(({ from, to, insert }) => {
+    const at = from + shift
+    shift += insert.length - (to - from)
+    return insert ? [{ from: at, to: at + insert.length }] : []
+  })
+  return ({ from, to }) => from === to && added.some((words) => words.from <= from && from <= words.to)
+}
+
+/** The stored review with what this person changed since `seen`. `waiting` has no place in the stored text, is beside another suggestion or words that are not saved, or is one more than a review holds. */
 export function storedReview(
   seen: ReadonlyMap<string, Words>,
   local: Local,
@@ -67,12 +83,14 @@ export function storedReview(
   const gone = new Set(removed),
     before = new Map(stored.payload.suggestions.map((item) => [item.id, item])),
     waiting: Item[] = [...held, ...written.filter((item) => placed.displaced.some((lost) => lost.id === item.id))]
+  const unsaved = besideNew(stored.payload.base, local.base)
+  const early = new Set(local.suggestions.filter((item) => !before.has(item.id) && unsaved(item)).map(({ id }) => id))
   let suggestions = stored.payload.suggestions.filter((item) => !gone.has(item.id))
   // New words for a stored suggestion take its place. When they have to wait, it stays as it is: others still see it.
   for (const item of [...placed.suggestions].sort((a, b) => Number(before.has(b.id)) - Number(before.has(a.id)))) {
     const others = suggestions.filter((other) => other.id !== item.id)
     if (others.some((other) => item.from <= other.to && other.from <= item.to) || stored.displaced.some((other) => other.id === item.id) ||
-      (!before.has(item.id) && others.length + stored.displaced.length >= MOST))
+      early.has(item.id) || (!before.has(item.id) && others.length + stored.displaced.length >= MOST))
       waiting.push(items(local).get(item.id)!)
     else {
       const { sourceIds } = before.get(item.id) ?? {}

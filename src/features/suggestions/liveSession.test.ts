@@ -976,3 +976,22 @@ test("suggestions that this device refuses to send are refused in a sentence", a
     message: "A note holds at most 256 suggestions.",
   })
 })
+test("a suggestion behind words of one's own private draft keeps its place when both are in the note", async () => {
+  const w = world("First paragraph.\n\nSecond paragraph.\n"),
+    ada = new Person("ada", w)
+  // Only on her screen until she saves.
+  ada.screen = "First paragraph.\n\nSecond paragraph. private tail\n"
+  ada.session.start()
+  const at = ada.session.snapshot().proposed.indexOf(" private tail") + " private tail".length
+  ada.session.applyPatches(ada.session.snapshot().revision, [{ from: at, to: at, expected: "", insert: " and suggested" }])
+  const [{ id }] = ada.session.snapshot().suggestions
+  await ada.session.keep()
+  expect([...ada.session.snapshot().waiting]).toEqual([id])
+  expect(ada.session.snapshot().proposed).toBe("First paragraph.\n\nSecond paragraph. private tail and suggested\n")
+  await w.add("ada", "Second paragraph.", " private tail")
+  w.db.saveLive()
+  await ada.session.keep()
+  expect(ada.session.snapshot()).toMatchObject({ kept: true })
+  await ada.session.accept(id)
+  expect(w.text()).toBe("First paragraph.\n\nSecond paragraph. private tail and suggested\n")
+})

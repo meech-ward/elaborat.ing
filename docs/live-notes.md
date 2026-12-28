@@ -361,6 +361,10 @@ review in the project, so it goes on where the other left it.
   at once asks first. Without a connection a choice is kept and sent later. When
   someone else decided first, it says who. Suggestions whose own words were
   changed are listed apart, to copy or decline.
+- **What waits** is only on this device until it can be stored, and says so: a
+  suggestion on words, or right beside words, that are not saved yet (a private
+  draft waits for **Save**), one for words that another suggestion changes, and
+  one more than the 256 a note holds. Nobody can accept it before that.
 - **In the text** suggested words have a green wash and a line under them, with
   the person's name on hover. Removed words are struck through in the panel only.
   Whoever writes sees the words a suggestion would replace marked the same way,
