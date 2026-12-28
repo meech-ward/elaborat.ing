@@ -112,6 +112,17 @@ export function whoChanged(before: string, steps: readonly Step[], runs: readonl
         at = end
       }
     }
+    // Which of two equal pieces is the new one is a guess of the comparison. One that was there before belongs with the words beside it.
+    words.forEach((part, index) => {
+      if (part.by) return
+      const text = after.slice(part.from, part.to)
+      let first = index,
+        last = index
+      while (words[first - 1]?.step === part.step) first--
+      while (words[last + 1]?.step === part.step) last++
+      const either = !text.trim() || (first === index && after.startsWith(text, words[last].to)) || (last === index && after.slice(0, words[first].from).endsWith(text))
+      if (either) part.by = [words[index - 1], ...words.slice(index)].find((other) => other?.by && other.step === part.step)?.by
+    })
     // Whoever wrote something in the place of words took them out.
     const instead = ({ step }: Part) => {
         const there = words.filter((part) => part.step === step && /\S/.test(after.slice(part.from, part.to)))

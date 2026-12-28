@@ -36,6 +36,24 @@ test("several people in one version are named as it is known", () => {
   expect(listed("One two.\n", [step("One.\n", "me", ana), step("One. More of it.\n", ben)]).list).toEqual(["Ben: -two +More of it."])
 })
 
+test("an equal character that was there before belongs with the words beside it", () => {
+  const before = "# Plan\n\nOne.\n",
+    after = "# Plan\n\nMine.\n\nOne.\n"
+  // The comparison takes other line ends for the new ones than the person typed.
+  for (const from of [6, 7, 8])
+    expect(listed(before, [step(after, "me", ana)], [{ from: 0, to: from, by: undefined }, { from, to: from + 7, by: "me" }, { from: from + 7, to: after.length, by: undefined }]).list).toEqual([])
+})
+
+test("a word that ends like the one typed after it is not that writer's", () => {
+  const before = "One two.\n",
+    first = "One cat5zz two.\n",
+    after = "One cat5zz ada10zz two.\n",
+    from = after.indexOf(" ada10")
+  const { list } = listed(before, [step(first, "me", ana), step(after, "me", ben)], [{ from: 0, to: from, by: undefined }, { from, to: from + 8, by: "me" }, { from: from + 8, to: after.length, by: undefined }])
+  expect(list).toHaveLength(1)
+  expect(list[0]).toStartWith("You or Ana: +cat5")
+})
+
 test("a version that brought another back is one change with its name", () => {
   expect(listed("One.\n\nTwo.\n", [{ ...step("Old.\n\nText.\n", ana), label: "Restored version 2" }]).list).toEqual(["Ana: Restored version 2"])
 })
