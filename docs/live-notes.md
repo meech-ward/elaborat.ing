@@ -360,14 +360,20 @@ is not live, a local project, a drawing and a diagram show none of it.
   or began to write, at most once in 10 seconds.
 - **What changed since the person last looked** (`changes.ts`, `sinceLooked.ts`):
   one entry for each passage that others changed, with who, when, and the words
-  that went and came. Their own edits are never in it, from any device. "Looked"
+  that went and came. Their own edits are not in it, from any device. "Looked"
   is when the note was on screen for 3 seconds or more and was then left, or was
   hidden for 30 seconds, or when they press Mark as seen. The first visit on a
   device starts with an empty list. It is kept in the library's own database on
   this device, for each account and note, and stored in the same transaction as the
   copy of the note (`accompany` in `journal.ts`). If the copy were ahead of the list
   after a reload, the server would not send that part again and nobody could say
-  whose it was. A restored version, an undone one and a
+  whose it was. Who changed something while the note was closed comes from three
+  places (`whoChanged.ts`): the live text knows who wrote what stands in it, the
+  changes that are still there one by one name their writer, and for the rest the
+  app loads the versions in between with their authors. The live text does not say
+  who took words out. When several people wrote in one version, or nothing was
+  saved yet, and someone took out words with nothing in their place, the list says
+  "You or Ana" and does not guess. A restored version, an undone one and a
   change of most of the note are one entry with the number of lines.
 - **With changes taken in by hand** the same list has what waits, and Take in
   changes. That never sends the person's own draft.

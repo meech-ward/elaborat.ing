@@ -70,7 +70,11 @@ export type SharedEvent = {
   operations: readonly LiveOperation[]
   writers: readonly LiveWriter[] | null
   doc: Y.Doc
+  /** Another document took the place of the known one. */
+  again: boolean
 }
+/** The shared document at one moment, and which versions and changes are in it. */
+export type SharedState = { doc: Y.Doc; room: Omit<KnownRoom, "snapshot">; waiting: LiveRoom | null }
 
 export class LiveSession {
   /**
@@ -246,7 +250,7 @@ export class LiveSession {
   private share(about: Partial<SharedEvent> & { sequence: number }, changes = this.arrived) {
     this.arrived = []
     if (!this.sharedListeners.size) return
-    const event = { text: textOf(this.server), changes, own: false, operations: [], writers: null, doc: this.server, ...about }
+    const event = { text: textOf(this.server), changes, own: false, operations: [], writers: null, doc: this.server, again: false, ...about }
     for (const listener of [...this.sharedListeners]) listener(event)
   }
   /** Where an offset of the shared text is in the text on screen: beside the same words. */
@@ -267,9 +271,12 @@ export class LiveSession {
   serverText() {
     return this.ahead?.room ? textOf(hydrateLiveRoom(this.ahead.room)) : textOf(this.server)
   }
-  /** The shared document of this device, without one that waits to replace it. Only for reading. */
-  get shared() {
-    return this.server
+  /** The newest document that this device has. With `waiting` it is one that has not replaced the known one yet. Only for reading. */
+  newest(): SharedState {
+    const waiting = this.incoming ? (this.ahead?.room ?? null) : null
+    if (!waiting) return { doc: this.server, room: this.known, waiting }
+    const { session_id: session, seed_version, sequence, saved_version, saved_sequence } = waiting
+    return { doc: hydrateLiveRoom(waiting), room: { session, seed_version, sequence, saved_version, saved_sequence }, waiting }
   }
   sharedText() {
     return textOf(this.server)
@@ -571,7 +578,7 @@ export class LiveSession {
       saved_version: room.saved_version,
       saved_sequence: room.saved_sequence,
     })
-    this.share({ sequence: room.sequence, operations: room.operations, writers: room.writers }, textChanges(shared, textOf(next)))
+    this.share({ sequence: room.sequence, operations: room.operations, writers: room.writers, again: true }, textChanges(shared, textOf(next)))
     for (const listener of [...this.replacedListeners]) listener()
     if (before !== text) this.tell({ before, text, changes: textChanges(before, text), remote: true })
     await this.store(() => this.journal.replace(this.document(), this.unsent, null))

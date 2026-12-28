@@ -6,8 +6,11 @@
  */
 import { applyChanges, textChanges, type TextChange } from "../../../shared/text-merge"
 
-/** Someone who wrote in the note. `name` is as it is shown: "Ana", or "Claude, for Ana". */
-export type Author = { key: string; name: string; short: string }
+/**
+ * Someone who wrote in the note. `name` is as it is shown: "Ana", or "Claude,
+ * for Ana". `unsure`: it was one of several, and the name says "You or Ana".
+ */
+export type Author = { key: string; name: string; short: string; unsure?: true }
 /** `me`, someone else, or null when nobody can tell any more. */
 export type By = Author | "me" | null
 /** `now.slice(from, to)` stands where `removed` stood. */
@@ -181,7 +184,9 @@ export class Unseen {
       } else found.push({ ...place, hunks: [hunk] })
     }
     const authors = (hunks: Hunk[]) => {
-      const all = hunks.flatMap(({ by }) => by)
+      const everyone = hunks.flatMap(({ by }) => by),
+        known = everyone.filter(({ unsure }) => !unsure),
+        all = known.length ? known : everyone
       return all.filter((author, index) => all.findIndex(({ key }) => key === author.key) === index)
     }
     const about = (hunks: Hunk[]) => ({ id: hunks[0].id, by: authors(hunks), at: Math.max(...hunks.map(({ at }) => at)), waiting: hunks.some(({ waiting }) => waiting) })

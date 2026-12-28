@@ -6,12 +6,13 @@
  */
 import * as Y from "yjs"
 import type { LiveOperation, LiveWriter } from "../../../shared/live-note"
-import { textChanges, type TextChange } from "../../../shared/text-merge"
+import type { TextChange } from "../../../shared/text-merge"
 import type { LiveChanges, LiveLooking } from "./binding"
 import type { Beside } from "./journal"
 import { personKey, personLabel } from "./people"
-import type { LiveSession, SharedEvent } from "./session"
-import { Unseen, wholeLabel, type Arrived, type Author, type By, type Hunk } from "./sinceLooked"
+import type { LiveSession, SharedEvent, SharedState } from "./session"
+import { Unseen, wholeLabel, type Arrived, type Hunk } from "./sinceLooked"
+import { distinct, move, stepsBetween, whoChanged, type Known, type Moved, type Run, type Step, type Versions } from "./whoChanged"
 
 const LOOKED_AFTER = 3_000
 const AWAY_AFTER = 30_000
@@ -19,11 +20,15 @@ const SHOW_AFTER = 250
 const KEEP_AFTER = 2_000
 
 type Kept = { text: string; hunks: Hunk[] }
-/** `away`: what the list is when the person does not come back soon after `leftAt`. */
-type Remembered = Kept & { lookedAt: number; away?: Kept & { leftAt: number } }
+/** Which text of the note a list is about: it has this version in it, and the changes of this live document up to `sequence`. */
+type Place = { version: number; session: string | null; sequence: number }
+/** `away`: what the list is when the person does not come back soon after `leftAt`. Lists of an earlier build have no `place`. */
+type Remembered = Kept & { lookedAt: number; place?: Place; away?: Kept & { leftAt: number } }
+/** Who wrote in one live document, as far as this device was told. */
+type Told = { writers: Map<number, Known>; log: { sequence: number; by: Known; at: number; label?: string }[] }
 /** `accompany`: whenever the copy of the note is stored, the list is stored with it. */
 export type ChangesMemory = { recall(): Promise<unknown>; keep(beside: Beside): Promise<void>; accompany(beside: Beside): void }
-type Writer = Pick<LiveWriter, "actor_id" | "actor_name" | "via_agent" | "agent_name">
+export type Writer = Pick<LiveWriter, "actor_id" | "actor_name" | "via_agent" | "agent_name">
 export type ChangesClock = { now(): number; after(ms: number, work: () => void): () => void }
 const browserClock: ChangesClock = {
   now: () => Date.now(),
@@ -53,9 +58,12 @@ export class Changes {
   private readonly listeners = new Set<() => void>()
   private readonly timers = new Map<string, () => void>()
   private readonly stops: (() => void)[]
-  /** Whose text each writer of the shared document is, and who changed it when. */
-  private readonly writers = new Map<number, By>()
-  private readonly log: { sequence: number; by: By }[] = []
+  private told: Told = { writers: new Map(), log: [] }
+  /** The text that the list is about, or that the one in `held` is. */
+  private where: Place | null = null
+  /** The versions from there up to another place. Null when they could not be loaded. */
+  private between: { upTo: Place; steps: Step[] | null } | null = null
+  private asking = false
   private closed = false
   private memorised = Promise.resolve()
 
@@ -63,6 +71,7 @@ export class Changes {
     private readonly session: LiveSession,
     private readonly me: string,
     private readonly memory: ChangesMemory,
+    private readonly versions: Versions<Writer>,
     private readonly clock: ChangesClock = browserClock,
   ) {
     this.stops = [session.onShared((event) => (this.unseen ? this.arrived(event) : void this.early.push(event)))]
@@ -74,25 +83,55 @@ export class Changes {
         list = kept && (kept.away && now - kept.away.leftAt >= AWAY_AFTER ? kept.away : kept)
       this.first = !kept && !session.answered
       this.lookedAt = kept ? (list === kept.away ? kept.away.leftAt : kept.lookedAt) : now
-      this.unseen = new Unseen(text)
+      this.where = kept?.place ?? null
+      const away = list === kept ? kept?.away : undefined,
+        // Then what arrived meanwhile is known change by change.
+        same = list?.text === text
+      this.unseen = new Unseen(text, same ? list?.hunks : [])
+      if (same && away) this.leftBefore(new Unseen(away.text, away.hunks), away.leftAt)
       for (const event of this.early.splice(0)) this.arrived(event)
-      const held = list && { list, away: list === kept ? kept.away : undefined }
-      if (held && list.text !== session.sharedText() && !session.answered) this.held = held
-      else if (held) this.bringBack(held)
-      else if (!this.first) this.unseen = new Unseen(session.sharedText())
+      if (list && !same) {
+        this.held = { list, away }
+        this.away = null
+        if (list.text === session.sharedText()) this.bringBack()
+      } else if (!list && !this.first) this.unseen = new Unseen(session.sharedText())
       this.settled()
       this.touched()
       void this.remember()
     })
   }
 
-  private bringBack({ list, away }: NonNullable<Changes["held"]>) {
+  /** The list from before, brought to the newest text. False while the versions between them are being loaded. */
+  private bringBack(): boolean {
+    if (!this.held) return true
+    const { list, away } = this.held,
+      moved = this.moved(list.text, this.session.newest())
+    if (!moved) return false
+    const back = ({ text, hunks }: Kept) => {
+      const unseen = new Unseen(text, hunks)
+      move(unseen, moved, this.session.mode === "manual")
+      return unseen
+    }
     this.held = null
-    this.unseen = this.brought(list)
-    if (!away) return
-    // The page was loaded again a moment after it went away. They may not come back to it.
-    this.away = { unseen: this.brought(away), at: away.leftAt }
-    this.at("away", away.leftAt + AWAY_AFTER - this.clock.now(), () => this.leave())
+    this.unseen = back(list)
+    if (!away) return true
+    this.leftBefore(back(away), away.leftAt)
+    return true
+  }
+  /** The page was loaded again a moment after it went away. They may not come back to it. */
+  private leftBefore(unseen: Unseen, at: number) {
+    // They are here again already.
+    if (this.place === "here" && this.since - at < AWAY_AFTER) return
+    this.away = { unseen, at }
+    this.at("away", at + AWAY_AFTER - this.clock.now(), () => this.leave())
+  }
+  /** The list waits as it is, until it can be told who changed what since. */
+  private hold(text: string) {
+    const { unseen, away } = this
+    if (!unseen || this.held) return
+    this.held = { list: { text: unseen.text, hunks: unseen.hunks }, away: away ? { text: away.unseen.text, hunks: away.unseen.hunks, leftAt: away.at } : undefined }
+    this.unseen = new Unseen(text)
+    this.away = null
   }
 
   snapshot = () => this.value
@@ -122,28 +161,35 @@ export class Changes {
   }
   /** The server has answered, or what waited was taken in, or the mode is another. */
   settled() {
-    const { answered, incoming, mode } = this.session,
-      state = `${answered} ${incoming} ${mode}`
-    if (!this.unseen || !answered || state === this.state) return
-    this.state = state
-    if (this.held) this.bringBack(this.held)
-    if (this.first) {
-      this.first = false
-      this.unseen = new Unseen(this.session.sharedText())
-      this.lookedAt = this.clock.now()
-    }
-    for (const list of [this.unseen, this.away?.unseen]) {
-      if (!list) continue
-      if (!this.session.incoming) list.takenIn()
-      // What waits is another document, or this device has no record of it.
-      else if (list.text !== this.session.serverText()) this.put(list, this.session.serverText(), true)
-      else if (!list.hunks.some(({ waiting }) => waiting)) {
-        const known = new Unseen(this.session.takenText())
-        this.put(known, list.text, true)
-        list.hunks = known.hunks
+    const { answered, incoming, mode } = this.session
+    if (!this.unseen || !answered || this.asking) return
+    const newest = this.session.newest(),
+      { session, sequence, saved_version: version } = newest.room,
+      state = `${incoming} ${mode} ${newest.waiting ? `${session} ${sequence}` : ""}`
+    if (this.held || state !== this.state) {
+      // What waits can be another document.
+      if (newest.waiting && !this.first && this.unseen.text !== this.session.serverText()) this.hold(this.unseen.text)
+      if (!this.bringBack()) return
+      this.state = state
+      if (this.first) {
+        this.first = false
+        this.unseen = new Unseen(this.session.sharedText())
+        this.lookedAt = this.clock.now()
       }
+      for (const list of [this.unseen, this.away?.unseen]) {
+        if (!list) continue
+        if (!incoming) list.takenIn()
+        // This device has no record of what waits.
+        else if (!list.hunks.some(({ waiting }) => waiting)) {
+          const known = new Unseen(this.session.takenText())
+          move(known, whoChanged(known.text, [{ text: list.text, who: distinct(this.told.log.map(({ by }) => by)), at: this.clock.now(), label: "" }], this.runs(newest)), true)
+          list.hunks = known.hunks
+        }
+      }
+      this.touched()
     }
-    this.touched()
+    this.where = { version, session, sequence }
+    this.between = null
   }
   /** Mark as seen. */
   seen() {
@@ -205,93 +251,78 @@ export class Changes {
   private arrived(event: SharedEvent) {
     const { unseen } = this
     if (!unseen) return
-    const { text, changes, sequence, own, operations, writers } = event
-    for (const writer of writers ?? []) for (const client of writer.client_ids) this.writers.set(client, this.authorOf(writer))
-    for (const operation of operations) {
-      const by = this.authorOf(operation)
-      if (operation.update) for (const client of Y.parseUpdateMeta(bytes(operation.update)).to.keys()) this.writers.set(client, by)
-      if (!this.log.some((entry) => entry.sequence === operation.sequence)) this.log.push({ sequence: operation.sequence, by })
-    }
-    if (own) this.log.push({ sequence, by: "me" })
+    const { text, changes, sequence, own, operations, writers, again } = event
+    if (again) this.told = { writers: new Map(), log: [] }
+    this.learn(this.told, operations, writers)
+    if (own) this.told.log.push({ sequence, by: "me", at: this.clock.now() })
     if (!changes.length) return
     const before = unseen.text,
-      [operation] = operations,
-      at = operation ? Math.max(...operations.map(({ created_at }) => Date.parse(created_at) || 0)) || this.clock.now() : this.clock.now()
-    for (const list of [unseen, this.away?.unseen]) {
-      if (!list) continue
-      // One edit is one person's. A whole document has the edits of many.
-      if (own || (!writers && operation)) {
-        const by = own ? "me" : this.authorOf(operation)
-        list.apply(changes, text, { by, at, ...this.kind(before, changes, operation) })
-      } else this.put(list, text, this.session.mode === "manual", at, operations)
+      [operation] = operations
+    // One edit is one person's. A whole document has the edits of many.
+    if (own || (!writers && operation)) {
+      const by = own ? "me" : this.authorOf(operation),
+        at = operation ? Math.max(...operations.map(({ created_at }) => Date.parse(created_at) || 0)) || this.clock.now() : this.clock.now()
+      for (const list of [unseen, this.away?.unseen]) list?.apply(changes, text, { by, at, ...this.kind(before, changes, operation) })
+      this.touched()
+    } else {
+      this.hold(text)
+      // The rest of the same answer comes first.
+      queueMicrotask(() => this.settled())
     }
-    this.touched()
+  }
+  private learn({ writers, log }: Told, operations: readonly LiveOperation[], all: readonly LiveWriter[] | null) {
+    for (const writer of all ?? []) for (const client of writer.client_ids) writers.set(client, this.authorOf(writer))
+    for (const operation of operations) {
+      const by = this.authorOf(operation)
+      if (operation.update) for (const client of Y.parseUpdateMeta(bytes(operation.update)).to.keys()) writers.set(client, by)
+      if (!log.some((entry) => entry.sequence === operation.sequence)) log.push({ sequence: operation.sequence, by, at: Date.parse(operation.created_at) || this.clock.now(), label: operation.label })
+    }
   }
   private kind(before: string, changes: readonly TextChange[], operation: LiveOperation | undefined): Pick<Arrived, "whole" | "waiting"> {
     const whole = operation && wholeLabel(before, changes, operation.label)
     return { ...(whole ? { whole } : {}), ...(this.session.mode === "manual" ? { waiting: true } : {}) }
   }
-  /** A list from another time, brought to the shared text as it is now. */
-  private brought({ text, hunks }: Kept): Unseen {
-    const list = new Unseen(text, hunks),
-      now = this.session.sharedText()
-    if (text !== now) this.put(list, now, this.session.mode === "manual")
-    if (!this.session.incoming && this.session.answered) list.takenIn()
-    return list
-  }
-  /** Changes that did not come one by one. The shared document knows who wrote the words in it. */
-  private put(list: Unseen, after: string, waiting: boolean, at = this.clock.now(), operations: readonly LiveOperation[] = []) {
-    const before = list.text,
-      changes = textChanges(before, after),
-      whole = wholeLabel(before, changes, operations.length === 1 ? operations[0].label : ""),
-      authors = operations.length ? operations.map((operation) => this.authorOf(operation)) : this.log.map(({ by }) => by),
-      key = (by: By | undefined) => (by && by !== "me" ? by.key : by),
-      // Nobody can say who took words out, unless one person did everything.
-      only: By = authors.length && authors.every((by) => key(by) === key(authors[0])) ? authors[0] : null,
-      runs = after === this.session.sharedText() ? this.runs() : [{ from: 0, to: after.length, by: only }]
-    const theirs: { change: TextChange; by: Author | null }[] = [],
-      // In the text with the others' changes.
-      mine: TextChange[] = []
-    let shift = 0,
-      moved = 0
-    for (const { from, to, insert } of changes) {
-      const start = from + shift,
-        own: { after: number; words: string }[] = []
-      let words = "",
-        by: Author | null | undefined
-      for (const run of runs) {
-        const piece = after.slice(Math.max(run.from, start), Math.max(start, Math.min(run.to, start + insert.length))),
-          writer = run.by ?? only
-        if (!piece || run.to <= start) continue
-        if (writer === "me") own.push({ after: words.length, words: piece })
-        else {
-          words += piece
-          by ??= writer
-        }
-      }
-      if (!words && (own.length || only === "me")) mine.push({ from: from + moved, to: to + moved, insert: own.map((one) => one.words).join("") })
-      else {
-        theirs.push({ change: { from, to, insert: words }, by: by ?? (only === "me" ? null : only) })
-        for (const one of own) mine.push({ from: from + moved + one.after, to: from + moved + one.after, insert: one.words })
-        moved += words.length - (to - from)
-      }
-      shift += insert.length - (to - from)
+  /** Whose the changes from `before` to the newest text are, or null while the versions between them are being loaded. */
+  private moved(before: string, newest: SharedState): Moved | null {
+    const { where } = this,
+      { room } = newest,
+      told = newest.waiting ? { writers: new Map(), log: [] } : this.told
+    if (newest.waiting) this.learn(told, newest.waiting.operations, newest.waiting.writers)
+    const text = textOf(newest.doc),
+      runs = this.runs(newest, told)
+    const typed = (from: number | null): Step => {
+      const last = from === null ? [] : told.log.filter(({ sequence }) => sequence > from),
+        all = from !== null && last.length >= room.sequence - from,
+        // Whoever only took words out is no writer in the document, and that can be this person on another device.
+        who = from === null ? [] : distinct([...last.map(({ by }) => by), ...(all ? [] : (["me", ...told.writers.values()] as const))])
+      return { text, who, partly: !all, at: Math.max(0, ...last.map(({ at }) => at)) || this.clock.now(), label: last.length === 1 ? (last[0].label ?? "") : "" }
     }
-    // Last first, so that every place is still right, and each with the name of its writer.
-    let text = before
-    for (const { change, by } of theirs.reverse()) {
-      text = text.slice(0, change.from) + change.insert + text.slice(change.to)
-      list.apply([change], text, { by, at, ...(whole ? { whole } : {}), ...(waiting ? { waiting } : {}) })
-    }
-    list.apply(mine, after, { by: "me", at })
+    // An earlier build did not store which text its list was about.
+    const known = !where ? 0 : where.session === room.session ? where.sequence : where.version === room.seed_version ? 0 : where.version >= room.saved_version ? room.saved_sequence : null
+    const moved = whoChanged(before, [typed(known)], runs)
+    if (moved.sure || !where || where.version >= room.saved_version) return moved
+    const { between } = this
+    if (between) return between.steps ? whoChanged(before, [...between.steps, typed(between.upTo.session === room.session ? between.upTo.sequence : null)], runs) : moved
+    this.asking = true
+    const upTo = { version: room.saved_version, session: room.session, sequence: room.saved_sequence }
+    void stepsBetween(this.versions, (writer) => this.authorOf(writer), where.version, upTo.version)
+      // Then it is said as far as it is known without them.
+      .catch(() => null)
+      .then((steps) => {
+        this.asking = false
+        if (this.closed) return
+        this.between = { upTo, steps }
+        this.settled()
+      })
+    return null
   }
-  /** The shared text in pieces with one writer each. */
-  private runs(): { from: number; to: number; by: By | undefined }[] {
-    const runs: { from: number; to: number; by: By | undefined }[] = []
+  /** The text of a document in pieces with one writer each. */
+  private runs({ doc }: SharedState, { writers }: Told = this.told): Run[] {
+    const runs: Run[] = []
     let at = 0
-    for (let item = this.session.shared.getText("source")._start; item; item = item.right) {
+    for (let item = doc.getText("source")._start; item; item = item.right) {
       if (item.deleted) continue
-      const by = this.writers.get(item.id.client),
+      const by = writers.get(item.id.client),
         last = runs.at(-1)
       if (last && last.by === by) last.to += item.length
       else runs.push({ from: at, to: at + item.length, by })
@@ -299,7 +330,7 @@ export class Changes {
     }
     return runs
   }
-  private authorOf({ actor_id, actor_name, via_agent, agent_name }: Writer): By {
+  private authorOf({ actor_id, actor_name, via_agent, agent_name }: Writer): Known {
     if (actor_id === this.me && !via_agent) return "me"
     const own = actor_id === this.me,
       name = actor_name || "Someone"
@@ -337,8 +368,11 @@ export class Changes {
     const kept = await this.recall()
     if (this.closed || !this.unseen || this.first || !kept || kept.lookedAt <= this.lookedAt) return
     this.lookedAt = kept.lookedAt
-    if (this.held) return void (this.held = { list: kept, away: undefined })
-    this.unseen = this.brought(kept)
+    if (this.asking) return
+    this.held = { list: kept, away: undefined }
+    this.where = kept.place ?? null
+    this.settled()
+    if (this.held && kept.text === this.session.sharedText()) this.bringBack()
     this.show()
   }
   private remember(): Promise<void> {
@@ -356,10 +390,12 @@ export class Changes {
         text: unseen.text,
         hunks: unseen.hunks,
         lookedAt,
+        ...(this.where ? { place: this.where } : {}),
         ...(away ? { away: { text: away.unseen.text, hunks: away.unseen.hunks, leftAt: away.at } } : {}),
       }
     return { value, over: (kept) => ((kept as Remembered | null)?.lookedAt ?? 0) <= lookedAt }
   }
 }
 
+const textOf = (doc: Y.Doc) => doc.getText("source").toString()
 const bytes = (encoded: string) => Uint8Array.from(atob(encoded), (character) => character.charCodeAt(0))

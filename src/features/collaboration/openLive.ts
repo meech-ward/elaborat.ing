@@ -90,7 +90,7 @@ export async function openLive({ client, userId, scope, projectId, fileId, saved
       recall: () => db.recall(scope, fileId),
       keep: (beside) => db.keep(scope, fileId, beside),
       accompany: (beside) => journal.accompany(scope, fileId, beside),
-    })
+    }, remote)
     return new Binding(remote, session, journal, changes, userId, release, mode, fromBefore)
   } catch (error) {
     release()

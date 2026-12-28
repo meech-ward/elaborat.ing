@@ -745,9 +745,20 @@ See the scope for exact evidence and remaining host-specific checks.
   room left: with unsaved text, "+1" for the open files lies over the view switch. It
   was so with the comments, and the panel of a live note does the same. Some of the buttons after
   the view switch could go into the "..." menu there.
-- In a live note, a version saved outside the app shows in "What changed" as
-  written by "Someone": the live text that starts from it does not say whose it is.
-  `list_file_authors` knows.
+- "What changed" in a live note cannot always say who took words out while the
+  note was closed. After 16 changes the server puts them into one document
+  (`append_live_note` clears `update_data`), and a Yjs document does not name who
+  deleted. The app then asks the versions, but people who wrote within the same ten
+  minutes share one. The list says "You or Ana", so a deletion of the person's own,
+  made on another device a moment before someone else typed, is still an entry. To
+  know it for certain, keep in `private.live_note_updates` which text each change
+  took out, as `[client id, clock, length]` (`changed()` in `_shared/liveNotes.ts`
+  has it as the transaction's delete set), and return it for each person with
+  `writers`. The app then has to keep the ids of the text it last showed. That
+  needs a migration.
+- Two saves made outside a live note, one after the other, are taken in as one
+  change of whoever saved last (`take_in_version`). "What changed" and the live
+  text name only that person for both.
 - When live editing is switched off while a passage of the person's waits for a
   choice, the passage is on screen until the page is loaded again, and not after.
 - When someone is taken out of a project, the project and the open live note each

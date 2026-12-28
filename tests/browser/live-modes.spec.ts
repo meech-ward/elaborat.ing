@@ -294,6 +294,46 @@ test("the list begins again when the person has looked and goes to another file"
   await expect(panel(page)).toHaveCount(0)
 })
 
+test("what the person did themselves on another device is not in the list", async ({ page }) => {
+  const note = await liveProject(page)
+  note.fake.server.names.set(somebodyElse.id, "Ana")
+  const saves = (user: string, before: string, after: string) =>
+    note.fake.server.remote(user).saveFiles(note.id, crypto.randomUUID(), [
+      { op: "put", path: note.path, base_version: note.fake.live.note(note.id, note.path).version, content: savedText(note)!.replace(before, after) },
+    ])
+  await note.fake.server.remote(person.id).saveFiles(note.id, crypto.randomUUID(), [{ op: "put", path: "second.md", content: NOTE }])
+  await openNote(page, note)
+  await isHere(note)
+  const leaves = async () => {
+    await page.waitForTimeout(3500)
+    await page.getByRole("navigation", { name: "Workspace files" }).first().getByRole("button", { name: "second.md", exact: true }).click()
+    await expect(page.getByRole("tab", { name: "second.md" })).toHaveAttribute("aria-selected", "true")
+    await page.getByRole("tab", { name: "note.md" }).locator('[data-slot="tab-close"]').click()
+    await expect(page.getByRole("tab", { name: "note.md" })).toHaveCount(0)
+  }
+  await leaves()
+  // Long unused, so there is no live text that could say who wrote what: only the versions do.
+  note.fake.live.note(note.id, note.path).room = null
+  await saves(person.id, "First paragraph.\n\n", "")
+  await saves(somebodyElse.id, "Second paragraph.", "Second paragraph, by Ana.")
+  await saves(person.id, "Third paragraph.", "Third paragraph. Mine.")
+  await openNote(page, note)
+  await expect(source(page)).toContainText("by Ana.")
+  await expect(changes(page)).toHaveAccessibleName("Ana changed 1 passage since you last looked", { timeout: 30_000 })
+  await openChanges(page)
+  await expect(passages(page)).toHaveCount(1)
+  await expect(passages(page).locator("ins")).toHaveText("Added: , by Ana")
+  await panel(page).getByRole("button", { name: "Mark as seen" }).click()
+  await leaves()
+  note.fake.live.note(note.id, note.path).room = null
+  await saves(person.id, "# Plan", "# My Plan")
+  await openNote(page, note)
+  await isHere(note)
+  await expect(source(page)).toContainText("My Plan")
+  await page.waitForTimeout(2000)
+  await expect(changes(page)).toHaveCount(0)
+})
+
 test("with changes taken in by hand nothing moves until it is asked for, and the draft stays private", { tag: "@mobile-parity" }, async ({ page }) => {
   const note = await liveProject(page)
   await openNote(page, note)
