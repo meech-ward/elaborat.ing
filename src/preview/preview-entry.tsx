@@ -303,12 +303,28 @@ window.addEventListener(
     if (key === "k" && event.target instanceof Element && (event.target.closest(".document-link-editor") ||
       (fluidEditor?.takesText && event.target === fluidEditor.view.dom && linkFromKeyboard(fluidEditor.view)))) return;
     sendOpenField();
+    if (key === "k" || key === "p") menuFrom = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const message = { kind: "shortcut", session: activeSession, key, meta: event.metaKey, ctrl: event.ctrlKey, alt: event.altKey, ...(key === "s" ? { press: ++savePresses } : {}) };
     postToParent(message);
     if (key === "s") postLinkToParent(message);
   },
   true,
 );
+// The app's commands and its list of files take the keyboard, and the browser
+// forgets which element here had it. As they close, the app can only give it to
+// the frame: from there it goes back to where they were opened from. A press in
+// the note says itself where it goes.
+let menuFrom: HTMLElement | null = null;
+window.addEventListener("pointerdown", () => {
+  menuFrom = null;
+}, { capture: true, passive: true });
+window.addEventListener("focus", () => {
+  const from = menuFrom;
+  menuFrom = null;
+  if (!from?.isConnected || document.activeElement !== document.body) return;
+  if (from === fluidEditor?.view.dom) fluidEditor.view.focus();
+  else from.focus({ preventScroll: true });
+});
 // Undo and redo are the note's wherever in it the keyboard is, but for a text
 // field with typing of its own to take back: on a button or shown code, the
 // browser's would take back typing somewhere else on the page.
