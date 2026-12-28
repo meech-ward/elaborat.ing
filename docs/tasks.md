@@ -756,6 +756,10 @@ See the scope for exact evidence and remaining host-specific checks.
   has it as the transaction's delete set), and return it for each person with
   `writers`. The app then has to keep the ids of the text it last showed. That
   needs a migration.
+- In Firefox on a busy computer, code typed at once in a block that a typed fence
+  just made is sometimes not written to the note, although its field has the
+  keyboard. "undo in a block just made from a typed fence" in
+  `live-rendered.spec.ts` shows it now and then; Chromium has not.
 - Two saves made outside a live note, one after the other, are taken in as one
   change of whoever saved last (`take_in_version`). "What changed" and the live
   text name only that person for both.
