@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { confirmAction, relativeTime } from "@/features/design-system"
-import type { Item } from "./liveReview"
+import type { InOthers, Item } from "./liveReview"
 import { Annotation, OriginalReviewDetails, SourceChanges } from "./LocalSuggestionsPanel"
 import type { LiveReviewShown } from "./openLiveReview"
 import "./suggestionHighlight.css"
@@ -20,6 +20,8 @@ export type LiveSuggestionsPanelProps = {
   chosen: { id: string; turn: number; focus: boolean } | null
   onAccept: Decide
   onDecline: Decide
+  /** Takes the person's own words out of someone else's suggestion. */
+  onRestore: (id: string) => void
   onReveal: (id: string) => void
   onStop: () => void
   onDismiss: () => void
@@ -29,8 +31,8 @@ export type LiveSuggestionsPanelProps = {
 const plural = (count: number) => (count === 1 ? "1 suggestion" : `${count} suggestions`)
 
 /** The open suggestions on a live note: all of them while this person suggests, and a line with their number while they write. */
-export function LiveSuggestionsPanel({ shown, canDecide, readOnly, chosen, onAccept, onDecline, onReveal, onStop, onDismiss, onCopy }: LiveSuggestionsPanelProps) {
-  const { suggestions, displaced, suggesting, waiting, deciding, record, kept, safe, busy, message, offline } = shown
+export function LiveSuggestionsPanel({ shown, canDecide, readOnly, chosen, onAccept, onDecline, onRestore, onReveal, onStop, onDismiss, onCopy }: LiveSuggestionsPanelProps) {
+  const { suggestions, displaced, inOthers, suggesting, waiting, deciding, record, kept, safe, busy, message, offline } = shown
   const [open, setOpen] = useState<boolean | null>(null)
   const [turn, setTurn] = useState(chosen?.turn ?? 0)
   if (chosen && chosen.turn !== turn) {
@@ -72,6 +74,8 @@ export function LiveSuggestionsPanel({ shown, canDecide, readOnly, chosen, onAcc
   const imported = new Map((provenance?.annotations ?? []).map((annotation) => [annotation.id, annotation]))
   const stored = new Map([...(record?.payload.suggestions ?? []), ...(record?.displaced ?? [])].map((item) => [item.id, item]))
   const off = readOnly !== null || busy
+  const own = new Map(inOthers.map((one) => [one.id, one]))
+  const by = (id: string) => shown.maker(id).name ?? "Someone"
 
   const entry = (item: Item, lost: boolean) => {
     const { you, name } = shown.maker(item.id),
@@ -92,7 +96,7 @@ export function LiveSuggestionsPanel({ shown, canDecide, readOnly, chosen, onAcc
         )}
         {lost && "before" in item && <p className="live-suggestion-around">Was written between “{item.before.trim()}” and “{item.after.trim()}”.</p>}
         <SourceChanges label={`What ${you ? "you suggest" : `${name ?? "someone"} suggests`}`} change={item} />
-        {waiting.has(item.id) && !lost && (
+        {waiting.has(item.id) && !lost && !own.has(item.id) && (
           <p>Only on this device. It waits until its text is saved in the note, or until another suggestion for the same words is decided.</p>
         )}
         {choice ? (
@@ -108,6 +112,27 @@ export function LiveSuggestionsPanel({ shown, canDecide, readOnly, chosen, onAcc
       </li>
     )
   }
+
+  /** A suggestion in the text. One of someone else's with this person's words in it is two: theirs as it is stored, and what this person wrote there. */
+  const inText = (item: Item) => {
+    const mine = own.get(item.id),
+      theirs = mine?.of.find(({ id }) => id === item.id)
+    return mine && theirs ? [entry(theirs, false), ownWords(mine)] : entry(item, false)
+  }
+  const ownWords = ({ id, change }: InOthers) => (
+    <li key={`${id} own`} data-suggestion={`${id} own`} tabIndex={-1} aria-label={`What you wrote in ${by(id)}’s suggestion`} className="local-suggestion">
+      <div className="local-suggestion-heading">
+        <span>You</span>
+        <span className="font-normal text-muted-foreground">in {by(id)}’s suggestion</span>
+      </div>
+      <SourceChanges label="What you wrote there" change={change} />
+      <p>Only on this device. It becomes a suggestion of yours if theirs is accepted.</p>
+      <div className="local-suggestions-actions">
+        <Button size="sm" variant="ghost" disabled={busy} onClick={() => { pressed.current = true; onRestore(id) }}>Take back</Button>
+        <Button size="sm" variant="link" onClick={() => onReveal(id)}>Show in note</Button>
+      </div>
+    </li>
+  )
 
   return (
     <section aria-label="Suggestions" className="local-suggestions live-suggestions">
@@ -147,7 +172,7 @@ export function LiveSuggestionsPanel({ shown, canDecide, readOnly, chosen, onAcc
       )}
       <div ref={list} hidden={!listed}>
         {provenance && record && <OriginalReviewDetails review={record.payload} />}
-        {suggestions.length > 0 && <ul className="local-suggestions-list" aria-label="Open suggestions">{suggestions.map((item) => entry(item, false))}</ul>}
+        {suggestions.length > 0 && <ul className="local-suggestions-list" aria-label="Open suggestions">{suggestions.map(inText)}</ul>}
         {displaced.length > 0 && (
           <>
             <h3>The text of these changed</h3>

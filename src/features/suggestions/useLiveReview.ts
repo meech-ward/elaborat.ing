@@ -138,9 +138,10 @@ export function useLiveReview({ active, binding, client, fileId, format, canDeci
       if (!shown || !code) return { marks: comments, source: commentSource }
       const { base, suggestions, proposed } = shown
       if (!suggestions.length) return { marks: comments, source: commentSource }
+      const inTheirs = new Set(shown.inOthers.map(({ id }) => id))
       const label = (id: string) => {
         const { you, name } = shown.maker(id)
-        return you ? "You suggest this" : `${name ?? "Someone"} suggests this`
+        return you ? "You suggest this" : inTheirs.has(id) ? `${name ?? "Someone"} and you suggest this` : `${name ?? "Someone"} suggests this`
       }
       const places = suggesting ? code.proposedRanges(suggestions) : new Map(suggestions.map(({ id, from, to }) => [id, { from, to }]))
       const own = [...places].flatMap(([id, range]): CommentMark[] =>

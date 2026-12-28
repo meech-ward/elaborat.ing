@@ -995,3 +995,50 @@ test("a suggestion behind words of one's own private draft keeps its place when 
   await ada.session.accept(id)
   expect(w.text()).toBe("First paragraph.\n\nSecond paragraph. private tail and suggested\n")
 })
+test("a commenter's words in someone else's suggestion are told apart, and can be taken back", async () => {
+  const w = world(),
+    cat = new Person("cat", w),
+    dan = new Person("dan", w),
+    // Where dan types, what is his there, and what cat's look like on his screen.
+    cases: [string, string, { expected: string; insert: string }][] = [
+      [" alpha omega", " alpha omega MINE", { expected: "", insert: " MINE" }],
+      ["alpha omega", "alpha MINE omega", { expected: "", insert: "MINE " }],
+      ["omega", "OMEGA", { expected: "omega", insert: "OMEGA" }],
+      ["word3a alpha omega and", "all of this and", { expected: "word3a alpha omega", insert: "all of this" }],
+    ]
+  cat.suggest("word3a", "word3a alpha omega")
+  await cat.session.keep()
+  const [stored] = w.review().payload.suggestions
+  await dan.session.keep()
+  const before = dan.session.snapshot().proposed
+  for (const [expected, insert, change] of cases) {
+    dan.suggest(expected, insert)
+    // At once, after the server was asked, and after a reload.
+    for (let turn = 0; turn < 3; turn++) {
+      expect(dan.session.snapshot().inOthers).toMatchObject([{ of: [{ id: stored!.id, insert: " alpha omega" }], change }])
+      if (turn === 1) dan.open()
+      await dan.session.keep()
+    }
+    expect(w.review().payload.suggestions).toEqual([stored!])
+    const { proposed } = dan.session.snapshot()
+    dan.session.restore(dan.session.snapshot().inOthers[0]!.id)
+    expect(dan.session.snapshot()).toMatchObject({ inOthers: [], proposed: before, kept: true })
+    expect(dan.browser.kept).toEqual([])
+    await dan.session.keep()
+    expect(dan.session.snapshot()).toMatchObject({ proposed: before, kept: true })
+    expect(proposed).not.toBe(before)
+  }
+  // Her words cannot be taken out by him: they come back.
+  dan.suggest(" alpha omega", "")
+  await dan.session.keep()
+  expect(dan.session.snapshot()).toMatchObject({ inOthers: [], proposed: before, kept: true })
+  // Someone who can edit rewords hers for everyone: nothing is told apart.
+  const bob = new Person("bob", w)
+  await bob.session.keep()
+  bob.suggest("omega", "OMEGA")
+  expect(bob.session.snapshot().inOthers).toEqual([])
+  await bob.session.keep()
+  await dan.session.keep()
+  expect(dan.session.snapshot()).toMatchObject({ inOthers: [], kept: true })
+  expect(dan.session.snapshot().proposed).toContain("alpha OMEGA")
+})

@@ -365,6 +365,10 @@ review in the project, so it goes on where the other left it.
   suggestion on words, or right beside words, that are not saved yet (a private
   draft waits for **Save**), one for words that another suggestion changes, and
   one more than the 256 a note holds. Nobody can accept it before that.
+- **In someone else's suggestion** a commenter can write too. The panel lists
+  theirs as it is, and the commenter's own words there apart, with **Take back**
+  (`inOthers` in `liveReview.ts`). They stay on this device, and are a suggestion
+  of the commenter's once the other one is accepted.
 - **In the text** suggested words have a green wash and a line under them, with
   the person's name on hover. Removed words are struck through in the panel only.
   Whoever writes sees the words a suggestion would replace marked the same way,

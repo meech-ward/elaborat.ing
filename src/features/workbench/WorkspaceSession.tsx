@@ -2132,7 +2132,7 @@ export function WorkspaceSession({
       {fact && <Banner role="status" tone="info" className="w-auto" action={<BannerAction onClick={() => setFact(null)}>Dismiss</BannerAction>}>{fact}</Banner>}
       {liveReview && <liveReview.Panel shown={liveReview.shown} canDecide={!projectReadOnly} chosen={liveReview.chosen}
         readOnly={accessNotice || liveShown?.state === "archived" || liveShown?.state === "no-access" ? "This note cannot be changed now." : null}
-        onAccept={id => void liveReview.open.accept(id)} onDecline={id => void liveReview.open.decline(id)} onReveal={revealLive}
+        onAccept={id => void liveReview.open.accept(id)} onDecline={id => void liveReview.open.decline(id)} onRestore={id => liveReview.open.restore(id)} onReveal={revealLive}
         onStop={() => void stopSuggesting()} onDismiss={() => liveReview.open.dismiss()} onCopy={copySuggestion} />}
       {review && <LocalSuggestionsPanel snapshot={reviewSnapshot} stale={staleShown}
         disabled={pendingShown || blocked || openFile.save.stage === "saving"} readOnly={Boolean(readOnly)} canPropose={canPropose}

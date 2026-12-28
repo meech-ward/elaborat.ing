@@ -284,6 +284,11 @@ export class LiveReviewBinding {
   decline(id: string | null) {
     return this.choose(this.review.reject(id))
   }
+  /** Takes this person's own words out of someone else's suggestion. */
+  restore(id: string) {
+    this.before = this.hidden = null
+    this.review.restore(id)
+  }
   dismiss() {
     this.hidden = this.value.message
     this.before = null

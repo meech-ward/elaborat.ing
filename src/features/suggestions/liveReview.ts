@@ -1,5 +1,6 @@
 // One person's open review of a live note, as plain data. No I/O.
 import { placeSuggestions, withoutPlace, type Displaced, type Suggestion } from "../../../shared/suggestion-placement"
+import { splitsPair } from "../../../shared/sourceText"
 import { mergeText, textChanges } from "../../../shared/text-merge"
 import type { ReviewProvenance } from "./review"
 
@@ -275,4 +276,49 @@ export function shownReview(stored: ReviewRow | null, base: string, sent: Readon
   const all = [...keep.suggestions, ...own.suggestions].sort((a, b) => a.from - b.from || a.to - b.to)
   const together = placeSuggestions(base, all, [], base)
   return { base, suggestions: together.suggestions, displaced: [...keep.displaced, ...own.displaced, ...together.displaced] }
+}
+
+/** What someone wrote in suggestions of others that they may not change: `id` is the one that has the words here, `of` are theirs, as they are stored. */
+export type InOthers = { id: string; of: Item[]; change: Words }
+/**
+ * The person's own words in others' suggestions, told apart from the words of
+ * those who made them. `seen` is the stored review as this copy knows it.
+ */
+export function inOthers(record: ReviewRow | null, seen: ReadonlyMap<string, Words>, local: Local, userId: string): InOthers[] {
+  if (record?.status !== "open") return []
+  const here = items(local)
+  const touched = [...items({ suggestions: record.payload.suggestions, displaced: record.displaced }).values()].filter(({ id }) => {
+    const known = seen.get(id),
+      now = here.get(id)
+    return known && authorOf(record, id) !== userId && !(now && same(now, known))
+  })
+  if (!touched.length) return []
+  // The review as the others see it, in the text here.
+  const clean = shownReview(record, local.base, new Map(), { base: local.base, suggestions: [], displaced: [] }),
+    theirs = items(clean),
+    left = new Map(touched.map(({ id }) => [id, theirs.get(id)!]))
+  const found: InOthers[] = []
+  for (const item of local.suggestions) {
+    const of = [...left.values()].filter((other) => other && (other.id === item.id || (!lone(other) && !here.has(other.id) && other.from <= item.to && item.from <= other.to)))
+    if (!of.length) continue
+    for (const { id } of of) left.delete(id)
+    // Their words around it, in the text this one replaces.
+    let before = "",
+      at = item.from
+    for (const other of of)
+      if (!lone(other)) {
+        before += local.base.slice(at, other.from) + other.insert
+        at = other.to
+      }
+    before += local.base.slice(at, item.to)
+    let head = 0,
+      tail = 0
+    const most = Math.min(before.length, item.insert.length)
+    while (head < most && before[head] === item.insert[head]) head++
+    while (tail < most - head && before.at(-1 - tail) === item.insert.at(-1 - tail)) tail++
+    while (head && splitsPair(before, head)) head--
+    while (tail && splitsPair(before, before.length - tail)) tail--
+    found.push({ id: item.id, of, change: { expected: before.slice(head, before.length - tail), insert: item.insert.slice(head, item.insert.length - tail) } })
+  }
+  return found
 }
