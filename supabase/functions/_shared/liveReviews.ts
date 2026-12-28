@@ -40,14 +40,19 @@ export type DecisionDeps = LiveDeps & {
 }
 type Work = { changes: TextChange[]; label: string; name?: string; more: Record<string, unknown> }
 
-/** Works a change out on the note's newest text and adds it, again whenever the note moved on in between. Null: there is nothing to change. */
-async function decide(deps: LiveDeps, keys: Keys, mutationId: string, hash: string, work: (text: string) => Promise<Work | null>): Promise<Applied | null> {
+const cannotChange = () => new LiveError('access', 'Changing this note needs editor access.', 403)
+
+/**
+ * Works a change out on the note's newest text and adds it, again whenever the note moved on in between. Null: there is nothing to change.
+ * Whoever cannot change the note is refused by the database, which knows whether the project is archived.
+ */
+async function decide(deps: LiveDeps, keys: Keys, mutationId: string, hash: string, work: (text: string, canEdit: boolean) => Promise<Work | null>): Promise<Applied | null> {
   for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
     if (attempt) await pause(attempt)
-    const { read, doc } = await enter(deps, keys, true)
+    const { read, doc } = await enter(deps, keys, 'or say why not')
     try {
-      if (!doc || !read.room || !read.can_edit) throw new LiveError('access', 'Changing this note needs editor access.', 403)
-      const planned = await work(doc.getText('source').toString())
+      if (!doc || !read.room) throw cannotChange()
+      const planned = await work(doc.getText('source').toString(), read.can_edit)
       if (!planned) return null
       const change = changed(doc, () => applyTextChanges(doc, planned.changes))
       const answer = await append(deps, keys, read.room, doc, change, { mutationId, hash, ...planned })
@@ -123,7 +128,8 @@ export async function liveDecision(raw: unknown, deps: DecisionDeps): Promise<un
 type Decision<Action> = Extract<z.infer<typeof LiveDecision>, { action: Action }>
 function accepting(deps: LiveDeps, keys: Keys, input: Decision<'accept'>) {
   const ids = new Set(input.suggestion_ids)
-  return async (text: string): Promise<Work> => {
+  return async (text: string, canEdit: boolean): Promise<Work> => {
+    if (!canEdit) throw cannotChange()
     const review = await openReview(deps, keys, input.review_id)
     if (review.version !== input.review_version) throw new LiveError('review', 'These suggestions changed. Look at them again.')
     const placed = placeSuggestions(review.payload.base, review.payload.suggestions, review.displaced, text)
