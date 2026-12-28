@@ -270,7 +270,7 @@ test("an animated project image starts paused for reduced motion and Play and Pa
   await page.goto(location.href)
   const play = page.getByRole("button", { name: "Play animation", exact: true })
   await expect(play).toHaveAttribute("aria-pressed", "false")
-  const image = page.getByRole("img", { name: "animated.gif", exact: true })
+  const image = page.getByRole("img", { name: /^animated(-[0-9a-f]{8})?\.gif$/ })
   const mediaType = () => image.evaluate(async (element) => (await (await fetch((element as HTMLImageElement).src)).blob()).type)
   expect(await mediaType()).not.toBe("image/gif")
   await play.click()

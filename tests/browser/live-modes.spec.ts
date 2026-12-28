@@ -276,7 +276,7 @@ test("who is in the note, and who is writing", { tag: "@mobile-parity" }, async 
   // The news comes every ten seconds at most, and tells of those who are still writing then.
   await expect(async () => {
     await other.page.keyboard.type(".")
-    await expect(news).toContainText(/ writing\.$/, { timeout: 800 })
+    await expect(news).toContainText(/Claude, for other@example\.com is here\. .* writing\.$/, { timeout: 800 })
   }).toPass({ timeout: 25_000 })
   // They stop, and that shows by itself.
   await expect(list.getByRole("listitem").filter({ hasText: /^.*O?other@example\.comWrote/ }).first()).toContainText("Wrote just now", { timeout: 20_000 })

@@ -757,6 +757,13 @@ See the scope for exact evidence and remaining host-specific checks.
   place ends beside another character than the one it was put at. No text is lost
   or doubled. Find out whether the place or the test's rule is wrong when a
   character is taken out and brought back.
+- When two people take out the same letters of a live note before either hears of
+  the other, and both undo it, the letters come back twice: each Undo puts back its
+  own copy. Nothing is lost. The same test finds it with `LIVE_SEED=915364208`.
+  Decide whether the second Undo should see that they are back, or the test allow it.
+- File history and image downloads still use the browser's shared client
+  (`loadedClient`), not the one bound to an account (`accountClient`). They only
+  read, so no text goes out with them. Use the bound one there too.
 - A note that is deleted elsewhere while it is closed here takes its file from the
   list, and a private draft typed in it on live text stays in this browser with no
   place that shows it (`leftText.ts`). An ordinary draft of a deleted file is

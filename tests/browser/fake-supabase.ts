@@ -78,7 +78,8 @@ const { ELABORATING_BROWSER_TEST_LIVE: everywhere } = process.env
 export const liveEverywhere: boolean | "manual" = everywhere === "manual" ? "manual" : everywhere === "1"
 /** The path of a picture added to a note, by the name it came with. In a live note its name ends with letters of its own. */
 export const addedPicture = (stem: string, before = "", after = "") => {
-  const plain = (text: string) => text.replace(/[^\w\s]/g, "\\$&")
+  // The source editor shows a space as a hard one.
+  const plain = (text: string) => text.replace(/[^\w\s]/g, "\\$&").replace(/ /g, "\\s")
   return new RegExp(`${plain(before)}images/${stem}${liveEverywhere ? "-[0-9a-f]{8}" : ""}\\.png${plain(after)}`)
 }
 
