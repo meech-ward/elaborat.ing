@@ -1403,7 +1403,8 @@ export function WorkspaceWorkbench({
       <p>File saves use revision checks. This panel does not execute commands.</p>
     </div>
   );
-  const fileStatusContext = useMemo(() => ({ files, sync, local: Boolean(local) }), [files, sync, local]);
+  const told = Boolean(sync?.accessNotice) && !focus && (narrow || sidebar);
+  const fileStatusContext = useMemo(() => ({ files, sync, local: Boolean(local), told }), [files, sync, local, told]);
   const focusKey = commandShortcut(".", isApplePlatform());
   const filesScreen = narrow && (sidebar || (!state.tabs.length && !hideSessions));
   return (

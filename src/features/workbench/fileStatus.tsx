@@ -3,7 +3,8 @@ import { companionPaths } from "@/features/project-storage/model"
 import type { WorkspaceFileRef } from "./workspaceStore"
 import type { PanelSync } from "./SidePanels"
 
-export type FileStatusContextValue = { files: readonly WorkspaceFileRef[]; sync?: PanelSync | null; local: boolean }
+/** `told`: the project says on screen that this person is out of it. */
+export type FileStatusContextValue = { files: readonly WorkspaceFileRef[]; sync?: PanelSync | null; local: boolean; told?: boolean }
 export const FileStatusContext = createContext<FileStatusContextValue>({ files: [], local: false })
 
 export function fileStatus(file: Pick<WorkspaceFileRef, "draft" | "unsent" | "conflict" | "unsynced" | "server"> | undefined,

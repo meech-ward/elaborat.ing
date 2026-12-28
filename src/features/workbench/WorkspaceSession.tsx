@@ -2141,7 +2141,7 @@ export function WorkspaceSession({
   if (live.kept.length && !waited) setWaited(true);
   const liveHeader: LiveHeaderNote | null = told || waited ? {
     live, scope: client.persistenceKey, path: initial.path, reads: projectReadOnly, commenter: Boolean(commenter), suggesting: proposal !== null, onScreen: active || previewActive,
-    text: () => store.snapshot().text, onSave: save, onNotice: setNotice,
+    text: () => store.snapshot().text, onSave: save, onNotice: setNotice, onGone: async () => client.sharedReviews?.refresh(),
     onShow: (place) => review ? setNotice("Return to editing to see the passage in the note.") : revealPassage(place, false),
     onUse: (passage) => {
       const { text, revision } = store.snapshot();

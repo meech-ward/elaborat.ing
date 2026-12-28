@@ -1,7 +1,8 @@
 import { X } from "lucide-react"
-import { useEffect, useState } from "react"
+import { useContext, useEffect, useEffectEvent, useState } from "react"
 import { BannerAction, FloatingPanel, IconButton } from "@/features/design-system"
 import { downloadText } from "@/features/workbench/download"
+import { FileStatusContext } from "@/features/workbench/fileStatus"
 import { nativeChrome } from "@/features/workbench/nativeChrome"
 import type { LiveState } from "../binding"
 import type { LiveHeaderNote } from "./header"
@@ -9,6 +10,8 @@ import { StateDot } from "./StateMenu"
 import { liveWords } from "./words"
 
 const CAN_WRITE = new Set<LiveState>(["saved", "saving", "private", "offline", "retrying", "refused", "not-kept"])
+/** How long the project has to answer before the note says what it knows. */
+const ASKS = 3_000
 
 /** The one thing that stops the person now, or null. `could`: they could write in this note a moment ago. */
 function stop({ live: { binding, shown }, reads }: LiveHeaderNote, could: boolean, over: LiveState | null, native: boolean): { key: string; text: string; bad?: boolean; copy?: boolean; save?: boolean } | null {
@@ -41,6 +44,30 @@ function useLooking({ live: { binding }, onScreen }: LiveHeaderNote) {
   }, [binding, onScreen])
 }
 
+/**
+ * A note hears that this person is out of its project before the project does,
+ * and the project says so itself, where they see it. So the note asks it first.
+ * True while the note has nothing to say of its own.
+ */
+function useQuiet({ live: { shown }, onScreen, onGone }: LiveHeaderNote): boolean {
+  const { told } = useContext(FileStatusContext)
+  const gone = shown?.state === "no-access"
+  /** Null until the project has answered. Once it told them it is quiet, also when they close what says it. */
+  const [quiet, setQuiet] = useState<boolean | null>(null)
+  if (gone && told && !quiet) setQuiet(true)
+  if (!gone && quiet !== null) setQuiet(null)
+  const asks = gone && onScreen && quiet === null
+  const ask = useEffectEvent(onGone)
+  useEffect(() => {
+    if (!asks) return
+    const answered = () => setQuiet((before) => before ?? false)
+    const late = setTimeout(answered, ASKS)
+    void ask().then(answered, answered)
+    return () => clearTimeout(late)
+  }, [asks])
+  return gone && quiet !== false
+}
+
 /** What stops a person from going on, over the top of the note, so that no line of it moves. */
 export function LiveNotice({ note }: { note: LiveHeaderNote }) {
   const { live, path, text, onSave } = note
@@ -53,7 +80,8 @@ export function LiveNotice({ note }: { note: LiveHeaderNote }) {
   const ends = state === "off" || state === "ended" ? state : live.binding ? null : over
   if (ends !== over) setOver(ends)
   const [closed, setClosed] = useState<string | null>(null)
-  const notice = stop(note, could, over, nativeChrome())
+  const quiet = useQuiet(note)
+  const notice = quiet ? null : stop(note, could, over, nativeChrome())
   // Another time it is news again.
   if (closed !== null && closed !== notice?.key) setClosed(null)
   if (!notice || closed === notice.key) return null

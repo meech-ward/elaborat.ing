@@ -497,6 +497,8 @@ is not live, a local project, a drawing and a diagram show none of it.
 - **What stops the person** is a card over the top right of the note, so no line
   moves: they may only read now, the project was archived, the note was deleted,
   it or its project is full, this browser cannot keep text, or live editing was switched off.
+  Someone taken out of the project hears it from the project. The note hears it first,
+  so it asks the project, and has a card only where the project's message is not on screen.
 - **The phone app** draws its own header, so the same menu opens from "Saving and
   updates" in the file's actions, and the card also says when the note is offline.
 - **Embedded notes** have the state's word beside their name.

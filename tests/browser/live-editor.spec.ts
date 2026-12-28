@@ -571,7 +571,7 @@ for (const [where, block] of [["a table's cell", "| Who |\n| --- |\n| Words |\n"
     await expect.poll(typed).toContain("onetwo")
     // It arrives as soon as the note is read only.
     const arrives = page.evaluate(async () => {
-      while (!document.querySelector("[data-live-notice]")) await new Promise(requestAnimationFrame)
+      while (!document.querySelector('[data-live-state="no-access"]')) await new Promise(requestAnimationFrame)
       window.transactionGate.enabled = false
       for (const { port, data } of window.transactionGate.held.splice(0)) port.dispatchEvent(new MessageEvent("message", { data }))
     })

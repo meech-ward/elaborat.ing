@@ -785,8 +785,6 @@ See the scope for exact evidence and remaining host-specific checks.
 - Two saves made outside a live note, one after the other, are taken in as one
   change of whoever saved last (`take_in_version`). "What changed" and the live
   text name only that person for both.
-- When someone is taken out of a project, the project and the open live note each
-  say so. One of them would do.
 - Suggestions in a live note: words a suggestion takes out are struck through in
   the panel only, not in the text, and Rendered has no marker beside a line with a
   suggestion. An agent has no tool to suggest, and `suggestion_authors` cannot
