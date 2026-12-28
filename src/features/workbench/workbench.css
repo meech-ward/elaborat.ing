@@ -55,6 +55,8 @@ html[data-embed] .wb-app { height: 100%; }
 }
 .wb-session > :is([role="alert"], [data-slot="alert"]) {
   flex-shrink: 0;
+  /* As wide as its margins leave it: at 100% it runs over the right edge. */
+  width: auto;
   max-height: 180px;
   overflow: auto;
   margin: 5px 10px;
@@ -99,6 +101,7 @@ html[data-embed] .wb-app { height: 100%; }
 }
 .wb-native-view > [role="alert"] {
   flex-shrink: 0;
+  width: auto;
   max-height: 160px;
   overflow: auto;
   font-size: 12px;

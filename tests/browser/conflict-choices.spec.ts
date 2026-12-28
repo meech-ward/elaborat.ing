@@ -353,6 +353,9 @@ test("a note deleted on another device closes, unless something was typed while 
   await onServer(fake, id, { "a.md": null })
   await reconnect(page, fake)
   await expect(conflict(page)).toContainText("Keep mine puts it back.")
+  // The message and its buttons end inside the editor.
+  const [message, editor] = await Promise.all([conflict(page).boundingBox(), page.locator(".wb-session:visible").boundingBox()])
+  expect(message!.x + message!.width).toBeLessThan(editor!.x + editor!.width)
   const release = await holdStorage(page)
   await conflict(page).getByRole("button", { name: "Keep theirs" }).click()
   await typeAtEnd(page, "Last words\n")
