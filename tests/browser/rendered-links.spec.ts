@@ -535,6 +535,8 @@ test.describe("in a project", () => {
     await page.keyboard.press("ControlOrMeta+z")
     await expect(words()).toHaveCount(0)
 
+    // Close on the double click above, this one would make four clicks, which select the line.
+    await page.waitForTimeout(600)
     await clickIn("Keep my words", "Keep my wo".length, 2)
     await pasteText(editor, "https://example.com/a")
     await expect(words()).toHaveAttribute("href", "https://example.com/a")
@@ -545,7 +547,7 @@ test.describe("in a project", () => {
     await page.getByRole("button", { name: "Save", exact: true }).click()
     await expect.poll(() => fake.server.content(id, "note.md")).toBe("# Links\n\nKeep [my](other.md) [words](https://example.com/a) in this note.\n")
 
-    await clickIn("in this note", "in th".length)
+    await clickIn("Keep my words in this note", "Keep my words in th".length)
     await page.keyboard.press("ControlOrMeta+k")
     const commands = page.getByRole("dialog", { name: "Commands" })
     await expect(commands.getByLabel("Search commands")).toBeFocused()

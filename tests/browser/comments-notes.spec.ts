@@ -50,7 +50,8 @@ const marker = (page: Page, line: number) => page.getByRole("button", { name: `1
 
 const panel = (page: Page) => page.getByRole("complementary", { name: "Comments" })
 const thread = (page: Page, name: string) => panel(page).getByRole("article", { name: `Comments on ${name}` })
-const commentButton = (page: Page) => page.getByRole("button", { name: "Comment", exact: true })
+/** The one beside the text, by its keys: the panel's form has a button of the same name. */
+const commentButton = (page: Page) => page.getByRole("button", { name: "Comment", exact: true }).and(page.locator('[aria-keyshortcuts$="Alt+M"]'))
 
 /** The pointer goes to the button before it presses it: the note says what is selected as it leaves. */
 async function pressComment(page: Page) {
@@ -324,7 +325,8 @@ test("a half-written comment waits with its note, goes along to other text, and 
   const field = panel(page).getByRole("textbox", { name: "New comment" })
   const comment = async (words: Locator) => {
     const box = (await words.boundingBox())!
-    await page.mouse.dblclick(box.x + 20, box.y + box.height / 2)
+    // Two clicks in no time at all are a tool's, not a person's: the note has not heard of the first then.
+    await page.mouse.dblclick(box.x + 20, box.y + box.height / 2, { delay: 50 })
     await pressComment(page)
     await expect(field).toBeFocused()
   }

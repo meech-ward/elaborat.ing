@@ -299,6 +299,8 @@ window.addEventListener(
     if (key === 's' && !event.isTrusted) return;
     event.preventDefault();
     event.stopPropagation();
+    // For what follows, the caret is where a click or a key just put it, also when the editor has not heard of that yet.
+    if (key === "k" || key === "p") fluidEditor?.adoptCaret();
     // In the note's text this key is for a link, where there can be one. Held down, it comes again in the link's dialog.
     if (key === "k" && event.target instanceof Element && (event.target.closest(".document-link-editor") ||
       (fluidEditor?.takesText && event.target === fluidEditor.view.dom && linkFromKeyboard(fluidEditor.view)))) return;
