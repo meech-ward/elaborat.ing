@@ -31,7 +31,7 @@ test("an edit shows Save and the tree row's dot, and saving hides them and write
   await expect.poll(() => fake.server.content(id, "a.md")).toContain("More.")
 })
 
-test("a save whose request gets no answer is sent again within seconds, without anyone's help", async ({ page }) => {
+test("a save whose request gets no answer is sent again within seconds, without anyone's help", { tag: "@ordinary-editor" }, async ({ page }) => {
   const fake = await fakeSupabase(page)
   const id = crypto.randomUUID()
   const remote = fake.server.remote(person.id)
@@ -51,7 +51,7 @@ test("a save whose request gets no answer is sent again within seconds, without 
   await expect(status.filter({ hasText: "Synced" })).toBeVisible()
 })
 
-test("a page loaded while the server does not answer says that a save waits here, and sends it once the server answers", async ({ page }) => {
+test("a page loaded while the server does not answer says that a save waits here, and sends it once the server answers", { tag: "@ordinary-editor" }, async ({ page }) => {
   const fake = await fakeSupabase(page)
   const id = crypto.randomUUID()
   const remote = fake.server.remote(person.id)

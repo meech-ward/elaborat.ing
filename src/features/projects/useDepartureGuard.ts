@@ -56,7 +56,8 @@ export function useDepartureGuard(projectId: string, opened: boolean) {
         enableBeforeUnload: false,
         blockerFn: async ({ nextLocation, action }) => {
           const request = ++routeRequest.current
-          const next = parseProjectLocation(nextLocation.href)
+          // As the app reads it: in a chat's panel the browser's own address starts with /embed.
+          const next = parseProjectLocation(router.parseLocation(nextLocation).href)
           if (next.kind === "project" && next.projectId === projectId) return false
           const currentLocation = router.history.location
           const browserEntry = z.object({ __TSR_index: z.int() }).safeParse(window.history.state)

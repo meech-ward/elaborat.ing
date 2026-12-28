@@ -1,7 +1,7 @@
 import type { Locator } from "@playwright/test"
 import AxeBuilder from "./axe.ts"
 import { expect, test, type Page } from "./fixtures.ts"
-import { fakeSupabase, person, quiet, signedIn } from "./fake-supabase.ts"
+import { fakeSupabase, liveEverywhere, person, quiet, signedIn } from "./fake-supabase.ts"
 import { clickAt, expectNoErrors, frameOf as harnessFrame, load, openHarness, paragraph, pasteText, point, pointIn, press, selection, settled, source } from "./rendered-support.ts"
 import { APP_URL } from "./urls.ts"
 import { showView } from "./views.ts"
@@ -481,7 +481,7 @@ test.describe("in a project", () => {
     await expect(actions(page)).toHaveCount(0)
   })
 
-  test("Edit link changes only the destination in the note's Markdown", async ({ page, appErrors }) => {
+  test("Edit link changes only the destination in the note's Markdown", { tag: "@private-draft" }, async ({ page, appErrors }) => {
     const { fake, id } = await openNote(page)
     const link = frameOf(page).getByRole("link", { name: "my", exact: true })
     await link.click()
@@ -559,7 +559,7 @@ test.describe("in a project", () => {
     await expect(editor).toContainText("in thXYis note")
   })
 
-  test("a link moved by an agent's edit while its dialog is open is still the one changed", async ({ page }) => {
+  test("a link moved by an agent's edit while its dialog is open is still the one changed", { tag: "@private-draft" }, async ({ page }) => {
     const { fake, id } = await openNote(page)
     await quiet(fake)
     const link = frameOf(page).getByRole("link", { name: "my", exact: true })
@@ -569,11 +569,16 @@ test.describe("in a project", () => {
     const newer = NOTE.replace("# Links\n\n", "# Links\n\nAn agent wrote [this](other.md) above.\n\n")
     await fake.agentChanges.save(person.id, id, "note.md", newer)
     fake.signal(id, fake.server.projects.get(id)!.revision)
-    await expect(frameOf(page).getByText("An agent wrote")).toBeVisible()
+    const wrote = frameOf(page).getByText("An agent wrote")
+    // A live note shows what others write once the dialog closes.
+    if (liveEverywhere) await page.waitForTimeout(3_000)
+    else await expect(wrote).toBeVisible()
+    await expect(wrote).toHaveCount(liveEverywhere ? 0 : 1)
     await expect(frameOf(page).locator(".ProseMirror")).toHaveAttribute("contenteditable", "true")
     await dialog.getByLabel("Link destination").fill("a new place.md")
     await page.keyboard.press("Enter")
     await expect(dialog).toHaveCount(0)
+    await expect(wrote).toBeVisible()
     await expect(link).toHaveAttribute("href", "a new place.md")
     await page.getByRole("button", { name: "Save", exact: true }).click()
     await expect.poll(() => fake.server.content(id, "note.md")).toBe(newer.replace("(other.md \"", "(<a new place.md> \""))
@@ -667,7 +672,7 @@ test.describe("in a project", () => {
     await expect(page.getByText("There's no heading #not-here in this note.").filter({ visible: true })).toBeVisible()
   })
 
-  test("a web address needs no https:// in Edit link, and a double click on Edit link leaves the keyboard in its field", async ({ page }) => {
+  test("a web address needs no https:// in Edit link, and a double click on Edit link leaves the keyboard in its field", { tag: "@private-draft" }, async ({ page }) => {
     const note = "# Links\n\nKeep [my words](other.md) here.\n\nGo https://e.org/page now.\n"
     const { fake, id } = await openNote(page, { path: "sites.md", files: { "sites.md": note } })
     for (const [name, typed] of [["my words", "google.com"], ["https://e.org/page", "google.com/maps"]]) {
@@ -751,7 +756,7 @@ test.describe("in a project", () => {
       })
     })
 
-  test("Apply link with the destination left as it was changes nothing", async ({ page }) => {
+  test("Apply link with the destination left as it was changes nothing", { tag: "@private-draft" }, async ({ page }) => {
     // Typed anew, these would read as email addresses.
     const note = "# Links\n\nA [picture](logo@2x.png), a [page](notes@home.md) and [mail](MAILTO:me@example.com).\n"
     const { fake, id } = await openNote(page, { path: "names.md", files: { "names.md": note } })

@@ -1,6 +1,6 @@
 import AxeBuilder from "./axe.ts"
 import { FakeProjectServer } from "../../src/features/project-storage/fakeServer.ts"
-import { fakeSupabase, person, signedIn, SUPABASE } from "./fake-supabase.ts"
+import { fakeSupabase, liveEverywhere, person, signedIn, SUPABASE } from "./fake-supabase.ts"
 import { expect, test, type Locator, type Page } from "./fixtures.ts"
 import { clickAt, load, openHarness, press, settled, source } from "./rendered-support.ts"
 import { APP_URL } from "./urls.ts"
@@ -562,11 +562,14 @@ test.describe("in the app", () => {
     await saves("First.\n\n<Note>\n\nA useful detail.\n\n</Note>\n\nhello")
   })
 
-  /** Lets a test hold back the app's answers: from the one that makes the text editable again on, or from the new document on. */
+  /**
+   * Lets a test hold back the app's answers: from the one that makes the text editable again on, or from the new document on.
+   * A live note's text stays editable, so there every answer is held.
+   */
   async function holdAnswers(page: Page, from: "editable" | "document") {
-    await page.addInitScript((from) => {
+    await page.addInitScript(({ from, live }) => {
       const post = MessagePort.prototype.postMessage
-      const answers = { hold: false, closed: false, held: [] as (() => void)[] }
+      const answers = { hold: false, closed: live, held: [] as (() => void)[] }
       Object.assign(window, { answers })
       MessagePort.prototype.postMessage = function (this: MessagePort, ...args: [unknown]) {
         const data = args[0] as { kind?: string; readOnly?: boolean } | null
@@ -576,7 +579,7 @@ test.describe("in the app", () => {
         if (answers.closed && (answers.held.length || (from === "document" ? data.kind === "render" : !data.readOnly))) answers.held.push(send)
         else send()
       } as typeof post
-    }, from)
+    }, { from, live: liveEverywhere !== false })
     return {
       hold: () => page.evaluate(() => { (window as unknown as { answers: { hold: boolean } }).answers.hold = true }),
       holding: () => page.evaluate(() => (window as unknown as { answers: { held: unknown[] } }).answers.held.length > 0),
@@ -596,7 +599,8 @@ test.describe("in the app", () => {
     await expect(list(page)).toBeVisible()
     await answers.hold()
     await page.keyboard.press("Enter")
-    await expect(editor(page)).toHaveAttribute("contenteditable", "false")
+    if (liveEverywhere) await expect.poll(answers.holding).toBe(true)
+    else await expect(editor(page)).toHaveAttribute("contenteditable", "false")
     await page.keyboard.type("one twp")
     await page.keyboard.press("Backspace")
     await page.keyboard.type("o")
@@ -617,7 +621,8 @@ test.describe("in the app", () => {
     await page.keyboard.type("```js")
     await answers.hold()
     await page.keyboard.press("Enter")
-    await expect(editor(page)).toHaveAttribute("contenteditable", "false")
+    if (liveEverywhere) await expect.poll(answers.holding).toBe(true)
+    else await expect(editor(page)).toHaveAttribute("contenteditable", "false")
     await page.keyboard.type("let a = 12")
     await page.keyboard.press("Backspace")
     await page.keyboard.press("Enter")

@@ -193,10 +193,11 @@ test("a link from a note's own folder opens its file after a rename and a move, 
   )
   await showView(page, "Rendered")
   const frame = page.locator('iframe[title="Isolated document preview"]:visible').contentFrame()
-  const openPlan = async (path: string) => {
+  const openPlan = async (path: string, written: string) => {
     await (await explorer(page)).getByRole("button", { name: "notes/index.mdx", exact: true }).click()
     await expect(page.getByRole("tab", { name: "notes/index.mdx" })).toHaveAttribute("aria-selected", "true")
     // In a note the person can edit, one click offers to open the link.
+    await expect(frame.getByRole("link", { name: "the plan" })).toHaveAttribute("href", `${written}#goals`)
     await frame.getByRole("link", { name: "the plan" }).click()
     await frame.getByRole("group", { name: "Link actions" }).getByRole("button", { name: "Open link" }).click()
     await expect(page.getByRole("tab", { name: path, exact: true })).toHaveAttribute("aria-selected", "true")
@@ -211,7 +212,7 @@ test("a link from a note's own folder opens its file after a rename and a move, 
   await rename.getByLabel("New file name").press("Enter")
   await expect(page.getByText("Renamed notes/plan.md to notes/goals.md. Updated references in 1 file.")).toBeVisible()
   await expect.poll(() => fake.server.content(id, "notes/index.mdx")).toBe(index("./goals.md"))
-  await openPlan("notes/goals.md")
+  await openPlan("notes/goals.md", "./goals.md")
 
   await fileAction(page, "notes/goals.md", "Move to folder")
   const move = page.getByRole("dialog", { name: "Move to folder" })
@@ -223,7 +224,7 @@ test("a link from a note's own folder opens its file after a rename and a move, 
   await move.getByRole("button", { name: "Move", exact: true }).click()
   await expect(move).toBeHidden()
   await expect.poll(() => fake.server.content(id, "notes/index.mdx")).toBe(index("../archive/goals.md"))
-  await openPlan("archive/goals.md")
+  await openPlan("archive/goals.md", "../archive/goals.md")
 
   // Deleting it lists the note, and deleting the other plan does not.
   const deleting = async (path: string) => {
