@@ -9,6 +9,7 @@ import { SupabaseLiveReviewRemote } from "./liveRemote"
 import { items, type Decided, type ReviewRow } from "./liveReview"
 import { LiveReviewError, LiveReviewSession, type LiveReviewRemote, type LiveReviewSource } from "./liveSession"
 import { UnsentSuggestions, type Choice, type Unsent } from "./unsent"
+import { unsentHere } from "./unsentHere"
 import { checkedReview } from "./validation"
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -1041,4 +1042,18 @@ test("a commenter's words in someone else's suggestion are told apart, and can b
   await dan.session.keep()
   expect(dan.session.snapshot()).toMatchObject({ inOthers: [], kept: true })
   expect(dan.session.snapshot().proposed).toContain("alpha OMEGA")
+})
+test("what a tab did not send is known without its code, for that note and that account alone", async () => {
+  const w = world(),
+    cat = new Person("cat", w),
+    here = (scope: string, file: string) => unsentHere(scope, file, cat.browser.storage)
+  expect(here("scope of cat", w.db.fileId)).toBe(false)
+  cat.suggest("word3b", "three")
+  cat.close()
+  expect(here("scope of cat", w.db.fileId)).toBe(true)
+  expect([here("scope of dan", w.db.fileId), here("scope of cat", "another"), here("scope of ca", w.db.fileId)]).toEqual([false, false, false])
+  cat.open()
+  await cat.session.keep()
+  await until(() => !here("scope of cat", w.db.fileId))
+  expect(here("scope of cat", w.db.fileId)).toBe(false)
 })

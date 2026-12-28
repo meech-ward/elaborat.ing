@@ -364,7 +364,9 @@ review in the project, so it goes on where the other left it.
 - **What waits** is only on this device until it can be stored, and says so: a
   suggestion on words, or right beside words, that are not saved yet (a private
   draft waits for **Save**), one for words that another suggestion changes, and
-  one more than the 256 a note holds. Nobody can accept it before that.
+  one more than the 256 a note holds. Nobody can accept it before that. When the
+  note cannot go live, as for a commenter who reloads offline, a sentence says
+  that these are kept.
 - **In someone else's suggestion** a commenter can write too. The panel lists
   theirs as it is, and the commenter's own words there apart, with **Take back**
   (`inOthers` in `liveReview.ts`). They stay on this device, and are a suggestion

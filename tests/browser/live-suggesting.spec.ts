@@ -738,6 +738,28 @@ test("what someone writes in another person's suggestion is theirs, and they can
   await context.close()
 })
 
+test("a commenter who reloads offline is told that what they suggested is kept", async ({ page }) => {
+  const note = await project(page, { role: "commenter" })
+  await typeInNote(note, "# Plan", "", somebodyElse.id)
+  await open(page, note)
+  await expect(panel(page).getByRole("heading", { name: "Suggesting", exact: true })).toBeVisible({ timeout: 30_000 })
+  await caretAfter(page, "First paragraph.")
+  await page.keyboard.type(" sent.")
+  await expect.poll(() => stored(note)).toEqual([["", " sent."]])
+  note.fake.offline = true
+  await caretAfter(page, "Second paragraph.")
+  await page.keyboard.type(" notsent.")
+  await expect(panel(page)).toContainText("only on this device", { timeout: 10_000 })
+  await page.reload()
+  const said = page.getByText("Your suggestions that were not sent yet are kept in this browser.")
+  await expect(said).toBeVisible({ timeout: 30_000 })
+  await page.screenshot({ path: test.info().outputPath("kept.png") })
+  note.fake.offline = false
+  await page.evaluate(() => window.dispatchEvent(new Event("online")))
+  await expect.poll(() => stored(note), { timeout: 40_000 }).toEqual([["", " sent."], ["", " notsent."]])
+  await expect(said).toHaveCount(0)
+})
+
 test("making a word bold is one suggestion, and so is taking that away", async ({ page }) => {
   const note = await project(page, { content: NOTE.replace("Third", "**Third**") })
   await open(page, note, "Rendered")

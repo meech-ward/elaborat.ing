@@ -1,5 +1,6 @@
 import { z } from "zod/mini"
 import type { Displaced } from "../../../shared/suggestion-placement"
+import { unsentKey, unsentKeys } from "./unsentHere"
 
 // What the server does not have yet of this person's work on suggestions, kept in this browser.
 const text = z.string().check(z.maxLength(2_097_152))
@@ -30,7 +31,6 @@ const Choice = z.object({
 export type Choice = z.infer<typeof Choice>
 /** `stored` and `sent` are what the server had of it, and everything sent of it without an answer, so another person's newer words are recognised. `holds` are other suggestions whose words are in it too. */
 export type Unsent = { item: Displaced; stored?: Words; sent?: Words[]; holds?: string[] }
-const PREFIX = "elaborating:unsent-suggestions:v1:"
 const closing = new Set<Promise<void>>()
 type Left = { suggestions: Unsent[]; choices: Choice[] }
 const NOTHING: Left = { suggestions: [], choices: [] }
@@ -90,7 +90,7 @@ export class UnsentSuggestions {
     })
   }
   private name(tab: string) {
-    return PREFIX + JSON.stringify([this.scope, this.fileId, tab])
+    return unsentKey(this.scope, this.fileId, tab)
   }
   /** False when the browser refused: leaving would lose them. */
   put(left: Left): boolean {
@@ -112,7 +112,7 @@ export class UnsentSuggestions {
     await this.ready
     // What this page itself just closed. The browser takes a moment to give up its lock.
     await Promise.all(closing)
-    const start = PREFIX + JSON.stringify([this.scope, this.fileId]).slice(0, -1) + ","
+    const start = unsentKeys(this.scope, this.fileId)
     const others = Array.from({ length: this.storage.length }, (_, n) => this.storage.key(n)!).filter(
       (key) => key?.startsWith(start) && key !== this.key,
     )

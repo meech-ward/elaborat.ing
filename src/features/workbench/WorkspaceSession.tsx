@@ -27,6 +27,7 @@ import { useLiveNote } from "@/features/collaboration/useLiveNote";
 import { liveKnown } from "@/features/collaboration/enabled";
 import { useStays } from "@/lib/useStays";
 import { useLiveReview } from "../suggestions/useLiveReview";
+import { unsentHere } from "../suggestions/unsentHere";
 import type { LiveTextView } from "@/features/collaboration/binding";
 import type { TypedEdit } from "@/lib/documentStore";
 import { codeOf } from "@/features/rendered/offer";
@@ -88,6 +89,7 @@ const NO_REVIEW: LocalReviewSnapshot = { review: null, document: null, baseRevis
 const noReview = () => NO_REVIEW;
 const noReviewSubscription = () => () => {};
 const noProposal = () => null;
+const KEPT_HERE = "Your suggestions that were not sent yet are kept in this browser. They come back as soon as the note is live again.";
 /** A note goes live within this long after someone else wrote in it. */
 const GOES_LIVE = 6_000;
 /** Where the person was in a note opened again (TabFile.place), if that was in this view. */
@@ -428,13 +430,17 @@ export function WorkspaceSession({
         setResume(suggests && Boolean(localReview?.snapshot().review));
         setSuggests(false);
         setLocalReview(null);
+        setFact(before => before === KEPT_HERE ? null : before);
       }
       else if (unsentSuggestions.current) setFact("Live editing was turned off. Suggestions that were not sent yet are kept in this browser. They come back when it is on again.");
       setSaveFailure(null);
       setDraftFailure(null);
       if (to === "ordinary") setNotice("Live editing was turned off. Save to keep what you typed here.");
     },
-    onStay: () => setStays(true),
+    onStay: () => {
+      setStays(true);
+      if (!stays && server && unsentHere(client.persistenceKey, server.id)) setFact(before => before ?? KEPT_HERE);
+    },
   });
   const { binding, shown: liveShown } = live;
   /** Its text tells its changes: live text, or what was live until live editing was switched off. */
