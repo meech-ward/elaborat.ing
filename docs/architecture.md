@@ -2490,8 +2490,9 @@ changes; a list numbered all `1.` stays so, and one whose numbers follow no
 rule keeps each item's number. Two lists of one kind side by side, which
 Markdown would read as one, are written with different bullets (`-` then `*`)
 or delimiters (`.` then `)`): Enter on an empty middle item of a top-level
-list splits it that way around an empty paragraph, and joining the two again
-writes one list with the first one's marker. In a nested list that item moves
+list splits it that way around an empty paragraph, as does taking out the last
+of the text between two lists, and joining the two again writes one list with
+the first one's marker. In a nested list that item moves
 out a level instead. Enter at the start of an item's later paragraph makes it
 the next item. In a quote, Enter at the start of a paragraph or heading puts
 the empty line outside the quote, and Enter on an empty line at its end leaves

@@ -2523,6 +2523,17 @@ export function structuralPatch(
     oldEnd--;
     newEnd--;
   }
+  // Text between two lists of one kind that is gone but for its line: Markdown
+  // reads one list over blank lines, so the list below is written again, and
+  // gets another marker (`blockSources`).
+  if (newEnd > prefix && next.content.content.slice(prefix, newEnd).every(isBlank)) {
+    const below = next.content.content.findIndex((node, index) => index >= newEnd && !isBlank(node)),
+      above = next.content.content.slice(0, prefix).findLast((node) => !isBlank(node));
+    if (below > 0 && above && isList(above) && next.child(below).type === above.type) {
+      oldEnd += below + 1 - newEnd;
+      newEnd = below + 1;
+    }
+  }
   const affected = projection.mapping.roots.slice(prefix, oldEnd);
   const content = Fragment.fromArray(next.content.content.slice(prefix, newEnd));
   if (!affected.length) {
