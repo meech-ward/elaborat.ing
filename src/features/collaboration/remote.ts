@@ -1,8 +1,10 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { z } from "zod/mini"
 import type { LiveRead } from "../../../shared/live-note"
+import type { Writer } from "./changes"
 import type { LiveServer, LiveSignal } from "./connection"
 import { LiveRemoteError, type LiveCode, type LiveRemote } from "./session"
+import type { Versions } from "./whoChanged"
 
 const Whole = z.int().check(z.nonnegative())
 const Author = { actor_id: z.nullable(z.uuid()), actor_name: z.string(), via_agent: z.boolean(), agent_name: z.nullable(z.string()) }
@@ -30,6 +32,20 @@ const Read = z.object({
 const Applied = z.object({ sequence: Whole })
 const Saved = z.object({ version: Whole })
 const File = z.object({ version: Whole, content: z.string() })
+const VersionRows = z.array(
+  z.object({
+    version: Whole,
+    created_at: z.string(),
+    author_id: z.nullable(z.uuid()),
+    origin: z.string(),
+    origin_version: z.nullable(Whole),
+    coauthors: z.array(z.object({ user_id: z.nullable(z.uuid()) })),
+  }),
+)
+const Texts = z.array(z.object({ version: Whole, content: z.string() }))
+const Members = z.array(z.object({ user_id: z.uuid(), email: z.nullable(z.string()), name: z.nullish(z.string()) }))
+/** More versions than this are not looked at to say who changed a note. */
+const VERSIONS = 200
 const Peers = z.array(
   z.object({
     peer_id: z.uuid(),
@@ -74,7 +90,7 @@ function databaseCode(code: string, status: number): LiveCode | "network" {
   return status === 0 || status === 401 ? "network" : "failed"
 }
 
-export class SupabaseLiveRemote implements LiveRemote, LiveServer {
+export class SupabaseLiveRemote implements LiveRemote, LiveServer, Versions<Writer> {
   private readonly changes = new Set<(signal: LiveSignal) => void>()
   private readonly peers = new Set<() => void>()
   private channel: ReturnType<SupabaseClient["channel"]> | null = null
@@ -125,6 +141,50 @@ export class SupabaseLiveRemote implements LiveRemote, LiveServer {
     if (error) throw new LiveRemoteError(databaseCode(error.code, status), error.message)
     if (!data) throw new LiveRemoteError("access", "This note is unavailable.")
     return File.parse(data)
+  }
+  /** Who wrote the versions of the note after one and up to another. It is asked when the live text alone does not say it. */
+  async between(after: number, upTo: number): ReturnType<Versions<Writer>["between"]> {
+    const { data, error, status } = await this.client
+      .from("file_versions")
+      .select("version,created_at,author_id,origin,origin_version,coauthors:file_version_coauthors(user_id)")
+      .eq("project_id", this.projectId)
+      .eq("file_id", this.fileId)
+      .eq("deleted", false)
+      .gt("version", after)
+      .lte("version", upTo)
+      .order("version", { ascending: false })
+      .limit(VERSIONS)
+    if (error) throw new LiveRemoteError(databaseCode(error.code, status), error.message)
+    const rows = VersionRows.parse(data).reverse()
+    if (!rows.length) return { versions: [], more: false }
+    const [agents, members] = await Promise.all([
+        this.call("list_agent_versions").then((versions) => new Set(z.array(Whole).parse(versions))),
+        this.client.rpc("list_members", { project_id: this.projectId }).then(({ data }) => new Map(Members.parse(data ?? []).map((member) => [member.user_id, member]))),
+      ])
+    const writer = (id: string | null, agent = false): Writer => {
+      const member = id === null ? undefined : members.get(id)
+      // Never an address, as in the rest of a live note.
+      return { actor_id: id, actor_name: !member ? "Former member" : member.name && member.name !== member.email ? member.name : "Member", via_agent: agent, agent_name: null }
+    }
+    return {
+      versions: rows.map(({ version, created_at, author_id, origin, origin_version, coauthors }) => ({
+        version,
+        at: Date.parse(created_at) || 0,
+        who: [writer(author_id, agents.has(version)), ...coauthors.map(({ user_id }) => writer(user_id))],
+        label: origin === "restore" ? `Restored version ${origin_version}` : origin === "revert" ? `Undid version ${origin_version}` : "",
+      })),
+      more: rows.length === VERSIONS,
+    }
+  }
+  async texts(versions: readonly number[]): Promise<ReadonlyMap<number, string>> {
+    const { data, error, status } = await this.client
+      .from("file_versions")
+      .select("version,content")
+      .eq("project_id", this.projectId)
+      .eq("file_id", this.fileId)
+      .in("version", versions)
+    if (error) throw new LiveRemoteError(databaseCode(error.code, status), error.message)
+    return new Map(Texts.parse(data).map(({ version, content }) => [version, content]))
   }
   /** Who is here, and with `activity`, that this copy of the note is. */
   async presence(peer: string, activity?: "viewing" | "editing" | "left"): Promise<LivePeer[]> {

@@ -1767,6 +1767,8 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           setOffered(givenEnvironment ? { environment: projection.components, given: givenEnvironment } : null);
           onIncoming?.(incoming);
         });
+        const theirs = incoming.theirs?.flatMap(({ from, to }) => fluidRangeForSource(projection, from, to) ?? []);
+        if (theirs?.length) port.postMessage({ kind: "outside-changes", session, revision: projection.revision, ranges: theirs.map(({ from, to }) => ({ from, to })) });
         latest.current.onShown?.();
         return;
       }

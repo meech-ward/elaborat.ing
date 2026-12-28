@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { FakeLiveNotes } from "../../../supabase/functions/_shared/fakeLiveNotes"
 import type { NewestText } from "@/features/project-storage/openText"
 import { everyText, forgetLiveNotes, leftTexts, letArrive } from "./leftText"
-import { journalKey, type SyncMode } from "./journal"
+import { journalKey, LiveJournal, type SyncMode } from "./journal"
 import { acquireJournal, handOver, lockName } from "./recovery"
 import { LiveSession } from "./session"
 import { testDatabase, testRemote } from "./testing"
@@ -156,12 +156,17 @@ test("a tab that types on after its project was taken from this device keeps not
 })
 test("forgetting a project takes its live notes and no one else's", async () => {
   const { disk, look, note, type } = await world()
-  await type(" Mine.", "manual-live")
-  await disk.keep(note.scope, note.fileId, { sequence: 4 })
+  const { key } = await type(" Mine.", "manual-live"),
+    journal = new LiveJournal(disk, key),
+    looked = () => ({ value: { text: "What was on screen." }, over: () => true })
+  await journal.keep(note.scope, note.fileId, looked)
+  expect(await disk.recall(note.scope, note.fileId)).not.toBeNull()
   await forgetLiveNotes((scope) => scope === JSON.stringify(["another", "project"]), disk)
   expect((await look())!(saved).unsaved).toBe("private")
   await forgetLiveNotes((scope) => scope === note.scope, disk)
   expect(await look()).toBeUndefined()
+  // The tab that has the note open says once more what the person looked at.
+  await journal.keep(note.scope, note.fileId, looked)
   expect(await disk.recall(note.scope, note.fileId)).toBeNull()
   expect((await disk.journals()).all).toEqual([])
 })

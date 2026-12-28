@@ -315,6 +315,7 @@ export function WorkspaceWorkbench({
   }, [focus]);
   // Where the active file's controls go in the editor's top line (desktop).
   const [tablineSlot, setTablineSlot] = useState<HTMLElement | null>(null);
+  const [sideSlot, setSideSlot] = useState<HTMLElement | null>(null);
   const [bottomHeight, setBottomHeight] = useState(190);
   const [palette, setPalette] = useState(false);
   // Cmd+P finds a file; Cmd+K (and the project menu's Command palette) runs a command.
@@ -984,6 +985,7 @@ export function WorkspaceWorkbench({
       }
       interacted.current = true;
       dispatch({ type: "close", path, discard: true });
+      if (ownState?.draft && !retained) setNotice("Your draft is kept on this device.");
       if (restoreDone.current) setPersistReady(true);
     } catch (error) {
       setNotice(`Close stopped: ${error instanceof Error ? error.message : String(error)}`);
@@ -1472,7 +1474,7 @@ export function WorkspaceWorkbench({
               {narrow && navigationOutsideSession && <PhoneHeader back={navigation} className="relative" />}
               {/* One Tabs root for the tab line and the files' panels; sessions
               stay mounted in keepMounted panels. */}
-              <TablineProvider slot={narrow ? null : tablineSlot}>
+              <TablineProvider slot={narrow ? null : tablineSlot} panel={sideSlot}>
               <Tabs
                 value={hideSessions ? "" : (state.active ?? "")}
                 onValueChange={(value) => {
@@ -1486,7 +1488,7 @@ export function WorkspaceWorkbench({
               rules float it as a panel of its own.) */}
               <EditorHeader
                 variant={focus && !narrow ? "floating" : "line"}
-                className={narrow ? "hidden" : focus ? "fixed top-4 right-4 z-30" : "wb-tabline"}
+                className={narrow ? "hidden" : focus ? "fixed top-4 right-4 z-30" : "wb-tabline @container/header"}
               >
               <TabStrip
                 tabs={shownTabs}
@@ -1664,6 +1666,8 @@ export function WorkspaceWorkbench({
             </main>
           </ResizablePanel>
         </ResizablePanelGroup>
+        {/* A panel of the open file, such as what others changed in it. */}
+        {!narrow && !hideSessions && <div ref={setSideSlot} className={cn("relative z-[1] ml-4 empty:hidden", focus && "mt-[60px] h-[calc(100%-60px)]")} />}
         {/* The comments float beside the editor, 16 from it; in focus mode below its floating controls. */}
         {!narrow && !hideSessions && state.active && (
           <CommentsSurface compact={false} className={cn("relative z-[1] ml-4", focus && "mt-[60px] h-[calc(100%-60px)]")} />

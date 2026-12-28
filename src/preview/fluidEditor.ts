@@ -75,6 +75,7 @@ import type {
 import { blockShape, isStructuralHistoryBoundary } from "../features/source/renderedHistory";
 import { isReadOnly, isShownOnly } from "./readOnly";
 import { mapReadingAnchor, readingAnchor } from "./readingPosition";
+import { OUTSIDE_CHANGE, OUTSIDE_CHANGE_MS } from "@/features/design-system/ui/commentHighlightClass";
 
 /** The editable DOM already contains Markdown's soft breaks as literal newlines. */
 class EditorDOMParser extends DOMParser {
@@ -389,6 +390,26 @@ function beforeFocusCheck(first: () => boolean) {
 
 /** Commented text to mark, as document ranges; `active` is the thread open in the panel. */
 export type CommentMarkRange = { id: string; from: number; to: number; active: boolean };
+
+/** Marks words that someone else just wrote, for a moment. The marks move with edits. */
+const outsideKey = new PluginKey<DecorationSet>("outside-changes");
+type OutsideMeta = { batch: object; add?: { from: number; to: number }[] };
+function outsideChangesPlugin() {
+  return new Plugin<DecorationSet>({
+    key: outsideKey,
+    state: {
+      init: () => DecorationSet.empty,
+      apply(tr, value) {
+        const meta = tr.getMeta(outsideKey) as OutsideMeta | undefined;
+        const set = tr.docChanged ? value.map(tr.mapping, tr.doc) : value;
+        if (!meta) return set;
+        if (meta.add) return set.add(tr.doc, meta.add.map(({ from, to }) => Decoration.inline(from, to, { class: OUTSIDE_CHANGE }, { batch: meta.batch })));
+        return set.remove(set.find(undefined, undefined, (spec) => spec.batch === meta.batch));
+      },
+    },
+    props: { decorations: (state) => outsideKey.getState(state) },
+  });
+}
 
 type Flash = { from: number; to: number };
 type CommentMarksState = { marks: CommentMarkRange[]; flash: Flash | null; set: DecorationSet };
@@ -739,6 +760,7 @@ export class FluidEditor {
   /** What the pointer was pressed on, until its click. */
   private pressedOn: Element | null = null;
   private flashTimer = 0;
+  private readonly outsideTimers = new Set<number>();
   private asked: Asked | null = null;
   /** The version of the note just taken is what undo or redo, asked for here, made of it. Another can come before that one. */
   answersHistory = false;
@@ -845,6 +867,7 @@ export class FluidEditor {
         schema: fluidSchema,
         plugins: [
           commentMarksPlugin(),
+          outsideChangesPlugin(),
           dropCursor({ color: false, width: 2, class: "document-drop-cursor" }),
           ...plugins,
           keymap({
@@ -2571,8 +2594,24 @@ export class FluidEditor {
     }, 1500);
   }
 
+  /** Someone else just wrote these words (document ranges). Nothing scrolls, and the caret stays. */
+  markOutside(ranges: readonly { from: number; to: number }[]) {
+    if (this.view.composing) return;
+    const { size } = this.view.state.doc.content;
+    const add = ranges.map(({ from, to }) => ({ from: Math.min(from, size), to: Math.min(to, size) })).filter(({ from, to }) => to > from);
+    if (!add.length) return;
+    const batch = {};
+    this.view.dispatch(this.view.state.tr.setMeta(outsideKey, { batch, add } satisfies OutsideMeta));
+    const timer = window.setTimeout(() => {
+      this.outsideTimers.delete(timer);
+      this.view.dispatch(this.view.state.tr.setMeta(outsideKey, { batch } satisfies OutsideMeta));
+    }, OUTSIDE_CHANGE_MS);
+    this.outsideTimers.add(timer);
+  }
+
   destroy() {
     window.clearTimeout(this.flashTimer);
+    for (const timer of this.outsideTimers) window.clearTimeout(timer);
     window.removeEventListener("keydown", this.keepKey, true);
     this.queue = [];
     this.held = null;

@@ -263,6 +263,7 @@ export const documentEmbedStateSchema = z.strictObject({
   error: z.optional(z.nullable(z.string().check(z.maxLength(2000)))),
   height: z.optional(z.int().check(z.positive(), z.maximum(MAX_DOCUMENT_EMBED_HEIGHT))),
   needsCodeConsent: z.optional(z.boolean()), readOnly: z.optional(z.boolean()),
+  live: z.optional(z.string().check(z.maxLength(40))), savesItself: z.optional(z.boolean()),
 });
 export const documentEmbedReadySchema = z.strictObject({
   kind: z.literal('document-embed-ready'),
@@ -676,6 +677,13 @@ export const parentMessageSchema = z.union([
     from: whole,
     to: whole,
     focus: z.boolean(),
+  }),
+  // Words someone else just wrote (document ranges), to be marked for a moment.
+  z.strictObject({
+    kind: z.literal("outside-changes"),
+    session: z.string().check(z.minLength(8)),
+    revision: whole,
+    ranges: z.array(z.strictObject({ from: whole, to: whole })).check(z.maxLength(200)),
   }),
   // The view is switching to Source: say where the person is (`place`).
   z.strictObject({

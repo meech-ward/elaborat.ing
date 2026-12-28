@@ -37,6 +37,8 @@ async function openAgain(client: WorkspaceStore, path: string, file: WorkspaceFi
         saved: { version: server.version, content: savedContent },
         mode: rememberedMode(scope, server.id),
         fromBefore: false,
+        // Whoever typed this could change the note then. The server says when that is over.
+        reads: false,
         // Rejects when the project left this device meanwhile.
         draft: async () => (await client.read(path), null),
         discard: () => Promise.resolve(),

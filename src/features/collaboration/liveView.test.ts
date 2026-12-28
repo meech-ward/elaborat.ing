@@ -526,3 +526,16 @@ test("a view that has a document on screen goes on from it, and listens only whi
   view.taken(incoming!)
   expect(view.snapshot()).toMatchObject({ document: { text: "Naught One. Mine.\n\nTwo.\n" }, incoming: null })
 })
+
+test("an offer says where the words of others are, and not what this person did elsewhere", () => {
+  const { store, view, patch } = open("One two three")
+  store.others([add(3, " new")])
+  store.edit([add(0, "Mine. ")], { origin: "source" })
+  const offer = () => {
+    const { incoming } = view.snapshot()
+    return incoming!.theirs!.map(({ from, to }) => incoming!.document.text.slice(from, to))
+  }
+  expect(offer()).toEqual([" new"])
+  patch({ ...add(13, " four"), expected: "" })
+  expect(offer()).toEqual([" new"])
+})

@@ -764,6 +764,32 @@ See the scope for exact evidence and remaining host-specific checks.
 - The code of a component that a note imports comes from that file's last saved
   version, up to about a minute and a half behind what someone types in it live.
   Show it sooner only where the text is one that renders.
+- With a panel open beside the editor in a window of 900 px, the tab line has no
+  room left: with unsaved text, "+1" for the open files lies over the view switch. It
+  was so with the comments, and the panel of a live note does the same. Some of the buttons after
+  the view switch could go into the "..." menu there.
+- "What changed" in a live note cannot always say who took words out while the
+  note was closed. After 16 changes the server puts them into one document
+  (`append_live_note` clears `update_data`), and a Yjs document does not name who
+  deleted. The app then asks the versions, but people who wrote within the same ten
+  minutes share one. The list says "You or Ana", so a deletion of the person's own,
+  made on another device a moment before someone else typed, is still an entry. To
+  know it for certain, keep in `private.live_note_updates` which text each change
+  took out, as `[client id, clock, length]` (`changed()` in `_shared/liveNotes.ts`
+  has it as the transaction's delete set), and return it for each person with
+  `writers`. The app then has to keep the ids of the text it last showed. That
+  needs a migration.
+- In Firefox on a busy computer, code typed at once in a block that a typed fence
+  just made is sometimes not written to the note, although its field has the
+  keyboard. "undo in a block just made from a typed fence" in
+  `live-rendered.spec.ts` shows it now and then; Chromium has not.
+- Two saves made outside a live note, one after the other, are taken in as one
+  change of whoever saved last (`take_in_version`). "What changed" and the live
+  text name only that person for both.
+- When live editing is switched off while a passage of the person's waits for a
+  choice, the passage is on screen until the page is loaded again, and not after.
+- When someone is taken out of a project, the project and the open live note each
+  say so. One of them would do.
 - The version history says that an agent made an edit only in a note that was
   edited live, and not which agent: readers cannot select `agent_client_id`, and
   `list_file_authors` names the agent of the current version only.

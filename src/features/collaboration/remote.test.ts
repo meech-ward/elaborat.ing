@@ -98,3 +98,37 @@ test("every refusal and failure has its own code", async () => {
   server.projects.get(projectId)!.files.delete("note.md")
   expect([await codeOf(remote.read()), await codeOf(remote.open()), await codeOf(remote.save())]).toEqual(["access", "access", "access"])
 })
+
+test("the versions in between come with everyone who wrote them, and never with an address", async () => {
+  const [ada, bob, gone] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()],
+    asked: URL[] = []
+  const row = (version: number, author_id: string | null, more = {}) => ({ version, created_at: "2026-01-02T03:04:05Z", author_id, origin: "app", origin_version: null, coauthors: [], ...more })
+  const answers: Record<string, unknown> = {
+    file_versions: [row(5, ada, { origin: "restore", origin_version: 1 }), row(4, gone), row(3, ada, { coauthors: [{ user_id: bob }] }), row(2, bob)],
+    list_agent_versions: [2],
+    list_members: [
+      { user_id: ada, email: "ada@example.com", name: "Ada" },
+      { user_id: bob, email: "bob@example.com", name: null },
+    ],
+  }
+  const fetch = async (input: RequestInfo | URL) => {
+    const url = new URL(input instanceof Request ? input.url : input)
+    asked.push(url)
+    return new Response(JSON.stringify(url.searchParams.get("select") === "version,content" ? [{ version: 3, content: "Three" }] : answers[url.pathname.split("/").at(-1)!]), { headers: { "content-type": "application/json" } })
+  }
+  const client = createClient("http://127.0.0.1:54321", "key", { global: { fetch: fetch as typeof globalThis.fetch }, auth: { persistSession: false, autoRefreshToken: false } }),
+    remote = new SupabaseLiveRemote(client, "project", "file"),
+    { versions, more } = await remote.between(1, 5)
+  expect(more).toBe(false)
+  expect(versions.map(({ version, who, label }) => [version, who.map((by) => `${by.actor_name}${by.via_agent ? ", an agent" : ""}`), label])).toEqual([
+    [2, ["Member, an agent"], ""],
+    [3, ["Ada", "Member"], ""],
+    [4, ["Former member"], ""],
+    [5, ["Ada"], "Restored version 1"],
+  ])
+  expect(JSON.stringify(versions)).not.toContain("@")
+  const { searchParams } = asked[0]
+  expect([searchParams.getAll("version"), searchParams.get("file_id"), searchParams.get("project_id")]).toEqual([["gt.1", "lte.5"], "eq.file", "eq.project"])
+  expect(await remote.texts([3, 4])).toEqual(new Map([[3, "Three"]]))
+  expect(asked.at(-1)!.searchParams.get("version")).toBe("in.(3,4)")
+})

@@ -25,7 +25,7 @@ export function testRemote(
   user: string,
   network: Network = { lost: () => null },
   power = { on: true },
-): LiveRemote & Pick<SupabaseLiveRemote, "save" | "saved" | "decide"> {
+): LiveRemote & Pick<SupabaseLiveRemote, "save" | "saved" | "decide" | "between" | "texts"> {
   const deps = db.deps(user),
     keys = { project_id: db.projectId, file_id: db.fileId }
   const call = async <T>(work: () => Promise<unknown>): Promise<T> => {
@@ -59,6 +59,19 @@ export function testRemote(
         if (!file || !db.roles.has(user)) throw new LiveError("access", "This note is unavailable.", 403)
         return file
       }),
+    between: (after, upTo) =>
+      call(async () => ({
+        versions: db.versions
+          .filter(({ version }) => version > after && version <= upTo)
+          .map(({ version, created, author, agent, coauthors, origin, originVersion }) => ({
+            version,
+            at: created,
+            who: [author, ...coauthors].map((id, index) => ({ actor_id: id, actor_name: id ?? "Former member", via_agent: !index && agent !== null, agent_name: null })),
+            label: origin === "restore" ? `Restored version ${originVersion}` : origin === "revert" ? `Undid version ${originVersion}` : "",
+          })),
+        more: false,
+      })),
+    texts: (versions) => call(async () => new Map(db.versions.flatMap(({ version, content }) => (versions.includes(version) && content !== null ? [[version, content]] : [])))),
     decide: (body) => call(() => liveDecision({ ...keys, ...body }, deps)),
   }
 }

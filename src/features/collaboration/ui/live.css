@@ -1,0 +1,15 @@
+/* Someone in the note is writing: a ring, which moves once when they begin. */
+.live-writing { box-shadow: 0 0 0 1.5px var(--panel), 0 0 0 3px var(--accent); }
+.live-passage ins { background: color-mix(in srgb, var(--ok) 16%, transparent); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.live-passage del { background: color-mix(in srgb, var(--danger) 10%, transparent); text-decoration: line-through; }
+@media (prefers-reduced-motion: no-preference) {
+  .live-writing { animation: live-writing 700ms ease-out 1; }
+  .live-dot-busy { animation: live-busy 1.4s ease-in-out infinite; }
+}
+@keyframes live-writing {
+  0% { box-shadow: 0 0 0 0 var(--panel), 0 0 0 0 var(--accent); }
+  55% { box-shadow: 0 0 0 1.5px var(--panel), 0 0 0 6px var(--accent); }
+}
+@keyframes live-busy {
+  50% { opacity: .35; }
+}

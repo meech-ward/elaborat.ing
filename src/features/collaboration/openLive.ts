@@ -3,11 +3,13 @@ import type { DocumentSnapshot } from "@/features/document"
 import { accountOf } from "@/features/project-storage/model"
 import type { StoreState } from "@/lib/documentStore"
 import { accountClient } from "@/lib/supabase/client"
-import type { LiveBinding, LiveShown, LiveState, LiveTextStore, LiveTextView } from "./binding"
+import type { LiveBinding, LiveLooking, LiveShown, LiveState, LiveTextStore, LiveTextView } from "./binding"
+import { Changes } from "./changes"
 import { LiveConnection, type LiveStatus } from "./connection"
 import { holdsText, liveDatabase, type LiveJournal, type SyncMode } from "./journal"
 import { LiveStore } from "./liveStore"
 import { LiveView } from "./liveView"
+import { People } from "./people"
 import { acquireJournal, takeDraft } from "./recovery"
 import { SupabaseLiveRemote } from "./remote"
 import { LiveRemoteError, LiveSession } from "./session"
@@ -20,6 +22,8 @@ const SAVED_AFTER = 1_000
 const LATE_AFTER = 4_000
 /** An open copy of a note counts for 45 seconds on the server. */
 const HERE_EVERY = 30_000
+/** It shows someone as writing for 8 seconds after it was told so. */
+const WRITING_EVERY = 5_000
 
 /** For one rendered view, starting from the document it has on screen. It listens while it has subscribers. */
 export const viewOf = (text: LiveTextStore, document: DocumentSnapshot): LiveTextView => new LiveView(text, document)
@@ -35,6 +39,8 @@ export type LiveOpening = {
   mode: SyncMode
   /** There is an unsaved draft from before this visit. It stays private until the person saves. */
   fromBefore: boolean
+  /** The project can only be read here, as far as this device knows. The server's first answer decides. */
+  reads: boolean
   /** The ordinary editor's draft, or null. `name` is the same for the same draft. */
   draft: () => Promise<{ name: string; base: string; text: string } | null>
   /** Removes that draft: the live note has it. */
@@ -67,16 +73,23 @@ function stateOf({ connection, refusal, canEdit, pending, sending, stored, mode 
   return connection === "waiting" ? "retrying" : "saving"
 }
 
-export async function openLive({ scope, projectId, fileId, saved, mode, fromBefore, draft, discard }: LiveOpening): Promise<LiveBinding> {
+export async function openLive({ scope, projectId, fileId, saved, mode, fromBefore, reads, draft, discard }: LiveOpening): Promise<LiveBinding> {
   const db = liveDatabase(),
-    remote = new SupabaseLiveRemote(accountClient(accountOf(scope)), projectId, fileId),
+    userId = accountOf(scope),
+    remote = new SupabaseLiveRemote(accountClient(userId), projectId, fileId),
     { journal, release } = await acquireJournal(db, { scope, fileId })
   try {
     const session = await LiveSession.open(remote, journal, saved, fromBefore ? "manual-live" : mode)
+    if (reads) session.canEdit = false
     // Text typed in Live that has not arrived still goes, and the draft beside it stays here.
     if (fromBefore && session.mode === "live") await session.setMode("manual-live")
     await takeDraft(db, { scope, fileId }, session, draft, discard)
-    return new Binding(remote, session, journal, release, mode, fromBefore)
+    const changes = new Changes(session, userId, {
+      recall: () => db.recall(scope, fileId),
+      keep: (beside) => journal.keep(scope, fileId, beside),
+      accompany: (beside) => journal.accompany(scope, fileId, beside),
+    }, remote)
+    return new Binding(remote, session, journal, changes, userId, release, mode, fromBefore)
   } catch (error) {
     // The project may have left this device meanwhile. Text that was here before stays for the next try.
     const stored = await journal.load().catch(() => null)
@@ -96,12 +109,18 @@ class Binding implements LiveBinding {
   private readonly stops: (() => void)[]
   private quiet: ReturnType<typeof setTimeout> | undefined
   private readonly peer = crypto.randomUUID()
+  readonly people: People
+  /** When something was last typed here, and when the server was last told. */
+  private typedAt = 0
+  private toldAt = 0
   private closing: Promise<void> | null = null
 
   constructor(
     private readonly remote: SupabaseLiveRemote,
     private readonly session: LiveSession,
     private readonly disk: LiveJournal,
+    readonly changes: Changes,
+    userId: string,
     private readonly release: () => void,
     /** The mode the person chose. A private draft from before keeps the note in another until it is saved. */
     private chosen: SyncMode,
@@ -111,14 +130,24 @@ class Binding implements LiveBinding {
     this.journal = disk.key
     this.connection = new LiveConnection(session, remote)
     this.value = this.look()
-    const here = setInterval(() => this.here("viewing"), HERE_EVERY)
+    this.people = new People(userId, () => this.who(remote.presence(this.peer)))
+    const here = setInterval(() => this.here(), HERE_EVERY)
     this.stops = [
       this.connection.subscribe(() => this.changed()),
       remote.subscribePresence(() => this.who(remote.presence(this.peer))),
+      session.onText(({ remote }) => {
+        if (!remote) this.typing()
+      }),
+      session.onShared(({ operations, own }) => {
+        const last = operations.at(-1)
+        if (last?.actor_id && !own)
+          this.people.wrote({ actor_id: last.actor_id, name: last.actor_name, via_agent: last.via_agent, agent_name: last.agent_name }, Date.parse(last.created_at))
+      }),
+      () => this.people.dispose(),
       () => clearInterval(here),
       () => clearTimeout(this.quiet),
     ]
-    this.here("viewing")
+    this.here()
   }
 
   /** Edits go out more often while somebody else has the note open. */
@@ -126,13 +155,20 @@ class Binding implements LiveBinding {
     asked.then(
       (peers) => {
         this.connection.together = peers.some(({ peer_id }) => peer_id !== this.peer)
+        this.people.read(peers)
       },
-      // Only the pace depends on it.
-      () => {},
+      () => this.people.read(null),
     )
   }
-  private here(activity: "viewing" | "left") {
-    this.who(this.remote.presence(this.peer, activity))
+  private here() {
+    // Others see who is typing. What is typed in private is nobody's business.
+    const writing = Date.now() - this.typedAt < WRITING_EVERY && this.session.mode === "live" && this.session.canEdit
+    if (writing) this.toldAt = Date.now()
+    this.who(this.remote.presence(this.peer, writing ? "editing" : "viewing"))
+  }
+  private typing() {
+    this.typedAt = Date.now()
+    if (this.typedAt - this.toldAt >= WRITING_EVERY) this.here()
   }
 
   private look(): LiveShown {
@@ -144,6 +180,7 @@ class Binding implements LiveBinding {
     return {
       mode,
       state,
+      projectFull: state === "refused" && status.refusal === "limit",
       dirty: pending && (mode !== "live" || state !== "saving" || late),
       fromBefore: this.fromBefore && pending,
       waiting: incoming,
@@ -151,6 +188,7 @@ class Binding implements LiveBinding {
     }
   }
   private changed = () => {
+    this.changes.settled()
     clearTimeout(this.quiet)
     const status = this.connection.snapshot()
     // The draft from before is saved: the note goes on in the person's own mode.
@@ -228,10 +266,31 @@ class Binding implements LiveBinding {
   }
   async setMode(mode: SyncMode) {
     this.chosen = mode
+    // They chose to share it.
+    if (mode === "live") this.fromBefore = false
     await this.connection.setMode(mode)
   }
   holdIncoming(on: boolean) {
     this.connection.holdIncoming(on).catch(() => {})
+  }
+  looking(place: LiveLooking) {
+    this.changes.looking(place)
+  }
+  seen() {
+    this.changes.seen()
+  }
+  placeOf(passage: number) {
+    return this.changes.placeOf(passage)
+  }
+  async takeIn() {
+    try {
+      await this.connection.takeIn()
+    } catch (error) {
+      throw new Error("The changes could not be loaded. Try again when you are online.", { cause: error })
+    }
+  }
+  discard() {
+    return this.connection.discard()
   }
   settle(passage: LiveShown["kept"][number]) {
     this.connection.settle(passage)
@@ -244,7 +303,7 @@ class Binding implements LiveBinding {
   }
   refresh() {
     this.connection.refresh()
-    this.here("viewing")
+    this.here()
   }
   flush() {
     void this.connection.flush()
@@ -254,11 +313,14 @@ class Binding implements LiveBinding {
   }
   private end(last: () => Promise<void>): Promise<void> {
     return (this.closing ??= (async () => {
-      this.here("left")
+      this.remote.presence(this.peer, "left").catch(() => {})
       try {
+        this.changes.looking("left")
+        // What is typed last still arrives, and is the person's own.
         await this.connection.close()
         await last()
       } finally {
+        await this.changes.close()
         for (const stop of this.stops) stop()
         this.current?.dispose()
         this.release()

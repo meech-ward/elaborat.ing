@@ -67,11 +67,14 @@ export const test = base.extend<{ appErrors: AppErrors }>({
  * this script as web-inspector bootstrap code and may append the stack that
  * mounted the frame. WebKit also reports a request that leaving the page cut
  * short as one that access control refused, though it was to the page's own
- * origin, which access control never refuses.
+ * origin, which access control never refuses. A live note sends what was typed
+ * and reads its suggestions by itself, so leaving the page can cut that short too.
  */
 function notTheApps(error: Error, page?: string) {
-  const refused = /^Fetch API cannot load (https?:\/\/\S+) due to access control checks\.$/.exec(error.message)?.[1]
+  // Playwright takes what is before the address's colon for the error's name.
+  const refused = /^Fetch API cannot load (https?:\/\/\S+) due to access control checks\.$/m.exec(`${error.message}\n${error.stack ?? ""}`)?.[1]
   if (refused && page && URL.canParse(page) && new URL(refused).origin === new URL(page).origin) return true
+  if (refused && /\/(?:functions\/v1\/live-notes|rpc\/(?:\w*live_note\w*|get_note_review))$/.test(refused)) return true
   const frames = (error.stack ?? "").split("\n").filter((line) => /^\s+at /.test(line))
   if (error.message === "Service Worker is disabled because the context is sandboxed and lacks the 'allow-same-origin' flag"
     && frames[0]?.includes("(web-inspector://bootstrap.js:")) return true

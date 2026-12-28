@@ -18,7 +18,7 @@ import { watchComposition } from "./composition"
 import { applyChanges, textChanges } from "../../../shared/text-merge"
 import { DRAFT_MARK, isHeadingLine, type NoteCommentRequest } from "@/features/comments"
 import { CommentActionButton } from "@/features/design-system/ui/CommentMarker"
-import { commentHighlightClass } from "@/features/design-system/ui/commentHighlightClass"
+import { commentHighlightClass, OUTSIDE_CHANGE, OUTSIDE_CHANGE_MS } from "@/features/design-system/ui/commentHighlightClass"
 
 /** The editor reads composed text from the page a moment after the composition ends. */
 const COMPOSED_READ_MS = 60
@@ -34,6 +34,41 @@ const commentMarks = StateField.define<DecorationSet>({
   },
   provide: field => EditorView.decorations.from(field),
 })
+/** Words marked for a moment: someone else just wrote them, or they are being shown. `batch` says which leave together. */
+type Moment = { batch: object; name: string; ranges?: { from: number; to: number }[] }
+const changeOutside = StateEffect.define<Moment>()
+const outsideMarks = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(marks, transaction) {
+    marks = marks.map(transaction.changes)
+    for (const effect of transaction.effects) {
+      if (!effect.is(changeOutside)) continue
+      const { batch, name, ranges } = effect.value
+      marks = marks.update(ranges
+        ? { add: ranges.map(({ from, to }) => Decoration.mark({ class: name, batch }).range(from, to)), sort: true }
+        : { filter: (_from, _to, mark) => (mark.spec as { batch: object }).batch !== batch })
+    }
+    return marks
+  },
+  provide: field => EditorView.decorations.from(field),
+})
+function markOutside(editor: EditorView, changes: readonly { from: number; to: number; insert: string }[]) {
+  let shift = 0
+  const ranges = changes.flatMap(({ from, to, insert }) => {
+    const start = from + shift
+    shift += insert.length - (to - from)
+    return insert ? [{ from: start, to: start + insert.length }] : []
+  })
+  markMoment(editor, ranges, OUTSIDE_CHANGE)
+}
+function markMoment(editor: EditorView, ranges: { from: number; to: number }[], name: string) {
+  if (!ranges.length || editor.composing) return
+  const batch = {}
+  editor.dispatch({ effects: changeOutside.of({ batch, name, ranges }) })
+  window.setTimeout(() => {
+    if (editor.dom.isConnected) editor.dispatch({ effects: changeOutside.of({ batch, name }) })
+  }, OUTSIDE_CHANGE_MS)
+}
 const highlighting = HighlightStyle.define([
   { tag: [tags.heading, tags.keyword, tags.tagName], color: "var(--accent)", fontWeight: "600" },
   { tag: [tags.string, tags.url], color: "var(--accent)" },
@@ -103,7 +138,7 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
       })
     }
     // Someone else's change, or the result of Undo kept elsewhere: the buffer has it already.
-    const applyOutside: SourceSurface["applyOutside"] = (changes, before, text, place) => {
+    const applyOutside: SourceSurface["applyOutside"] = (changes, before, text, place, theirs) => {
       const shown = editor.state.doc, shownText = shown.toString(), next = displayText(text)
       const displayed = changes.map(({ from, to, insert }) => ({ from: displayOffset(before, from), to: displayOffset(before, to), insert: displayText(insert) }))
       // A change between the two characters of a CRLF has no place of its own on screen.
@@ -126,6 +161,7 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
         effects: place ? EditorView.scrollIntoView(selection.head, { y: "center" })
           : moves ? EditorView.scrollIntoView(movedOffset(shownText, exact, held), { y: "start", yMargin: inset, x: "nearest", xMargin: 0 }) : [],
       })
+      if (theirs) markOutside(editor, exact)
     }
     const history = (direction: "undo" | "redo") => {
       typing.current = null
@@ -140,7 +176,7 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
     const editor = new EditorView({
       parent: host.current,
       state: EditorState.create({ doc: displayText(handoff.buffer.getValue()), extensions: [
-        theme, lineNumbers(), EditorView.lineWrapping, drawSelection(), highlightActiveLine(), bracketMatching(), commentMarks,
+        theme, lineNumbers(), EditorView.lineWrapping, drawSelection(), highlightActiveLine(), bracketMatching(), commentMarks, outsideMarks,
         syntaxHighlighting(highlighting),
         props.editorLanguage === "json" ? json() : props.editorLanguage === "d2" ? d2 : props.editorLanguage === "plaintext" ? [] : markdown({ codeLanguages: info => {
           if (/^(?:js|jsx|javascript|ts|tsx|typescript)$/.test(info)) return javascript({ jsx: true, typescript: true }).language
@@ -228,7 +264,11 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
     const detach = handoff.attachSurface({
       applyOutside,
       focus: () => reveal({ anchor: sourceOffset(handoff.buffer.getValue(), editor.state.selection.main.anchor), head: sourceOffset(handoff.buffer.getValue(), editor.state.selection.main.head) }, true, true),
-      revealRange: (from, to, focus) => reveal({ anchor: from, head: to }, focus),
+      revealRange(from, to, focus) {
+        reveal({ anchor: from, head: to }, focus)
+        const source = handoff.buffer.getValue(), shown = { from: displayOffset(source, from), to: displayOffset(source, to) }
+        if (shown.to > shown.from) markMoment(editor, [shown], commentHighlightClass({ active: true, flash: true }))
+      },
       place() {
         if (!used.current) return null
         const source = handoff.buffer.getValue()

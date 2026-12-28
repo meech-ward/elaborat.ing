@@ -1,0 +1,77 @@
+import { expect, test } from "bun:test"
+import type { LivePerson, LiveShown, LiveState } from "../binding"
+import type { Passage } from "../sinceLooked"
+import { changesWords, doing, liveWords, peopleHere, peopleNews, peopleWords, trimmed } from "./words"
+
+const shown = (more: Partial<LiveShown> = {}): LiveShown => ({ mode: "live", state: "saved", dirty: false, fromBefore: false, waiting: false, kept: [], ...more })
+const passage = (short: string | null, more: Partial<Passage> = {}): Passage => ({
+  id: 1,
+  from: 0,
+  to: 1,
+  by: short ? [{ key: short, name: `${short}, for Ana`, short }] : [],
+  at: 0,
+  parts: [],
+  waiting: false,
+  ...more,
+})
+const person = (name: string, more: Partial<LivePerson> = {}): LivePerson => ({ key: name, name, agent: null, own: false, writing: false, wroteAt: null, ...more })
+
+test("the button has one of a few words, and the sentence says what happens to the text", () => {
+  const words = (more: Partial<LiveShown>) => liveWords(shown(more)).word
+  expect(words({})).toBe("Live")
+  expect(words({ mode: "manual" })).toBe("Saved")
+  expect(words({ state: "saving" })).toBe("Saving…")
+  expect(words({ mode: "manual", state: "private" })).toBe("Private draft")
+  expect(words({ state: "offline" })).toBe("Offline")
+  for (const state of ["retrying", "not-kept", "refused"] as LiveState[]) expect(words({ state })).toBe("Not saved")
+  for (const state of ["view-only", "no-access", "archived"] as LiveState[]) expect(words({ state })).toBe("View only")
+  expect(liveWords(shown({ state: "offline", dirty: true })).sentence).toContain("sent when you are back online")
+  expect(liveWords(shown({ state: "offline", dirty: true, mode: "manual-live" })).sentence).toContain("Save it when")
+  expect(liveWords(shown(), 1)).toMatchObject({ word: "1 left out", sentence: "1 passage of yours is not in the note. Choose what to do with it." })
+  expect(liveWords(shown({ state: "offline" }), 1).word).toBe("Offline")
+  expect(liveWords(shown({ state: "refused" })).sentence).toStartWith("This note is full, so")
+  expect(liveWords(shown({ state: "refused", projectFull: true })).sentence).toStartWith("This project is full, so")
+})
+
+test("no sentence uses the words of the code, or a long dash", () => {
+  const states: LiveState[] = ["saved", "saving", "private", "offline", "retrying", "not-kept", "refused", "view-only", "no-access", "archived", "off", "ended"]
+  for (const state of states)
+    for (const mode of ["live", "manual-live", "manual"] as const)
+      for (const dirty of [true, false])
+        for (const waiting of [true, false])
+          for (const kept of [0, 2]) {
+            const { word, sentence } = liveWords(shown({ state, mode, dirty, waiting }), kept)
+            expect(`${word} ${sentence}`).not.toMatch(/sync|session|room|merge|crdt|journal|\u2014/i)
+            expect(sentence).toEndWith(".")
+          }
+})
+
+test("changes are counted, and with one writer the writer is named", () => {
+  const list = (passages: Passage[], waiting = false) => changesWords({ passages, waiting, lookedAt: 0 })
+  expect(list([passage("Claude"), passage("Claude"), passage("Claude")])).toEqual({ short: "3 changes", long: "Claude changed 3 passages" })
+  expect(list([passage("Claude")]).long).toBe("Claude changed 1 passage")
+  expect(list([passage("Claude"), passage("Ana")]).long).toBe("2 changes")
+  expect(list([passage("Claude"), passage(null)]).long).toBe("2 changes")
+  expect(list([passage("Claude", { waiting: true }), passage("Ana")], true)).toEqual({ short: "1 waiting", long: "Claude changed 1 passage" })
+  expect(list([passage("Ana", { whole: { label: "Restored version 3", came: 4, went: 2 } })]).long).toBe("Ana changed most of the note")
+})
+
+test("people: who is here, who writes, and what is new", () => {
+  const ana = person("Ana"),
+    claude = person("Ana2", { name: "Ana", agent: "Claude" })
+  expect(doing(ana, () => "2 minutes ago")).toBe("Here")
+  expect(doing({ ...ana, wroteAt: 1 }, () => "2 minutes ago")).toBe("Wrote 2 minutes ago")
+  expect(doing({ ...ana, writing: true, wroteAt: 1 }, () => "")).toBe("Writing now")
+  expect(peopleWords([ana, { ...claude, writing: true }])).toBe("People in this note: 2. Writing now: Claude, for Ana")
+  expect(peopleHere([])).toBe("")
+  expect(peopleHere([ana, claude])).toBe("Ana and Claude, for Ana are here too.")
+  expect(peopleHere([ana, { ...claude, writing: true }])).toBe("Claude, for Ana is writing now.")
+  expect(peopleNews([], [ana])).toBe("Ana is here.")
+  expect(peopleNews([ana], [ana, { ...claude, writing: true }])).toBe("Claude, for Ana is here. Claude, for Ana is writing.")
+  expect(peopleNews([ana, claude], [])).toBe("Ana and Claude, for Ana left.")
+  expect(peopleNews([ana], [ana])).toBe("")
+})
+
+test("a passage begins and ends with words", () => {
+  expect(trimmed([{ kind: "same", text: "\n\n" }, { kind: "came", text: "New.\n" }])).toEqual([{ kind: "came", text: "New." }])
+})

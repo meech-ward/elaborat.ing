@@ -33,7 +33,7 @@ export class FakeAgentChanges {
   constructor(private readonly server: FakeProjectServer) {}
 
   static handles(rpc: string): boolean {
-    return ["list_agent_changes", "get_agent_change", "count_agent_changes", "mark_agent_changes_seen"].includes(rpc)
+    return ["list_agent_changes", "list_agent_versions", "get_agent_change", "count_agent_changes", "mark_agent_changes_seen"].includes(rpc)
   }
 
   /** Put `content` at `path` as `user`'s agent (named `agent`): a new version on the server, recorded as an agent change. */
@@ -103,6 +103,8 @@ export class FakeAgentChanges {
         this.seen.set(`${projectId}:${user}`, marked)
         return { project_id: projectId, seen: marked }
       }
+      case "list_agent_versions":
+        return mine.filter((change) => change.file_id === args.file_id).map(({ version }) => version)
       case "get_agent_change": {
         const change = mine.find((one) => one.file_id === args.file_id && one.version === args.version)
         if (!change) throw new RemoteError("invalid", "No such agent change")

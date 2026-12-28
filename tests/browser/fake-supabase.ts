@@ -175,6 +175,9 @@ export function readVersions(server: FakeProjectServer, user: string, url: URL, 
     if (op === "eq") return mine === theirs
     if (op === "lt") return mine < theirs
     if (op === "gte") return mine >= theirs
+    if (op === "gt") return mine > theirs
+    if (op === "lte") return mine <= theirs
+    if (op === "in") return value.slice(1, -1).split(",").includes(String(mine))
     throw new Error(`No fake for ${op}`)
   }
   for (const [column, condition] of params) {
@@ -552,7 +555,7 @@ export async function fakeSupabase(page: Page, options: Options = {}): Promise<F
     }
 
     // Version history, which orders, filters and pages the rows themselves.
-    if (path.endsWith("/file_versions") && query("project_id", "eq") && query("version", "gt") === undefined)
+    if (path.endsWith("/file_versions") && query("project_id", "eq") && (query("file_id", "eq") || query("version", "gt") === undefined))
       return answer(route, async () => readVersions(server, person.id, url, request.headers().accept))
 
     // Table reads (everything fits in the first page here)

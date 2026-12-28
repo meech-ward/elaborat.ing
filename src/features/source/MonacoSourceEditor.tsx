@@ -5,7 +5,7 @@ import { getAppearanceTokens, useAppearance } from "@/features/appearance";
 import { completeSource } from "./completions";
 import { formatMarkdown } from "./formatMarkdown";
 import { DRAFT_MARK, isHeadingLine, type CommentMark, type NoteCommentRequest } from "@/features/comments";
-import { CommentActionButton, CommentMarker, commentHighlightClass, isApplePlatform } from "@/features/design-system";
+import { CommentActionButton, CommentMarker, commentHighlightClass, isApplePlatform, OUTSIDE_CHANGE, OUTSIDE_CHANGE_MS } from "@/features/design-system";
 import { parseErrorPosition, type SourceEditorProps } from "./SourceEditor";
 import type { SourceEditorApi, SourceHandoff } from "./sourceBuffer";
 import type { RenderedPatchOptions, SourceSelection } from "./renderedHistory";
@@ -407,6 +407,7 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
     const flashDecorations = editor.createDecorationsCollection();
     let marked: { decoration: string; mark: CommentMark }[] = [];
     let flashTimer = 0;
+    const outsideTimers = new Set<number>();
     const canCommentKey = editor.createContextKey<boolean>("elaboratingCanComment", false);
     const onHeadingKey = editor.createContextKey<boolean>("elaboratingOnHeading", false);
     const attachingKey = editor.createContextKey<boolean>("elaboratingAttaching", false);
@@ -542,7 +543,7 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
           .sort((a, b) => a.mark.to - a.mark.from - (b.mark.to - b.mark.from))[0];
         if (hit) comments.onOpen(hit.mark.id, false);
       }),
-      { dispose: () => window.clearTimeout(flashTimer) },
+      { dispose: () => { window.clearTimeout(flashTimer); outsideTimers.forEach(timer => window.clearTimeout(timer)); } },
     );
 
     disposables.push(
@@ -772,6 +773,16 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
           const start = positionAt(model, Math.min(added, still ?? added));
           typingRef.current = typeInSource(editor, model.getOffsetAt(start), following);
           if (following && !typingRef.current) revealNearTop(editor, start.lineNumber, window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+        }
+        if (theirs && live.current.visible) {
+          let shift = 0;
+          const marks = editor.createDecorationsCollection(exact.flatMap(({ from, to, insert }) => {
+            const start = from + shift;
+            shift += insert.length - (to - from);
+            return insert ? [{ range: monaco.Range.fromPositions(positionAt(model, start), positionAt(model, start + insert.length)), options: { inlineClassName: OUTSIDE_CHANGE } }] : [];
+          }));
+          const timer = window.setTimeout(() => { outsideTimers.delete(timer); marks.clear(); }, OUTSIDE_CHANGE_MS);
+          outsideTimers.add(timer);
         }
         reopenSuggestions();
       },
