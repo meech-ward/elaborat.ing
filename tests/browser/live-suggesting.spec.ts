@@ -778,7 +778,9 @@ test("making a word bold is one suggestion, and so is taking that away", async (
   await rendered(page).getByText("Second paragraph.").dblclick({ position: { x: 12, y: 8 } })
   await page.keyboard.press("ControlOrMeta+b")
   await expect.poll(() => stored(note)).toEqual([["Second", "**Second**"]])
-  await rendered(page).getByText("Third").dblclick()
+  await expect(items(page)).toHaveCount(1)
+  // Two clicks without any time between them leave the selection where it was.
+  await rendered(page).getByText("Third").dblclick({ delay: 40 })
   await page.keyboard.press("ControlOrMeta+b")
   await expect.poll(() => stored(note)).toEqual([["Second", "**Second**"], ["**Third**", "Third"]])
   await items(page).first().getByRole("button", { name: "Accept" }).click()
