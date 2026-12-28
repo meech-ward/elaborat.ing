@@ -805,6 +805,9 @@ See the scope for exact evidence and remaining host-specific checks.
   accept, on purpose since that review was built; in a live note it refuses.
   The person's name is on a mark's hover only, and in the panel for the keyboard
   and screen readers.
+- The bar of a note's suggestions stands above the text, so the first suggestion
+  moves the text down by 88 px, and by 50 px for whoever only reads. The ordinary
+  review does the same. Room for it could be kept, or the page scrolled by as much.
 - A commenter in a note that nobody has written in lately gets the ordinary review
   instead of the live one, and has to choose **Suggest changes** there.
 - A comment on a short word (a TODO, a table's "open") whose word was changed can

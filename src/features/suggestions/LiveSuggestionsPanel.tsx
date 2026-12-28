@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { confirmAction, relativeTime } from "@/features/design-system"
+import { useLingers } from "@/lib/useStays"
 import type { InOthers, Item } from "./liveReview"
 import { Annotation, OriginalReviewDetails, SourceChanges } from "./LocalSuggestionsPanel"
 import type { LiveReviewShown } from "./openLiveReview"
@@ -25,18 +26,26 @@ export type LiveSuggestionsPanelProps = {
   onReveal: (id: string) => void
   onStop: () => void
   onDismiss: () => void
-  onCopy: (text: string) => void
+  /** Whether it could be copied. */
+  onCopy: (text: string) => Promise<boolean>
 }
 
+/** What stands beside a suggestion is stored with 32 characters at most: without the piece of a word at the cut. */
+const beside = (text: string, cut: RegExp) => (text.length < 32 ? text : text.replace(cut, "")).trim()
+
 const plural = (count: number) => (count === 1 ? "1 suggestion" : `${count} suggestions`)
+
+/** Between the letters someone types it is saved for a moment only, and says so when it stays that way. */
+const STAYS_SAVED = 1_000
 
 /** The list opens above the text and moves it down: only when a click cannot become a double click any more. */
 const AFTER_CLICKS = 500
 
 /** The open suggestions on a live note: all of them while this person suggests, and a line with their number while they write. */
 export function LiveSuggestionsPanel({ shown, canDecide, readOnly, chosen, onAccept, onDecline, onRestore, onReveal, onStop, onDismiss, onCopy }: LiveSuggestionsPanelProps) {
-  const { suggestions, displaced, inOthers, suggesting, waiting, deciding, record, kept, safe, busy, message, offline } = shown
+  const { suggestions, displaced, inOthers, suggesting, waiting, deciding, record, kept, safe, busy, message, declined, offline } = shown
   const [open, setOpen] = useState<boolean | null>(null)
+  const [copied, setCopied] = useState<string | null>(null)
   const [turn, setTurn] = useState(chosen?.turn ?? 0)
   if (chosen && chosen.turn !== turn) {
     setTurn(chosen.turn)
@@ -45,6 +54,7 @@ export function LiveSuggestionsPanel({ shown, canDecide, readOnly, chosen, onAcc
   const [before] = useState(turn)
   const [openedAt, setOpenedAt] = useState(turn)
   const listed = open ?? suggesting
+  const saving = useLingers(!kept, STAYS_SAVED)
   const heading = useRef<HTMLHeadingElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const count = suggestions.length + displaced.length
@@ -73,7 +83,7 @@ export function LiveSuggestionsPanel({ shown, canDecide, readOnly, chosen, onAcc
     if (toItem) item?.focus({ preventScroll: true })
   }, [chosenId, openedAt, toItem, turn])
 
-  if (!suggesting && !count && !message) return null
+  if (!suggesting && !count && !message && !declined) return null
   const decide = (then: Decide, id: string | null) => {
     pressed.current = true
     then(id)
@@ -107,7 +117,7 @@ export function LiveSuggestionsPanel({ shown, canDecide, readOnly, chosen, onAcc
             <ul>{sources.map((annotation) => <Annotation key={annotation.id} annotation={annotation} />)}</ul>
           </details>
         )}
-        {lost && "before" in item && <p className="live-suggestion-around">Was written between “{item.before.trim()}” and “{item.after.trim()}”.</p>}
+        {lost && "before" in item && <p className="live-suggestion-around">Was written between “{beside(item.before, /^\S+\s+(?=\S)/)}” and “{beside(item.after, /(?<=\S)\s+\S+$/)}”.</p>}
         <SourceChanges label={`What ${you ? "you suggest" : `${name ?? "someone"} suggests`}`} change={item} />
         {waiting.has(item.id) && !lost && !own.has(item.id) && (
           <p>Only on this device. It waits until its text is saved in the note, or until another suggestion for the same words is decided.</p>
@@ -117,9 +127,10 @@ export function LiveSuggestionsPanel({ shown, canDecide, readOnly, chosen, onAcc
         ) : (
           <div className="local-suggestions-actions">
             {canDecide && !lost && <Button size="sm" variant="outline" disabled={off || waiting.has(item.id)} onClick={() => decide(onAccept, item.id)}>Accept</Button>}
-            {lost && <Button size="sm" variant="outline" onClick={() => onCopy(item.insert || item.expected)}>Copy</Button>}
+            {lost && <Button size="sm" variant="outline" onClick={() => void onCopy(item.insert || item.expected).then((done) => setCopied(done ? item.id : null))}>Copy</Button>}
             {(canDecide || you) && <Button size="sm" variant="ghost" disabled={off} onClick={() => decide(onDecline, item.id)}>{you ? "Take back" : "Decline"}</Button>}
             {!lost && <Button size="sm" variant="link" onClick={() => onReveal(item.id)}>Show in note</Button>}
+            {lost && copied === item.id && <span role="status" className="self-center text-xs text-muted-foreground">Copied.</span>}
           </div>
         )}
       </li>
@@ -151,7 +162,7 @@ export function LiveSuggestionsPanel({ shown, canDecide, readOnly, chosen, onAcc
     <section aria-label="Suggestions" className="local-suggestions live-suggestions">
       <div className="local-suggestions-header">
         <div>
-          <h2 ref={heading} tabIndex={-1}>{suggesting ? "Suggesting" : plural(count)}</h2>
+          <h2 ref={heading} tabIndex={-1}>{suggesting ? "Suggesting" : count ? plural(count) : "Suggestions"}</h2>
           {suggesting && <p>What you type is a suggestion. The note changes when someone accepts it.</p>}
         </div>
         <div className="local-suggestions-actions">
@@ -174,12 +185,17 @@ export function LiveSuggestionsPanel({ shown, canDecide, readOnly, chosen, onAcc
           {message} <Button size="sm" variant="link" onClick={onDismiss}>Dismiss</Button>
         </p>
       )}
-      {(suggesting || !kept) && (
+      {declined && (
+        <p role="status">
+          {declined} {!message && <Button size="sm" variant="link" onClick={onDismiss}>Dismiss</Button>}
+        </p>
+      )}
+      {(suggesting || saving) && (
         <p role="status" className="local-suggestions-status">
-          {kept
+          {!saving
             ? count ? "Suggestions saved." : "Type in the note to suggest a change."
-            : safe
-              ? offline || message || waiting.size ? "Some of this is only on this device. It is sent as soon as it can be." : "Saving suggestions…"
+            : kept || safe
+              ? !kept && (offline || message || waiting.size) ? "Some of this is only on this device. It is sent as soon as it can be." : "Saving suggestions…"
               : "This browser cannot keep your suggestions. Leave this page open until they are saved."}
         </p>
       )}
@@ -189,7 +205,7 @@ export function LiveSuggestionsPanel({ shown, canDecide, readOnly, chosen, onAcc
         {displaced.length > 0 && (
           <>
             <h3>The text of these changed</h3>
-            <p>Someone changed the words these were written for, so they cannot be accepted. Copy what you need, then decline them.</p>
+            <p>Someone changed the words these were written for, so they cannot be accepted. Copy what you need, then {canDecide ? "decline them" : "take yours back"}.</p>
             <ul className="local-suggestions-list" aria-label="Suggestions whose text changed">{displaced.map((item) => entry(item, true))}</ul>
           </>
         )}

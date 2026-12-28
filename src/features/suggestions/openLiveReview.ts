@@ -8,13 +8,14 @@ import { RemoteMember } from "@/features/project-storage/remote"
 import type { StoreState } from "@/lib/documentStore"
 import { placeSuggestions, type Suggestion } from "../../../shared/suggestion-placement"
 import { liveReviewSource, NEEDS_CONNECTION, SupabaseLiveReviewRemote } from "./liveRemote"
-import { authorOf, items, MOST, type ReviewRow } from "./liveReview"
+import { authorOf, items, MOST, type Item, type ReviewRow } from "./liveReview"
 import { LiveReviewError, LiveReviewSession, type LiveReviewRemote, type LiveReviewSnapshot } from "./liveSession"
 import type { PortableReviewBundle } from "./portable"
 import { createProposalStore } from "./proposalStore"
 import type { ReviewState } from "./review"
 import { SupabaseReviewRemote, type SharedReviewRecord } from "./remote"
 import { UnsentSuggestions, type Choice } from "./unsent"
+import { unsentHere } from "./unsentHere"
 
 export { LiveSuggestionsPanel } from "./LiveSuggestionsPanel"
 export { proposedRanges, toNote, toProposed } from "./proposalPlaces"
@@ -23,8 +24,17 @@ export { proposedRanges, toNote, toProposed } from "./proposalPlaces"
 const ASKED = 30
 /** Someone writing in a note with suggestions sees their places again this long after a change. */
 const FOLLOW_AFTER = 200
+/** A note that was closed can come right back, in its tab or under a new name, and then goes on with what it left. */
+const COMES_BACK = 1_000
 
-const Row = z.object({ actor_id: z.nullable(z.string()), action: z.enum(["accept", "reject"]) })
+const Row = z.object({ actor_id: z.nullable(z.string()), action: z.enum(["accept", "reject"]), selected: z.array(z.object({ id: z.string() })) })
+/** So many decisions of others about this person's suggestions are told of, the newest. */
+const TOLD = 3
+/** The words of a suggestion in a sentence about it. */
+const quoted = (words: string) => {
+  const text = words.trim().replace(/\s+/g, " ")
+  return `“${text.length > 60 ? `${text.slice(0, 60).replace(/\s+\S*$/, "")}…` : text}”`
+}
 const Made = z.array(z.object({ created_at: z.string() }))
 
 /** Who made a suggestion. Without a name yet it is still being asked for. */
@@ -32,6 +42,8 @@ export type Maker = { you: boolean; name: string | null }
 export type LiveReviewShown = LiveReviewSnapshot & {
   /** What went wrong last, or who decided before this person did. */
   message: string | null
+  /** Who declined something this person suggested. Its words are gone from the text on screen. */
+  declined: string | null
   /** The server did not answer last time. What is here is sent when it does. */
   offline: boolean
   /** The last review of this note that was finished. */
@@ -41,7 +53,10 @@ export type LiveReviewShown = LiveReviewSnapshot & {
   made: (id: string) => string | null
 }
 export type LiveReviewOpening = {
+  /** The account's own, for what is asked about the suggestions. */
   client: SupabaseClient
+  /** The browser's, for the suggestions themselves: before each call it is asked who is signed in, and an account's own cannot say. */
+  main: SupabaseClient
   /** `WorkspaceStore.persistenceKey`: account and project. */
   scope: string
   projectId: string
@@ -67,6 +82,10 @@ export class LiveReviewBinding {
   private asked = false
   private readonly times = new Map<string, string | null>()
   private before: string | null = null
+  private declined: string[] = []
+  /** This person's suggestions in the stored review, as they were last. */
+  private mine = new Map<string, Item>()
+  private record: LiveReviewSnapshot["record"] = null
   /** The message this person has read and put away. */
   private hidden: string | null = null
   /** This person accepted or declined something: they hear how that ended, also when nothing is left. */
@@ -79,9 +98,9 @@ export class LiveReviewBinding {
   private disposed = false
 
   constructor(private readonly opening: LiveReviewOpening) {
-    const { client, scope, projectId, fileId, userId, canDecide, format, binding } = opening,
+    const { main, scope, projectId, fileId, userId, canDecide, format, binding } = opening,
       { session, remote: live } = binding.parts
-    this.remote = new SupabaseLiveReviewRemote(new SupabaseReviewRemote(client, { projectId, fileId, userId, baseVersion: 1 }), live)
+    this.remote = new SupabaseLiveReviewRemote(new SupabaseReviewRemote(main, { projectId, fileId, userId, baseVersion: 1 }), live)
     this.unsent = new UnsentSuggestions(scope, fileId)
     this.review = new LiveReviewSession(this.patient(), liveReviewSource(session, live), userId, canDecide, this.unsent)
     this.text = createProposalStore(this.review, format)
@@ -154,8 +173,12 @@ export class LiveReviewBinding {
     }, FOLLOW_AFTER)
   }
   /** Looks at the server: the project changed, or the window or the network is back. */
-  keep() {
-    if (!this.disposed) this.review.keep().catch((error: unknown) => this.failed(error))
+  refresh() {
+    if (!this.disposed) this.review.look().catch((error: unknown) => this.failed(error))
+  }
+  /** What was typed goes out now: the window goes out of sight and may not come back, or the ordinary editor takes over. */
+  async flush(): Promise<void> {
+    if (!this.disposed && !this.review.snapshot().kept) await this.review.keep().catch((error: unknown) => this.failed(error))
   }
   private failed(error: unknown) {
     // The note finds out by itself what that means for its text, and goes back to the ordinary editor.
@@ -173,6 +196,7 @@ export class LiveReviewBinding {
       ...now,
       offline,
       message: message === this.hidden ? null : message,
+      declined: this.declined.join(" ") || null,
       completed: this.completed,
       maker: (id) => {
         const mine = !now.record || !items({ suggestions: now.record.payload.suggestions, displaced: now.record.displaced }).has(id),
@@ -186,6 +210,7 @@ export class LiveReviewBinding {
   private changed() {
     const now = this.review.snapshot(),
       over = [...this.deciding].filter(([id]) => !now.deciding.has(id))
+    if (now.record !== this.record) this.compare(now.record)
     this.deciding = now.deciding
     this.value = this.look()
     this.tell()
@@ -246,25 +271,55 @@ export class LiveReviewBinding {
     if (others || unknown.length) this.again()
   }
 
-  /** A choice of this person has its answer. When someone else was first, they hear who. */
-  private async whoDecided(over: [string, Choice["action"]][]) {
-    const { client, projectId, userId } = this.opening,
-      [[id]] = over
+  /** What of this person's is not in the stored review any more, and was not decided here. */
+  private compare(record: LiveReviewSnapshot["record"]) {
+    const stored = record?.status === "open" ? items({ suggestions: record.payload.suggestions, displaced: record.displaced }) : new Map<string, Item>(),
+      gone = new Map([...this.mine].filter(([id]) => !stored.has(id) && !this.deciding.has(id)))
+    this.record = record
+    this.mine = new Map([...stored].filter(([id]) => authorOf(record!, id) === this.opening.userId))
+    if (gone.size) void this.whoDeclined(gone)
+  }
+  private async whoDeclined(gone: Map<string, Item>) {
+    for (let asked = 0; gone.size && asked < TOLD; asked++) {
+      const [[id, item]] = gone,
+        row = await this.decision(id),
+        together = [id, ...(row?.selected ?? []).map((one) => one.id)].filter((one) => gone.delete(one))
+      // Accepted words are in the note. Without a decision this person took theirs back.
+      if (row?.action !== "reject" || row.actor_id === this.opening.userId) continue
+      const name = await this.nameOf(row.actor_id)
+      if (this.disposed) return
+      const what = together.length > 1 ? `${together.length} of your suggestions` : `your suggestion ${item.insert.trim() ? quoted(item.insert) : `to remove ${quoted(item.expected)}`}`
+      this.declined = [...this.declined, `${name} declined ${what}.`].slice(-TOLD)
+      this.again()
+    }
+  }
+  /** The last decision about a suggestion. */
+  private async decision(id: string) {
+    const { client, projectId } = this.opening
     const { data } = await client
       .from("note_review_decisions")
-      .select("actor_id, action")
+      .select("actor_id, action, selected")
       .eq("project_id", projectId)
       .in("action", ["accept", "reject"])
       .contains("selected", JSON.stringify([{ id }]))
       .order("id", { ascending: false })
       .limit(1)
-    const [row] = z.array(Row).safeParse(data).data ?? []
-    if (!row || row.actor_id === userId || this.disposed) return
-    if (!this.names?.has(row.actor_id ?? "")) {
+    return z.array(Row).safeParse(data).data?.[0]
+  }
+  private async nameOf(user: string | null): Promise<string> {
+    const { client, projectId } = this.opening
+    if (user && !this.names?.has(user)) {
       const members = z.array(RemoteMember).safeParse((await client.rpc("list_members", { project_id: projectId })).data)
       if (members.success) this.names = new Map(members.data.map((member) => [member.user_id, member.name || member.email || "Member"]))
     }
-    this.before = `${this.names?.get(row.actor_id ?? "") ?? "Someone"} ${row.action === "accept" ? "accepted" : "declined"} this suggestion before you did.`
+    return this.names?.get(user ?? "") ?? "Someone"
+  }
+
+  /** A choice of this person has its answer. When someone else was first, they hear who. */
+  private async whoDecided([[id]]: [string, Choice["action"]][]) {
+    const row = await this.decision(id)
+    if (!row || row.actor_id === this.opening.userId || this.disposed) return
+    this.before = `${await this.nameOf(row.actor_id)} ${row.action === "accept" ? "accepted" : "declined"} this suggestion before you did.`
     this.again()
   }
 
@@ -292,6 +347,7 @@ export class LiveReviewBinding {
   dismiss() {
     this.hidden = this.value.message
     this.before = null
+    this.declined = []
     this.decided = false
     this.again()
   }
@@ -345,6 +401,18 @@ export class LiveReviewBinding {
     this.review.dispose()
     this.unsent.dispose()
     this.listeners.clear()
+    if (!this.review.snapshot().kept) setTimeout(() => void this.sendLeft(), COMES_BACK)
+  }
+  /** What was typed a moment before the note was closed goes out without it. */
+  private async sendLeft() {
+    const { scope, fileId, userId, binding } = this.opening
+    if (!unsentHere(scope, fileId)) return
+    const unsent = new UnsentSuggestions(scope, fileId),
+      rest = new LiveReviewSession(this.remote, liveReviewSource(binding.parts.session, binding.parts.remote), userId, this.review.canDecide, unsent)
+    // Without an answer it stays in this browser until the note is opened again.
+    await rest.keep().catch(() => {})
+    rest.dispose()
+    unsent.dispose()
   }
 }
 export const openLiveReview = (opening: LiveReviewOpening) => new LiveReviewBinding(opening)

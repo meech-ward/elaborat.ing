@@ -167,9 +167,15 @@ test("declining and taking back leave the note as it is", async ({ page, browser
   await items(page).filter({ hasText: "One." }).getByRole("button", { name: "Decline" }).click()
   await expect(source(other.page)).not.toContainText("One.", { timeout: 10_000 })
   await expect(items(other.page)).toHaveCount(1)
+  // Its words are gone from the writer's screen, so they hear whose choice that was.
+  const declined = panel(other.page).getByRole("status").filter({ hasText: / declined your suggestion “One\.”\./ })
+  await expect(declined).toBeVisible()
+  await declined.getByRole("button", { name: "Dismiss" }).click()
+  await expect(declined).toHaveCount(0)
   await items(other.page).getByRole("button", { name: "Take back" }).click()
   await expect(source(other.page)).not.toContainText("Two.")
   await expect.poll(() => stored(note)).toEqual([])
+  await expect(panel(other.page).getByRole("status")).toHaveText("Type in the note to suggest a change.")
   await expect(items(page)).toHaveCount(0, { timeout: 10_000 })
   expect(shared(note)).toBe(NOTE)
   // The keyboard's undo has nothing of the note's to take back.
@@ -747,6 +753,91 @@ test("what someone writes in another person's suggestion is theirs, and they can
   await expect(panel(page)).toContainText("Suggestions saved.")
   expect(stored(note)).toEqual([["", " alpha omega"]])
   await context.close()
+})
+
+test("a suggestion that is typed without a pause is not stored over and over when others change the note", async ({ page, browser }) => {
+  const note = await project(page)
+  await open(page, note)
+  await isLive(note)
+  const other = await join(browser, note, "commenter")
+  await caretAfter(other.page, "First paragraph.")
+  await other.page.keyboard.type(" One.")
+  await expect.poll(() => stored(note)).toEqual([["", " One."]])
+  await panel(page).getByRole("button", { name: "Show suggestions" }).click()
+  const asked = { stored: 0, files: 0 },
+    said: (string | null)[] = []
+  other.page.on("request", (request) => (asked.stored += Number(request.url().endsWith("/rpc/save_note_review"))))
+  page.on("request", (request) => (asked.files += Number(/\/rpc\/list_projects|\/project_files\?/.test(request.url()))))
+  await caretAfter(other.page, "Second paragraph.")
+  const began = Date.now()
+  const typing = (async () => {
+    for (const letter of " a suggestion that takes some seconds to write, and nobody waits for its end") {
+      await other.page.keyboard.type(letter)
+      await other.page.waitForTimeout(80)
+      if (letter === " ") said.push(await panel(other.page).locator(".local-suggestions-status").textContent())
+    }
+  })()
+  await items(page).filter({ hasText: "One." }).getByRole("button", { name: "Accept", exact: true }).click()
+  await expect.poll(() => shared(note)).toContain("First paragraph. One.")
+  await typeInNote(note, "Third", "Theirs. ")
+  await typing
+  // About every three seconds, and nobody loads the project's files again for it.
+  const seconds = (Date.now() - began) / 1000
+  expect(asked.stored).toBeLessThanOrEqual(Math.ceil(seconds / 3) + 2)
+  expect(asked.files).toBeLessThan(12)
+  // It does not go back and forth between two sentences for as long as they type.
+  expect(said.slice(2).every((text) => text === "Saving suggestions…")).toBe(true)
+  await expect.poll(() => stored(note), { timeout: 10_000 }).toEqual([["", " a suggestion that takes some seconds to write, and nobody waits for its end"]])
+  await expect(panel(other.page).getByText("Suggestions saved.")).toBeVisible()
+  await expect(source(other.page)).toContainText("Theirs. Third paragraph.")
+  await other.close()
+})
+
+test("what is suggested right before the note is closed is stored all the same", async ({ page }) => {
+  const note = await project(page)
+  await open(page, note)
+  await isLive(note)
+  await suggest(page)
+  await caretAfter(page, "First paragraph.")
+  await page.keyboard.type(" One.")
+  await expect.poll(() => stored(note)).toEqual([["", " One."]])
+  await caretAfter(page, "Second paragraph.")
+  await page.keyboard.type(" Two.")
+  await page.getByRole("tab", { name: /^note\.md/ }).locator('[data-slot="tab-close"]').click()
+  await expect(page.getByRole("tab", { name: /^note\.md/ })).toHaveCount(0)
+  await expect.poll(() => stored(note)).toEqual([["", " One."], ["", " Two."]])
+})
+
+test("suggesting ends with the right to suggest, and comes back with it", async ({ page, browser }) => {
+  const note = await project(page)
+  await open(page, note)
+  await isLive(note)
+  const other = await join(browser, note, "commenter"),
+    word = other.page.locator("[data-live-word]").first()
+  const becomes = (role: Role) => {
+    note.fake.server.share(note.id, somebodyElse.id, role)
+    other.fake.signal(note.id, note.fake.server.projects.get(note.id)!.revision)
+  }
+  await caretAfter(other.page, "First paragraph.")
+  await other.page.keyboard.type(" One.")
+  await expect.poll(() => stored(note)).toEqual([["", " One."]])
+  await expect(word).toHaveText("Suggesting")
+  becomes("viewer")
+  await expect(word).toHaveText("View only", { timeout: 20_000 })
+  await expect(other.page.getByText("What you type is a suggestion.")).toHaveCount(0)
+  await expect(other.page.getByText("Type in the note to suggest a change.")).toHaveCount(0)
+  // They see the note as it is, and who suggests what.
+  await expect(source(other.page)).not.toContainText("One.")
+  await panel(other.page).getByRole("button", { name: "Show suggestions" }).click()
+  await expect(items(other.page).getByRole("button", { name: "Take back" })).toBeDisabled()
+  becomes("commenter")
+  await expect(word).toHaveText("Suggesting", { timeout: 20_000 })
+  await expect(source(other.page)).toContainText("First paragraph. One.")
+  await caretAfter(other.page, "Second paragraph.")
+  await other.page.keyboard.type(" Two.")
+  await expect.poll(() => stored(note)).toEqual([["", " One."], ["", " Two."]])
+  expect(shared(note)).toBe(NOTE)
+  await other.close()
 })
 
 test("a commenter who reloads offline is told that what they suggested is kept", async ({ page }) => {

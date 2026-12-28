@@ -4,7 +4,7 @@ import type { CommentMark } from "@/features/comments"
 import type { WorkspaceStore } from "@/features/workbench/workspaceStore"
 import type { StoreState } from "@/lib/documentStore"
 import { moduleLoader } from "@/lib/moduleLoader"
-import { loadedClient } from "@/lib/supabase/client"
+import { accountClient, loadedClient } from "@/lib/supabase/client"
 import type { LiveReviewBinding } from "./openLiveReview"
 
 /** Loads with the live text it is about, and never without it. */
@@ -36,7 +36,7 @@ export function useLiveReview({ active, binding, client, fileId, format, canDeci
   format: StoreState["format"]
   /** The person's role lets them edit the note, and so accept and decline. */
   canDecide: boolean
-  /** They may suggest now. */
+  /** They may suggest now. Whoever may not any more sees the note as it is, and goes on suggesting when they may again. */
   canPropose: boolean
   /** They were suggesting in the ordinary review when the note went live, and go on with it. */
   resume: boolean
@@ -82,30 +82,31 @@ export function useLiveReview({ active, binding, client, fileId, format, canDeci
   useEffect(() => {
     if (!code || !binding || !projectId || !fileId || !userId) return
     const key = JSON.stringify([scope, fileId])
-    const open = code.openLiveReview({ client: loadedClient(), scope, projectId, fileId, userId, canDecide: role.current, format, binding })
+    const open = code.openLiveReview({ client: accountClient(userId), main: loadedClient(), scope, projectId, fileId, userId, canDecide: role.current, format, binding })
     if (resumes.current || Date.now() - (left.get(key) ?? 0) < COMES_BACK) open.start()
     left.delete(key)
     setHeld({ binding, open })
     let soon: ReturnType<typeof setTimeout> | undefined
     const look = () => {
       soon = undefined
-      if (asked.current && document.visibilityState !== "hidden") open.keep()
+      if (asked.current && document.visibilityState !== "hidden") open.refresh()
     }
     const changed = () => (soon ??= setTimeout(look, LOOK_AFTER))
     const stop = client.subscribe((change) => {
       if (change === "files") changed()
     })
     const stopReviews = client.sharedReviews?.subscribe?.(changed)
+    const seen = () => (document.visibilityState === "hidden" ? void open.flush() : look())
     window.addEventListener("online", look)
     window.addEventListener("focus", look)
-    document.addEventListener("visibilitychange", look)
+    document.addEventListener("visibilitychange", seen)
     return () => {
       clearTimeout(soon)
       stop()
       stopReviews?.()
       window.removeEventListener("online", look)
       window.removeEventListener("focus", look)
-      document.removeEventListener("visibilitychange", look)
+      document.removeEventListener("visibilitychange", seen)
       if (open.snapshot().suggesting) left.set(key, Date.now())
       open.dispose()
       setHeld(null)
@@ -118,10 +119,11 @@ export function useLiveReview({ active, binding, client, fileId, format, canDeci
   useEffect(() => {
     if (!active || !open) return
     asked.current = true
-    open.keep()
+    open.refresh()
   }, [active, open])
-  const shown = useSyncExternalStore(open?.subscribe ?? never, () => open?.snapshot() ?? null)
-  const suggesting = Boolean(shown?.suggesting)
+  const now = useSyncExternalStore(open?.subscribe ?? never, () => open?.snapshot() ?? null)
+  const suggesting = Boolean(now?.suggesting && canPropose)
+  const shown = useMemo(() => now && (now.suggesting === suggesting ? now : { ...now, suggesting }), [now, suggesting])
   const proposal = suggesting && open ? open.text : null
 
   // Whoever may only suggest writes suggestions from the start.
@@ -182,11 +184,11 @@ export function useLiveReview({ active, binding, client, fileId, format, canDeci
     (id: string) => {
       const now = open?.review.snapshot()
       if (!now || !code) return null
-      if (now.suggesting) return code.proposedRanges(now.suggestions).get(id) ?? null
+      if (suggesting) return code.proposedRanges(now.suggestions).get(id) ?? null
       const item = now.suggestions.find((one) => one.id === id)
       return item ? { from: item.from, to: item.to } : null
     },
-    [code, open],
+    [code, open, suggesting],
   )
   const Panel = code?.LiveSuggestionsPanel ?? null
   return useMemo(

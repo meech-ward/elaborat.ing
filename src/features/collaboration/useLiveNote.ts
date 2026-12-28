@@ -53,6 +53,8 @@ export type LiveNoteOptions = {
   onSwitch: (to: "live" | "ordinary", revision: string) => void
   /** The text does not go live now. It may later, when that is tried again. */
   onStay: () => void
+  /** Stores the suggestions typed a moment ago. The ordinary review goes on with what is stored. */
+  storeSuggestions: () => Promise<void>
 }
 
 export type LiveNote = {
@@ -78,7 +80,7 @@ const never = () => () => {}
  * the editors that show it: nothing is replaced, nothing on screen moves, and
  * nobody waits. Until then, and whenever that fails, the ordinary editor has it.
  */
-export function useLiveNote({ client, path, server, wanted, reads, store, opening, base, busy, onSwitch, onStay }: LiveNoteOptions): LiveNote {
+export function useLiveNote({ client, path, server, wanted, reads, store, opening, base, busy, onSwitch, onStay, storeSuggestions }: LiveNoteOptions): LiveNote {
   const [held, setHeld] = useState<{ key: string; binding: LiveBinding } | null>(null)
   const [code, setCode] = useState<{ module: Awaited<ReturnType<typeof liveCode.load>>; from: DocumentSnapshot } | null>(null)
   const [left, setLeft] = useState<readonly Kept[]>(NO_CLASHES)
@@ -90,10 +92,10 @@ export function useLiveNote({ client, path, server, wanted, reads, store, openin
   /** The draft is from before this visit until something was saved. */
   const fromBefore = useRef(opening.savedContent !== undefined && opening.content !== (opening.savedContent ?? ""))
   const crossing = useRef<Promise<void> | null>(null)
-  const latest = useRef({ base, busy, onSwitch, onStay })
+  const latest = useRef({ base, busy, onSwitch, onStay, storeSuggestions })
   useLayoutEffect(() => {
     if (latest.current.base !== null && base !== latest.current.base && !store.snapshot().dirty) fromBefore.current = false
-    latest.current = { base, busy, onSwitch, onStay }
+    latest.current = { base, busy, onSwitch, onStay, storeSuggestions }
   })
 
   const fileId = server?.id
@@ -256,6 +258,7 @@ export function useLiveNote({ client, path, server, wanted, reads, store, openin
         .version()
         .then(() => client.sharedReviews?.refresh())
         .catch(() => {})
+      await latest.current.storeSuggestions()
       while (!gone && latest.current.busy()) await new Promise((resolve) => setTimeout(resolve, 50))
       if (gone) return
       const { savedContent, revision } = await client.read(path)

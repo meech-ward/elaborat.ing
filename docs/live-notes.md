@@ -89,7 +89,8 @@ of about 100).
 
 Stored suggestions have `quiet: "suggestions"`: the app then reads the suggestions
 of the note it shows and no file. While someone types them they are stored at most
-every 3 seconds, and what a closed note had left a second after it closed.
+every 3 seconds, and what a closed note had left a second after it closed. When
+live editing is switched off they are stored before the ordinary review takes over.
 
 On December 26, 2026, a simulated hour of three people writing without a break
 made 7 versions on a local database, and 6 with pauses. With agents, saves by
@@ -504,15 +505,18 @@ review in the project, so it goes on where the other left it.
   goes back with **Back to writing**. Open suggestions stay for the others, and
   nobody has to finish a review. For a commenter it starts by itself, and **Back
   to reading** shows the note without them. A commenter in a note without live
-  text has the ordinary review until someone writes in the note.
+  text has the ordinary review until someone writes in the note. Suggesting ends
+  on screen with the right to suggest, as in an archived project, and goes on when
+  it comes back.
   An editor who opens a note with others' suggestions writes from the first
   moment: the ordinary review does not come up while the note is about to go live.
 - **The panel** (`LiveSuggestionsPanel.tsx`) is a line with their number for
   whoever writes, and a list for whoever suggests or opens it: who, when, the
   words, **Accept**, **Decline** or **Take back**, **Show in note**. More than five
   at once asks first. Without a connection a choice is kept and sent later. When
-  someone else decided first, it says who. Suggestions whose own words were
-  changed are listed apart, to copy or decline.
+  someone else decided first, it says who, and whoever wrote a declined suggestion
+  hears who declined it, because its words go from their screen. Suggestions whose
+  own words were changed are listed apart, to copy or decline.
 - **What waits** is only on this device until it can be stored, and says so: a
   suggestion on words, or right beside words, that are not saved yet (a private
   draft waits for **Save**), one for words that another suggestion changes, and

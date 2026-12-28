@@ -69,6 +69,8 @@ const changed = () => new LiveReviewError("changed", "These suggestions changed.
 const ATTEMPTS = 12
 /** How long a suggestion being typed keeps its place after its text was changed: this long without a key, five times this at most. */
 const HOLD = 2_000
+/** While someone types on, what they suggest is stored at most once in so many pauses: everyone with the project open hears of each time. */
+const STORED_EVERY = 12
 export class LiveReviewSession {
   private local: Local
   /** The stored review as this copy last took it in. What differs from it is this person's and not stored yet. */
@@ -191,6 +193,7 @@ export class LiveReviewSession {
   private holding = false
   private disposed = false
   private failures = 0
+  private storedAt = 0
   private readonly timers: Record<"follow" | "keep", ReturnType<typeof setTimeout> | null> = { follow: null, keep: null }
   start() {
     this.suggesting = true
@@ -219,7 +222,7 @@ export class LiveReviewSession {
     this.error = this.refused = null
     this.remember()
     this.publish()
-    this.later()
+    this.later(Math.max(this.delay, this.storedAt + STORED_EVERY * this.delay - now))
   }
   private later(wait = this.delay) {
     if (this.timers.keep) clearTimeout(this.timers.keep)
@@ -271,12 +274,24 @@ export class LiveReviewSession {
     this.turn = result.catch(() => {})
     return result
   }
-  /** Store what this person changed and decided, and take in what others did. Called after typing, when the review or the note's saved version changed, and when the connection returns. */
+  /** Store what this person changed and decided, and take in what others did. Called after typing. */
   keep(): Promise<void> {
+    return this.settleAll(false)
+  }
+  /**
+   * The same when the review or the note's saved version changed, and when the
+   * connection returns, but for what is being typed: that waits for the next
+   * pause. Storing it changes the project, which makes everyone look again, so
+   * it would go on like that for as long as someone types.
+   */
+  look(): Promise<void> {
+    return this.settleAll(true)
+  }
+  private settleAll(looking: boolean): Promise<void> {
     return this.inTurn(async () => {
       // Declined before anything is stored: a suggestion that never arrived must not arrive now.
       for (const choice of this.choices.filter(({ action }) => action === "reject")) await this.finishChoice(choice)
-      await this.sync()
+      await this.sync(looking)
       for (const choice of this.choices.filter(({ action }) => action === "accept")) await this.finishChoice(choice)
     })
   }
@@ -314,7 +329,7 @@ export class LiveReviewSession {
       this.refused = (error as Error).message
     }
   }
-  private async sync(): Promise<void> {
+  private async sync(looking = false): Promise<void> {
     this.remember()
     let moved = false
     for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
@@ -342,6 +357,8 @@ export class LiveReviewSession {
       this.holds = holds
       this.show(went ? { base: text, ...placeSuggestions(local.base, local.suggestions, local.displaced, text) } : local)
       if (!open && !this.unstored().length) return this.install(null, items(this.local), [])
+      // They are typing, and nothing sent before is without an answer: theirs stays on top of what is stored.
+      if (looking && this.timers.keep !== null && !this.failures && !this.sent.size) return this.install(open, this.seen, this.stillWaiting())
       // Someone who may not store theirs any more still sees what others suggest.
       const refused = (error: unknown): never => {
         const { code } = error as LiveReviewError
@@ -379,6 +396,7 @@ export class LiveReviewSession {
           if (!before.some((words) => same(words, item))) this.sent.set(item.id, [...before, item])
         }
       this.remember()
+      this.storedAt = Date.now()
       try {
         const review = await this.remote.save({
           id: open?.id ?? crypto.randomUUID(),
@@ -403,6 +421,9 @@ export class LiveReviewSession {
   /** What this person wrote or changed and the server does not have yet, as far as this copy knows. */
   private unstored() {
     return difference(this.seen, items(this.local)).written.map((item) => item.id)
+  }
+  private stillWaiting() {
+    return [...items(this.local).values()].filter((item) => this.waiting.has(item.id))
   }
   /** Suggestions whose words are in one of these too. */
   private taken() {
@@ -559,11 +580,7 @@ export class LiveReviewSession {
         // One of theirs with these words in it too is a change of the note as it is now.
         if (this.taken().some((id) => ids.includes(id))) this.later()
         // What this person typed meanwhile, or could not store yet, stays on top.
-        return this.install(
-          review,
-          this.seen,
-          [...items(this.local).values()].filter((item) => this.waiting.has(item.id)),
-        )
+        return this.install(review, this.seen, this.stillWaiting())
       } catch (error) {
         if ((error as LiveReviewError).code !== "changed") throw error
         await this.sync()

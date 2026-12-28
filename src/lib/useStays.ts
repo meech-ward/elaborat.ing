@@ -11,3 +11,15 @@ export function useStays(value: boolean, ms: number): boolean {
   }, [value, ms])
   return value && (stayed || !ms)
 }
+
+/** True while `value` is, and until it was false for `ms` without a break. */
+export function useLingers(value: boolean, ms: number): boolean {
+  const [lingers, setLingers] = useState(value)
+  if (value && !lingers) setLingers(true)
+  useEffect(() => {
+    if (value || !lingers) return
+    const timer = setTimeout(() => setLingers(false), ms)
+    return () => clearTimeout(timer)
+  }, [value, lingers, ms])
+  return value || lingers
+}

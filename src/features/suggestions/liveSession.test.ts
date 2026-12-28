@@ -731,6 +731,43 @@ test("what a tab takes over from a closed one stays in the browser when someone 
   next.put({ suggestions: [entry("typed")], choices: [] })
   expect(browser.kept).toEqual(["typed"])
 })
+test("what someone types is stored when they pause, and not each time the project changes meanwhile", async () => {
+  const w = world(),
+    // Their pause does not come during this test.
+    cat = new Person("cat", w, 60_000),
+    bob = new Person("bob", w)
+  const id = cat.suggest("word3a", "word3a, she says")!
+  await cat.session.keep()
+  await bob.session.keep()
+  await bob.session.accept(id)
+  const saves = w.review().version
+  // Every change makes everyone look again. A save now would be the next one, and so on for as long as she types.
+  let typed = "she says"
+  for (const letter of " a lot") {
+    cat.suggest(typed, typed + letter)
+    typed += letter
+    cat.see()
+    await cat.session.look()
+  }
+  await w.add("bob", "word5a", " and more")
+  cat.see()
+  cat.suggest(typed, `${typed}.`)
+  await cat.session.look()
+  expect(w.review().version).toBe(saves)
+  expect(cat.session.snapshot()).toMatchObject({ kept: false, safe: true })
+  expect(cat.session.snapshot().proposed).toContain("word3a, she says a lot.")
+  expect(cat.session.snapshot().proposed).toContain("word5a and more")
+  // What others suggest is on her screen all the same.
+  bob.see()
+  bob.suggest("word7a", "word7a, he says")
+  await bob.session.keep()
+  await cat.session.look()
+  expect(cat.session.snapshot().proposed).toContain("word7a, he says")
+  await cat.session.keep()
+  await bob.session.look()
+  expect(cat.session.snapshot().kept).toBe(true)
+  expect(bob.session.snapshot().suggestions.map(({ insert }) => insert)).toEqual([expect.stringContaining("a lot."), expect.stringContaining("he says")])
+})
 test("words typed in a suggestion while the review loads are a change of the accepted words when it was accepted", async () => {
   const w = world(),
     ada = new Person("ada", w, 60_000),

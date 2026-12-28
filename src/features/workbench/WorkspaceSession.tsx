@@ -423,6 +423,7 @@ export function WorkspaceSession({
   /** The save on its way, which tells whether it stored the file. */
   const savingRef = useRef<Promise<boolean> | null>(null);
   const pendingOperation = useRef(0);
+  const storeSuggestions = useRef(async () => {});
   const checkingSaved = useRef(false);
   const composing = useRef(false);
 
@@ -459,6 +460,7 @@ export function WorkspaceSession({
       setStays(true);
       if (!stays && server && unsentHere(client.persistenceKey, server.id)) setFact(before => before ?? KEPT_HERE);
     },
+    storeSuggestions: () => storeSuggestions.current(),
   });
   const { binding, shown: liveShown } = live;
   /** Its text tells its changes: live text, or what was live until live editing was switched off. */
@@ -487,6 +489,7 @@ export function WorkspaceSession({
   const suggestionsKept = liveReview?.shown.kept ?? true;
   // Read once the note is the ordinary editor's again, and before this says that nothing waits.
   useLayoutEffect(() => { if (liveReview) unsentSuggestions.current = !suggestionsKept; }, [liveReview, suggestionsKept]);
+  useLayoutEffect(() => { storeSuggestions.current = async () => liveReviewOpen?.flush(); }, [liveReviewOpen]);
   useLayoutEffect(() => store.subscribe((change) => {
     const { origin, before, state } = change;
     // While this person suggests, the editors show the text with suggestions, which takes the note's changes in by itself.
@@ -1564,9 +1567,10 @@ export function WorkspaceSession({
     } catch (error) { setReviewTransferError(error instanceof Error ? error.message : String(error)); }
   }, [completedReview, displayName]);
 
-  const copySuggestion = (text: string) => {
-    navigator.clipboard.writeText(text).then(() => setNotice("Copied."), () => setFact("The text could not be copied. Select it and copy it yourself."));
-  };
+  const copySuggestion = (text: string) => navigator.clipboard.writeText(text).then(() => true, () => {
+    setFact("The text could not be copied. Select it and copy it yourself.");
+    return false;
+  });
   /** Back to the note itself. What is still being typed in the text with suggestions is in it first. */
   const stopSuggesting = async () => {
     if (await renderedApi.current?.finishEdits()) setNotice("Finishing edit…");
@@ -2227,7 +2231,7 @@ export function WorkspaceSession({
       </section>}
       {fact && <Banner role="status" tone="info" className="w-auto" action={<BannerAction onClick={() => setFact(null)}>Dismiss</BannerAction>}>{fact}</Banner>}
       {liveReview && <liveReview.Panel shown={liveReview.shown} canDecide={!projectReadOnly} chosen={liveReview.chosen}
-        readOnly={accessNotice || liveShown?.state === "archived" || liveShown?.state === "no-access" ? "This note cannot be changed now." : null}
+        readOnly={!canPropose || liveShown?.state === "archived" || liveShown?.state === "no-access" ? "This note cannot be changed now." : null}
         onAccept={id => void liveReview.open.accept(id)} onDecline={id => void liveReview.open.decline(id)} onRestore={id => liveReview.open.restore(id)} onReveal={revealLive}
         onStop={() => void stopSuggesting()} onDismiss={() => liveReview.open.dismiss()} onCopy={copySuggestion} />}
       {review && <LocalSuggestionsPanel snapshot={reviewSnapshot} stale={reviewStale} staleShown={staleShown}
