@@ -517,7 +517,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     onEditResource,
     onOpenLink,
     sandboxOrigin = SANDBOX_ORIGIN,
-    readOnly = false,
+    readOnly: noMoreEdits = false,
     comments = null,
     writeIn = null,
     onShown,
@@ -526,6 +526,13 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     onPlaceShown,
     apiRef,
   } = props;
+  const live = onIncoming !== undefined;
+  // A live note that becomes read only has what is typed until then first: its
+  // view does once an open cell or code block has handed over all it has (below).
+  const [writes, setWrites] = useState(!noMoreEdits);
+  if (!noMoreEdits && !writes) setWrites(true);
+  const readOnly = noMoreEdits && !(live && writes);
+  const handedOver = useRef<(() => void) | null>(null);
   // Newer text the frame took came with its environment, which is the
   // document's until the app has another one: it is not checked again.
   const [offered, setOffered] = useState<{ environment: ComponentEnvironment; given: ComponentEnvironment | undefined } | null>(null);
@@ -546,6 +553,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   const setPending = useCallback((owner: 'fluid' | 'draft', pending: boolean) => {
     const owners = pendingOwners.current, was = owners.fluid || owners.draft;
     owners[owner] = pending;
+    if (!owners.draft) handedOver.current?.();
     const now = owners.fluid || owners.draft;
     if (was && !now && hidden.current) setLanded((count) => count + 1);
     onPendingChangeProp?.(now);
@@ -1122,7 +1130,6 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   // now. A text whose first view is still being made stays, or edits coming
   // faster than a view is made would leave the note blank.
   const nothingToType = compileError?.text === document.text || componentFailure !== undefined;
-  const live = onIncoming !== undefined;
   // What was typed just before the view was hidden can still be on its way
   // here, unannounced: the frame answers after it.
   const [hiddenIsIdle, setHiddenIsIdle] = useState(false);
@@ -1138,6 +1145,23 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   useEffect(() => {
     if (incoming && (nothingToType || hiddenIsIdle && !renderingNeeded && !pendingOwners.current.fluid && !pendingOwners.current.draft)) onIncoming?.(incoming);
   }, [incoming, nothingToType, hiddenIsIdle, renderingNeeded, landed, onIncoming]);
+  useEffect(() => {
+    if (!live || !noMoreEdits || !writes) return;
+    let waiting = true;
+    const done = () => {
+      if (waiting) setWrites(false);
+    };
+    const late = window.setTimeout(done, FINISH_WAIT_MS);
+    void finishEdits().then(() => {
+      // What was typed while the edit before it was on its way goes after the answer to that one.
+      handedOver.current = done;
+      if (!pendingOwners.current.draft) done();
+    });
+    return () => {
+      waiting = false;
+      window.clearTimeout(late);
+    };
+  }, [live, noMoreEdits, writes, finishEdits]);
   // One offer is projected at a time, and only the newest waits its turn.
   const projecting = useRef<{ next: (() => Promise<void>) | null } | null>(null);
   // Since when newer text waits, or since the last that was taken.

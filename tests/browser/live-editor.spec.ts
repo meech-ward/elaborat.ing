@@ -499,6 +499,88 @@ test("a note deleted elsewhere stays on screen, read only, to copy or export", a
   await expect(source(page)).toContainText("Kept.")
 })
 
+test("an edit on its way from the rendered view when the note is deleted stays in the text, and only the deletion is told", async ({ page, appErrors }) => {
+  appErrors.expect("This note was deleted")
+  await recordFrameMessages(page)
+  const note = await project(page)
+  await open(page, note, "Rendered")
+  await isLive(note)
+  await caretAfter(page, "First paragraph.")
+  await page.evaluate(() => {
+    window.transactionGate.enabled = true
+  })
+  await page.keyboard.type(" On its way.")
+  await page.waitForFunction(() => window.transactionGate.held.length > 0)
+  await changeFile(note, ({ base_version }) => ({ op: "delete", path: "note.md", base_version }))
+  await expect(page.getByText("This note was deleted, or you no longer have access to it.").first()).toBeVisible({ timeout: 20_000 })
+  await releaseTransactions(page)
+  // The rest of the words were waiting in the view for the answer to the first.
+  await expect.poll(() => page.evaluate(() => window.frameMessages.filter(({ kind }) => kind === "fluid-pending").at(-1)?.pending)).toBe(false)
+  await expect(rendered(page)).toContainText("First paragraph. On its way.")
+  await expect(page.getByText("Edit not applied")).toHaveCount(0)
+  await showView(page, "Source")
+  await expect(source(page)).toContainText("First paragraph. On its way.")
+})
+
+/** The field of a rendered note that has the words, and what stands in it as the person types. */
+async function typeIn(page: Page, words: string) {
+  await rendered(page).getByText(words, { exact: true }).click()
+  await rendered(page).evaluate(() => addEventListener("input", ({ target }) => Object.assign(window, { field: (target as HTMLTextAreaElement).value ?? (target as HTMLElement).textContent }), true))
+  return () => rendered(page).evaluate(() => (window as unknown as { field: string }).field)
+}
+
+for (const [where, block] of [["a table's cell", "| Who |\n| --- |\n| Words |\n"], ["a code block", "```js\nWords\n```\n"]] as const) {
+  const typesOn = async (page: Page, gate: boolean) => {
+    if (gate) await recordFrameMessages(page)
+    const note = await project(page, { content: `${NOTE}\n${block}` })
+    await open(page, note, "Rendered")
+    await isLive(note)
+    return note
+  }
+  const allThere = async (page: Page, typed: string) => {
+    await expect(rendered(page)).toContainText(typed)
+    await expect(frame(page).getByText("An edit was interrupted")).toHaveCount(0)
+    await expect(page.getByText("Edit not applied")).toHaveCount(0)
+    await showView(page, "Source")
+    await expect(source(page)).toContainText(typed)
+  }
+
+  test(`what is typed in ${where} up to the moment the note is deleted is in its text`, async ({ page, appErrors }) => {
+    appErrors.expect("This note was deleted")
+    const note = await typesOn(page, false)
+    const typed = await typeIn(page, "Words")
+    const deleted = page.getByText("This note was deleted, or you no longer have access to it.").first()
+    const deleting = changeFile(note, ({ base_version }) => ({ op: "delete", path: "note.md", base_version }))
+    // It is sent when the typing pauses, and here it does not.
+    for (let letter = 0; !(await deleted.isVisible()); letter++) await page.keyboard.type(String.fromCharCode(97 + (letter % 26)))
+    await deleting
+    expect(await typed()).toContain("a")
+    await allThere(page, await typed())
+  })
+
+  test(`what is typed in ${where} while the edit before is on its way is in the text of a note that is deleted`, async ({ page, appErrors }) => {
+    appErrors.expect("This note was deleted")
+    const note = await typesOn(page, true)
+    const typed = await typeIn(page, "Words")
+    await page.evaluate(() => {
+      window.transactionGate = { enabled: true, everything: true, held: [] }
+    })
+    await page.keyboard.type("one")
+    await page.waitForFunction(() => window.transactionGate.held.some(({ data }) => ["prose-edit", "fluid-transaction"].includes((data as { kind: string }).kind)))
+    await page.keyboard.type("two")
+    await expect.poll(typed).toContain("onetwo")
+    // It arrives as soon as the note is read only.
+    const arrives = page.evaluate(async () => {
+      while (!document.querySelector("[data-live-notice]")) await new Promise(requestAnimationFrame)
+      window.transactionGate.enabled = false
+      for (const { port, data } of window.transactionGate.held.splice(0)) port.dispatchEvent(new MessageEvent("message", { data }))
+    })
+    await changeFile(note, ({ base_version }) => ({ op: "delete", path: "note.md", base_version }))
+    await arrives
+    await allThere(page, await typed())
+  })
+}
+
 for (const view of ["Source", "Rendered"])
   test(`a deleted note that is recovered is live again in place in ${view}, and words that were not sent are its person's to save`, { tag: "@mobile-parity" }, async ({ page, browser, appErrors }) => {
     appErrors.expect("This note was deleted")

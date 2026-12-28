@@ -413,6 +413,8 @@ export function WorkspaceSession({
 
   const editorApi = useRef<SourceEditorApi | null>(null);
   const frozen = useRef(false);
+  /** Live text the person could write in. What a rendered view sent before it heard that this ended is theirs, and goes in. */
+  const takesLate = useRef(false);
   // A conflict choice is being stored (settleChoice): edits go on, and are kept once it is.
   const choosing = useRef(false);
   /** The save on its way, which tells whether it stored the file. */
@@ -871,7 +873,10 @@ export function WorkspaceSession({
   useLayoutEffect(() => { fileNow.current = openFile; }, [openFile]);
   // Live text is not a file being moved or saved: what is typed meanwhile goes in like any other edit.
   const locked = (blocked && !binding) || (proposal ? editorReadOnly !== null : Boolean(readOnly && !(review && commenter)));
-  useLayoutEffect(() => { frozen.current = locked; }, [locked]);
+  useLayoutEffect(() => {
+    frozen.current = locked;
+    takesLate.current = binding !== null && (!locked || takesLate.current);
+  }, [binding, locked]);
   const persistDraft = useCallback(async () => {
     if (binding) return binding.keep();
     if (readOnly || notAnEdit(store.snapshot().dirty)) return;
@@ -1105,7 +1110,7 @@ export function WorkspaceSession({
 
   /** An edit made in a rendered view of text that others change too: the view knows where it belongs in the text now. */
   const handleViewPatch = useCallback((view: LiveTextView, revision: number, patches: SourcePatch[], options?: RenderedPatchOptions) => {
-    if (frozen.current) return false;
+    if (frozen.current && !takesLate.current) return false;
     try {
       view.patch(revision, patches, options);
       setPatchError(null);

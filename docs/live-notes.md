@@ -325,8 +325,10 @@ Yjs. `openLive.ts` and everything that needs Yjs loads when a note goes live.
 - **A viewer or commenter** follows live text that is there and never starts it.
   The note says "View only" from the start, also before the server has answered.
 - **A role that is lost, a project that is archived, a note that is deleted**: the
-  text stays on screen, read only, to copy or export. What was not sent goes when
-  the person may edit again.
+  text stays on screen, read only, to copy or export. What was typed until then is in
+  it, also what a rendered view had on its way or a table's cell had not handed over
+  yet (`takesLate` in `WorkspaceSession.tsx`). What was not sent goes when the person
+  may edit again.
 - **A deleted note that is recovered**, or another file under its path, is a file
   with another id. The open note lets go of the deleted one, and the new one is live
   in its place. What was typed and had not arrived is a private draft in it, however
