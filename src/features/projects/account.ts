@@ -9,6 +9,7 @@ import { LOCAL_PARTITION, ensureLocalProject, moveLocalProject, type StarterFile
 import { partitionKey } from "@/features/project-storage/model"
 import { SupabaseProjectRemote } from "@/features/project-storage/remote"
 import { MOBILE_FORGET, MOBILE_FORGET_PREFIX } from "../../../shared/mobileLifecycle"
+import { keepAsking } from "./askAgain"
 
 /**
  * Whose projects to show: the signed-in person, or, when the server cannot be
@@ -31,10 +32,16 @@ export function useProjectAccount(): AccountResult {
   // An offline restart uses the remembered account and an offline remote.
   // Revalidate the session when connectivity returns so its partial pull can
   // resume through the authenticated remote without discarding local drafts.
+  // Until then nothing saved here is sent, so ask again without waiting for
+  // that too: the connection can be there while the service is not.
   useEffect(() => {
     if (auth.status !== "error") return
     window.addEventListener("online", retryAuth)
-    return () => window.removeEventListener("online", retryAuth)
+    const enough = clientLoaded() ? keepAsking(retryAuth, 60_000) : null
+    return () => {
+      window.removeEventListener("online", retryAuth)
+      enough?.()
+    }
   }, [auth.status])
   if (auth.status === "unconfigured") return { kind: "unconfigured" }
   if (auth.status === "loading") return { kind: "loading" }
