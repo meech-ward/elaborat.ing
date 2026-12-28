@@ -167,8 +167,16 @@ test("new code in place of the old shows the diagram with nothing over it, and a
   await expect.poll(() => elementCount(page)).toBe(5)
   await expect(notes).toHaveCount(0)
   await write("one -> two; one.shape: cylinder; two.shape: person")
-  await expect(notes).toHaveText(['The canvas has no cylinder or person shape, so "one" and "two" are drawn as simpler ones.'])
+  await expect(notes).toHaveText(['The canvas has no cylinder or person shape, so "one" and "two" are drawn as simpler ones. Dismiss'])
   expect((await notes.boundingBox())!.height).toBeLessThan(80)
+  // Read once, it is not said again until there is something else to say.
+  await notes.getByRole("button", { name: "Dismiss" }).click()
+  await expect(notes).toHaveCount(0)
+  await write("one -> two -> three; one.shape: cylinder; two.shape: person")
+  await expect.poll(() => elementCount(page)).toBe(8)
+  await expect(notes).toHaveCount(0)
+  await write("one -> two; one.shape: cylinder")
+  await expect(notes).toHaveText(['The canvas has no cylinder shape, so "one" is drawn as a simpler one. Dismiss'])
 })
 
 test("what someone moved is named in plain words when the code changes under it", async ({ page, appErrors }) => {
@@ -186,7 +194,36 @@ test("what someone moved is named in plain words when the code changes under it"
   await menuAction(page, "Regenerate")
   const kept = page.locator(".wb-native-view").getByRole("alert")
   // Its connection moved with it.
-  await expect(kept).toHaveText('"two" and "one -> two" are no longer in the code, and are still here because you changed them on the canvas.Reset layout takes the generated version instead.', { timeout: 30_000 })
+  await expect(kept.locator("p")).toHaveText(['"two" and "one -> two" are no longer in the code, and are still here because you changed them on the canvas. You can delete them.', "Reset layout takes the generated version instead. Dismiss"], { timeout: 30_000 })
+  // Closing it changes nothing on the canvas.
+  const shapes = await elementCount(page)
+  await kept.getByRole("button", { name: "Dismiss" }).click()
+  await expect(kept).toHaveCount(0)
+  expect(await elementCount(page)).toBe(shapes)
+})
+
+test("somebody who can only view a diagram is not told that they changed it, and has nothing to save", async ({ page }) => {
+  // Its owner moved a shape, and other code was written since.
+  const { fake, id, elements } = await savedDiagram(page, "one -> two\n")
+  const first = fake.server.content(id, "flow.excalidraw")
+  const two = await onScreen(page, elements, "d2:two")
+  await page.mouse.click(two.x, two.y)
+  await page.keyboard.press("Shift+ArrowRight")
+  await page.keyboard.press("ControlOrMeta+s")
+  await expect.poll(() => fake.server.content(id, "flow.excalidraw")).not.toBe(first)
+  const theirs = crypto.randomUUID(), owner = fake.server.remote(crypto.randomUUID())
+  await owner.createProject(theirs, "Theirs")
+  await owner.saveFiles(theirs, crypto.randomUUID(), [
+    { op: "put", path: "flow.d2", content: "one -> three\n" },
+    ...["flow.excalidraw", "flow.d2.json"].map((path) => ({ op: "put" as const, path, content: fake.server.content(id, path)! })),
+  ])
+  fake.server.share(theirs, person.id, "viewer")
+  await page.goto(projectUrl(theirs, "flow.d2"))
+  await compiled(page)
+  await expect(page.getByText("You can view this project but not change it.")).toBeVisible()
+  await expect(status(page)).toContainText("Saved.")
+  await expect(status(page)).not.toContainText("Unsaved changes")
+  await expect(page.locator(".wb-native-view").getByRole("alert")).toHaveCount(0)
 })
 
 test("opening an invalid D2 source shows each diagnostic on its own line", async ({ page, appErrors }) => {
@@ -197,6 +234,16 @@ test("opening an invalid D2 source shows each diagnostic on its own line", async
     "[d2/syntax] broken.d2:1:1: connection missing destination",
     "[d2/syntax] broken.d2:1:6: maps must be terminated with }",
   ], { timeout: 30_000 })
+})
+
+test("a mistake in D2 code is underlined where it is", async ({ page, appErrors }) => {
+  appErrors.expect("connection missing destination")
+  await openProject(page, { "broken.d2": "one: First\ntwo: Second\ntwo ->\n" }, "broken.d2")
+  await expect(page.getByRole("alert").filter({ hasText: "broken.d2:3:1: connection missing destination" })).toBeVisible({ timeout: 30_000 })
+  const line = (await page.locator(".view-line").filter({ hasText: /^two\s->/ }).boundingBox())!
+  const mark = (await page.locator(".squiggly-error").first().boundingBox())!
+  expect(mark.y).toBeGreaterThanOrEqual(line.y - 1)
+  expect(mark.y + mark.height).toBeLessThanOrEqual(line.y + line.height + 1)
 })
 
 type SceneElement = { id: string; x: number; y: number; width: number; height: number; isDeleted?: boolean; points?: [number, number][] }
