@@ -327,6 +327,10 @@ Yjs. `openLive.ts` and everything that needs Yjs loads when a note goes live.
 - **A role that is lost, a project that is archived, a note that is deleted**: the
   text stays on screen, read only, to copy or export. What was not sent goes when
   the person may edit again.
+- **A deleted note that is recovered**, or another file under its path, is a file
+  with another id. The open note lets go of the deleted one, and the new one is live
+  in its place. What was typed and had not arrived is a private draft in it, however
+  the person saves. Suggestions that were not sent go along (`carryUnsent.ts`).
 - **A renamed or moved note** keeps its connection, its text and what was typed.
 - **Switched off while a note is open**: the note becomes the ordinary editor in
   place. What the server has not is placed in the saved file as an ordinary

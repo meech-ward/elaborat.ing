@@ -771,6 +771,44 @@ test("a commenter who reloads offline is told that what they suggested is kept",
   await expect(said).toHaveCount(0)
 })
 
+test("a suggestion that was not sent before the note was deleted is there when the note is recovered", async ({ page, appErrors }) => {
+  appErrors.expect("This note was deleted")
+  const note = await project(page)
+  await open(page, note)
+  await isLive(note)
+  await suggest(page)
+  note.fake.offline = true
+  await caretAfter(page, "Second paragraph.")
+  await page.keyboard.type(" notsent.")
+  await expect(panel(page)).toContainText("only on this device", { timeout: 10_000 })
+  const change = async (change: (file: { version: number } | undefined) => Parameters<ReturnType<FakeSupabase["server"]["remote"]>["saveFiles"]>[2][number]) => {
+    const { server } = note.fake
+    const saved = await server.remote(person.id).saveFiles(note.id, crypto.randomUUID(), [change(server.projects.get(note.id)!.files.get(note.path))])
+    if (saved.status === "conflict") throw new Error("The file changed meanwhile")
+    note.fake.offline = false
+    await page.evaluate(() => window.dispatchEvent(new Event("online")))
+    note.fake.signal(note.id, saved.project.revision)
+  }
+  await change((file) => ({ op: "delete", path: note.path, base_version: file!.version }))
+  const deleted = page.getByText("This note was deleted, or you no longer have access to it.")
+  await expect(deleted).toBeVisible({ timeout: 30_000 })
+  await expect(source(page)).toContainText("Second paragraph. notsent.")
+  await page.waitForTimeout(1500)
+  await expect(page.getByText("You can no longer change these suggestions.")).toHaveCount(0)
+  // As from the history: the same text under the same path, and another file.
+  await change(() => ({ op: "put", path: note.path, content: NOTE }))
+  await expect(deleted).toHaveCount(0, { timeout: 30_000 })
+  await isLive(note)
+  await expect.poll(() => stored(note), { timeout: 40_000 }).toEqual([["", " notsent."]])
+  await expect(items(page)).toHaveCount(1)
+  // They go on suggesting: nothing they type now lands in the note.
+  await expect(source(page)).toContainText("Second paragraph. notsent.")
+  await caretAfter(page, "Third paragraph.")
+  await page.keyboard.type(" Suggested.")
+  await expect.poll(() => stored(note), { timeout: 40_000 }).toEqual([["", " notsent."], ["", " Suggested."]])
+  expect(shared(note)).toBe(NOTE)
+})
+
 test("making a word bold is one suggestion, and so is taking that away", async ({ page }) => {
   const note = await project(page, { content: NOTE.replace("Third", "**Third**") })
   await open(page, note, "Rendered")

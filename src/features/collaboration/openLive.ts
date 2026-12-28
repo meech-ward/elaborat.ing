@@ -14,6 +14,7 @@ import { acquireJournal, takeDraft } from "./recovery"
 import { SupabaseLiveRemote } from "./remote"
 import { LiveRemoteError, LiveSession } from "./session"
 
+export { carryUnsent } from "@/features/suggestions/carryUnsent"
 export { createLocalTextStore } from "./localTextStore"
 
 /** "Saved" is said when nothing has been typed or sent this long, so typing changes the status twice and not at every key. */

@@ -10,7 +10,7 @@ import { accountClient, loadClient } from "@/lib/supabase/client"
 import type { LiveBinding, LiveShown, LiveTextView } from "./binding"
 import { askLive, liveIsOn, rememberLive } from "./enabled"
 import { keptPassages, type Kept } from "./kept"
-import { onModes, rememberedMode } from "./mode"
+import { onModes, rememberedMode, rememberMode } from "./mode"
 import { liveCode, openNotes } from "./openNotes"
 import { addOpenNote } from "./openVersions"
 
@@ -243,24 +243,29 @@ export function useLiveNote({ client, path, server, wanted, reads, store, openin
     }
   }, [attempt, base, binding, client, enter, fileId, key, opening, path, projectId, reads, scope, store, version, wanted])
 
-  // Live editing was switched off, or a reader's note has no live text any more: the ordinary editor goes on in place.
-  const over = shown?.state === "off" || shown?.state === "ended" ? shown.state : null
+  // Live editing was switched off, a reader's note has no live text any more, or the note was deleted and there is
+  // another file in its place, as when it is recovered: the ordinary editor goes on in place, and is live again when it can be.
+  const replaced = shown?.state === "no-access" && held !== null && key !== null && key !== held.key
+  const over = shown?.state === "off" || shown?.state === "ended" ? shown.state : replaced ? "replaced" : null
   useEffect(() => {
     if (!held || !over) return
     const { key, binding } = held
     let gone = false
     const goBack = async () => {
-      const { createLocalTextStore } = await liveCode.load()
+      const { carryUnsent, createLocalTextStore } = await liveCode.load()
       // What others typed is a version first, or it would leave the screen until it is one.
-      await binding
-        .version()
-        .then(() => client.sharedReviews?.refresh())
-        .catch(() => {})
+      if (over !== "replaced")
+        await binding
+          .version()
+          .then(() => client.sharedReviews?.refresh())
+          .catch(() => {})
       while (!gone && latest.current.busy()) await new Promise((resolve) => setTimeout(resolve, 50))
       if (gone) return
-      const { savedContent, revision } = await client.read(path)
+      const { savedContent, revision, server } = await client.read(path)
       if (gone || savedContent === null || revision === null) return
-      fromBefore.current = binding.shown.snapshot().fromBefore
+      // What was typed and did not arrive before the note was deleted is this person's to save, however they worked in it.
+      if (over === "replaced" && server) rememberMode(scope, server.id, rememberedMode(scope, binding.fileId))
+      fromBefore.current = over === "replaced" || binding.shown.snapshot().fromBefore
       const placed = binding.placedIn(savedContent),
         { text } = placed
       const now = store.snapshot()
@@ -273,6 +278,7 @@ export function useLiveNote({ client, path, server, wanted, reads, store, openin
         if (over === "off") rememberLive(scope, false, { setItem() {}, removeItem() {} })
         latest.current.onSwitch("ordinary", revision)
       })
+      if (over === "replaced" && server) carryUnsent(scope, binding.fileId, server.id)
       await client.persistDrafts([{ path, content: text, baseRevision: revision }])
       await client.flushLocalDrafts()
       await binding.abandon()

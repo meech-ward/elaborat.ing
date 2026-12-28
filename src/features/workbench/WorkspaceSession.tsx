@@ -445,7 +445,7 @@ export function WorkspaceSession({
         setLocalReview(null);
         setFact(before => before === KEPT_HERE ? null : before);
       }
-      else if (unsentSuggestions.current) setFact("Live editing was turned off. Suggestions that were not sent yet are kept in this browser. They come back when it is on again.");
+      else if (unsentSuggestions.current) setFact(liveKnown(client.persistenceKey) ? KEPT_HERE : "Live editing was turned off. Suggestions that were not sent yet are kept in this browser. They come back when it is on again.");
       setSaveFailure(null);
       setDraftFailure(null);
     },
@@ -461,7 +461,7 @@ export function WorkspaceSession({
   const canPropose = !accessNotice && (!readOnly || commenter);
   // The suggestions on live text. While this person suggests, `proposal` is the
   // text in their editors, and the note goes on in `store` with everyone's writing.
-  const liveReview = useLiveReview({ active, binding, client, fileId: server?.id, format: snapshot.format, canDecide: !projectReadOnly, resume,
+  const liveReview = useLiveReview({ active, binding, client, fileId: binding?.fileId, format: snapshot.format, canDecide: !projectReadOnly, resume,
     canPropose: canPropose && liveShown?.state !== "no-access" && liveShown?.state !== "archived" });
   const proposal = liveReview?.proposal ?? null;
   const liveReviewOpen = liveReview?.open;

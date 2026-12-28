@@ -183,8 +183,8 @@ test("a note goes live under the hands of someone who types, with what they type
 /** Someone else changes the file itself, as a restore, an agent's write_file, a move or an older app does. */
 async function changeFile({ fake, id, path }: Note, change: (file: { content: string; base_version: number }) => SaveChange) {
   for (;;) {
-    const known = fake.server.projects.get(id)!.files.get(path)!
-    const saved = await fake.server.remote(somebodyElse.id).saveFiles(id, crypto.randomUUID(), [change({ content: known.content, base_version: known.version })])
+    const known = fake.server.projects.get(id)!.files.get(path)
+    const saved = await fake.server.remote(somebodyElse.id).saveFiles(id, crypto.randomUUID(), [change({ content: known?.content ?? "", base_version: known?.version ?? 0 })])
     // What was typed live becomes a version first, and then this one is made from that.
     if (saved.status === "conflict") continue
     for (const page of fake.live.pages) page.signal(id, saved.project.revision)
@@ -456,6 +456,50 @@ test("a note deleted elsewhere stays on screen, read only, to copy or export", a
   expect(note.fake.server.paths(note.id)).toEqual([])
   await expect(source(page)).toContainText("Kept.")
 })
+
+for (const view of ["Source", "Rendered"])
+  test(`a deleted note that is recovered is live again in place in ${view}, and words that were not sent are its person's to save`, { tag: "@mobile-parity" }, async ({ page, browser, appErrors }) => {
+    appErrors.expect("This note was deleted")
+    const note = await project(page)
+    await open(page, note, view)
+    await isLive(note)
+    const other = await join(browser, note, view)
+    const text = (at: Page) => (view === "Source" ? source(at) : rendered(at))
+    await caretAfter(page, "First paragraph.")
+    await page.keyboard.type(" Kept.")
+    await expect(text(other.page)).toContainText("Kept.")
+    await expect.poll(() => file(note), { timeout: 30_000 }).toContain("Kept.")
+    const recovered = file(note)!
+    const release = await hold(other.page, "functions/v1/live-notes")
+    await caretAfter(other.page, "Second paragraph.")
+    await other.page.keyboard.type(" Not sent.")
+    await expect(text(other.page)).toContainText("Not sent.")
+    await changeFile(note, ({ base_version }) => ({ op: "delete", path: "note.md", base_version }))
+    release()
+    const deleted = (at: Page) => at.getByText("This note was deleted, or you no longer have access to it.")
+    for (const at of [page, other.page]) await expect(deleted(at).first()).toBeVisible({ timeout: 30_000 })
+    await expect(text(other.page)).toContainText("Not sent.")
+    // As from the history: the same text under the same path, and another file.
+    await changeFile(note, () => ({ op: "put", path: "note.md", content: recovered }))
+    for (const at of [page, other.page]) await expect(deleted(at)).toHaveCount(0, { timeout: 30_000 })
+    await isLive(note)
+    await isLive(note, somebodyElse.id)
+    await caretAfter(page, "Third paragraph.")
+    await page.keyboard.type(" Again.")
+    await expect(text(other.page)).toContainText("Third paragraph. Again.", { timeout: 15_000 })
+    // Nobody shares it for them: they may have typed it as an answer to what is gone.
+    await expect(text(other.page)).toContainText("Second paragraph. Not sent.")
+    await expect(stateWord(other.page)).toHaveText("Private draft")
+    await expect(other.page.getByText("You have changes from before that nobody else has seen.")).toBeVisible()
+    expect(shared(note)).not.toContain("Not sent.")
+    await caretAfter(other.page, "Second paragraph.")
+    await save(other.page)
+    await expect(text(page)).toContainText("Second paragraph. Not sent.", { timeout: 15_000 })
+    await expect(stateWord(other.page)).toHaveText("Live", { timeout: 15_000 })
+    const all = NOTE.replace("First paragraph.", "First paragraph. Kept.").replace("Second paragraph.", "Second paragraph. Not sent.").replace("Third paragraph.", "Third paragraph. Again.")
+    await expect.poll(() => file(note), { timeout: 30_000 }).toBe(all)
+    await other.close()
+  })
 
 test("a note that could not go live is tried again, and is in the ordinary editor until then", async ({ page }) => {
   const note = await project(page)
