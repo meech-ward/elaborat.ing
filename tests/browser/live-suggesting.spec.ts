@@ -752,3 +752,13 @@ test("making a word bold is one suggestion, and so is taking that away", async (
   await items(page).first().getByRole("button", { name: "Accept" }).click()
   await expect.poll(() => shared(note)).toBe(NOTE.replace("Second", "**Second**").replace("Third", "**Third**"))
 })
+
+test("someone who suggests is told that embedded documents are not shown meanwhile", async ({ page }) => {
+  const note = await project(page, { content: '# Plan\n\nParent paragraph.\n\n<Document src="child.md" title="Child" />\n', path: "parent.mdx" })
+  await note.fake.server.remote(person.id).saveFiles(note.id, crypto.randomUUID(), [{ op: "put", path: "child.md", content: "# Child\n" }])
+  await open(page, note, "Rendered")
+  await isLive(note)
+  await suggest(page)
+  const embed = rendered(page).locator('[data-document-embed="child.md"]')
+  await expect(embed).toContainText("Embedded documents are not shown while you suggest changes.")
+})

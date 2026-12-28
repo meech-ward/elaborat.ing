@@ -68,6 +68,14 @@ describe('document embed capabilities', () => {
     f.ready();
     expect(f.attaches).toHaveLength(0);
   });
+  test('without a host the reason given is said, or how to see the document', () => {
+    for (const [noHost, error] of [['Not shown now.', 'Not shown now.'], [undefined, 'Open this document in the project to view its embedded documents.']] as const) {
+      const f = fixture();
+      Object.assign(f.context, {host:undefined,noHost});
+      f.open();
+      expect(f.sent).toEqual([expect.objectContaining({kind:'document-embed-state',id:'first',state:{pending:false,error}})]);
+    }
+  });
   test('Open, Save and Run require activation-checked window requests and cannot be forged over the port', () => {
     const f = fixture();
     f.open(); f.ready();

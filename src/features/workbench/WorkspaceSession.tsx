@@ -2304,6 +2304,7 @@ export function WorkspaceSession({
                 documentPath={initial.path}
                 componentFileId={server?.id}
                 documentEmbedHost={review || proposal ? undefined : documentEmbeds?.host(initial.path)}
+                documentEmbedsOff={review || proposal ? "Embedded documents are not shown while you suggest changes." : undefined}
                 onSave={save}
                 imageResources={imageResources}
                 imageDimensions={imageDimensions}
