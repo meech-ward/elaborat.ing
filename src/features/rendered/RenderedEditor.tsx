@@ -2345,7 +2345,8 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           }}
         />
       )}
-      {active && comments?.canComment && headingAction && (
+      {active && comments?.canComment && headingAction && !(selectionAction && Math.abs(selectionAction.top - headingAction.top) < 32) && (
+        // Words selected in the heading have their own button in that place.
         <CommentActionButton
           attach={comments.attaching}
           compact={headingAction.compact}

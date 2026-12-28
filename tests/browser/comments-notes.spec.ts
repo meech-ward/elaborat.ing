@@ -301,6 +301,69 @@ test("in a narrow window too, Comment on section leaves a heading's end to click
   await expect(heading).toHaveText(`${words} here`)
 })
 
+test("with words of a heading selected, its button comments on the words, not on the section", async ({ page }) => {
+  const { fake } = await seeded(page, { threads: false, view: "Rendered" })
+  const heading = frameOf(page).getByRole("heading", { name: "Steps" })
+  await heading.hover()
+  await expect(sectionButton(page)).toBeVisible()
+  const box = (await heading.boundingBox())!
+  await page.mouse.dblclick(box.x + 15, box.y + box.height / 2)
+  await expect(commentButton(page)).toBeVisible()
+  await expect(sectionButton(page)).toHaveCount(0)
+  await commentButton(page).click()
+  await send(page, "Which steps?")
+  await expect(thread(page, "“Steps”").getByText("Which steps?")).toBeVisible()
+  expect(fake.comments.threads.map((entry) => entry.anchor)).toMatchObject([{ kind: "text", quote: { exact: "Steps" } }])
+})
+
+test("a half-written comment waits with its note, goes along to other text, and is asked about before the page goes", async ({ page }) => {
+  const { fake, id } = await seeded(page, { threads: false, view: "Rendered" })
+  await fake.server.remote(person.id).saveFiles(id, crypto.randomUUID(), [{ op: "put", path: "other.md", content: "# Another note\n" }])
+  fake.signal(id, fake.server.projects.get(id)!.revision)
+  const files = page.getByRole("navigation", { name: "Workspace files" }).first()
+  const field = panel(page).getByRole("textbox", { name: "New comment" })
+  const comment = async (words: Locator) => {
+    const box = (await words.boundingBox())!
+    await page.mouse.dblclick(box.x + 20, box.y + box.height / 2)
+    await pressComment(page)
+    await expect(field).toBeFocused()
+  }
+  const asks = () => page.evaluate(() => {
+    const event = new Event("beforeunload", { cancelable: true })
+    window.dispatchEvent(event)
+    return event.defaultPrevented
+  })
+  await comment(frameOf(page).getByText("Create a project."))
+  expect(await asks()).toBe(false)
+  await page.keyboard.type("Who does")
+
+  // Another note, with the panel closed and open again there: it is not about that one.
+  await files.getByRole("button", { name: "other.md", exact: true }).click()
+  await expect(page.getByRole("tabpanel", { name: "other.md" })).toBeVisible({ timeout: 15_000 })
+  await expect(panel(page)).toBeVisible()
+  await expect(field).toHaveCount(0)
+  await panel(page).getByRole("button", { name: "Close comments" }).click()
+  expect(await asks()).toBe(true)
+  await page.getByRole("button", { name: /^Comments/ }).first().click()
+  await expect(panel(page)).toBeVisible()
+  await expect(field).toHaveCount(0)
+
+  // Back in its note it waits for a click.
+  await files.getByRole("button", { name: PATH, exact: true }).click()
+  await expect(field).toHaveValue("Who does")
+  await expect(field).not.toBeFocused()
+
+  // Comment on other text: the words are about that now, and the keyboard is at their end.
+  await comment(frameOf(page).getByRole("heading", { name: "Steps" }))
+  await expect(field).toHaveValue("Who does")
+  await page.keyboard.type(" these?")
+  await field.press("ControlOrMeta+Enter")
+  await expect(thread(page, "“Steps”").getByText("Who does these?")).toBeVisible()
+  await expect(field).toHaveCount(0)
+  expect(await asks()).toBe(false)
+  expect(fake.comments.threads.map((entry) => entry.anchor)).toMatchObject([{ kind: "text", quote: { exact: "Steps" } }])
+})
+
 test("a click right of a double-clicked word moves the caret and starts no comment", async ({ page }) => {
   await seeded(page, { threads: false, view: "Rendered" })
   const words = frameOf(page).getByText("Create a project.")
