@@ -189,7 +189,10 @@ export function highlightCode(code: string, language: string): string | null {
   if (cached !== undefined) return cached;
   const primitive = highlighter ??= createShikiPrimitive({
     themes: [createCssVariablesTheme({ name: 'document' })],
-    langs: Object.values(languageGroups),
+    // Every language is here from the start, so none has to be made again as
+    // those it can hold (`embeddedLangsLazy`) come after it. The whole tab
+    // waited for that, in Firefox for seconds.
+    langs: Object.values(languageGroups).flat().map(grammar => ({ ...grammar, embeddedLangsLazy: [] })),
     engine: createJavaScriptRegexEngine(),
   });
   let retried = false;

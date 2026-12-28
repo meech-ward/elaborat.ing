@@ -46,6 +46,11 @@ async function highlightFirstFence(code: string, language: string, stall: "once"
     Date.now = now;
     process.stdout.write(JSON.stringify([first, highlight()]));
   `;
+  return await inFreshFrame(source) as [string | null, string | null];
+}
+
+/** What `source` writes, run on its own: nothing is highlighted yet. */
+async function inFreshFrame(source: string): Promise<unknown> {
   const child = Bun.spawn([process.execPath, '--eval', source], { stdout: 'pipe', stderr: 'pipe' });
   const [output, error, exitCode] = await Promise.all([
     new Response(child.stdout).text(),
@@ -53,8 +58,24 @@ async function highlightFirstFence(code: string, language: string, stall: "once"
     child.exited,
   ]);
   if (exitCode !== 0) throw new Error(error);
-  return JSON.parse(output) as [string | null, string | null];
+  return JSON.parse(output);
 }
+
+test('the first fence makes each language once', async () => {
+  const made = await inFreshFrame(`
+    import { Registry } from ${JSON.stringify(import.meta.resolve('@shikijs/primitive'))};
+    import { highlightCode } from ${JSON.stringify(new URL('./codeHighlight.ts', import.meta.url).href)};
+    const made = {}, load = Registry.prototype.loadGrammarWithConfiguration;
+    Registry.prototype.loadGrammarWithConfiguration = function (scope, ...rest) {
+      made[scope] = (made[scope] ?? 0) + 1;
+      return load.call(this, scope, ...rest);
+    };
+    highlightCode('const a = 1', 'js');
+    process.stdout.write(JSON.stringify(made));
+  `) as Record<string, number>;
+  expect(Object.keys(made)).toContain('text.html.markdown');
+  expect(Object.entries(made).filter(([, times]) => times > 1)).toEqual([]);
+}, 60_000);
 
 test('a first Markdown fence highlights its nested JavaScript', async () => {
   const [html] = await highlightFirstFence('```javascript\nconst message = "hello";\n```', 'markdown');
