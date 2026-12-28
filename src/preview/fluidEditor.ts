@@ -2556,6 +2556,11 @@ export class FluidEditor {
     return this.revision;
   }
 
+  /** Takes over a caret that the editor has not heard of yet, for a key that it does not get itself. */
+  adoptCaret() {
+    adoptDOMCaret(this.view, this.clicked);
+  }
+
   /** Whether the person can write in the note: now, or once the newer version being prepared shows. */
   get takesText(): boolean {
     return this.view.editable || this.keptPreparing;
