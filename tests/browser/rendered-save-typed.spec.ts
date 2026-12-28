@@ -208,6 +208,7 @@ test.describe("in the app", () => {
     })
     await typeThen(" three", async () => {
       await note.getByRole("link", { name: "Other" }).click()
+      await note.getByRole("button", { name: "Open link" }).click()
       await expect(tab("b.mdx")).toHaveAttribute("aria-selected", "true")
     })
     await tab("a.mdx").click()

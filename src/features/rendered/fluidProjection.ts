@@ -29,7 +29,7 @@ import { gapOffset, lastGap } from "./blocks";
 import { decodedBoundaries } from "./decodedBoundaries";
 import { fluidSchema } from "./fluidSchema";
 import { codeFenceOpener, typedComponent } from "./fluidCommands";
-import { changeTo, heldBreaks, markdownForm, rebaseSteps, sameMarkdownForm } from "./nearestForm";
+import { changeTo, heldBreaks, markdownForm, openingSpaces, rebaseSteps, sameMarkdownForm } from "./nearestForm";
 import { prepareComponentEnvironment, type ComponentEnvironment } from '../document/componentModules';
 import { COMPONENT_CATALOG } from '../document/componentCatalog';
 export interface FluidIsland {
@@ -111,6 +111,8 @@ export interface FluidProjection {
   scopeKey: string;
   /** Parent-owned mapping; never accept this object from the child. */
   mapping: { leaves: Leaf[]; nodes: MappedNode[]; roots: MappedNode[] };
+  /** Only while a paste is written (`pasteMarkdown.ts`): the source of each island it adds, by id. */
+  pasted?: ReadonlyMap<string, string>;
 }
 
 const range = (node: Ast) => {
@@ -172,9 +174,12 @@ function islandCopy(text: string, from: number, to: number, column: number | nul
  * another container and add that container's own. A line without the prefix,
  * such as a paragraph's lazy line, keeps what it has.
  */
-function detached(text: string, from: number, to: number): string {
+export function detached(text: string, from: number, to: number): string {
   return withoutPrefix(text, from, text.slice(from, to));
 }
+/** The source of each island of a note by its id, as written at the start of a line. */
+export const islandSources = ({ text, mapping }: FluidProjection): Map<string, string> =>
+  new Map(mapping.nodes.flatMap(({ node, copy, from, to }) => (node.attrs.id === undefined ? [] : [[node.attrs.id, copy ?? detached(text, from, to)]])));
 /** What later lines of the node that starts at `from` have before it: a list marker takes up as many spaces. */
 const linePrefix = (text: string, from: number) => text.slice(text.lastIndexOf("\n", from - 1) + 1, from).replace(/[^\s>]/g, " ");
 /**
@@ -894,7 +899,7 @@ export function fluidBlockPositionFrom(
  * where Markdown reads them (`flanked`), for text the source had that would
  * read as something else now.
  */
-type Writing = { delimiter?: string; marker?: string; plain?: boolean; afresh?: boolean };
+export type Writing = { delimiter?: string; marker?: string; plain?: boolean; afresh?: boolean };
 function canonicalFrame(
   mark: Mark,
   hint?: Writing,
@@ -917,13 +922,73 @@ function canonicalFrame(
       mark.attrs.title == null
         ? ""
         : ` "${String(mark.attrs.title).replace(/[\\"]/g, "\\$&")}"`;
-    return { mark, open: "[", close: `](<${href}>${title})` };
+    // Only an address with a space, a bracket or an escape in it needs the "<" and ">".
+    return { mark, open: "[", close: `](${/^[^\s\p{Cc}()&]+$/u.test(href) ? href : `<${href}>`}${title})` };
   }
   throw new Error("Unsupported inline mark");
 }
 /** White space as references, which Markdown keeps where it would drop or change the characters themselves. */
 const references = (space: string) => Array.from(space, (char) => `&#${char.codePointAt(0)};`).join("");
 type SyntaxFrame = Pick<Frame, "mark" | "open" | "close">;
+/** Where in the source `frame`'s link goes, inside its own `[…](…)`; null for a link written another way. */
+function destinationIn({ to, open, close }: Frame): { from: number; to: number; angle: boolean } | null {
+  const prefix = open === "[" ? /^\]\([\t\r\n ]*/.exec(close)?.[0] : undefined;
+  if (!prefix) return null;
+  const angle = close[prefix.length] === "<";
+  const start = prefix.length + (angle ? 1 : 0);
+  let end = start, depth = 0;
+  for (; end < close.length; end++) {
+    const char = close[end];
+    if (char === "\\") { end++; continue; }
+    if (angle ? char === ">" : depth === 0 && /[\s)]/.test(char)) break;
+    if (!angle && char === "(") depth++;
+    else if (!angle && char === ")") depth--;
+  }
+  return end < close.length ? { from: to - close.length + start, to: to - close.length + end, angle } : null;
+}
+/** `href` as it is written where a link goes, between angle brackets there or not. */
+function destinationSource(href: string, angle: boolean): string {
+  // A character reference is read there as anywhere else.
+  const destination = href.replace(/[\\<>\r\n]/g, encodeURIComponent).replace(/&(?=#?\w+;)/g, "&amp;");
+  return angle ? destination : /\s/.test(destination) ? `<${destination}>` : destination.replace(/[()]/g, "\\$&");
+}
+/** The link the document shows from `from` to `to`, when it is all of one link in the source. */
+const linkFrame = (projection: FluidProjection, from: number, to: number) =>
+  projection.mapping.leaves.flatMap((leaf) => leaf.frames).find((frame) =>
+    frame.mark.type === fluidSchema.marks.link && frame.pos === from && frame.end === to);
+/** Another place for a link to go, with its text and its title kept as they are written. */
+function linkDestinationPatch(projection: FluidProjection, { from, to, mark }: AddMarkStep): SourcePatch | null {
+  if (mark.type !== fluidSchema.marks.link) return null;
+  const frame = linkFrame(projection, from, to);
+  const place = frame && frame.mark.attrs.title === mark.attrs.title ? destinationIn(frame) : null;
+  if (!place) return null;
+  return {
+    from: place.from,
+    to: place.to,
+    expected: projection.text.slice(place.from, place.to),
+    insert: destinationSource(String(mark.attrs.href), place.angle),
+  };
+}
+/**
+ * Another address for a link whose text is its address: both change. One that
+ * Markdown makes of the address by itself has nothing else in the source, and
+ * stays that way where the new one is such an address too. Where it is not
+ * (a file's path), the link gets brackets, as any new link does (`inlinePatch`).
+ */
+function linkAddressPatch(projection: FluidProjection, step: ReplaceStep, hint: Writing): SourcePatch | null {
+  const text = step.slice.content.childCount === 1 ? step.slice.content.firstChild! : null;
+  const link = text?.isText ? text.marks.find((mark) => mark.type === fluidSchema.marks.link) : undefined;
+  const frame = link && linkFrame(projection, step.from, step.to);
+  if (!text || !frame || frame.mark.attrs.href === link.attrs.href) return null;
+  const { format } = projection;
+  const patch = (from: number, to: number, insert: string) => ({ from, to, insert, expected: projection.text.slice(from, to) });
+  if (frame.open !== "[")
+    return patch(frame.from, frame.to, encodeProseText(text.text!, format, text.marks.length > 1 ? "marks" : undefined, hint.plain));
+  const place = destinationIn(frame);
+  if (!place) return null;
+  const label = frame.from + frame.open.length, end = frame.to - frame.close.length;
+  return patch(label, place.to, encodeProseText(text.text!, format, "brackets", hint.plain) + projection.text.slice(end, place.from) + destinationSource(String(link.attrs.href), place.angle));
+}
 /** A delimiter `inlineSource` wrote: where in its output, and whether it opens a mark. */
 type Delimiter = { at: number; text: string; opens: boolean };
 function inlineSource(
@@ -1115,8 +1180,10 @@ function islandEntry(projection: FluidProjection, node: PMNode): MappedNode {
   const known = projection.mapping.nodes.find(
     (entry) => entry.node.type === node.type && entry.node.attrs.id === node.attrs.id,
   );
-  if (!known) throw new Error("Selection crosses a protected object");
-  return known;
+  if (known) return known;
+  const copy = projection.pasted?.get(node.attrs.id);
+  if (copy === undefined) throw new Error("Selection crosses a protected object");
+  return { node, ast: { type: "pasted" }, from: 0, to: 0, pos: -1, end: -1, root: -1, copy };
 }
 /** An island's source to write in another place, when that is exact. */
 function islandSource(entry: MappedNode): string {
@@ -1406,15 +1473,16 @@ function inlinePatch(
     sourceTo = emptyRoot.to;
     insert += "\n\n";
   }
-  // A byte order mark alone is not a block to separate from.
-  const before = projection.text.slice(0, start.raw).replace(/^﻿/, "");
-  if (
-    emptyRoot &&
-    before !== "" &&
-    !/(?:\r?\n){2}[ \t]*$/.test(before)
-  ) {
-    insert = "\n\n" + insert;
-    lead += 2;
+  const before = projection.text.slice(0, start.raw);
+  const top = emptyRoot && insert && !split ? blankTop(projection.text, start.raw) : null;
+  if (top) {
+    sourceFrom = top.from;
+    sourceTo = Math.max(sourceTo, top.to);
+    insert += top.end;
+  } else if (emptyRoot && !/(?:\r?\n){2}[ \t]*$/.test(before)) {
+    const space = before.replace("\ufeff", "") ? (/\n[ \t]*$/.test(before) ? "\n" : "\n\n") : "";
+    insert = space + insert;
+    lead += space.length;
   }
   const patch = {
     from: sourceFrom,
@@ -1943,7 +2011,9 @@ function sourceGap(projection: FluidProjection, before: PMNode, after: PMNode, s
   if (!above || !below || above.to > below.from) return undefined;
   const gap = projection.text.slice(above.to, below.from);
   if (!/^[ \t]*\r?\n[\s>]*$/.test(gap)) return undefined;
-  return blankLine(gap) ? "\n\n" : "\n";
+  // Text taken out of a quote would go on the line of the text above it.
+  const { paragraph } = fluidSchema.nodes;
+  return blankLine(gap) || (before.type === paragraph && after.type === paragraph) ? "\n\n" : "\n";
 }
 
 /**
@@ -2270,6 +2340,12 @@ function listItemsPatch(
   }
 }
 
+/**
+ * The source of a block of the note's own. MDX reads a line that starts with
+ * "import " or "export " as code, unless a space comes before it.
+ */
+export const plainStart = (source: string, format: DocumentFormat) => (format === "mdx" ? source.replace(/^(?=(?:import|export) )/, " ") : source);
+
 /** The source of a note's first block. A divider there is "***": "---" opens frontmatter, which hides the note up to the next "---". */
 const opening = (source: string) => source.replace(/^---$/, "***");
 
@@ -2321,7 +2397,8 @@ function blockSources(
           avoid.push(markerOf(projection.text.slice(projection.mapping.roots[root].from)));
       }
     }
-    chunks.push(blockSource(node, projection, stays, true, hint, style, avoid));
+    const source = blockSource(node, projection, stays, true, hint, style, avoid);
+    chunks.push(node.type === fluidSchema.nodes.paragraph ? plainStart(source, projection.format) : source);
   });
   return chunks;
 }
@@ -2333,7 +2410,7 @@ function blockSources(
  * before it, a bare "-" would underline the paragraph before it): null when
  * there is no such block.
  */
-function structuralPatch(
+export function structuralPatch(
   projection: FluidProjection,
   next: PMNode,
   hint?: Writing,
@@ -2403,8 +2480,11 @@ function structuralPatch(
   assertRenderedBetween(projection, affected[0].pos, affected.at(-1)!.end);
   const chunks = blockSources(projection, next, content, prefix, oldEnd, style, hint);
   if (!projection.text.slice(0, affected[0].from).trim()) chunks[0] = opening(chunks[0]);
-  const from = affected[0].from,
-    to = affected.at(-1)!.to;
+  const top = isBlank(affected[0].node) && content.firstChild && !isBlank(content.firstChild) ? blankTop(projection.text, affected[0].from) : null;
+  const from = top?.from ?? affected[0].from,
+    to = Math.max(affected.at(-1)!.to, top?.to ?? 0);
+  // The space `plainStart` puts first is not put there again.
+  if (/(?:^|\n) +$/.test(projection.text.slice(0, from))) chunks[0] = chunks[0].replace(/^ (?=(?:import|export) )/, "");
   let insert = chunks.join("\n\n");
   const breaks = (space: string) => space.split("\n").length - 1;
   const before = breaks(/\s*$/.exec(projection.text.slice(0, from))![0]),
@@ -2432,9 +2512,20 @@ function structuralPatch(
   return {
     from,
     to,
-    insert,
+    insert: insert + (top?.end ?? ""),
     expected: projection.text.slice(from, to),
   };
+}
+
+/**
+ * What a note's first text takes the place of when it goes in an empty line
+ * at `at` with nothing above: the blank lines there, and in a note with
+ * nothing else in it all of them, but for the last line's end (`end`).
+ */
+function blankTop(text: string, at: number): { from: number; to: number; end: string } | null {
+  const from = text.startsWith("\ufeff") ? 1 : 0;
+  if (text.slice(from, at).trim()) return null;
+  return text.slice(at).trim() ? { from, to: at, end: "" } : { from, to: text.length, end: text.includes("\n") ? "\n" : "" };
 }
 
 /**
@@ -2463,8 +2554,9 @@ function blankParagraphPatch(projection: FluidProjection, index: number): Source
 function insertedBlocksPatch(projection: FluidProjection, index: number, sources: readonly string[]): SourcePatch {
   const { text } = projection;
   const following = projection.mapping.roots[index];
-  // After the last block, and after source under it the note does not show.
-  const at = following ? following.from : text.trimEnd().length;
+  // After the last block, the spaces at its end too, and after source under it the note does not show.
+  const end = text.trimEnd().length;
+  const at = following ? following.from : end && end + /^[ \t]*/.exec(text.slice(end))![0].length;
   const before = text.slice(0, at);
   const breaks = /\s*$/.exec(before)![0].split("\n").length - 1;
   const lead = before.trim() ? "\n".repeat(Math.max(0, 2 - breaks)) : "";
@@ -2480,7 +2572,9 @@ function insertedBlocksPatch(projection: FluidProjection, index: number, sources
  * The note shows at most one empty paragraph between two blocks and two at
  * its end, however many blank lines the source has, so the change can leave
  * more of them than it shows. Only white space, and the source of blocks
- * taken out, is replaced: null when any other source would be.
+ * taken out, is replaced: null when any other source would be. What the note
+ * does not show above or below them (frontmatter, an export) is as a block
+ * there.
  */
 function blankLinesPatch(projection: FluidProjection, next: PMNode, hint?: Writing): SourcePatch | null {
   const { doc, text, mapping } = projection;
@@ -2501,9 +2595,14 @@ function blankLinesPatch(projection: FluidProjection, next: PMNode, hint?: Writi
   const before = doc.content.content.slice(first, oldEnd),
     after = next.content.content.slice(first, newEnd);
   if (!before.every(isBlank) && !after.every(isBlank)) return null;
-  const from = first ? mapping.roots[first - 1].to : 0,
-    following = oldEnd < doc.childCount,
-    to = following ? mapping.roots[oldEnd].from : text.length;
+  let from = first ? mapping.roots[first - 1].to : text.startsWith("\ufeff") ? 1 : 0,
+    to = oldEnd < doc.childCount ? mapping.roots[oldEnd].from : text.length;
+  const above = text.slice(from, first < oldEnd ? mapping.roots[first].from : from).trimEnd(),
+    under = text.slice(first < oldEnd ? mapping.roots[oldEnd - 1].to : to, to).trimStart();
+  from += above.length;
+  to -= under.length;
+  const preceding = first > 0 || above !== "",
+    following = oldEnd < doc.childCount || under !== "";
   let at = from;
   for (const root of [...mapping.roots.slice(first, oldEnd), { from: to, to }]) {
     if (text.slice(at, root.from).trim()) return null;
@@ -2511,10 +2610,10 @@ function blankLinesPatch(projection: FluidProjection, next: PMNode, hint?: Writi
   }
   const lines = blockSources(projection, next, Fragment.fromArray(after), first, oldEnd, TIGHT, hint);
   // Before the first block, an empty paragraph is four line breaks.
-  const lead = first || lines[0] === "" ? "\n\n" : "";
+  const lead = preceding || lines[0] === "" ? "\n\n" : "";
   const insert = lines.length
     ? lead + lines.join("\n\n") + (following ? "\n\n" : "")
-    : first && following
+    : preceding && following
       ? "\n\n"
       : !following && text.endsWith("\n")
         ? "\n"
@@ -2662,6 +2761,31 @@ const stepShape = z.looseObject({
   to: z.int().check(z.nonnegative()),
 });
 /** Zod's English messages, which a refused step's error shows (zod/mini has none of its own). */
+/** What makes `after` of `before`, as one change, or none when they are the same. */
+export function changeOf(before: string, after: string): SourcePatch[] {
+  let from = 0,
+    oldTo = before.length,
+    newTo = after.length;
+  while (from < oldTo && from < newTo && before[from] === after[from]) from++;
+  while (oldTo > from && newTo > from && before[oldTo - 1] === after[newTo - 1]) {
+    oldTo--;
+    newTo--;
+  }
+  return from === oldTo && from === newTo ? [] : [{ from, to: oldTo, insert: after.slice(from, newTo), expected: before.slice(from, oldTo) }];
+}
+
+/**
+ * `step`, and when it is a delete that leaves spaces at the start of a line,
+ * with those spaces: Markdown drops them there, or in formatting has them only
+ * as references (`&#32;`). Code keeps them.
+ */
+function withOpeningSpaces(doc: PMNode, step: Step): Step {
+  if (!(step instanceof ReplaceStep) || step.slice.size || step.from === step.to || step.to > doc.content.size || takesIslands(doc, step)) return step;
+  const left = step.apply(doc).doc, spaces = left && openingSpaces(left, step.from);
+  if (!spaces || spaces.content.some((node) => fluidSchema.marks.code.isInSet(node.marks))) return step;
+  return new ReplaceStep(step.from, step.to + spaces.size, step.slice);
+}
+
 const english = { error: en().localeError };
 /**
  * The editor's steps as one change of the note's source. Each step is written
@@ -2712,7 +2836,8 @@ export async function prepareFluidTransaction(
   let candidate = projection;
   let nearest = false;
   for (let index = 0, count = 1; index < queue.length; index += count) {
-    const step = queue[index];
+    const asked = queue[index];
+    const step = (queue[index] = withOpeningSpaces(candidate.doc, asked));
     // Each text this step's attempts wrote, projected once. The format and the
     // component environment stay the same through the transaction, so the text
     // decides it. Kept for one step only: a transaction can have hundreds of
@@ -2766,6 +2891,8 @@ export async function prepareFluidTransaction(
     // with punctuation as it is first, and escaped when that reads differently.
     // When none will do, text the source had is escaped again as well.
     const attempts: Array<(hint: Writing) => SourcePatch | null> = [];
+    if (step instanceof AddMarkStep) attempts.push(() => linkDestinationPatch(candidate, step));
+    if (step instanceof ReplaceStep && inline) attempts.push((hint) => linkAddressPatch(candidate, step, hint));
     if (heading) attempts.push(() => heading);
     if (task) attempts.push(() => task);
     for (const patch of removed ?? []) attempts.push(() => patch);
@@ -2895,10 +3022,11 @@ export async function prepareFluidTransaction(
       accepted = sameMarkdownForm(candidate.doc, result.doc) ? candidate : near;
       if (!accepted) throw failure ?? new Error("Unsupported source transaction");
     }
-    if (!accepted.doc.eq(result.doc)) {
+    const shown = step === asked ? result.doc : asked.apply(candidate.doc).doc!;
+    if (!accepted.doc.eq(shown)) {
       nearest = true;
       // The editor made the steps after this one on its own document.
-      const rest = rebaseSteps(queue.slice(index + count), result.doc, accepted.doc);
+      const rest = rebaseSteps(queue.slice(index + count), shown, accepted.doc);
       if (!rest)
         throw new Error("Source projection differs from proposed editor transaction");
       queue = [...queue.slice(0, index + count), ...rest.steps];
@@ -2907,34 +3035,7 @@ export async function prepareFluidTransaction(
   }
   // Compose all temporary edits into one exact source change only after every
   // step has passed. No caller can observe a partially accepted transaction.
-  let from = 0,
-    oldTo = snapshot.text.length,
-    newTo = candidate.text.length;
-  while (
-    from < oldTo &&
-    from < newTo &&
-    snapshot.text[from] === candidate.text[from]
-  )
-    from++;
-  while (
-    oldTo > from &&
-    newTo > from &&
-    snapshot.text[oldTo - 1] === candidate.text[newTo - 1]
-  ) {
-    oldTo--;
-    newTo--;
-  }
-  const patches =
-    from === oldTo && from === newTo
-      ? []
-      : [
-          {
-            from,
-            to: oldTo,
-            insert: candidate.text.slice(from, newTo),
-            expected: snapshot.text.slice(from, oldTo),
-          },
-        ];
+  const patches = changeOf(snapshot.text, candidate.text);
   let place: ((pos: number) => number) | null = null;
   if (nearest) {
     let editor = projection.doc;

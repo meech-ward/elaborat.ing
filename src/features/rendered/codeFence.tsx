@@ -192,6 +192,8 @@ export function EditableCodeFence({ value, language, onCommit, onHistory, onLeav
           spellCheck={false}
           rows={codeRows(first)}
           onBlur={event => {
+            // The window lost the keyboard, not the editor: typing goes on here when it is back.
+            if (document.activeElement === event.currentTarget) return;
             onCommit(event.currentTarget);
             setEditing(false);
           }}

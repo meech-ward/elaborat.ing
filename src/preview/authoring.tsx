@@ -42,6 +42,7 @@ export const getPaths = () => resourcePaths;
 /** Whether more of the project's files are still to come. */
 export const arePathsLoading = () => pathsLoading;
 const getAuthoringContext = () => context;
+export const noteFormat = () => context.metadata?.format ?? "md";
 /** The components this note can hold, as Insert block lists them: none in plain Markdown. */
 export const insertableComponents = () =>
   context.metadata?.format === "mdx" ? (context.metadata.components ?? COMPONENT_CATALOG) : [];
@@ -417,6 +418,26 @@ function EditableText(props: {
       ref.current.textContent = props.value;
     steps.shows(ref.current.textContent ?? "");
   }, [revision, props.from, props.leaf?.expected, props.literal, props.value, cell, steps]);
+  /** What is pasted or dropped goes in as text alone. A cell is one line of the note: several join with a space, and the line break a spreadsheet puts after a copied cell goes. */
+  const putText = (given = "") => {
+    const lines = given.replace(/\r\n?/g, "\n");
+    const text = cell ? lines.replace(/^\n+|\n+$/g, "").replace(/[ \t]*\n+[ \t]*/g, " ") : lines;
+    if (text) typeText(text);
+  };
+  const drop = useEffectEvent((event: InputEvent) => {
+    const at = event.getTargetRanges()[0];
+    if (event.inputType !== "insertFromDrop" || !at) return;
+    event.preventDefault();
+    document.getSelection()?.collapse(at.startContainer, at.startOffset);
+    putText(event.dataTransfer?.getData("text/plain"));
+  });
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const heard = (event: InputEvent) => drop(event);
+    element.addEventListener("beforeinput", heard);
+    return () => element.removeEventListener("beforeinput", heard);
+  }, [readOnly]);
   // A link can be dragged, and in one Firefox puts the caret at the start of
   // its text wherever the click is, and selects nothing.
   useLayoutEffect(() => { ref.current?.closest('a')?.setAttribute('draggable', 'false'); });
@@ -523,11 +544,8 @@ function EditableText(props: {
         if (event.key === "Escape") {
           event.preventDefault();
           clear();
-          // A cell saves itself as it is typed in, so it keeps its text here too.
-          if (ref.current && !cell) {
-            ref.current.textContent = (literal && goingSourceDraft(literal)) ?? props.value;
-            if (props.literal) captureSourceDraft(ref.current);
-          }
+          // A cell and a component's text keep what was typed: undo takes it back.
+          if (ref.current && props.block) ref.current.textContent = props.value;
           ref.current?.blur();
           // The keyboard goes to the note, with the table or component selected.
           objectHooks.leave(event.currentTarget, "object");
@@ -535,11 +553,7 @@ function EditableText(props: {
       }}
       onPaste={(event) => {
         event.preventDefault();
-        const pasted = event.clipboardData.getData("text/plain").replace(/\r\n?/g, "\n");
-        // A cell is one line of the note: pasted lines join with a space, and
-        // the line break a spreadsheet puts after a copied cell goes.
-        const text = cell ? pasted.replace(/^\n+|\n+$/g, "").replace(/[ \t]*\n+[ \t]*/g, " ") : pasted;
-        if (text) typeText(text);
+        putText(event.clipboardData.getData("text/plain"));
       }}
       style={{
         cursor: "text",
@@ -557,6 +571,9 @@ function EditableText(props: {
     </span>
   );
 }
+
+/** Whether HTML has words of its own, not only a picture. */
+const hasText = (html = '') => !!new DOMParser().parseFromString(html,'text/html').body.textContent.trim();
 
 export function BlockPicker({ blockPositionAt, insertionPosition, openLine }: {
   /** The clicked top-level editor block, or -1 for space before the note. */
@@ -595,6 +612,8 @@ export function BlockPicker({ blockPositionAt, insertionPosition, openLine }: {
     const ingest = (event: ClipboardEvent | DragEvent) => {
       const files = [...(event instanceof ClipboardEvent ? event.clipboardData?.files ?? [] : event.dataTransfer?.files ?? [])];
       if (!files.length || !files.some(file => file.type.startsWith('image/'))) return;
+      // A spreadsheet or Word copies a picture beside its text: the text is what to paste.
+      if (event instanceof ClipboardEvent && hasText(event.clipboardData?.getData('text/html'))) return;
       event.preventDefault();
       event.stopPropagation();
       if (readOnly || !blockPositionAt || !metadata) return;

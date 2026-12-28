@@ -165,9 +165,10 @@ export function proseWithin(
  * A web address, and what is written against it. Markdown makes a link of an
  * address by itself and reads no escapes in it: a backslash there would become
  * part of the address, so its characters are written as they are. The rules
- * are the parser's (micromark-extension-gfm-autolink-literal).
+ * are the parser's (micromark-extension-gfm-autolink-literal). Gives the
+ * source, and how much of `value` it is of: another address can start in the rest.
  */
-function encodeAddress(value: string, format: DocumentFormat, escape: (text: string) => string, within?: ProseWithin): string {
+function encodeAddress(value: string, format: DocumentFormat, escape: (text: string) => string, within?: ProseWithin): [source: string, length: number] {
   const start = /^https?:\/\//i.exec(value)?.[0] ?? '';
   // Some characters mean something else first, even in an address, and some
   // are read as its own that are not. With its mark escaped, all of it is
@@ -175,15 +176,18 @@ function encodeAddress(value: string, format: DocumentFormat, escape: (text: str
   if (within === 'tight' || (within === 'marks' && /[*_~]/.test(ADDRESS_TAIL.exec(value)![0]))
     || (format === 'mdx' ? /[<|{}]/ : /[<|]/).test(value) || /&[a-z]+;[^\p{L}\p{N}]*$/iu.test(value)) {
     const mark = start ? start.length - 1 : 3;
-    return `${value.slice(0, mark)}\\${value[mark]}${escape(value.slice(mark + 1))}`;
+    return [`${value.slice(0, mark)}\\${value[mark]}`, mark + 1];
   }
   // The parser reads half characters, so an emoji is no symbol to it.
   const domain = /^(?:[^\p{P}\p{S}]|[-._\u{10000}-\u{10ffff}])*/u.exec(value.slice(start.length).replace(ADDRESS_TAIL, ''))![0];
   // Not an address after all, as long as its domain has no escapes either.
-  if (!/^[^-._]/.test(domain) || domain.split('.').slice(-2).some((part) => part.includes('_')))
-    return start + domain + escape(value.slice(start.length + domain.length));
+  if (!/^[^-._]/.test(domain) || domain.split('.').slice(-2).some((part) => part.includes('_'))) {
+    const next = value.slice(1).search(/(?<![a-z])https?:\/\//i) + 1, length = start.length + domain.length;
+    const end = next && next < length ? next : length;
+    return [value.slice(0, end), end];
+  }
   // Only as a character reference does ">" end one.
-  return value.replace(ADDRESS_TAIL, (tail) => tail.replaceAll('>', '&gt;'));
+  return [value.replace(ADDRESS_TAIL, (tail) => tail.replaceAll('>', '&gt;')), value.length];
 }
 
 /**
@@ -211,9 +215,11 @@ export function encodeProseText(value: string, format: DocumentFormat, within?: 
       const marker = plain ? null : blockMarkerIn(line);
       let escaped = '', at = 0;
       // Between brackets Markdown makes no address a link, and reads escapes.
-      for (const { 0: address, index } of within === 'brackets' ? [] : line.matchAll(ADDRESS)) {
-        escaped += escape(line.slice(at, index)) + encodeAddress(address, format, escape, within);
-        at = index + address.length;
+      const addresses = new RegExp(ADDRESS);
+      for (let found; within !== 'brackets' && (found = addresses.exec(line)); addresses.lastIndex = at) {
+        const [address, length] = encodeAddress(found[0], format, escape, within);
+        escaped += escape(line.slice(at, found.index)) + address;
+        at = found.index + length;
       }
       escaped += escape(line.slice(at));
       // A character reference keeps the visible whitespace without creating

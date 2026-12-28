@@ -151,8 +151,8 @@ function carried(at: number, before: string, now: string): number {
   return at <= same ? at : Math.max(same, now.length - (before.length - at));
 }
 
-/** Give the keyboard to what is at `place` in `scope` now, with the caret at the text's `end`, or where it was. */
-function focusPlace(place: Place, scope: Element, end: boolean) {
+/** Give the keyboard to what is at `place` in `scope` now, if it is there, with the caret at the text's `end`, or where it was. */
+function focusPlace(place: Place, scope: Element, end: boolean): boolean {
   const there = () => {
     const same = all(scope, place.kind), element = same[Math.min(place.index, same.length - 1)] as HTMLElement | undefined;
     return element && (place.kind === TEXT || place.kind === CODE || nameOf(element) === place.name) ? element : undefined;
@@ -160,13 +160,14 @@ function focusPlace(place: Place, scope: Element, end: boolean) {
   const closed = place.kind === FIELD && place.open ? there() : undefined;
   if (closed instanceof HTMLButtonElement) flushSync(() => closed.click());
   const element = there();
-  if (!element) return;
+  if (!element) return false;
   element.focus({ preventScroll: true });
-  if (element instanceof HTMLButtonElement || place.kind === CONTROL) return;
+  if (element instanceof HTMLButtonElement || place.kind === CONTROL) return true;
   const text = textOf(element);
   const [from, to] = end ? [text.length, text.length] : [carried(place.start, place.text, text), carried(place.end, place.text, text)];
   if (isField(element)) element.setSelectionRange(from, to);
   else document.getSelection()?.setBaseAndExtent(...placeIn(element, from), ...placeIn(element, to));
+  return true;
 }
 
 /**
@@ -175,19 +176,25 @@ function focusPlace(place: Place, scope: Element, end: boolean) {
  * the table's cell, it goes back there, and when it changed another place,
  * that is where it goes, as from the note's own text.
  */
-let asked: { place: Place | null } | null = null;
+let asked: Place | null = null;
+/** Where the keyboard was when the note was last about to be drawn. */
+let had: Place | null = null;
 
-/** Note the place of what has the keyboard: undo or redo is about to be asked for from there. */
+/** Note the place of what has the keyboard: undo or redo is asked for from there. */
 export function leaveForHistory(element: Element | null) {
-  asked = { place: placeOf(element) };
+  asked = placeOf(element);
 }
 
-/** The note that undo or redo made is on the page: `changed`, or as it was, with nothing left to undo. */
-export function returnFromHistory(changed: boolean) {
-  const place = asked?.place;
+/**
+ * The note that undo or redo made is on the page: `changed`, or as it was,
+ * with nothing left to undo. Whether the keyboard went back to an object. Of
+ * two quick presses the first one's note has used the place they left.
+ */
+export function returnFromHistory(changed: boolean): boolean {
+  const place = asked ?? had;
   asked = null;
   const scope = place && scopeOf(place);
-  if (scope && !(changed && holdsNow(scope) === place.holds)) focusPlace(place, scope, changed);
+  return !!scope && !(changed && holdsNow(scope) === place.holds) && focusPlace(place, scope, changed);
 }
 
 /**
@@ -197,9 +204,9 @@ export function returnFromHistory(changed: boolean) {
  * keyboard is already on its next control, and so does someone else's edit.
  */
 export function holdKeyboard(): () => void {
-  const place = document.hasFocus() ? placeOf(document.activeElement) : null;
+  const place = had = document.hasFocus() ? placeOf(document.activeElement) : null;
   return () => {
     const scope = place && (!document.activeElement || document.activeElement === document.body) ? scopeOf(place) : null;
-    if (scope) focusPlace(place!, scope, false);
+    if (place && scope) focusPlace(place, scope, false);
   };
 }

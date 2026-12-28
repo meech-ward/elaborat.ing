@@ -38,6 +38,7 @@ import { createPortal, flushSync } from "react-dom";
 import { captureSourceDrafts, finishSourceDraftRender, queueComponentValueEdit, queueRangeEdit, sendOpenField, setSourceDraftContext, settleSourceDraft, sourceDraftsBusy, takeTurnsWith, takenText, type DraftRegion } from './sourceDrafts';
 import { historyKey, holdKeyboard, leaveForHistory, returnFromHistory } from './fieldHistory';
 import { FluidEditor } from "./fluidEditor";
+import { headingFor, linkClicks, opensAtOnce, showLinkActions } from "./linkActions";
 import { clickToWrite } from "./blankClick";
 import { typeIn, typeInPlugin, type TypeIn } from "./typeIn";
 import { componentPopup } from "./componentPopup";
@@ -104,6 +105,7 @@ import {
   arePathsLoading,
   getPaths,
   insertableComponents,
+  noteFormat,
   setAuthoringPaths,
   setObjectHooks,
   settleDirectEdit,
@@ -308,7 +310,12 @@ window.addEventListener(
 // browser's would take back typing somewhere else on the page.
 window.addEventListener("keydown", (event) => {
   const step = historyKey(event), { target } = event;
-  if (!step || event.defaultPrevented || !fluidEditor || isShownOnly() || !(target instanceof HTMLElement)) return;
+  if (!step || !fluidEditor || isShownOnly() || !(target instanceof HTMLElement)) return;
+  if (event.defaultPrevented) {
+    // Asked for already. From the note's own text, no object gets the keyboard back.
+    if (!target.closest("[data-fluid-object]")) leaveForHistory(null);
+    return;
+  }
   if (target.isContentEditable || target.matches("textarea,input:not([type=checkbox],[type=radio],[type=button])")) return;
   event.preventDefault();
   leaveForHistory(target);
@@ -999,11 +1006,13 @@ async function renderDocument(pending: PendingRender): Promise<void> {
           message => postToParent((message as {kind?: unknown}).kind === 'rendered'
             ? {...message, epoch:shownEpoch} : message),
           {
+            format: noteFormat,
             codeFences: true,
             busy: sourceDraftsBusy,
             sendField: sendOpenField,
             plugins: [
               typeInPlugin,
+              linkClicks(),
               componentPopup({
                 components: insertableComponents,
                 paths: getPaths,
@@ -1107,7 +1116,9 @@ async function renderDocument(pending: PendingRender): Promise<void> {
           editor.view.focus();
       } else if (!pending.focusHandoff?.capture) savedFocusLease.cancel();
       finishSourceDraftRender(props);
-      if (whole?.selection || whole?.reset) returnFromHistory(!editor.view.state.doc.eq(shown.doc));
+      const returned = (whole?.selection || editor.answersHistory) && returnFromHistory(!editor.view.state.doc.eq(shown.doc));
+      // What undo, a paste or a new component did is seen: the page scrolls to the caret it left.
+      if (whole?.selection && !returned) editor.showCaret();
       giveKeyboardBack();
       restoreReadingPosition(editor.view, reading);
       // Writing in stops with the document it was writing into.
@@ -1125,6 +1136,8 @@ async function renderDocument(pending: PendingRender): Promise<void> {
         typing = typeIn(editor.view, start, keepWritingInView);
       }
       showPlace();
+      // One reported for the revision before went nowhere if this one was made already.
+      if (reportedSelection !== "null") reportSelection();
       snapshotRender = {session: pending.session, revision: pending.revision, epoch: projection.epoch, sequence: seq};
       return;
     }
@@ -1882,13 +1895,23 @@ function commentTarget(): { from: number; to: number } | null {
 }
 
 let reportedSelection = "null";
+let selectionTimer = 0;
+/** Tell the parent what is selected, once that rests: while it is still being made, a part of it is not what the person means. */
 function reportSelection(): void {
-  if (!canComment()) return;
+  if (!canComment() || selectionTimer) return;
   const selected = selectedText();
-  const key = JSON.stringify(selected);
+  // The parent takes a place in the note only for the revision it has.
+  const key = JSON.stringify(selected && [selected, activeRevision]);
   if (key === reportedSelection) return;
   reportedSelection = key;
   postToParent({ kind: "comment-selection", session: activeSession, revision: activeRevision, range: selected?.range ?? null, rect: selected?.rect ?? null, edge: selected?.edge ?? null });
+}
+
+function settleSelection(): void {
+  if (!selectionTimer) return;
+  window.clearTimeout(selectionTimer);
+  selectionTimer = 0;
+  reportSelection();
 }
 
 let hoveredHeading: Element | null = null;
@@ -1920,10 +1943,14 @@ function resetCommentReports(): void {
   hoveredHeading = null;
 }
 
-let selectionTimer = 0;
 document.addEventListener("selectionchange", () => {
   window.clearTimeout(selectionTimer);
-  selectionTimer = window.setTimeout(reportSelection, 120);
+  selectionTimer = window.setTimeout(settleSelection, 120);
+});
+// Someone who goes on to the page around has made it: a Comment pressed there is about all of it.
+window.addEventListener("blur", settleSelection);
+document.documentElement.addEventListener("mouseleave", (event) => {
+  if (!event.buttons) settleSelection();
 });
 document.addEventListener("mouseover", (event) => {
   const heading = headingOf(event.target instanceof Node ? event.target : null);
@@ -1947,15 +1974,26 @@ window.addEventListener("scroll", scheduleMovedReport, { passive: true });
 window.addEventListener("resize", scheduleMovedReport, { passive: true });
 // A link in the note opens through the app: a file in the project in a tab, a
 // web page in a new browser tab. The frame never navigates itself, and a link
-// to a heading of this note scrolls to it. Clicks a component handled itself
-// (it called preventDefault) and selections that end on a link are left alone.
+// to a heading of this note scrolls to it. In the note's text, where the
+// person can edit it, a click puts the caret in the link and offers Open link
+// and Edit link (linkActions.ts); with Command or Ctrl, in a table, a component
+// or another object, and in a note they only read, it opens the link at once.
+// So does a press by assistive technology, a click with no pointer
+// (`detail` is 0): nothing would tell the person that actions appeared.
+// Clicks a component handled itself (it called preventDefault) and selections
+// that end on a link are left alone.
 document.addEventListener("click", (event) => {
   if (event.defaultPrevented || event.button !== 0 || !(event.target instanceof Element)) return;
-  const link = event.target.closest("a[href]");
+  const link = event.target.closest<HTMLAnchorElement>("a[href]");
   if (!link) return;
   event.preventDefault();
   const href = link.getAttribute("href") ?? "";
-  if (!document.getSelection()?.isCollapsed) return;
+  if (opensAtOnce(event) || event.detail === 0) openLink(href);
+  else if (!document.getSelection()?.isCollapsed) return;
+  else if (fluidEditor?.takesText && inNoteText(link)) showLinkActions(fluidEditor.view, link, event.clientY, () => openLink(href));
+  else openLink(href);
+});
+function openLink(href: string): void {
   if (href.startsWith("#")) {
     let id = href.slice(1);
     try {
@@ -1963,11 +2001,14 @@ document.addEventListener("click", (event) => {
     } catch {
       // Use the id as written.
     }
-    (document.getElementById(id) ?? document.getElementsByName(id)[0])?.scrollIntoView({ block: "start" });
-    return;
+    const headings = (fluidEditor?.view.dom ?? document).querySelectorAll("h1, h2, h3, h4, h5, h6");
+    const place = headingFor(headings, id) ?? document.getElementById(id) ?? document.getElementsByName(id)[0];
+    place?.scrollIntoView({ block: "start" });
+    // The app says when there is none.
+    if (place || !id) return;
   }
   if (activeSession && href.trim()) postLinkToParent({ kind: "open-link", session: activeSession, revision: activeRevision, href: href.slice(0, 2048) });
-});
+}
 // Commented text opens its thread when clicked (not when a selection ends on it).
 document.addEventListener("click", (event) => {
   if (!activeSession || !commentMarks || !(event.target instanceof Element)) return;

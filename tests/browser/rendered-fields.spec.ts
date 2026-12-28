@@ -1,7 +1,7 @@
 import { expect, test, type Dialog, type Locator, type Page } from "./fixtures.ts"
 import { fakeSupabase, person, signedIn } from "./fake-supabase.ts"
 import { holdStorage } from "./held-storage.ts"
-import { frameOf, pasteText, press } from "./rendered-support.ts"
+import { frameOf, holdNote, pasteText, press } from "./rendered-support.ts"
 import { APP_URL } from "./urls.ts"
 import { showView } from "./views.ts"
 
@@ -71,30 +71,6 @@ async function write(page: Page, text: string, more: string) {
   // All of it at once: on a slow computer typing key by key can become two undo steps.
   await page.keyboard.insertText(more)
   await expect(line(page, `${text}${more}`)).toBeVisible()
-}
-
-/** Hold the note's newer versions on their way to the frame, until `release`: whole ones, or `kind`. */
-async function holdNote(page: Page, kind = "render") {
-  await page.addInitScript((kind) => {
-    if (window !== window.top) return
-    const gate = { closed: false, held: [] as Array<() => void> }
-    Object.assign(window, { gate })
-    const send = MessagePort.prototype.postMessage as (this: MessagePort, ...args: unknown[]) => void
-    MessagePort.prototype.postMessage = function (this: MessagePort, ...args: unknown[]) {
-      if (gate.closed && (args[0] as { kind?: unknown } | null)?.kind === kind) gate.held.push(() => send.apply(this, args))
-      else send.apply(this, args)
-    }
-  }, kind)
-  type Gated = Window & { gate: { closed: boolean; held: Array<() => void> } }
-  return {
-    close: () => page.evaluate(() => { (window as unknown as Gated).gate.closed = true }),
-    waiting: () => expect.poll(() => page.evaluate(() => (window as unknown as Gated).gate.held.length)).toBeGreaterThan(0),
-    release: () => page.evaluate(() => {
-      const { gate } = window as unknown as Gated
-      gate.closed = false
-      for (const go of gate.held.splice(0)) go()
-    }),
-  }
 }
 
 test("Save pressed again while the first save is being stored stores what was typed between them", async ({ page }) => {
@@ -205,6 +181,33 @@ for (const [field, was] of [["title", "Heading"], ["body", "Body"], ["number", "
   })
 }
 
+for (const [field, was] of [["title", "Heading"], ["body", "Body"], ["number", "7"]] as const) {
+  test(`two quick presses of undo in a component's ${field} take back two edits of it, and the keyboard stays there`, async ({ page }) => {
+    const { stored } = await open(page)
+    const target = { title, body, number }[field](page)
+    const text = () => target.evaluate((element) => element instanceof HTMLElement && "value" in element ? String(element.value) : element.textContent)
+    for (const more of ["5", "6"]) {
+      await edit(page, field)
+      await page.keyboard.type(more)
+      await line(page, "Top").click()
+      // Longer than edits in a row are one step.
+      await page.waitForTimeout(900)
+    }
+    await edit(page, field)
+    const key = process.platform === "darwin" ? "Meta+z" : "Control+z"
+    await page.keyboard.press(key)
+    await page.keyboard.press(key)
+    await expect.poll(text).toBe(was)
+    await expect(target).toBeFocused()
+    // The note is prepared again after an edit of a component with a value: the keyboard stays then too.
+    await page.waitForTimeout(700)
+    await expect(target).toBeFocused()
+    await page.keyboard.type("4")
+    await save(page)
+    await expect.poll(stored).toBe(NOTE.replace(was, `${was}4`))
+  })
+}
+
 test("undo and redo with the keyboard on shown code or a button are the note's", async ({ page }) => {
   await open(page)
   await write(page, "End", " more")
@@ -241,6 +244,49 @@ test("undo takes back Tab in code, and a line or a paste in a component's text",
   await undo(page)
   await expect(body(page)).not.toContainText("pasted")
   await expect(line(page, "Second")).toHaveText("Second")
+})
+
+test("code and a title stay open while another window has the keyboard, and typing goes on in them", async ({ page }) => {
+  const text = `Top\n\n${CODE}\n\n<Note title="Heading">\n  Body\n</Note>\n\nEnd\n`
+  const { stored } = await open(page, text)
+  /** What a browser tells the page when its window loses the keyboard. The field stays the one in use. */
+  const switchWindow = (field: Locator) =>
+    field.evaluate((element) => {
+      element.dispatchEvent(new FocusEvent("blur"))
+      element.dispatchEvent(new FocusEvent("focusout", { bubbles: true }))
+    })
+  await edit(page, "code")
+  await press(page, "ArrowLeft")
+  await page.keyboard.type("4")
+  await switchWindow(codeEditor(page))
+  await expect(unsaved(page).first()).toBeVisible()
+  await page.keyboard.type("2")
+  await expect(codeEditor(page)).toHaveValue("const a = 421")
+  await note(page).getByRole("button", { name: "Edit Note title" }).click()
+  const field = note(page).locator("input.source-literal-input")
+  await expect(field).toBeFocused()
+  await press(page, "End")
+  await page.keyboard.type(" and")
+  await switchWindow(field)
+  // The note has it, and the component is made anew.
+  await page.waitForTimeout(300)
+  await expect(field).toBeFocused()
+  await page.keyboard.type(" more")
+  await save(page)
+  await expect.poll(stored).toBe(text.replace("a = 1", "a = 421").replace("Heading", "Heading and more"))
+})
+
+test("Escape in a component's text keeps what was typed, and one undo takes it back", async ({ page }) => {
+  const { stored } = await open(page)
+  await edit(page, "body")
+  await page.keyboard.insertText(" and more")
+  await page.keyboard.press("Escape")
+  await expect(body(page)).not.toBeFocused()
+  await expect(body(page)).toHaveText("Body and more")
+  await save(page)
+  await expect.poll(stored).toBe(NOTE.replace("Body", "Body and more"))
+  await undo(page)
+  await expect(body(page)).toHaveText("Body")
 })
 
 test("Save right after Enter makes a code block stores the block with what was typed meanwhile", async ({ page }) => {
@@ -501,7 +547,7 @@ test("undo in a component's text says nothing of an interrupted edit when a line
 
 for (const [field, was] of [["component's body", "Body"], ["table's cell", "cell"]] as const) {
   test(`Save stores what was typed in a ${field} while an edit of the text beside it was on its way`, async ({ page }) => {
-    const source = NOTE.replace("Second", TABLE), held = await holdNote(page, "render-ack")
+    const source = NOTE.replace("Second", TABLE), held = await holdNote(page)
     const { stored } = await open(page, source)
     const target = field === "table's cell" ? note(page).getByRole("textbox", { name: "Edit prose in source" }).filter({ hasText: was }) : body(page)
     await line(page, "End").click()

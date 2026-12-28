@@ -19,9 +19,12 @@ import {
   fluidSelectionForSourceOffset,
   fluidSourceSelection,
   prepareFluidTransaction,
+  islandSources,
   projectFluidSource,
   type FluidProjection,
 } from '../features/rendered/fluidProjection'
+import { pasteClip, rememberCode } from '../features/rendered/paste'
+import type { Clip } from '../features/rendered/protocol'
 import type { DocumentFormat } from '../features/document'
 import { clickToWrite } from '../preview/blankClick'
 import { FluidEditor, SELECTION_REFUSED } from '../preview/fluidEditor'
@@ -149,6 +152,7 @@ function renderIsland(element: HTMLElement, ast: Ast | undefined, source: string
   element.replaceChildren(written)
 }
 
+type Selection = { anchor: number; head: number }
 type Message =
   | { kind: 'fluid-pending'; pending: boolean }
   | {
@@ -156,11 +160,12 @@ type Message =
       epoch: number
       operation: number
       steps: unknown[]
-      before: { anchor: number; head: number }
-      after: { anchor: number; head: number }
+      before: Selection
+      after: Selection
       group: string
       syntax?: Parameters<typeof prepareFluidTransaction>[3]
     }
+  | ({ kind: 'fluid-paste'; epoch: number; from: number; to: number; cut?: { from: number; to: number }; spaced?: true; before: Selection } & Clip)
   | { kind: 'fluid-history'; epoch: number; direction: 'undo' | 'redo' }
   | { kind: 'edit-rejected'; message: string }
   | { kind: 'rendered' }
@@ -183,17 +188,25 @@ export async function startCardEditor(options: CardEditorOptions): Promise<CardE
   const original = options.text
   const environment = { source: original, catalog: COMPONENT_CATALOG, modules: [], key: '', code: [] }
   let imageReferences:ImageReference[] = [];
-  const project = async (text: string) => {
+  const findImages = async (text: string) => {
     imageReferences = await parseImageReferences(text,format,options.path ?? `note.${format}`);
+  }
+  const project = async (text: string) => {
+    await findImages(text);
     return projectFluidSource(text, format, { ...environment, source: text });
   }
   let projection: FluidProjection = await project(original)
+  /** The one the editor was last given. */
+  let shown = projection
   let epoch = 0
   let operation = 0
   let revision = 0
   let group = ''
   let pending = false
+  /** Steps in the history asked for and not taken yet. */
+  let steps = 0
   let work: Promise<void> = Promise.resolve()
+  const ownCode = new Set<string>()
   const undo: Point[] = []
   const redo: Point[] = []
   const idle: Array<() => void> = []
@@ -218,7 +231,10 @@ export async function startCardEditor(options: CardEditorOptions): Promise<CardE
     }
   }
 
-  const render = (reset: boolean, selection?: { anchor: number; head: number }, nearest?: boolean) => {
+  const render = (reset: boolean, selection?: Selection, answer: { nearest?: boolean; answersPaste?: boolean } = {}) => {
+    const sources = islandSources(projection)
+    rememberCode(ownCode, projection)
+    shown = projection
     editor.receive({
       kind: 'render',
       session: SESSION,
@@ -232,11 +248,12 @@ export async function startCardEditor(options: CardEditorOptions): Promise<CardE
         runtimeKey: projection.runtimeKey,
         doc: projection.doc.toJSON(),
         selection,
-        nearest,
-        islands: projection.islands.map(({ id, from }) => ({ id, from })),
+        ...answer,
+        islands: projection.islands.map(({ id, from }) => ({ id, from, source: sources.get(id) })),
       },
     })
     fillIslands()
+    if (selection) editor.showCaret()
   }
 
   const settle = () => {
@@ -247,16 +264,27 @@ export async function startCardEditor(options: CardEditorOptions): Promise<CardE
   // Undo and redo step through the note's source, like the app's Source history.
   const restore = async (from: Point[], to: Point[]) => {
     const point = from.pop()
-    if (!point) return
     const was = projection.text
-    to.push({ text: was, offset: fluidSourceSelection(projection, editor.view.state.selection)?.head })
-    projection = await project(point.text)
-    revision++
+    if (point) {
+      // Only the first of several steps starts from what the editor shows.
+      const at = shown === projection ? fluidSourceSelection(projection, editor.view.state.selection)?.head : undefined
+      to.push({ text: was, offset: at })
+      projection = await project(point.text)
+      revision++
+    }
+    // One answer to all the steps asked for, and with nothing to undo too:
+    // the editor keeps what is typed until it hears back.
+    if (--steps) return
     epoch++
     operation = 0
     group = ''
-    render(true, fluidSelectionForSourceOffset(projection, point.offset ?? changedTo(was, point.text)) ?? undefined)
+    render(true, point && (fluidSelectionForSourceOffset(projection, point.offset ?? changedTo(was, point.text)) ?? undefined))
     change(projection.text !== original)
+  }
+
+  const remember = (before: FluidProjection, selection: Selection) => {
+    undo.push({ text: before.text, offset: fluidSourceSelection(before, selection)?.head })
+    redo.length = 0
   }
 
   const accept = async (message: Extract<Message, { kind: 'fluid-transaction' }>) => {
@@ -270,15 +298,14 @@ export async function startCardEditor(options: CardEditorOptions): Promise<CardE
         message.syntax,
       )
       if (message.group !== group) {
-        undo.push({ text: before.text, offset: fluidSourceSelection(before, message.before)?.head })
-        redo.length = 0
+        remember(before, message.before)
         group = message.group
       }
       projection = result.projection
       if (result.text !== before.text) revision++
       operation = message.operation
       // An edit taken in the nearest form Markdown can store: the editor takes that document.
-      render(false, undefined, result.nearest !== null)
+      render(false, undefined, { nearest: result.nearest !== null })
       notice(null)
       change(projection.text !== original)
     } catch {
@@ -287,6 +314,32 @@ export async function startCardEditor(options: CardEditorOptions): Promise<CardE
       render(true, message.before)
       notice('That edit cannot be made here, so it was undone.')
     }
+  }
+
+  // A paste is one step to undo, with the caret after what came in.
+  const paste = async (message: Extract<Message, { kind: 'fluid-paste' }>) => {
+    // The editor pastes again in the document that came first.
+    if (message.epoch !== epoch) return
+    const before = projection
+    let selection = message.before
+    let refused: string | null = null
+    try {
+      const made = await pasteClip({ text: before.text, revision, format }, before, message, message, ownCode)
+      if (made) {
+        await findImages(made.text)
+        remember(before, message.before)
+        projection = made.projection
+        selection = made.selection
+        revision++
+      }
+    } catch {
+      refused = 'That cannot be pasted here.'
+    }
+    epoch++
+    operation = 0
+    render(true, selection, { answersPaste: true })
+    notice(refused)
+    change(projection.text !== original)
   }
 
   const receive = (raw: object) => {
@@ -298,7 +351,11 @@ export async function startCardEditor(options: CardEditorOptions): Promise<CardE
       case 'fluid-transaction':
         work = work.then(() => accept(message))
         return
+      case 'fluid-paste':
+        work = work.then(() => paste(message))
+        return
       case 'fluid-history':
+        steps++
         work = work.then(() => (message.direction === 'undo' ? restore(undo, redo) : restore(redo, undo)))
         return
       case 'edit-rejected':
@@ -311,7 +368,7 @@ export async function startCardEditor(options: CardEditorOptions): Promise<CardE
     }
   }
 
-  const editor = new FluidEditor(mount, () => queueMicrotask(fillIslands), receive)
+  const editor = new FluidEditor(mount, () => queueMicrotask(fillIslands), receive, { format: () => format })
   const closed = new AbortController()
   clickToWrite(document, () => editor, closed.signal)
   render(true)

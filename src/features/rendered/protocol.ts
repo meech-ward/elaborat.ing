@@ -271,6 +271,10 @@ export const documentEmbedReadySchema = z.strictObject({
 
 /** Copy only bounded code text, never arbitrary clipboard data or reads. */
 export const MAX_CODE_COPY_TEXT_LENGTH = 2_097_152;
+/** The longest text, or HTML, the frame hands over as a paste. */
+export const MAX_PASTE_LENGTH = 2_097_152;
+/** What was on the clipboard: its text, its HTML, the language when it was copied in a code editor, and whether only the text is wanted. */
+export type Clip = { text: string; html?: string; language?: string; plain?: true };
 export const MAX_CODE_COPY_REQUEST = 2_147_483_647;
 const codeCopyRequest = z.int().check(z.nonnegative(), z.maximum(MAX_CODE_COPY_REQUEST));
 
@@ -330,7 +334,8 @@ export const fluidRenderSchema = z.object({
    */
   scopeKey: z.optional(z.string().check(z.maxLength(64))),
   islands: z.array(
-    z.object({ id: z.string(), from: whole }),
+    // `source`: what a copy of it in the frame holds, for a paste.
+    z.object({ id: z.string(), from: whole, source: z.optional(z.string()) }),
   ),
   doc: fluidJsonObject,
   selection: z.optional(fluidSelection),
@@ -341,6 +346,11 @@ export const fluidRenderSchema = z.object({
    * place of its own and redoes on it the edits made since.
    */
   nearest: z.optional(z.boolean()),
+  /**
+   * This answers the frame's paste: it is in `doc`, or could not be put in.
+   * After any other new document the frame asks for its paste again.
+   */
+  answersPaste: z.optional(z.boolean()),
   /**
    * The note is the one the frame has, and only its components were prepared
    * again. An edit sent meanwhile was left as it was: the frame sends it again.
@@ -797,6 +807,23 @@ export const childMessageSchema = z.discriminatedUnion("kind", [
     pos: whole,
     element: z.string().check(z.minLength(1), z.maxLength(100)),
     path: z.optional(z.string().check(z.maxLength(512))),
+  }),
+  // A paste over `from` to `to` of more than a line of plain text (`Clip`):
+  // the parent reads it, and puts it in its own projection of the note.
+  z.strictObject({
+    kind: z.literal("fluid-paste"),
+    session: z.string().check(z.minLength(8)),
+    revision: whole,
+    epoch: whole,
+    from: whole,
+    to: whole,
+    cut: z.optional(z.strictObject({ from: whole, to: whole })),
+    spaced: z.optional(z.literal(true)),
+    before: fluidSelection,
+    text: z.string().check(z.maxLength(MAX_PASTE_LENGTH)),
+    html: z.optional(z.string().check(z.maxLength(MAX_PASTE_LENGTH))),
+    language: z.optional(z.string().check(z.maxLength(100))),
+    plain: z.optional(z.literal(true)),
   }),
   z.object({
     kind: z.literal("prose-enter"),

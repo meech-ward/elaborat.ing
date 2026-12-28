@@ -137,6 +137,39 @@ test("Ctrl+Z in the rendered prose undoes the same way, newest first, and Ctrl+S
   expect(await saved(page, fake, id)).toBe(NOTE.replace(FIRST, `${FIRST} ONE`))
 })
 
+test("Save pressed right after undo saves the note as undo left it, with what was typed since", async ({ page }) => {
+  const filler = Array.from({ length: 200 }, (_, n) => `Filler ${n} with **bold** text and a [link](https://example.com/${n}).`).join("\n\n")
+  const note = `${NOTE}\n${filler}\n`
+  const { fake, id } = await openNote(page, note)
+  await typeAtEnd(page, first(page), " Undone.")
+  await expect(first(page)).toHaveText(`${FIRST} Undone.`)
+  await page.waitForTimeout(800) // Typing after 750 ms is an edit of its own.
+  await page.keyboard.type(" Undone too.")
+  await expect(first(page)).toHaveText(`${FIRST} Undone. Undone too.`)
+  await page.keyboard.press("ControlOrMeta+z")
+  await page.keyboard.press("ControlOrMeta+s")
+  await expect.poll(() => fake.server.content(id, PATH)).toBe(note.replace(FIRST, `${FIRST} Undone.`))
+  await page.keyboard.press("ControlOrMeta+z")
+  await page.keyboard.type(" Kept.")
+  await page.keyboard.press("ControlOrMeta+s")
+  await expect.poll(() => fake.server.content(id, PATH)).toBe(note.replace(FIRST, `${FIRST} Kept.`))
+})
+
+test("undo and redo show the place they changed, wherever the note was scrolled to", async ({ page }) => {
+  const rest = Array.from({ length: 80 }, (_, i) => `Paragraph ${i} of a long note.`).join("\n\n")
+  await openNote(page, `${FIRST}\n\n${rest}\n`)
+  await typeAtEnd(page, first(page), " Undone.")
+  await expect(first(page)).toHaveText(`${FIRST} Undone.`)
+  const last = frameOf(page).getByText("Paragraph 79 of a long note.")
+  for (const [key, text] of [["ControlOrMeta+z", FIRST], ["ControlOrMeta+Shift+z", `${FIRST} Undone.`]] as const) {
+    await last.evaluate((element) => element.scrollIntoView())
+    await expect(first(page)).not.toBeInViewport()
+    await page.keyboard.press(key)
+    await expect(first(page)).toHaveText(text)
+    await expect(first(page)).toBeInViewport()
+  }
+})
+
 test("undo and redo pressed faster than a long note is checked each take one step", async ({ page }) => {
   const filler = Array.from({ length: 200 }, (_, n) => `Filler ${n} with **bold** text and a [link](https://example.com/${n}).`).join("\n\n")
   await openNote(page, `${NOTE}\n${filler}\n`)

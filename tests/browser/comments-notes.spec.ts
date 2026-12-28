@@ -1,4 +1,4 @@
-import { press } from "./rendered-support.ts"
+import { holdNote, press } from "./rendered-support.ts"
 import { expect, test, type Locator, type Page } from "./fixtures.ts"
 import { sectionAnchor, textAnchor } from "../../src/features/comments/placement.ts"
 import { FakeProjectServer } from "../../src/features/project-storage/fakeServer.ts"
@@ -51,6 +51,13 @@ const marker = (page: Page, line: number) => page.getByRole("button", { name: `1
 const panel = (page: Page) => page.getByRole("complementary", { name: "Comments" })
 const thread = (page: Page, name: string) => panel(page).getByRole("article", { name: `Comments on ${name}` })
 const commentButton = (page: Page) => page.getByRole("button", { name: "Comment", exact: true })
+
+/** The pointer goes to the button before it presses it: the note says what is selected as it leaves. */
+async function pressComment(page: Page) {
+  await commentButton(page).hover()
+  await page.waitForTimeout(150)
+  await commentButton(page).click()
+}
 
 /** Writes a new comment in the panel's draft and sends it. */
 async function send(page: Page, body: string) {
@@ -183,6 +190,30 @@ test("the Comment button sits beside the selection, on its line, clear of the ot
   const source = (await commentButton(page).boundingBox())!
   expect(source.x).toBeGreaterThanOrEqual(line.x + line.width)
   expect(Math.abs(source.y + source.height / 2 - (line.y + line.height / 2))).toBeLessThan(6)
+})
+
+test("the Comment button goes when the selection is typed over, and comes with a new one, also while the note is being made", async ({ page }) => {
+  const held = await holdNote(page)
+  await seeded(page, { threads: false, view: "Rendered" })
+  const words = frameOf(page).getByText("How a customer moves")
+  await words.click({ position: { x: 1, y: 6 } })
+  await press(page, "Shift+ArrowRight", 3)
+  await expect(commentButton(page)).toBeVisible()
+  // The note says that nothing is selected before it has the version with the letters.
+  await held.close()
+  await page.keyboard.type("Why")
+  await held.waiting()
+  await page.waitForTimeout(300)
+  await held.release()
+  await expect(commentButton(page)).toHaveCount(0)
+
+  await held.close()
+  await page.keyboard.type("!")
+  await held.waiting()
+  await press(page, "Shift+ArrowLeft", 2)
+  await page.waitForTimeout(300)
+  await held.release()
+  await expect(commentButton(page)).toBeVisible()
 })
 
 const sectionButton = (page: Page) => page.getByRole("button", { name: "Comment on section", exact: true })
@@ -464,7 +495,7 @@ test("a comment sent on text a save removed just before comes back detached, and
   // Select the exact paragraph with the same character keys on either host.
   for (let index = 0; index < words.trim().length; index++) await page.keyboard.press("Shift+ArrowRight")
   await expect.poll(() => frame.locator("html").evaluate(() => window.getSelection()?.toString())).toBe(words.trim())
-  await commentButton(page).click()
+  await pressComment(page)
   const field = panel(page).getByRole("textbox", { name: "New comment" })
   await expect(field).toBeFocused()
 
@@ -480,6 +511,29 @@ test("a comment sent on text a save removed just before comes back detached, and
   await expect(prompt).toBeFocused()
   await expect(panel(page).getByRole("article").filter({ hasText: "Which agents?" })).toContainText("Detached")
   expect(fake.comments.threads.map((entry) => [entry.fileVersion, (entry.anchor as { quote: { exact: string } }).quote.exact])).toEqual([[1, words.trim()]])
+})
+
+test("Comment pressed right after more was selected is about all of it", async ({ page }) => {
+  // The note says what is selected once that rests: here only after three seconds, as on a very slow computer.
+  await page.addInitScript(() => {
+    const wait = window.setTimeout.bind(window)
+    window.setTimeout = ((run: TimerHandler, ms?: number, ...rest: unknown[]) => wait(run, ms === 120 ? 3000 : ms, ...rest)) as typeof window.setTimeout
+  })
+  const { fake } = await seeded(page, { threads: false, view: "Rendered" })
+  const frame = frameOf(page)
+  await frame.locator("p").filter({ hasText: "How a customer moves" }).click({ position: { x: 1, y: 8 } })
+  const select = async (words: string) => {
+    const selected = () => frame.locator("html").evaluate(() => window.getSelection()?.toString() ?? "")
+    for (let had = (await selected()).length; had < words.length; had++) await page.keyboard.press("Shift+ArrowRight")
+    await expect.poll(selected).toBe(words)
+  }
+  await select("How a customer")
+  await expect(commentButton(page)).toBeVisible()
+  await select("How a customer moves from sign-up")
+  await pressComment(page)
+  await send(page, "Which one?")
+  await expect(thread(page, "“How a customer moves from sign-up”")).toBeVisible()
+  expect(fake.comments.threads.map((entry) => entry.anchor)).toMatchObject([{ kind: "text", quote: { exact: "How a customer moves from sign-up" } }])
 })
 
 test("a commenter comments on a note they cannot change, from the comment key in Rendered", async ({ page }) => {

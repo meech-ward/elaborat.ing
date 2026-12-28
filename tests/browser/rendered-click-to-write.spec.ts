@@ -249,8 +249,8 @@ test.describe("in a note", () => {
       ["- one\n  - deep\n", "deep", 2, "- more", /^- one\n {2}- deep\n {2}- more\n$/],
       ["1. one\n   - deep\n", "deep", 2, "- more", /^1\. one\n {3}- deep\n {3}- more\n$/],
       ["- one\n  1. deep\n", "deep", 2, "1. more", /^- one\n {2}1\. deep\n {2}2\. more\n$/],
-      ["1. one\n2. two\n3. three\n", "one", 2, "1. more", /^1\. one\n2\. more\n\n1\) two\n2\) three\n$/],
-      ["> - one\n", "one", 2, "- more", /^> - one\n(> \n)+> \* more\n$/],
+      ["1. one\n2. two\n3. three\n", "one", 2, "1. more", /^1\. one\n2\. more\n3\. two\n4\. three\n$/],
+      ["> - one\n", "one", 2, "- more", /^> - one\n> - more\n$/],
       ["> One.\n>\n> Two.\n", "One.", 1, "- more", /^> One\.\n> ?\n> - more\n> ?\n> Two\.\n$/],
     ] as const) {
       await load(page, note, "mdx", text)
@@ -360,6 +360,23 @@ test.describe("in a note", () => {
     await page.keyboard.type("Cy")
     await expect.poll(() => source(page)).toBe(table("Bo ").replace("|      |", "| Cy     |"))
     await expect(refused(page)).toHaveCount(0)
+  })
+
+  test("a click beside a component's number puts the caret in its field, and the note goes on taking text", async ({ page }) => {
+    await show(page, "One\n\n<Counter initial={7} />\n\nEnd\n")
+    const counter = frameOf(page).locator(".ProseMirror > [data-fluid-object]"), field = counter.locator("input")
+    for (const [index, side] of (["middle", "right"] as const).entries()) {
+      const box = (await counter.boundingBox())!, at = (await field.boundingBox())!
+      await page.mouse.click(side === "middle" ? box.x + box.width / 2 : box.x + box.width - 20, at.y + at.height / 2)
+      await expect(field).toBeFocused()
+      await page.keyboard.type("5")
+      await expect(field).toHaveValue(`7${"5".repeat(index + 1)}`)
+      await page.waitForTimeout(600)
+    }
+    await clickAt(page, "End", 2)
+    await page.keyboard.type("x")
+    await expect.poll(() => source(page)).toBe("One\n\n<Counter initial={755} />\n\nEnxd\n")
+    await expect(page.getByText(/^Preview failed/)).toHaveCount(0)
   })
 
   test("a click in the words of a link in a table's cell puts the caret there, and a double-click takes the word", async ({ page }) => {

@@ -90,7 +90,7 @@ export function collectBlocks(tree: unknown, source: string): BlockMap {
       after,
     });
   }
-  let previousEnd = 0;
+  let previousEnd = source.startsWith("\ufeff") ? 1 : 0;
   for (const node of children) {
     const from = node.position?.start.offset;
     const to = node.position?.end.offset;

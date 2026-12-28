@@ -92,16 +92,29 @@ export async function revision(page: Page): Promise<Revision> {
   return page.evaluate(() => window.frameMessages.filter((message) => message.kind === "rendered").at(-1) as Revision)
 }
 
-/** Paste plain text where the keyboard is in an element of the frame. */
-export const pasteText = (target: Locator, text: string) =>
-  target.evaluate((element, text) => {
+/** Paste what a page or an app puts on the clipboard, by type, where the keyboard is in an element of the frame. */
+export const paste = (target: Locator, clip: Record<string, string>) =>
+  target.evaluate((element, clip) => {
     const clipboard = new DataTransfer()
-    clipboard.setData("text/plain", text)
+    for (const [type, data] of Object.entries(clip)) clipboard.setData(type, data)
     const event = new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: clipboard })
     // Firefox leaves the data out of an event a page makes.
     Object.defineProperty(event, "clipboardData", { value: clipboard })
     element.dispatchEvent(event)
-  }, text)
+  }, clip)
+
+/** Copy or cut what is selected in an element of the frame: what goes on the clipboard, by type, to `paste`. The computer's own clipboard stays as it is. */
+export const take = (target: Locator, kind: "copy" | "cut"): Promise<Record<string, string>> =>
+  target.evaluate((element, kind) => {
+    const clipboard = new DataTransfer()
+    const event = new ClipboardEvent(kind, { bubbles: true, cancelable: true, clipboardData: clipboard })
+    Object.defineProperty(event, "clipboardData", { value: clipboard })
+    element.dispatchEvent(event)
+    return Object.fromEntries(["text/plain", "text/html"].map((type) => [type, clipboard.getData(type)]))
+  }, kind)
+
+/** Paste plain text where the keyboard is in an element of the frame. */
+export const pasteText = (target: Locator, text: string) => paste(target, { "text/plain": text })
 
 /**
  * Hold back what tells the editor in the frame that the selection changed, as
@@ -224,4 +237,28 @@ export async function releaseTransactions(page: Page) {
 
 export function expectNoErrors(errors: string[]) {
   expect(errors).toEqual([])
+}
+
+/** In the app: hold the note's newer versions on their way to the frame, until `release`. Before the page opens. */
+export async function holdNote(page: Page) {
+  await page.addInitScript(() => {
+    if (window !== window.top) return
+    const gate = { closed: false, held: [] as Array<() => void> }
+    Object.assign(window, { gate })
+    const send = MessagePort.prototype.postMessage as (this: MessagePort, ...args: unknown[]) => void
+    MessagePort.prototype.postMessage = function (this: MessagePort, ...args: unknown[]) {
+      if (gate.closed && ["render", "render-ack"].includes(String((args[0] as { kind?: unknown } | null)?.kind))) gate.held.push(() => send.apply(this, args))
+      else send.apply(this, args)
+    }
+  })
+  type Gated = Window & { gate: { closed: boolean; held: Array<() => void> } }
+  return {
+    close: () => page.evaluate(() => { (window as unknown as Gated).gate.closed = true }),
+    waiting: () => expect.poll(() => page.evaluate(() => (window as unknown as Gated).gate.held.length)).toBeGreaterThan(0),
+    release: () => page.evaluate(() => {
+      const { gate } = window as unknown as Gated
+      gate.closed = false
+      for (const go of gate.held.splice(0)) go()
+    }),
+  }
 }

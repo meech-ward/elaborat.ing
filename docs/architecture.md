@@ -2365,7 +2365,10 @@ prosemirror-collab rebases steps not yet confirmed). The reset a refusal uses
 would drop those keys. Ignoring whitespace altogether would accept a lost
 space between words; and only the app can say what the source holds (a space
 kept as `&#32;` reads back exactly), so the frame does not normalize its own
-document.
+document. Where a delete takes a line's first word, the space after it is one the
+note drops. The frame remembers it (`Dropped` in `src/preview/fluidEditor.ts`)
+until something else is edited, and what is typed there next gets it back, so
+the words do not run together.
 
 **Decision: text typed in the rendered note is written without escapes where
 Markdown reads it as text.** So the source holds "well-known", "R&D" and
@@ -2395,6 +2398,54 @@ own brackets keeps where it goes, whatever its text says. remark-gfm gives
 the links it makes from plain text no place in the source;
 `addressPlacesPlugin` gives them one, so a paragraph with an address in square
 brackets can be edited like any other.
+
+**Decision: a click on a link in editable text puts the caret there and offers
+Open link and Edit link.** Opening at once made a link's words impossible to
+click into. Command-click (Ctrl-click off Apple platforms) opens it at once. So
+does any click where the note's text cannot be edited, and any click on a link
+in a table, a component or another object, as before: its words already take the
+caret, and those texts are edited another way. A link that names its address
+elsewhere in the note (`[words][name]`) is such an object, whose words take no
+caret. A press by assistive technology, which has no pointer, opens any link at
+once too: until the actions have a key and are announced, nothing would tell
+the person that they appeared.
+
+- The actions (`src/preview/linkActions.ts`) leave the caret and the keyboard in
+  the text. They sit in the margin right of the text, or where that is too
+  narrow in the nearest blank space at the right that covers no words, or a
+  line away from the link: never on the link, beside it or on the end of a line,
+  and there on a side that covers no other link where there is one. They follow
+  the link as the note scrolls or changes, and leave on any key, on a press
+  elsewhere, and with the link.
+- Open link on a heading of the same note (`#deep-part`) scrolls to it, by the
+  name GitHub gives a heading (`headingFor`), and the caret stays in the link.
+  Where the note has no such heading, the app says so, as for a missing file,
+  also when the link is in an embedded document.
+- Edit link takes the keyboard from the text before it opens and gives it back
+  itself as it closes. Left to the browser, the text gets the keyboard before
+  the dialog's `close` event, in Firefox with the caret at the note's start,
+  where the next letters went. In an embedded document it opens under the link:
+  the document's frame grows to hold it, and the page scrolls to show it whole.
+  That frame is as tall as its text, so the actions ask the browser which part of
+  it is on screen (`whenSeen`) and stay in that part.
+- Edit link changes only the destination in the source. The words, their
+  formatting and the title stay as written (`linkDestinationPatch` in
+  `fluidProjection.ts`). An agent's edit made meanwhile moves the link, and the
+  change still goes to it.
+- A link whose text is its address, as one Markdown makes by itself, gets the
+  new address as its text too, and the dialog says so. It stays a bare address
+  where Markdown links all of the new one, and gets brackets where it does not,
+  such as for a file's path (`linkAddressPatch`).
+- An email address typed there is one whatever the link was before, with or
+  without `mailto:`, also as mail apps copy it (`Name <address>`), with a subject
+  or with another address after a comma (`typedDestination`). A file whose name
+  looks like one is written `./name`; `logo@2x.png` and other names with a file's
+  ending are files as they are. A destination left as it was changes nothing.
+- A web address typed there needs no `https://`: `example.com/page` gets it. A
+  name with a file's ending, such as `plan.md`, is a file, and one that looks like
+  a site's otherwise is written `./name`.
+- A link with inline code or a line break in its words offers only Open link: the
+  editor holds such a link in parts.
 
 **Decision: list keys run ProseMirror's own commands, and the app makes their
 results writable.** Enter, Tab, Shift+Tab, Backspace and Delete in a list do
@@ -2452,7 +2503,7 @@ crosses a protected object"). There are two exceptions. A step that deletes or
 replaces a range takes out the islands that are in it whole
 (`takesIslands`); the editor sends one only when each island it loses was in
 the selection (`keepsObjects`), so a change the browser makes by itself loses
-none. A cut is refused there, as the clipboard cannot hold an island.
+none.
 Formatting goes around islands: bold, italics, strikethrough or a link over text
 with an image or another inline island in it goes around both, and code, which
 can hold none, goes on the text beside it. A multi-line island in a quote, or in an item
@@ -2466,6 +2517,39 @@ too; a key held down stops at the selected island. Pasted and dictated text
 goes on a line after a selected island or divider, as typed text does. Up on a
 selected first block, or Down on a selected last one, opens a line above or
 below it.
+
+**Decision: the page reads a paste into the note, and a copy carries its
+Markdown.** The frame sends what was pasted (`fluid-paste`: the text, the HTML
+and a code editor's language) with the range it goes to, and keeps the keys
+typed meanwhile. The page reads it (`src/features/rendered/paste.ts`): as
+Markdown when the text says all that the HTML beside it does, otherwise the
+HTML's headings, lists, tables, code, links and formatting (`pasteHtml.ts`),
+and other text as its lines. With Shift held, or in inline code, only the text
+goes in. The note must read back as it was with the blocks of the paste in it
+(`pasteMarkdown.ts`). The paste is one undo step, and the frame gets the new
+note with the caret after it. When a newer version of the note comes first, the
+frame sends the paste again for that one. Pasted links are http, https or
+mailto, and a web page's pictures become links, since a note shows only
+pictures of its project.
+
+The text of a copy is Markdown (`copyMarkdown.ts`), or from inside one
+paragraph the words on screen. In its HTML each drawing, table, component or
+code block is what it shows, for other apps, with its source in `data-markdown`,
+for a note. Any page can write that, so what would run, such as a component,
+comes from it only when this tab has shown the same in a note the person can
+edit (`rememberCode`). Otherwise the paste has what the component showed, or its
+source as code. A copy names its note by its frame's session, not its path,
+which other apps could read. From a note in another folder, the paths of its
+pictures are written again as when a note moves.
+
+What is dragged goes the same way: the drop is a paste where the line under the
+pointer shows (`prosemirror-dropcursor`), with the range it was dragged from
+(`cut`), so a drawing leaves one place and comes to the other as one change and
+one undo step, and nothing between the two is written again. A drawing,
+component or picture is dragged once a click has selected it. Dropped on an
+object, even on the text in it, it goes beside that object. A word dragged
+inside a table's cell or a component's text is that field's own, and dragged out
+of it, a copy goes in. Cut and paste is the way without a pointer.
 
 **Decision: Tab and Shift+Tab keep the keyboard in the text.** While the
 rendered text has focus they move a list item in or out a level where they
@@ -2509,6 +2593,12 @@ which would otherwise be two lists of one kind side by side. The app checks
 each step of an edit on its own, and a lift's first steps can pass through
 documents it cannot write, so a lift of more than one step goes as one step
 from the document before to the one after (`changeTo` in `nearestForm.ts`).
+
+**Decision: two lists of one kind that an edit leaves side by side become one.**
+Markdown reads them as one list, so there is no source for two. A delete, a key
+typed over a selection or Enter that would leave them so joins them in the same
+step (`listsJoined` in `src/features/rendered/fluidCommands.ts`), and undo brings
+both back.
 
 **Decision: keys typed while an edit is being checked wait as one edit.** The
 frame sends one edit at a time. It merges the last waiting edit with the next
@@ -2619,7 +2709,11 @@ and redo with nothing unsaved in the cell are the note's.
 kinds of edit change the note, by different ways. While one made in a cell, a
 component or a code block is on its way, the frame holds the edits of the note's
 own text (`busy` in `src/preview/fluidEditor.ts`), and maps them onto the note
-that comes back. A component's text on more than one line is written only as the
+that comes back. After an edit in a field, a note that holds code prepares its
+components again, and the page takes no edit until it has. One sent just then is
+left unanswered, and the frame sends it again if the note is still the same
+(`again` in `protocol.ts`); a task ticked then is ticked after. A save alone
+prepares nothing. A component's text on more than one line is written only as the
 note still parses, with the tags on their own lines when it takes that, and a
 line break left at its end is dropped.
 
@@ -2654,7 +2748,9 @@ browser has one undo history for the whole frame and does not say whose step is
 next, so past a field's own typing its undo would change text elsewhere, unseen
 by the note. In a cell, a component's text or property, or a code block's editor,
 undo is the browser's while that field has typing to take back, and the note's
-once its text is one it began with or sent. Redo goes back the same way. On a
+once its text is one it began with or sent. What was typed in the field and taken
+back there then goes into the note's history as a step already undone
+(`src/features/rendered/takenText.ts`), so redo brings it back too. On a
 button or shown code both are always the note's (`src/preview/fieldHistory.ts`).
 What the app puts in a field for the person, such as Tab in code or a paste,
 goes in as typing does, so undo takes it back.
