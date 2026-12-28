@@ -140,7 +140,7 @@ test("version history names stretches of typing, agents' edits, restores and acc
   const version = (at: number) => dialog.locator("summary").filter({ hasText: new RegExp(`^Version ${at}\\b`) })
   await expect(version(growing)).toHaveText(/ · Grace · .* · Typed live$/)
   await expect(version(typed)).toHaveText(/ · Grace · .* · Typed live$/)
-  await expect(version(agents)).toHaveText(/ · Grace · .* UTC$/)
+  await expect(version(agents)).toHaveText(/ · Grace \(by an agent\) · .* UTC$/)
   await expect(version(restored)).toHaveText(new RegExp(` · Restored version ${typed}$`))
   await expect(version(accepted)).toHaveText(/ · Accepted suggestions$/)
   await expect(dialog).toContainText("Text typed live is saved as it grows")
