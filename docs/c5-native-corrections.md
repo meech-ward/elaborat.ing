@@ -1,7 +1,7 @@
 # C5 native interaction corrections
 
-**Updated December 26, 2026.** Swift 0.3.0 (5) has been
-[uploaded for internal testing](apple-delivery.md#swift-build-5-for-internal-testing).
+**Updated December 27, 2026.** Swift 0.3.0 (5) is
+[available in internal TestFlight](apple-delivery.md#swift-build-5-for-internal-testing).
 Keep TestFlight 0.2.0 (4) as the baseline for the in-place upgrade.
 
 ## Swift replacement, December 21

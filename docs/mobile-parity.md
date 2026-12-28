@@ -270,6 +270,10 @@ configuration and a registration and sign-in on a supported Android device.
    0.1.0 (1) was built from `6c820cb7dbcd4a6de9c8313aef6ddfe12c941dd7`.
    The two 0.2.0 TestFlight releases were build 3 at `6551049` and
    build 4 at `323a657`. Build 2 was a direct development installation.
+   [Swift 0.3.0 (5)](apple-delivery.md#swift-build-5-for-internal-testing)
+   shipped to internal testers from `66b01716`. Its WebKit suite loads the
+   shipped `apple/App/Workspace.js` with a simulated native receiver. Test
+   the signed app separately for the upgrade, system gestures and sign-in.
    The build 3 and 4 test copies open More tools to reach Fit after leaving
    fullscreen. They also wait for the library and search requests to
    settle before a full navigation tears down their WebKit pages. Their

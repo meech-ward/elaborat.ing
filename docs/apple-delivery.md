@@ -32,8 +32,8 @@ support, the [Source tap fix](#source-taps-during-menu-changes) and
 [drawing menus that stay on the active pane](#drawing-tools-on-a-folded-screen).
 The [guest update check](#updating-a-guest-workspace-and-reopening-it-offline)
 covers the web cache.
-Apple accepted [Swift 0.3.0 (5) for internal testing](#swift-build-5-for-internal-testing)
-from `66b01716`. TestFlight 0.2.0 (4) is the React Native upgrade baseline.
+[Swift 0.3.0 (5)](#swift-build-5-for-internal-testing) from `66b01716`
+is available in internal TestFlight. The upgrade starts on React Native 0.2.0 (4).
 Build 5 includes [named actions on short toolbars](#named-actions-on-short-toolbars).
 The [remaining checks](#remaining-release-checks) distinguish a simulator
 upgrade from the distributed app.
@@ -42,6 +42,7 @@ upgrade from the distributed app.
   [Verify recovery during an animated push](#interrupted-source-edit-during-an-upgrade).
 - [x] Upgrade in place from build 4 source on the simulator. Check a guest
   note, an account, offline edits, restart, a single sync and a conflict.
+- [x] Verify that App Store Connect lists build 5 as Testing for the existing internal group.
 - [ ] Repeat the upgrade from TestFlight with the real signed identity.
 - [x] Give each window a native navigation history. Check folder anchors across
   pagination, global search, external links, reordered lists and interactive Back.
@@ -2400,12 +2401,26 @@ from `Elaborating-0.3.0-5-66b01716.xcarchive` passed the archive, IPA and
 hosted workbench checks. The executable and dSYM identifiers matched.
 Xcode uploaded that same archive with symbols, automatic build numbering
 disabled and TestFlight internal testing only enabled. Apple accepted
-the upload and began processing. Tester availability is unconfirmed.
+the upload and began processing.
+
+On December 27, App Store Connect showed **Testing** for build 5 in
+**Personal devices**, the existing internal group with one tester.
+The saved What to Test notes ask testers to update over build 4 without
+deleting the app. This confirms distribution. The in-place upgrade and
+real account checks below still need results from a device.
 
 The mobile preview stayed on `81075c9e`. The later compact browser and
 [Android Back changes](mobile-parity.md#cross-platform-return-and-editing-behaviour)
-at `ef3e5db9` are local. Their WebKit compatibility tests passed 41 cases
-for each of builds 4 and 3 and 22 for build 1.
+at `ef3e5db9` are local.
+
+The [compatibility suite](../mobile/supported-iphone-builds.json) now
+includes the exact revision of build 5. Its editor bridge matched the
+signed archive and local App Store export byte for byte. All 74 WebKit
+checks from that revision passed against the local candidate editor.
+Of those, 26 use the Swift app's bridge with a simulated receiver. The
+remaining checks exercise other mobile paths in the same source tree.
+The earlier builds passed 41 checks each for builds 4 and 3 and 22 for
+build 1.
 
 ### Universal Links on the installed simulator app
 
@@ -2454,17 +2469,23 @@ It can show the form. It cannot verify passkeys, OAuth callbacks or an
 email link returning to the signed app. The next run needs the real app
 identity and a test account.
 
-1. Use a disposable TestFlight build 4 installation with a saved guest note
-   and a signed-in project. Make a local edit offline, then upgrade in place
-   without deleting the app. Confirm the exact local text before reconnecting.
-2. Reconnect and confirm exactly one successful sync. Repeat with a remote
-   change and verify both revisions survive conflict resolution. Revoke
-   access while the app is backgrounded and check on return.
-3. With the account owner, test an existing passkey, a freshly requested
+1. On a disposable TestFlight build 4 installation, save a guest note
+   and open two files in a signed-in test project. Go offline, edit each
+   file and wait for **Waiting to sync**. Close the app. On another device,
+   edit the second file only. Keep a separate copy of the expected text.
+2. Reconnect the phone for **TestFlight → elaborat.ing → Update**. Keep
+   elaborat.ing closed and disconnect again before opening build 5.
+   Check both local edits offline. If the editor cannot open, record that
+   separately from missing text. Never delete the app to retry this check.
+3. Reconnect and verify the first file gains one revision. Compare both
+   versions of the second file and keep both. Verify the saved guest note
+   separately. Revoke access while the app is backgrounded and check on return.
+   If automatic updates already installed build 5, use another build 4
+   installation for this test. A fresh install cannot verify the upgrade.
+4. With the account owner, test an existing passkey, a freshly requested
    email link and OAuth. Check cold launch, return to the running app,
    cancellation and sign-out. Never include authentication links in evidence.
-4. Finish the hands-on items in the transition table, including dictation,
+5. Finish the hands-on items in the transition table, including dictation,
    marked text, resizing with a hardware keyboard, assistive technologies,
    external share extensions and a real commenter account. Repeat the fold
-   and rotation tests on a physical Duo. Verify App Store processing before
-   treating this candidate as a TestFlight build.
+   and rotation tests on a physical Duo.
