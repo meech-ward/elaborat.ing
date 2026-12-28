@@ -164,8 +164,7 @@ export class SupabaseLiveRemote implements LiveRemote, LiveServer, Versions<Writ
       ])
     const writer = (id: string | null, agent = false): Writer => {
       const member = id === null ? undefined : members.get(id)
-      // Never an address, as in the rest of a live note.
-      return { actor_id: id, actor_name: !member ? "Former member" : member.name && member.name !== member.email ? member.name : "Member", via_agent: agent, agent_name: null }
+      return { actor_id: id, actor_name: member ? member.name || "Member" : "Former member", via_agent: agent, agent_name: null }
     }
     return {
       versions: rows.map(({ version, created_at, author_id, origin, origin_version, coauthors }) => ({

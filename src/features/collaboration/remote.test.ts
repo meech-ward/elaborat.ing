@@ -102,7 +102,7 @@ test("every refusal and failure has its own code", async () => {
   expect([await codeOf(remote.read()), await codeOf(remote.open()), await codeOf(remote.save())]).toEqual(["access", "access", "access"])
 })
 
-test("the versions in between come with everyone who wrote them, and never with an address", async () => {
+test("the versions in between come with everyone who wrote them, by the name the project shows for them", async () => {
   const [ada, bob, gone] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()],
     asked: URL[] = []
   const row = (version: number, author_id: string | null, more = {}) => ({ version, created_at: "2026-01-02T03:04:05Z", author_id, origin: "app", origin_version: null, coauthors: [], ...more })
@@ -111,7 +111,8 @@ test("the versions in between come with everyone who wrote them, and never with 
     list_agent_versions: [2],
     list_members: [
       { user_id: ada, email: "ada@example.com", name: "Ada" },
-      { user_id: bob, email: "bob@example.com", name: null },
+      // Someone who set no name has their address there, as in the list of members.
+      { user_id: bob, email: "bob@example.com", name: "bob@example.com" },
     ],
   }
   const fetch = async (input: RequestInfo | URL) => {
@@ -124,12 +125,11 @@ test("the versions in between come with everyone who wrote them, and never with 
     { versions, more } = await remote.between(1, 5)
   expect(more).toBe(false)
   expect(versions.map(({ version, who, label }) => [version, who.map((by) => `${by.actor_name}${by.via_agent ? ", an agent" : ""}`), label])).toEqual([
-    [2, ["Member, an agent"], ""],
-    [3, ["Ada", "Member"], ""],
+    [2, ["bob@example.com, an agent"], ""],
+    [3, ["Ada", "bob@example.com"], ""],
     [4, ["Former member"], ""],
     [5, ["Ada"], "Restored version 1"],
   ])
-  expect(JSON.stringify(versions)).not.toContain("@")
   const { searchParams } = asked[0]
   expect([searchParams.getAll("version"), searchParams.get("file_id"), searchParams.get("project_id")]).toEqual([["gt.1", "lte.5"], "eq.file", "eq.project"])
   expect(await remote.texts([3, 4])).toEqual(new Map([[3, "Three"]]))
