@@ -69,8 +69,12 @@ export const test = base.extend<{ appErrors: AppErrors }>({
  * short as one that access control refused, though it was to the page's own
  * origin, which access control never refuses. A live note sends what was typed
  * and reads its suggestions by itself, so leaving the page can cut that short too.
+ * And every browser says so when a size changes while sizes are being told of,
+ * such as under a menu that follows its button: it tells the new size a frame
+ * later. A note that took this for a failure would say so on screen, which counts.
  */
 function notTheApps(error: Error, page?: string) {
+  if (error.message.startsWith("ResizeObserver loop ")) return true
   // Playwright takes what is before the address's colon for the error's name.
   const refused = /^Fetch API cannot load (https?:\/\/\S+) due to access control checks\.$/m.exec(`${error.message}\n${error.stack ?? ""}`)?.[1]
   if (refused && page && URL.canParse(page) && new URL(refused).origin === new URL(page).origin) return true

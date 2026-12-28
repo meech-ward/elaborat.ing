@@ -514,7 +514,7 @@ test.describe("in a project", () => {
     await expect(page.getByRole("tab", { name: "a new place.md" })).toHaveAttribute("aria-selected", "true")
   })
 
-  test("a link made with the keyboard or a paste is one step to undo, and without words the key opens the app's commands", async ({ page }) => {
+  test("a link made with the keyboard or a paste is one step to undo, and without words the key opens the app's commands", { tag: "@private-draft" }, async ({ page }) => {
     const { fake, id } = await openNote(page, { note: "# Links\n\nKeep [my](other.md) words in this note.\n" })
     const editor = frameOf(page).locator(".ProseMirror")
     const words = () => frameOf(page).getByRole("link", { name: "words", exact: true })

@@ -366,9 +366,12 @@ test("the first keystroke of a saved note, which starts its draft, refreshes the
   const counts = await typed(page, "X")
   await expect(frameOf(page).getByText("First paragraph.X", { exact: true })).toBeVisible()
   if (liveEverywhere !== true) await expect(page.getByRole("tab", { name: /, unsaved changes$/ })).toBeVisible()
-  // One list read for the file's unsaved marker; no image read again. A live note keeps no draft with the files, so no list is read.
-  expect(counts.transactions.readonly).toBe(liveEverywhere ? 0 : 1)
-  expect(counts.getAll).toBe(liveEverywhere ? 0 : 2)
+  // One list read for the file's unsaved marker; no image read again. For a
+  // private draft in a live note, the list also asks once what live notes keep
+  // on this device, which takes three reads. Sent as typed, nothing is unsaved.
+  const [lists, indexes] = liveEverywhere === "manual" ? [4, 3] : liveEverywhere ? [0, 0] : [1, 2]
+  expect(counts.transactions.readonly).toBe(lists)
+  expect(counts.getAll).toBe(indexes)
 })
 
 test("typing beside an image reads it once, and gives the note frame the same pixels", async ({ page }) => {
