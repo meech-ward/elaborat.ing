@@ -1,6 +1,7 @@
 import { fakeSupabase, person, quiet, session, signedIn, somebodyElse } from "./fake-supabase.ts"
 import { expect, test, type Page } from "./fixtures.ts"
 import { address, caretAfter, file, fileList, fileMenu, isLive, join, liveProject, NOTE, openFileAction, openNote, rendered, save, shared, source, theyType, type LiveProject } from "./live-notes-support.ts"
+import { chooseMode, word } from "./live-support.ts"
 import { APP_URL } from "./urls.ts"
 
 // What works with a project's files, where its notes are on live text: the
@@ -29,6 +30,72 @@ test("a private draft is marked in the file list, also when its note is closed, 
   await expect(source(page)).toContainText("First paragraph. Private.")
   await expect(source(page)).toContainText("Theirs. Third")
   expect(shared(project, PLAN)).not.toContain("Private.")
+})
+
+/** The same person has the note open in another tab too, types something private in it and closes the tab. */
+async function typedInAnotherTab(page: Page, project: LiveProject, after: string, words: string) {
+  const tab = await page.context().newPage()
+  await fakeSupabase(tab, { server: project.fake.server, live: true })
+  await signedIn(tab)
+  await openNote(tab, project, PLAN)
+  await expect(word(tab)).toBeVisible({ timeout: 30_000 })
+  await chooseMode(tab, "Save by hand")
+  await tab.keyboard.press("Escape")
+  await caretAfter(tab, after)
+  await tab.keyboard.type(words)
+  await expect(word(tab)).toHaveText("Private draft")
+  // Only the tab where it was typed says so while that is open.
+  await expect(source(page)).not.toContainText(words)
+  await tab.waitForTimeout(700)
+  return async () => {
+    await tab.close()
+    await page.bringToFront()
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+  }
+}
+
+test("a private draft that a closed tab left is in the tab that has the note open, and in one that is loaded again", async ({ page }) => {
+  const project = await liveProject(page, { [PLAN]: NOTE, [GUIDE]: "# Guide\n" }, { live: "manual" })
+  await openNote(page, project, PLAN)
+  await isLive(project, PLAN)
+  await (await typedInAnotherTab(page, project, "First paragraph.", " From another tab."))()
+  await expect(source(page)).toContainText("First paragraph. From another tab.", { timeout: 15_000 })
+  await expect(page.getByText("You have changes from before that nobody else has seen.")).toBeVisible()
+  await expect(unsavedMark(page)).toHaveCount(1)
+  await caretAfter(page, "Second paragraph.")
+  await page.keyboard.type(" From this one.")
+  expect(shared(project, PLAN)).toBe(NOTE)
+  await save(page)
+  const both = NOTE.replace("First paragraph.", "First paragraph. From another tab.").replace("Second paragraph.", "Second paragraph. From this one.")
+  await expect.poll(() => file(project, PLAN), { timeout: 15_000 }).toBe(both)
+  await expect(unsavedMark(page)).toHaveCount(0)
+  // Nobody comes back to this tab: it is loaded again.
+  const close = await typedInAnotherTab(page, project, "Third paragraph.", " Once more.")
+  await page.goto(APP_URL)
+  await close()
+  await openNote(page, project, PLAN)
+  await expect(source(page)).toContainText("Third paragraph. Once more.", { timeout: 30_000 })
+  await expect(unsavedMark(page)).toHaveCount(1)
+  expect(shared(project, PLAN)).toBe(both)
+})
+
+test("a private draft that a closed tab left stays private in a tab where the note is live, until it is saved", async ({ page }) => {
+  const project = await liveProject(page, { [PLAN]: NOTE, [GUIDE]: "# Guide\n" })
+  await openNote(page, project, PLAN)
+  await isLive(project, PLAN)
+  const close = await typedInAnotherTab(page, project, "First paragraph.", " Mine alone.")
+  // The other tab changed how this one saves too.
+  await chooseMode(page, "Live")
+  await page.keyboard.press("Escape")
+  await expect(word(page)).toHaveText("Live")
+  await close()
+  await expect(source(page)).toContainText("First paragraph. Mine alone.", { timeout: 15_000 })
+  await expect(word(page)).toHaveText("Private draft")
+  await page.waitForTimeout(3000)
+  expect(shared(project, PLAN)).toBe(NOTE)
+  await page.locator("[data-live-notice]").getByRole("button", { name: "Save" }).click()
+  await expect.poll(() => shared(project, PLAN), { timeout: 15_000 }).toBe(NOTE.replace("First paragraph.", "First paragraph. Mine alone."))
+  await expect(word(page)).toHaveText("Live", { timeout: 15_000 })
 })
 
 /** Someone else deletes a file, and the page has heard of it: it has the file they made with that. */

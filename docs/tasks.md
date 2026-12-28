@@ -749,10 +749,6 @@ See the scope for exact evidence and remaining host-specific checks.
   job waits behind the import's (`docs/architecture.md`, Automatic embeddings).
   Edits could have a lane of their own: a mark in the queued message, which
   `process_file_passages` reads first (`pgmq.read` takes a condition).
-- Two tabs with the same live note: a private draft that one of them left when it
-  was closed is marked in the file list, but the other tab, with the note open or
-  reloaded, goes on with its own journal and does not show it. Opening the note in
-  a new tab does.
 - The random edits in `liveStore.test.ts` fail with `LIVE_SEED=812236864`: a kept
   place ends beside another character than the one it was put at. No text is lost
   or doubled. Find out whether the place or the test's rule is wrong when a

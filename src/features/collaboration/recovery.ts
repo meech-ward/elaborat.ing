@@ -111,6 +111,27 @@ export function takeDraft(
 }
 
 /**
+ * What a tab left in its journal when it was closed and nothing sends by itself,
+ * a private draft and passages that wait for a choice, goes on in the note that
+ * is open here, once. True when there was some.
+ */
+export async function takeLeft(db: LiveDatabase, note: Omit<JournalName, "writer">, session: LiveSession, own: string, locks: LockManager = navigator.locks): Promise<boolean> {
+  let taken = false
+  for (const { writer } of await journals(db, note)) {
+    const key = journalKey({ ...note, writer })
+    if (key === own) continue
+    await withJournal(locks, key, 0, async (free) => {
+      const journal = new LiveJournal(db, key),
+        stored = free ? await journal.load() : null
+      if (!stored || !holdsText(stored) || (typedIn(stored) && !isPrivate(stored)) || !(await session.takeLeft(writer, stored))) return
+      await journal.remove()
+      taken = true
+    })
+  }
+  return taken
+}
+
+/**
  * A project's notes with text that is only on this device, also in other tabs,
  * for what works with files that are not open: a move, the list of unsaved
  * files. `textIn` puts what was typed in the saved file as it is now.
@@ -122,11 +143,13 @@ export async function textLeft(db: LiveDatabase, scope: string): Promise<(Journa
   return found.flatMap(({ name: { fileId, writer }, stored }) => {
     if (!stored || !typedIn(stored)) return []
     const { mode } = stored
-    return [{ scope, fileId, writer, mode, text: storedText(stored), private: mode !== "live" && stored.approved === null, textIn: (content: string) => allIn({ ...stored, kept: [] }, content) }]
+    return [{ scope, fileId, writer, mode, text: storedText(stored), private: isPrivate(stored), textIn: (content: string) => allIn({ ...stored, kept: [] }, content) }]
   })
 }
 
 const typedIn = ({ edits, batch }: Stored) => edits.length > 0 || batch !== null
+/** What was typed waits for the person's Save. */
+const isPrivate = ({ mode, approved }: Stored) => mode !== "live" && approved === null
 /** A passage of this person's that the note does not have. Words they took out are nothing to lose. */
 const keptIn = ({ kept }: Stored) => kept.filter(({ mine }) => mine.trim())
 /**
@@ -167,8 +190,8 @@ export async function wholeTexts(db: LiveDatabase, scope: string, only?: string)
         const typed = typedIn(stored),
           mine = key === own ? { ...stored, edits: [], batch: null } : stored,
           next = allIn(mine, text)
-        const isPrivate = keptIn(stored).length > 0 || (typed && stored.mode !== "live" && stored.approved === null)
-        if (next !== text || (typed && key === own && stored.mode === "live")) unsaved = isPrivate || unsaved === "private" ? "private" : "waiting"
+        const waits = keptIn(stored).length > 0 || (typed && isPrivate(stored))
+        if (next !== text || (typed && key === own && stored.mode === "live")) unsaved = waits || unsaved === "private" ? "private" : "waiting"
         text = next
       }
       return unsaved || text !== saved ? { text, unsaved, ...(!shown && from !== saved ? { shared: from } : {}) } : null

@@ -11,7 +11,7 @@ import { holdsText, liveDatabase, type LiveJournal, type SyncMode } from "./jour
 import { LiveStore } from "./liveStore"
 import { LiveView } from "./liveView"
 import { People } from "./people"
-import { acquireJournal, lockName, takeDraft } from "./recovery"
+import { acquireJournal, lockName, takeDraft, takeLeft } from "./recovery"
 import { SupabaseLiveRemote } from "./remote"
 import { LiveRemoteError, LiveSession } from "./session"
 
@@ -28,6 +28,8 @@ const HERE_EVERY = 30_000
 const ASK_EVERY = 5_000
 /** It shows someone as writing for 8 seconds after it was told so. */
 const WRITING_EVERY = 5_000
+/** A tab that reloads has its journal back by then. The one that was closed does not come back. */
+const LEFT_AFTER = 2_000
 
 /** For one rendered view, starting from the document it has on screen. It listens while it has subscribers. */
 export const viewOf = (text: LiveTextStore, document: DocumentSnapshot): LiveTextView => new LiveView(text, document)
@@ -116,6 +118,7 @@ class Binding implements LiveBinding {
   private readonly listeners = new Set<() => void>()
   private readonly stops: (() => void)[]
   private quiet: ReturnType<typeof setTimeout> | undefined
+  private looks: ReturnType<typeof setTimeout> | undefined
   private readonly peer = crypto.randomUUID()
   readonly people: People
   /** When something was last typed here, and when the server was last told. */
@@ -164,6 +167,7 @@ class Binding implements LiveBinding {
       () => clearInterval(here),
       () => clearInterval(ask),
       () => clearTimeout(this.quiet),
+      () => clearTimeout(this.looks),
     ]
     this.here()
   }
@@ -328,6 +332,17 @@ class Binding implements LiveBinding {
   refresh() {
     this.connection.refresh()
     this.here()
+    this.looks ??= setTimeout(() => {
+      this.looks = undefined
+      this.takeLeft().catch(() => {})
+    }, LEFT_AFTER)
+  }
+  /** What a closed tab left of this note has to be where the person looks for it. */
+  private async takeLeft() {
+    const { scope, fileId, session, journal } = this
+    if (this.closing || !(await this.connection.told(() => takeLeft(liveDatabase(), { scope, fileId }, session, journal)))) return
+    this.fromBefore = true
+    this.changed()
   }
   flush() {
     void this.connection.flush()

@@ -313,7 +313,10 @@ Yjs. `openLive.ts` and everything that needs Yjs loads when a note goes live.
   and every place that embeds it. The last one to leave sends what is left, and it
   closes 5 seconds later.
 - **On the device** there is one copy of a live note's text: the library's journal.
-  The ordinary draft store has none.
+  The ordinary draft store has none. Each tab writes one of its own. A private draft
+  that a closed tab left goes on in a tab that has the note open, two seconds after
+  the person opens it or comes back to it (`takeLeft`). It stays private there until
+  they save, also when that tab was in Live.
 - **Save** makes a version of everything that has arrived, also when nothing is
   unsaved. A version that comes back is only the new base: it never replaces the
   text, and there is no "changed on another device".
