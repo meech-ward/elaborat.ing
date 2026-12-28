@@ -745,9 +745,10 @@ See the scope for exact evidence and remaining host-specific checks.
   the panel only, not in the text, and Rendered has no marker beside a line with a
   suggestion. An agent has no tool to suggest, and `suggestion_authors` cannot
   name an agent, so a person's agent would show as that person.
-  `decide_note_review` does not refuse an agent that accepts, as
-  `accept_live_suggestions` does. The person's name is on a mark's hover only, and
-  in the panel for the keyboard and screen readers.
+  In the ordinary review `decide_note_review` still lets an agent of an editor
+  accept, on purpose since that review was built; in a live note it refuses.
+  The person's name is on a mark's hover only, and in the panel for the keyboard
+  and screen readers.
 - A commenter in a note that nobody has written in lately gets the ordinary review
   instead of the live one, and has to choose **Suggest changes** there.
 - A comment on a short word (a TODO, a table's "open") whose word was changed can

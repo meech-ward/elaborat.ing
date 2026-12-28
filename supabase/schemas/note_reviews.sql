@@ -543,6 +543,9 @@ begin
   select * into review from public.note_reviews r where r.id = review_id and r.project_id = p.id;
   if review.id is null then raise exception 'Review unavailable' using errcode = '42501'; end if;
   if review.status <> 'open' then raise exception 'This review is closed' using errcode = '55000'; end if;
+  -- In a note people edit live, the other way to accept (accept_live_suggestions) refuses an agent. So does this one.
+  if decision = 'accept' and private.is_oauth_client() and private.is_live(p.id, review.file_id) then
+    raise exception 'Only a person can accept suggestions' using errcode = '42501'; end if;
   if review.version <> expected_version then raise exception 'This shared review changed. Reload it before deciding.' using errcode = '40001'; end if;
   if private.project_role(p.id) = 'commenter' and (suggestion_id is null
     or coalesce(review.suggestion_authors ->> suggestion_id, review.created_by::text) is distinct from uid::text) then

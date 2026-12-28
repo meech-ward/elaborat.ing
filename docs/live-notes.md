@@ -240,7 +240,7 @@ The database has what the live editor needs instead. The rules are at the top of
 | `accept_live_suggestions` | The service, for an editor, never an agent | The text, its version, the review and the decision, in one transaction or not at all |
 | `get_note_review` with `suggestion_ids` | Members | Also says what was decided about those |
 | `save_note_review` | Commenters | In a live note a review can be added to while its text is older than the note |
-| `decide_note_review` | Editors | In a live note a commenter can also decline a suggestion of their own |
+| `decide_note_review` | Editors | In a live note a commenter can also decline a suggestion of their own, and an agent cannot accept |
 
 `shared/suggestion-placement.ts` finds the places, in the function and in the app.
 
@@ -391,7 +391,8 @@ review in the project, so it goes on where the other left it.
   with a place.
 
 An agent has no tool for suggestions, so it comments and edits. `accept` in the
-`live-notes` function, which the app uses here, refuses an agent.
+`live-notes` function, which the app uses here, refuses an agent, and so does
+`decide_note_review` for a live note.
 
 ## The client library
 
