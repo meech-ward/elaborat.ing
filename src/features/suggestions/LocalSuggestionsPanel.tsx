@@ -43,9 +43,12 @@ export function SourceChanges({ label, change }: { label: string; change: { expe
   </div>;
 }
 
-export function LocalSuggestionsPanel({ snapshot, stale, disabled, readOnly = false, canPropose = true, onAccept, onReject, onStop, onKeep, onRefresh, onReload, onReveal }: {
+export function LocalSuggestionsPanel({ snapshot, stale, staleShown, disabled, readOnly = false, canPropose = true, onAccept, onReject, onStop, onKeep, onRefresh, onReload, onReveal }: {
   snapshot: LocalReviewSnapshot;
+  /** The suggestions are not on the text that is open, so none can be accepted. */
   stale: boolean;
+  /** That has lasted, and is said. */
+  staleShown: boolean;
   disabled: boolean;
   readOnly?: boolean;
   canPropose?: boolean;
@@ -79,7 +82,7 @@ export function LocalSuggestionsPanel({ snapshot, stale, disabled, readOnly = fa
         <Button size="sm" variant="ghost" disabled={cannotDecide || count + lost.length > 0} onClick={onStop}>Return to editing</Button>
       </div>
     </div>
-    {stale && !snapshot.busy && <p role="alert">The accepted file changed or moved. These suggestions need a new review before acceptance. Export the proposed source to keep a separate copy.</p>}
+    {staleShown && !snapshot.busy && <p role="alert">The accepted file changed or moved. These suggestions need a new review before acceptance. Export the proposed source to keep a separate copy.</p>}
     {snapshot.readUnavailable ? <p role="status">{snapshot.error} <Button size="sm" variant="link" onClick={onRefresh} disabled={busy || snapshot.loading}>Retry loading suggestions</Button></p>
       : snapshot.error && <p role="alert">{snapshot.error} <Button size="sm" variant="link" onClick={onKeep} disabled={busy || !canPropose}>{shared ? "Try saving suggestions again" : "Try keeping review again"}</Button>{shared && onReload && <Button size="sm" variant="link" onClick={onReload} disabled={busy}>Reload shared review</Button>}</p>}
     <p role="status" className="local-suggestions-status">{snapshot.busy ? "Finishing decision…" : snapshot.keeping ? (shared ? "Saving suggestions…" : "Keeping review…") : snapshot.kept ? (shared ? "Suggestions saved to the project." : "Review kept in this browser.") : (shared ? "Suggestions have not been saved. Keep this tab open and retry or export." : "Review has not been kept. Export the proposed source before leaving.")}</p>

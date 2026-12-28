@@ -97,6 +97,8 @@ const noProposal = () => null;
 const KEPT_HERE = "Your suggestions that were not sent yet are kept in this browser. They come back as soon as the note is live again.";
 /** A note goes live within this long after someone else wrote in it. */
 const GOES_LIVE = 6_000;
+/** Suggestions can arrive this long before the version of the file they were made on. */
+const COMES_AFTER = 1_000;
 /** Where the person was in a note opened again (TabFile.place), if that was in this view. */
 const placeIn = (file: TabFile, view: ViewPlace["view"]) => (file.place?.view === view ? file.place.at : null);
 /** What the link that opened a file names in it, such as a heading ("plan.md#goals"). */
@@ -275,7 +277,7 @@ export function WorkspaceSession({
     localReview?.fileKey !== reviewFileIdentity || review.base !== store.snapshot().text || conflicted || openFile.serverChanged || blocked ||
     (reviewSnapshot.sharedReview && (reviewSnapshot.sharedReview.path !== initial.path || reviewSnapshot.sharedReview.file_id !== server?.id || reviewSnapshot.sharedReview.base_version !== server?.version))));
   // Where live editing is on, a note that others began to write in goes live in a moment, and its suggestions follow it.
-  const staleShown = useStays(reviewStale, liveKnown(client.persistenceKey) ? GOES_LIVE : 0);
+  const staleShown = useStays(reviewStale, liveKnown(client.persistenceKey) ? GOES_LIVE : COMES_AFTER);
   const commenter = Boolean(client.sharedReviews?.commenter);
   const accessNotice = useContext(FileStatusContext).sync?.accessNotice;
   const reviewing = Boolean(review);
@@ -1443,10 +1445,20 @@ export function WorkspaceSession({
 
   const recoverTransferredReview = async (restore: boolean) => {
     if (!transferred || !localFileId) return;
+    const filename = transferred.path.split("/").pop()!.replace(/\.mdx?$/i, ".review.json");
+    let text: string;
+    // The note does not go live meanwhile: that would close the review they go into.
+    pendingOperation.current++;
     try {
       const {serializeReviewBundle} = await import("../suggestions/portable");
-      const filename = transferred.path.split("/").pop()!.replace(/\.mdx?$/i, ".review.json");
-      const text = serializeReviewBundle(transferred.path, transferred.draft);
+      text = serializeReviewBundle(transferred.path, transferred.draft);
+    } catch (error) {
+      setReviewTransferError(error instanceof Error ? error.message : String(error));
+      return;
+    } finally {
+      pendingOperation.current--;
+    }
+    try {
       if (!restore) { downloadText(text, filename, "application/json"); return; }
       if (!await importSuggestions(new File([text], filename, {type:"application/json"}))) return;
       const {finishTransferredReview} = await import("../suggestions/transfer");
@@ -2214,7 +2226,7 @@ export function WorkspaceSession({
         readOnly={accessNotice || liveShown?.state === "archived" || liveShown?.state === "no-access" ? "This note cannot be changed now." : null}
         onAccept={id => void liveReview.open.accept(id)} onDecline={id => void liveReview.open.decline(id)} onRestore={id => liveReview.open.restore(id)} onReveal={revealLive}
         onStop={() => void stopSuggesting()} onDismiss={() => liveReview.open.dismiss()} onCopy={copySuggestion} />}
-      {review && <LocalSuggestionsPanel snapshot={reviewSnapshot} stale={staleShown}
+      {review && <LocalSuggestionsPanel snapshot={reviewSnapshot} stale={reviewStale} staleShown={staleShown}
         disabled={pendingShown || blocked || openFile.save.stage === "saving"} readOnly={Boolean(readOnly)} canPropose={canPropose}
         onAccept={id => void acceptSuggestion(id)} onReject={id => void rejectSuggestion(id)} onStop={() => void stopReview()}
         onKeep={() => void keepReview()} onRefresh={() => void localReview?.refresh()} onReload={() => void reloadReview()} onReveal={revealSuggestion} />}

@@ -200,6 +200,35 @@ test("partial acceptance and rejection persist atomically, and finishing retains
   })
 })
 
+test("suggestions that arrive before the version they were made on do not say that the file changed", { tag: "@ordinary-editor" }, async ({ page }) => {
+  const value = bundle(1)
+  const server = new FakeProjectServer()
+  const remote = server.remote(person.id)
+  const id = crypto.randomUUID()
+  await remote.createProject(id, "Shared review comparison")
+  await remote.saveFiles(id, crypto.randomUUID(), [{ op: "put", path: PATH, content: "Before.\n" }])
+  const fake = await fakeSupabase(page, { server })
+  await signedIn(page)
+  await page.goto(new URL(`projects/${id}/${PATH}`, APP_URL).href)
+  await showView(page, "Source")
+  await expect(sourceOf(page)).toContainText("Before.")
+  await expect(page.getByRole("status").filter({ hasText: "Synced" })).toBeVisible({ timeout: 15_000 })
+
+  // On another device: a new version, and suggestions on it. The version takes longer to get here.
+  await page.route(/\/rest\/v1\/project_files/, async (route) => {
+    await new Promise((done) => setTimeout(done, 300))
+    await route.fallback()
+  })
+  const file = () => server.projects.get(id)!.files.get(PATH)!
+  await remote.saveFiles(id, crypto.randomUUID(), [{ op: "put", path: PATH, content: value.base, base_version: file().version }])
+  await fake.reviews.call(person.id, "save_note_review", { project_id: id, file_id: file().id, review_id: crypto.randomUUID(), expected_version: null,
+    base_version: file().version, mutation_id: crypto.randomUUID(), payload: { base: value.base, suggestions: value.suggestions, provenance: value.provenance } })
+  fake.signal(id, server.projects.get(id)!.revision)
+  // An alert on the way there fails the test (fixtures.ts).
+  await expect(reviewOf(page).getByRole("button", { name: "Accept suggestion", exact: true })).toBeEnabled({ timeout: 15_000 })
+  await expect(sourceOf(page)).toContainText("paragraph 1.")
+})
+
 test("another editor's newer review prevents stale acceptance while preserving the open proposal for export", { tag: "@ordinary-editor" }, async ({ page, appErrors }) => {
   appErrors.expect("This review or its saved file changed. Export your review before reloading the shared version.")
   const value = bundle(2)
