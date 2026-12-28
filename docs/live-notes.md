@@ -334,7 +334,9 @@ Yjs. `openLive.ts` and everything that needs Yjs loads when a note goes live.
 - **A renamed or moved note** keeps its connection, its text and what was typed.
 - **Switched off while a note is open**: the note becomes the ordinary editor in
   place. What the server has not is placed in the saved file as an ordinary
-  unsaved draft. Undo starts new there (`localTextStore.ts`).
+  unsaved draft. Undo starts new there (`localTextStore.ts`). When someone else saves
+  first, one message asks what to do: that the file changed, or, once a Save was
+  refused, the one with the choice. Keep editing hides it until the next Save.
 - **Someone else's code** in a live note asks before it runs, as in a shared
   project, also when this person has been typing. The text stays editable.
 

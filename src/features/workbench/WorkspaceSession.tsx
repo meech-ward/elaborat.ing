@@ -62,6 +62,7 @@ import {
   applyReload,
   clearSave,
   editorLanguageForPath,
+  keepEditing,
   kindForPath,
   markConflict,
   markSaved,
@@ -1918,7 +1919,9 @@ export function WorkspaceSession({
       return;
     }
     if (savedRevision === openFile.baseRevision || openFile.save.stage === "saving" || savingRef.current) return;
-    if (openFile.serverChanged?.currentRevision === savedRevision || checkingSaved.current) return;
+    // The version they are asked about, or work on beside. Without changes of theirs there is nothing to keep beside it.
+    const asked = openFile.save.stage === "conflict" ? openFile.save : openFile.serverChanged?.aside && !snapshot.dirty ? null : openFile.serverChanged;
+    if (asked?.currentRevision === savedRevision || checkingSaved.current) return;
     const path = openFile.path;
     const identity = store.snapshot().docId;
     checkingSaved.current = true;
@@ -1928,7 +1931,7 @@ export function WorkspaceSession({
         if (store.snapshot().docId !== identity) return;
         if (read.revision === null || read.savedContent === null) return;
         const current = store.snapshot();
-        const { file: next, adopt } = applyReload(openFile, { revision: read.revision, content: read.savedContent }, current.dirty || renderedPendingRef.current);
+        const { file: next, adopt } = applyReload(fileNow.current, { revision: read.revision, content: read.savedContent }, current.dirty || renderedPendingRef.current);
         setOpenFile(next);
         if (adopt && read.savedContent !== current.text) {
           setComponentGeneration((value) => value + 1);
@@ -1943,7 +1946,7 @@ export function WorkspaceSession({
       .finally(() => {
         checkingSaved.current = false;
       });
-  }, [binding, client, holdBack, initial.path, openFile, savedRevision, store]);
+  }, [binding, client, holdBack, initial.path, openFile, savedRevision, snapshot.dirty, store]);
 
   // Keep theirs and Keep both leave this device's version, unsaved edits
   // included, in the copy, so the editor then shows the version taken.
@@ -2061,6 +2064,7 @@ export function WorkspaceSession({
   const inSource = view !== "rendered" || !isNote;
   const inRendered = isNote && view !== "source";
   const conflict = openFile.save.stage === "conflict" ? openFile.save : null;
+  const changedElsewhere = openFile.serverChanged?.aside ? null : openFile.serverChanged;
 
   useMobileSource(active, () => {
     if (review || proposal || !client.projectId || !localFileId || !editorApi.current || openFile.baseRevision === ARRIVING_REVISION) return null;
@@ -2068,7 +2072,7 @@ export function WorkspaceSession({
     return {
       ...current, live: binding !== null, projectId: client.projectId, path: initial.path, identity: current.docId,
       recoveryKey: JSON.stringify([client.persistenceKey, localFileId]),
-      editable: !frozen.current && !renderedPendingRef.current && !savingRef.current && !conflict && !conflicted && !openFile.serverChanged,
+      editable: !frozen.current && !renderedPendingRef.current && !savingRef.current && !conflict && !conflicted && !changedElsewhere,
       place: () => editorApi.current?.place() ?? null,
       apply: edit => handlePatch(edit.revision, [{
         from: edit.from, to: edit.to, insert: edit.insert, expected: current.text.slice(edit.from, edit.to),
@@ -2288,7 +2292,7 @@ export function WorkspaceSession({
               <BannerAction onClick={() => void doWrite(conflict.currentRevision)}>
                 Overwrite with my version
               </BannerAction>
-              <BannerAction onClick={() => setOpenFile((f) => clearSave(f))}>Keep editing</BannerAction>
+              <BannerAction onClick={() => setOpenFile(keepEditing)}>Keep editing</BannerAction>
             </span>
           }
         >
@@ -2296,7 +2300,7 @@ export function WorkspaceSession({
           opened it. Your edits are intact; nothing was overwritten.
         </Banner>
       )}
-      {openFile.serverChanged && (
+      {changedElsewhere && (
         <Banner
           role="alert"
           className="mt-2"
@@ -2305,15 +2309,15 @@ export function WorkspaceSession({
               <BannerAction
                 onClick={() =>
                   void adoptServerText(
-                    openFile.serverChanged?.currentContent ?? "",
-                    openFile.serverChanged?.currentRevision ?? "",
+                    changedElsewhere.currentContent,
+                    changedElsewhere.currentRevision,
                     `Loaded the saved version of ${displayName}.`,
                   )
                 }
               >
                 Load the saved version
               </BannerAction>
-              <BannerAction onClick={() => setOpenFile((f) => ({ ...f, serverChanged: null }))}>Keep editing mine</BannerAction>
+              <BannerAction onClick={() => setOpenFile(keepEditing)}>Keep editing mine</BannerAction>
             </span>
           }
         >
