@@ -140,6 +140,8 @@ export class LiveSession {
   incoming = false
   /** Where the note is now, from the newest answer. Null before the first. */
   path: string | null = null
+  /** Where it was when it was opened, or when this device last knew. */
+  private knownAs: string | undefined
   private taken = ""
   private readonly textListeners = new Set<(event: LiveTextEvent) => void>()
   private readonly replacedListeners = new Set<() => void>()
@@ -162,11 +164,12 @@ export class LiveSession {
   static async open(
     remote: LiveRemote,
     journal: LiveJournal,
-    saved: { version: number; content: string },
+    saved: { version: number; content: string; path?: string },
     mode: SyncMode = "live",
   ): Promise<LiveSession> {
     const session = new LiveSession(remote, journal, mode),
       stored = await journal.load()
+    session.knownAs = saved.path ?? stored?.path
     // Without text of its own a journal is only a cache, and the saved copy on this device may be newer.
     if (stored && (holdsText(stored) || stored.room.saved_version >= saved.version)) {
       if (holdsText(stored)) session.mode = stored.mode
@@ -189,7 +192,7 @@ export class LiveSession {
         session.shown = session.mode === "manual" ? (session.shown ?? snapshot) : null
         session.use(server, documentOf(session.shown ?? snapshot), known)
         await session.store(() => journal.replace(session.document(), [], null))
-      } else if (session.mode !== stored.mode) await session.store(() => journal.remember(session.document()))
+      } else if (session.mode !== stored.mode || session.knownAs !== stored.path) await session.store(() => journal.remember(session.document()))
     } else {
       const server = seedLiveDocument(saved.content)
       if (mode === "manual") session.shown = Y.encodeStateAsUpdate(server)
@@ -242,7 +245,7 @@ export class LiveSession {
   private document() {
     const snapshot = Y.encodeStateAsUpdate(this.server)
     this.size = snapshot.length
-    return { room: { ...this.known, snapshot }, ...this.state() }
+    return { room: { ...this.known, snapshot }, ...this.state(), path: this.path ?? this.knownAs }
   }
   private tell(event: LiveTextEvent) {
     for (const listener of [...this.textListeners]) listener(event)

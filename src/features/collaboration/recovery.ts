@@ -207,6 +207,39 @@ export async function handOver(db: LiveDatabase, scope: string, files: OrdinaryF
     })
 }
 
+/** A note that the project does not have any more, with everything typed in it here. Null when that says nothing new. */
+function deletedNote(stored: Stored): { path: string; content: string } | null {
+  const shared = storedShared(stored),
+    content = allIn(stored, shared)
+  return content === shared ? null : { path: stored.path ?? "Deleted note.md", content }
+}
+/** For whoever counts what is only on this device, open in a tab or not. */
+export async function deletedNotes(db: LiveDatabase, gone: readonly string[]) {
+  const found = await Promise.all(gone.map((key) => new LiveJournal(db, key).load()))
+  return found.flatMap((stored) => (stored && deletedNote(stored)) ?? [])
+}
+/**
+ * Someone deleted these notes elsewhere: the project has no file any more that
+ * shows what was typed in them here. `keep` gives it one, and is asked again
+ * with the same text when the page closes halfway. False when nothing changed:
+ * an open tab still shows its own.
+ */
+export async function keepDeleted(db: LiveDatabase, gone: readonly string[], keep: (note: { path: string; content: string }) => Promise<void>, locks: LockManager = navigator.locks): Promise<boolean> {
+  const held = new Set((await locks.query()).held?.map(({ name }) => name))
+  let changed = false
+  for (const key of gone)
+    await withJournal(locks, key, held.has(sendingName(key)) ? 1_000 : 0, async (free) => {
+      if (!free) return
+      const journal = new LiveJournal(db, key),
+        stored = await journal.load()
+      changed = true
+      const note = stored && deletedNote(stored)
+      if (note) await keep(note)
+      if (stored) await journal.remove()
+    })
+  return changed
+}
+
 /** `waiting` is sent at the next chance, `off` says that live editing is off now; the others need the person. */
 export type LeftText = JournalName & { mode: SyncMode; reason: "waiting" | "private" | "refused" | "passage" | "off" }
 /**

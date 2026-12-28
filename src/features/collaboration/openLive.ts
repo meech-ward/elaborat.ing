@@ -1,6 +1,7 @@
 /** Opens a live note. Loads with Yjs, the first time a project where live editing is on shows a note. */
 import type { DocumentSnapshot } from "@/features/document"
 import { accountOf } from "@/features/project-storage/model"
+import { openTextChanged } from "@/features/project-storage/openText"
 import type { StoreState } from "@/lib/documentStore"
 import { accountClient } from "@/lib/supabase/client"
 import type { LiveBinding, LiveLooking, LiveShown, LiveState, LiveTextStore, LiveTextView } from "./binding"
@@ -10,7 +11,7 @@ import { holdsText, liveDatabase, type LiveJournal, type SyncMode } from "./jour
 import { LiveStore } from "./liveStore"
 import { LiveView } from "./liveView"
 import { People } from "./people"
-import { acquireJournal, takeDraft } from "./recovery"
+import { acquireJournal, lockName, takeDraft } from "./recovery"
 import { SupabaseLiveRemote } from "./remote"
 import { LiveRemoteError, LiveSession } from "./session"
 
@@ -36,6 +37,7 @@ export type LiveOpening = {
   scope: string
   projectId: string
   fileId: string
+  path: string
   /** The newest saved version on this device, with exactly the server's text. */
   saved: { version: number; content: string }
   /** How this person works on this note. */
@@ -76,14 +78,14 @@ function stateOf({ connection, refusal, stopped, ended, canEdit, pending, sendin
   return connection === "waiting" ? "retrying" : "saving"
 }
 
-export async function openLive({ scope, projectId, fileId, saved, mode, fromBefore, reads, draft, discard }: LiveOpening): Promise<LiveBinding> {
+export async function openLive({ scope, projectId, fileId, path, saved, mode, fromBefore, reads, draft, discard }: LiveOpening): Promise<LiveBinding> {
   const db = liveDatabase(),
     userId = accountOf(scope),
     remote = new SupabaseLiveRemote(accountClient(userId), projectId, fileId),
     { journal, release } = await acquireJournal(db, { scope, fileId })
   try {
     const first = fromBefore && mode === "live" ? "manual-live" : mode,
-      session = await LiveSession.open(remote, journal, saved, first)
+      session = await LiveSession.open(remote, journal, { ...saved, path }, first)
     if (reads) session.canEdit = false
     // Text typed in Live that has not arrived still goes. Only a private draft that a live note kept holds the note in its own mode: Live would share it.
     if (session.mode !== first && !(first === "live" && session.draft)) await session.setMode(first)
@@ -94,7 +96,7 @@ export async function openLive({ scope, projectId, fileId, saved, mode, fromBefo
       accompany: (beside) => journal.accompany(scope, fileId, beside),
     }, remote)
     // It stays in that mode when the draft is saved too, as its menu says.
-    return new Binding(remote, session, journal, changes, userId, release, fromBefore ? mode : session.mode, fromBefore)
+    return new Binding(scope, remote, session, journal, changes, userId, release, fromBefore ? mode : session.mode, fromBefore)
   } catch (error) {
     // The project may have left this device meanwhile. Text that was here before stays for the next try.
     const stored = await journal.load().catch(() => null)
@@ -122,6 +124,7 @@ class Binding implements LiveBinding {
   private closing: Promise<void> | null = null
 
   constructor(
+    private readonly scope: string,
     private readonly remote: SupabaseLiveRemote,
     private readonly session: LiveSession,
     private readonly disk: LiveJournal,
@@ -345,6 +348,8 @@ class Binding implements LiveBinding {
         for (const stop of this.stops) stop()
         this.current?.dispose()
         this.release()
+        // A note that was deleted leaves what was typed in it to a file of its own, as soon as the files are listed again.
+        if (this.session.stopped === "access") void navigator.locks.request(lockName(this.journal), () => openTextChanged(this.scope))
       }
     })())
   }

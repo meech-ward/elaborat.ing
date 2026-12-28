@@ -1,6 +1,6 @@
 import { fakeSupabase, person, quiet, session, signedIn, somebodyElse } from "./fake-supabase.ts"
 import { expect, test, type Page } from "./fixtures.ts"
-import { address, caretAfter, file, fileList, fileMenu, isLive, join, liveProject, NOTE, openFileAction, openNote, rendered, save, shared, source, theyType } from "./live-notes-support.ts"
+import { address, caretAfter, file, fileList, fileMenu, isLive, join, liveProject, NOTE, openFileAction, openNote, rendered, save, shared, source, theyType, type LiveProject } from "./live-notes-support.ts"
 import { APP_URL } from "./urls.ts"
 
 // What works with a project's files, where its notes are on live text: the
@@ -29,6 +29,81 @@ test("a private draft is marked in the file list, also when its note is closed, 
   await expect(source(page)).toContainText("First paragraph. Private.")
   await expect(source(page)).toContainText("Theirs. Third")
   expect(shared(project, PLAN)).not.toContain("Private.")
+})
+
+/** Someone else deletes a file, and the page has heard of it: it has the file they made with that. */
+async function theyDelete(page: Page, { fake, id }: LiveProject, path: string) {
+  const known = fake.server.projects.get(id)!.files.get(path)!
+  const saved = await fake.server.remote(somebodyElse.id).saveFiles(id, crypto.randomUUID(), [{ op: "delete", path, base_version: known.version }, { op: "put", path: "notes/theirs.mdx", content: "# Theirs\n" }])
+  if (saved.status === "conflict") throw new Error(`${path} changed meanwhile`)
+  fake.signal(id, saved.project.revision)
+  await expect(fileList(page).getByText("theirs.mdx")).toBeVisible({ timeout: 20_000 })
+}
+
+test("a private draft of a closed note that someone deletes is a file of its own, to open, save or discard", async ({ page }) => {
+  const project = await liveProject(page, { [PLAN]: NOTE, [GUIDE]: "# Guide\n" }, { live: "manual" })
+  await openNote(page, project, PLAN)
+  await isLive(project, PLAN)
+  await caretAfter(page, "First paragraph.")
+  await page.keyboard.type(" Private.")
+  await expect(unsavedMark(page)).toHaveCount(1, { timeout: 10_000 })
+  await openNote(page, project, GUIDE)
+  await expect(unsavedMark(page)).toHaveCount(1, { timeout: 10_000 })
+  await theyDelete(page, project, PLAN)
+  await expect(unsavedMark(page)).toHaveCount(1)
+  await fileList(page).getByText("plan.mdx").click()
+  await expect(source(page)).toContainText("First paragraph. Private.")
+  await expect(source(page)).toContainText("Third paragraph.")
+  // It is a new file now, and nobody else sees it before it is saved.
+  expect(file(project, PLAN) ?? null).toBeNull()
+  await save(page)
+  await expect.poll(() => file(project, PLAN), { timeout: 20_000 }).toBe(NOTE.replace("First paragraph.", "First paragraph. Private."))
+  await expect(unsavedMark(page)).toHaveCount(0)
+})
+
+test("what was typed in an open note that someone deleted is a file of its own once its tab is closed", async ({ page, appErrors }) => {
+  appErrors.expect("This note was deleted")
+  const project = await liveProject(page, { [PLAN]: NOTE, [GUIDE]: "# Guide\n" }, { live: "manual" })
+  await openNote(page, project, PLAN)
+  await isLive(project, PLAN)
+  await caretAfter(page, "First paragraph.")
+  await page.keyboard.type(" Private.")
+  await expect(unsavedMark(page)).toHaveCount(1, { timeout: 10_000 })
+  await theyDelete(page, project, PLAN)
+  await expect(page.getByText("This note was deleted, or you no longer have access to it.").first()).toBeVisible({ timeout: 20_000 })
+  await expect(source(page)).toContainText("First paragraph. Private.")
+  await expect(fileList(page).getByText("plan.mdx")).toHaveCount(0)
+  const tab = page.getByRole("tab", { name: /plan\.mdx/ })
+  await tab.press("Delete")
+  await expect(tab).toHaveCount(0)
+  await fileList(page).getByText("plan.mdx").click({ timeout: 20_000 })
+  await expect(source(page)).toContainText("First paragraph. Private.")
+  await expect(unsavedMark(page)).toHaveCount(1)
+})
+
+test("leaving a project is refused while a note that someone deleted has words that are only here", async ({ page, appErrors }) => {
+  appErrors.expect("This note was deleted")
+  appErrors.expect("Not left: Live notes has changes on this device that have not synced (notes/plan.mdx).")
+  const project = await liveProject(page, { [PLAN]: NOTE, [GUIDE]: "# Guide\n" }, { live: "manual" })
+  await project.fake.server.remote(person.id).transferProject(project.id, somebodyElse.id)
+  await openNote(page, project, PLAN)
+  await isLive(project, PLAN)
+  await caretAfter(page, "First paragraph.")
+  await page.keyboard.type(" Only here.")
+  await expect(unsavedMark(page)).toHaveCount(1, { timeout: 10_000 })
+  await theyDelete(page, project, PLAN)
+  await expect(page.getByText("This note was deleted, or you no longer have access to it.").first()).toBeVisible({ timeout: 20_000 })
+  // The note stays open in this tab. Another one leaves the project.
+  const other = await page.context().newPage()
+  await fakeSupabase(other, { server: project.fake.server, live: "manual" })
+  await signedIn(other)
+  await other.goto(APP_URL)
+  other.on("dialog", (dialog) => void dialog.accept())
+  await other.getByRole("button", { name: "Actions for Live notes" }).click()
+  await other.getByRole("menuitem", { name: "Leave project" }).click()
+  await expect(other.getByRole("alert").filter({ hasText: "Not left:" })).toContainText("notes/plan.mdx")
+  await other.close()
+  await expect(source(page)).toContainText("Only here.")
 })
 
 test("a rename rewrites links in the live text, keeps others' words, and takes a private link along", async ({ page, browser }) => {

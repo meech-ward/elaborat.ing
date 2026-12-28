@@ -764,10 +764,6 @@ See the scope for exact evidence and remaining host-specific checks.
 - File history and image downloads still use the browser's shared client
   (`loadedClient`), not the one bound to an account (`accountClient`). They only
   read, so no text goes out with them. Use the bound one there too.
-- A note that is deleted elsewhere while it is closed here takes its file from the
-  list, and a private draft typed in it on live text stays in this browser with no
-  place that shows it (`leftText.ts`). An ordinary draft of a deleted file is
-  offered as a file of its own; do the same with this one.
 - The code of a component that a note imports comes from that file's last saved
   version, up to about a minute and a half behind what someone types in it live.
   Show it sooner only where the text is one that renders.

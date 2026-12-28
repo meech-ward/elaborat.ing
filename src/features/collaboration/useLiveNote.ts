@@ -199,6 +199,7 @@ export function useLiveNote({ client, path, server, wanted, reads, store, openin
             scope,
             projectId,
             fileId,
+            path,
             saved: { version: file.server!.version, content: savedContent },
             mode: rememberedMode(scope, fileId),
             fromBefore: Boolean(file.draft) && fromBefore.current,

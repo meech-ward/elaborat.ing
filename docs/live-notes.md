@@ -391,6 +391,13 @@ for an account (`sendLeftText`). A private draft is never sent. Where live
 editing was switched off meanwhile, the text goes on as an unsaved draft of the
 ordinary editor; where someone else changed the same words, both are in it.
 
+A note that someone deleted elsewhere takes its file from the list. What was typed in
+it here and is in no version goes on as a file of its own that is not saved yet, as
+the ordinary editor's draft of a deleted file does: under the path the note had, or
+as "(my copy)" beside another file there. `listEntries` makes it (`keepDeletedText`),
+from the journals that no tab has open. Leaving, deleting and downloading a deleted
+project count the open ones too.
+
 Signing out keeps what was typed for that account, as it keeps ordinary drafts,
 and the next account never sees it: every journal, mode and suggestion is under
 its account. Deleting the account, leaving a project or deleting one takes them
