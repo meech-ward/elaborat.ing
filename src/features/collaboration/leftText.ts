@@ -10,17 +10,22 @@ import { keepsNoText, type NewestText } from "@/features/project-storage/openTex
 import { liveKnown, rememberLive } from "./enabled"
 import { journalKey, journalName, liveDatabase, type LiveDatabase } from "./journal"
 import { openNotes } from "./openNotes"
+import { notesWithPassages } from "./passages"
 import type { OrdinaryFiles, WholeText } from "./recovery"
 
 type Left = Map<string, (saved: string) => NewestText>
 const known = new Map<string, { edits: string; left: Left }>()
+/** No live note here has text of the project. Passages that wait for a choice since live editing was switched off still count. */
+const hasNoJournal = (scope: string) => {
+  if (!notesWithPassages(scope).size) keepsNoText(scope)
+}
 
 export async function leftTexts(scope: string, db: LiveDatabase = liveDatabase(), locks: LockManager = navigator.locks): Promise<Left> {
   const { all, typed, edits } = await db.journals()
   const mine = (key: string) => journalName(key)?.scope === scope
   if (!typed.some(mine)) {
     known.delete(scope)
-    if (!all.some(mine)) keepsNoText(scope)
+    if (!all.some(mine)) hasNoJournal(scope)
     return new Map()
   }
   const held = new Set((await locks.query()).held?.map(({ name }) => name))
@@ -50,8 +55,9 @@ export async function leftTexts(scope: string, db: LiveDatabase = liveDatabase()
 
 /** The newest text of every note this device knows something of, for copying, leaving and deleting (`recovery.ts`). */
 export async function everyText(scope: string, fileId?: string, db: LiveDatabase = liveDatabase()): Promise<ReadonlyMap<string, WholeText>> {
-  if (!(await db.journals()).all.some((key) => journalName(key)?.scope === scope)) return new Map()
-  return (await import("./recovery")).wholeTexts(db, scope, fileId)
+  const passages = notesWithPassages(scope)
+  if (!passages.size && !(await db.journals()).all.some((key) => journalName(key)?.scope === scope)) return new Map()
+  return (await import("./recovery")).wholeTexts(db, scope, fileId, passages)
 }
 
 /** The journals of notes that the project does not have any more. */
@@ -128,7 +134,7 @@ export async function sendLeft(account: string, scopes: readonly string[], files
   const projectOf = (scope: string) => (JSON.parse(scope) as string[])[1]
   const { all, typed } = await db.journals()
   const held = (keys: string[], scope: string) => keys.some((key) => journalName(key)?.scope === scope)
-  for (const scope of scopes) if (!held(all, scope)) keepsNoText(scope)
+  for (const scope of scopes) if (!held(all, scope)) hasNoJournal(scope)
   const some = scopes.filter((scope) => held(typed, scope))
   if (!some.length) return []
   const [{ handOver, sendWaiting }, { SupabaseLiveRemote }, { accountClient, loadClient }] = await Promise.all([import("./recovery"), import("./remote"), import("@/lib/supabase/client")])

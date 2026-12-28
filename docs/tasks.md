@@ -785,8 +785,6 @@ See the scope for exact evidence and remaining host-specific checks.
 - Two saves made outside a live note, one after the other, are taken in as one
   change of whoever saved last (`take_in_version`). "What changed" and the live
   text name only that person for both.
-- When live editing is switched off while a passage of the person's waits for a
-  choice, the passage is on screen until the page is loaded again, and not after.
 - When someone is taken out of a project, the project and the open live note each
   say so. One of them would do.
 - Suggestions in a live note: words a suggestion takes out are struck through in

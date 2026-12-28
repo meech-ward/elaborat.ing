@@ -2136,13 +2136,18 @@ export function WorkspaceSession({
   // The file's actions: its tab's menu on a desktop, "..." on a phone.
   // A menu opened in an edit's first moments shows them on: each action that
   // needs the edit waits for it when chosen (editLanded, doWrite).
-  const liveHeader: LiveHeaderNote | null = told ? {
+  // An ordinary note too, where a passage from when it was live waits for a choice. Its panel does not close by itself once that is made.
+  const [waited, setWaited] = useState(false);
+  if (live.kept.length && !waited) setWaited(true);
+  const liveHeader: LiveHeaderNote | null = told || waited ? {
     live, scope: client.persistenceKey, path: initial.path, reads: projectReadOnly, commenter: Boolean(commenter), suggesting: proposal !== null, onScreen: active || previewActive,
     text: () => store.snapshot().text, onSave: save, onNotice: setNotice,
     onShow: (place) => review ? setNotice("Return to editing to see the passage in the note.") : revealPassage(place, false),
     onUse: (passage) => {
-      const changes = placeKept(store.snapshot().text, passage, "mine");
+      const { text, revision } = store.snapshot();
+      const changes = placeKept(text, passage, "mine");
       try {
+        if (changes && !told) return handlePatch(revision, changes.map((change) => ({ ...change, expected: text.slice(change.from, change.to) })));
         if (changes) store.text().edit(changes, { origin: "replace" });
         return changes !== null;
       } catch (error) {

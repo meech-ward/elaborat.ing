@@ -154,8 +154,8 @@ export async function sendLeftText(account: string, filesOf: Parameters<Awaited<
   return navigator.locks.request(`live-send:${account}`, { ifAvailable: true }, async (lock) => (lock ? (await leftTexts.load()).sendLeft(account, scopes, filesOf) : []))
 }
 
-/** What a project's live notes keep in this browser besides their text: how each is saved, and suggestions that were not sent. */
-const SETTINGS = ["live-mode:", "live-on:", KEPT, "elaborating:unsent-suggestions:"]
+/** What a project's live notes keep in this browser besides their text: how each is saved, suggestions that were not sent, and passages that wait for a choice. */
+const SETTINGS = ["live-mode:", "live-on:", "live-passages:", KEPT, "elaborating:unsent-suggestions:"]
 /** A project leaves this device, or a whole account does, and its live notes with it. */
 export async function forgetLiveText(partition: string, projectId?: string): Promise<void> {
   const start = projectId === undefined ? JSON.stringify([partition]).slice(0, -1) + "," : JSON.stringify([partition, projectId])

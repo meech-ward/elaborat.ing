@@ -13,6 +13,7 @@ import { keptPassages, type Kept } from "./kept"
 import { onModes, rememberedMode, rememberMode } from "./mode"
 import { liveCode, openNotes } from "./openNotes"
 import { addOpenNote } from "./openVersions"
+import { leavePassages, onPassages, passagesLeft } from "./passages"
 
 /** How soon a note that could not go live tries again. */
 const AGAIN_FIRST = 5_000
@@ -81,7 +82,6 @@ const never = () => () => {}
 export function useLiveNote({ client, path, server, wanted, reads, store, opening, base, busy, onSwitch, onStay }: LiveNoteOptions): LiveNote {
   const [held, setHeld] = useState<{ key: string; binding: LiveBinding } | null>(null)
   const [code, setCode] = useState<{ module: Awaited<ReturnType<typeof liveCode.load>>; from: DocumentSnapshot } | null>(null)
-  const [left, setLeft] = useState<readonly Kept[]>(NO_CLASHES)
   const binding = held?.binding ?? null
   const shown = useSyncExternalStore(binding?.shown.subscribe ?? never, () => binding?.shown.snapshot() ?? null)
   /** A failed start is tried again after a while, and at once when the network or the window comes back. */
@@ -99,6 +99,8 @@ export function useLiveNote({ client, path, server, wanted, reads, store, openin
   const fileId = server?.id
   const { persistenceKey: scope, projectId } = client
   const key = projectId && fileId ? JSON.stringify([scope, fileId]) : null
+  /** Passages that waited when live editing was switched off. */
+  const left = useSyncExternalStore(onPassages, () => (key ? passagesLeft(scope, fileId!) : NO_CLASHES))
   const version = server?.version
   useEffect(() => {
     if (!held) return
@@ -273,7 +275,9 @@ export function useLiveNote({ client, path, server, wanted, reads, store, openin
       flushSync(() => {
         store.attach(createLocalTextStore({ ...now, text, revision: now.revision + Number(text !== now.text) }, savedContent))
         openNotes.drop(key)
-        setLeft((before) => [...before, ...binding.shown.snapshot().kept, ...keptPassages(placed)])
+        const waits = [...binding.shown.snapshot().kept, ...keptPassages(placed)],
+          fileId = server?.id ?? binding.fileId
+        if (waits.length) leavePassages(scope, fileId, [...passagesLeft(scope, fileId), ...waits])
         setHeld(null)
         // On this device it is remembered only below: a page that closes first has to find the live note's text again.
         if (over === "off") rememberLive(scope, false, { setItem() {}, removeItem() {} })
@@ -328,9 +332,9 @@ export function useLiveNote({ client, path, server, wanted, reads, store, openin
   const settle = useCallback(
     (passage: Kept) => {
       binding?.settle(passage)
-      setLeft((before) => (before.includes(passage) ? before.filter((other) => other !== passage) : before))
+      if (fileId && left.includes(passage)) leavePassages(scope, fileId, left.filter((other) => other !== passage))
     },
-    [binding],
+    [binding, fileId, left, scope],
   )
   const settled = useCallback(async () => {
     while (crossing.current) await crossing.current

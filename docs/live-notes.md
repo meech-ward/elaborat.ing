@@ -342,6 +342,9 @@ Yjs. `openLive.ts` and everything that needs Yjs loads when a note goes live.
   unsaved draft. Undo starts new there (`localTextStore.ts`). When someone else saves
   first, one message asks what to do: that the file changed, or, once a Save was
   refused, the one with the choice. Keep editing hides it until the next Save.
+  A passage that waits for the person's choice stays in this browser until they have
+  chosen, also after the page is loaded again (`passages.ts`). It counts as text that
+  is only on this device.
 - **Someone else's code** in a live note asks before it runs, as in a shared
   project, also when this person has been typing. The text stays editable.
 
@@ -489,6 +492,8 @@ is not live, a local project, a drawing and a diagram show none of it.
   scrolls.
 - **A passage of the person's that is not in the note** is a word on the state's
   button, and in the same panel with both versions: Use mine, Copy, Leave it out.
+  Where live editing was switched off there is no state, and "1 left out" opens the
+  panel.
 - **What stops the person** is a card over the top right of the note, so no line
   moves: they may only read now, the project was archived, the note was deleted,
   it or its project is full, this browser cannot keep text, or live editing was switched off.

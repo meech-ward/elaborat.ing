@@ -490,6 +490,55 @@ test("a passage of the person's that is not in the note stays until they choose,
   await expect(word(page)).toHaveText("Live")
 })
 
+test("a passage that waits when live editing is switched off waits on after a reload, and goes in or out as they choose", { tag: "@mobile-parity" }, async ({ page }) => {
+  const note = await liveProject(page)
+  await openNote(page, note)
+  await isHere(note)
+  note.fake.offline = true
+  await caretAfter(page, "First paragraph.")
+  await page.keyboard.press("Shift+Home")
+  await page.keyboard.type("One, by me.")
+  await caretAfter(page, "Third paragraph.")
+  await page.keyboard.press("Shift+Home")
+  await page.keyboard.type("Three, by me.")
+  await expect(word(page)).toHaveText("Offline", { timeout: 20_000 })
+  for (;;) {
+    const { content, version } = note.fake.server.projects.get(note.id)!.files.get(note.path)!
+    const theirs = content.replace("First paragraph.", "One, by someone else.").replace("Third paragraph.", "Three, by someone else.")
+    const saved = await note.fake.server.remote(somebodyElse.id).saveFiles(note.id, crypto.randomUUID(), [{ op: "put", path: note.path, content: theirs, base_version: version }])
+    if (saved.status !== "conflict") break
+  }
+  note.fake.live.enabled = false
+  note.fake.offline = false
+  await page.evaluate(() => window.dispatchEvent(new Event("online")))
+  await expect(page.locator('[data-live-notice="off"]')).toBeVisible({ timeout: 30_000 })
+  await expect(source(page)).toContainText("One, by someone else.")
+  await expect(changes(page)).toHaveAccessibleName("2 passages of yours are not in the note")
+  await page.reload()
+  await expect(source(page)).toContainText("One, by someone else.", { timeout: 30_000 })
+  await expect(changes(page)).toHaveAccessibleName("2 passages of yours are not in the note", { timeout: 30_000 })
+  if (phone(page)) await expect(page.locator('[data-slot="phone-header"]:visible')).toContainText("note.md")
+  await openChanges(page)
+  const kept = panel(page).locator("[data-live-kept]")
+  await expect(kept).toHaveCount(2)
+  await noViolations(page, phone(page) ? '[role="dialog"]' : "aside")
+  await kept.filter({ hasText: "One, by me" }).getByRole("button", { name: "Use mine" }).click()
+  await expect(kept).toHaveCount(1)
+  await kept.getByRole("button", { name: "Leave it out" }).click()
+  await expect(kept).toHaveCount(0)
+  if (phone(page)) await page.keyboard.press("Escape")
+  await expect(source(page)).toContainText("One, by me")
+  await expect(source(page)).not.toContainText("One, by someone else")
+  await expect(source(page)).toContainText("Three, by someone else.")
+  // An ordinary note now: their choice is an edit like any other, until they save it.
+  expect(savedText(note)).toContain("One, by someone else.")
+  await page.getByRole("button", { name: /^Save(, unsaved changes)?$/ }).click()
+  await expect.poll(() => savedText(note), { timeout: 15_000 }).toContain("One, by me")
+  await page.reload()
+  await expect(source(page)).toContainText("One, by me", { timeout: 30_000 })
+  await expect(changes(page)).toHaveCount(0)
+})
+
 test("what stops the person is said once, over the note, and no line of it moves", async ({ page }) => {
   const note = await liveProject(page, { role: "editor" })
   await openNote(page, note)
