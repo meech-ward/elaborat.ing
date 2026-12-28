@@ -589,9 +589,20 @@ for (const view of ["Source", "Rendered"])
     const marks = (view === "Source" ? source(page) : rendered(page)).locator(".suggestion-highlight")
     await expect(marks.first()).toBeVisible()
     await marks.first().click()
+    const chosen = items(page).filter({ hasText: "agraph" }),
+      list = panel(page).getByRole("button", { name: "suggestions" })
+    await expect(chosen).toHaveAttribute("aria-current", "true")
+    await expect(list).toHaveAttribute("aria-expanded", "true")
+    await expect(chosen).not.toBeFocused()
+    await list.click()
+    await expect(list).toHaveAttribute("aria-expanded", "false")
+    await page.waitForTimeout(700)
+    // The list opens above the text: not between the two clicks of a double click, which would hit another line.
+    const words = (await marks.first().boundingBox())!
+    await page.mouse.dblclick(words.x + words.width / 2, words.y + words.height / 2, { delay: 40 })
     await page.keyboard.type("Y")
     await expect.poll(() => shared(note)).toMatch(/Third .*Y/)
-    await expect(items(page).filter({ hasText: "agraph" })).toHaveAttribute("aria-current", "true")
+    await expect(list).toHaveAttribute("aria-expanded", "true")
     await other.close()
   })
 

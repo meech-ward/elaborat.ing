@@ -30,6 +30,9 @@ export type LiveSuggestionsPanelProps = {
 
 const plural = (count: number) => (count === 1 ? "1 suggestion" : `${count} suggestions`)
 
+/** The list opens above the text and moves it down: only when a click cannot become a double click any more. */
+const AFTER_CLICKS = 500
+
 /** The open suggestions on a live note: all of them while this person suggests, and a line with their number while they write. */
 export function LiveSuggestionsPanel({ shown, canDecide, readOnly, chosen, onAccept, onDecline, onRestore, onReveal, onStop, onDismiss, onCopy }: LiveSuggestionsPanelProps) {
   const { suggestions, displaced, inOthers, suggesting, waiting, deciding, record, kept, safe, busy, message, offline } = shown
@@ -37,8 +40,10 @@ export function LiveSuggestionsPanel({ shown, canDecide, readOnly, chosen, onAcc
   const [turn, setTurn] = useState(chosen?.turn ?? 0)
   if (chosen && chosen.turn !== turn) {
     setTurn(chosen.turn)
-    setOpen(true)
+    if (chosen.focus) setOpen(true)
   }
+  const [before] = useState(turn)
+  const [openedAt, setOpenedAt] = useState(turn)
   const listed = open ?? suggesting
   const heading = useRef<HTMLHeadingElement>(null)
   const list = useRef<HTMLDivElement>(null)
@@ -54,11 +59,19 @@ export function LiveSuggestionsPanel({ shown, canDecide, readOnly, chosen, onAcc
   const chosenId = chosen?.id,
     toItem = chosen?.focus
   useEffect(() => {
+    if (turn === before || toItem) return
+    const timer = setTimeout(() => {
+      setOpen(true)
+      setOpenedAt(turn)
+    }, AFTER_CLICKS)
+    return () => clearTimeout(timer)
+  }, [before, toItem, turn])
+  useEffect(() => {
     if (!chosenId || !turn) return
     const item = list.current?.querySelector<HTMLElement>(`[data-suggestion="${CSS.escape(chosenId)}"]`)
     item?.scrollIntoView({ block: "nearest" })
     if (toItem) item?.focus({ preventScroll: true })
-  }, [chosenId, toItem, turn])
+  }, [chosenId, openedAt, toItem, turn])
 
   if (!suggesting && !count && !message) return null
   const decide = (then: Decide, id: string | null) => {
