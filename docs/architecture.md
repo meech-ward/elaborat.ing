@@ -486,7 +486,9 @@ the local transaction rechecks that copies are clean before writing. Identical
 content is already current and creates no misleading restore. Images reuse
 their immutable asset after caching verified bytes. A D2 source restore
 regenerates its canvas with the current layout and freehand additions, and
-saves source, canvas and sidecar atomically.
+saves source, canvas and sidecar atomically. In a project with live editing a
+note is restored by the server instead, in the text as it is by then
+([Bringing back older text](live-notes.md#bringing-back-older-text)).
 
 The project menu's Deleted files view pages deletion records under the same
 project read policy. Each record opens the history of that specific file ID,
@@ -763,7 +765,9 @@ a file the agent moved back to its previous path (a move, with the old text
 when the agent changed that too), only over
 the agent's version: it waits until this device has that version, stops once
 the file changed again, and a change on the server not yet on the device
-stops at the usual conflict. The view is
+stops at the usual conflict. In a project with live editing the server undoes a
+change of a note's text, also after others typed
+([Bringing back older text](live-notes.md#bringing-back-older-text)). The view is
 a chunk of its own; the button and its count are not.
 
 **Decision:** agents archive, people delete. Archive and unarchive are available

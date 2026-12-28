@@ -821,6 +821,14 @@ See the scope for exact evidence and remaining host-specific checks.
 - "Accepted suggestions" in the version history names who accepted them, not who
   wrote the words. `note_review_decisions` has the suggestions, and the review
   their authors, so a version could name both.
+- The version history shows the versions there were when it was opened, and the
+  newest ones after a Restore. While people type, versions they make meanwhile are
+  not in it until it is opened again. It could say that there are newer ones.
+- When the version history is closed while a version is still being restored in a
+  live note, and that is then refused, nothing says so.
+- "Agent changes" does not know that a change in a live note was undone already:
+  opened again, it offers Revert, which answers that the note does not have the
+  change any more.
 - On a phone the full UTC time in the version history puts what made a version on
   a second line. A shorter time in the list, with the full one inside, would fit.
 - Two browser tests fail some of the time in Chromium, also run alone (December
