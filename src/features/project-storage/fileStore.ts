@@ -170,7 +170,7 @@ export class ProjectFileStore {
   private listeners = new Set<(change: FileStoreChange) => void>()
   private draftQueue: Promise<void> = Promise.resolve()
   /** Drafts waiting for the next write, by path (the latest text wins). */
-  private queuedDrafts = new Map<string, { path: string; content: string; baseRevision: string | null }>()
+  private queuedDrafts = new Map<string, { path: string; content: string | null; baseRevision: string | null }>()
   /** The write that will take `queuedDrafts`, until it starts. */
   private nextDraftWrite: Promise<void> | null = null
   private draftFailure: unknown = null
@@ -688,7 +688,7 @@ export class ProjectFileStore {
    * and it carries the latest text of every file. The promise settles once
    * this call's text (or a newer one) is written.
    */
-  persistDrafts(entries: Array<{ path: string; content: string; baseRevision: string | null }>): Promise<void> {
+  persistDrafts(entries: Array<{ path: string; content: string | null; baseRevision: string | null }>): Promise<void> {
     for (const entry of entries) this.queuedDrafts.set(entry.path, entry)
     if (!this.nextDraftWrite) {
       const write = this.draftQueue.then(() => {
@@ -817,10 +817,10 @@ export class ProjectFileStore {
     throw new FileStoreError("This project changed while discarding its draft. Try again.")
   }
 
-  private async writeDrafts(entries: Array<{ path: string; content: string; baseRevision: string | null }>) {
+  private async writeDrafts(entries: Array<{ path: string; content: string | null; baseRevision: string | null }>) {
     for (const entry of entries) {
       checkPath(entry.path)
-      checkSize(entry.path, entry.content)
+      if (entry.content !== null) checkSize(entry.path, entry.content)
     }
     // Typing replaces a draft's text many times; only a draft that starts or
     // ends, or a new file, changes what a file list shows.
@@ -830,8 +830,8 @@ export class ProjectFileStore {
       for (const entry of entries) {
         const file = await tx.getFile(this.projectId, entry.path)
         if (file?.kind === "image") throw new FileStoreError(`${entry.path} is an image and cannot be edited as text.`)
-        if (file && file.content === entry.content) {
-          if (file.draft) {
+        if (entry.content === null || (file && file.content === entry.content)) {
+          if (file?.draft) {
             await tx.putFile({ ...file, draft: null })
             textOnly = false
           }

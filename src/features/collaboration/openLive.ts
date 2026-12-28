@@ -22,6 +22,8 @@ const SAVED_AFTER = 1_000
 const LATE_AFTER = 4_000
 /** An open copy of a note counts for 45 seconds on the server. */
 const HERE_EVERY = 30_000
+/** How often the note is asked for while no signal can arrive, such as in a network that lets no web sockets through. */
+const ASK_EVERY = 5_000
 /** It shows someone as writing for 8 seconds after it was told so. */
 const WRITING_EVERY = 5_000
 
@@ -135,7 +137,14 @@ class Binding implements LiveBinding {
     this.connection = new LiveConnection(session, remote)
     this.value = this.look()
     this.people = new People(userId, () => this.who(remote.presence(this.peer)))
-    const here = setInterval(() => this.here(), HERE_EVERY)
+    const here = setInterval(() => {
+      this.here()
+      // A connection that is gone can look open for most of a minute.
+      if (navigator.onLine) this.connection.refresh()
+    }, HERE_EVERY)
+    const ask = setInterval(() => {
+      if (navigator.onLine && !remote.joined) this.connection.refresh()
+    }, ASK_EVERY)
     this.stops = [
       this.connection.subscribe(() => this.changed()),
       remote.subscribePresence(() => this.who(remote.presence(this.peer))),
@@ -149,6 +158,7 @@ class Binding implements LiveBinding {
       }),
       () => this.people.dispose(),
       () => clearInterval(here),
+      () => clearInterval(ask),
       () => clearTimeout(this.quiet),
     ]
     this.here()

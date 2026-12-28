@@ -86,7 +86,7 @@ type SuggestController = monaco.editor.IEditorContribution & {
   model: {
     /** 0 while there is no list and none is being made. */
     state: number;
-    onDidSuggest: monaco.IEvent<{ completionModel: { items: readonly unknown[] } }>;
+    onDidSuggest: monaco.IEvent<{ completionModel: { items: readonly { completion: monaco.languages.CompletionItem }[] } }>;
     onDidCancel: monaco.IEvent<{ retrigger: boolean }>;
   };
   widget: { value: { getFocusedItem(): { item: { completion: { label: string | { label: string } } } } | undefined; selectNext(): boolean } };
@@ -98,7 +98,7 @@ function suggesting(editor: monaco.editor.IStandaloneCodeEditor, composition: Re
   const model = suggestions(editor)?.model;
   const listeners = model && [
     model.onDidSuggest(({ completionModel }) => {
-      if (completionModel.items.length) composition.active();
+      if (completionModel.items.some(({ completion }) => completion.kind !== monaco.languages.CompletionItemKind.Text)) composition.active();
     }),
     model.onDidCancel(({ retrigger }) => {
       if (!retrigger && !composed()) composition.ended();

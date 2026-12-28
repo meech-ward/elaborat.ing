@@ -377,12 +377,24 @@ test("a viewer follows what others type and writes nothing, and never makes a no
   await open(page, note, "Rendered")
   await page.waitForTimeout(1500)
   expect(note.fake.live.note(note.id, note.path).room).toBeNull()
+  // Nobody had typed in it when they opened it: they see it all the same, without a reload.
   await theyType(note, "Third", "Live. ")
+  await expect(rendered(page)).toContainText("Live. Third paragraph.", { timeout: 30_000 })
   await page.reload()
   await expect(rendered(page)).toContainText("Live. Third paragraph.", { timeout: 30_000 })
   await theyType(note, "Second", "More. ")
   await expect(rendered(page)).toContainText("More. Second paragraph.", { timeout: 10_000 })
   expect(note.fake.requests.some((request) => /save_files|save_live_note$/.test(request.url()))).toBe(false)
+})
+
+test("in a network that lets no signals through, what others type still comes within seconds", async ({ page }) => {
+  const note = await project(page)
+  // The later handler counts: no connection is ever made.
+  await page.routeWebSocket(/\/realtime\/v1\/websocket/, (socket) => void socket.close())
+  await open(page, note)
+  await isLive(note)
+  await theyType(note, "Third", "Unheard. ")
+  await expect(source(page)).toContainText("Unheard. Third paragraph.", { timeout: 15_000 })
 })
 
 test("a version saved outside comes in place, beside what is typed", async ({ page }) => {

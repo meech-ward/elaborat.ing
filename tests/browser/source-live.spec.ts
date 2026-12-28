@@ -387,4 +387,16 @@ test.describe("the code editor's own tools", () => {
     await expect(rows).toHaveCount(0)
     expect(await settled(page)).toMatch(/^Above\.\n\n# Plan\n\n<[A-Z]\w+/)
   })
+
+  test("a list of the note's own words, which opens by itself, holds nobody up", async ({ page }) => {
+    await open(page, "code", "# Plan\n\nparagraph parasol\n\n\n\nEnd\n")
+    await place(page, "parasol\n\n")
+    await page.keyboard.type("para")
+    const list = page.locator(".suggest-widget.visible")
+    await expect(list).toBeVisible()
+    await live(page, (note) => note.before("# Plan", "Above.\n\n"))
+    await expect.poll(() => text(page), { timeout: 1500 }).toContain("Above.")
+    await page.keyboard.type("de")
+    expect(await settled(page)).toBe("Above.\n\n# Plan\n\nparagraph parasol\n\nparade\n\nEnd\n")
+  })
 })

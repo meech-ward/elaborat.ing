@@ -13,7 +13,7 @@ async function world() {
     live = new FakeLiveServer(server),
     projectId = crypto.randomUUID(),
     ada = crypto.randomUUID(),
-    net = { online: true, status: 0 }
+    net = { online: true, status: 0, body: "<html>" }
   server.names.set(ada, "Ada")
   const files = server.remote(ada)
   await files.createProject(projectId, "Notes")
@@ -21,7 +21,7 @@ async function world() {
   live.enabled = true
   const fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     if (!net.online) throw new TypeError("Failed to fetch")
-    if (net.status) return new Response("<html>", { status: net.status })
+    if (net.status) return new Response(net.body, { status: net.status })
     const { pathname } = new URL(input instanceof Request ? input.url : input),
       body = JSON.parse(String(init?.body)) as Record<string, unknown>,
       name = pathname.split("/").at(-1)!
@@ -94,6 +94,9 @@ test("every refusal and failure has its own code", async () => {
   expect([await codeOf(remote.read()), await codeOf(remote.open())]).toEqual(["failed", "failed"])
   net.status = 401
   expect([await codeOf(remote.read()), await codeOf(remote.open())]).toEqual(["network", "network"])
+  // With a token that ran out the database answers as it does to a stranger. That is not a lost membership.
+  net.body = JSON.stringify({ code: "42501", message: "permission denied for function read_live_note" })
+  expect([await codeOf(remote.read()), await codeOf(remote.save()), await codeOf(remote.saved())]).toEqual(["network", "network", "network"])
   net.status = 0
   server.projects.get(projectId)!.files.delete("note.md")
   expect([await codeOf(remote.read()), await codeOf(remote.open()), await codeOf(remote.save())]).toEqual(["access", "access", "access"])

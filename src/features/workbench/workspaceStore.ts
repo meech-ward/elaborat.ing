@@ -43,7 +43,8 @@ export interface WorkspaceStore {
   createDirectory(path: string): Promise<{ path: string }>
   /** Apply moves and writes on this device as one save that syncs together. */
   save(changes: LocalChange[]): Promise<Array<{ path: string; revision: string; size: number }>>
-  persistDrafts(entries: Array<{ path: string; content: string; baseRevision: string | null }>): Promise<void>
+  /** Null takes a file's draft away, whatever its saved copy is by now. */
+  persistDrafts(entries: Array<{ path: string; content: string | null; baseRevision: string | null }>): Promise<void>
   flushLocalDrafts(): Promise<void>
   discardLocalDraft(path: string): Promise<void>
   /** Rename a new file that was never saved: only the name it will be saved under changes. */

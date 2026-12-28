@@ -17,6 +17,8 @@ import { addOpenNote } from "./openVersions"
 /** How soon a note that could not go live tries again. */
 const AGAIN_FIRST = 5_000
 const AGAIN_MAX = 5 * 60_000
+/** How often someone who only reads asks whether the note is live yet. */
+const ASK_AGAIN = 10_000
 
 /** The same name for the same draft: a page that closes halfway adds it once. */
 function draftName(revision: string, text: string): string {
@@ -161,7 +163,11 @@ export function useLiveNote({ client, path, server, wanted, reads, store, openin
       await loadClient()
       const supabase = accountClient(accountOf(scope))
       if (!(await liveIsOn(scope, async () => (await askLive(supabase, projectId, fileId)).on)) || gone) return
-      if (reads && !(await askLive(supabase, projectId, fileId)).room) return
+      if (reads && !(await askLive(supabase, projectId, fileId)).room) {
+        // Nobody has typed in it yet. This person cannot start that, and nothing tells them when someone else does.
+        if (!gone) again = setTimeout(() => setAttempt((count) => count + 1), ASK_AGAIN)
+        return
+      }
       const { openLive } = await liveCode.load()
       while (latest.current.busy()) {
         await new Promise((resolve) => setTimeout(resolve, 50))
@@ -182,7 +188,8 @@ export function useLiveNote({ client, path, server, wanted, reads, store, openin
         // Edits made on an older version, which is not on this device any more: the person chooses first, as in the ordinary editor.
         if (file.draft && file.draftRevision !== undefined && file.draftRevision !== revision) return
         if (latest.current.base !== revision) return
-        const drop = () => client.persistDrafts([{ path, content: savedContent, baseRevision: revision }])
+        // Null, not the saved text: a version that came in meanwhile would make a draft of that.
+        const drop = () => client.persistDrafts([{ path, content: null, baseRevision: revision }])
         // The text on screen before anything was typed: the saved file, or what a live note had.
         const shown = opening.live && !store.tells() ? opening.content : savedContent
         let taken = shown

@@ -79,6 +79,8 @@ const CODES = new Set<string>([
 
 /** The database's own codes, for the functions the app calls directly. */
 function databaseCode(code: string, status: number): LiveCode | "network" {
+  // A sign-in about to be renewed. The database then answers as it does to a stranger, with 42501.
+  if (status === 401) return "network"
   if (code === "42501") return "access"
   if (code === "55000") return "archived"
   if (code === "54000") return "limit"
@@ -86,8 +88,7 @@ function databaseCode(code: string, status: number): LiveCode | "network" {
   if (code === "22023") return "invalid"
   // A server without these functions has no live editing.
   if (code === "PGRST202") return "off"
-  // No answer, or a session about to be renewed: ask again.
-  return status === 0 || status === 401 ? "network" : "failed"
+  return status === 0 ? "network" : "failed"
 }
 
 export class SupabaseLiveRemote implements LiveRemote, LiveServer, Versions<Writer> {
@@ -189,6 +190,10 @@ export class SupabaseLiveRemote implements LiveRemote, LiveServer, Versions<Writ
   /** Who is here, and with `activity`, that this copy of the note is. */
   async presence(peer: string, activity?: "viewing" | "editing" | "left"): Promise<LivePeer[]> {
     return Peers.parse(await (activity ? this.call("touch_live_note_presence", { peer_id: peer, activity }) : this.call("read_live_note_presence")))
+  }
+  /** Signals arrive now. Without them, others' typing is seen only by asking. */
+  get joined(): boolean {
+    return this.channel?.state === "joined"
   }
   /** Also runs, with an empty signal, whenever the connection is made again: something may have been missed. */
   subscribe(changed: (signal: LiveSignal) => void): () => void {
