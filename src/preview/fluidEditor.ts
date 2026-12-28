@@ -389,7 +389,7 @@ function beforeFocusCheck(first: () => boolean) {
 }
 
 /** Commented text to mark, as document ranges; `active` is the thread open in the panel. */
-export type CommentMarkRange = { id: string; from: number; to: number; active: boolean };
+export type CommentMarkRange = { id: string; from: number; to: number; active: boolean; suggestion?: string };
 
 /** Marks words that someone else just wrote, for a moment. The marks move with edits. */
 const outsideKey = new PluginKey<DecorationSet>("outside-changes");
@@ -432,6 +432,7 @@ function commentMarksPlugin() {
         const to = clamp(doc, mark.to);
         if (from >= to) return [];
         const classes = mark.active ? "comment-highlight comment-highlight-active" : "comment-highlight";
+        if (mark.suggestion) return [Decoration.inline(from, to, { class: "suggestion-highlight", title: mark.suggestion, "data-comment-thread": mark.id })];
         return [Decoration.inline(from, to, { class: classes, "data-comment-thread": mark.id })];
       }),
       ...(flash && clamp(doc, flash.from) < clamp(doc, flash.to)

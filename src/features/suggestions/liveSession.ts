@@ -5,6 +5,7 @@ import {
   acceptedForm,
   authorOf,
   difference,
+  inOthers,
   items,
   same,
   shownReview,
@@ -12,6 +13,7 @@ import {
   settle,
   storedReview,
   type Decided,
+  type InOthers,
   type Item,
   type Local,
   type ReviewRow,
@@ -50,6 +52,8 @@ export type LiveReviewSnapshot = Local & {
   suggesting: boolean
   record: ReviewRow | null
   waiting: ReadonlySet<string>
+  /** This person's own words in suggestions of others, which they may not change. */
+  inOthers: readonly InOthers[]
   /** Accepted or declined here, and the server has not said yet what came of it. It is asked again when it can be, also after a reload. */
   deciding: ReadonlyMap<string, Choice["action"]>
   busy: boolean
@@ -136,6 +140,7 @@ export class LiveReviewSession {
       suggesting: this.suggesting,
       record: this.record,
       waiting: new Set(this.waiting),
+      inOthers: this.canDecide ? [] : inOthers(this.record, this.seen, this.local, this.userId),
       deciding: new Map(this.choices.flatMap(({ action, items }) => items.map(({ id }) => [id, action] as const))),
       busy: this.busy,
       error: this.error ?? this.refused,
@@ -440,6 +445,35 @@ export class LiveReviewSession {
     if (!chosen.length) return Promise.resolve()
     const choice = this.choose("reject", chosen)
     return this.inTurn(() => this.carryOut(choice)).then(() => this.later())
+  }
+  /** Take this person's own words out of someone else's suggestion, which is then here as it is stored. */
+  restore(id: string) {
+    const own = this.current.inOthers.find((one) => one.id === id)
+    if (!own) return
+    this.waiting.delete(id)
+    this.typing = null
+    this.error = this.refused = null
+    this.asStored([id, ...own.of.map((item) => item.id)])
+    this.later()
+  }
+  /** Shows these suggestions as they are stored again, whatever was typed in them or over them here. */
+  private asStored(ids: readonly string[]) {
+    const { record, local } = this
+    if (record?.status !== "open") return
+    const here = items(local),
+      stored = items({ suggestions: record.payload.suggestions, displaced: record.displaced }),
+      sent = new Map(this.seen)
+    for (const id of ids) {
+      const item = here.get(id),
+        was = stored.get(id)
+      this.holds.delete(id)
+      if (!was) continue
+      this.seen.set(id, was)
+      if (item) sent.set(id, item)
+      else sent.delete(id)
+    }
+    this.show(shownReview(record, local.base, sent, local))
+    this.remember()
   }
   private async rejectNow({ items: chosen }: Choice): Promise<void> {
     const forms = new Map(chosen.map((item) => [item.id, item.forms])),

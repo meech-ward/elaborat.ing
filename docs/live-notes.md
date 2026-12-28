@@ -12,15 +12,14 @@ version check they always had.
 | --- | --- |
 | Database: rooms, the switch, the job, presence | Built. Live editing is off until one row turns it on |
 | Version history: one stretch of typing is one version | Built. The version history names stretches, restores and accepted suggestions |
-| Suggestions that follow a note people edit | Built in the database, the function and the client library. **The app does not use it** |
+| Suggestions that follow a note people edit | Built in the database, the function, the client library and the note editor. Tested in the browser against the stand-in server |
 | `live-notes` Edge Function | Built. Answers `off` while live editing is off |
 | Agent tools: `edit_note`, and saves that keep what others type | Built. `edit_note` works on the saved file while live editing is off |
 | Project sync: a save from this device that meets typed text | Built. Does nothing special while live editing is off |
-| Browser client library (`src/features/collaboration/`, `src/features/suggestions/live*.ts`) | Built and tested. The editor uses the first folder, and does not use live suggestions yet |
+| Browser client library (`src/features/collaboration/`, `src/features/suggestions/live*.ts`) | Built and tested. The note editor uses both |
 | The note editor on live text, in Source, Split, Rendered and embedded notes | Built and tested in the browser against the stand-in server. Used only where live editing is on |
 | What people see: how the note is saved and the choice of it, who is here, what changed since they last looked, what stops them | Built and tested in the browser against the stand-in server. Shown only where live editing is on. See [What people see](#what-people-see) |
 | Images, Format, copies, exports, downloads, moves, the assistant, and text left on a device, on live text | Built and tested against the stand-in server |
-| Suggestions on live text | Not built. See [What comes next](#what-comes-next) |
 
 While live editing is off, every note is edited as before: drafts stay on the
 device until Save. The app asks once per project, and does nothing else.
@@ -235,7 +234,7 @@ and when. The editor must leave the channel when the person's role changes.
 
 ## Suggestions
 
-In the app a suggestion still belongs to the version it was made for, so accepting
+In an ordinary note a suggestion belongs to the version it was made for, so accepting
 it over text that others typed since is a conflict, as it is after any save. The
 refusal also undoes the version it had just made of that text, so the app then
 asks for the version by itself, and a reload shows what changed.
@@ -249,7 +248,7 @@ The database has what the live editor needs instead. The rules are at the top of
 | `accept_live_suggestions` | The service, for an editor, never an agent | The text, its version, the review and the decision, in one transaction or not at all |
 | `get_note_review` with `suggestion_ids` | Members | Also says what was decided about those |
 | `save_note_review` | Commenters | In a live note a review can be added to while its text is older than the note |
-| `decide_note_review` | Editors | In a live note a commenter can also decline a suggestion of their own |
+| `decide_note_review` | Editors | In a live note a commenter can also decline a suggestion of their own, and an agent cannot accept |
 
 `shared/suggestion-placement.ts` finds the places, in the function and in the app.
 
@@ -354,7 +353,8 @@ copies a file uses these:
 - `snapshot`, for a download, counts a private draft as an unsaved change, so the
   person is asked. Text on its way is in the download.
 - Leaving, deleting and downloading a deleted project count such text as changes
-  that are only on this device.
+  that are only on this device. Leaving also names the notes with suggestions that
+  were not sent (`unsentHere`): opening such a note sends them.
 
 `listEntries` is quick and tells only of text that waits. The others read every
 journal of the project (`wholeTexts`), because for them all text counts that has not
@@ -437,6 +437,9 @@ is not live, a local project, a drawing and a diagram show none of it.
   (`draft` in `LiveShown`). What was typed in Live, or saved while the network was
   gone, is on its way whatever is chosen next, and Discard draft leaves it. What
   was typed in private and taken out again never leaves the device.
+  While someone suggests, the button says "Suggesting" instead of "Live" or
+  "Saved", and for someone who can comment "Comment only" instead of "View only"
+  (`headerWords`). What stops them or waits for them still comes first.
 - **Save** is not in the header of a note that is saved as it is typed. It is there
   with a private draft, or when a file embedded in the note is not saved. ⌘S and
   the file's menu always work.
@@ -480,6 +483,65 @@ then says who is writing and opens the list of changes.
 `tests/browser/live-modes.spec.ts` checks all of this with a second person and an
 agent.
 
+## Suggesting in a live note
+
+`useLiveReview.ts` opens the note's review once its text is live, with code of
+its own (`openLiveReview.ts`), which nothing loads before. The ordinary review
+(`docs/note-suggestions.md`) stands aside for that long. Both work on the same
+review in the project, so it goes on where the other left it.
+
+- **Two texts.** While someone suggests, their Source, Split, Rendered and phone
+  editors show the note with everyone's suggestions in it (`proposalStore.ts`, a
+  `LiveTextStore` over the review). What they type is a suggestion. The note
+  itself goes on beside it, and what others write in it appears in place. Saves,
+  exports, embeds and comments stay with the note's own text. Undo takes back
+  only what this person suggested.
+- **Who suggests.** An editor chooses **Suggest changes** in the note's menu, and
+  goes back with **Back to writing**. Open suggestions stay for the others, and
+  nobody has to finish a review. For a commenter it starts by itself, and **Back
+  to reading** shows the note without them. A commenter in a note without live
+  text has the ordinary review until someone writes in the note.
+  An editor who opens a note with others' suggestions writes from the first
+  moment: the ordinary review does not come up while the note is about to go live.
+- **The panel** (`LiveSuggestionsPanel.tsx`) is a line with their number for
+  whoever writes, and a list for whoever suggests or opens it: who, when, the
+  words, **Accept**, **Decline** or **Take back**, **Show in note**. More than five
+  at once asks first. Without a connection a choice is kept and sent later. When
+  someone else decided first, it says who. Suggestions whose own words were
+  changed are listed apart, to copy or decline.
+- **What waits** is only on this device until it can be stored, and says so: a
+  suggestion on words, or right beside words, that are not saved yet (a private
+  draft waits for **Save**), one for words that another suggestion changes, and
+  one more than the 256 a note holds. Nobody can accept it before that. When the
+  note cannot go live, as for a commenter who reloads offline, a sentence says
+  that these are kept.
+- **In someone else's suggestion** a commenter can write too. The panel lists
+  theirs as it is, and the commenter's own words there apart, with **Take back**
+  (`inOthers` in `liveReview.ts`). They stay on this device, and are a suggestion
+  of the commenter's once the other one is accepted.
+- **In the text** suggested words have a green wash and a line under them, with
+  the person's name on hover. Removed words are struck through in the panel only.
+  Whoever writes sees the words a suggestion would replace marked the same way,
+  and nothing for one that only adds words.
+- **Comments** stay with their words while others change them (`followPlaces` in
+  `noteMarks.ts`), also when a sentence is written anew, for as long as the note is
+  open. The same words somewhere else do not take a comment over: one whose words
+  are gone is detached. Whoever opens the note later finds a comment by its stored
+  quote, so one whose words changed that much is detached there, or at the same
+  words elsewhere when they are short and stand between similar text. Comments
+  made while suggesting are on the note's own words
+  (`proposalPlaces.ts` finds them). On words that are only suggested the app says
+  that a comment cannot stay with them yet. On words of a private draft it says
+  that others cannot see those words until the note is saved.
+- **Import and export.** A review file, also one made from a Word document with
+  tracked changes, is placed in the note as it is now, or not at all when one of
+  its suggestions has no place or others are open. An export has the suggestions
+  with a place.
+
+An agent has no tool for suggestions, so it comments and edits. `accept` in the
+`live-notes` function, which the app uses here, refuses an agent, and so does
+`decide_note_review` for a live note.
+
 ## The client library
 
 | File | What it does |
@@ -506,6 +568,8 @@ Suggestions are in `src/features/suggestions/`:
 | `liveSession.ts` | One person's view of the note's review: it follows the text, stores what they suggest, accepts and declines |
 | `liveReview.ts` | How two states of a review are put together. No I/O |
 | `unsent.ts` | Suggestions, Accept and Decline that the server has not confirmed, in this browser |
+| `useLiveReview.ts`, `openLiveReview.ts` | The note editor's way to it, above. The second loads with live text and has names, times and import |
+| `proposalStore.ts`, `proposalPlaces.ts` | The note with its suggestions as a store the editors work with, and where a place in one text is in the other |
 | `liveRemote.ts` | The calls, and `liveReviewSource`, which ties a review to a live session |
 
 Accept and Decline survive a reload, a closed tab and being offline. Before one is
@@ -634,10 +698,9 @@ delivery, and phones. The first build's staging results do not count for this on
 
 ## What comes next
 
-1. In the editor: live suggestions.
-2. Checks on a hosted project with two computers, a phone and an agent, then
+1. Checks on a hosted project with two computers, a phone and an agent, then
    switching it on for some owners, then for everyone.
-3. When `unread` is 0 everywhere, the parts for the first build can be removed.
+2. When `unread` is 0 everywhere, the parts for the first build can be removed.
 
 References: [Yjs updates](https://docs.yjs.dev/api/document-updates),
 [Supabase Broadcast](https://supabase.com/docs/guides/realtime/broadcast).

@@ -58,7 +58,7 @@ export function notSaved(error: unknown): string {
   return "The server did not answer. Your changes are kept on this device and sent again soon."
 }
 
-function stateOf({ connection, refusal, canEdit, pending, sending, stored, mode }: LiveStatus, { stopped, ended }: LiveSession): LiveState {
+function stateOf({ connection, refusal, stopped, ended, canEdit, pending, sending, stored, mode }: LiveStatus): LiveState {
   if (stopped === "off") return "off"
   // Someone who left the project in another tab took its text from this device.
   if (!stored && !(stopped === "access" && !pending)) return "not-kept"
@@ -104,6 +104,7 @@ export async function openLive({ scope, projectId, fileId, saved, mode, fromBefo
 class Binding implements LiveBinding {
   readonly fileId: string
   readonly journal: string
+  readonly parts: LiveBinding["parts"]
   private readonly connection: LiveConnection
   private current: LiveStore | null = null
   private value: LiveShown
@@ -130,6 +131,7 @@ class Binding implements LiveBinding {
   ) {
     this.fileId = remote.fileId
     this.journal = disk.key
+    this.parts = { session, remote }
     this.connection = new LiveConnection(session, remote)
     this.value = this.look()
     this.people = new People(userId, () => this.who(remote.presence(this.peer)))
@@ -176,7 +178,7 @@ class Binding implements LiveBinding {
   private look(): LiveShown {
     const status = this.connection.snapshot(),
       { mode, pending, draft, incoming, kept } = status,
-      state = stateOf(status, this.session),
+      state = stateOf(status),
       { waitingSince } = this.connection
     const late = waitingSince !== null && Date.now() - waitingSince >= LATE_AFTER
     return {

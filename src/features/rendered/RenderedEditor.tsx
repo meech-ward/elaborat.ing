@@ -132,6 +132,8 @@ export type RenderedEditorProps = {
   externalFrame?: Window;
   externalFrameScriptUrl?: string;
   documentEmbedHost?: DocumentEmbedHost;
+  /** Said in place of an embedded document while there is no `documentEmbedHost`. */
+  documentEmbedsOff?: string;
   /** Root-to-current file chain, used to stop cycles before any file is read. */
   embeddedAncestors?: readonly string[];
   onContentHeight?: (height: number) => void;
@@ -482,6 +484,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     externalFrame,
     externalFrameScriptUrl,
     documentEmbedHost,
+    documentEmbedsOff,
     embeddedAncestors,
     onContentHeight,
     bottomInset = 0,
@@ -699,11 +702,11 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   const latestDocument = useRef(document);
   const embedContext = useRef({session,revision:document.revision,text:document.text,format:document.format,active:renderingNeeded,
     owner:externalFrame ?? null as Window | null,path:documentPath,ancestors:embeddedAncestors ?? [documentPath],
-    host:documentEmbedHost,frameScriptUrl:externalFrameScriptUrl,referencesKey:undefined as string | undefined});
+    host:documentEmbedHost,noHost:documentEmbedsOff,frameScriptUrl:externalFrameScriptUrl,referencesKey:undefined as string | undefined});
   useLayoutEffect(() => {
     embedContext.current = {session,revision:document.revision,text:document.text,format:document.format,active:renderingNeeded,
       owner:externalFrame ?? frameRef.current?.contentWindow ?? null,path:documentPath,ancestors:embeddedAncestors ?? [documentPath],
-      host:documentEmbedHost,frameScriptUrl:externalFrame ? externalFrameScriptUrl : frameDoc.hosted && pageUrl ? new URL('frame.js',pageUrl).href : undefined,
+      host:documentEmbedHost,noHost:documentEmbedsOff,frameScriptUrl:externalFrame ? externalFrameScriptUrl : frameDoc.hosted && pageUrl ? new URL('frame.js',pageUrl).href : undefined,
       referencesKey:exposed?.text === document.text ? exposed.runtimeKey : undefined};
   });
   useLayoutEffect(() => {
@@ -1437,7 +1440,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     if (!port) return;
     const marks = commentMarks.flatMap((mark) => {
       const range = fluidRangeForSource(exposed, mark.from, mark.to);
-      return range ? [{ id: mark.id, from: range.from, to: range.to, active: mark.active }] : [];
+      return range ? [{ id: mark.id, from: range.from, to: range.to, active: mark.active, ...(mark.suggestion && { suggestion: mark.suggestion.slice(0, 400) }) }] : [];
     }).slice(0, 1000);
     const key = JSON.stringify([commentReports, marks]);
     const sent = marksSent.current;

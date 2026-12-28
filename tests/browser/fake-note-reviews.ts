@@ -38,6 +38,25 @@ export class FakeNoteReviews {
     return [...this.projects.values()].flatMap((project) => project.decisions)
   }
 
+  /** `note_review_decisions` as the Data API answers who decided about a suggestion first, and when one was made. */
+  decisionRows(user: string, params: URLSearchParams): unknown[] {
+    const asked = (name: string) => params.get(name)?.replace(/^(?:eq|cs)\./, ""),
+      review = asked("review_id"),
+      projects = [...this.projects].filter(([id]) => {
+        const project = this.server.projects.get(id)
+        return project && this.server.role(user, project) && (!params.has("project_id") || asked("project_id") === id)
+      })
+    if (review) {
+      const [{ id }] = (JSON.parse(asked("result")!) as { review: { payload: { suggestions: { id: string }[] } } }).review.payload.suggestions
+      return projects.flatMap(([, { saves }]) => saves.filter((save) => save.reviewId === review && save.ids.includes(id))).slice(0, 1).map(({ at }) => ({ created_at: at }))
+    }
+    const [{ id }] = JSON.parse(asked("selected")!) as { id: string }[]
+    return projects
+      .flatMap(([, { decisions }]) => decisions.filter(({ selected }) => selected.some((item) => item.id === id)))
+      .slice(-1)
+      .map(({ actor, decision }) => ({ actor_id: actor, action: decision }))
+  }
+
   /** One project's reviews. */
   private of(id: string): ReviewRules {
     const { server } = this
@@ -57,7 +76,12 @@ export class FakeNoteReviews {
         return found && { id: found.id, path: found.path, version: found.version, content: found.content, kind: found.kind ?? "text" }
       },
       room: (fileId) => (file(fileId) ? liveNotesFor(server).find(id, fileId) : null),
-      revise: () => void project()!.revision++,
+      revise: () => {
+        const { revision } = Object.assign(project()!, { revision: project()!.revision + 1 }),
+          live = liveNotesFor(server)
+        // The ordinary editor's tests signal by themselves when they want to.
+        if (live.enabled) setTimeout(() => live.pages.forEach((page) => page.signal(id, revision)))
+      },
       put: (user, mutation, path, base, content) =>
         server.saveFor(user, id, mutation, [{ op: "put", path, base_version: base, content }]).status === "saved",
     })

@@ -192,6 +192,8 @@ export class FakeNoteReviews {
   readonly records = new Map<string, FakeReview>()
   /** Oldest first. */
   readonly decisions: FakeReviewDecision[] = []
+  /** Each time a review was stored: which suggestions it had, and when. */
+  readonly saves: { reviewId: string; ids: string[]; at: string }[] = []
   private readonly receipts = new Map<string, { actor: string; request: string; result: unknown }>()
   private ticks = 0
   constructor(private readonly project: ReviewProject) {}
@@ -331,6 +333,7 @@ export class FakeNoteReviews {
         next = this.store(review, user, { payload, suggestion_authors })
       }
       this.project.revise()
+      this.saves.push({ reviewId: next.id, ids, at: next.updated_at })
       return { review: next }
     })
   }

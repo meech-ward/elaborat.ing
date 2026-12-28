@@ -10,6 +10,8 @@ import type { Merge, TextChange } from "../../../shared/text-merge";
 import type { Kept } from "./kept";
 import type { SyncMode } from "./journal";
 import type { Passage } from "./sinceLooked";
+import type { SupabaseLiveRemote } from "./remote";
+import type { LiveSession } from "./session";
 
 /** `remote` is anything this person did not just do here; `replace` is a whole new text, such as a restored version. */
 export type LiveOrigin = "remote" | "source" | "rendered" | "history" | "replace";
@@ -129,6 +131,8 @@ export type LiveBinding = {
   readonly fileId: string;
   /** The journal it keeps its text in on this device. */
   readonly journal: string;
+  /** What the suggestions on this note follow and are decided with (suggestions/openLiveReview.ts). */
+  readonly parts: { session: Pick<LiveSession, "text" | "pull" | "onText">; remote: Pick<SupabaseLiveRemote, "decide" | "save" | "saved"> };
   readonly shown: Slice<LiveShown>;
   /** Null when it cannot be read who is here. Apart from `shown`, so somebody else's typing renders no editor. */
   readonly people: Slice<readonly LivePerson[] | null>;

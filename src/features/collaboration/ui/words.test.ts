@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import type { LivePerson, LiveShown, LiveState } from "../binding"
 import type { Passage } from "../sinceLooked"
-import { changesWords, doing, liveWords, peopleHere, peopleNews, peopleWords, tellNews, trimmed, type Told } from "./words"
+import { changesWords, doing, headerWords, liveWords, peopleHere, peopleNews, peopleWords, tellNews, trimmed, type Told } from "./words"
 
 const shown = (more: Partial<LiveShown> = {}): LiveShown => ({ mode: "live", state: "saved", dirty: false, draft: false, fromBefore: false, waiting: false, kept: [], ...more })
 const passage = (short: string | null, more: Partial<Passage> = {}): Passage => ({
@@ -35,6 +35,22 @@ test("the button has one of a few words, and the sentence says what happens to t
   expect(liveWords(shown({ state: "offline" }), 1).word).toBe("Offline")
   expect(liveWords(shown({ state: "refused" })).sentence).toStartWith("This note is full, so")
   expect(liveWords(shown({ state: "refused", projectFull: true })).sentence).toStartWith("This project is full, so")
+})
+
+test("for someone who suggests, or can, the button says so, and what stops them still comes first", () => {
+  const word = (more: Partial<LiveShown>, who: { commenter: boolean; suggesting: boolean }, kept = 0) => headerWords(shown(more), kept, who).word
+  const reads = { commenter: true, suggesting: false },
+    suggests = { commenter: true, suggesting: true },
+    editor = { commenter: false, suggesting: true }
+  expect(word({ state: "view-only" }, reads)).toBe("Comment only")
+  expect(word({ state: "view-only" }, suggests)).toBe("Suggesting")
+  expect(word({}, editor)).toBe("Suggesting")
+  expect(word({ state: "saving" }, editor)).toBe("Suggesting")
+  // A private draft under it waits for a Save, and a passage that was left out for a choice.
+  expect(word({ mode: "manual", state: "private" }, editor)).toBe("Private draft")
+  expect(word({}, editor, 1)).toBe("1 left out")
+  for (const state of ["offline", "no-access", "archived", "refused"] as LiveState[]) expect(headerWords(shown({ state }), 0, suggests)).toEqual(liveWords(shown({ state })))
+  expect(headerWords(shown(), 0, { commenter: false, suggesting: false })).toEqual(liveWords(shown()))
 })
 
 test("no sentence uses the words of the code, or a long dash", () => {

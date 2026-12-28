@@ -1984,7 +1984,7 @@ function reportMarkers(): void {
   if (!activeSession || !fluidEditor || !commentMarks || fluidEditor.shownRevision !== commentMarks.revision) return;
   const lines: { ids: string[]; middle: number; active: boolean }[] = [];
   for (const mark of commentMarks.marks) {
-    if (mark.id === "draft") continue;
+    if (mark.id === "draft" || mark.suggestion) continue;
     const box = fluidEditor.view.dom.querySelector(`[data-comment-thread="${CSS.escape(mark.id)}"]`)?.getClientRects()[0];
     if (!box) continue;
     const middle = (box.top + box.bottom) / 2;

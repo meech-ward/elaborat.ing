@@ -19,7 +19,7 @@ import { downloadText } from "@/features/workbench/download"
 import type { LiveBinding, LiveShown } from "../binding"
 import { defaultMode, rememberDefault, rememberMode, syncModes, type SyncMode } from "../mode"
 import type { LiveControlProps, LiveHeaderNote } from "./header"
-import { keptWords, liveWords, peopleHere, type Tone } from "./words"
+import { headerWords, keptWords, peopleHere, type Tone } from "./words"
 
 const DOT: Record<Tone, string> = {
   ok: "bg-ok",
@@ -48,9 +48,9 @@ type Asking = "share" | "discard" | null
 
 /** The state on the tab line, which opens what it means and how the note is saved. */
 export function StateButton(props: LiveControlProps) {
-  const { note: { live }, saves } = props
+  const { note, note: { live }, saves } = props
   if (!live.shown) return null
-  const { word, tone } = liveWords(live.shown, live.kept.length)
+  const { word, tone } = headerWords(live.shown, live.kept.length, note)
   return (
     <StateMenu
       {...props}
@@ -79,9 +79,9 @@ export function StateButton(props: LiveControlProps) {
 
 /** On a phone the file's name and its state are one button. */
 export function PhoneTitle(props: LiveControlProps) {
-  const { live, path } = props.note
+  const { note, note: { live, path } } = props
   if (!live.shown) return null
-  const { word, tone } = liveWords(live.shown, live.kept.length)
+  const { word, tone } = headerWords(live.shown, live.kept.length, note)
   return (
     <StateMenu
       {...props}
@@ -228,7 +228,7 @@ function MenuBody({
     <>
       <DropdownMenuRadioGroup value={only && mode === "manual-live" ? "live" : mode} onValueChange={(next) => choose(next as SyncMode)}>
         <DropdownMenuLabel className="px-2.5 pt-1.5 pb-2 text-[13px] leading-snug font-normal tracking-normal text-foreground normal-case">
-          {(state === "view-only" && reads) || liveWords(shown, kept).sentence}
+          {(state === "view-only" && !note.commenter && reads) || headerWords(shown, kept, note).sentence}
           {people && <span className="block text-muted-foreground">{people}</span>}
         </DropdownMenuLabel>
         {modes.map(({ value, label, description }) => (

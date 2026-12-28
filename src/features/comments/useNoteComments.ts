@@ -1,7 +1,7 @@
 import { useCallback, useDeferredValue, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { NEEDS_CONNECTION, useCommentsUi, useFileThreads, useProjectComments } from "./context"
 import type { CommentFile, ThreadPlace } from "./controller"
-import { DRAFT_MARK, noteMarks, notePlaces, type CommentMark } from "./noteMarks"
+import { DRAFT_MARK, followPlaces, noteMarks, notePlaces, type CommentMark, type KnownPlaces } from "./noteMarks"
 import { MAX_QUOTE_LENGTH, sectionAnchor, textAnchor } from "./placement"
 
 /** What a view asks to comment on: a selection in the source, or the heading line holding `offset`. */
@@ -42,6 +42,7 @@ export function useNoteComments({
   server,
   active,
   text,
+  live = false,
   onReveal,
 }: {
   path: string
@@ -49,6 +50,8 @@ export function useNoteComments({
   server: { id: string; version: number } | null | undefined
   active: boolean
   text: string
+  /** Others write in this text at the same time: comments follow what they do to the words. */
+  live?: boolean
   onReveal: (mark: CommentMark, focus: boolean) => void
 }): NoteComments {
   const comments = useProjectComments()
@@ -74,7 +77,13 @@ export function useNoteComments({
   const placing = threads.length > 0 || request !== null
   const deferred = useDeferredValue(placing ? text : null)
   const source = placing ? (deferred ?? text) : text
-  const places = useMemo(() => notePlaces(threads, source), [threads, source])
+  const found = useMemo(() => notePlaces(threads, source), [threads, source])
+  const [known, setKnown] = useState<KnownPlaces & { found: typeof found }>({ found, source, threads, places: found })
+  let places: ReadonlyMap<string, ThreadPlace> = live ? known.places : found
+  if (live && known.found !== found) {
+    places = followPlaces(known, source, threads, found)
+    setKnown({ found, source, threads, places })
+  }
   const marks = useMemo(
     () => (threads.length === 0 && !request ? NO_MARKS : noteMarks(threads, places, ui.activeThreadId, request && { anchor: request.anchor, source })),
     [places, request, source, threads, ui.activeThreadId],

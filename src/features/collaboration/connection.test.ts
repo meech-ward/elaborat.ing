@@ -285,6 +285,35 @@ test("an archived project and a lost role are said once, and nothing is lost", a
   expect(bob.session.text()).toContain("Removed.")
   expect(db.room!.source).not.toContain("Removed.")
 })
+test("whoever watches hears that a refused editor may still read the note, and that a note they only read is no live one any more", async () => {
+  const { db, open, pass } = await world(),
+    ada = await open("ada", "a"),
+    bob = await open("bob", "b"),
+    eve = await open("eve", "e")
+  await ada.type("One.")
+  await pass(3_000)
+  let heard = bob.status()
+  bob.connection.subscribe(() => {
+    heard = bob.status()
+  })
+  db.roles.set("bob", "commenter")
+  await bob.type("Two.")
+  await pass(3_000)
+  // Typed, and refused: that does not say yet whether bob may read it.
+  expect(heard).toMatchObject({ stopped: "access", refusal: "access", canEdit: false, pending: true })
+  bob.connection.refresh()
+  await pass(100)
+  expect(heard).toMatchObject({ stopped: null, refusal: "access", canEdit: false, pending: true })
+  let ended = eve.status().ended
+  eve.connection.subscribe(() => {
+    ended = eve.status().ended
+  })
+  expect(ended).toBe(false)
+  db.room = null
+  eve.connection.refresh()
+  await pass(100)
+  expect(ended).toBe(true)
+})
 test("a viewer follows, never starts a room and never sees a failure", async () => {
   const { db, open, pass } = await world(),
     eve = await open("eve", "e")

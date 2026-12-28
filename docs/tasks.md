@@ -797,6 +797,24 @@ See the scope for exact evidence and remaining host-specific checks.
   choice, the passage is on screen until the page is loaded again, and not after.
 - When someone is taken out of a project, the project and the open live note each
   say so. One of them would do.
+- Suggestions in a live note: words a suggestion takes out are struck through in
+  the panel only, not in the text, and Rendered has no marker beside a line with a
+  suggestion. An agent has no tool to suggest, and `suggestion_authors` cannot
+  name an agent, so a person's agent would show as that person.
+  In the ordinary review `decide_note_review` still lets an agent of an editor
+  accept, on purpose since that review was built; in a live note it refuses.
+  The person's name is on a mark's hover only, and in the panel for the keyboard
+  and screen readers.
+- A commenter in a note that nobody has written in lately gets the ordinary review
+  instead of the live one, and has to choose **Suggest changes** there.
+- A comment on a short word (a TODO, a table's "open") whose word was changed can
+  be on the same word in another line for whoever opens the note later: they have
+  only its stored quote. While the note is open it stays where it was. Have the app
+  store the comment's new place once someone's screen has followed it, or ask more
+  of the text around a short quote (`anchoring.ts` and its copy for the functions).
+- `select * from note_review_decisions` by suggestion id has no index: the app asks
+  it once for each suggestion it has no time for, at most 30 at a time, and after
+  each Accept and Decline. Measure it on a project with a long history.
 - The version history says that an agent made an edit only in a note that was
   edited live, and not which agent: readers cannot select `agent_client_id`, and
   `list_file_authors` names the agent of the current version only.

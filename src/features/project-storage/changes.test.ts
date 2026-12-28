@@ -99,6 +99,16 @@ test("a version with only typing is quiet, unless a revision before it was not h
   expect(announced).toEqual([[4, true], [5, false], [6, true], [8, false], [10, true]])
 })
 
+test("a revision is quiet only when the server says so in so many words", () => {
+  const { client, channels } = realtime()
+  const announced: [number, boolean][] = []
+  new ProjectChanges(client, PROJECT, 0, (...signal) => announced.push(signal))
+  channels[0].deliver("changed", { revision: 1, quiet: true })
+  channels[0].deliver("changed", { revision: 2 })
+  channels[0].deliver("changed", { revision: 3, quiet: "yes" })
+  expect(announced).toEqual([[1, true], [2, false], [3, false]])
+})
+
 test("a revision the device already has, such as from its own save, is not announced", () => {
   const { client, channels } = realtime()
   const announced: number[] = []

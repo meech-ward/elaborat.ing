@@ -2,6 +2,7 @@ import { personName } from "@/features/auth/accountName"
 import type { ProjectDatabase } from "./database"
 import { isDirty, type LocalFile, type LocalProject, type Role } from "./model"
 import { forgetLiveText, letTextArrive, newestOf, wholeTexts } from "./openText"
+import { unsentHere } from "../suggestions/unsentHere"
 import { RemoteError, type MemberRole, type ProjectRemote, type RemoteInvitation, type RemoteProject } from "./remote"
 import { ProjectSync, type SyncOutcome } from "./sync"
 
@@ -482,15 +483,20 @@ export class ProjectLibrary {
   /**
    * Why leaving a project now would lose work on this device, or null: files
    * with changes the server does not have (saved but not synced, unsaved
-   * edits, or a conflict), named, or a new title still to send.
+   * edits, or a conflict), named, a new title still to send, or suggestions
+   * on a live note that were not sent.
    */
   async leaveProblem(projectId: string): Promise<string | null> {
     await letTextArrive(JSON.stringify([this.partition, projectId]))
     const [project, files] = await this.db.transaction(this.partition, "readonly", async (tx) => [await tx.getProject(projectId), await tx.listFiles(projectId)] as const)
     if (!project) return null
     const paths = (await this.unsent(projectId, files)).map((file) => file.path)
-    if (paths.length === 0 && project.pendingTitle === null) return null
     const title = project.pendingTitle ?? project.title
+    if (paths.length === 0 && project.pendingTitle === null) {
+      const suggested = files.flatMap((file) => (file.base && unsentHere(JSON.stringify([this.partition, projectId]), file.base.id) ? [file.path] : []))
+      if (!suggested.length) return null
+      return `Not left: ${title} has suggestions on this device that were not sent (${suggested.join(", ")}). Open ${suggested.length === 1 ? "that note" : "those notes"} while you are online first, so nothing is lost.`
+    }
     const what = paths.length > 0 ? paths.join(", ") : "its new title"
     return `Not left: ${title} has changes on this device that have not synced (${what}). Sync them first, so nothing is lost.`
   }

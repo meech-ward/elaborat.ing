@@ -9,6 +9,10 @@ export type LiveHeaderNote = {
   path: string
   /** Why this person can only read the project, or null. */
   reads: string | null
+  /** They can comment and suggest changes, and not write in the note itself. */
+  commenter: boolean
+  /** What they type now is a suggestion: their editors show the note with everyone's suggestions in it. */
+  suggesting: boolean
   /** Its tab is shown, or a note that has it in it. */
   onScreen: boolean
   text: () => string

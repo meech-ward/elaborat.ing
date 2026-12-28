@@ -16,8 +16,8 @@ import { z } from "zod/mini"
  * `SUBSCRIBED`, which happens on every join, including rejoins.
  */
 
-/** A signal's payload. Realtime adds a message `id`, which is not needed here. */
-const ChangeSignal = z.object({ revision: z.int().check(z.positive()), quiet: z.optional(z.boolean()) })
+/** A signal's payload. Realtime adds a message `id`, which is not needed here. `quiet`: nothing is new but typing in live notes. */
+const ChangeSignal = z.object({ revision: z.int().check(z.positive()), quiet: z.optional(z.unknown()) })
 
 export function projectChangesTopic(projectId: string): string {
   return `project:${projectId}`
@@ -63,7 +63,7 @@ export class ProjectChanges {
     const signal = ChangeSignal.safeParse(payload)
     if (!signal.success || signal.data.revision <= this.latest) return
     // A revision not heard of can hold more than typing, such as a picture the typed text shows.
-    const quiet = Boolean(signal.data.quiet) && signal.data.revision === this.latest + 1
+    const quiet = signal.data.quiet === true && signal.data.revision === this.latest + 1
     this.latest = signal.data.revision
     this.onNewer(signal.data.revision, quiet)
   }

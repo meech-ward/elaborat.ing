@@ -317,8 +317,8 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
     const ranges = (comments?.marks ?? []).flatMap(mark => {
       const from = displayOffset(source, mark.from), to = displayOffset(source, mark.to)
       if (from >= to || to > editor.state.doc.length) return []
-      return [Decoration.mark({ class: commentHighlightClass({ active: mark.active }),
-        attributes: mark.id === DRAFT_MARK ? {} : { "data-source-thread": mark.id, role: "button", tabindex: "0", "aria-label": `Open comment on ${source.slice(mark.from, mark.to).slice(0, 120)}` },
+      return [Decoration.mark({ class: mark.suggestion ? "suggestion-highlight" : commentHighlightClass({ active: mark.active }),
+        attributes: mark.suggestion ? { "data-source-thread": mark.id, role: "button", tabindex: "0", title: mark.suggestion, "aria-label": `${mark.suggestion}: ${source.slice(mark.from, mark.to).slice(0, 120)}` } : mark.id === DRAFT_MARK ? {} : { "data-source-thread": mark.id, role: "button", tabindex: "0", "aria-label": `Open comment on ${source.slice(mark.from, mark.to).slice(0, 120)}` },
       }).range(from, to)]
     })
     editor.dispatch({ effects: replaceMarks.of(Decoration.set(ranges, true)) })

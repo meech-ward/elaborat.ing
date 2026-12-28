@@ -59,6 +59,15 @@ export function liveWords({ mode, state, projectFull, dirty, draft, fromBefore, 
   }
 }
 
+/** The same where what someone types is a suggestion, or could be: the note's own state says nothing of that. */
+export function headerWords(shown: LiveShown, kept: number, { commenter, suggesting }: { commenter: boolean; suggesting: boolean }): Words {
+  const words = liveWords(shown, kept)
+  if (suggesting && !kept && (shown.state === "view-only" || shown.state === "saved" || shown.state === "saving"))
+    return { word: "Suggesting", sentence: "What you type is a suggestion. The note changes when someone accepts it.", tone: "ok" }
+  if (commenter && shown.state === "view-only") return { word: "Comment only", sentence: "You can comment on this note and suggest changes to it.", tone: "quiet" }
+  return words
+}
+
 const names = (people: readonly string[]) => (people.length > 2 ? `${people[0]} and ${people.length - 1} others` : people.join(" and "))
 
 /** "3 changes", and with room "Claude changed 3 passages". */
