@@ -260,6 +260,25 @@ describe("what waits to be shown", () => {
     expect(note.view.snapshot().incoming?.document.text).toBe("SBAOne two\nC")
   })
 
+  test("a burst of keys typed beside the view can be read at once and is told once, and an undo is told at once", async () => {
+    const note = open("One two\n|")
+    let told = 0
+    note.view.subscribe(() => void told++)
+    for (const key of "abc") note.store.edit([add(0, key)], { origin: "source" })
+    expect(note.view.snapshot().incoming?.document.text).toBe("cbaOne two\n")
+    expect(told).toBe(0)
+    await pause(20)
+    expect(told).toBe(1)
+    note.store.history("undo")
+    expect(told).toBe(2)
+    // Taking an offer tells of what was typed before it as well.
+    note.store.edit([add(0, "d")], { origin: "source" })
+    note.take()
+    expect(told).toBe(3)
+    await pause(20)
+    expect(told).toBe(3)
+  })
+
   test("an older offer can be taken, and the rest is offered again", async () => {
     const note = open("One two\n|")
     note.store.others([add(0, "A")])

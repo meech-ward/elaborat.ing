@@ -495,9 +495,10 @@ test("live editing is switched off while someone suggests: the note goes on, and
   note.fake.live.enabled = false
   await page.keyboard.type(" And more.")
   await page.evaluate(() => window.dispatchEvent(new Event("focus")))
-  await expect(page.getByText("Live editing was turned off.").first()).toBeAttached({ timeout: 30_000 })
-  // The ordinary review has what the project has, and the text is still the note's.
-  await expect(panel(page)).toContainText("Stored.", { timeout: 20_000 })
+  await expect(page.getByText("Live editing is off for now. Save as usual.").first()).toBeVisible({ timeout: 30_000 })
+  // The ordinary review has what the project has, also what was typed meanwhile, and the text is still the note's.
+  await expect(panel(page)).toContainText("Stored. And more.", { timeout: 20_000 })
+  expect(stored(note)).toEqual([["", " Stored. And more."]])
   expect(note.fake.server.content(note.id, note.path)).toBe(NOTE)
   await page.screenshot({ path: test.info().outputPath("off.png") })
 })

@@ -4,6 +4,7 @@ import type { SaveChange } from "../../src/features/project-storage/model.ts"
 import { fakeSupabase, person, session, somebodyElse } from "./fake-supabase.ts"
 import { expect, test, type Download, type Page } from "./fixtures.ts"
 import { address, caretAfter, file, fileList, fileMenu, isLive, liveProject, NOTE, openNote, save, shared, source, theyType, type LiveProject } from "./live-notes-support.ts"
+import { word } from "./live-support.ts"
 import { APP_URL } from "./urls.ts"
 
 // What was typed in a Live note and did not arrive, when the person goes: they
@@ -164,8 +165,9 @@ for (const where of ["right after closing the note", "with the note open in anot
 }
 
 test("nothing of a deleted account stays on the device, also while another tab types", async ({ page, appErrors }) => {
-  // What the other tab can say until it is signed out too.
+  // What the other tab can say until it is signed out too: the text it still holds is on this device no more.
   appErrors.expect("This project is not on this device")
+  appErrors.expect("This browser cannot keep your changes on this device")
   const project = await liveProject(page, { [PLAN]: NOTE })
   await openNote(page, project, PLAN)
   await isLive(project, PLAN)
@@ -202,14 +204,14 @@ test("a passage of this person's that is not in the note counts, when they leave
   await page.keyboard.press("End")
   await page.keyboard.press("Shift+Home")
   await page.keyboard.type("Written again, by me.")
-  await expect(page.getByText("You are offline. Your changes are kept on this device")).toBeVisible({ timeout: 20_000 })
+  await expect(word(page)).toHaveText("Offline", { timeout: 20_000 })
   const { fake, id } = project, remote = fake.server.remote(somebodyElse.id)
   const now = fake.server.projects.get(id)!.files.get(PLAN)!
   const change: SaveChange = { op: "put", path: PLAN, content: now.content.replace("Second paragraph.", "Written again, by someone else."), base_version: now.version }
   await remote.saveFiles(id, crypto.randomUUID(), [change])
   project.fake.offline = false
   await page.evaluate(() => window.dispatchEvent(new Event("online")))
-  await expect(page.getByText("Someone else changed a passage that you changed too.")).toBeVisible({ timeout: 20_000 })
+  await expect(word(page)).toHaveText("1 left out", { timeout: 20_000 })
   await allProjects(page)
   await projectAction(page, "Delete permanently")
   const dialog = page.getByRole("dialog", { name: "Delete Live notes permanently" })
@@ -231,9 +233,11 @@ test("a passage of this person's that is not in the note counts, when they leave
   await projectAction(page, "Leave project")
   await expect(page.getByRole("alert").filter({ hasText: "Not left:" })).toContainText(PLAN)
   expect(asked).toEqual([])
-  // Dismissed, nothing is in the way any more.
+  // Left out for good, nothing is in the way any more.
   await page.goto(address(project, PLAN))
-  await page.getByRole("button", { name: "Dismiss" }).click()
+  await page.getByRole("button", { name: "1 passage of yours is not in the note" }).click()
+  await page.getByRole("button", { name: "Leave it out" }).click()
+  await expect(word(page)).not.toHaveText("1 left out")
   await page.waitForTimeout(700)
   await allProjects(page)
   await projectAction(page, "Leave project")

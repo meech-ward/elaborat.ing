@@ -1047,8 +1047,8 @@ export function WorkspaceSession({
       // Text that arrived (a rendered edit, an agent's save, a reload) is in the store already.
       const target = proposal ?? store;
       if (text === (localReview?.snapshot().document?.text ?? target.snapshot().text)) return;
-      typed();
-      setPatchError(null);
+      // What was typed is kept before anything on screen hears of it.
+      let problem: string | null = null;
       try {
         if (localReview?.snapshot().review) {
           localReview.changeSource(text, patches);
@@ -1058,14 +1058,15 @@ export function WorkspaceSession({
           if (!store.tells()) setSnapshot(next);
         }
       } catch (error) {
-        setPatchError(error instanceof Error ? error.message : String(error));
-        if (!store.tells()) return;
+        problem = error instanceof Error ? error.message : String(error);
         // The editor is in the middle of telling: it takes the text back in a moment.
-        queueMicrotask(() => {
+        if (store.tells()) queueMicrotask(() => {
           const now = target.snapshot().text;
           editorApi.current?.applyOutside([sourceReplacement(text, now)], text, now, edit?.before);
         });
       }
+      typed();
+      setPatchError(problem);
     },
     [localReview, proposal, store, typed],
   );

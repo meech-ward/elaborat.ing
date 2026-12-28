@@ -148,6 +148,8 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
   // selection, placed from the editor's own positions as it scrolls.
   const [rail, setRail] = useState<{ shown: boolean; markers: RailMarker[] }>({ shown: false, markers: [] });
   const [commentButton, setCommentButton] = useState<{ top: number; left: number } | null>(null);
+  /** What was set last. Setting the same again would still leave React something to do after every key. */
+  const beside = useRef({ rail, commentButton });
   const commentMarksRef = useRef<((marks: readonly CommentMark[], source: string) => void) | null>(null);
   // What a newer saved version added, writing in (sourceTypeIn.ts).
   const typingRef = useRef<SourceTypeIn | null>(null);
@@ -440,9 +442,11 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
         const count = group.ids.length;
         markers.push({ line, top, ids: group.ids, active: group.active, label: `${count} ${count === 1 ? "thread" : "threads"} on line ${line}` });
       }
-      setRail((current) =>
-        current.shown === lines.size > 0 && JSON.stringify(current.markers) === JSON.stringify(markers) ? current : { shown: lines.size > 0, markers },
-      );
+      const nextRail = { shown: lines.size > 0, markers };
+      if (JSON.stringify(beside.current.rail) !== JSON.stringify(nextRail)) {
+        beside.current.rail = nextRail;
+        setRail(nextRail);
+      }
       const selection = editor.getSelection();
       let button: { top: number; left: number } | null = null;
       if ((comments?.canComment || comments?.offline) && selection && !selection.isEmpty() && editor.hasTextFocus()) {
@@ -461,7 +465,11 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
           button = { top: Math.min(end.top + end.height + 4, layout.height - 40), left: left({ left: end.left - 48 }) };
         }
       }
-      setCommentButton((current) => (current?.top === button?.top && current?.left === button?.left ? current : button));
+      const was = beside.current.commentButton;
+      if (was?.top !== button?.top || was?.left !== button?.left) {
+        beside.current.commentButton = button;
+        setCommentButton(button);
+      }
       canCommentKey.set(Boolean(comments?.canComment));
       onHeadingKey.set(Boolean(comments?.canComment && comments.sections && selection?.isEmpty() && headingAt(selection.startLineNumber)));
       attachingKey.set(Boolean(comments?.attaching));

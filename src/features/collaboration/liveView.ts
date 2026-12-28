@@ -198,7 +198,10 @@ export class LiveView implements LiveTextView {
   private id = 0
   private value: LiveViewState
   private readonly listeners = new Set<() => void>()
+  /** What others changed waits for it. */
   private timer: ReturnType<typeof setTimeout> | undefined
+  /** The listeners hear of what was typed beside this view when it goes. */
+  private telling: ReturnType<typeof setTimeout> | undefined
   private published = -Infinity
   private stop: (() => void) | null = null
   /** The live text that `shown` and the log add up to. */
@@ -251,11 +254,28 @@ export class LiveView implements LiveTextView {
     if (view === this) return
     this.log.push({ set: changeSet(changes, before.length), own: origin !== "remote" })
     if (selection) this.selection = { after: this.log.length, value: selection }
-    if (origin !== "remote") this.publish()
-    else this.timer ??= setTimeout(() => this.publish(), Math.max(0, this.published + REMOTE_SHOWN_MS - performance.now()))
+    if (origin === "remote") this.timer ??= setTimeout(() => this.publish(), Math.max(0, this.published + REMOTE_SHOWN_MS - performance.now()))
+    else if (origin === "history" || origin === "replace") this.publish()
+    else {
+      // Typed beside this view: there to read at once, and told in the next free moment. Who
+      // hears of it renders right away, and that for every key of fast typing holds the typing up.
+      this.offer()
+      this.telling ??= setTimeout(this.tell)
+    }
   }
 
   private publish() {
+    this.offer()
+    this.tell()
+  }
+
+  private tell = () => {
+    clearTimeout(this.telling)
+    this.telling = undefined
+    for (const listener of [...this.listeners]) listener()
+  }
+
+  private offer() {
     clearTimeout(this.timer)
     this.timer = undefined
     this.published = performance.now()
@@ -278,7 +298,6 @@ export class LiveView implements LiveTextView {
       }
     }
     this.value = { document: this.shown, incoming }
-    for (const listener of [...this.listeners]) listener()
   }
 
   /** The words others wrote in the log, in the text after it. */
@@ -432,6 +451,7 @@ export class LiveView implements LiveTextView {
 
   dispose() {
     clearTimeout(this.timer)
+    clearTimeout(this.telling)
     this.stop?.()
     this.listeners.clear()
   }

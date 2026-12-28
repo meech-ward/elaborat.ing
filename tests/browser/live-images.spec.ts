@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "./fixtures.ts"
 import { caretAfter, file, fileList, fileMenu, frame, isLive, join, liveProject, NOTE, openNote, rendered, save, shared, theyType, type LiveProject } from "./live-notes-support.ts"
+import { word } from "./live-support.ts"
 
 // Pictures in a note on live text: in Live they are with everyone as the words
 // are, and in the other modes they go with Save.
@@ -115,7 +116,7 @@ test("a picture put in while offline goes out with the words when the network is
   project.fake.offline = true
   await insert(page, "Away", "away.png")
   await expect(picture(page, "Away")).toHaveAttribute("src", /^data:image/)
-  await expect(page.getByText("You are offline. Your changes are kept on this device")).toBeVisible({ timeout: 20_000 })
+  await expect(word(page)).toHaveText("Offline", { timeout: 20_000 })
   project.fake.offline = false
   await page.evaluate(() => window.dispatchEvent(new Event("online")))
   await expect.poll(() => shared(project, PATH), { timeout: 20_000 }).toMatch(/!\[Away\]\(images\/away-[0-9a-f]{8}\.png\)/)
