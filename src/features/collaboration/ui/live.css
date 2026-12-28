@@ -2,6 +2,20 @@
 .live-writing { box-shadow: 0 0 0 1.5px var(--panel), 0 0 0 3px var(--accent); }
 .live-passage ins { background: color-mix(in srgb, var(--ok) 16%, transparent); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 .live-passage del { background: color-mix(in srgb, var(--danger) 10%, transparent); text-decoration: line-through; }
+/* Beside an open panel in a small window the tab line has no room for its tabs. "+2" keeps its place there,
+   and what Cmd+K or Ctrl+K has too makes room for it. */
+.wb-tabline:has([data-live-state]) > :has(> [role="tablist"]) { min-width: 46px; }
+@container header (max-width: 480px) {
+  .wb-tabline:has([data-live-state]) [data-in-commands] { display: none; }
+}
+@container header (max-width: 400px) {
+  .wb-tabline:has([data-live-state]) [data-assistant-toggle] { display: none; }
+}
+@media (pointer: coarse) {
+  @container header (max-width: 560px) {
+    .wb-tabline:has([data-live-state]) [data-in-commands] { display: none; }
+  }
+}
 @media (prefers-reduced-motion: no-preference) {
   .live-writing { animation: live-writing 700ms ease-out 1; }
   .live-dot-busy { animation: live-busy 1.4s ease-in-out infinite; }

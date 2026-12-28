@@ -504,7 +504,9 @@ is not live, a local project, a drawing and a diagram show none of it.
 - **Embedded notes** have the state's word beside their name.
 
 A narrow header leaves out the people first, then the changes. The state's menu
-then says who is writing and opens the list of changes.
+then says who is writing and opens the list of changes. Beside an open panel in a
+small window Share file and Focus go too, which Cmd+K has as well (`live.css`), and
+the state while there is Save.
 `tests/browser/live-modes.spec.ts` checks all of this with a second person and an
 agent.
 

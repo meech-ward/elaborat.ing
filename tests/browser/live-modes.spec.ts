@@ -233,6 +233,48 @@ test("in a narrow window the name of the file, the state and Save are beside eac
   await expect(page.locator("[data-live-changes]:focus, [data-live-state]:focus")).toHaveCount(1)
 })
 
+/** What lies over something else in the header, or beyond its edge. */
+const wrongInLine = (page: Page) =>
+  page.locator('[data-slot="editor-header"]').evaluate((header) => {
+    const end = header.getBoundingClientRect().right
+    const line = [...header.querySelectorAll<HTMLElement>("button, [role=tab]")]
+      .filter((one) => one.checkVisibility() && !one.matches("[data-clipped], [data-tab-actions]"))
+      .map((one) => ({ name: one.getAttribute("aria-label") ?? one.innerText, box: one.getBoundingClientRect() }))
+      .sort((a, b) => a.box.left - b.box.left)
+    return line.flatMap(({ name, box }, index) => (box.right > (line[index + 1]?.box.left ?? end) + 0.5 ? [`${name} over ${line[index + 1]?.name ?? "the edge"}`] : []))
+  })
+for (const hasTouch of [false, true])
+  test.describe(`beside an open panel in a small window${hasTouch ? " with a touch screen" : ""}`, () => {
+    test.use({ viewport: { width: 900, height: 700 }, hasTouch })
+
+    for (const beside of ["What changed", "Comments"] as const)
+      test(`nothing in the header lies over anything else, with ${beside}`, async ({ page }) => {
+        const note = await liveProject(page, { live: "manual" })
+        await note.fake.server.remote(person.id).saveFiles(note.id, crypto.randomUUID(), [{ op: "put", path: "another-note.md", content: "# Another\n" }])
+        await openNote(page, note)
+        await isHere(note)
+        await page.getByRole("navigation", { name: "Workspace files" }).getByRole("button", { name: "another-note.md", exact: true }).click()
+        await expect(source(page)).toContainText("Another")
+        await page.getByRole("tab", { name: /^note\.md/ }).click()
+        await caretAfter(page, "First paragraph.")
+        await page.keyboard.type(" Mine.")
+        await expect(word(page)).toHaveText("Private draft")
+        await theyType(note, "Third", "Theirs. ")
+        if (beside === "What changed") await openChanges(page)
+        else await page.getByRole("button", { name: /^Comments/ }).first().click()
+        await expect(page.getByRole("complementary", { name: beside })).toBeVisible()
+        const others = page.getByRole("button", { name: "2 more open files" })
+        await expect(others).toBeVisible()
+        expect(await wrongInLine(page)).toEqual([])
+        await page.getByRole("button", { name: /^Save(, unsaved changes)?$/ }).click()
+        await expect(word(page)).toHaveText("Saved")
+        expect(await wrongInLine(page)).toEqual([])
+        await others.click()
+        await page.getByRole("menuitem", { name: /another-note\.md/ }).click()
+        await expect(source(page)).toContainText("Another")
+      })
+  })
+
 test("steady typing changes the word twice, not at every key", async ({ page }) => {
   const note = await liveProject(page)
   await openNote(page, note)

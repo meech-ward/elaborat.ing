@@ -763,10 +763,10 @@ See the scope for exact evidence and remaining host-specific checks.
 - The code of a component that a note imports comes from that file's last saved
   version, up to about a minute and a half behind what someone types in it live.
   Show it sooner only where the text is one that renders.
-- With a panel open beside the editor in a window of 900 px, the tab line has no
-  room left: with unsaved text, "+1" for the open files lies over the view switch. It
-  was so with the comments, and the panel of a live note does the same. Some of the buttons after
-  the view switch could go into the "..." menu there.
+- With the comments open in a window of 900 px, the tab line of a file that is not
+  live has no room left: "+1" for the open files lies over the view switch, and the
+  last button is cut off. A live note leaves out Share file and Focus there
+  (`live.css`), which the commands have too.
 - "What changed" in a live note cannot always say who took words out while the
   note was closed. After 16 changes the server puts them into one document
   (`append_live_note` clears `update_data`), and a Yjs document does not name who
