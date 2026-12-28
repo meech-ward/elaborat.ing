@@ -645,7 +645,6 @@ test("a comment on a word that others also use stays where it was when that word
   await typeInNote(note, "| Write intro", "", person.id, "| Write intro | closed |\n".length)
   await expect(source(page)).not.toContainText("Write intro")
   await expect(page.getByRole("button", { name: /thread on line/ })).toHaveCount(0)
-  await page.screenshot({ path: test.info().outputPath("detached.png") })
 })
 
 test("with as many suggestions as a note holds, one more waits, and a reload still shows them all", async ({ page, appErrors }) => {
@@ -678,7 +677,7 @@ test("with as many suggestions as a note holds, one more waits, and a reload sti
   await expect(panel(page)).not.toContainText("too_big")
   expect(stored(note)).toHaveLength(many)
   // One goes, and there is room.
-  await items(page).filter({ hasText: somebodyElse.email }).first().getByRole("button", { name: "Decline" }).click()
+  await items(page).getByRole("button", { name: "Decline", exact: true }).first().click()
   await expect.poll(() => stored(note).map(([, insert]) => insert), { timeout: 20_000 }).toContain(" mine")
   expect(stored(note)).toHaveLength(many)
 })
@@ -783,4 +782,25 @@ test("someone who suggests is told that embedded documents are not shown meanwhi
   await suggest(page)
   const embed = rendered(page).locator('[data-document-embed="child.md"]')
   await expect(embed).toContainText("Embedded documents are not shown while you suggest changes.")
+})
+
+test("an editor who becomes a commenter while typing is told so, and goes on suggesting", async ({ page, browser }) => {
+  const note = await project(page)
+  await open(page, note)
+  await isLive(note)
+  const other = await join(browser, note, "editor")
+  await caretAfter(other.page, "Second paragraph.")
+  await other.page.keyboard.type(" before")
+  await expect.poll(() => shared(note)).toContain(" before")
+  note.fake.server.share(note.id, somebodyElse.id, "commenter")
+  // Long enough for the first of it to be refused while they still type.
+  await other.page.keyboard.type(" and after the change of role", { delay: 60 })
+  other.fake.signal(note.id, note.fake.server.projects.get(note.id)!.revision)
+  await expect(other.page.getByText("You cannot change this note any more.")).toBeVisible({ timeout: 20_000 })
+  await expect(other.page.getByText("This note was deleted")).toHaveCount(0)
+  await expect(panel(other.page).getByRole("heading", { name: "Suggesting", exact: true })).toBeVisible({ timeout: 20_000 })
+  await caretAfter(other.page, "Third paragraph.")
+  await other.page.keyboard.type(" Suggested.")
+  await expect.poll(() => stored(note)).toEqual([["", " Suggested."]])
+  await other.close()
 })

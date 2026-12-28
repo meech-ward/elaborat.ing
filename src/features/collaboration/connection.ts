@@ -13,6 +13,10 @@ export type LiveStatus = {
   connection: "joining" | "online" | "offline" | "waiting"
   /** Why the server takes nothing typed here until something changes. The text stays here. */
   refusal: LiveCode | null
+  /** What the server last said is wrong. Null while `refusal` goes on when the person may still read the note. */
+  stopped: LiveCode | null
+  /** Nobody has the note open live any more, and this person cannot start that. */
+  ended: boolean
   canEdit: boolean
   /** Something typed here is not on the server. */
   pending: boolean
@@ -107,9 +111,9 @@ export class LiveConnection {
     }
   }
   private look(): LiveStatus {
-    const { mode, stopped, canEdit, pending, sending, stored, incoming, kept, path } = this.session
+    const { mode, stopped, ended, canEdit, pending, sending, stored, incoming, kept, path } = this.session
     const refusal = stopped ?? (sending && !canEdit ? "access" : null)
-    return { mode, connection: this.connection, refusal, canEdit, pending, sending, stored, incoming, kept, path }
+    return { mode, connection: this.connection, refusal, stopped, ended, canEdit, pending, sending, stored, incoming, kept, path }
   }
   /** Tells the editor only when something it shows is different, so typing does not render it at every key. */
   private publish() {

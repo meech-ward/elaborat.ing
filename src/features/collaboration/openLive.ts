@@ -55,7 +55,7 @@ export function notSaved(error: unknown): string {
   return "The server did not answer. Your changes are kept on this device and sent again soon."
 }
 
-function stateOf({ connection, refusal, canEdit, pending, sending, stored, mode }: LiveStatus, { stopped, ended }: LiveSession): LiveState {
+function stateOf({ connection, refusal, stopped, ended, canEdit, pending, sending, stored, mode }: LiveStatus): LiveState {
   if (stopped === "off") return "off"
   if (!stored) return "not-kept"
   if (stopped === "archived") return "archived"
@@ -137,7 +137,7 @@ class Binding implements LiveBinding {
   private look(): LiveShown {
     const status = this.connection.snapshot(),
       { mode, pending, incoming, kept } = status,
-      state = stateOf(status, this.session),
+      state = stateOf(status),
       { waitingSince } = this.connection
     const late = waitingSince !== null && Date.now() - waitingSince >= LATE_AFTER
     return {
