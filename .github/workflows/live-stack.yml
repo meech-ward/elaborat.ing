@@ -5,8 +5,17 @@ name: Live stack
 # browser tests in ci.yml answer for Supabase themselves. The tests are in
 # tests/live-stack/. Nothing here knows or calls a hosted project.
 on:
-  push:
-    branches: [web/live-real-stack]
+  pull_request:
+    paths:
+      - .github/workflows/live-stack.yml
+      - shared/live-note.ts
+      - shared/text-merge.ts
+      - src/features/collaboration/**
+      - src/features/suggestions/**
+      - supabase/functions/_shared/live*.ts
+      - supabase/functions/live-notes/**
+      - supabase/schemas/live_*.sql
+      - tests/live-stack/**
   workflow_dispatch:
 
 permissions:

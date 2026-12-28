@@ -693,8 +693,20 @@ and declining, restoring and undoing. The review and history code of the app bef
 this change also worked against that database. It cannot open a version that took
 newer text after its list was loaded, until the list is loaded again.
 
-Not checked yet: the deployed function on a hosted project, real Realtime
-delivery, and phones. The first build's staging results do not count for this one.
+`tests/live-stack/` runs the app's production build in Chromium and Firefox against
+a real Supabase stack: Postgres with its jobs, Auth, Realtime and the Edge
+Functions. `.github/workflows/live-stack.yml` starts one on GitHub's machines for
+each pull request that changes live notes, and on request. It covers two people
+who type at once, a reload right after typing, a long time offline, a network that
+lets no signals through, a token that runs out, roles and strangers, an agent
+over the MCP server, moves, deletes and restores by others, the switch, and five
+minutes with three people and an agent. On December 27, 2026, everyone ended with
+the same text and each word once. Words reached the other person in 50 to 240 ms
+(the medians of the tests), and a version followed 11 to 13 seconds after the
+last key, also with every page closed.
+
+Not checked yet: the deployed function on a hosted project, and real phones. The
+first build's staging results do not count for this one.
 
 ## What comes next
 
