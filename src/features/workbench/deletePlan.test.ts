@@ -41,6 +41,21 @@ describe("deleting a file", () => {
     })
   })
 
+  test("lists what a click on each link opens, from the note's folder or else the project's root", () => {
+    const files = [
+      file("plan.md", "# Top\n"),
+      file("notes/plan.md", "# Plan\n"),
+      file("notes/a.md", "[near](plan.md)\n[same](./plan)\n\n[top](../plan.md) and [top](/plan.md)\n"),
+      file("notes/b.mdx", '<a href="plan.md">near</a>\n\n<Card href="./plan.md" />\n'),
+      file("other/c.md", "[by its path from the root](notes/plan.md)\n[top](plan.md)\n"),
+    ]
+    const lines = (path: string) => planDelete(files, [], [], { path }).references.map((entry) => [entry.path, ...entry.references.map(({ line }) => line)])
+    expect(lines("notes/plan.md")).toEqual([["notes/a.md", 1, 2], ["notes/b.mdx", 1, 3], ["other/c.md", 1]])
+    expect(lines("plan.md")).toEqual([["notes/a.md", 4, 4], ["other/c.md", 2]])
+    const percent = [file("notes/100% done.md", ""), file("notes/a.md", "| t |\n| --- |\n| [cell](<100% done.md>) |\n")]
+    expect(planDelete(percent, [], [], { path: "notes/100% done.md" }).references).toEqual([{ path: "notes/a.md", references: [{ to: "notes/100% done.md", line: 3 }] }])
+  })
+
   test("a diagram's generated files go with it, and cannot go on their own", () => {
     const files = [
       file("flow.d2", "a -> b\n"),

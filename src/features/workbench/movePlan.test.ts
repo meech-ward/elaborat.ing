@@ -178,11 +178,21 @@ describe("unsaved edits and conflicts block the files they touch", () => {
   })
 
   test("references the planner cannot rewrite safely are blockers", () => {
-    const plan = planMove([file("notes/plan.md", "x\n"), file("notes/index.md", "[plan](./plan.md)\n")], ["notes", "archive"], {
+    const plan = planMove([file("notes/plan.md", "x\n"), file("notes/index.mdx", '<Card href="plan.md" />\n')], ["notes", "archive"], {
       path: "notes/plan.md",
       folder: "archive",
     })
-    expect(plan.blockers).toEqual([{ path: "notes/index.md", reason: "Unsupported document-relative link or image would be affected by this move" }])
+    expect(plan.blockers).toEqual([{ path: "notes/index.mdx", reason: "Unsupported HTML/JSX destination refers to a moved file" }])
+  })
+
+  test("unsaved edits with a link from the note's folder to what moves", () => {
+    const files = [file("notes/plan.md", "x\n"), file("notes/index.md", "Nothing yet.\n", { draft: "[plan](./plan.md)\n" })]
+    const reason = "It has unsaved edits. Save or discard them before its references are updated."
+    expect(planMove(files, ["notes"], { path: "notes/plan.md", name: "goals.md" }).blockers).toEqual([{ path: "notes/index.md", reason }])
+    // The link still opens the same file when both move, but the note itself does move.
+    expect(planFolderMove(files, ["notes"], [], { folder: "notes", name: "ideas" }).blockers).toEqual([
+      { path: "notes/index.md", reason: "It has unsaved edits. Save or discard them before moving its folder." },
+    ])
   })
 })
 

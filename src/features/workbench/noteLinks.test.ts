@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { linkedFile, resolveNoteLink } from "./noteLinks"
+import { linkedFile, openedFile, resolveNoteLink } from "./noteLinks"
 
 describe("resolveNoteLink", () => {
   test("a path is relative to the note's folder", () => {
@@ -47,5 +47,34 @@ describe("linkedFile", () => {
   test("nothing for a file the project doesn't have", () => {
     expect(linkedFile("brainstorm/missing.mdx", files)).toBeNull()
     expect(linkedFile("brainstorm", files)).toBeNull()
+  })
+})
+
+describe("openedFile", () => {
+  const files = ["plan.md", "top.mdx", "notes/a.md", "notes/plan.md", "art/flow.d2", "notes/100% done.md", "notes/50%off.md"]
+  const opens = (href: string, note = "notes/a.md") => openedFile(href, note, (path) => files.includes(path))?.path ?? null
+
+  test("the note's own folder wins, with or without the extension", () => {
+    expect(opens("plan.md")).toBe("notes/plan.md")
+    expect(opens("plan#goals")).toBe("notes/plan.md")
+    expect(opens("../plan.md")).toBe("plan.md")
+    expect(opens("/plan.md")).toBe("plan.md")
+  })
+
+  test("a path from the project's root opens its file when the folder has none there", () => {
+    expect(opens("art/flow.d2")).toBe("art/flow.d2")
+    expect(opens("notes/plan.md?x=1")).toBe("notes/plan.md")
+    expect(opens("top")).toBe("top.mdx")
+  })
+
+  test("a bare percent sign is one, written so in the note or encoded where the page shows it", () => {
+    for (const href of ["100% done.md", "100%25%20done.md", "100%%20done#h", "/notes/100% done.md"]) expect(opens(href), href).toBe("notes/100% done.md")
+    // The page keeps this one as it is, so it opens nothing from there or from here.
+    expect(opens("50%off.md")).toBeNull()
+    expect(opens("50%25off.md")).toBe("notes/50%off.md")
+  })
+
+  test("nothing for a missing file, a heading, a web page or a path out of the project", () => {
+    for (const href of ["gone.md", "#plan", "https://example.com/plan.md", "//plan.md", "../../plan.md", "100%.md"]) expect(opens(href)).toBeNull()
   })
 })

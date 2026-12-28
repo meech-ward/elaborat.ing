@@ -77,7 +77,7 @@ export function planDelete(
 
   const leaving = new Set(going.map((file) => file.path))
   const staying = files.flatMap((file) => (!leaving.has(file.path) && holdsReferences(file.path) && file.saved !== null ? [{ path: file.path, content: file.saved }] : []))
-  const references = findReferences(staying, [...leaving])
+  const references = findReferences(staying, [...leaving], byPath.keys())
 
   // Only stored folders are removed; one that only holds files goes with them.
   const stored = new Set(explicit)
