@@ -105,7 +105,8 @@ export function FileHeader({
             <ViewSwitch aria-label={view.label} views={view.views} names={view.names} value={view.value} onValueChange={view.onChange} />
           </span>
         )}
-        {save && <SaveButton disabled={save.disabled} onClick={save.onSave} className={LiveUi ? "@max-[620px]/header:[&>span]:hidden" : undefined} />}
+        {/* It goes once everything is saved, so the keyboard stays where the person is writing. */}
+        {save && <SaveButton disabled={save.disabled} onMouseDown={(event) => event.preventDefault()} onClick={save.onSave} className={LiveUi ? "@max-[620px]/header:[&>span]:hidden" : undefined} />}
       </TablineActions>
     );
   if (!navigation) return null;

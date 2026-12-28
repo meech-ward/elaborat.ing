@@ -1,12 +1,12 @@
 import { X } from "lucide-react"
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { BannerAction, FloatingPanel, IconButton } from "@/features/design-system"
 import { downloadText } from "@/features/workbench/download"
 import { nativeChrome } from "@/features/workbench/nativeChrome"
 import type { LiveState } from "../binding"
 import type { LiveHeaderNote } from "./header"
 import { StateDot } from "./StateMenu"
-import { liveWords } from "./words"
+import { keptWords, liveWords } from "./words"
 
 const CAN_WRITE = new Set<LiveState>(["saved", "saving", "private", "offline", "retrying", "refused", "not-kept"])
 
@@ -37,14 +37,28 @@ function useLooking({ live: { binding }, onScreen }: LiveHeaderNote) {
     const look = () => binding.looking(!onScreen ? "left" : document.visibilityState === "hidden" ? "hidden" : "here")
     look()
     document.addEventListener("visibilitychange", look)
-    return () => document.removeEventListener("visibilitychange", look)
+    return () => {
+      document.removeEventListener("visibilitychange", look)
+      // Its tab was closed. A note that is renamed comes right back.
+      binding.looking("hidden")
+    }
   }, [binding, onScreen])
+}
+
+/** A screen reader hears that a passage was left out of the note: on screen the header's word turns into that. */
+function useLeftOut({ live: { kept }, onNotice }: LiveHeaderNote) {
+  const before = useRef(0)
+  useEffect(() => {
+    if (kept.length > before.current) onNotice(`${keptWords(kept.length)}.`)
+    before.current = kept.length
+  }, [kept.length, onNotice])
 }
 
 /** What stops a person from going on, over the top of the note, so that no line of it moves. */
 export function LiveNotice({ note }: { note: LiveHeaderNote }) {
   const { live, path, text, onSave } = note
   useLooking(note)
+  useLeftOut(note)
   const state = live.shown?.state
   const [could, setCould] = useState(false)
   if (!could && state && CAN_WRITE.has(state)) setCould(true)

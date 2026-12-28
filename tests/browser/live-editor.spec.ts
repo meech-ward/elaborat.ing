@@ -526,6 +526,13 @@ test("a passage that both changed keeps the shared text, and offers this person'
   })
   await page.getByRole("button", { name: "Copy", exact: true }).click()
   await expect(page.getByText("Copied.")).toBeVisible()
+  // Words that are kept nowhere else do not go with one press.
+  const asked: string[] = []
+  page.once("dialog", (dialog) => (asked.push(dialog.message()), void dialog.dismiss()))
+  await page.getByRole("button", { name: "Leave it out" }).click()
+  await expect.poll(() => asked).toEqual(["Leave your words out of the note? They are kept nowhere else."])
+  await expect(page.getByText("Someone else changed a passage that you changed too.")).toBeVisible()
+  page.once("dialog", (dialog) => void dialog.accept())
   await page.getByRole("button", { name: "Leave it out" }).click()
   await expect(page.getByText("Someone else changed a passage that you changed too.")).toHaveCount(0)
   expect(await page.evaluate(() => (window as { copied?: string }).copied)).toContain("Written again, by me")

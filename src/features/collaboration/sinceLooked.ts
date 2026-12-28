@@ -34,8 +34,8 @@ export type Passage = {
   /** For the first hundred only. */
   parts: Part[]
   waiting: boolean
-  /** Most of the note was changed at once: what that was, and how many lines came and went. */
-  whole?: { label: string; came: number; went: number }
+  /** Most of the note was changed at once: what that was, and how many lines are others now, came and went. */
+  whole?: { label: string; changed: number; came: number; went: number }
 }
 
 const LINES = (text: string) => (text ? text.split("\n").length - Number(text.endsWith("\n")) : 0)
@@ -63,6 +63,30 @@ function passageAt(text: string, from: number, to: number): { from: number; to: 
     end = lineEnd(end + 1)
   }
   return { from: start, to: end }
+}
+
+/** The lines these changes are in, by what became of them. */
+function linesOf(text: string, hunks: readonly Hunk[]): { changed: number; came: number; went: number } {
+  const lines = { changed: 0, came: 0, went: 0 }
+  let before: Hunk | null = null
+  for (const hunk of hunks) {
+    const { from, to, removed } = hunk,
+      parts = [text.slice(from, to), removed]
+    let [now, then] = parts.map((part) => part.split("\n").length)
+    // Whole lines are those lines. Anything else is a change in a line that was there, which can be the one of the change before.
+    const whole =
+      ((!from || text[from - 1] === "\n") && parts.every((part) => !part || part.endsWith("\n"))) ||
+      ((to === text.length || text[to] === "\n") && parts.every((part) => !part || part.startsWith("\n")))
+    if (whole || (before && !text.slice(before.to, from).includes("\n"))) {
+      now--
+      then--
+    }
+    before = whole ? null : hunk
+    lines.changed += Math.min(now, then)
+    lines.came += Math.max(0, now - then)
+    lines.went += Math.max(0, then - now)
+  }
+  return lines
 }
 
 /** So much of a note changed at once is one change, not one for each passage. */
@@ -136,7 +160,10 @@ export class Unseen {
     const by_ = insert.length - (to - from)
     const before = this.hunks.filter((hunk) => hunk.to < from),
       after = this.hunks.filter((hunk) => hunk.from > to),
-      met = this.hunks.filter((hunk) => hunk.to >= from && hunk.from <= to)
+      // What they took in is on their screen: it does not wait again with what is new in it.
+      met = this.hunks
+        .filter((hunk) => hunk.to >= from && hunk.from <= to)
+        .map((hunk) => (waiting && !hunk.waiting ? { ...hunk, removed: this.text.slice(hunk.from, hunk.to), by: [], whole: undefined } : hunk))
     const start = Math.min(from, met[0]?.from ?? from),
       end = Math.max(to, met.at(-1)?.to ?? to)
     let removed = "",
@@ -196,18 +223,14 @@ export class Unseen {
         from: hunks[0].from,
         to: hunks[0].to,
         parts: [],
-        whole: {
-          label,
-          came: hunks.reduce((lines, { from, to }) => lines + LINES(text.slice(from, to)), 0),
-          went: hunks.reduce((lines, { removed }) => lines + LINES(removed), 0),
-        },
+        whole: { label, ...linesOf(text, hunks) },
       })),
-      ...found.map(({ from, to, hunks }, index) => ({
-        ...about(hunks),
-        from: hunks[0].from,
-        to: hunks.at(-1)!.to,
-        parts: index < PASSAGES ? partsOf(text, { from, to }, hunks) : [],
-      })),
+      ...found.map(({ from, to, hunks: all }, index) => {
+        // Of a passage that waits only what is not on the screen yet.
+        const waiting = all.filter((hunk) => hunk.waiting),
+          hunks = waiting.length ? waiting : all
+        return { ...about(hunks), from: hunks[0].from, to: hunks.at(-1)!.to, parts: index < PASSAGES ? partsOf(text, { from, to }, hunks) : [] }
+      }),
     ].sort((a, b) => a.from - b.from)
   }
 }

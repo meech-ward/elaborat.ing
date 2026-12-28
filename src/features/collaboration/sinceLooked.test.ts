@@ -65,6 +65,28 @@ test("what waits stays when the rest has been seen, until it is taken in", () =>
   expect(unseen.passages()).toEqual([])
 })
 
+test("of a passage that was taken in, only what is new since then waits", () => {
+  const unseen = new Unseen(NOTE)
+  const waits = (before: string, insert: string, by: Author) => {
+    const from = unseen.text.indexOf(before),
+      change = { from, to: from + before.length, insert }
+    unseen.apply([change], applyChanges(unseen.text, [change]), { by, at: 1, waiting: true })
+  }
+  waits("First paragraph.", "First paragraph. One.", ana)
+  expect(shown(unseen)).toEqual(["First paragraph.[+ One.+]"])
+  unseen.takenIn()
+  // Right behind it, and in another place of the same paragraph.
+  waits("One.", "One. Two.", claude)
+  expect(unseen.passages()).toMatchObject([{ waiting: true, by: [claude] }])
+  expect(shown(unseen)).toEqual(["First paragraph. One.[+ Two.+]"])
+  unseen.takenIn()
+  waits("First", "The first", ana)
+  expect(shown(unseen)).toEqual(["[-First-][+The first+] paragraph. One. Two."])
+  unseen.takenIn()
+  // All of it is on the screen, and still to be looked at.
+  expect(unseen.passages()).toMatchObject([{ waiting: false, by: [ana, claude] }])
+})
+
 test("a change that was taken back is no change", () => {
   const unseen = new Unseen(NOTE)
   write(unseen, ana, "First", "Final")
@@ -88,10 +110,27 @@ test("a change of most of the note is one, with its count of lines", () => {
   expect(label).toBe("Changed most of the note")
   const unseen = new Unseen(long)
   unseen.apply(changes, anew, { by: claude, at: 5, whole: label })
-  expect(unseen.passages()).toMatchObject([{ whole: { label: "Changed most of the note", came: 40, went: 40 }, by: [claude] }])
+  expect(unseen.passages()).toMatchObject([{ whole: { label: "Changed most of the note", changed: 40, came: 0, went: 0 }, by: [claude] }])
   expect(unseen.seen()).toBe(long)
   expect(wholeLabel(long, [{ from: 0, to: 4, insert: "Row" }], "Restored version 4")).toBe("Restored version 4")
   expect(wholeLabel(long, [{ from: 0, to: 4, insert: "Row" }], "")).toBeUndefined()
+})
+
+test("the lines of a note that was changed at once are counted by what became of them", () => {
+  const lines = (before: string, after: string) => {
+    const unseen = new Unseen(before)
+    unseen.apply(textChanges(before, after), after, { by: ana, at: 1, whole: "Restored version 1" })
+    const { changed, came, went } = unseen.passages()[0].whole!
+    return [changed, came, went]
+  }
+  // Lines that got shorter are neither new nor gone.
+  expect(lines("One, longer.\nTwo, longer.\nThree.\n", "One.\nTwo.\nThree.\n")).toEqual([2, 0, 0])
+  // Two changes in one line are one line.
+  expect(lines("One word and one more.\n", "A word and one less.\n")).toEqual([1, 0, 0])
+  expect(lines("One.\nTwo.\n", "One.\nTwo.\nThree.\nFour.\n")).toEqual([0, 2, 0])
+  expect(lines("One.\nTwo.", "One.\nTwo.\nThree.")).toEqual([0, 1, 0])
+  expect(lines("One.\nTwo.\nThree.\n", "One.\nThree.\n")).toEqual([0, 0, 1])
+  expect(lines("", "One.\nTwo.\n")).toEqual([0, 2, 0])
 })
 
 test("a long passage is cut to what changed and the words around it", () => {

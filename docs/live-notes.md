@@ -444,10 +444,12 @@ is not live, a local project, a drawing and a diagram show none of it.
   was typed in private and taken out again never leaves the device.
   While someone suggests, the button says "Suggesting" instead of "Live" or
   "Saved", and for someone who can comment "Comment only" instead of "View only"
-  (`headerWords`). What stops them or waits for them still comes first.
+  (`headerWords`). What stops them or waits for them still comes first. Whoever only
+  reads or suggests is told "Offline" too, and what that means for them.
 - **Save** is not in the header of a note that is saved as it is typed. It is there
-  with a private draft, or when a file embedded in the note is not saved. ⌘S and
-  the file's menu always work.
+  with a private draft, or when a file embedded in the note is not saved, and goes
+  once a draft is saved offline, which is sent by itself. ⌘S and the file's menu
+  always work.
 - **Who is here**: initials, with a ring around whoever is writing, and a list of
   what each is doing. An agent is named with the person it works for. Alone, or
   when it cannot be told, there is no button. A screen reader hears who came, left
@@ -471,11 +473,14 @@ is not live, a local project, a drawing and a diagram show none of it.
   "You or Ana" and does not guess. A restored version, an undone one and a
   change of most of the note are one entry with the number of lines.
 - **With changes taken in by hand** the same list has what waits, and Take in
-  changes. That never sends the person's own draft.
+  changes. That never sends the person's own draft. When they cannot be taken in, as
+  offline, the list says why. The button in the header says whose they are, such as
+  "2 waiting from Ana".
 - **Text that arrives** has a soft colour for two seconds, in every view. Nothing
   scrolls.
 - **A passage of the person's that is not in the note** is a word on the state's
   button, and in the same panel with both versions: Use mine, Copy, Leave it out.
+  Leaving it out asks first, because the words are kept nowhere else.
 - **What stops the person** is a card over the top right of the note, so no line
   moves: they may only read now, the project was archived, the note was deleted,
   it or its project is full, this browser cannot keep text, or live editing was switched off.
@@ -539,8 +544,8 @@ review in the project, so it goes on where the other left it.
   words elsewhere when they are short and stand between similar text. Comments
   made while suggesting are on the note's own words
   (`proposalPlaces.ts` finds them). On words that are only suggested the app says
-  that a comment cannot stay with them yet. On words of a private draft it says
-  that others cannot see those words until the note is saved.
+  that a comment cannot stay with them yet. A comment quotes the words it is
+  about, so on words of a private draft it says that others see them in it.
 - **Import and export.** A review file, also one made from a Word document with
   tracked changes, is placed in the note as it is now, or not at all when one of
   its suggestions has no place or others are open. An export has the suggestions

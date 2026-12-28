@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import type { LivePerson, LiveShown, LiveState } from "../binding"
 import type { Passage } from "../sinceLooked"
-import { changesWords, doing, headerWords, liveWords, peopleHere, peopleNews, peopleWords, tellNews, trimmed, type Told } from "./words"
+import { changesWords, doing, headerWords, liveWords, peopleHere, peopleNews, peopleWords, tellNews, trimmed, wholeWords, type Told } from "./words"
 
 const shown = (more: Partial<LiveShown> = {}): LiveShown => ({ mode: "live", state: "saved", dirty: false, draft: false, fromBefore: false, waiting: false, kept: [], ...more })
 const passage = (short: string | null, more: Partial<Passage> = {}): Passage => ({
@@ -51,6 +51,11 @@ test("for someone who suggests, or can, the button says so, and what stops them 
   expect(word({}, editor, 1)).toBe("1 left out")
   for (const state of ["offline", "no-access", "archived", "refused"] as LiveState[]) expect(headerWords(shown({ state }), 0, suggests)).toEqual(liveWords(shown({ state })))
   expect(headerWords(shown(), 0, { commenter: false, suggesting: false })).toEqual(liveWords(shown()))
+  // Whoever only reads the note itself hears it too when the connection is gone.
+  const offline = { state: "view-only", offline: true } as const
+  expect(headerWords(shown(offline), 0, suggests)).toEqual({ word: "Offline", sentence: "Offline. What you suggest is kept on this device and sent when you are back online.", tone: "away" })
+  expect(headerWords(shown(offline), 0, reads).sentence).toBe("Offline. You see the note as it was when the connection went.")
+  expect(word(offline, { commenter: false, suggesting: false })).toBe("Offline")
 })
 
 test("no sentence uses the words of the code, or a long dash", () => {
@@ -68,12 +73,17 @@ test("no sentence uses the words of the code, or a long dash", () => {
 
 test("changes are counted, and with one writer the writer is named", () => {
   const list = (passages: Passage[], waiting = false) => changesWords({ passages, waiting, lookedAt: 0 })
-  expect(list([passage("Claude"), passage("Claude"), passage("Claude")])).toEqual({ short: "3 changes", long: "Claude changed 3 passages" })
+  expect(list([passage("Claude"), passage("Claude"), passage("Claude")])).toEqual({ short: "3 changes", long: "Claude changed 3 passages", name: "Claude changed 3 passages since you last looked" })
   expect(list([passage("Claude")]).long).toBe("Claude changed 1 passage")
   expect(list([passage("Claude"), passage("Ana")]).long).toBe("2 changes")
   expect(list([passage("Claude"), passage(null)]).long).toBe("2 changes")
-  expect(list([passage("Claude", { waiting: true }), passage("Ana")], true)).toEqual({ short: "1 waiting", long: "Claude changed 1 passage" })
-  expect(list([passage("Ana", { whole: { label: "Restored version 3", came: 4, went: 2 } })]).long).toBe("Ana changed most of the note")
+  // What waits says so, also with one writer.
+  expect(list([passage("Claude", { waiting: true }), passage("Ana")], true)).toEqual({ short: "1 waiting", long: "1 waiting from Claude", name: "1 change from Claude waiting for you to take it in" })
+  expect(list([passage("Claude", { waiting: true }), passage("Ana", { waiting: true })], true)).toEqual({ short: "2 waiting", long: "2 waiting", name: "2 changes waiting for you to take them in" })
+  const whole = { label: "Restored version 3", changed: 4, came: 1, went: 0 }
+  expect(list([passage("Ana", { whole })]).long).toBe("Ana changed most of the note")
+  expect(wholeWords(whole)).toBe("Restored version 3. 4 lines changed, 1 line came.")
+  expect(wholeWords({ ...whole, changed: 0, came: 0 })).toBe("Restored version 3.")
 })
 
 test("people: who is here, who writes, and what is new", () => {

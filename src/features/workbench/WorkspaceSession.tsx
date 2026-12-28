@@ -95,6 +95,8 @@ const noReview = () => NO_REVIEW;
 const noReviewSubscription = () => () => {};
 const noProposal = () => null;
 const KEPT_HERE = "Your suggestions that were not sent yet are kept in this browser. They come back as soon as the note is live again.";
+/** A comment quotes the words it is about. */
+const QUOTED = "These words are private until you save. In your comment others see them right away.";
 /** A note goes live within this long after someone else wrote in it. */
 const GOES_LIVE = 6_000;
 /** Suggestions can arrive this long before the version of the file they were made on. */
@@ -1296,13 +1298,14 @@ export function WorkspaceSession({
     }
     const problem = comment(asked, text);
     if (problem) setNotice(problem);
-    else if (binding?.unsaved() && liveShown?.mode !== "live" && asked.kind === "text") {
+    else if (liveShown?.draft && asked.kind === "text") {
       const words = text.slice(asked.from, asked.to).trim();
       void client.read(initial.path).then(({ savedContent }) => {
-        if (!savedContent?.includes(words)) setFact("Others cannot see these words yet. They see your comment beside them once you save the note.");
+        if (!savedContent?.includes(words)) setFact(QUOTED);
       }).catch(() => {});
     }
-  }, [binding, client, comment, initial.path, liveReview, liveShown?.mode, proposal]);
+  }, [client, comment, initial.path, liveReview, liveShown?.draft, proposal]);
+  if (fact === QUOTED && !liveShown?.draft) setFact(null);
   const { marks: textMarks, source: textSource } = useMemo(
     () => liveReview?.marks(commentMarks, commentSource) ?? { marks: commentMarks, source: commentSource }, [commentMarks, commentSource, liveReview]);
   const chooseSuggestion = liveReview?.choose;
@@ -1753,7 +1756,9 @@ export function WorkspaceSession({
         setNotice(`Saved ${initial.path}.`);
         return !binding.unsaved();
       } catch (error) {
-        setNotice(`Save failed: ${error instanceof Error ? error.message : String(error)}`);
+        const why = error instanceof Error ? error.message : String(error);
+        // It goes out by itself.
+        setNotice(binding.shown.snapshot().state === "offline" ? why : `Save failed: ${why}`);
         return false;
       }
     };
@@ -2163,7 +2168,8 @@ export function WorkspaceSession({
     },
   } : null;
   // What is typed in Live is saved by itself. Drawings and other files embedded in the note are not.
-  const savesItself = liveShown?.mode === "live" && !liveShown.fromBefore && !descendantsDirty;
+  // In a live note Save is for a private draft: what was saved offline goes out by itself.
+  const savesItself = !descendantsDirty && liveShown !== null && (liveShown.mode === "live" ? !liveShown.fromBefore : liveShown.state === "offline" && !liveShown.draft);
   const fileActions: MenuEntry[] = [
     ...(editorReadOnly ? [] : [{ label: proposal ? "Save suggestions" : review ? (client.sharedReviews ? "Save suggestions" : "Keep review locally") : "Save", disabled: saveDisabled || reviewSnapshot.busy, onSelect: save }]),
     ...(retrySuggestions ? [{ label: "Retry loading suggestions", disabled: reviewSnapshot.loading, onSelect: () => void localReview?.refresh() }] : []),
@@ -2221,7 +2227,6 @@ export function WorkspaceSession({
       }}>Retry local save</BannerAction>}>
         Your latest edits are still open, but could not be saved on this device. {draftFailure ?? saveFailure}
       </Banner>}
-      {liveHeader && <LiveNotice note={liveHeader} />}
       {transferred && <section className="local-suggestions" aria-label="Transferred suggestions">
         <h2>Suggestions from your local project</h2>
         <p>Your proposed changes moved with this note. Restore them to a shared review or export a copy from this device.</p>
@@ -2234,6 +2239,7 @@ export function WorkspaceSession({
         readOnly={!canPropose || liveShown?.state === "archived" || liveShown?.state === "no-access" ? "This note cannot be changed now." : null}
         onAccept={id => void liveReview.open.accept(id)} onDecline={id => void liveReview.open.decline(id)} onRestore={id => liveReview.open.restore(id)} onReveal={revealLive}
         onStop={() => void stopSuggesting()} onDismiss={() => liveReview.open.dismiss()} onCopy={copySuggestion} />}
+      {liveHeader && <LiveNotice note={liveHeader} />}
       {review && <LocalSuggestionsPanel snapshot={reviewSnapshot} stale={reviewStale} staleShown={staleShown}
         disabled={pendingShown || blocked || openFile.save.stage === "saving"} readOnly={Boolean(readOnly)} canPropose={canPropose}
         onAccept={id => void acceptSuggestion(id)} onReject={id => void rejectSuggestion(id)} onStop={() => void stopReview()}
@@ -2260,7 +2266,7 @@ export function WorkspaceSession({
       {active && (
         <>
           <div className="sr-only" aria-live="polite">
-            <span>{pendingShown ? "Finishing edit…" : overallDirty ? "Unsaved changes" : liveShown && liveShown.state !== "saved" ? "Saving" : "Saved"}</span>
+            <span>{pendingShown ? "Finishing edit…" : overallDirty ? "Unsaved changes" : liveShown?.state === "saving" ? "Saving" : "Saved"}</span>
           </div>
           <div className="sr-only" aria-live="polite">
             {notice && <span>{notice}</span>}

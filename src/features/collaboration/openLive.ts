@@ -194,6 +194,7 @@ class Binding implements LiveBinding {
     return {
       mode,
       state,
+      offline: status.connection === "offline",
       projectFull: state === "refused" && status.refusal === "limit",
       dirty: pending && (mode !== "live" || state !== "saving" || late),
       draft,

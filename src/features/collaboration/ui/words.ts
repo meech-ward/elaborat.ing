@@ -62,6 +62,8 @@ export function liveWords({ mode, state, projectFull, dirty, draft, fromBefore, 
 /** The same where what someone types is a suggestion, or could be: the note's own state says nothing of that. */
 export function headerWords(shown: LiveShown, kept: number, { commenter, suggesting }: { commenter: boolean; suggesting: boolean }): Words {
   const words = liveWords(shown, kept)
+  if (shown.offline && shown.state === "view-only")
+    return { word: "Offline", sentence: suggesting ? "Offline. What you suggest is kept on this device and sent when you are back online." : "Offline. You see the note as it was when the connection went.", tone: "away" }
   if (suggesting && !kept && (shown.state === "view-only" || shown.state === "saved" || shown.state === "saving"))
     return { word: "Suggesting", sentence: "What you type is a suggestion. The note changes when someone accepts it.", tone: "ok" }
   if (commenter && shown.state === "view-only") return { word: "Comment only", sentence: "You can comment on this note and suggest changes to it.", tone: "quiet" }
@@ -70,19 +72,30 @@ export function headerWords(shown: LiveShown, kept: number, { commenter, suggest
 
 const names = (people: readonly string[]) => (people.length > 2 ? `${people[0]} and ${people.length - 1} others` : people.join(" and "))
 
-/** "3 changes", and with room "Claude changed 3 passages". */
-export function changesWords({ passages, waiting }: LiveChanges): { short: string; long: string } {
+/** "3 changes", and with room "Claude changed 3 passages". `name` is for a screen reader. */
+export function changesWords({ passages, waiting }: LiveChanges): { short: string; long: string; name: string } {
   const waits = waiting ? passages.filter((passage) => passage.waiting) : passages
-  const short = waiting ? `${waits.length} waiting` : count(waits.length, "change")
   const authors = new Map(waits.flatMap(({ by }) => by.map((author) => [author.key, author.short])))
-  const [only] = authors.values()
-  const whole = waits.length === 1 && waits[0].whole
-  if (authors.size !== 1 || waits.some(({ by }) => !by.length)) return { short, long: short }
-  return { short, long: `${only} changed ${whole ? "most of the note" : count(waits.length, "passage")}` }
+  const only = authors.size === 1 && waits.every(({ by }) => by.length) ? [...authors.values()][0] : null
+  if (waiting) {
+    const from = only ? ` from ${only}` : ""
+    return {
+      short: `${waits.length} waiting`,
+      long: `${waits.length} waiting${from}`,
+      name: `${count(waits.length, "change")}${from} waiting for you to take ${waits.length === 1 ? "it" : "them"} in`,
+    }
+  }
+  const short = count(waits.length, "change"),
+    whole = waits.length === 1 && waits[0].whole,
+    long = only ? `${only} changed ${whole ? "most of the note" : count(waits.length, "passage")}` : short
+  return { short, long, name: `${long} since you last looked` }
 }
 
 export const authorsOf = ({ by }: Pick<Passage, "by">) => (by.length ? names(by.map(({ name }) => name)) : "Someone")
-export const wholeWords = ({ label, came, went }: NonNullable<Passage["whole"]>) => `${label}. ${count(came, "line")} came, ${count(went, "line")} went.`
+export function wholeWords({ label, changed, came, went }: NonNullable<Passage["whole"]>): string {
+  const lines = [changed && `${count(changed, "line")} changed`, came && `${count(came, "line")} came`, went && `${count(went, "line")} went`].filter(Boolean)
+  return `${label}.${lines.length ? ` ${lines.join(", ")}.` : ""}`
+}
 /** A passage's words without the lines around it that nobody changed. */
 export function trimmed(parts: readonly Part[]): Part[] {
   const shown = parts.map((part) => ({ ...part }))

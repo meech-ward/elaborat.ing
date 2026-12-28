@@ -82,6 +82,8 @@ export type LiveState = "saved" | "saving" | "private" | "offline" | "retrying" 
 export type LiveShown = {
   readonly mode: SyncMode;
   readonly state: LiveState;
+  /** There is no connection, also where `state` says that the person can only read. */
+  readonly offline?: boolean;
   /** With `refused`: it is the project that has no room left, not the note. */
   readonly projectFull?: boolean;
   /** The dot on the tab: a private draft, or text that takes longer to arrive than it should. */

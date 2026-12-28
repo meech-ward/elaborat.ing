@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } fro
 import { createPortal } from "react-dom"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
-import { absoluteTime, EmptyState, FloatingPanel, IconButton, relativeTime } from "@/features/design-system"
+import { absoluteTime, confirmAction, EmptyState, FloatingPanel, IconButton, relativeTime } from "@/features/design-system"
 import { useFileHistory } from "@/features/file-history/context"
 import { useCommentsUi, useProjectComments } from "@/features/comments"
 import { useSidePanelSlot } from "@/features/workbench/tabline"
@@ -26,14 +26,13 @@ export function ChangesButton({ note, saves, open, setOpen, round = false }: Liv
   const { binding, kept } = note.live
   const changes = useChanges(binding)
   const button = useRef<HTMLButtonElement>(null)
-  const { short, long } = changesWords(changes)
+  const { short, long, name } = changesWords(changes)
   const number = changes.waiting ? changes.passages.filter(({ waiting }) => waiting).length : changes.passages.length
   const shown = open === "changes"
-  const words = number > 0 ? long : kept.length > 0 ? keptWords(kept.length) : "No changes"
   const press = {
     ref: button,
     "aria-pressed": shown,
-    "aria-label": `${words}${changes.waiting ? ", waiting for you to take them in" : number ? " since you last looked" : ""}`,
+    "aria-label": number > 0 ? name : kept.length > 0 ? keptWords(kept.length) : "No changes",
     "data-live-changes": "",
     onClick: () => setOpen(shown ? null : "changes"),
   }
@@ -140,16 +139,37 @@ export function ChangesSurface({
 function Body({ note, changes, phone, title, onClose }: { note: LiveHeaderNote; changes: LiveChanges; phone: boolean; title: React.ReactNode; onClose: () => void }) {
   const now = useNow()
   const showHistory = useFileHistory()
-  const { live, path, onNotice } = note
+  const { live, path } = note
   const { binding, kept } = live
   const [busy, setBusy] = useState(false)
+  const [problem, setProblem] = useState<string | null>(null)
   const { passages, waiting, lookedAt } = changes
+  const top = useRef<HTMLDivElement>(null)
+  // The button that took them in goes with them: the keyboard stays in the panel.
+  const pressed = useRef(false)
+  useEffect(() => {
+    if (busy || !pressed.current) return
+    if (document.activeElement === document.body) top.current?.focus({ preventScroll: true })
+    else if (waiting) return
+    pressed.current = false
+  }, [busy, waiting])
+  const takeIn = async () => {
+    pressed.current = true
+    setBusy(true)
+    setProblem(null)
+    try {
+      await binding!.takeIn()
+    } catch (error) {
+      setProblem((error as Error).message)
+    }
+    setBusy(false)
+  }
   const listed = waiting ? passages.filter((passage) => passage.waiting) : passages
   const seen = waiting ? passages.filter((passage) => !passage.waiting) : []
   const size = phone ? "touch" : "sm"
   return (
     <>
-      <div className={cn("flex shrink-0 items-center gap-2 border-b border-border", phone ? "h-14 pr-2.5 pl-4" : "h-12 pr-2 pl-3.5")}>
+      <div ref={top} tabIndex={-1} className={cn("flex shrink-0 items-center gap-2 border-b border-border outline-none", phone ? "h-14 pr-2.5 pl-4" : "h-12 pr-2 pl-3.5")}>
         <History aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
         {title}
         {listed.length > 0 && <span className="font-mono text-xs text-dim tabular-nums">{listed.length}</span>}
@@ -177,17 +197,7 @@ function Body({ note, changes, phone, title, onClose }: { note: LiveHeaderNote; 
                   : `Written by others since you last looked, ${relativeTime(new Date(lookedAt), now)}.`}
               </p>
               {waiting ? (
-                <Button
-                  size={phone ? "touch" : "default"}
-                  disabled={busy}
-                  onClick={() => {
-                    setBusy(true)
-                    binding!
-                      .takeIn()
-                      .catch((error: Error) => onNotice(error.message))
-                      .finally(() => setBusy(false))
-                  }}
-                >
+                <Button size={phone ? "touch" : "default"} disabled={busy} onClick={() => void takeIn()}>
                   Take in changes
                 </Button>
               ) : (
@@ -202,6 +212,7 @@ function Body({ note, changes, phone, title, onClose }: { note: LiveHeaderNote; 
                   Mark as seen
                 </Button>
               )}
+              {waiting && problem && <p role="status" className="text-xs leading-snug">{problem}</p>}
             </div>
             {listed.length > PASSAGES && (
               <p className="text-[13px] leading-snug">
@@ -283,7 +294,11 @@ function Passages({ list, now, note, phone, onClose }: { list: readonly Passage[
 
 function KeptPassage({ passage, note, size }: { passage: Kept; note: LiveHeaderNote; size: "touch" | "sm" }) {
   const [lost, setLost] = useState(false)
-  const { live, onUse, onNotice } = note
+  const [copied, setCopied] = useState<string | null>(null)
+  const { live, onUse } = note
+  const leaveOut = async () => {
+    if (await confirmAction("Leave your words out of the note? They are kept nowhere else.", { confirmLabel: "Leave them out" })) live.settle(passage)
+  }
   return (
     <div data-live-kept="" className="flex flex-col gap-2 rounded-menu border border-border p-2.5 text-[13px]">
       {(["mine", "theirs"] as const).map((side) => (
@@ -309,14 +324,15 @@ function KeptPassage({ passage, note, size }: { passage: Kept; note: LiveHeaderN
         <Button
           size={size}
           variant="secondary"
-          onClick={() => void navigator.clipboard.writeText(passage.mine).then(() => onNotice("Copied."), () => onNotice("The text could not be copied. Select it and copy it yourself."))}
+          onClick={() => void navigator.clipboard.writeText(passage.mine).then(() => setCopied("Copied."), () => setCopied("Your words could not be copied. Select them and copy them yourself."))}
         >
           Copy
         </Button>
-        <Button size={size} variant="outline" onClick={() => live.settle(passage)}>
+        <Button size={size} variant="outline" onClick={() => void leaveOut()}>
           Leave it out
         </Button>
       </div>
+      {copied && <p role="status" className="text-xs text-muted-foreground">{copied}</p>}
     </div>
   )
 }

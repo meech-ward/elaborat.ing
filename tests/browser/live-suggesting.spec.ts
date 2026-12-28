@@ -421,7 +421,7 @@ for (const view of ["Source", "Rendered"])
     await other.close()
   })
 
-test("a comment on words of a private draft says that others cannot see them yet", { tag: "@private-draft" }, async ({ page }) => {
+test("a comment on words of a private draft says that others see them in it", { tag: "@private-draft" }, async ({ page }) => {
   const note = await project(page, { live: "manual" })
   await open(page, note)
   await isLive(note)
@@ -429,7 +429,7 @@ test("a comment on words of a private draft says that others cannot see them yet
   await page.keyboard.type(" Not saved yet.")
   await selectBack(page, "Not saved yet.")
   await comment(page, "Is this right?")
-  const said = page.getByRole("status").filter({ hasText: "Others cannot see these words yet." })
+  const said = page.getByRole("status").filter({ hasText: "These words are private until you save. In your comment others see them right away." })
   await expect(said).toBeVisible()
   await expect(comments(page).getByRole("article").getByText("Is this right?")).toBeVisible()
   await page.screenshot({ path: test.info().outputPath("draft-comment.png") })
@@ -440,6 +440,15 @@ test("a comment on words of a private draft says that others cannot see them yet
   await selectBack(page, "paragraph.")
   await comment(page, "And this?")
   await expect(comments(page).getByRole("article").getByText("And this?")).toBeVisible()
+  await expect(said).toHaveCount(0)
+  // Once the note is saved it is not true any more.
+  await caretAfter(page, "Third paragraph.")
+  await page.keyboard.type(" Nor this.")
+  await selectBack(page, "Nor this.")
+  await comment(page, "And that?")
+  await expect(said).toBeVisible()
+  await page.keyboard.press("ControlOrMeta+s")
+  await expect.poll(() => shared(note)).toContain("Nor this.")
   await expect(said).toHaveCount(0)
 })
 
