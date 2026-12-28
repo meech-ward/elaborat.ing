@@ -84,6 +84,11 @@ const both: Array<[string, string, string, string]> = [
 for (const [name, note, text, result] of both)
   for (const format of ["md", "mdx"] as const) test(`${name} (${format})`, async () => expect(await paste(note, text, format)).toBe(result));
 
+/** Text as an editor on Windows saves it. */
+const windows = (text: string) => text.replaceAll("\n", "\r\n");
+test.each(both.filter(([, note]) => note.includes("\n")))("in a note with Windows line ends all of it has them: %s", async (_, note, text, result) =>
+  expect(await paste(windows(note), text, "mdx")).toBe(windows(result)));
+
 test.each([
   ["what would run is text", "Set {value} and {fetch('/x')} <b onclick={go}>now</b>", "Set \\{value\\} and \\{fetch('/x')\\} \\<b onclick=\\{go\\}>now\\</b>|\n"],
   ["so is an import", "# T\n\nimport a from 'b'\n\nexport const c = 1", "# T\n\n import a from 'b'\n\n export const c = 1|\n"],

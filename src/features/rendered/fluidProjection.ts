@@ -202,6 +202,14 @@ function withoutPrefix(text: string, from: number, source: string, prose = false
     .join("\n");
 }
 
+/**
+ * A block's source to write in another place, with the plain line ends all that
+ * is written here has until it goes into the note (`withLineEnds`). An empty
+ * line would not be one otherwise.
+ */
+const keptSource = ({ text }: FluidProjection, { copy, from, to }: { copy?: string; from: number; to: number }) =>
+  (copy ?? detached(text, from, to)).replace(/\r\n?/g, "\n");
+
 const staticImageAttributes = new Set(['src','alt','title','width','height','loading','decoding']);
 /** A complete parser-owned image island needs no document/module code. */
 function staticImageIsland(ast: Ast): boolean {
@@ -598,7 +606,7 @@ export async function projectFluidSource(
     } else return island(ast, false, pos, root, [], column);
     // In a quote, the parser ends a list after the blank lines under it.
     const last = ast.type === "list" || ast.type === "listItem" ? nodes.at(-1)!.to : to;
-    const ends = /^[ \t]*\n[\s>]*$/.test(text.slice(last, to)) ? last : to;
+    const ends = /^[ \t]*\r?\n[\s>]*$/.test(text.slice(last, to)) ? last : to;
     nodes.push({ node, ast, from, to: ends, pos, end: pos + node.nodeSize, root });
     return node;
   };
@@ -915,9 +923,7 @@ function canonicalFrame(
   )[mark.type.name];
   if (syntax) return { mark, open: syntax[0], close: syntax[1] };
   if (mark.type.name === "link") {
-    const href = String(mark.attrs.href).replace(/[\\<>\r\n]/g, (char) =>
-      encodeURIComponent(char),
-    );
+    const href = encodedDestination(String(mark.attrs.href));
     const title =
       mark.attrs.title == null
         ? ""
@@ -946,10 +952,11 @@ function destinationIn({ to, open, close }: Frame): { from: number; to: number; 
   }
   return end < close.length ? { from: to - close.length + start, to: to - close.length + end, angle } : null;
 }
+/** A character reference is read in an address as anywhere else. */
+const encodedDestination = (href: string) => href.replace(/[\\<>\r\n]/g, encodeURIComponent).replace(/&(?=#?\w+;)/g, "&amp;");
 /** `href` as it is written where a link goes, between angle brackets there or not. */
 function destinationSource(href: string, angle: boolean): string {
-  // A character reference is read there as anywhere else.
-  const destination = href.replace(/[\\<>\r\n]/g, encodeURIComponent).replace(/&(?=#?\w+;)/g, "&amp;");
+  const destination = encodedDestination(href);
   return angle ? destination : /\s/.test(destination) ? `<${destination}>` : destination.replace(/[()]/g, "\\$&");
 }
 /** The link the document shows from `from` to `to`, when it is all of one link in the source. */
@@ -2042,8 +2049,7 @@ function followsTightly(projection: FluidProjection, before: PMNode, after: PMNo
   // code block, and one opening with "#" and a space is a heading.
   const source = (node: PMNode) => {
     if (node.type !== object) return "";
-    const entry = islandEntry(projection, node);
-    return entry.copy ?? detached(projection.text, entry.from, entry.to);
+    return keptSource(projection, islandEntry(projection, node));
   };
   const atx = (node: PMNode) => node.type === heading || /^ {0,3}#{1,6}(?:[ \t]|$)/.test(source(node));
   const fence = (node: PMNode) => {
@@ -2071,7 +2077,7 @@ function itemSource(
   // An unchanged item as written, with the marker of the list it is in now
   // (Tab or Shift+Tab moves items between lists).
   if (unchanged) {
-    const source = detached(projection.text, unchanged.from, unchanged.to);
+    const source = keptSource(projection, unchanged);
     return withMarker(source, itemMarker(list, index, style, source));
   }
   const marker = `${itemMarker(list, index, style)} `;
@@ -2127,11 +2133,10 @@ function blockSource(
     // An island with no copy for another place (its lines carry a quote's
     // markers) is written as its quote holds it. Its name is that source, so
     // one moved where its lines would change is refused by the check.
-    const entry = islandEntry(projection, node);
-    return entry.copy ?? detached(projection.text, entry.from, entry.to);
+    return keptSource(projection, islandEntry(projection, node));
   }
   const old = reuse && !avoid.length && !(hint?.afresh && node.isTextblock) ? sourceOf(projection, node, stays) : undefined;
-  if (old) return detached(projection.text, old.from, old.to);
+  if (old) return keptSource(projection, old);
   // Markdown drops spaces and tabs at the start of a paragraph or heading, so
   // they are not written (the editor takes the document without them).
   const text = (content = node.content) => {
@@ -2613,14 +2618,15 @@ function blankTop(text: string, at: number): { from: number; to: number; end: st
  * paragraph, or on a selected table. Markdown has no empty paragraph, so it
  * is blank lines, as Enter at the end of a paragraph writes it: four line
  * breaks before the next block (a gap, which projects as an empty paragraph),
- * or two at the end of the note.
+ * or two at the end of the note, and a third where it ends in one: that stays
+ * its last once something is typed.
  */
 function blankParagraphPatch(projection: FluidProjection, index: number): SourcePatch {
   const following = projection.mapping.roots[index];
   const at = following ? following.from : projection.text.length;
   const blank = /\s*$/.exec(projection.text.slice(0, at))![0];
   const breaks = blank.split("\n").length - 1;
-  const insert = "\n".repeat(Math.max(0, (following ? 4 : 2) - breaks));
+  const insert = "\n".repeat(Math.max(0, (following ? 4 : breaks ? 3 : 2) - breaks));
   return { from: at, to: at, insert, expected: "" };
 }
 
@@ -2774,7 +2780,7 @@ function taskBoxPatch(
 /** The line end a note is written with: its first one. */
 const lineEnd = (text: string) => /\r\n|\n|\r/.exec(text)?.[0] ?? "\n";
 /** `source` with the line ends `text`, the note it goes in, is written with. */
-const withLineEnds = (source: string, text: string) => {
+export const withLineEnds = (source: string, text: string) => {
   const end = lineEnd(text);
   return end === "\n" ? source : source.replace(/\r\n|\n|\r/g, end);
 };
