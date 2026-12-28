@@ -349,6 +349,27 @@ test("versions that cannot be loaded blame nobody", async () => {
   Object.defineProperty(all.db, "versions", { get: () => versions, configurable: true })
 })
 
+test("many paragraphs of the person's own from another device leave no empty entry", async () => {
+  const { back, phone, bob } = await away()
+  for (let i = 0; i < 25; i++) {
+    await phone.pull()
+    await phone.write("# Plan\n", `# Plan\n\nOwn ${i}\n`)
+  }
+  await bob.pull()
+  await bob.write("Two", "Second")
+  expect(await back()).toEqual(["bob: -Two +Second"])
+})
+
+test("much of the person's own work does not make a word of someone else's a change of most of the note", async () => {
+  const { back, phone, bob } = await away()
+  await bob.write("Two", "Second")
+  for (let i = 0; i < 25; i++) {
+    await phone.pull()
+    await phone.write("# Plan\n", `# Plan\n\nOwn ${i}\n`)
+  }
+  expect(await back()).toEqual(["bob: -Two +Second"])
+})
+
 test("a copy of the note from before the list does not make the person's own words news", async () => {
   const all = world(),
     bob = await open(all, "bob"),

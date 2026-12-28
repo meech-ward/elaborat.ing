@@ -159,7 +159,7 @@ export function whoChanged(before: string, steps: readonly Step[], runs: readonl
       }
     }
     shift += insert.length - went
-    passages.push({ from, to, insert: came.map((part) => after.slice(part.from, part.to)).join("") })
+    if (insert || went) passages.push({ from, to: went ? to : from, insert })
   }
   const whole = wholeLabel(before, passages, "")
   return { after, theirs: theirs.map((one) => ({ ...(whole ? { whole } : {}), ...one })), mine, at: steps.at(-1)?.at ?? 0, sure }
