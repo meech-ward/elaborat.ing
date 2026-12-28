@@ -8,7 +8,7 @@ import { z } from "zod/mini"
 import { en } from "zod/locales"
 import { signOutAfter } from "@/features/auth/useAuth"
 import { classify } from "@/features/project-storage/remote"
-import { forgetAccountOnDevice } from "@/features/projects/account"
+import { forgetAccountOnDevice, forgetAccountSettings } from "@/features/projects/account"
 import { loadedClient } from "@/lib/supabase/client"
 import { deleteAccount, type DeletionOutcome } from "./deletionFlow"
 
@@ -54,8 +54,8 @@ async function deleteOnServer(email: string): Promise<void> {
  * device's copies of its projects and drafts and sign out. With
  * `ignoreGuards`, goes ahead even when a sign-out guard would keep unsaved work.
  */
-export function deleteSignedInAccount(userId: string, email: string, ignoreGuards: boolean): Promise<DeletionOutcome> {
-  return deleteAccount(
+export async function deleteSignedInAccount(userId: string, email: string, ignoreGuards: boolean): Promise<DeletionOutcome> {
+  const outcome = await deleteAccount(
     {
       signOutAfter,
       deleteOnServer: () => deleteOnServer(email),
@@ -63,4 +63,7 @@ export function deleteSignedInAccount(userId: string, email: string, ignoreGuard
     },
     { ignoreGuards },
   )
+  // By then the other tabs of this browser are signed out as well.
+  if (outcome.kind === "deleted") setTimeout(() => forgetAccountSettings(userId), 2_000)
+  return outcome
 }

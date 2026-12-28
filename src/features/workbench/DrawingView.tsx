@@ -641,7 +641,7 @@ export function DrawingView({
         images={projectImages} readImage={client.readImage} onChooseMany={insertImages}
         importFromURL={client.projectId === LOCAL_PROJECT_ID ? undefined : async (url,signal) => {
           const { importProjectImageURL } = await import("@/features/images/importURL");
-          return importProjectImageURL(client.projectId!, url,signal);
+          return importProjectImageURL(client, url,signal);
         }}
       />}
       {preparingImages && <p role="status" className="px-3 text-sm text-muted-foreground">Preparing images…</p>}

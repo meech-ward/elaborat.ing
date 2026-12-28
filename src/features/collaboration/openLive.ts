@@ -1,10 +1,11 @@
 /** Opens a live note. Loads with Yjs, the first time a project where live editing is on shows a note. */
-import type { SupabaseClient } from "@supabase/supabase-js"
 import type { DocumentSnapshot } from "@/features/document"
+import { accountOf } from "@/features/project-storage/model"
 import type { StoreState } from "@/lib/documentStore"
+import { accountClient } from "@/lib/supabase/client"
 import type { LiveBinding, LiveShown, LiveState, LiveTextStore, LiveTextView } from "./binding"
 import { LiveConnection, type LiveStatus } from "./connection"
-import { LiveDatabase, type LiveJournal, type SyncMode } from "./journal"
+import { holdsText, liveDatabase, type LiveJournal, type SyncMode } from "./journal"
 import { LiveStore } from "./liveStore"
 import { LiveView } from "./liveView"
 import { acquireJournal, takeDraft } from "./recovery"
@@ -23,11 +24,7 @@ const HERE_EVERY = 30_000
 /** For one rendered view, starting from the document it has on screen. It listens while it has subscribers. */
 export const viewOf = (text: LiveTextStore, document: DocumentSnapshot): LiveTextView => new LiveView(text, document)
 
-let database: LiveDatabase | null = null
-const liveDatabase = () => (database ??= new LiveDatabase())
-
 export type LiveOpening = {
-  client: SupabaseClient
   /** `WorkspaceStore.persistenceKey`: account and project. */
   scope: string
   projectId: string
@@ -57,7 +54,8 @@ export function notSaved(error: unknown): string {
 
 function stateOf({ connection, refusal, canEdit, pending, sending, stored, mode }: LiveStatus, { stopped, ended }: LiveSession): LiveState {
   if (stopped === "off") return "off"
-  if (!stored) return "not-kept"
+  // Someone who left the project in another tab took its text from this device.
+  if (!stored && !(stopped === "access" && !pending)) return "not-kept"
   if (stopped === "archived") return "archived"
   if (stopped === "access") return "no-access"
   if (ended && !pending) return "ended"
@@ -69,9 +67,9 @@ function stateOf({ connection, refusal, canEdit, pending, sending, stored, mode 
   return connection === "waiting" ? "retrying" : "saving"
 }
 
-export async function openLive({ client, scope, projectId, fileId, saved, mode, fromBefore, draft, discard }: LiveOpening): Promise<LiveBinding> {
+export async function openLive({ scope, projectId, fileId, saved, mode, fromBefore, draft, discard }: LiveOpening): Promise<LiveBinding> {
   const db = liveDatabase(),
-    remote = new SupabaseLiveRemote(client, projectId, fileId),
+    remote = new SupabaseLiveRemote(accountClient(accountOf(scope)), projectId, fileId),
     { journal, release } = await acquireJournal(db, { scope, fileId })
   try {
     const session = await LiveSession.open(remote, journal, saved, fromBefore ? "manual-live" : mode)
@@ -80,6 +78,9 @@ export async function openLive({ client, scope, projectId, fileId, saved, mode, 
     await takeDraft(db, { scope, fileId }, session, draft, discard)
     return new Binding(remote, session, journal, release, mode, fromBefore)
   } catch (error) {
+    // The project may have left this device meanwhile. Text that was here before stays for the next try.
+    const stored = await journal.load().catch(() => null)
+    if (stored && !holdsText(stored)) await journal.remove().catch(() => {})
     release()
     throw error
   }
@@ -87,6 +88,7 @@ export async function openLive({ client, scope, projectId, fileId, saved, mode, 
 
 class Binding implements LiveBinding {
   readonly fileId: string
+  readonly journal: string
   private readonly connection: LiveConnection
   private current: LiveStore | null = null
   private value: LiveShown
@@ -99,13 +101,14 @@ class Binding implements LiveBinding {
   constructor(
     private readonly remote: SupabaseLiveRemote,
     private readonly session: LiveSession,
-    private readonly journal: LiveJournal,
+    private readonly disk: LiveJournal,
     private readonly release: () => void,
     /** The mode the person chose. A private draft from before keeps the note in another until it is saved. */
     private chosen: SyncMode,
     private fromBefore: boolean,
   ) {
     this.fileId = remote.fileId
+    this.journal = disk.key
     this.connection = new LiveConnection(session, remote)
     this.value = this.look()
     const here = setInterval(() => this.here("viewing"), HERE_EVERY)
@@ -214,7 +217,14 @@ class Binding implements LiveBinding {
   atRisk() {
     const { connection, refusal } = this.connection.snapshot(),
       { session } = this
+    if (session.stopped === "access" && !session.pending) return false
     return !session.stored || session.unwritten || (session.sending && (connection === "offline" || connection === "waiting" || refusal !== null))
+  }
+  text() {
+    return this.session.text()
+  }
+  takenText() {
+    return this.session.takenText()
   }
   async setMode(mode: SyncMode) {
     this.chosen = mode
@@ -230,7 +240,7 @@ class Binding implements LiveBinding {
     return this.session.placedIn(content)
   }
   abandon() {
-    return this.end(() => this.journal.remove())
+    return this.end(() => this.disk.remove())
   }
   refresh() {
     this.connection.refresh()

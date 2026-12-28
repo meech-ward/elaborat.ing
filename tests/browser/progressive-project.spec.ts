@@ -30,7 +30,7 @@ async function project(imageCount = 1) {
   return { id, server, assets }
 }
 
-test("a cold selected note is usable while unrelated file metadata and image bytes remain blocked", async ({ page }, testInfo) => {
+test("a cold selected note is usable while unrelated file metadata and image bytes remain blocked", { tag: "@private-draft" }, async ({ page }, testInfo) => {
   const { id, server } = await project()
   await fakeSupabase(page, { server })
   await signedIn(page)
@@ -75,7 +75,7 @@ test("a cold selected note is usable while unrelated file metadata and image byt
   await testInfo.attach("progressive-project-readiness", { body: JSON.stringify({ readableMs, unrelatedFiles: 100, network: "controlled blocked metadata", budgetMs: 10_000 }), contentType: "application/json" })
 })
 
-test("an interrupted offline copy reopens its durable selected draft offline and completes after reconnecting", async ({ page }, testInfo) => {
+test("an interrupted offline copy reopens its durable selected draft offline and completes after reconnecting", { tag: "@ordinary-editor" }, async ({ page }, testInfo) => {
   const { id, server } = await project()
   const fake = await fakeSupabase(page, { server })
   await signedIn(page)

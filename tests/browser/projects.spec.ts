@@ -255,7 +255,7 @@ test("leaving a shared project removes it from the list and from this device", a
   await expect(page.getByText("No projects yet.")).toBeVisible()
 })
 
-test("leaving a shared project with an edit that has not synced is refused, naming the file", async ({ page, appErrors }) => {
+test("leaving a shared project with an edit that has not synced is refused, naming the file", { tag: "@ordinary-editor" }, async ({ page, appErrors }) => {
   const server = new FakeProjectServer()
   const id = await sharedWithMe(server, "Their notes", { "a.md": "# From them" }, true)
   const fake = await fakeSupabase(page, { server })
@@ -348,7 +348,7 @@ test("an archived project moves to its own section and refuses edits until it is
   await expect.poll(() => server.content(id, "a.md")).toBe("# Notes edited")
 })
 
-test("deleting a project permanently needs its title typed, and removes it from the server and this device", async ({ page, appErrors }) => {
+test("deleting a project permanently needs its title typed, and removes it from the server and this device", { tag: "@ordinary-editor" }, async ({ page, appErrors }) => {
   const server = new FakeProjectServer()
   const id = await serverProject(server, "Notes", { "a.md": "# Notes" })
   const fake = await fakeSupabase(page, { server })

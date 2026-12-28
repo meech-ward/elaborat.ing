@@ -119,7 +119,7 @@ test("a native drawing can be dropped into a folder, reloaded without its old pa
   await expect(file(page, "archive/sketch.excalidraw")).toHaveCount(0)
 })
 
-test("dragging refuses a taken destination and unsaved edits without changing files", async ({ page, appErrors }) => {
+test("dragging refuses a taken destination and unsaved edits without changing files", { tag: "@ordinary-editor" }, async ({ page, appErrors }) => {
   const { fake, id } = await openProject(page, {
     files: { "draft.md": "# Original\n", "archive/draft.md": "# Existing copy\n" },
     folders: ["later"], path: "draft.md",

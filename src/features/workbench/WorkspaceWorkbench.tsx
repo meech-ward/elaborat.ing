@@ -1,4 +1,4 @@
-import { FileStatusContext } from "./fileStatus";
+import { FileStatusContext, hasUnsaved } from "./fileStatus";
 import { documentConflict, nowAtWords, NO_ROOM, TYPING_STOPPED } from "./conflictWords";
 import {
   useCallback,
@@ -70,7 +70,8 @@ import { nativePathFor, readDiagramCompanion } from "./diagramFiles";
 import { RenameDialog } from "./RenameDialog";
 import { prepareProjectLeave, type PrepareProjectLeave } from "./projectLeave";
 import type { OperationSession } from "./operationSession";
-import type { WorkspaceFileRef, WorkspaceStore } from "./workspaceStore";
+import { openedFile } from "@/features/collaboration/openAgain";
+import { newestWorkspace, type WorkspaceFileRef, type WorkspaceStore } from "./workspaceStore";
 import {
   ancestorsOf,
   buildFolderTree,
@@ -212,7 +213,7 @@ export function WorkspaceWorkbench({
   const leaveSessions = useRef(new Map<string, OperationSession>());
   const savedSessions = useRef(new Set<string>());
   const documentEmbeds = useMemo(() => new DocumentEmbedSessions(
-    async path => fileToOpen(path, await client.read(path)),
+    async path => openedFile(client, path, await client.read(path)),
   ), [client]);
   const embedSnapshot = useSyncExternalStore(documentEmbeds.subscribe, documentEmbeds.snapshot);
   const preferenceStorage = useMemo(() => ({
@@ -518,6 +519,7 @@ export function WorkspaceWorkbench({
       setNotice(`Opening ${path}…`);
       try {
         const read = await client.read(path, controller.signal);
+        const opened = arriving ? fileToOpen(path, read) : await openedFile(client, path, read);
         if (sequence.current !== request) return false;
         if (fromLocation && read.savedContent === null) throw new Error("This file exists only as an unsaved local draft. Save it before using a file link.");
         unresolvedRestore.current = unresolvedRestore.current.filter(
@@ -528,7 +530,7 @@ export function WorkspaceWorkbench({
           sequence: request,
           fromLocation,
           file: {
-            ...fileToOpen(path, read),
+            ...opened,
             ...(arriving && read.revision !== null && read.content === read.savedContent ? { arriving } : {}),
           },
         });
@@ -645,8 +647,10 @@ export function WorkspaceWorkbench({
     appliedCommand.current = command.version;
     const tab = state.tabs.find(tab => tab.path === command.path);
     const saved = tab && (savedSessions.current.has(tab.path) || Boolean(tab.revision) && tab.savedContent !== null);
-    void navigate(projectId, saved ? tab.path : null, command.replace);
-  }, [state.locationCommand, state.tabs, navigate, projectId]);
+    // The file a component's link is to, under its new name.
+    const hash = saved && tab.path === canonicalComponentPath ? componentHash : undefined;
+    void navigate(projectId, saved ? tab.path : null, command.replace, false, hash);
+  }, [state.locationCommand, state.tabs, navigate, projectId, canonicalComponentPath, componentHash]);
 
   useEffect(() => {
     let cancelled = false;
@@ -657,8 +661,13 @@ export function WorkspaceWorkbench({
         ?? entries?.files.find(file => kindForPath(file.path) === "note");
       const paths = stored?.openPaths ?? (initialTarget.kind === "workspace" && initialTarget.path === null
         ? defaultFile ? [defaultFile.path] : [] : []);
+      const shownFirst = (initialTarget.kind === "workspace" && initialTarget.path) || (stored?.activePath ?? defaultFile?.path);
       const results = await Promise.all(paths.map(async path => {
-        try { return { ...fileToOpen(path, await client.read(path)), ok: true as const }; }
+        try {
+          const read = await client.read(path);
+          // The others go live once they are on screen.
+          return { ...(path === shownFirst ? await openedFile(client, path, read) : fileToOpen(path, read)), ok: true as const };
+        }
         catch (error) { return { path, ok: false as const, error }; }
       }));
       if (cancelled) return;
@@ -849,7 +858,7 @@ export function WorkspaceWorkbench({
         const taken = takenNames();
         const to = duplicatePath(path, [...taken.files, ...taken.dirs]);
         // A live note is copied as it is on screen.
-        const content = leaveSessions.current.get(path)?.text?.() ?? (await client.read(path)).content;
+        const content = leaveSessions.current.get(path)?.text?.() ?? (await newestWorkspace(client).read(path)).content;
         const generated = kindForPath(path) === "diagram" ? companionPaths(path) : [];
         const copies = await Promise.all(generated.map(async (from, index) => ({ path: companionPaths(to)[index], file: await readDiagramCompanion(client, from) })));
         const saved = await client.save([
@@ -1133,7 +1142,10 @@ export function WorkspaceWorkbench({
   useMobileFiles(listed && !listError && !invalidLink, projectId, href, visiblePaths, draftPaths, openFromNavigation);
   // A file with no saved copy: renaming it only changes the name it will be saved under.
   const neverSaved = (path: string) => draftPaths.includes(path) || files.some((file) => file.path === path && file.revision === null);
-  const unsaved = new Set(files.filter((file) => file.draft).map((file) => file.path));
+  const unsaved = new Set(files.filter(hasUnsaved).map((file) => file.path));
+  // A live note's private draft shows on its tab before the note is on screen too.
+  const drafted = new Set(files.filter((file) => file.unsent === "private").map((file) => file.path));
+  const shownTabs = drafted.size ? state.tabs.map((tab) => (drafted.has(tab.path) && !tab.dirty ? { ...tab, dirty: true } : tab)) : state.tabs;
   const treeIsEmpty =
     tree.folders.length === 0 && tree.rootFiles.length === 0;
   const requestShareFile = async (path: string) => {
@@ -1170,7 +1182,7 @@ export function WorkspaceWorkbench({
           expanded={folderPrefs.expanded}
           selectedFolder={folderPrefs.selectedFolder}
           activeFile={state.active}
-          tabs={state.tabs}
+          tabs={shownTabs}
           onCloseFile={narrow ? closeTab : undefined}
           onToggleFolder={toggleFolder}
           onSelectFolder={selectFolder}
@@ -1181,6 +1193,7 @@ export function WorkspaceWorkbench({
           onRenameFile={readOnly ? undefined : (path, name) => (neverSaved(path) ? renameNewFile(path, name) : moves.rename(path, name))}
           isNeverSaved={neverSaved}
           isUnsaved={(path) => unsaved.has(path)}
+          isLive={(path) => Boolean(leaveSessions.current.get(path)?.state().live) || files.some((file) => file.path === path && file.unsent)}
           onMoveFile={readOnly ? undefined : moves.open}
           onDropFile={readOnly ? undefined : (path, folder) => {
             void moves.moveFile(path, folder).then((moved) => {
@@ -1476,7 +1489,7 @@ export function WorkspaceWorkbench({
                 className={narrow ? "hidden" : focus ? "fixed top-4 right-4 z-30" : "wb-tabline"}
               >
               <TabStrip
-                tabs={state.tabs}
+                tabs={shownTabs}
                 active={state.active}
                 tabId={tabId}
                 reorder={tabReorder}

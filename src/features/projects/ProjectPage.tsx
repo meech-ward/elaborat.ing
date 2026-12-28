@@ -18,12 +18,13 @@ import { projectWorkspace, workspacePersistenceKey } from "@/features/workbench/
 import { writeProjectView } from "@/features/workbench/projectViews"
 import { loadWorkbench } from "@/features/workbench/load"
 import { projectHits, type SearchPassage } from "@/features/workbench/contentSearch"
-import { loadedClient } from "@/lib/supabase/client"
+import { accountClient } from "@/lib/supabase/client"
 import { fileStoreFor, libraryFor, openLocalProject, useLibraryState, type ProjectAccount } from "./account"
 import { DeletedProjectPage } from "./DeletedProject"
 import { useProjectDownload } from "./DownloadProject"
 import { LazyMembersDialog } from "./LazyMembersDialog"
 import { projectMenuEntries } from "./projectMenu"
+import { QuietPulls } from "./quietPulls"
 import { readOnlyReason } from "./readOnly"
 import { syncDot } from "./statusLabel"
 import { useBackgroundRefresh } from "./useBackgroundRefresh"
@@ -35,6 +36,8 @@ const WorkspaceWorkbench = lazy(() => loadWorkbench().then((module) => ({ defaul
 
 /** Wait this long after a save before syncing, so a burst of saves is sent together. */
 const SYNC_DELAY_MS = 1_000
+/** How soon a sync that the server could not finish is tried again: this much later each time, up to a minute. */
+const SYNC_AGAIN_MS = 15_000
 
 /**
  * One project at its URL: downloaded on first open, kept in sync, and edited
@@ -83,7 +86,11 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
   const accessNotice = entry?.stopped === "access-lost" ? stoppedSyncMessage(entry.stopped) : null
   const [syncRequests] = useState(() => new SyncRequests())
 
+  const [quietPulls] = useState(() => new QuietPulls())
+  /** The last sync could not finish and is tried again by itself, `times` in a row now. It is said until it worked. */
+  const [again, setAgain] = useState<{ times: number; message: string } | null>(null)
   const syncNow = useCallback(async (retryStopped = false) => {
+    quietPulls.pulling()
     const isCurrent = syncRequests.start()
     setError(null)
     try {
@@ -96,7 +103,9 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
       } else if (isCurrent()) {
         // Stopped errors come from the refreshed project, so a late older
         // request cannot restore its refusal after a successful retry.
-        setError(outcome.status === "incomplete" ? outcome.message : null)
+        const waits = outcome.status === "incomplete" && outcome.again === true
+        setError(outcome.status === "incomplete" && !waits ? outcome.message : null)
+        setAgain((last) => (waits ? { times: (last?.times ?? 0) + 1, message: outcome.message } : null))
         if (outcome.status === "synced") {
           const { notice, waiting } = outcome
           // A copy waiting for room is found again by every sync: say it once, until there is room.
@@ -106,7 +115,12 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
     } catch (cause) {
       if (isCurrent() && !projectRequests.controller.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause))
     }
-  }, [library, navigate, projectId, projectRequests, syncRequests])
+  }, [library, navigate, projectId, projectRequests, quietPulls, syncRequests])
+  useEffect(() => {
+    if (!again) return
+    const timer = setTimeout(() => void syncNow(), Math.min(again.times * SYNC_AGAIN_MS, 60_000))
+    return () => clearTimeout(timer)
+  }, [again, syncNow])
 
   // Download on first open, then sync. A new local project's welcome note
   // first opens in its Rendered view, on a desktop too.
@@ -141,14 +155,14 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
     account.local
       ? null
       : {
-          store: new ProjectComments(new SupabaseCommentsRemote(loadedClient()), projectId, seenRevisions.seen),
+          store: new ProjectComments(new SupabaseCommentsRemote(accountClient(account.userId)), projectId, seenRevisions.seen),
           controller: new CommentsController(),
         },
   )
 
   // The versions agents saved here: the count of those new to this person, and the view.
   const [agentChanges] = useState(() =>
-    account.local ? null : new ProjectAgentChanges(new SupabaseAgentChangesRemote(loadedClient()), projectId),
+    account.local ? null : new ProjectAgentChanges(new SupabaseAgentChangesRemote(accountClient(account.userId)), projectId),
   )
   useEffect(() => () => agentChanges?.dispose(), [agentChanges])
   // In a chat's panel the workbench follows the agent: the newest save one of
@@ -174,11 +188,14 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
       void syncNow()
       refreshDiscussion()
     }
+    const stopQuiet = quietPulls.start(syncNow)
     const changes = new ProjectChanges(
-      loadedClient(),
+      accountClient(account.userId),
       projectId,
       0,
-      (revision) => {
+      (revision, typing) => {
+        // Nothing but typing in live notes: no comment, no agent's change, and who shows the note has it.
+        if (typing) return quietPulls.heard()
         void syncNow()
         comments?.store.changed(revision)
         agentChanges?.changed()
@@ -194,10 +211,11 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
     window.addEventListener(MOBILE_FOREGROUND, catchUp)
     return () => {
       window.removeEventListener(MOBILE_FOREGROUND, catchUp)
+      stopQuiet()
       seenRevisions.listen(null)
       void changes.close()
     }
-  }, [agentChanges, agentFollow, comments, listening, projectId, seenRevisions, syncNow])
+  }, [account.userId, agentChanges, agentFollow, comments, listening, projectId, quietPulls, seenRevisions, syncNow])
 
   // The person's own name, set in Settings, shows with their comments at once.
   const auth = useAuth()
@@ -220,15 +238,16 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
           if (account.online) delayedSync.run(() => void syncNow())
         },
         subscribeSync: (listener) => library.subscribeFiles(projectId, listener),
+        catchUp: () => quietPulls.now(),
         beforeRead: (path, signal) => library.requestFile(projectId, path, signal ? AbortSignal.any([signal, projectRequests.controller.signal]) : projectRequests.controller.signal),
       }), account.local ? {} : { sharedReviews: { userId: account.userId, commenter, refresh: async () => { await syncNow() } } }),
-    [account.local, account.online, account.userId, commenter, delayedSync, library, projectId, projectRequests, syncNow],
+    [account.local, account.online, account.userId, commenter, delayedSync, library, projectId, projectRequests, quietPulls, syncNow],
   )
 
   // The files panel's search: the server's search in this project.
   const searchFiles = useCallback(
     async (query: string) => {
-      const { data, error } = await loadedClient().functions.invoke<{ results: SearchPassage[] }>("search", {
+      const { data, error } = await accountClient(account.userId).functions.invoke<{ results: SearchPassage[] }>("search", {
         body: { query, matchCount: 30, projectId },
       })
       if (error) {
@@ -239,7 +258,7 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
       }
       return projectHits(data?.results ?? [], projectId)
     },
-    [projectId],
+    [account.userId, projectId],
   )
 
   const unarchive = useCallback(async () => {
@@ -339,10 +358,10 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
     ...(account.local ? [{ label: "Home", group: "home", onSelect: () => go("/") }] : projectMenuEntries(state.entries, projectId, go)),
     ...(embedded
       ? [{ label: "Open in elaborat.ing", group: "actions", onSelect: openOnSite }]
-      : [{ label: "Download project", group: "actions", onSelect: () => void download.start(projectId, projectName) }]),
+      : [{ label: "Download project", group: "actions", onSelect: () => void (async () => { await quietPulls.now(); await download.start(projectId, projectName) })() }]),
   ]
   const stoppedMessage = entry?.stopped && !entry.archived ? stoppedSyncMessage(entry.stopped, entry.stoppedDetail) : null
-  const problem = departureError ?? error ?? (syncing ? null : stoppedMessage)
+  const problem = departureError ?? error ?? again?.message ?? (syncing ? null : stoppedMessage)
   const notices = (
     <>
       {readOnly ? (

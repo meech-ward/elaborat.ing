@@ -265,3 +265,13 @@ it("adjacent deletions restore in the original order", () => {
   b.applyPatches([replace("abc",0,1,""),replace("abc",1,2,"")])
   expect(b.history("undo",false).text).toBe("abc")
 })
+
+it("Format goes in beside what was typed while it worked, where others write too", async () => {
+  let text = ""
+  const handoff = createSourceHandoff("# A\n\n\n\n*  one\n*  two\n", 1)
+  handoff.connect({ onChange: (next) => (text = next), readOnly: false, historyOwner: () => null })
+  const formatting = handoff.api.formatSource()
+  handoff.buffer.applyOutside([{ from: 3, to: 3, insert: " title" }], "# A title\n\n\n\n*  one\n*  two\n")
+  expect(await formatting).toBe(true)
+  expect(text).toBe("# A title\n\n- one\n- two\n")
+})

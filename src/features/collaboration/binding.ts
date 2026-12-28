@@ -95,6 +95,8 @@ export type LiveShown = {
  */
 export type LiveBinding = {
   readonly fileId: string;
+  /** The journal it keeps its text in on this device. */
+  readonly journal: string;
   readonly shown: { snapshot(): LiveShown; subscribe(listener: () => void): () => void };
   /** The store for the note's editors, going on from the text and revision they have. The one before it stops. */
   store(from: StoreState): LiveTextStore;
@@ -110,6 +112,10 @@ export type LiveBinding = {
   unsaved(): boolean;
   /** Leaving the page now could lose text that is not on this device yet, or leave text unsent that waits for the network or was refused. */
   atRisk(): boolean;
+  /** The text as it is on screen here. */
+  text(): string;
+  /** The shared text as this person has it, without what only this device has. */
+  takenText(): string;
   setMode(mode: SyncMode): Promise<void>;
   holdIncoming(on: boolean): void;
   settle(passage: Kept): void;

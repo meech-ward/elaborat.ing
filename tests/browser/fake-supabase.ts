@@ -31,8 +31,9 @@ export const person = {
 /** A second person of a test, for a page of their own. */
 export const somebodyElse: typeof person = { ...person, id: "7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f", email: "other@example.com" }
 const firstPerson = person
+/** Each person has a token of their own, so a test can tell whose sign-in a request was sent with. */
 export const session = (user: typeof person = person) => ({
-  access_token: "header.eyJzdWIiOiIwYjZhNGE1MiJ9.signature",
+  access_token: `header.${Buffer.from(JSON.stringify({ sub: user.id.split("-")[0] })).toString("base64url")}.signature`,
   token_type: "bearer",
   expires_in: 3600,
   expires_at: Math.floor(Date.now() / 1000) + 3600,
@@ -75,6 +76,11 @@ const { ELABORATING_BROWSER_TEST_LIVE: everywhere } = process.env
  * live-editor.spec.ts.
  */
 export const liveEverywhere: boolean | "manual" = everywhere === "manual" ? "manual" : everywhere === "1"
+/** The path of a picture added to a note, by the name it came with. In a live note its name ends with letters of its own. */
+export const addedPicture = (stem: string, before = "", after = "") => {
+  const plain = (text: string) => text.replace(/[^\w\s]/g, "\\$&")
+  return new RegExp(`${plain(before)}images/${stem}${liveEverywhere ? "-[0-9a-f]{8}" : ""}\\.png${plain(after)}`)
+}
 
 type Options = {
   server?: FakeProjectServer

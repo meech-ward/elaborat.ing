@@ -749,6 +749,21 @@ See the scope for exact evidence and remaining host-specific checks.
   job waits behind the import's (`docs/architecture.md`, Automatic embeddings).
   Edits could have a lane of their own: a mark in the queued message, which
   `process_file_passages` reads first (`pgmq.read` takes a condition).
+- Two tabs with the same live note: a private draft that one of them left when it
+  was closed is marked in the file list, but the other tab, with the note open or
+  reloaded, goes on with its own journal and does not show it. Opening the note in
+  a new tab does.
+- The random edits in `liveStore.test.ts` fail with `LIVE_SEED=812236864`: a kept
+  place ends beside another character than the one it was put at. No text is lost
+  or doubled. Find out whether the place or the test's rule is wrong when a
+  character is taken out and brought back.
+- A note that is deleted elsewhere while it is closed here takes its file from the
+  list, and a private draft typed in it on live text stays in this browser with no
+  place that shows it (`leftText.ts`). An ordinary draft of a deleted file is
+  offered as a file of its own; do the same with this one.
+- The code of a component that a note imports comes from that file's last saved
+  version, up to about a minute and a half behind what someone types in it live.
+  Show it sooner only where the text is one that renders.
 - The version history says that an agent made an edit only in a note that was
   edited live, and not which agent: readers cannot select `agent_client_id`, and
   `list_file_authors` names the agent of the current version only.

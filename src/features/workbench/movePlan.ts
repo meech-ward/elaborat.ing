@@ -14,6 +14,10 @@ export type MoveSourceFile = {
   saved: string | null
   /** Unsaved edits kept on this device, or null. */
   draft: string | null
+  /** A live note that is not open: its text with what was typed here and is on this device only. It goes along by itself. */
+  unsent?: string
+  /** Another tab has it open, and text typed there is on its way. */
+  typing?: boolean
   /** A sync conflict on this file is waiting to be resolved. */
   conflict: boolean
 }
@@ -195,6 +199,12 @@ function planMoves(files: readonly MoveSourceFile[], moves: Array<{ from: string
     const file = byPath.get(path)!
     if (!leaving.has(path)) unsettled(file, "its references are updated")
   }
+
+  // So is what was typed in a live note that is not open. Its own links can only be put right there.
+  const typed = planMoveReferences(referring((file) => file.unsent ?? null), moves)
+  const count = (updates: typeof plan.updates, path: string) => updates.find((update) => update.path === path)?.references.length ?? 0
+  for (const { path } of typed.updates)
+    if (count(typed.updates, path) > count(plan.updates, path)) block(path, `You typed a link in it that this changes, and it is only on this device. Open it and save it before ${what}.`)
 
   const rewritten = new Map(plan.updates.map((update) => [update.path, update.content]))
   const changes: LocalChange[] = moves.map((move) => ({

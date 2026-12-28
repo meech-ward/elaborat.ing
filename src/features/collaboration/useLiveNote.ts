@@ -4,18 +4,15 @@ import type { DocumentSnapshot } from "@/features/document"
 import type { NoteStore } from "@/features/workbench/noteStore"
 import type { TabFile } from "@/features/workbench/tabs"
 import type { WorkspaceStore } from "@/features/workbench/workspaceStore"
-import { moduleLoader } from "@/lib/moduleLoader"
-import { loadClient } from "@/lib/supabase/client"
+import { addOpenText, openTextChanged, type NewestText } from "@/features/project-storage/openText"
+import { accountOf } from "@/features/project-storage/model"
+import { accountClient, loadClient } from "@/lib/supabase/client"
 import type { LiveBinding, LiveShown, LiveTextView } from "./binding"
 import { askLive, liveIsOn, rememberLive } from "./enabled"
 import { keptPassages, type Kept } from "./kept"
 import { rememberedMode } from "./mode"
-import { OpenNotes } from "./openNotes"
+import { liveCode, openNotes } from "./openNotes"
 import { addOpenNote } from "./openVersions"
-
-/** Yjs and everything that needs it. Only a note that goes live loads it. */
-const liveCode = moduleLoader(() => import("./openLive"))
-const openNotes = new OpenNotes()
 
 /** How soon a note that could not go live tries again. */
 const AGAIN_FIRST = 5_000
@@ -104,12 +101,31 @@ export function useLiveNote({ client, path, server, wanted, reads, store, openin
     // Its own place in the count, for as long as it is on this text.
     void openNotes.join(held.key, () => Promise.resolve(held.binding))
     const { binding } = held
-    const out = addOpenNote({ scope, version: () => binding.version(), unsaved: () => binding.unsaved() })
+    const out = addOpenNote({ scope, version: () => binding.version() })
+    const unsaved = (): NewestText["unsaved"] => {
+      const { mode, dirty } = binding.shown.snapshot()
+      return mode === "live" ? (dirty ? "waiting" : null) : binding.unsaved() ? "private" : null
+    }
+    let told = unsaved()
+    const stop = binding.shown.subscribe(() => {
+      if (told === unsaved()) return
+      told = unsaved()
+      openTextChanged(scope)
+    })
+    const gone = addOpenText({
+      scope,
+      fileId: binding.fileId,
+      journal: binding.journal,
+      // In Manual the text here is the one this person last took in, which can be older than the saved file.
+      look: () => (binding.shown.snapshot().mode === "manual" && !unsaved() ? null : { text: store.snapshot().text, unsaved: unsaved() }),
+    })
     return () => {
       out()
+      stop()
+      gone()
       openNotes.leave(held.key)
     }
-  }, [held, scope])
+  }, [held, scope, store])
 
   const enter = useCallback(
     (key: string, binding: LiveBinding, revision: string, taken: string) => {
@@ -137,7 +153,8 @@ export function useLiveNote({ client, path, server, wanted, reads, store, openin
     let gone = false
     let joined = false
     const goLive = async () => {
-      const supabase = await loadClient()
+      await loadClient()
+      const supabase = accountClient(accountOf(scope))
       if (!(await liveIsOn(scope, async () => (await askLive(supabase, projectId, fileId)).on)) || gone) return
       if (reads && !(await askLive(supabase, projectId, fileId)).room) return
       const { openLive } = await liveCode.load()
@@ -161,11 +178,12 @@ export function useLiveNote({ client, path, server, wanted, reads, store, openin
         if (file.draft && file.draftRevision !== undefined && file.draftRevision !== revision) return
         if (latest.current.base !== revision) return
         const drop = () => client.persistDrafts([{ path, content: savedContent, baseRevision: revision }])
-        let taken = opening.live && !store.tells() ? opening.content : savedContent
+        // The text on screen before anything was typed: the saved file, or what a live note had.
+        const shown = opening.live && !store.tells() ? opening.content : savedContent
+        let taken = shown
         joined = true
         const next = await openNotes.join(key, () =>
           openLive({
-            client: supabase,
             scope,
             projectId,
             fileId,
@@ -175,9 +193,9 @@ export function useLiveNote({ client, path, server, wanted, reads, store, openin
             draft: async () => {
               await client.flushLocalDrafts()
               const { draft, content } = await client.read(path)
-              if (!draft || content === savedContent) return null
+              if (!draft || content === shown) return null
               taken = content
-              return { name: draftName(revision, content), base: savedContent, text: content }
+              return { name: draftName(revision, content), base: shown, text: content }
             },
             discard: drop,
           }),

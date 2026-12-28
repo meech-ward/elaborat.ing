@@ -4,6 +4,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import type { ProjectLibrary } from "@/features/project-storage/library"
+import { letTextArrive } from "@/features/project-storage/openText"
 import { RemoteError } from "@/features/project-storage/remote"
 import { versionOpenNotes } from "@/features/collaboration/openVersions"
 import { downloadBlob } from "@/features/workbench/download"
@@ -74,12 +75,12 @@ export function useProjectDownload(library: ProjectLibrary, onError: (message: s
       // What people type in live notes is in the saved copies first.
       const store = fileStoreFor(library, projectId)
       const live = await versionOpenNotes(workspacePersistenceKey(library.partition, projectId))
-      if (live.asked) await library.syncProject(projectId)
+      if (live) await library.syncProject(projectId)
+      await letTextArrive(workspacePersistenceKey(library.partition, projectId))
       const snapshot = await prepareProjectDownload(signal, () => library.openComplete(projectId), () => store.snapshot())
       if (signal.aborted) return
       if (snapshot.files.some((file) => file.draft !== null)) setAsking({ title, snapshot, signal, library })
       else await save(snapshot, title, false, signal)
-      if (live.left && !signal.aborted) onNotice(`${live.left === 1 ? "1 open note has" : `${live.left} open notes have`} changes that are not saved yet. The download has the saved text without them.`)
     } catch (cause) {
       if (!signal.aborted) report(cause)
     }

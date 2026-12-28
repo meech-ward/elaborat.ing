@@ -533,16 +533,22 @@ test("closing a tab with an edit still on its way from the rendered view keeps t
   expect(asked).toBe(0)
 })
 
-test("a project's download has what was typed, and says so when a private draft is left out", async ({ page }) => {
+test("a project's download has what was typed, and asks about a private draft", async ({ page }) => {
   const note = await project(page, { live: "manual" })
   await open(page, note)
   await isLive(note)
   await theyType(note, "Third", "Theirs. ")
   await expect(page.getByRole("tab", { name: "note.md" })).toBeVisible()
-  const download = async () => {
+  const download = async (drafts?: boolean) => {
     await page.getByRole("button", { name: "Live notes, project menu" }).click()
     const downloading = page.waitForEvent("download")
     await page.getByRole("menu").getByRole("menuitem", { name: "Download project" }).click()
+    if (drafts !== undefined) {
+      const asking = page.getByRole("dialog", { name: "Download Live notes" })
+      await expect(asking).toContainText("1 file has unsaved changes.")
+      if (drafts) await asking.getByRole("switch", { name: "Include unsaved changes" }).click()
+      await asking.getByRole("button", { name: "Download" }).click()
+    }
     const { unzipSync } = await import("fflate")
     const stream = await (await downloading).createReadStream()
     const chunks: Buffer[] = []
@@ -553,8 +559,8 @@ test("a project's download has what was typed, and says so when a private draft 
   await caretAfter(page, "First paragraph.")
   await page.keyboard.type(" Private.")
   await expect(page.getByRole("tab", { name: "note.md, unsaved changes" })).toBeVisible()
-  expect(await download()).toBe(NOTE.replace("Third", "Theirs. Third"))
-  await expect(page.getByText("1 open note has changes that are not saved yet.")).toBeVisible()
+  expect(await download(false)).toBe(NOTE.replace("Third", "Theirs. Third"))
+  expect(await download(true)).toBe(NOTE.replace("Third", "Theirs. Third").replace("First paragraph.", "First paragraph. Private."))
 })
 
 test("a browser that cannot keep what is typed says so, and it is saved all the same", async ({ page }) => {

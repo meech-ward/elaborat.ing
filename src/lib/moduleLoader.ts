@@ -46,6 +46,21 @@ export function moduleLoader<T extends object>(load: () => Promise<T>): ModuleLo
 }
 
 /**
+ * For a part that loads by itself, with nobody to press Try again: when it did
+ * not download, asks for it under another address, since Chromium and Safari
+ * answer the first one from their memory of the failure.
+ */
+export function importAgain<T>(load: () => Promise<T>): () => Promise<T> {
+  let failures = 0
+  return () => load().catch((error: unknown) => {
+    const address = /https?:\/\/[^\s?]+\.js/.exec(error instanceof Error ? error.message : "")?.[0]
+    // The first time it is the network that failed. Its next try is what this is for.
+    if (!failures++ || !address?.startsWith(`${window.origin}${import.meta.env.BASE_URL}`)) throw error
+    return import(/* @vite-ignore */ `${address}?again=${failures}`) as Promise<T>
+  })
+}
+
+/**
  * The app's own stylesheets that did not load, by address. Vite asks for each
  * only once, and then shows a part that needs it without it, so the next part
  * to load asks again first. One that a note's author or a browser extension

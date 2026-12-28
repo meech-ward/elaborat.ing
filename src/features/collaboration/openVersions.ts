@@ -8,8 +8,6 @@ type OpenNote = {
   scope: string
   /** Makes a version of what has arrived, and in Live of what is typed here. Rejects when it cannot now. */
   version(): Promise<void>
-  /** Something typed here is not on the server: a private draft, or text that could not be sent. */
-  unsaved(): boolean
 }
 const notes = new Set<OpenNote>()
 
@@ -21,9 +19,9 @@ export function addOpenNote(note: OpenNote): () => void {
   }
 }
 
-/** Makes versions of the project's open live notes. `asked`: how many there are. `left`: how many still have text that is in no version. */
-export async function versionOpenNotes(scope: string): Promise<{ asked: number; left: number }> {
+/** Makes versions of the project's open live notes, and says how many there are. */
+export async function versionOpenNotes(scope: string): Promise<number> {
   const open = [...notes].filter((note) => note.scope === scope)
   await Promise.allSettled(open.map((note) => note.version()))
-  return { asked: open.length, left: open.filter((note) => note.unsaved()).length }
+  return open.length
 }

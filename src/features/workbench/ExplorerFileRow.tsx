@@ -33,6 +33,7 @@ export function ExplorerFileRow({
   size = "default",
   active,
   dirty,
+  travels,
   unsavedDraft,
   neverSaved = false,
   draft,
@@ -59,6 +60,8 @@ export function ExplorerFileRow({
   /** `touch` on the phone's files screen. */
   size?: PanelRowSize;
   active: boolean;
+  /** What is typed in it goes along to any name: a live note's. */
+  travels?: () => boolean;
   /** True when the file is open with unsaved changes (rename refused). */
   dirty: boolean;
   /** True when the file is open as a never-saved draft (rename refused, unless `neverSaved`). */
@@ -107,7 +110,7 @@ export function ExplorerFileRow({
       setRenameOpen(true);
       return;
     }
-    if (dirty) {
+    if (dirty && !travels?.()) {
       onFeedback(`Rename refused: ${path} has unsaved changes. Save or discard them first, then rename again.`);
       return;
     }

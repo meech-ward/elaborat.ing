@@ -83,7 +83,7 @@ async function setUp(page: Page, rounds: Array<string[] | "LIMIT">) {
 const assistantChunk = (paths: string[]) => paths.some((path) => /\/assets\/AssistantView-[\w-]+\.js$/.test(path))
 const liveChunk = (paths: string[]) => paths.some((path) => /\/assets\/mount-[\w-]+\.js$/.test(path))
 
-test("the assistant writes a note live, and its version waits as unsaved changes until Save", async ({ page }) => {
+test("the assistant writes a note live, and its version waits as unsaved changes until Save", { tag: "@private-draft" }, async ({ page }) => {
   const { id, fake, chunks } = await setUp(page, WRITE_ROUNDS)
   // Nothing of the assistant loads before it opens.
   expect(assistantChunk(chunks)).toBe(false)

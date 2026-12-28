@@ -213,6 +213,7 @@ test("Save of a private draft: nothing goes before it, a failed one goes later w
   expect(ada.status()).toMatchObject({ pending: true, sending: false })
   ada.net.online = false
   await expect(ada.connection.save()).rejects.toMatchObject({ code: "network" })
+  expect(ada.status().connection).toBe("offline")
   await ada.type("Later.")
   expect(ada.status()).toMatchObject({ pending: true, sending: true })
   await pass(5_000)

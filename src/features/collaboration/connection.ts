@@ -250,6 +250,7 @@ export class LiveConnection {
       this.connection = "online"
       return version
     } catch (error) {
+      if (error instanceof LiveRemoteError && error.code === "network") this.connection = "offline"
       this.ask({ send: true, version: true })
       throw error
     } finally {

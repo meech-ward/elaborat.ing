@@ -92,6 +92,7 @@ export function useFollowedFiles({ client, files, open, tabsRef, isActive, sessi
     busyRef.current = true;
     const frozen: OperationSession[] = [];
     const unsaved = new Set<string>();
+    const along = new Set<string>();
     const places = new Map<string, ViewPlace | null>();
     const end = () => {
       for (const session of frozen) session.release();
@@ -115,7 +116,12 @@ export function useFollowedFiles({ client, files, open, tabsRef, isActive, sessi
         session.freeze();
         frozen.push(session);
         // What is typed in a live note belongs to the file, whatever its name is.
-        if (!session.state().dirty || live(path)) continue;
+        if (live(path)) {
+          const to = plan.moved.find((move) => move.from === path)?.to;
+          if (listed.some((file) => file.path === to && file.unsent === "private")) along.add(path);
+          continue;
+        }
+        if (!session.state().dirty) continue;
         unsaved.add(path);
         await session.persistDraft?.();
       }
@@ -149,7 +155,7 @@ export function useFollowedFiles({ client, files, open, tabsRef, isActive, sessi
       }
       dispatch({ type: "followed", moved, kept, closed });
       for (const path of [...moved.map((file) => file.from), ...closed]) embeds.forget(path);
-      const message = followNotice({ moved: moving, gone: plan.gone }, unsaved, apart);
+      const message = followNotice({ moved: moving, gone: plan.gone }, new Set([...unsaved, ...along]), apart);
       if (message) notify(message);
       shown.current = end;
     } catch {

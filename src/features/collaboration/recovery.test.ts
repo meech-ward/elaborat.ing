@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { FakeLiveNotes } from "../../../supabase/functions/_shared/fakeLiveNotes"
-import { IDBFactory } from "fake-indexeddb"
+import { IDBFactory, IDBObjectStore } from "fake-indexeddb"
 import { LiveDatabase, LiveJournal, type SyncMode } from "./journal"
 import { acquireJournal, journalKey, journalName, sendWaiting, takeDraft, textLeft } from "./recovery"
 import { LiveSession } from "./session"
@@ -10,6 +10,7 @@ const ACCOUNT = "account-ada"
 /** Web Locks as tabs of one browser share them. */
 class Locks {
   private held = new Set<string>()
+  query = async () => ({ held: [...this.held].map((name) => ({ name })) })
   request = async (name: string, ...rest: unknown[]) => {
     const work = rest.at(-1) as (lock: unknown) => unknown,
       options = (rest.length > 1 ? rest[0] : {}) as { ifAvailable?: boolean; signal?: AbortSignal }
@@ -104,6 +105,26 @@ test("an open tab keeps its own journal, and a private draft is listed but never
   await draft.close()
   expect(await send()).toMatchObject([{ reason: "private", mode: "manual-live" }])
   expect(db.room!.source).not.toContain("Private.")
+})
+test("a note that opens while what was left is being sent has the private draft of the tab before", async () => {
+  const { open, send } = await world(),
+    draft = await open(new Tab(), "manual-live")
+  await draft.type("Private.")
+  await draft.close()
+  for (let round = 0; round < 20; round++) {
+    const sending = send()
+    for (let turn = 0; turn < round; turn++) await Promise.resolve()
+    const opened = await open(new Tab(), "manual-live")
+    expect(opened.session.text()).toContain("Private.")
+    await sending
+    await opened.close()
+  }
+  // Beside an open tab that has it, it is not waited for.
+  const first = await open(new Tab(), "manual-live"),
+    started = Date.now()
+  expect((await open(new Tab(), "manual-live")).session.text()).not.toContain("Private.")
+  expect(Date.now() - started).toBeLessThan(500)
+  await first.close()
 })
 test("text that is only on this device is listed with the note it is in, and a draft that was thrown away is gone", async () => {
   const { disk, note, open, send, left } = await world(),
@@ -275,4 +296,21 @@ test("a connection the browser closed is opened again, and nothing typed meanwhi
   await close()
   const again = await open(tab, "manual-live")
   expect(again.session.text()).toContain("Before.Meanwhile.After.")
+})
+test("a write that the browser refuses rejects with its reason, and is no error of the page", async () => {
+  const { disk, open } = await world()
+  const { key, type } = await open(new Tab())
+  await type("Kept.")
+  const journal = new LiveJournal(disk, key)
+  await journal.load()
+  const { put } = IDBObjectStore.prototype
+  IDBObjectStore.prototype.put = () => {
+    throw new DOMException("The quota has been exceeded.", "QuotaExceededError")
+  }
+  try {
+    await expect(journal.append({ order: 9, update: new Uint8Array() })).rejects.toThrow("The quota has been exceeded.")
+  } finally {
+    IDBObjectStore.prototype.put = put
+  }
+  await journal.append({ order: 9, update: new Uint8Array() })
 })

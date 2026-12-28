@@ -37,6 +37,10 @@ export const test = base.extend<{ appErrors: AppErrors }>({
       const shown: ShownError[] = []
       const expected: (string | RegExp)[] = []
       const at = () => (Date.now() - started) / 1000
+      // WebKit says the same of a request to the stand-in server that leaving the page cut short.
+      const left: number[] = []
+      context.on("page", (page) => page.on("framenavigated", (frame) => { if (frame === page.mainFrame()) left.push(at()) }))
+      const cutShort = (error: ShownError) => error.kind === "uncaught" && /^Fetch API cannot load https?:.* due to access control checks\.$/.test(error.text) && left.some((at) => at >= error.at && at - error.at < 2)
       context.on("weberror", (webError) => {
         const error = webError.error()
         if (notTheApps(error, webError.page()?.url())) return
@@ -46,7 +50,7 @@ export const test = base.extend<{ appErrors: AppErrors }>({
       await context.addInitScript(watchForErrors, REPORT)
 
       const matches = (text: string) => expected.some((message) => (typeof message === "string" ? text.includes(message) : message.test(text)))
-      const unexpected = () => shown.filter((error) => !matches(error.text))
+      const unexpected = () => shown.filter((error) => !matches(error.text) && !cutShort(error))
       await use({ expect: (message) => void expected.push(message), unexpected })
 
       const errors = unexpected()
