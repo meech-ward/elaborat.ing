@@ -84,7 +84,7 @@ export function ChangesSurface({
   changes,
   phone,
   button,
-  from,
+  from: editorRef,
   onClose,
 }: {
   note: LiveHeaderNote
@@ -113,8 +113,8 @@ export function ChangesSurface({
   }, [])
   const close = (resume = true) => {
     onClose()
-    const editor = from?.current
-    if (from) from.current = null
+    const editor = editorRef?.current
+    if (editorRef) editorRef.current = null
     // Closing or marking changes seen with the mouse resumes the edit.
     // Escape continues keyboard navigation in the header.
     if (resume && editor?.isConnected && editor.checkVisibility()) {
