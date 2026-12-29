@@ -325,3 +325,57 @@ test.describe("on a phone", () => {
     await expect.poll(() => wholeDrawingShows(page)).toBe(true)
   })
 })
+
+for (const touch of [true, false]) test.describe(touch ? "touch canvas" : "desktop canvas", () => {
+  test.use({ hasTouch: touch, viewport: { width: touch ? 390 : 1280, height: 844 } })
+
+  test("a generated diagram has navigation and layout controls without a freehand palette", { tag: touch ? "@mobile-parity" : [] }, async ({ page }) => {
+    await openFile(page, { "flow.d2": "a -> b\n" }, "flow.d2")
+    const controls = page.locator('[data-slot="canvas-controls"]')
+    const hand = controls.getByRole("button", { name: "Hand" })
+    await expect(hand).toBeVisible({ timeout: 30_000 })
+    if (touch) await expect(hand).toHaveAttribute("aria-pressed", "true")
+    await expect(controls.getByRole("button", { name: "Select" })).toBeVisible()
+    await expect(controls.getByRole("button", { name: /Rectangle|Draw$|Text$/ })).toHaveCount(0)
+    await controls.getByRole("button", { name: "More tools" }).click()
+    await expect(page.getByRole("menuitem", { name: "Undo" })).toBeVisible()
+    await expect(page.getByRole("menuitem", { name: /Ellipse|Diamond|Library|Eraser/ })).toHaveCount(0)
+    await page.keyboard.press("Escape")
+    await showView(page, "Code")
+    await expect(controls).toBeHidden()
+    await showView(page, "Canvas")
+    await expect(hand).toBeVisible()
+  })
+})
+
+test.describe("touch drawing", () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } })
+
+  test("the first drag pans and More tools can zoom without pinching", { tag: "@mobile-parity" }, async ({ page }) => {
+    await openFile(page, { "box.excalidraw": drawing(900, 2000) }, "box.excalidraw")
+    await expect.poll(() => wholeDrawingShows(page), { timeout: 30_000 }).toBe(true)
+    const button = (name: string) => page.getByRole("button", { name, exact: true })
+    await expect(button("Hand")).toHaveAttribute("aria-pressed", "true")
+    const red = (await drawn(page, RED))!
+    const x = (red.left + red.right) / 2, y = (red.top + red.bottom) / 2
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + 32, y + 44, { steps: 8 })
+    await page.mouse.up()
+    await expect.poll(async () => (await drawn(page, RED))!.left).toBeGreaterThan(red.left + 20)
+    await expect(page.locator(".wb-native-view [aria-live]").first()).toContainText("Saved")
+    const action = async (name: string) => {
+      await button("More tools").click()
+      await page.getByRole("menuitem", { name, exact: true }).click()
+    }
+    await action("Fit drawing")
+    await expect.poll(() => wholeDrawingShows(page)).toBe(true)
+    await action("Zoom in")
+    await expect.poll(() => wholeDrawingShows(page)).toBe(false)
+    await action("Zoom out")
+    await expect.poll(() => wholeDrawingShows(page)).toBe(true)
+    await button("Rectangle").click()
+    await page.setViewportSize({ width: 844, height: 390 })
+    await expect(button("Rectangle")).toHaveAttribute("aria-pressed", "true")
+  })
+})
