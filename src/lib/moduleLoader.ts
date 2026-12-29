@@ -46,6 +46,21 @@ export function moduleLoader<T extends object>(load: () => Promise<T>): ModuleLo
 }
 
 /**
+ * For a part that loads by itself, with nobody to press Try again: when it did
+ * not download, asks for it under another address, since Chromium and Safari
+ * answer the first one from their memory of the failure.
+ */
+export function importAgain<T>(load: () => Promise<T>): () => Promise<T> {
+  let failures = 0
+  return () => load().catch((error: unknown) => {
+    const address = /https?:\/\/[^\s?]+\.js/.exec(error instanceof Error ? error.message : "")?.[0]
+    // The first time it is the network that failed. Its next try is what this is for.
+    if (!failures++ || !address?.startsWith(`${window.origin}${import.meta.env.BASE_URL}`)) throw error
+    return import(/* @vite-ignore */ `${address}?again=${failures}`) as Promise<T>
+  })
+}
+
+/**
  * The app's own stylesheets that did not load, by address. Vite asks for each
  * only once, and then shows a part that needs it without it, so the next part
  * to load asks again first. One that a note's author or a browser extension
@@ -122,10 +137,10 @@ function reached(): Promise<boolean> {
  * What was typed in a file is kept on this device, and the browser asks first
  * when something is not stored yet, as with a comment being written.
  */
-async function loadPageAgain(wanted: AbortSignal) {
+export async function loadPageAgain(wanted?: AbortSignal) {
   // Not in a frame: a note's is replaced by the app, a chat's belongs to the chat.
   if (window !== window.top) return
-  if (await reached() && !wanted.aborted) window.location.reload()
+  if (await reached() && !wanted?.aborted) window.location.reload()
 }
 
 /**

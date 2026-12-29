@@ -170,9 +170,10 @@ export async function append(
 /**
  * The note's room with nothing waiting outside it. Starts one for an editor
  * when `start`, starts it again from the same text when its history is full,
- * and takes in what was saved outside it. The caller destroys `doc`.
+ * and takes in what was saved outside it. The caller destroys `doc`. With
+ * 'or say why not' the database refuses whoever cannot start it.
  */
-export async function enter(deps: LiveDeps, keys: Keys, start: boolean): Promise<{ read: LiveRead; doc: Y.Doc | null }> {
+export async function enter(deps: LiveDeps, keys: Keys, start: boolean | 'or say why not'): Promise<{ read: LiveRead; doc: Y.Doc | null }> {
   // Someone else changed the note first.
   let late = false
   for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
@@ -206,7 +207,7 @@ export async function enter(deps: LiveDeps, keys: Keys, start: boolean): Promise
       }
     }
     if (!room) {
-      if (!start || !read.can_edit) return { read, doc: null }
+      if (!start || (!read.can_edit && start !== 'or say why not')) return { read, doc: null }
       const file = await deps.file(keys.project_id, keys.file_id)
       if (!file) throw new LiveError('access', 'This note is unavailable.', 403)
       await restart(file.content, null)

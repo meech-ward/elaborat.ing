@@ -1,6 +1,8 @@
 import * as z from "zod/mini"
 import { SOURCE_COMPLETION_LIMIT, SOURCE_TEXT_LIMIT, type SourceCommand, type SourceCompletion, type SourceMeta, type SourceResult, type SourceSelection } from "../../../shared/sourceContract"
+import { movedSelection } from "../source/movedOffset"
 import type { NotePlace } from "../source/renderedHistory"
+import { textChanges } from "../../../shared/text-merge"
 import { parseProjectLocation } from "../navigation/location"
 
 const index = z.int().check(z.nonnegative())
@@ -15,6 +17,8 @@ const commandSchema: z.ZodMiniType<SourceCommand> = z.union([
 export type SourceEdit = Extract<SourceCommand, { action: "patch" }>
 type Snapshot = { revision: number; text: string; dirty: boolean }
 export type MobileSourceDocument = Snapshot & {
+  /** Others may write in it at any time, so the phone's edits are placed in the text as it is now. */
+  live?: boolean
   projectId: string
   recoveryKey: string
   path: string
@@ -28,6 +32,8 @@ export type MobileSourceDocument = Snapshot & {
   complete(at: number): Promise<SourceCompletion[]>
   advanced(): void
 }
+/** After an edit the phone's caret counts as where it typed for this long. */
+const TYPING_MS = 3_000
 const stale: SourceResult = { ok: false, code: "stale", error: "The document changed. Reopen the current source before editing." }
 const blocked: SourceResult = { ok: false, code: "blocked", error: "This source cannot be changed right now." }
 const failed = (error: unknown): SourceResult => ({ ok: false, code: "failed", error: error instanceof Error ? error.message : "The workbench could not finish this action." })
@@ -46,6 +52,15 @@ function validEdit(edit: SourceEdit, text: string) {
     && edit.after.start <= edit.after.end && boundary(after, edit.after.start) && boundary(after, edit.after.end)
 }
 
+/** An edit of the text the phone has, in the text as it is now. Null when someone else changed the same words. */
+export function placedEdit(edit: SourceEdit, had: string, now: string): SourceEdit | null {
+  const changes = textChanges(had, now), { from, to } = edit
+  if (changes.some(change => change.from < to && change.to > from)) return null
+  const place = movedSelection(had, changes, { anchor: from, head: to }), shift = place.anchor - from
+  const moved = ({ start, end }: SourceSelection) => ({ start: start + shift, end: end + shift })
+  return { ...edit, from: place.anchor, to: place.head, before: moved(edit.before), after: moved(edit.after) }
+}
+
 type Accepted = Extract<SourceResult, { ok: true }>
 type Request = {
   command: string
@@ -62,6 +77,15 @@ export function installMobileSource(host: EventTarget, read: (checkInput?: boole
   let previous = ""
   const requests = new Map<string, Request>()
   let writing: Request | null = null
+  /** The text the phone has for the last revisions it was told, where others write too. */
+  const had = new Map<number, string>()
+  /** Where it last typed, for a moment: the text it reads next can be longer before that place. */
+  let typing: { at: SourceSelection; text: string; until: number } | null = null
+  const has = (revision: number, text: string) => {
+    had.delete(revision)
+    had.set(revision, text)
+    if (had.size > 4) had.delete(had.keys().next().value!)
+  }
 
   function refresh(force = false, checkInput = force) {
     const doc = disposed ? null : read(checkInput)
@@ -73,6 +97,8 @@ export function installMobileSource(host: EventTarget, read: (checkInput?: boole
       || session.path !== doc.path || session.route !== href) {
       session = visible ? { scope: crypto.randomUUID(), identity: doc.identity, recoveryKey: doc.recoveryKey, path: doc.path, route: href } : null
       requests.clear()
+      had.clear()
+      typing = null
       writing = null
       opened = false
     }
@@ -94,13 +120,24 @@ export function installMobileSource(host: EventTarget, read: (checkInput?: boole
       const next = refresh()
       return session?.scope === cmd.scope ? next : null
     }
+    // What others type after an edit does not undo it: the phone hears of a newer revision, and reads it.
+    const kept = (draft: Accepted) => {
+      const next = live()
+      return next && (next.live || next.revision === draft.revision) ? draft : stale
+    }
     if (entry.draft) {
-      if (!doc.editable || doc.revision !== entry.draft.revision) return stale
+      if (!doc.editable || (!doc.live && doc.revision !== entry.draft.revision)) return stale
       await doc.persist()
-      return live()?.revision === entry.draft.revision ? entry.draft : stale
+      return kept(entry.draft)
     }
     if (cmd.action === "open") {
       opened = true
+      if (doc.live) has(doc.revision, doc.text)
+      if (typing && doc.live && Date.now() < typing.until) {
+        const { at, text } = typing
+        const { anchor, head } = movedSelection(text, textChanges(text, doc.text), { anchor: at.start, head: at.end })
+        return success(doc, { text: doc.text, selection: { start: anchor, end: head } })
+      }
       const place = doc.place()
       const range = place && ("selection" in place ? place.selection : { anchor: place.top, head: place.top })
       const selection = range && boundary(doc.text, range.anchor) && boundary(doc.text, range.head)
@@ -110,13 +147,17 @@ export function installMobileSource(host: EventTarget, read: (checkInput?: boole
     // Opening the shared source view is not a native edit session. It still uses
     // the scoped document and the same pending-input guard as opening a sheet.
     if (cmd.action === "advanced") { opened = false; doc.advanced(); return success(doc) }
-    if (!opened || (cmd.revision !== doc.revision && cmd.action !== "close")) return stale
+    // The text the phone sent this from. Where others write too, that can be a moment old.
+    const text = cmd.revision === doc.revision ? doc.text : doc.live ? had.get(cmd.revision) : undefined
+    if (!opened || (text === undefined && cmd.action !== "close")) return stale
     if (cmd.action === "close") {
       opened = false
       return success(doc)
     }
     if (cmd.action === "complete") {
       if (!boundary(doc.text, cmd.at)) return stale
+      // Its list would be about places the phone does not have. It reads the text first.
+      if (cmd.revision !== doc.revision) return { ...success(doc, { completions: [] }), revision: cmd.revision }
       const completions = (await doc.complete(cmd.at)).slice(0, SOURCE_COMPLETION_LIMIT)
       return live()?.revision === cmd.revision ? success(doc, { completions }) : stale
     }
@@ -124,19 +165,27 @@ export function installMobileSource(host: EventTarget, read: (checkInput?: boole
     if (cmd.action === "save") {
       const saved = await doc.save()
       const current = live()
-      return !current ? stale : saved ? success(current) : failed(new Error("The file could not be saved. Open the workbench for details."))
+      return !current ? stale : saved ? { ...success(current), ...(current.text === text ? {} : { revision: cmd.revision }) } : failed(new Error("The file could not be saved. Open the workbench for details."))
     }
     let selection: SourceSelection | undefined
     if (cmd.action === "patch") {
-      if (!validEdit(cmd, doc.text) || !doc.apply(cmd)) return stale
+      const placed = validEdit(cmd, text!) ? placedEdit(cmd, text!, doc.text) : null
+      if (!placed || !validEdit(placed, doc.text) || !doc.apply({ ...placed, revision: doc.revision })) return stale
     } else if (cmd.action === "undo" || cmd.action === "redo") {
       selection = doc.history(cmd.action)
     }
     const next = live()
     if (!next) return stale
     entry.draft = success(next, selection ? { text: next.text, selection } : undefined)
+    if (next.live) {
+      const mine = cmd.action === "patch" ? text!.slice(0, cmd.from) + cmd.insert + text!.slice(cmd.to) : next.text
+      // With others' words beside it, this is an older text than the newest, so the phone reads that one.
+      if (mine !== next.text) entry.draft.revision = next.revision - 1
+      has(entry.draft.revision, mine)
+      typing = cmd.action === "patch" ? { at: cmd.after, text: mine, until: Date.now() + TYPING_MS } : null
+    }
     await next.persist()
-    return live()?.revision === entry.draft.revision ? entry.draft : stale
+    return kept(entry.draft)
   }
 
   async function handle(raw: unknown): Promise<SourceResult> {

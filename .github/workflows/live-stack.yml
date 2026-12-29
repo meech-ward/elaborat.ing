@@ -1,0 +1,109 @@
+name: Live stack
+
+# The app's live notes in real browsers against a real Supabase stack: Postgres
+# with its jobs, Auth, Realtime and the Edge Functions, all on the runner. The
+# browser tests in ci.yml answer for Supabase themselves. The tests are in
+# tests/live-stack/. Nothing here knows or calls a hosted project.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/live-stack.yml
+      - shared/live-note.ts
+      - shared/text-merge.ts
+      - src/features/collaboration/**
+      - src/features/suggestions/**
+      - supabase/functions/_shared/live*.ts
+      - supabase/functions/live-notes/**
+      - supabase/schemas/live_*.sql
+      - tests/live-stack/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-stack-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  live-stack:
+    name: live stack (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      # Every part runs to the end, so one run reports every failure.
+      fail-fast: false
+      matrix:
+        include:
+          - { name: typing, browser: chromium, tests: first typing }
+          - { name: reload, browser: chromium, tests: reload }
+          - { name: typing in Firefox, browser: firefox, tests: first typing }
+          - { name: reload in Firefox, browser: firefox, tests: reload }
+          - { name: network, browser: chromium, tests: network }
+          # Its tokens live two minutes, not an hour.
+          - { name: token, browser: chromium, tests: token, token_seconds: 120 }
+          - { name: access, browser: chromium, tests: access }
+          - { name: agent, browser: chromium, tests: agent }
+          - { name: outside, browser: chromium, tests: outside }
+          - { name: switch, browser: chromium, tests: switch }
+          - { name: long, browser: chromium, tests: long }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: bun install --frozen-lockfile
+      # config.toml holds the hosted project's values. This stack sends no email.
+      - name: Start Supabase
+        run: |
+          # The stack's ports are among those that the runner gives to its own connections, such as the downloads below.
+          sudo sysctl -w net.ipv4.ip_local_reserved_ports=54320-54329
+          sed -i '/^\[auth.email.smtp\]/,/^enabled = /s/^enabled = true/enabled = false/' supabase/config.toml
+          sed -i 's/^jwt_expiry = .*/jwt_expiry = ${{ matrix.token_seconds || 3600 }}/' supabase/config.toml
+          git diff --unified=0 -- supabase/config.toml
+          mkdir -p live-stack-logs
+          # Its last lines are the stack's keys, so the log is cleaned before it is shown.
+          started=0
+          bunx supabase@3.6.0 start --exclude studio,imgproxy,logflare,vector,supavisor,postgres-meta,mailpit > "$RUNNER_TEMP/start.log" 2>&1 || started=$?
+          sed -E 's/sb_secret_[A-Za-z0-9_-]+/***/g; s/eyJ[A-Za-z0-9_.-]+/***/g; s/(S3_PROTOCOL_ACCESS_KEY_SECRET|JWT_SECRET)([^,]*)/\1 ***/g' "$RUNNER_TEMP/start.log" | tee live-stack-logs/start.log
+          docker ps --format '{{.Names}}\t{{.Image}}\t{{.Status}}'
+          exit "$started"
+      # The well-known keys of a development stack. The secret one stays out of the log all the same.
+      - name: Read the stack's address and keys
+        run: |
+          status="$(bunx supabase@3.6.0 status -o json 2>/dev/null)"
+          value() { jq -er ".$1" <<< "$status"; }
+          echo "::add-mask::$(value SECRET_KEY)"
+          echo "::add-mask::$(value SERVICE_ROLE_KEY)"
+          echo "::add-mask::$(value JWT_SECRET)"
+          {
+            echo "LIVE_STACK_API_URL=$(value API_URL)"
+            echo "LIVE_STACK_DB_URL=$(value DB_URL)"
+            echo "LIVE_STACK_PUBLISHABLE_KEY=$(value PUBLISHABLE_KEY)"
+            echo "LIVE_STACK_SECRET_KEY=$(value SECRET_KEY)"
+            echo "VITE_SUPABASE_URL=$(value API_URL)"
+            echo "VITE_SUPABASE_PUBLISHABLE_KEY=$(value PUBLISHABLE_KEY)"
+          } >> "$GITHUB_ENV"
+      - name: Build the app for this stack
+        run: bun run build
+      - run: npx playwright install --with-deps ${{ matrix.browser }}
+      - name: Test
+        run: npx playwright test --config tests/live-stack/playwright.config.ts --project=${{ matrix.browser }} ${{ matrix.tests }}
+      - name: Keep what the services logged
+        if: ${{ !cancelled() }}
+        run: |
+          for name in $(docker ps -a --format '{{.Names}}' | grep '^supabase_'); do
+            docker logs --timestamps "$name" 2>&1 | sed -E 's/sb_secret_[A-Za-z0-9_-]+/***/g; s/eyJ[A-Za-z0-9_.-]+/***/g' > "live-stack-logs/$name.log"
+          done
+          ls -l live-stack-logs
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: live-stack ${{ matrix.name }}
+          path: |
+            live-stack-logs/
+            test-results/
+          retention-days: 7

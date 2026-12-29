@@ -507,7 +507,10 @@ begin
     update public.note_reviews r set suggestion_authors = authors, payload = save_note_review.payload, version = r.version + 1, updated_by = uid, updated_at = now()
       where r.id = review.id returning * into review;
   end if;
+  -- Someone who suggests stores every few seconds, and nobody has to pull the project's files for that (change_signals.sql).
+  perform set_config('app.quiet_save', 'suggestions', true);
   update public.projects set revision = revision + 1, updated_at = now() where id = p.id;
+  perform set_config('app.quiet_save', '', true);
   result := jsonb_build_object('review', to_jsonb(review));
   insert into public.note_review_decisions(project_id,review_id,mutation_id,actor_id,action,request_hash,result)
     values(p.id,review.id,mutation_id,uid,'save',request_hash,private.note_review_compact_result(result));
@@ -543,6 +546,9 @@ begin
   select * into review from public.note_reviews r where r.id = review_id and r.project_id = p.id;
   if review.id is null then raise exception 'Review unavailable' using errcode = '42501'; end if;
   if review.status <> 'open' then raise exception 'This review is closed' using errcode = '55000'; end if;
+  -- In a note people edit live, the other way to accept (accept_live_suggestions) refuses an agent. So does this one.
+  if decision = 'accept' and private.is_oauth_client() and private.is_live(p.id, review.file_id) then
+    raise exception 'Only a person can accept suggestions' using errcode = '42501'; end if;
   if review.version <> expected_version then raise exception 'This shared review changed. Reload it before deciding.' using errcode = '40001'; end if;
   if private.project_role(p.id) = 'commenter' and (suggestion_id is null
     or coalesce(review.suggestion_authors ->> suggestion_id, review.created_by::text) is distinct from uid::text) then

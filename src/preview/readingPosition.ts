@@ -106,6 +106,53 @@ export function restoreReadingPosition(view: EditorView, reading: ReadingPositio
   else scroller.scrollTop = reading.scrollTop;
 }
 
+/** Where the line with the caret is on screen: in the editor, or in a field in it. Null with the keyboard elsewhere. */
+function caretLine(view: EditorView): number | null {
+  const element = view.dom.ownerDocument.activeElement;
+  if (element === view.dom) return view.coordsAtPos(view.state.selection.head).top;
+  if (!element || !view.dom.contains(element)) return null;
+  const { top } = element.getBoundingClientRect();
+  if (element instanceof HTMLTextAreaElement) {
+    const line = parseFloat(getComputedStyle(element).lineHeight) || 0;
+    return top + line * (element.value.slice(0, element.selectionStart).split('\n').length - 1) - element.scrollTop;
+  }
+  const selection = view.dom.ownerDocument.getSelection();
+  if (!selection?.focusNode || !element.contains(selection.focusNode)) return top;
+  const range = view.dom.ownerDocument.createRange();
+  range.setStart(selection.focusNode, selection.focusOffset);
+  // An empty field's caret has no box of its own.
+  return range.getClientRects()[0]?.top ?? top;
+}
+
+/** What scrolling to a whole pixel left over, until the person scrolls: many small changes above a line never add up to a move of it. */
+let owed = { scrollTop: NaN, by: 0 };
+
+/**
+ * Hold the line the person writes in where it is, or else what they read,
+ * while someone else's version of the note takes the place of the one on
+ * screen. Call it before the change, and what it returns after. A line being
+ * written in is held at the top of the note too.
+ */
+export function holdPlace(view: EditorView): () => void {
+  const scroller = view.dom.ownerDocument.scrollingElement;
+  if (!scroller) return () => {};
+  const line = caretLine(view);
+  const written = line !== null && line >= 0 && line < view.dom.ownerDocument.documentElement.clientHeight ? line : null;
+  const reading = written === null ? captureReadingPosition(view) : null;
+  if (written === null && !reading) return () => {};
+  const top = (written ?? reading!.top) - (scroller.scrollTop === owed.scrollTop ? owed.by : 0);
+  return () => {
+    if (view.dom.getBoundingClientRect().height <= 0) return;
+    const now = () => written === null ? view.coordsAtPos(mapReadingAnchor(reading!, view.state.doc)).top : caretLine(view);
+    const moved = now();
+    if (moved === null || !Number.isFinite(moved - top)) return;
+    if (Math.abs(moved - top) >= 0.5) scroller.scrollTop += moved - top;
+    const left = (now() ?? top) - top;
+    // At an end of the note there is no more to scroll, and nothing is owed.
+    owed = { scrollTop: scroller.scrollTop, by: Math.abs(left) < 1 ? left : 0 };
+  };
+}
+
 /** The first block in `parent` that reaches below `top`: the one there, or the next after a gap. */
 function blockAt(parent: Element, top: number): Element | null {
   for (const child of parent.children) {

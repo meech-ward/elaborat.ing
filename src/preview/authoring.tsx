@@ -12,10 +12,10 @@ import { blockFiles, ordinary } from "../features/rendered/blockOptions";
 import type { ParentMessage, RenderMessage } from "../features/rendered/protocol";
 import { EditableCodeFence } from '../features/rendered/codeFence';
 import { hasFormatting } from '../features/document/formattingMarks';
-import { addCodeRegion, captureSourceDraft, drawingSourceDrafts, getSourceDraft, goingSourceDraft, onSendField, placeIn, queueRangeEdit, restoreSourceDraft, selectionOf, sendField, sendOpenField, startSourceDraft, writtenText } from './sourceDrafts';
+import { addCodeRegion, captureSourceDraft, drawingOthersChange, drawingSourceDrafts, getSourceDraft, goingSourceDraft, onSendField, placeIn, queueRangeEdit, restoreSourceDraft, selectionOf, sendField, sendOpenField, startSourceDraft, writtenText } from './sourceDrafts';
 import { useReadOnly } from './readOnly';
 import { postToParent as post } from './parentPort';
-import { FieldSteps, formattingKey, historyKey, typeLineBreak, typeText } from './fieldHistory';
+import { FieldSteps, formattingKey, noteStep, typeLineBreak, typeText } from './fieldHistory';
 import { imageFilePayloads } from '../features/images/transport';
 
 let context: {
@@ -260,6 +260,9 @@ export function SourceCode(props: { from: number; to: number; expected: string; 
       editor.current = null;
     }} />;
 }
+/** How long a pause in the typing in a table's cell is before the note gets it, and when a cell was last typed in: others' changes, which draw it again, are no typing. */
+const CELL_PAUSE_MS = 350;
+let cellTypedAt = -Infinity;
 function EditableText(props: {
   value: string;
   from: number;
@@ -401,7 +404,8 @@ function EditableText(props: {
   }, [readOnly]);
   const scheduleCell = () => {
     clear();
-    if (!composing.current) timer.current = setTimeout(submitCell, 350);
+    if (!drawingOthersChange()) cellTypedAt = performance.now();
+    if (!composing.current) timer.current = setTimeout(submitCell, Math.max(0, cellTypedAt + CELL_PAUSE_MS - performance.now()));
   };
   const resumeCell = useEffectEvent(() => {
     // Newer text in a cell the person has left goes at once.
@@ -519,13 +523,13 @@ function EditableText(props: {
           document.getSelection()?.selectAllChildren(event.currentTarget);
           return;
         }
-        const step = props.block ? null : historyKey(event), whose = step && steps.next(step);
-        if (step && whose !== "browser") {
-          event.preventDefault();
-          if (whose === "send" && props.literal) sendLiteral();
-          else if (whose === "send") submitCell();
-          else clear();
-          objectHooks.history(step, event.currentTarget, steps);
+        const step = props.block ? null : noteStep(event, event.currentTarget, steps);
+        if (step) {
+          // What is on its way is in the note by the time it takes the step.
+          if (!step.send) clear();
+          else if (props.literal) sendLiteral();
+          else submitCell();
+          objectHooks.history(step.direction, event.currentTarget, steps);
           return;
         }
         if (event.key === "Enter" && (!event.shiftKey || !props.block)) {
@@ -575,9 +579,15 @@ function EditableText(props: {
 /** Whether HTML has words of its own, not only a picture. */
 const hasText = (html = '') => !!new DOMParser().parseFromString(html,'text/html').body.textContent.trim();
 
-export function BlockPicker({ blockPositionAt, insertionPosition, openLine }: {
+/** The id of the place after the block at `position` in the note as it is now, or null when it has none. */
+const boundaryAt = (position: number | null): string | null =>
+  position === null ? null : position < 0 ? "start" : (context.metadata?.blockBoundaries?.find(entry => entry.position === position)?.boundary ?? null);
+
+export function BlockPicker({ blockPositionAt, follow = (position) => () => position, insertionPosition, openLine }: {
   /** The clicked top-level editor block, or -1 for space before the note. */
   blockPositionAt?: (event: MouseEvent | ClipboardEvent | DragEvent) => number | null;
+  /** Where the block at a position is from now on, while others write. */
+  follow?: (position: number) => () => number | null;
   /** Selection when editing, otherwise the block in the middle of the viewport. */
   insertionPosition?: () => number | null;
   /** Put the caret on an empty line after the block at `position`, or above the note for -1. False when it cannot. */
@@ -616,13 +626,16 @@ export function BlockPicker({ blockPositionAt, insertionPosition, openLine }: {
       if (event instanceof ClipboardEvent && hasText(event.clipboardData?.getData('text/html'))) return;
       event.preventDefault();
       event.stopPropagation();
-      if (readOnly || !blockPositionAt || !metadata) return;
+      if (readOnly || !blockPositionAt) return;
       const position = blockPositionAt(event);
-      const at = position === null ? null : position < 0 ? 'start' : metadata.blockBoundaries?.find(entry => entry.position === position)?.boundary;
-      if (!at) return;
+      if (position === null || boundaryAt(position) === null) return;
+      // Others can write while a large picture is read: it goes where it was dropped, in the note as it is then.
+      const { session } = context, place = follow(position);
       void imageFilePayloads(files).then(payloads => {
-        post({kind:'insert-image',session,revision,boundary:at,files:payloads});
-      }).catch(error => post({kind:'edit-rejected',session,revision,message:error instanceof Error ? error.message : String(error)}));
+        const boundary = context.session === session ? boundaryAt(place()) : null;
+        if (boundary === null) throw new Error('The place for the picture is gone. Put it in again.');
+        post({kind:'insert-image',session,revision:context.revision,boundary,files:payloads});
+      }).catch(error => post({kind:'edit-rejected',session:context.session,revision:context.revision,message:error instanceof Error ? error.message : String(error)}));
     };
     const drag = (event: DragEvent) => {
       if (event.dataTransfer?.types.includes('Files')) event.preventDefault();
@@ -635,7 +648,7 @@ export function BlockPicker({ blockPositionAt, insertionPosition, openLine }: {
       document.removeEventListener('drop',ingest,true);
       document.removeEventListener('dragover',drag,true);
     };
-  }, [blockPositionAt,metadata,readOnly,revision,session]);
+  }, [blockPositionAt,follow,readOnly]);
   useEffect(() => {
     const popup = menu.current;
     if (readOnly || !popup || !blockPositionAt || !metadata?.blockBoundaries) return;

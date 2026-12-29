@@ -1350,6 +1350,24 @@ test("a step that only adds whitespace Markdown drops changes nothing, and an em
   await expect(edit(quote, split.steps.map((step) => step.toJSON()))).rejects.toThrow("Source projection differs");
 });
 
+test("a space typed over the only word of an item right under another's text leaves an empty item, and a word goes in it", async () => {
+  for (const format of ["md", "mdx"] as const)
+    for (const [text, empty, word] of [
+      ["- top\n  - Alpha\n", "- top\n\n  - \n", "- top\n  - Plan\n"],
+      ["- top\n  - Alpha\n  - more\n- other\n", "- top\n\n  - \n  - more\n- other\n", "- top\n  - Plan\n  - more\n- other\n"],
+      ["1. top\n   1. Alpha\n2. other\n", "1. top\n\n   1. \n2. other\n", "1. top\n   1. Plan\n2. other\n"],
+      ["> - top\n>   - Alpha\n", "> - top\n>\n>   - \n", "> - top\n>   - Plan\n"],
+    ]) {
+      const projection = await projectFluidSource(text, format);
+      const from = fluidPositionForSourceOffset(projection, text.indexOf("Alpha"))!;
+      const spaced = await prepareFluidTransaction({ text, revision: 3, format }, projection, [replace(from, from + 5, " ")]);
+      expect(spaced.text).toBe(empty);
+      // The space is not in the note, so the caret is at the item's start.
+      expect(spaced.nearest!(from + 1)).toBe(from);
+      expect((await prepareFluidTransaction({ text: empty, revision: 4, format }, spaced.projection, [insert(from, "Plan")])).text).toBe(word);
+    }
+});
+
 test("an empty paragraph added before a heading, the note's first block or after its last is written as blank lines", async () => {
   const text = "## First heading\n\nSome text.\n\n## 2. Second heading\n\n| A |\n| --- |\n| x |\n";
   const projection = await projectFluidSource(text, "mdx");

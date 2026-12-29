@@ -255,7 +255,7 @@ test("leaving a shared project removes it from the list and from this device", a
   await expect(page.getByText("No projects yet.")).toBeVisible()
 })
 
-test("leaving a shared project with an edit that has not synced is refused, naming the file", async ({ page, appErrors }) => {
+test("leaving a shared project with an edit that has not synced is refused, naming the file", { tag: "@ordinary-editor" }, async ({ page, appErrors }) => {
   const server = new FakeProjectServer()
   const id = await sharedWithMe(server, "Their notes", { "a.md": "# From them" }, true)
   const fake = await fakeSupabase(page, { server })
@@ -348,7 +348,7 @@ test("an archived project moves to its own section and refuses edits until it is
   await expect.poll(() => server.content(id, "a.md")).toBe("# Notes edited")
 })
 
-test("deleting a project permanently needs its title typed, and removes it from the server and this device", async ({ page, appErrors }) => {
+test("deleting a project permanently needs its title typed, and removes it from the server and this device", { tag: "@ordinary-editor" }, async ({ page, appErrors }) => {
   const server = new FakeProjectServer()
   const id = await serverProject(server, "Notes", { "a.md": "# Notes" })
   const fake = await fakeSupabase(page, { server })
@@ -438,6 +438,37 @@ test("a signed-out visitor to a project is asked to sign in and come back", asyn
   await page.goto(projectUrl(id, "a.md"))
   await page.getByRole("link", { name: "Sign in" }).click()
   await expect(page).toHaveURL(new URL(`sign-in?next=${encodeURIComponent(`/projects/${id}/a.md`)}`, APP_URL).href)
+})
+
+test("someone whose sign-in cannot be checked is told so, not asked to sign in, and Try again opens the project", async ({ page, appErrors }) => {
+  appErrors.expect("Could not load sign-in.")
+  appErrors.expect("Could not reach the sign-in service.")
+  const fake = await fakeSupabase(page)
+  const id = await serverProject(fake.server, "Plans", { "a.md": "# Kept\n" })
+  await signedIn(page)
+  const again = page.getByRole("button", { name: "Try again" })
+  const opened = page.getByRole("tabpanel", { name: "a.md" })
+
+  // The code that signs in did not arrive. Chromium and Safari remember that until the page loads again.
+  const code = "**/assets/supabase-*.js"
+  await page.route(code, (route) => route.abort())
+  await page.goto(projectUrl(id, "a.md"))
+  await expect(page.getByRole("alert").filter({ hasText: "Could not load sign-in. Check your connection and try again." })).toBeVisible({ timeout: 15_000 })
+  await expect(page.getByRole("link", { name: "Sign in" })).toHaveCount(0)
+  await page.unroute(code)
+  await again.click()
+  await expect(opened).toBeVisible({ timeout: 30_000 })
+
+  // The service does not answer, and this browser does not know the account yet.
+  await page.evaluate(() => localStorage.removeItem("elaborating.offline-account.v1"))
+  const service = /\/auth\/v1\/user$/
+  await page.route(service, (route) => route.abort())
+  await page.reload()
+  await expect(page.getByRole("alert").filter({ hasText: "Could not reach the sign-in service. Check your connection and try again." })).toBeVisible({ timeout: 15_000 })
+  await expect(page.getByRole("link", { name: "Sign in" })).toHaveCount(0)
+  await page.unroute(service)
+  await again.click()
+  await expect(opened).toBeVisible({ timeout: 30_000 })
 })
 
 test("the project page has no accessibility violations", async ({ page }) => {

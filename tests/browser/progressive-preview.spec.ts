@@ -2,7 +2,7 @@ import { expect, test, type Page } from './fixtures.ts';
 import { APP_URL, HARNESS_URL } from './urls.ts';
 import { fakeSupabase, person, signedIn } from './fake-supabase.ts';
 import { showView } from './views.ts';
-import { clickAt, point, selection } from './rendered-support.ts';
+import { clickAt, openHarness, point, press, releaseTransactions, selection } from './rendered-support.ts';
 import { imageDigest, imageObjectKeys } from '../../src/features/images/types.ts';
 
 const PREVIEW = 'iframe[title="Isolated document preview"]';
@@ -106,6 +106,38 @@ test('moving focus outside a pending module rebuild leaves it with that editor a
   await expect(outside).toHaveValue('OutsideX');
   expect(await page.evaluate(() => window.renderedHarness.source())).toBe(SOURCE);
 });
+
+for (const field of ['code',"a table's cell"] as const) for (const kind of ['load','loadLive'] as const) {
+  test(`what is typed in ${field} as the modules of ${kind === 'load' ? 'a note' : 'a live note'} are rebuilt is written, and so is what is typed after it`, async ({page}) => {
+    await openHarness(page);
+    await page.evaluate(({source,module,kind}) => {
+      window.renderedHarness.prepareModules({'slow.mdx':module},false);
+      window.renderedHarness[kind](source,'mdx');
+    },{source:`${SOURCE}\n| A | B |\n| - | - |\n| let a | b |\n\n\`\`\`js\nlet a\n\`\`\`\n`,module:MODULE,kind});
+    const frame = page.frameLocator(PREVIEW);
+    const written = (text: string) => field === 'code' ? `\`\`\`js\n${text}\n\`\`\`` : `| ${text} | b |`;
+    const source = () => page.evaluate(() => window.renderedHarness.source());
+    await expect(frame.locator('.loaded-component')).toHaveText('Component finished.');
+    await expect(frame.locator('.ProseMirror')).toHaveAttribute('contenteditable','true');
+    if (field === 'code') await frame.getByRole('button',{name:'Edit code'}).click();
+    else await frame.getByRole('cell',{name:'let a'}).getByText('let a').click();
+    await press(page,'End');
+    // Typed, sent, and at the page only while the module is made again.
+    await page.evaluate(() => { window.transactionGate = {enabled:true,everything:true,held:[]}; });
+    await page.keyboard.type(' = 1');
+    await page.waitForFunction(() => window.transactionGate.held.some(({data}) => (data as {kind:string}).kind === 'prose-edit'));
+    await page.evaluate(module => window.renderedHarness.prepareModules({'slow.mdx':module}),REPLACEMENT_MODULE);
+    await expect.poll(() => page.evaluate(() => window.renderedHarness.componentPreparation().pending)).toBe(true);
+    await releaseTransactions(page);
+    await page.evaluate(() => window.renderedHarness.releaseModules());
+    await expect(frame.locator('.loaded-component')).toHaveText('Replacement component.');
+    await expect.poll(source).toContain(written('let a = 1'));
+    await page.keyboard.type('2');
+    await expect.poll(source).toContain(written('let a = 12'));
+    await expect(page.getByText('Edit not applied')).toHaveCount(0);
+    await expect(frame.getByText('An edit was interrupted')).toHaveCount(0);
+  });
+}
 
 test('late module results cannot overwrite navigation to another document', async ({page}) => {
   await page.goto(new URL('rendered.html', HARNESS_URL).href);

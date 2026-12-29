@@ -5,6 +5,9 @@ In the accountless project, choose **Suggest changes locally**. Source and Rende
 edit the proposed text. The suggestions panel shows the exact text added and removed.
 Owners and editors can accept or reject one suggestion or all of them.
 
+This is the review of a note whose text is not live. In a note that several people
+edit at once, see [Suggesting in a live note](live-notes.md#suggesting-in-a-live-note).
+
 A shared review uses the saved file’s stable server ID and a version for each edit.
 Members can read the review. Commenters can propose changes and revise their own proposals.
 Changing another contributor’s proposal or making a decision requires an owner or editor. Accepting checks the current project access, archive

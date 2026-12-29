@@ -91,7 +91,7 @@ async function googleDocsExported(page: Page, includeLinks = false) {
   return {dialog, entries, xml, parsed, text, word, download}
 }
 
-test('ordinary text, lists, code and tables stay editable HTML and current source drafts are included', async ({page}) => {
+test('ordinary text, lists, code and tables stay editable HTML and current source drafts are included', { tag: "@private-draft" }, async ({page}) => {
   const source = '# Editable export\n\nA **bold** paragraph and [useful link](https://example.com).\n\n3. First\n4. Next\n\n- [x] Done\n- [ ] Later\n\n```cpp\nint main() { return 0; }\n```\n\n| Name | State |\n| --- | --- |\n| Draft | Ready |\n'
   const {fake, id} = await open(page, source)
   await lines(page).click()
@@ -212,7 +212,7 @@ test('collapsed unopened documents and a live unsaved child draft are expanded i
   expect(fake.server.content(id, NOTE)).toBe(source)
 })
 
-test('Google Docs exports real editable DOCX with unsaved root and child drafts, original images and cached offline repeat', async ({page}) => {
+test('Google Docs exports real editable DOCX with unsaved root and child drafts, original images and cached offline repeat', { tag: "@private-draft" }, async ({page}) => {
   const picture = await page.evaluate(() => {
     const canvas = document.createElement('canvas')
     canvas.width = 800; canvas.height = 450

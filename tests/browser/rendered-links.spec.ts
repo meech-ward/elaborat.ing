@@ -1,7 +1,7 @@
 import type { Locator } from "@playwright/test"
 import AxeBuilder from "./axe.ts"
 import { expect, test, type Page } from "./fixtures.ts"
-import { fakeSupabase, person, quiet, signedIn } from "./fake-supabase.ts"
+import { fakeSupabase, liveEverywhere, person, quiet, signedIn } from "./fake-supabase.ts"
 import { clickAt, expectNoErrors, frameOf as harnessFrame, load, openHarness, paragraph, pasteText, point, pointIn, press, selection, settled, source } from "./rendered-support.ts"
 import { APP_URL } from "./urls.ts"
 import { showView } from "./views.ts"
@@ -451,6 +451,38 @@ test.describe("in a project", () => {
     return { fake, id }
   }
 
+  for (const phone of [false, true]) test.describe(phone ? "phone link return" : "desktop link return", () => {
+    test.use({ viewport: { width: phone ? 390 : 1280, height: 844 }, hasTouch: phone })
+    test("Back after opening another file resumes typing in the edited link", async ({ page }) => {
+      const { fake, id } = await openNote(page)
+      const link = frameOf(page).locator("p").first().getByRole("link").first()
+      const clickLabel = async (offset: number) => {
+        const at = await pointIn(page, link, offset, `${FRAME}:visible`)
+        if (phone) await page.touchscreen.tap(at.x, at.y)
+        else await page.mouse.click(at.x, at.y)
+      }
+      await clickLabel(1)
+      await page.keyboard.type("X")
+      await expect(link).toHaveText("mXy")
+      // A second tap in the same spot can select the word. Start a new
+      // gesture elsewhere, then return to the exact character in the link.
+      if (phone) await frameOf(page).getByText("Paragraph 0.").tap()
+      await clickLabel(2)
+      const open = actions(page).getByRole("button", { name: "Open link" })
+      await expect(open).toBeVisible()
+      await (phone ? open.tap() : open.click())
+      await expect(page).toHaveURL(/other\.md$/)
+      await page.goBack()
+      await expect(page).toHaveURL(/note\.md$/)
+      await expect(link).toHaveText("mXy")
+      await expect(frameOf(page).getByRole("textbox", { name: "Rendered document" })).toBeFocused()
+      await page.keyboard.type("Y")
+      await expect(link).toHaveText("mXYy")
+      await page.keyboard.press("ControlOrMeta+s")
+      await expect.poll(() => fake.server.content(id, "note.md")).toBe(NOTE.replace("[my ", "[mXYy "))
+    })
+  })
+
   test("a click on a link offers Open link and Edit link, which leave on Escape, on typing and out of sight", async ({ page }) => {
     await openNote(page)
     const link = frameOf(page).getByRole("link", { name: "my", exact: true })
@@ -481,7 +513,7 @@ test.describe("in a project", () => {
     await expect(actions(page)).toHaveCount(0)
   })
 
-  test("Edit link changes only the destination in the note's Markdown", async ({ page, appErrors }) => {
+  test("Edit link changes only the destination in the note's Markdown", { tag: "@private-draft" }, async ({ page, appErrors }) => {
     const { fake, id } = await openNote(page)
     const link = frameOf(page).getByRole("link", { name: "my", exact: true })
     await link.click()
@@ -514,7 +546,7 @@ test.describe("in a project", () => {
     await expect(page.getByRole("tab", { name: "a new place.md" })).toHaveAttribute("aria-selected", "true")
   })
 
-  test("a link made with the keyboard or a paste is one step to undo, and without words the key opens the app's commands", async ({ page }) => {
+  test("a link made with the keyboard or a paste is one step to undo, and without words the key opens the app's commands", { tag: "@private-draft" }, async ({ page }) => {
     const { fake, id } = await openNote(page, { note: "# Links\n\nKeep [my](other.md) words in this note.\n" })
     const editor = frameOf(page).locator(".ProseMirror")
     const words = () => frameOf(page).getByRole("link", { name: "words", exact: true })
@@ -559,7 +591,7 @@ test.describe("in a project", () => {
     await expect(editor).toContainText("in thXYis note")
   })
 
-  test("a link moved by an agent's edit while its dialog is open is still the one changed", async ({ page }) => {
+  test("a link moved by an agent's edit while its dialog is open is still the one changed", { tag: "@private-draft" }, async ({ page }) => {
     const { fake, id } = await openNote(page)
     await quiet(fake)
     const link = frameOf(page).getByRole("link", { name: "my", exact: true })
@@ -569,11 +601,16 @@ test.describe("in a project", () => {
     const newer = NOTE.replace("# Links\n\n", "# Links\n\nAn agent wrote [this](other.md) above.\n\n")
     await fake.agentChanges.save(person.id, id, "note.md", newer)
     fake.signal(id, fake.server.projects.get(id)!.revision)
-    await expect(frameOf(page).getByText("An agent wrote")).toBeVisible()
+    const wrote = frameOf(page).getByText("An agent wrote")
+    // A live note shows what others write once the dialog closes.
+    if (liveEverywhere) await page.waitForTimeout(3_000)
+    else await expect(wrote).toBeVisible()
+    await expect(wrote).toHaveCount(liveEverywhere ? 0 : 1)
     await expect(frameOf(page).locator(".ProseMirror")).toHaveAttribute("contenteditable", "true")
     await dialog.getByLabel("Link destination").fill("a new place.md")
     await page.keyboard.press("Enter")
     await expect(dialog).toHaveCount(0)
+    await expect(wrote).toBeVisible()
     await expect(link).toHaveAttribute("href", "a new place.md")
     await page.getByRole("button", { name: "Save", exact: true }).click()
     await expect.poll(() => fake.server.content(id, "note.md")).toBe(newer.replace("(other.md \"", "(<a new place.md> \""))
@@ -667,7 +704,7 @@ test.describe("in a project", () => {
     await expect(page.getByText("There's no heading #not-here in this note.").filter({ visible: true })).toBeVisible()
   })
 
-  test("a web address needs no https:// in Edit link, and a double click on Edit link leaves the keyboard in its field", async ({ page }) => {
+  test("a web address needs no https:// in Edit link, and a double click on Edit link leaves the keyboard in its field", { tag: "@private-draft" }, async ({ page }) => {
     const note = "# Links\n\nKeep [my words](other.md) here.\n\nGo https://e.org/page now.\n"
     const { fake, id } = await openNote(page, { path: "sites.md", files: { "sites.md": note } })
     for (const [name, typed] of [["my words", "google.com"], ["https://e.org/page", "google.com/maps"]]) {
@@ -751,7 +788,7 @@ test.describe("in a project", () => {
       })
     })
 
-  test("Apply link with the destination left as it was changes nothing", async ({ page }) => {
+  test("Apply link with the destination left as it was changes nothing", { tag: "@private-draft" }, async ({ page }) => {
     // Typed anew, these would read as email addresses.
     const note = "# Links\n\nA [picture](logo@2x.png), a [page](notes@home.md) and [mail](MAILTO:me@example.com).\n"
     const { fake, id } = await openNote(page, { path: "names.md", files: { "names.md": note } })

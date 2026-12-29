@@ -58,7 +58,7 @@ async function saveParent(page: Page) {
   await page.getByRole('menuitem', {name:'Save', exact:true}).click()
 }
 
-test('expands lazily, retains edits when collapsed, grows with content and saves child from parent', async ({page}) => {
+test('expands lazily, retains edits when collapsed, grows with content and saves child from parent', { tag: "@private-draft" }, async ({page}) => {
   const source = `# Parent\n\nBefore.\n\n<Document src="${CHILD}" title="Details" defaultCollapsed />\n\nAfter.\n`
   const long = CHILD_TEXT + '\n' + Array.from({length:35}, (_, i) => `Long child paragraph ${i + 1}.`).join('\n\n') + '\n'
   const {fake, id} = await open(page, source, {[CHILD]:long})
@@ -70,7 +70,7 @@ test('expands lazily, retains edits when collapsed, grows with content and saves
   const inner = child(root(page))
   await expect(paragraph(inner)).toBeVisible()
   await append(page, inner, ' EDITED')
-  await expect(embed.getByText('Unsaved', {exact:true})).toBeVisible()
+  await expect(embed.getByText(/^(Unsaved|Private draft)$/)).toBeVisible()
   await expect.poll(() => inner.locator('html').evaluate(() => innerHeight)).toBeGreaterThan(1_000)
   const sizing = await inner.locator('html').evaluate(() => ({height:innerHeight, content:document.documentElement.scrollHeight}))
   expect(sizing.height).toBeGreaterThan(1_000)
@@ -83,10 +83,10 @@ test('expands lazily, retains edits when collapsed, grows with content and saves
   await saveParent(page)
   await expect.poll(() => fake.server.content(id, CHILD)).toBe(long.replace('Editable child paragraph.', 'Editable child paragraph. EDITED'))
   expect(fake.server.content(id, PARENT)).toBe(source)
-  await expect(embed.getByText('Unsaved', {exact:true})).toHaveCount(0)
+  await expect(embed.getByText(/^(Unsaved|Private draft)$/)).toHaveCount(0)
 })
 
-test('two embeds and the standalone tab share one draft and undo history', async ({page}) => {
+test('two embeds and the standalone tab share one draft and undo history', { tag: "@private-draft" }, async ({page}) => {
   const source = `# Parent\n\n<Document src="${CHILD}" title="First" />\n\n<Document src="${CHILD}" title="Second" />\n`
   const {fake, id} = await open(page, source)
   const embeds = root(page).locator(`[data-document-embed="${CHILD}"]`)
@@ -215,12 +215,12 @@ test('shared child code waits for an explicit Run document click', async ({page}
   await expect(child(root(page),path).getByText('child-code-ran', {exact:true})).toBeVisible()
 })
 
-test('inline draft survives reload while the saved files stay unchanged', async ({page}) => {
+test('inline draft survives reload while the saved files stay unchanged', { tag: "@private-draft" }, async ({page}) => {
   const source = `# Parent\n\n<Document src="${CHILD}" />\n`
   const {fake,id} = await open(page,source)
   await expect(paragraph(child(root(page)))).toBeVisible()
   await append(page,child(root(page)),' RECOVERED')
-  await expect(section(root(page)).getByText('Unsaved', {exact:true})).toBeVisible()
+  await expect(section(root(page)).getByText(/^(Unsaved|Private draft)$/)).toBeVisible()
   // A rendered edit is optimistic until its source patch and local storage
   // transaction finish, as in the ordinary offline-draft journey.
   await expect(section(root(page)).getByRole('button', {name:'Save document'})).toBeEnabled()
@@ -250,7 +250,7 @@ test('renaming an expanded child updates the parent reference and releases its o
   await expect(section(root(page),CHILD)).toHaveCount(0)
 })
 
-test('phone uses one parent preview and saves an inline child without a standalone tab', async ({page}) => {
+test('phone uses one parent preview and saves an inline child without a standalone tab', { tag: "@private-draft" }, async ({page}) => {
   await page.setViewportSize({width:390,height:844})
   const source = `# Parent\n\n<Document src="${CHILD}" title="Details" />\n`
   const {fake,id} = await open(page,source)
@@ -262,7 +262,7 @@ test('phone uses one parent preview and saves an inline child without a standalo
   expect(fake.server.content(id,PARENT)).toBe(source)
 })
 
-test('removing an embed retains the child file and its unsaved draft', async ({page}) => {
+test('removing an embed retains the child file and its unsaved draft', { tag: "@private-draft" }, async ({page}) => {
   const {fake,id} = await open(page,`# Parent\n\n<Document src="${CHILD}" />\n`)
   await expect(paragraph(child(root(page)))).toBeVisible()
   await append(page,child(root(page)),' RETAINED')
@@ -301,7 +301,7 @@ test('closing a parent with an embedded edit in flight keeps the child draft aft
   expect(fake.server.content(id, CHILD)).toBe(CHILD_TEXT)
 })
 
-test('table text becomes a durable draft while the cell stays focused @mobile-parity', async ({page}) => {
+test('table text becomes a durable draft while the cell stays focused @mobile-parity', { tag: "@private-draft" }, async ({page}) => {
   const source = '# Parent\n\n| A | B |\n| --- | --- |\n| First | Second |\n'
   const {fake, id} = await open(page, source)
   const cell = root(page).locator('tbody td').first().getByRole('textbox')
@@ -318,7 +318,7 @@ test('table text becomes a durable draft while the cell stays focused @mobile-pa
   expect(fake.server.content(id, PARENT)).toBe(source)
 })
 
-test('closing and reopening a moved child preserves its inline connection and history', async ({page}) => {
+test('closing and reopening a moved child preserves its inline connection and history', { tag: "@private-draft" }, async ({page}) => {
   await open(page,`# Parent\n\n<Document src="${CHILD}" title="Details" />\n`)
   await expect(paragraph(child(root(page)))).toBeVisible()
   await section(root(page)).getByRole('button', {name:'Open separately'}).click()
@@ -348,7 +348,7 @@ test('closing and reopening a moved child preserves its inline connection and hi
   await expect(paragraph(child(root(page),moved))).toHaveText('Editable child paragraph.')
 })
 
-test('synthetic document controls cannot save a draft or open a tab', async ({page}) => {
+test('synthetic document controls cannot save a draft or open a tab', { tag: "@private-draft" }, async ({page}) => {
   const {fake,id} = await open(page,`# Parent\n\n<Document src="${CHILD}" />\n`)
   await expect(paragraph(child(root(page)))).toBeVisible()
   await append(page,child(root(page)),' UNSAVED')

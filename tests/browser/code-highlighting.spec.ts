@@ -58,7 +58,7 @@ test("the first MDX fence in a cold preview highlights nested JavaScript", { tag
 })
 
 for (const format of ["md", "mdx"] as const) {
-  test(`${format} highlights C++ and common compiled, config and shell aliases without rewriting fences`, async ({ page }) => {
+  test(`${format} highlights C++ and common compiled, config and shell aliases without rewriting fences`, { tag: "@private-draft" }, async ({ page }) => {
     const fake = await fakeSupabase(page)
     const remote = fake.server.remote(person.id)
     const id = crypto.randomUUID()

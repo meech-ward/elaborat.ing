@@ -73,7 +73,7 @@ async function write(page: Page, text: string, more: string) {
   await expect(line(page, `${text}${more}`)).toBeVisible()
 }
 
-test("Save pressed again while the first save is being stored stores what was typed between them", async ({ page }) => {
+test("Save pressed again while the first save is being stored stores what was typed between them", { tag: "@ordinary-editor" }, async ({ page }) => {
   const { stored } = await open(page)
   await write(page, "End", " one")
   const release = await holdStorage(page)
@@ -289,7 +289,7 @@ test("Escape in a component's text keeps what was typed, and one undo takes it b
   await expect(body(page)).toHaveText("Body")
 })
 
-test("Save right after Enter makes a code block stores the block with what was typed meanwhile", async ({ page }) => {
+test("Save right after Enter makes a code block stores the block with what was typed meanwhile", { tag: "@private-draft" }, async ({ page }) => {
   const held = await holdNote(page)
   const { stored } = await open(page, "Top\n\nEnd\n")
   await line(page, "Top").click()
@@ -320,7 +320,7 @@ test("Save stores a line that starts with a space in a component's text", async 
   await expect(unsaved(page)).toHaveCount(0)
 })
 
-test("the keyboard stays on the next control when a component is made anew", async ({ page }) => {
+test("the keyboard stays on the next control when a component is made anew", { tag: "@private-draft" }, async ({ page }) => {
   const { stored } = await open(page)
   await edit(page, "title")
   await page.keyboard.type("5")
@@ -336,6 +336,40 @@ test("the keyboard stays on the next control when a component is made anew", asy
   await expect.poll(stored).toBe(NOTE.replace('"info" title="Heading"', '"error" title="Heading5"'))
   await expect(tone(page)).toBeFocused()
 })
+
+for (const held of [0, 100]) {
+  test(`a component's button pressed for ${held} ms right after typing in one of its fields does what it says`, async ({ page }) => {
+    // The press sends what was typed, and the component is made anew with it: before the button is up, or after.
+    const { stored } = await open(page, NOTE.replace(CALLOUT, `<Note title="Nt">\n\n${CODE}\n\n</Note>`))
+    const hold = async (name: string) => {
+      const box = (await note(page).getByRole("button", { name, exact: true }).last().boundingBox())!
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+      await page.mouse.down()
+      await page.waitForTimeout(held)
+      await page.mouse.up()
+    }
+    const count = note(page).locator("output")
+    await edit(page, "number")
+    await page.keyboard.type("1")
+    await hold("Increment")
+    await expect(count).toHaveText("72")
+    await hold("Increment")
+    await expect(count).toHaveText("73")
+    await edit(page, "number")
+    await page.keyboard.type("5")
+    await hold("Decrement")
+    await expect(count).toHaveText("714")
+    // Code in a Note, after its title.
+    await note(page).getByRole("button", { name: "Edit Note title" }).click()
+    await press(page, "End")
+    await page.keyboard.type(" one")
+    await hold("Edit code")
+    await expect(codeEditor(page)).toBeFocused()
+    await page.keyboard.type("//")
+    await save(page)
+    await expect.poll(stored).toBe(NOTE.replace(CALLOUT, `<Note title="Nt one">\n\n${CODE.replace("const", "//const")}\n\n</Note>`).replace("{7}", "{715}"))
+  })
+}
 
 test("someone else's change to a title or code leaves the keyboard in it, at the same place", async ({ page }) => {
   const { stored, elsewhere } = await open(page)
@@ -358,7 +392,7 @@ test("someone else's change to a title or code leaves the keyboard in it, at the
   await expect.poll(stored).toBe(NOTE.replace("Heading", "Head5ings").replace("const a = 1", "// first\nconst a = 15"))
 })
 
-test("loading the saved version asks first about text still being typed in a component", async ({ page, appErrors }) => {
+test("loading the saved version asks first about text still being typed in a component", { tag: "@ordinary-editor" }, async ({ page, appErrors }) => {
   appErrors.expect(/saved elsewhere|changed elsewhere|saved version|newer version/i)
   const { elsewhere } = await open(page)
   await edit(page, "body")
@@ -475,7 +509,7 @@ test("redo brings code back when undo was pressed while the note was still takin
   await expect.poll(stored).toBe(NOTE.replace("Middle", "Middle part").replace("a = 1", "a = 15"))
 })
 
-test("a task ticked in the moment the note is prepared after an edit is ticked", async ({ page }) => {
+test("a task ticked in the moment the note is prepared after an edit is ticked", { tag: "@ordinary-editor" }, async ({ page }) => {
   const source = NOTE.replace("Second", "- [ ] task\n- [x] done")
   const { stored } = await open(page, source)
   await edit(page, "code")

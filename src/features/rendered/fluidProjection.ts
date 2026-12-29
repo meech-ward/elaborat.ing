@@ -1937,7 +1937,8 @@ function withMarker(source: string, marker: string): string {
  * item's blocks start on the next line: a blank line there would end the
  * item. After text, a nested list whose first item is empty, or an ordered
  * one not starting at 1, cannot interrupt the paragraph (a bare "-" under it
- * would make it a heading), so a blank line goes before it.
+ * would make it a heading), so a blank line goes before it. An item with only
+ * spaces typed in it is empty to Markdown.
  */
 function requiredGap(item: PMNode, index: number): string | null {
   const before = item.child(index - 1),
@@ -1948,7 +1949,7 @@ function requiredGap(item: PMNode, index: number): string | null {
   if (!isList(child)) return null;
   const first = child.firstChild!;
   return (child.type === fluidSchema.nodes.ordered_list && child.attrs.order !== 1) ||
-    (first.attrs.checked === null && first.firstChild?.type === fluidSchema.nodes.paragraph && !first.firstChild.content.size)
+    (first.attrs.checked === null && first.firstChild?.type === fluidSchema.nodes.paragraph && first.firstChild.children.every(({ text, marks }) => !marks.length && /^[ \t]+$/.test(text ?? "")))
     ? "\n\n"
     : null;
 }

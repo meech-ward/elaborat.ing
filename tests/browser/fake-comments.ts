@@ -54,6 +54,14 @@ const ANCHOR_KEYS: Record<string, string[]> = {
   element: ["kind", "element_id", "label", "point"],
 }
 
+const shared = new WeakMap<FakeProjectServer, FakeComments>()
+/** One project server has one set of comments, whoever looks at it. */
+export function commentsFor(server: FakeProjectServer): FakeComments {
+  const known = shared.get(server) ?? new FakeComments(server)
+  shared.set(server, known)
+  return known
+}
+
 export class FakeComments {
   readonly threads: Thread[] = []
   readonly comments: Comment[] = []

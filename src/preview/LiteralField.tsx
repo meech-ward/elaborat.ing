@@ -1,6 +1,6 @@
 import { useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { historyInNote } from './authoring';
-import { FieldSteps, historyKey } from './fieldHistory';
+import { FieldSteps, noteStep } from './fieldHistory';
 import { captureSourceDraft, drawingSourceDrafts, getSourceDraft, goingSourceDraft, onSendField, restoreSourceDraft, typedNumber, type DraftRegion } from './sourceDrafts';
 
 /**
@@ -95,11 +95,10 @@ export function LiteralField({ value, label, region, number = false, onCommit, o
         field.value = noted();
         field.blur();
       }
-      const step = historyKey(event), whose = step && steps.next(step);
-      if (step && whose !== 'browser') {
-        event.preventDefault();
-        if (whose === 'send') send(field.value);
-        historyInNote(step, field, steps);
+      const step = noteStep(event, field, steps);
+      if (step) {
+        if (step.send) send(field.value);
+        historyInNote(step.direction, field, steps);
       }
     }}
   />;

@@ -153,7 +153,7 @@ test("Transfer first hands a shared project to a member, so deleting the account
   expect(fake.server.projects.has(solo)).toBe(false)
 })
 
-test("when signing out would lose unreconciled work, nothing is deleted until the person deletes anyway", async ({ page, appErrors }) => {
+test("when signing out would lose unreconciled work, nothing is deleted until the person deletes anyway", { tag: "@ordinary-editor" }, async ({ page, appErrors }) => {
   const { fake, team } = await setUp(page)
   // Unsaved edits to a note that another device then changes: this device has to settle it first.
   appErrors.expect("a.md was changed elsewhere while you were editing.")

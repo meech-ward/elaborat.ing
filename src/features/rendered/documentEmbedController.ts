@@ -10,6 +10,8 @@ type Context = {
   owner: Window | null; path: string; ancestors: readonly string[];
   host?: DocumentEmbedHost;
   frameScriptUrl?: string;
+  /** Why embedded documents are not shown now, when that is not for want of a project. */
+  noHost?: string;
   /**
    * The rendered note's key for its islands' source (the projection's
    * runtimeKey). Every reference is an island, so while the key holds, no
@@ -122,7 +124,7 @@ export class DocumentEmbedController {
       this.state(message.id, {pending:false,error:`Open at most ${MAX_DOCUMENT_EMBEDS} embedded documents in one document.`}); return;
     }
     if (!context.host || !context.owner) {
-      this.state(message.id, {pending:false,error:'Open this document in the project to view its embedded documents.'}); return;
+      this.state(message.id, {pending:false,error:context.noHost ?? 'Open this document in the project to view its embedded documents.'}); return;
     }
     const entry: Entry = {
       id:message.id, path:message.path, visible:true, nonce:this.options.nonce(), owner:context.owner, host:context.host,

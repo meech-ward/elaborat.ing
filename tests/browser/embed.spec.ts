@@ -1,5 +1,5 @@
 import { expect, test, type FrameLocator, type Page } from "./fixtures.ts"
-import { fakeSupabase, otpCode, person, quiet, session, signedIn, type FakeSupabase } from "./fake-supabase.ts"
+import { fakeSupabase, liveEverywhere, otpCode, person, quiet, session, signedIn, type FakeSupabase } from "./fake-supabase.ts"
 import { APP_URL, HARNESS_URL } from "./urls.ts"
 
 // The app in a chat's panel: APP_URL/embed framed by a page on another
@@ -77,7 +77,7 @@ test("signed out, the panel signs in with an emailed code or a password, and off
   await expect(app.getByRole("heading", { name: "Your projects" })).toBeVisible()
 })
 
-test("signed in, the panel lists the projects, opens one, and works with its view", async ({ page }) => {
+test("signed in, the panel lists the projects, opens one, and works with its view", { tag: "@private-draft" }, async ({ page }) => {
   const fake = await fakeSupabase(page)
   const id = crypto.randomUUID()
   const remote = fake.server.remote(person.id)
@@ -149,7 +149,7 @@ test("signed in, the panel lists the projects, opens one, and works with its vie
   await page.evaluate(() => (document.getElementById("app") as HTMLIFrameElement).contentWindow!.postMessage({ type: "elaborating-embed:theme", theme: "light" }, "*"))
   await expect.poll(() => html.evaluate(() => document.documentElement.dataset.scheme)).toBe("light")
 
-  // Closing a tab with unsaved edits asks in the page, not with the browser's dialog.
+  // Closing a tab with unsaved edits asks in the page, not with the browser's dialog. A live note keeps them, so it does not ask.
   await app.getByRole("button", { name: "Source", exact: true }).click()
   await app.locator(".monaco-editor:visible .view-lines").first().click()
   await page.keyboard.press("ControlOrMeta+End")
@@ -157,13 +157,23 @@ test("signed in, the panel lists the projects, opens one, and works with its vie
   const tab = app.getByRole("tab", { name: "notes/plan.md, unsaved changes" })
   await tab.press("Delete")
   const ask = app.getByRole("alertdialog")
-  await expect(ask).toContainText("Close notes/plan.md and discard unsaved changes?")
-  await ask.getByRole("button", { name: "Cancel" }).click()
-  await expect(ask).toHaveCount(0)
-  await expect(tab).toBeVisible()
-  await tab.press("Delete")
-  await app.getByRole("alertdialog").getByRole("button", { name: "Discard" }).click()
+  if (!liveEverywhere) {
+    await expect(ask).toContainText("Close notes/plan.md and discard unsaved changes?")
+    await ask.getByRole("button", { name: "Cancel" }).click()
+    await expect(ask).toHaveCount(0)
+    await expect(tab).toBeVisible()
+    await tab.press("Delete")
+    await ask.getByRole("button", { name: "Discard" }).click()
+  }
   await expect(app.getByRole("tab", { name: /notes\/plan\.md/ })).toHaveCount(0)
+  // Opening it again is still in the project: nothing says that the panel stayed there.
+  await app.getByRole("button", { name: "notes/plan.md", exact: true }).click()
+  await expect(app.getByRole("tab", { name: liveEverywhere ? "notes/plan.md, unsaved changes" : "notes/plan.md", exact: true })).toBeVisible()
+  await expect(app.locator(".monaco-editor:visible .view-lines").first()).toContainText(liveEverywhere ? "docs) More." : "docs)")
+  await expect.poll(() => html.url()).toBe(`${APP}/embed/projects/${id}/notes/plan.md`)
+  await expect(app.getByText(/^Stayed in this project/)).toHaveCount(0)
+  expect(fake.server.content(id, "notes/plan.md")).not.toContain("More.")
+  await expect(ask).toHaveCount(0)
   expect(nativeDialogs).toEqual([])
 })
 
@@ -271,7 +281,7 @@ test("in the panel a drawing an agent makes opens in place of the note on screen
     .toContainEqual({ origin: APP, data: { type: "elaborating-embed:location", project: { id, name: "Launch plan" }, file: { path: "notes/flow.excalidraw", kind: "drawing" } } })
 })
 
-test("in the panel a note an agent changes does not open over unsaved edits, or while the person types, and the agent's next save once they stop opens it and writes it in", async ({ page }) => {
+test("in the panel a note an agent changes does not open over unsaved edits, or while the person types, and the agent's next save once they stop opens it and writes it in", { tag: "@private-draft" }, async ({ page }) => {
   const { fake, id, app } = await followingPanel(page, { "notes/plan.md": PLAN, "notes/risks.md": "# Risks\n" }, "notes/plan.md")
   const risksTab = app.getByRole("tab", { name: /notes\/risks\.md/ })
   const risks = app.getByRole("tabpanel", { name: "notes/risks.md" })
@@ -342,7 +352,7 @@ async function agentSavesWhileDrawing(page: Page, app: FrameLocator, fake: FakeS
   await expect.poll(() => agentLooks(fake)).toBeGreaterThan(looks)
 }
 
-test("in the panel a note or a drawing behind another tab writes in or sketches in an agent's save once it comes forward", async ({ page }) => {
+test("in the panel a note or a drawing behind another tab writes in or sketches in an agent's save once it comes forward", { tag: "@ordinary-editor" }, async ({ page }) => {
   const { fake, id, app, html } = await followingPanel(page, { "notes/plan.md": PLAN, "notes/flow.excalidraw": FLOW }, "notes/plan.md")
   const plan = app.getByRole("tabpanel", { name: "notes/plan.md", includeHidden: true })
   const planFrame = plan.frameLocator('iframe[title="Isolated document preview"]')

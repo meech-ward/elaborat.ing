@@ -37,3 +37,8 @@
     background-color: color-mix(in oklab, var(--focus) 38%, transparent);
   }
 }
+/* Words that someone else just wrote in the note: a wash for a moment, without motion. */
+.outside-change {
+  border-radius: 2px;
+  background-color: color-mix(in oklab, var(--ok) 20%, transparent);
+}

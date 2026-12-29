@@ -88,5 +88,9 @@ describe("portable local review bundles", () => {
     expect(() => parseReviewBundle(JSON.stringify({ ...bundle, base: "é".repeat(MAX_REVIEW_SOURCE_BYTES / 2 + 1), suggestions: [] }))).toThrow();
     expect(() => parseReviewBundle(JSON.stringify({ ...bundle, provenance: { ...bundle.provenance, annotations: [{ id: "xml", kind: "formatting", rawXml: "x".repeat(128 * 1024 + 1) }] }, suggestions: [] }))).toThrow();
     expect(() => parseReviewBundle(JSON.stringify({ ...bundle, provenance: { ...bundle.provenance, annotations: Array.from({ length: MAX_REVIEW_ANNOTATIONS + 1 }, (_, i) => ({ id: String(i), kind: "comment" })) } }))).toThrow();
+    // In words, never the checker's own list.
+    const many = Array.from({ length: 257 }, (_, i) => ({ id: String(i), from: 0, to: 0, expected: "", insert: "x" }));
+    expect(() => parseReviewBundle(JSON.stringify({ ...bundle, suggestions: many }))).toThrow("could not be imported: A note holds at most 256 suggestions.");
+    expect(() => parseReviewBundle(JSON.stringify({ ...bundle, token: "device-token" }))).toThrow("could not be imported: These suggestions are not in a form that a note can hold.");
   });
 });

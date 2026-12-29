@@ -1,18 +1,20 @@
 import { isValidElement, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { useModule } from '../../lib/moduleLoader';
-import { FieldSteps, historyKey, typeText } from '../../preview/fieldHistory';
+import { FieldSteps, noteStep, typeText } from '../../preview/fieldHistory';
 import { frameModules } from '../../preview/frameModules';
 import { CodeCopyButton } from './CodeCopyButton';
 
 /**
  * A code block's highlighted HTML (codeHighlight.ts), or null: plain text, or
  * until the highlighter has loaded. It loads in the preview frame the first
- * time a code block with a language shows.
+ * time a code block with a language shows. While the block's editor is `open`
+ * nothing is highlighted: the editor shows the code plain, and what is typed
+ * in it would wait for that on its way to the note.
  */
-function useHighlightedCode(code: string, language: string): string | null {
+function useHighlightedCode(code: string, language: string, open = false): string | null {
   const { module } = useModule(frameModules.highlighter, language !== '');
-  return module && language ? module.highlightCode(code, language) : null;
+  return module && language && !open ? module.highlightCode(code, language) : null;
 }
 
 /**
@@ -148,7 +150,7 @@ export function EditableCodeFence({ value, language, onCommit, onHistory, onLeav
   useLayoutEffect(() => {
     if (shown && editor.current) opened(editor.current);
   }, [shown]);
-  const highlighted = useHighlightedCode(value, language);
+  const highlighted = useHighlightedCode(value, language, shown);
   const markup = useMarkup(highlighted);
   return (
     <div className="not-prose document-code" data-code-language={language || 'text'}>
@@ -200,10 +202,9 @@ export function EditableCodeFence({ value, language, onCommit, onHistory, onLeav
           onKeyDown={event => {
             event.stopPropagation();
             if (event.nativeEvent.isComposing) return;
-            const step = historyKey(event);
-            if (step && steps.current && steps.current.next(step) !== 'browser') {
-              event.preventDefault();
-              onHistory(step, event.currentTarget, steps.current);
+            const step = steps.current && noteStep(event, event.currentTarget, steps.current);
+            if (step) {
+              onHistory(step.direction, event.currentTarget, steps.current!);
               return;
             }
             const { selectionStart, selectionEnd, value: typed } = event.currentTarget;

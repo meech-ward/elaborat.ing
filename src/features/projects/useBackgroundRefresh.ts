@@ -1,5 +1,7 @@
 import { useEffect } from "react"
 import type { ProjectLibrary } from "@/features/project-storage/library"
+import { sendLeftText } from "@/features/project-storage/openText"
+import { fileStoreFor } from "./account"
 import { MOBILE_FOREGROUND } from "../../../shared/mobileLifecycle"
 import { askAgainSoon } from "./askAgain"
 
@@ -18,6 +20,12 @@ export function useBackgroundRefresh(library: ProjectLibrary, onError: (message:
         .refresh()
         .then(() => (invitations && !library.getState().offline ? library.refreshInvitations() : undefined))
         .then(() => (library.getState().offline ? undefined : library.syncWaiting()))
+        .then(async () => {
+          if (library.getState().offline) return
+          // What cannot be sent now stays on this device, and is tried again.
+          const sent = await sendLeftText(library.partition, (id) => fileStoreFor(library, id)).catch(() => [])
+          for (const projectId of sent) await library.syncProject(projectId)
+        })
         .catch((error: unknown) => onError(error instanceof Error ? error.message : String(error)))
     }
     refresh()

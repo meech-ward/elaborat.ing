@@ -5,10 +5,13 @@ import { FakeLiveNotes } from "../../../supabase/functions/_shared/fakeLiveNotes
 import { liveFailure, liveRequest } from "../../../supabase/functions/_shared/liveNotes"
 import { liveDecision } from "../../../supabase/functions/_shared/liveReviews"
 import { LiveRemoteError } from "../collaboration/session"
+import { carryUnsent } from "./carryUnsent"
 import { SupabaseLiveReviewRemote } from "./liveRemote"
 import { items, type Decided, type ReviewRow } from "./liveReview"
 import { LiveReviewError, LiveReviewSession, type LiveReviewRemote, type LiveReviewSource } from "./liveSession"
 import { UnsentSuggestions, type Choice, type Unsent } from "./unsent"
+import { unsentHere } from "./unsentHere"
+import { checkedReview } from "./validation"
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 /** For what a timer or a lock does, however slow the machine is. The test then says what is missing. */
@@ -729,6 +732,60 @@ test("what a tab takes over from a closed one stays in the browser when someone 
   next.put({ suggestions: [entry("typed")], choices: [] })
   expect(browser.kept).toEqual(["typed"])
 })
+test("what someone types is stored when they pause, and not each time the project changes meanwhile", async () => {
+  const w = world(),
+    // Their pause does not come during this test.
+    cat = new Person("cat", w, 60_000),
+    bob = new Person("bob", w)
+  const id = cat.suggest("word3a", "word3a, she says")!
+  await cat.session.keep()
+  await bob.session.keep()
+  await bob.session.accept(id)
+  const saves = w.review().version
+  // Every change makes everyone look again. A save now would be the next one, and so on for as long as she types.
+  let typed = "she says"
+  for (const letter of " a lot") {
+    cat.suggest(typed, typed + letter)
+    typed += letter
+    cat.see()
+    await cat.session.look()
+  }
+  await w.add("bob", "word5a", " and more")
+  cat.see()
+  cat.suggest(typed, `${typed}.`)
+  await cat.session.look()
+  expect(w.review().version).toBe(saves)
+  expect(cat.session.snapshot()).toMatchObject({ kept: false, safe: true })
+  expect(cat.session.snapshot().proposed).toContain("word3a, she says a lot.")
+  expect(cat.session.snapshot().proposed).toContain("word5a and more")
+  // What others suggest is on her screen all the same.
+  bob.see()
+  bob.suggest("word7a", "word7a, he says")
+  await bob.session.keep()
+  await cat.session.look()
+  expect(cat.session.snapshot().proposed).toContain("word7a, he says")
+  await cat.session.keep()
+  await bob.session.look()
+  expect(cat.session.snapshot().kept).toBe(true)
+  expect(bob.session.snapshot().suggestions.map(({ insert }) => insert)).toEqual([expect.stringContaining("a lot."), expect.stringContaining("he says")])
+})
+
+test("what was not sent of the suggestions on a deleted note goes on in the note that is recovered", async () => {
+  const browser = new Browser(),
+    entry = (insert: string): Unsent => ({ item: { id: insert, expected: "", insert, before: "", after: "" } }),
+    open = (file: string) => new UnsentSuggestions("scope", file, browser.storage, browser.locks)
+  const old = open("file"),
+    beside = open("another")
+  old.put({ suggestions: [entry("mine")], choices: [] })
+  beside.put({ suggestions: [entry("elsewhere")], choices: [] })
+  old.dispose()
+  carryUnsent("scope", "file", "recovered", browser.storage)
+  expect(unsentHere("scope", "file", browser.storage)).toBe(false)
+  expect((await open("recovered").take()).suggestions.map(({ item }) => item.insert)).toEqual(["mine"])
+  // Another note's stay with it.
+  beside.dispose()
+  expect((await open("another").take()).suggestions.map(({ item }) => item.insert)).toEqual(["elsewhere"])
+})
 test("words typed in a suggestion while the review loads are a change of the accepted words when it was accepted", async () => {
   const w = world(),
     ada = new Person("ada", w, 60_000),
@@ -939,4 +996,119 @@ test("accepting while live editing is off says so, and not that the person lost 
   await expect(remote.accept(w.review() as never, [id], crypto.randomUUID())).rejects.toMatchObject({ code: "off", message: expect.stringContaining("Live editing is off") })
   await expect(ada.session.accept(id)).rejects.toMatchObject({ code: "off" })
   expect(ada.session.snapshot().suggestions.map((item) => item.id)).toEqual([id])
+})
+test("one suggestion more than a note holds waits, while others' are still seen and decided", async () => {
+  const w = world(Array.from({ length: 260 }, (_, n) => `Row ${n}.\n`).join("\n")),
+    cat = new Person("cat", w),
+    ada = new Person("ada", w)
+  for (let n = 0; n < 256; n++) cat.suggest(`Row ${n}.`, `Line ${n}.`)
+  await cat.session.keep()
+  expect(w.review().payload.suggestions).toHaveLength(256)
+  const mine = ada.suggest("Row 258.", "Mine.")!
+  // The tab that stays open, and one opened after a reload.
+  for (let turn = 0; turn < 2; turn++) {
+    await ada.session.keep()
+    expect(ada.session.snapshot().suggestions).toHaveLength(257)
+    expect([...ada.session.snapshot().waiting]).toEqual([mine])
+    expect(ada.session.snapshot()).toMatchObject({ kept: false, safe: true, error: null })
+    if (!turn) ada.open()
+  }
+  expect(w.review().payload.suggestions).toHaveLength(256)
+  await ada.session.accept(ada.session.snapshot().suggestions[0]!.id)
+  expect(w.text()).toStartWith("Line 0.\n")
+  await ada.session.keep()
+  expect(w.review().payload.suggestions.map(({ id }) => id)).toContain(mine)
+  expect(ada.session.snapshot().kept).toBe(true)
+}, 60_000)
+test("suggestions that this device refuses to send are refused in a sentence", async () => {
+  const w = world(),
+    cat = new Person("cat", w),
+    many = Array.from({ length: 257 }, (_, n) => ({ id: `${n}`, from: n * 2, to: n * 2, expected: "", insert: "x" }))
+  cat.suggest("word3b", "three")
+  await cat.session.keep()
+  const remote = new SupabaseLiveReviewRemote({ saveAs: async (_id: string, _expected: number, _version: number, payload: unknown) => checkedReview(payload) } as never, {} as never)
+  await expect(remote.save({ id: w.review().id, expected: 1, baseVersion: 1, payload: { base: BASE, suggestions: many } })).rejects.toMatchObject({
+    code: "invalid",
+    message: "A note holds at most 256 suggestions.",
+  })
+})
+test("a suggestion behind words of one's own private draft keeps its place when both are in the note", async () => {
+  const w = world("First paragraph.\n\nSecond paragraph.\n"),
+    ada = new Person("ada", w)
+  // Only on her screen until she saves.
+  ada.screen = "First paragraph.\n\nSecond paragraph. private tail\n"
+  ada.session.start()
+  const at = ada.session.snapshot().proposed.indexOf(" private tail") + " private tail".length
+  ada.session.applyPatches(ada.session.snapshot().revision, [{ from: at, to: at, expected: "", insert: " and suggested" }])
+  const [{ id }] = ada.session.snapshot().suggestions
+  await ada.session.keep()
+  expect([...ada.session.snapshot().waiting]).toEqual([id])
+  expect(ada.session.snapshot().proposed).toBe("First paragraph.\n\nSecond paragraph. private tail and suggested\n")
+  await w.add("ada", "Second paragraph.", " private tail")
+  w.db.saveLive()
+  await ada.session.keep()
+  expect(ada.session.snapshot()).toMatchObject({ kept: true })
+  await ada.session.accept(id)
+  expect(w.text()).toBe("First paragraph.\n\nSecond paragraph. private tail and suggested\n")
+})
+test("a commenter's words in someone else's suggestion are told apart, and can be taken back", async () => {
+  const w = world(),
+    cat = new Person("cat", w),
+    dan = new Person("dan", w),
+    // Where dan types, what is his there, and what cat's look like on his screen.
+    cases: [string, string, { expected: string; insert: string }][] = [
+      [" alpha omega", " alpha omega MINE", { expected: "", insert: " MINE" }],
+      ["alpha omega", "alpha MINE omega", { expected: "", insert: "MINE " }],
+      ["omega", "OMEGA", { expected: "omega", insert: "OMEGA" }],
+      ["word3a alpha omega and", "all of this and", { expected: "word3a alpha omega", insert: "all of this" }],
+    ]
+  cat.suggest("word3a", "word3a alpha omega")
+  await cat.session.keep()
+  const [stored] = w.review().payload.suggestions
+  await dan.session.keep()
+  const before = dan.session.snapshot().proposed
+  for (const [expected, insert, change] of cases) {
+    dan.suggest(expected, insert)
+    // At once, after the server was asked, and after a reload.
+    for (let turn = 0; turn < 3; turn++) {
+      expect(dan.session.snapshot().inOthers).toMatchObject([{ of: [{ id: stored!.id, insert: " alpha omega" }], change }])
+      if (turn === 1) dan.open()
+      await dan.session.keep()
+    }
+    expect(w.review().payload.suggestions).toEqual([stored!])
+    const { proposed } = dan.session.snapshot()
+    dan.session.restore(dan.session.snapshot().inOthers[0]!.id)
+    expect(dan.session.snapshot()).toMatchObject({ inOthers: [], proposed: before, kept: true })
+    expect(dan.browser.kept).toEqual([])
+    await dan.session.keep()
+    expect(dan.session.snapshot()).toMatchObject({ proposed: before, kept: true })
+    expect(proposed).not.toBe(before)
+  }
+  // Her words cannot be taken out by him: they come back.
+  dan.suggest(" alpha omega", "")
+  await dan.session.keep()
+  expect(dan.session.snapshot()).toMatchObject({ inOthers: [], proposed: before, kept: true })
+  // Someone who can edit rewords hers for everyone: nothing is told apart.
+  const bob = new Person("bob", w)
+  await bob.session.keep()
+  bob.suggest("omega", "OMEGA")
+  expect(bob.session.snapshot().inOthers).toEqual([])
+  await bob.session.keep()
+  await dan.session.keep()
+  expect(dan.session.snapshot()).toMatchObject({ inOthers: [], kept: true })
+  expect(dan.session.snapshot().proposed).toContain("alpha OMEGA")
+})
+test("what a tab did not send is known without its code, for that note and that account alone", async () => {
+  const w = world(),
+    cat = new Person("cat", w),
+    here = (scope: string, file: string) => unsentHere(scope, file, cat.browser.storage)
+  expect(here("scope of cat", w.db.fileId)).toBe(false)
+  cat.suggest("word3b", "three")
+  cat.close()
+  expect(here("scope of cat", w.db.fileId)).toBe(true)
+  expect([here("scope of dan", w.db.fileId), here("scope of cat", "another"), here("scope of ca", w.db.fileId)]).toEqual([false, false, false])
+  cat.open()
+  await cat.session.keep()
+  await until(() => !here("scope of cat", w.db.fileId))
+  expect(here("scope of cat", w.db.fileId)).toBe(false)
 })

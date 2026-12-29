@@ -75,7 +75,7 @@ function journeys() {
     expect(fake.server.content(id, PATH)).toBe(NOTE)
   })
 
-  test("clicking a deep paragraph edits it, and Ctrl+Z in the frame restores the exact source", async ({ page }) => {
+  test("clicking a deep paragraph edits it, and Ctrl+Z in the frame restores the exact source", { tag: "@private-draft" }, async ({ page }) => {
     const { fake, id } = await openNote(page)
     // The heading comes first, so paragraph 45 is the 45th paragraph element.
     const deep = frameOf(page).locator("p").nth(44)

@@ -68,10 +68,20 @@ those bytes to the OS in a temporary file. Only the top-level trusted
 document can use these adapters. A custom MDX component keeps the web
 sandbox's existing permissions.
 
-[Live notes](live-notes.md) are not in the editor yet, on desktop or mobile. Notes
-keep their drafts on the device until Save on both. The shared version history
-names versions that were typed live, on both. When the shared editor uses
-live text, phone browsers and installed devices need their own checks of
+[Live notes](live-notes.md) are in the shared editor, on desktop and mobile, where
+live editing is on. It is off, so notes keep their drafts on the device until Save
+on both. The shared version history names versions that were typed live, on both.
+Phone browser profiles check going live, an earlier draft, offline and back
+(`tests/browser/live-editor.spec.ts`), who is in a note, what changed and how it
+is saved (`tests/browser/live-modes.spec.ts`), restoring a version and undoing an
+agent's change while others type (`tests/browser/live-history.spec.ts`), a picture
+chosen on a phone (`tests/mobile/live-images.spec.ts`), and the app's own source
+editor typing beside others, with an offline Save
+(`tests/mobile/sync-conflicts.spec.ts`). The phone app
+opens what changed and how a note is saved from "Saving and updates" in the file's
+actions, because the header is its own. Its source editor
+reads the text again when others changed it, and its edits are placed in the
+newest text (`mobileSource.ts`). Installed devices still need their own checks of
 composition, dictation, backgrounding and recovery.
 
 ### iPhone comment sheet

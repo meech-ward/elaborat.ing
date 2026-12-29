@@ -37,7 +37,7 @@ async function openProject(page: Page, { path, seed }: { path?: string; seed?: (
 const view = (page: Page) => page.getByRole("dialog", { name: "Agent changes" })
 const change = (page: Page) => view(page).getByRole("article", { name: "Claude for person@example.com: notes/plan.md changed" })
 
-test("an agent's change shows with its diff and the thread it answered, is seen, and Revert saves the version before it", async ({ page }) => {
+test("an agent's change shows with its diff and the thread it answered, is seen, and Revert saves the version before it", { tag: "@ordinary-editor" }, async ({ page }) => {
   const { fake, id } = await openProject(page, {
     seed: (fake) => {
       fake.agentChanges.changes[0].thread = { id: crypto.randomUUID(), comment_id: crypto.randomUUID(), opening: "Add a date" }
@@ -75,7 +75,7 @@ test("an agent's change shows with its diff and the thread it answered, is seen,
   await expect(page.getByRole("button", { name: "Agent changes", exact: true })).toBeVisible()
 })
 
-test("Revert waits until this device has the agent's version, and stops once the file changed again", async ({ page }) => {
+test("Revert waits until this device has the agent's version, and stops once the file changed again", { tag: "@ordinary-editor" }, async ({ page }) => {
   const { fake, id } = await openProject(page)
   await expect(page.getByRole("status").filter({ hasText: "Synced" })).toBeVisible({ timeout: 15_000 })
   // The agent saves again, and this device has not heard yet.

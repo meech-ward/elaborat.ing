@@ -3,6 +3,7 @@ import {
   applyReload,
   editorLanguageForPath,
   initialOpenFile,
+  keepEditing,
   kindForPath,
   markConflict,
   markSaved,
@@ -131,5 +132,28 @@ describe("applyReload", () => {
     expect(adopt).toBe(false)
     expect(file.serverChanged).toEqual({ currentRevision: "rev2", currentContent: "theirs" })
     expect(file.baseRevision).toBe("rev1")
+  })
+
+  it("asks once when a save was refused already, about the newest version", () => {
+    const refused = markConflict(openWorkspaceFile("notes/a.md", "rev1"), { currentRevision: "rev2", currentContent: "theirs" })
+    const { file, adopt } = applyReload(refused, { revision: "rev3", content: "newer" }, true)
+    expect(adopt).toBe(false)
+    expect(file.save).toEqual({ stage: "conflict", currentRevision: "rev3", currentContent: "newer" })
+    expect(file.serverChanged).toBeNull()
+  })
+})
+
+describe("keepEditing", () => {
+  const newer = { currentRevision: "rev2", currentContent: "theirs" }
+  const file = openWorkspaceFile("notes/a.md", "rev1")
+
+  it("remembers the version that was set aside, whichever way the person was asked", () => {
+    for (const asked of [markConflict(file, newer), applyReload(file, { revision: "rev2", content: "theirs" }, true).file]) {
+      const going = keepEditing(asked)
+      expect(going).toEqual({ ...file, serverChanged: { ...newer, aside: true } })
+      // The next save, and a newer version still, ask again.
+      expect(markConflict(markSaving(going), newer)).toEqual(markConflict(file, newer))
+      expect(applyReload(going, { revision: "rev3", content: "newer" }, true).file.serverChanged).toEqual({ currentRevision: "rev3", currentContent: "newer" })
+    }
   })
 })

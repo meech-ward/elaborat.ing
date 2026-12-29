@@ -1,5 +1,5 @@
 import { flushSync } from 'react-dom';
-import { placeIn, selectionOf } from './sourceDrafts';
+import { ownsFieldUndo, placeIn, selectionOf, stepField, textNow, textPlace, type TextPlace } from './sourceDrafts';
 
 /**
  * Whose undo is next in a field (a table cell's text, a component's text or
@@ -73,6 +73,27 @@ export function historyKey(event: Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlK
   return key === 'z' && !event.shiftKey ? 'undo' : 'redo';
 }
 
+/**
+ * Undo or redo pressed in `field`, when the step is the note's: which, and
+ * whether the note has to get the field's text first, if it has not. Null when
+ * it is the field's own step, or another key. The field's steps are its
+ * draft's in a live note (`ownsFieldUndo`), and the browser's otherwise.
+ */
+export function noteStep(
+  event: Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'preventDefault'>, field: HTMLElement, steps: FieldSteps,
+): { direction: 'undo' | 'redo'; send: boolean } | null {
+  const direction = historyKey(event);
+  if (!direction) return null;
+  if (ownsFieldUndo()) {
+    event.preventDefault();
+    return stepField(field, direction) ? null : { direction, send: true };
+  }
+  const whose = steps.next(direction);
+  if (whose === 'browser') return null;
+  event.preventDefault();
+  return { direction, send: whose === 'send' };
+}
+
 const mac = typeof navigator !== 'undefined' && /Mac|iP(hone|[oa]d)/.test(navigator.platform);
 /** The marks of bold or italics when `event` is the key for one, nothing for underline's, which Markdown has none for, or null for another key. */
 export function formattingKey(event: Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'>): string | null {
@@ -106,6 +127,8 @@ const [TEXT, FIELD, CODE, CONTROL] = KINDS;
 type Place = {
   /** How many objects the note has, which one this is, and which cell of it when it is a table. */
   objects: number; object: number; cell: number;
+  /** A text's place in the note, which stays its own while others add rows or objects before it. */
+  at: TextPlace | null;
   kind: string; index: number; name: string;
   /** What the object, or the table's cell, holds. */
   holds: string;
@@ -133,13 +156,16 @@ function placeOf(element: Element | null): Place | null {
   const scope = cell && object.contains(cell) ? cell : object;
   return {
     objects: shown.length, object: shown.indexOf(object), cell: scope === object ? -1 : cells(object).indexOf(scope),
+    at: kind === TEXT ? textPlace(target) : null,
     kind, index: all(scope, kind).indexOf(target), name: nameOf(target), holds: holdsNow(scope),
     open: isField(target), text: textOf(target), ...(kind === CONTROL ? { start: 0, end: 0 } : selectionOf(target)),
   };
 }
 
-/** The object, or the table's cell, `place` is in, on the page now: null when the note has more or fewer objects. */
+/** The object, or the table's cell, `place` is in, on the page now: null when its text is gone, or the note has more or fewer objects. */
 function scopeOf(place: Place): Element | null {
+  const text = place.at ? textNow(place.at) : undefined;
+  if (text !== undefined) return text?.closest(place.cell < 0 ? '[data-fluid-object]' : 'td,th') ?? null;
   const shown = objects(), object = shown.length === place.objects ? shown[place.object] : undefined;
   return (object && (place.cell < 0 ? object : cells(object)[place.cell])) ?? null;
 }
@@ -151,15 +177,20 @@ function carried(at: number, before: string, now: string): number {
   return at <= same ? at : Math.max(same, now.length - (before.length - at));
 }
 
-/** Give the keyboard to what is at `place` in `scope` now, if it is there, with the caret at the text's `end`, or where it was. */
-function focusPlace(place: Place, scope: Element, end: boolean): boolean {
+/** What is at `place` in `scope` now, if it is there: a field that was open is opened again. */
+function elementAt(place: Place, scope: Element): HTMLElement | null {
   const there = () => {
     const same = all(scope, place.kind), element = same[Math.min(place.index, same.length - 1)] as HTMLElement | undefined;
-    return element && (place.kind === TEXT || place.kind === CODE || nameOf(element) === place.name) ? element : undefined;
+    return element && (place.kind === TEXT || place.kind === CODE || nameOf(element) === place.name) ? element : null;
   };
-  const closed = place.kind === FIELD && place.open ? there() : undefined;
+  const closed = place.kind === FIELD && place.open ? there() : null;
   if (closed instanceof HTMLButtonElement) flushSync(() => closed.click());
-  const element = there();
+  return there();
+}
+
+/** Give the keyboard to what is at `place` in `scope` now, if it is there, with the caret at the text's `end`, or where it was. */
+function focusPlace(place: Place, scope: Element, end: boolean): boolean {
+  const element = elementAt(place, scope);
   if (!element) return false;
   element.focus({ preventScroll: true });
   if (element instanceof HTMLButtonElement || place.kind === CONTROL) return true;
@@ -188,11 +219,14 @@ export function leaveForHistory(element: Element | null) {
 /**
  * The note that undo or redo made is on the page: `changed`, or as it was,
  * with nothing left to undo. Whether the keyboard went back to an object. Of
- * two quick presses the first one's note has used the place they left.
+ * two quick presses the first one's note has used the place they left. In a
+ * `live` note a text typed in meanwhile kept it, wherever its row is now.
  */
-export function returnFromHistory(changed: boolean): boolean {
+export function returnFromHistory(changed: boolean, live = false): boolean {
   const place = asked ?? had;
   asked = null;
+  const open = place && live ? placeOf(document.activeElement) : null;
+  if (open?.kind === TEXT) return !changed || open.holds !== place!.holds;
   const scope = place && scopeOf(place);
   return !!scope && !(changed && holdsNow(scope) === place.holds) && focusPlace(place, scope, changed);
 }
@@ -208,5 +242,17 @@ export function holdKeyboard(): () => void {
   return () => {
     const scope = place && (!document.activeElement || document.activeElement === document.body) ? scopeOf(place) : null;
     if (place && scope) focusPlace(place, scope, false);
+  };
+}
+
+/** Finds `element`, a text or a control in one of the note's objects, on the page as it is then: once the object is made anew, another is in its place. */
+export function samePlace(element: HTMLElement): () => HTMLElement | null {
+  const place = placeOf(element);
+  const controls = () => (place && scopeOf(place)?.querySelectorAll(CONTROL).length) ?? 0, before = controls();
+  return () => {
+    if (element.isConnected) return element;
+    const scope = place && scopeOf(place);
+    // Among more or fewer controls than there were, it cannot be told which one it is.
+    return scope && (place.kind !== CONTROL || controls() === before) ? elementAt(place, scope) : null;
   };
 }

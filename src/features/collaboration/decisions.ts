@@ -14,15 +14,16 @@ const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, 
  * Brings a version back into a live note, or undoes one version an agent
  * saved. The service works the change out on the note's newest text and adds it
  * as one edit, so nobody else is interrupted. A request without an answer is
- * sent again with its id, and is done once however often it arrives.
+ * sent again with its id, and is done once however often it arrives. Asked for
+ * again later with the same `mutation_id`, it is still that one.
  */
 export async function decideLive(
   live: Pick<SupabaseLiveRemote, "decide">,
   action: "restore" | "revert",
   version: number,
   pause: (ms: number) => Promise<void> = wait,
+  mutation_id: string = crypto.randomUUID(),
 ): Promise<LiveDecisionAnswer> {
-  const mutation_id = crypto.randomUUID()
   for (let attempt = 0; ; attempt++)
     try {
       return Answer.parse(await live.decide({ action, mutation_id, version }))

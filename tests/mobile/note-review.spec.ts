@@ -2,7 +2,7 @@ import { expect, test } from "../browser/fixtures.ts"
 import { fakeSupabase, person, signedIn } from "../browser/fake-supabase.ts"
 import { APP_URL } from "../browser/urls.ts"
 
-test("the shared phone editor proposes and accepts source without a native review capability", async ({page}) => {
+test("the shared phone editor proposes and accepts source without a native review capability", { tag: "@ordinary-editor" }, async ({page}) => {
   const fake = await fakeSupabase(page)
   const id = crypto.randomUUID()
   const project = fake.server.remote(person.id)

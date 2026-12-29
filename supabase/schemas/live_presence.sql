@@ -38,7 +38,8 @@ begin
   select coalesce(jsonb_agg(jsonb_build_object(
     'peer_id', l.peer_id,
     'actor_id', l.actor_id,
-    'name', private.live_actor_name(l.actor_id),
+    -- Presence carries a display name only. Project members resolve unnamed peers through list_members.
+    'name', private.person_name(u.raw_user_meta_data, 'Member'),
     'via_agent', l.agent_client_id is not null,
     'agent_name', private.agent_name(l.agent_client_id),
     'editing', l.editing_until > now() and p.archived_at is null,
@@ -46,6 +47,7 @@ begin
     'expires_at', l.expires_at
   ) order by l.actor_id, l.peer_id), '[]'::jsonb) into peers
   from private.live_note_presence l
+  join auth.users u on u.id = l.actor_id
   where l.file_id = read_live_note_presence.file_id and l.expires_at > now()
     and (p.owner_id = l.actor_id or exists (
       select 1 from public.project_members m

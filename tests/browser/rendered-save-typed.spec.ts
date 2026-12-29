@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "./fixtures.ts"
-import { fakeSupabase, person, signedIn } from "./fake-supabase.ts"
+import { fakeSupabase, liveEverywhere, person, signedIn } from "./fake-supabase.ts"
 import { clickAt, frameOf, load, openHarness, press, releaseTransactions, source } from "./rendered-support.ts"
 import { APP_URL } from "./urls.ts"
 import { showView } from "./views.ts"
@@ -28,6 +28,10 @@ const draft = (page: Page) => page.evaluate(() => new Promise<string>((resolve) 
     }
   }
 }))
+/** `text` is on this device: in the file's draft or, in a live note, once leaving the page no longer asks. */
+const onDevice = (page: Page, text: string) => liveEverywhere
+  ? expect.poll(() => page.evaluate(() => window.dispatchEvent(new Event("beforeunload", { cancelable: true })))).toBe(true)
+  : expect.poll(() => draft(page)).toContain(text)
 /** Longer than a code block waits after a key to send its text to the note. */
 const pause = (page: Page) => page.waitForTimeout(900)
 
@@ -116,14 +120,14 @@ test.describe("in the app", () => {
     await expect(refused(page)).toHaveCount(0)
   })
 
-  test("code typed in a code block shows as unsaved, and a reload keeps it", async ({ page }) => {
+  test("code typed in a code block shows as unsaved, and a reload keeps it", { tag: "@private-draft" }, async ({ page }) => {
     const { stored } = await open(page, NOTE)
     await editCode(page)
     await page.keyboard.type(" // kept")
     await expect(unsaved(page).first()).toBeAttached()
     await expect(codeEditor(page)).toBeFocused()
     // Before that the browser asks whether to leave, and a test's reload says yes.
-    await expect.poll(() => draft(page)).toContain("// kept")
+    await onDevice(page, "// kept")
     await page.reload()
     await showView(page, "Rendered")
     await expect(frameOf(page).locator(".document-code")).toContainText("const a = 1 // kept")

@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react"
 import { parseConfig } from "@/lib/config"
+import { loadPageAgain } from "@/lib/moduleLoader"
 import { loadClient, supabaseConfigured } from "@/lib/supabase/client"
 import { withSignOutGuards, type BeforeSignOut } from "./beforeSignOut"
 import { forgetOfflineAccount, readOfflineAccount, rememberOfflineAccount } from "./offlineAccount"
@@ -31,8 +32,8 @@ function notify() {
   for (const listener of [...listeners]) listener()
 }
 
-/** Load the client and start the controller, once. */
-function startAuth(): void {
+/** Load the client and start the controller, once. `pressed`: the person asked for it again. */
+function startAuth(pressed = false): void {
   if (controller || starting || !supabaseConfigured()) return
   starting = true
   loadFailed = null
@@ -65,6 +66,7 @@ function startAuth(): void {
       starting = false
       loadFailed = { status: "error", message: "Could not load sign-in. Check your connection and try again." }
       notify()
+      if (pressed) void loadPageAgain()
     },
   )
 }
@@ -126,8 +128,8 @@ export async function signOutAfter(work: () => Promise<void>, { ignoreGuards = f
   await withSignOutGuards(ignoreGuards ? [] : guards, finish)
 }
 
-/** Load the session again, for a "Try again" after the sign-in service was unreachable. */
-export function retryAuth(): void {
+/** Load the session again after the sign-in service was unreachable. `pressed`: for the person's "Try again". */
+export function retryAuth(pressed = false): void {
   if (controller) void controller.refresh()
-  else startAuth()
+  else startAuth(pressed)
 }

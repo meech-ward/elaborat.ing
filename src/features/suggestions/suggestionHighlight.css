@@ -1,0 +1,14 @@
+/*
+ * Suggested words in a live note, in the source editor and the rendered note
+ * (its frame imports this file): the wash and the line of an addition, so they
+ * are told apart from commented words without color too.
+ */
+.suggestion-highlight {
+  border-radius: 2px;
+  background-color: color-mix(in oklab, var(--ok, var(--focus)) 16%, transparent);
+  text-decoration-line: underline;
+  text-decoration-style: solid;
+  text-decoration-color: var(--ok, var(--focus));
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}

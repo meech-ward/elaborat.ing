@@ -87,7 +87,7 @@ async function changedOnServer(fake: FakeSupabase, id: string, content: string) 
   fake.signal(id, fake.server.projects.get(id)!.revision)
 }
 
-test("Source and Rendered share local suggestions while Save and project download retain accepted MDX", async ({ page }) => {
+test("Source and Rendered share local suggestions while Save and project download retain accepted MDX", { tag: "@ordinary-editor" }, async ({ page }) => {
   const { fake, id } = await openNote(page)
   await startSuggesting(page)
   await replaceSourceLine(page, FIRST, `${FIRST} Suggested in source.`)
@@ -117,7 +117,7 @@ test("Source and Rendered share local suggestions while Save and project downloa
   await expect.poll(() => fake.server.content(id, PATH)).toBe(NOTE.replace(FIRST, `${FIRST} Suggested in source.`).replace(SECOND, `${SECOND} Suggested in rendered.`))
 })
 
-test("a reload restores local proposals without syncing them, and Reject all restores accepted source", async ({ page }) => {
+test("a reload restores local proposals without syncing them, and Reject all restores accepted source", { tag: "@ordinary-editor" }, async ({ page }) => {
   const { fake, id } = await openNote(page)
   await startSuggesting(page)
   await replaceSourceLine(page, FIRST, "A local replacement kept across reload.")
@@ -137,7 +137,7 @@ test("a reload restores local proposals without syncing them, and Reject all res
   expect(fake.server.content(id, PATH)).toBe(NOTE)
 })
 
-test("separate suggestions can be rejected and accepted individually", async ({ page, browserName }) => {
+test("separate suggestions can be rejected and accepted individually", { tag: "@ordinary-editor" }, async ({ page, browserName }) => {
   const { fake, id } = await openNote(page)
   await startSuggesting(page)
   await typeAtParagraphEnd(page, FIRST, " Reject this addition.")
@@ -157,7 +157,7 @@ test("separate suggestions can be rejected and accepted individually", async ({ 
   await expect.poll(() => fake.server.content(id, PATH)).toBe(NOTE.replace(SECOND, `${SECOND} Keep this addition.`))
 })
 
-test("undo in Rendered undoes a Source proposal and redo retains it as a proposal", async ({ page }) => {
+test("undo in Rendered undoes a Source proposal and redo retains it as a proposal", { tag: "@ordinary-editor" }, async ({ page }) => {
   const { fake, id } = await openNote(page)
   await startSuggesting(page)
   await sourceOf(page).click()
@@ -182,7 +182,7 @@ test("undo in Rendered undoes a Source proposal and redo retains it as a proposa
   await leaveReviewAndSave(page)
 })
 
-test("a changed accepted file blocks acceptance and preserves both the server content and proposal", async ({ page, appErrors }) => {
+test("a changed accepted file blocks acceptance and preserves both the server content and proposal", { tag: "@ordinary-editor" }, async ({ page, appErrors }) => {
   appErrors.expect(STALE_REVIEW)
   const { fake, id } = await openNote(page)
   await startSuggesting(page)
@@ -202,7 +202,7 @@ test("a changed accepted file blocks acceptance and preserves both the server co
   expect(fake.server.content(id, PATH)).toBe(remoteText)
 })
 
-test("a moved file cannot accept its earlier local proposal, and the proposal can be exported for recovery", async ({ page, appErrors }) => {
+test("a moved file cannot accept its earlier local proposal, and the proposal can be exported for recovery", { tag: "@ordinary-editor" }, async ({ page, appErrors }) => {
   appErrors.expect(STALE_REVIEW)
   const { fake, id } = await openNote(page)
   await startSuggesting(page)
@@ -267,7 +267,7 @@ test("the local suggestion controls are accessible", async ({ page }) => {
   expect(results.violations.map(violation => ({ id: violation.id, nodes: violation.nodes.map(node => node.target) }))).toEqual([])
 })
 
-test("a plain Markdown note accepts a proposal without changing its format", async ({ page }) => {
+test("a plain Markdown note accepts a proposal without changing its format", { tag: "@ordinary-editor" }, async ({ page }) => {
   const path = "notes/plain.md"
   const source = "# Review\n\nPlain Markdown stays plain.\n"
   const { fake, id } = await openNote(page, source, path)
@@ -308,7 +308,7 @@ test("Notion export uses accepted source and component output while the review r
   expect(fake.server.content(id, PATH)).toBe(source)
 })
 
-test("a background review refresh keeps Suggest changes disabled until the current access and review load", async ({ page }) => {
+test("a background review refresh keeps Suggest changes disabled until the current access and review load", { tag: "@ordinary-editor" }, async ({ page }) => {
   await openNote(page)
   const actions = page.getByRole("button", { name: "File actions", exact: true })
   const suggest = page.getByRole("menuitem", { name: "Suggest changes", exact: true })
@@ -325,7 +325,7 @@ test("a background review refresh keeps Suggest changes disabled until the curre
   await expect(reviewOf(page).getByRole("heading", { name: "Suggesting", exact: true })).toBeVisible()
 })
 
-test("when the project's suggestions cannot be read, the note has no warning and its menu offers to try again", async ({ page }) => {
+test("when the project's suggestions cannot be read, the note has no warning and its menu offers to try again", { tag: "@ordinary-editor" }, async ({ page }) => {
   const { fake } = await openNote(page)
   let disconnected = true
   await page.route("**/rest/v1/rpc/get_note_review", (route) =>
@@ -418,7 +418,7 @@ test("a failed review module on a current note recovers after reloading the page
   await startSuggesting(page)
 })
 
-test("saving a parent never accepts its embedded child's local proposals", async ({ page }) => {
+test("saving a parent never accepts its embedded child's local proposals", { tag: "@ordinary-editor" }, async ({ page }) => {
   const childPath = "notes/child.md"
   const childSource = "# Child\n\nAccepted child content.\n"
   const source = `# Review\n\nAccepted parent content.\n\n<Document src="${childPath}" title="Child details" />\n`

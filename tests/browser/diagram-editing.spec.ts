@@ -240,8 +240,19 @@ test("a mistake in D2 code is underlined where it is", async ({ page, appErrors 
   appErrors.expect("connection missing destination")
   await openProject(page, { "broken.d2": "one: First\ntwo: Second\ntwo ->\n" }, "broken.d2")
   await expect(page.getByRole("alert").filter({ hasText: "broken.d2:3:1: connection missing destination" })).toBeVisible({ timeout: 30_000 })
-  const line = (await page.locator(".view-line").filter({ hasText: /^two\s->/ }).boundingBox())!
-  const mark = (await page.locator(".squiggly-error").first().boundingBox())!
+  // Monaco replaces its line nodes as diagnostics arrive. Measure both
+  // rectangles in a single layout, without holding a detached line handle.
+  const code = page.locator(".view-line").filter({ hasText: /^two\s->/ })
+  await expect(code).toBeVisible()
+  await expect(page.locator(".squiggly-error").first()).toBeVisible()
+  const { line, mark } = await page.evaluate(() => {
+    const element = [...document.querySelectorAll(".view-line")].find(node => /^two\s->/.test(node.textContent ?? ""))
+    const underline = element?.closest(".monaco-editor")?.querySelector(".squiggly-error")
+    if (!element || !underline) throw new Error("Expected the D2 error on the line with the unfinished connection")
+    return { line: element.getBoundingClientRect().toJSON(), mark: underline.getBoundingClientRect().toJSON() }
+  })
+  expect(line.height).toBeGreaterThan(0)
+  expect(mark.height).toBeGreaterThan(0)
   expect(mark.y).toBeGreaterThanOrEqual(line.y - 1)
   expect(mark.y + mark.height).toBeLessThanOrEqual(line.y + line.height + 1)
 })

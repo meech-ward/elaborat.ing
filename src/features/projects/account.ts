@@ -1,12 +1,13 @@
 import { useEffect, useSyncExternalStore } from "react"
 import { readOfflineAccount, retryAuth, useAuth } from "@/features/auth"
 import { parseConfig } from "@/lib/config"
-import { clientLoaded, loadedClient } from "@/lib/supabase/client"
+import { accountClient, clientLoaded } from "@/lib/supabase/client"
 import { deleteAccountProjects, IndexedProjectDatabase } from "@/features/project-storage/database"
 import { ProjectFileStore } from "@/features/project-storage/fileStore"
 import { ProjectLibrary, offlineRemote, type LibraryState } from "@/features/project-storage/library"
 import { LOCAL_PARTITION, ensureLocalProject, moveLocalProject, type StarterFiles } from "@/features/project-storage/localProject"
 import { partitionKey } from "@/features/project-storage/model"
+import { forgetLiveText } from "@/features/project-storage/openText"
 import { SupabaseProjectRemote } from "@/features/project-storage/remote"
 import { MOBILE_FORGET, MOBILE_FORGET_PREFIX } from "../../../shared/mobileLifecycle"
 import { keepAsking } from "./askAgain"
@@ -24,7 +25,8 @@ export const LOCAL_ACCOUNT: ProjectAccount = { userId: LOCAL_PARTITION, email: n
 export type AccountResult =
   | { kind: "loading" }
   | { kind: "unconfigured" }
-  | { kind: "signed-out" }
+  /** `problem`: why it cannot be told whether someone is signed in. */
+  | { kind: "signed-out"; problem?: string }
   | { kind: "account"; account: ProjectAccount }
 
 export function useProjectAccount(): AccountResult {
@@ -36,10 +38,11 @@ export function useProjectAccount(): AccountResult {
   // that too: the connection can be there while the service is not.
   useEffect(() => {
     if (auth.status !== "error") return
-    window.addEventListener("online", retryAuth)
-    const enough = clientLoaded() ? keepAsking(retryAuth, 60_000) : null
+    const again = () => retryAuth()
+    window.addEventListener("online", again)
+    const enough = clientLoaded() ? keepAsking(again, 60_000) : null
     return () => {
-      window.removeEventListener("online", retryAuth)
+      window.removeEventListener("online", again)
       enough?.()
     }
   }, [auth.status])
@@ -54,7 +57,7 @@ export function useProjectAccount(): AccountResult {
       return { kind: "account", account: { userId: remembered.userId, email: remembered.email, online: false } }
     }
   }
-  return { kind: "signed-out" }
+  return { kind: "signed-out", problem: auth.status === "error" ? auth.message : undefined }
 }
 
 let database: IndexedProjectDatabase | null = null
@@ -67,7 +70,7 @@ export function libraryFor(account: ProjectAccount): ProjectLibrary {
   let library = libraries.get(key)
   if (!library) {
     database ??= new IndexedProjectDatabase()
-    library = new ProjectLibrary(database, account.online ? new SupabaseProjectRemote(loadedClient()) : offlineRemote, partition)
+    library = new ProjectLibrary(database, account.online ? new SupabaseProjectRemote(accountClient(account.userId)) : offlineRemote, partition)
     libraries.set(key, library)
   }
   return library
@@ -79,7 +82,7 @@ export function libraryFor(account: ProjectAccount): ProjectLibrary {
  * account's id). Other accounts' projects and the local project stay.
  */
 export async function forgetAccountOnDevice(userId: string): Promise<void> {
-  const partition = partitionKey(parseConfig(import.meta.env).supabaseUrl, userId)
+  const partition = partitionOf(userId)
   const receipt = MOBILE_FORGET_PREFIX + partition
   if (window === window.top && navigator.userAgent.includes("ElaboratingMobile/")) {
     // Persist the cleanup request before asynchronous web storage work. It
@@ -90,8 +93,16 @@ export async function forgetAccountOnDevice(userId: string): Promise<void> {
   for (const key of [...libraries.keys()]) if (key.startsWith(`${partition}\n`)) libraries.delete(key)
   database ??= new IndexedProjectDatabase()
   await deleteAccountProjects(database, partition)
+  await forgetLiveText(partition)
   const { forgetProjectCategories } = await import("@/features/project-categories")
   forgetProjectCategories(userId)
+  forgetAccountSettings(userId)
+}
+const partitionOf = (userId: string) => partitionKey(parseConfig(import.meta.env).supabaseUrl, userId)
+
+/** The view settings alone. A tab that has one of the account's projects open writes its own until it is signed out too. */
+export function forgetAccountSettings(userId: string): void {
+  const receipt = MOBILE_FORGET_PREFIX + partitionOf(userId)
   try {
     // All the names first: taking one out may put the others in another order.
     for (const key of Object.keys(localStorage))
