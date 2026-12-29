@@ -141,7 +141,9 @@ export function FileHeader({
         entries={[...fileActions, ...(share ? [{ label: "Share file", onSelect: share }] : []), { label: "Full screen", onSelect: () => window.dispatchEvent(new Event("elaborating:toggle-focus:v1")) }]}
         choice={choice}
         status={fillsScreen ? status : undefined}
-        contentProps={{ align: "end", "aria-label": "File actions" }}
+        // The phone header stays above the scrolling note. Keep viewport
+        // resizing, but avoid a WebKit resize loop as menu items arrive.
+        contentProps={{ align: "end", "aria-label": "File actions", disableAnchorTracking: true }}
         trigger={
           <RoundIconButton label="File actions">
             <MoreHorizontal />

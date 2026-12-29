@@ -185,6 +185,23 @@ test.describe("small phone with unsaved text", () => {
     })
 })
 
+test("the phone file menu fits as live actions arrive and the viewport shrinks", { tag: "@mobile-parity" }, async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await open(page, "read.md", true)
+  await button(page, "File actions").click()
+  const menu = page.getByRole("menu", { name: "File actions" })
+  await expect(menu).toBeVisible()
+  await expect(page.locator("[data-live-word]:visible").first()).toBeVisible()
+  await page.setViewportSize({ width: 320, height: 490 })
+  await expect.poll(async () => {
+    const box = await menu.boundingBox()
+    return !!box && box.x >= 0 && box.y >= 0 && box.x + box.width <= 320 && box.y + box.height <= 490
+  }).toBe(true)
+  await menu.getByRole("menuitemradio", { name: "Source", exact: true }).click()
+  await expect(menu).toHaveCount(0)
+  await expect(page.locator(".touch-source:visible, .monaco-editor:visible").first()).toBeVisible()
+})
+
 test.describe("compact keyboard navigation", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
 
