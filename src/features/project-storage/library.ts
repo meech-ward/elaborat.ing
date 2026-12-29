@@ -122,6 +122,11 @@ export class ProjectLibrary {
     return this.state
   }
 
+  /** False without an account or a session: then no request is ever answered. */
+  get asksServer(): boolean {
+    return this.remote !== offlineRemote
+  }
+
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener)
     return () => {

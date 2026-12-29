@@ -296,7 +296,7 @@ html[data-embedded-document] .document-link-editor { position: absolute; max-hei
 }
 .document-link-editor p[role="alert"] { color: var(--text); }
 .document-link-editor p:empty { display: none; }
-.document-link-editor .authoring-actions { margin-top: 16px; }
+.document-link-editor .authoring-actions { flex-wrap: wrap; margin-top: 16px; }
 .document-link-editor button {
   height: 32px;
   padding: 0 14px;

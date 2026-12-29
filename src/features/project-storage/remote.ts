@@ -106,6 +106,13 @@ export class RemoteError extends Error {
   }
 }
 
+/**
+ * The database was reached and could not do it now: its connections are used up
+ * or gone (08, 53, PGRST000 to 003), it is restarting or took too long (57), or
+ * two writes were in each other's way (40). The same request can work in a moment.
+ */
+const NOT_NOW = /^(?:08|40|53|57)...$|^PGRST00[0-3]$/
+
 type PostgrestLikeError = { code?: string; message?: string; details?: string | null }
 
 export function classify(error: PostgrestLikeError): RemoteError {
@@ -129,7 +136,7 @@ export function classify(error: PostgrestLikeError): RemoteError {
     case "":
       return new RemoteError("network", message)
     default:
-      return new RemoteError("invalid", message)
+      return new RemoteError(NOT_NOW.test(error.code) ? "network" : "invalid", message)
   }
 }
 

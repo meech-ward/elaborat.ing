@@ -202,6 +202,14 @@ function withoutPrefix(text: string, from: number, source: string, prose = false
     .join("\n");
 }
 
+/**
+ * A block's source to write in another place, with the plain line ends all that
+ * is written here has until it goes into the note (`withLineEnds`). An empty
+ * line would not be one otherwise.
+ */
+const keptSource = ({ text }: FluidProjection, { copy, from, to }: { copy?: string; from: number; to: number }) =>
+  (copy ?? detached(text, from, to)).replace(/\r\n?/g, "\n");
+
 const staticImageAttributes = new Set(['src','alt','title','width','height','loading','decoding']);
 /** A complete parser-owned image island needs no document/module code. */
 function staticImageIsland(ast: Ast): boolean {
@@ -598,7 +606,7 @@ export async function projectFluidSource(
     } else return island(ast, false, pos, root, [], column);
     // In a quote, the parser ends a list after the blank lines under it.
     const last = ast.type === "list" || ast.type === "listItem" ? nodes.at(-1)!.to : to;
-    const ends = /^[ \t]*\n[\s>]*$/.test(text.slice(last, to)) ? last : to;
+    const ends = /^[ \t]*\r?\n[\s>]*$/.test(text.slice(last, to)) ? last : to;
     nodes.push({ node, ast, from, to: ends, pos, end: pos + node.nodeSize, root });
     return node;
   };
@@ -915,9 +923,7 @@ function canonicalFrame(
   )[mark.type.name];
   if (syntax) return { mark, open: syntax[0], close: syntax[1] };
   if (mark.type.name === "link") {
-    const href = String(mark.attrs.href).replace(/[\\<>\r\n]/g, (char) =>
-      encodeURIComponent(char),
-    );
+    const href = encodedDestination(String(mark.attrs.href));
     const title =
       mark.attrs.title == null
         ? ""
@@ -946,10 +952,11 @@ function destinationIn({ to, open, close }: Frame): { from: number; to: number; 
   }
   return end < close.length ? { from: to - close.length + start, to: to - close.length + end, angle } : null;
 }
+/** A character reference is read in an address as anywhere else. */
+const encodedDestination = (href: string) => href.replace(/[\\<>\r\n]/g, encodeURIComponent).replace(/&(?=#?\w+;)/g, "&amp;");
 /** `href` as it is written where a link goes, between angle brackets there or not. */
 function destinationSource(href: string, angle: boolean): string {
-  // A character reference is read there as anywhere else.
-  const destination = href.replace(/[\\<>\r\n]/g, encodeURIComponent).replace(/&(?=#?\w+;)/g, "&amp;");
+  const destination = encodedDestination(href);
   return angle ? destination : /\s/.test(destination) ? `<${destination}>` : destination.replace(/[()]/g, "\\$&");
 }
 /** The link the document shows from `from` to `to`, when it is all of one link in the source. */
@@ -1815,7 +1822,7 @@ const LIST_MARKER = /^(?:[-+*]|\d{1,9}[.)])/;
 const isList = (node: PMNode) =>
   node.type === fluidSchema.nodes.bullet_list ||
   node.type === fluidSchema.nodes.ordered_list;
-const blankLine = (source: string) => /\n[ \t>]*\n/.test(source);
+const blankLine = (source: string) => /\n[ \t>]*\r?\n/.test(source);
 
 /**
  * How `list`, a list in the source, writes items: with its bullet, spaced
@@ -1863,6 +1870,19 @@ function listStyle(
           : numbers.every((number) => number === numbers[0])
             ? "same"
             : "kept",
+  };
+}
+
+/** How a list an edit makes from the source from `from` to `to` is marked: as the first of its kind there. */
+function listStyleAt(projection: FluidProjection, from = 0, to = 0): ListStyle {
+  const source = (type: string) => {
+    const list = projection.mapping.nodes.find((entry) => entry.node.type.name === type && entry.from >= from && entry.to <= to);
+    return list ? projection.text.slice(list.from, list.to) : "";
+  };
+  return {
+    ...TIGHT,
+    marker: /^[-+*]/.exec(source("bullet_list"))?.[0] ?? "-",
+    delimiter: /^\d+([.)])/.exec(source("ordered_list"))?.[1] ?? ".",
   };
 }
 
@@ -2029,8 +2049,7 @@ function followsTightly(projection: FluidProjection, before: PMNode, after: PMNo
   // code block, and one opening with "#" and a space is a heading.
   const source = (node: PMNode) => {
     if (node.type !== object) return "";
-    const entry = islandEntry(projection, node);
-    return entry.copy ?? detached(projection.text, entry.from, entry.to);
+    return keptSource(projection, islandEntry(projection, node));
   };
   const atx = (node: PMNode) => node.type === heading || /^ {0,3}#{1,6}(?:[ \t]|$)/.test(source(node));
   const fence = (node: PMNode) => {
@@ -2058,13 +2077,14 @@ function itemSource(
   // An unchanged item as written, with the marker of the list it is in now
   // (Tab or Shift+Tab moves items between lists).
   if (unchanged) {
-    const source = detached(projection.text, unchanged.from, unchanged.to);
+    const source = keptSource(projection, unchanged);
     return withMarker(source, itemMarker(list, index, style, source));
   }
   const marker = `${itemMarker(list, index, style)} `;
   const box =
     item.attrs.checked === null ? "" : item.attrs.checked ? "[x] " : "[ ] ";
-  let body = "";
+  let body = "",
+    above = "";
   item.forEach((child, _, i) => {
     // Two blocks the source has side by side keep the line breaks between
     // them. In a tight list, a nested list can start on the line after the
@@ -2080,14 +2100,13 @@ function itemSource(
           followsTightly(projection, item.child(i - 1), child))
           ? "\n"
           : "\n\n");
-    body += blockSource(
-      child,
-      projection,
-      stays,
-      true,
-      hint,
-      isList(child) ? { ...style, loose: style.nested } : style,
-    );
+    // A list on the marker's line ("- - a") is an island: a nested list right
+    // after it would join it, so an edit gives that one another bullet.
+    const beside = i && isList(child) && item.child(i - 1).type === fluidSchema.nodes.object ? markerOf(above) : "",
+      own = beside && sourceOf(projection, child, stays);
+    const avoid = beside && !(own && markerOf(projection.text.slice(own.from)) !== beside) ? [beside] : [];
+    above = blockSource(child, projection, stays, true, hint, isList(child) ? { ...style, loose: style.nested } : style, avoid);
+    body += above;
   });
   return body
     .split("\n")
@@ -2114,11 +2133,10 @@ function blockSource(
     // An island with no copy for another place (its lines carry a quote's
     // markers) is written as its quote holds it. Its name is that source, so
     // one moved where its lines would change is refused by the check.
-    const entry = islandEntry(projection, node);
-    return entry.copy ?? detached(projection.text, entry.from, entry.to);
+    return keptSource(projection, islandEntry(projection, node));
   }
   const old = reuse && !avoid.length && !(hint?.afresh && node.isTextblock) ? sourceOf(projection, node, stays) : undefined;
-  if (old) return detached(projection.text, old.from, old.to);
+  if (old) return keptSource(projection, old);
   // Markdown drops spaces and tabs at the start of a paragraph or heading, so
   // they are not written (the editor takes the document without them).
   const text = (content = node.content) => {
@@ -2138,32 +2156,12 @@ function blockSource(
     }
     case "horizontal_rule":
       return "---";
-    case "blockquote": {
-      const parts: string[] = [];
-      const written = (child: PMNode) => {
-        const entry = sourceOf(projection, child, stays);
-        return entry && markerOf(projection.text.slice(entry.from));
-      };
-      /** The nearest block with text beside child `index` when it is a list of the same kind: its place. */
-      const beside = (index: number, side: -1 | 1) => {
-        let at = index + side;
-        while (at >= 0 && at < node.childCount && isBlank(node.child(at))) at += side;
-        return isList(node.child(index)) && node.maybeChild(at)?.type === node.child(index).type ? at : null;
-      };
-      node.forEach((child, _, index) => {
-        // As between top-level blocks (`blockSources`): two lists of a kind stay two.
-        const above = beside(index, -1),
-          below = beside(index, 1);
-        const avoid = [above === null ? undefined : markerOf(parts[above]), below === null ? undefined : written(node.child(below))].filter((marker) => marker !== undefined);
-        const own = written(child);
-        parts.push(blockSource(child, projection, stays, true, hint, style, own !== undefined && !avoid.includes(own) ? [] : avoid));
-      });
-      return parts
+    case "blockquote":
+      return quotedBlocks(node, projection, stays, hint, style)
         .join("\n\n")
         .split("\n")
-        .map((line) => "> " + line)
+        .map((line, _, lines) => (line || lines.length === 1 ? "> " + line : ">"))
         .join("\n");
-    }
     case "bullet_list":
     case "ordered_list": {
       // Spaced like the list its first kept item comes from.
@@ -2193,15 +2191,123 @@ function blockSource(
           ? ([".", ")"].find((other) => !avoid.includes(other)) ?? delimiter)
           : delimiter,
       };
-      const parts: string[] = [];
+      /** What is between item `index` and the one before it: as it was, for two that were side by side in one list, or in one inside it. */
+      const gap = (index: number) => {
+        const [above, below] = [node.child(index - 1), node.child(index)].map((item) => sourceOf(projection, item, stays));
+        const $above = above && projection.doc.resolve(above.pos);
+        const kept = $above && below && isList($above.node($above.sharedDepth(below.pos))) && sourceGap(projection, above.node, below.node, stays);
+        return kept || (own.loose ? "\n\n" : "\n");
+      };
+      let source = "";
       node.forEach((_, __, index) => {
-        parts.push(itemSource(node, index, projection, hint, own, stays));
+        source += (index ? gap(index) : "") + itemSource(node, index, projection, hint, own, stays);
       });
-      return parts.join(own.loose ? "\n\n" : "\n");
+      return source;
     }
     default:
       throw new Error("Unsupported structural serialization");
   }
+}
+
+/** The source of each block of `quote`, without the quote's own marks. */
+function quotedBlocks(quote: PMNode, projection: FluidProjection, stays: ReadonlySet<PMNode>, hint?: Writing, style: ListStyle = TIGHT): string[] {
+  const parts: string[] = [];
+  const written = (child: PMNode) => {
+    const entry = sourceOf(projection, child, stays);
+    return entry && markerOf(projection.text.slice(entry.from));
+  };
+  /** The nearest block with text beside child `index` when it is a list of the same kind: its place. */
+  const beside = (index: number, side: -1 | 1) => {
+    let at = index + side;
+    while (at >= 0 && at < quote.childCount && isBlank(quote.child(at))) at += side;
+    return isList(quote.child(index)) && quote.maybeChild(at)?.type === quote.child(index).type ? at : null;
+  };
+  quote.forEach((child, _, index) => {
+    // As between top-level blocks (`blockSources`): two lists of a kind stay two.
+    const above = beside(index, -1),
+      below = beside(index, 1);
+    const avoid = [above === null ? undefined : markerOf(parts[above]), below === null ? undefined : written(quote.child(below))].filter((marker) => marker !== undefined);
+    const own = written(child);
+    parts.push(blockSource(child, projection, stays, true, hint, style, own !== undefined && !avoid.includes(own) ? [] : avoid));
+  });
+  return parts;
+}
+
+/** `source` with `prefix`, its container's own (indentation, quote marks), before each line after its first. */
+const prefixed = (source: string, prefix: string) =>
+  source
+    .split("\n")
+    .map((line, i) => (!i ? line : line ? prefix + line : prefix.trimEnd()))
+    .join("\n");
+
+/** What a block from `from` has before it on its line, as its later lines have it. A byte order mark takes no column. */
+const containerPrefix = (text: string, from: number) => linePrefix(text, from).replace(/^\ufeff/, "");
+
+/** The one block of `before` that `after` has another version of, when both hold blocks themselves: its place. */
+function onlyChange(before: PMNode, after: PMNode): number | null {
+  if (before.childCount !== after.childCount) return null;
+  const changed = before.content.content.flatMap((child, i) => (child.eq(after.child(i)) ? [] : [i]));
+  const child = changed.length === 1 ? before.child(changed[0]) : null;
+  return child && !child.isTextblock && !child.isLeaf && child.sameMarkup(after.child(changed[0])) ? changed[0] : null;
+}
+
+/**
+ * An edit inside a quote writes only the blocks it changed there, or the items
+ * of a list in it (`listItemsPatch`), so the rest of the quote keeps its source
+ * exactly. Null for any other edit, for one with empty paragraphs, which are
+ * blank lines, and where the source has more between the blocks than the quote
+ * shows.
+ */
+function quotePatch(projection: FluidProjection, next: PMNode, hint?: Writing): SourcePatch | null {
+  // Down to the innermost quote that holds the whole change.
+  let quote: PMNode | undefined,
+    changed: PMNode | undefined;
+  for (let before = projection.doc, after = next, at = onlyChange(before, after); at !== null; at = onlyChange(before, after)) {
+    before = before.child(at);
+    after = after.child(at);
+    if (before.type === fluidSchema.nodes.blockquote) [quote, changed] = [before, after];
+  }
+  if (!quote || !changed) return null;
+  let first = 0,
+    oldEnd = quote.childCount,
+    newEnd = changed.childCount;
+  while (first < oldEnd && first < newEnd && quote.child(first).eq(changed.child(first))) first++;
+  while (oldEnd > first && newEnd > first && quote.child(oldEnd - 1).eq(changed.child(newEnd - 1))) {
+    oldEnd--;
+    newEnd--;
+  }
+  if (first === oldEnd && first === newEnd) return null;
+  const stays = blocksOf(next);
+  const before = quote.maybeChild(first),
+    after = changed.maybeChild(first);
+  if (oldEnd === first + 1 && newEnd === first + 1 && isList(before!) && before!.sameMarkup(after!)) {
+    const patch = listItemsPatch(projection, before!, after!, stays, hint);
+    if (patch) return patch;
+  }
+  // The change with the blocks beside it.
+  if ([...quote.content.content.slice(Math.max(0, first - 1), oldEnd + 1), ...changed.content.content.slice(first, newEnd)].some(isBlank)) return null;
+  const blocks = quote.content.content.map((child) => projection.mapping.nodes.find((entry) => entry.node === child)!);
+  if (blocks.some((block) => !block)) return null;
+  const { text } = projection;
+  /** What is between each block and the next. */
+  const gaps = blocks.slice(1).map((block, i) => text.slice(blocks[i].to, block.from));
+  if (gaps.slice(Math.max(0, first - 1), oldEnd).some((gap) => !/^[\s>]*$/.test(gap))) return null;
+  const above = first > 0 ? blocks[first - 1] : undefined,
+    below = oldEnd < blocks.length ? blocks[oldEnd] : undefined,
+    own = blocks.slice(first, oldEnd);
+  const prefix = containerPrefix(text, blocks[0].from);
+  // One blank line, written as the nearest one in the quote is.
+  const gap = [...gaps.slice(0, first).reverse(), ...gaps.slice(first)].find((source) => /^[ \t]*\r?\n[ \t>]*\r?\n[ \t>]*$/.test(source)) ?? `\n${prefix.trimEnd()}\n${prefix}`;
+  const insert = quotedBlocks(changed, projection, stays, hint, listStyleAt(projection, own[0]?.from, own.at(-1)?.to))
+    .slice(first, newEnd)
+    .map((source) => prefixed(source, prefix))
+    .join(gap);
+  const patch = (from: number, to: number, insert: string) => ({ from, to, insert, expected: text.slice(from, to) });
+  if (!own.length) return above ? patch(above.to, above.to, gap + insert) : patch(below!.from, below!.from, insert + gap);
+  if (insert) return patch(own[0].from, own.at(-1)!.to, insert);
+  // Blocks taken out take a gap with them.
+  if (above) return patch(above.to, own.at(-1)!.to, "");
+  return below ? patch(own[0].from, below.from, "") : null;
 }
 
 /**
@@ -2277,26 +2383,15 @@ function listItemsPatch(
     const gaps = items
       .slice(1)
       .map((item, i) => text.slice(items[i].to, item.from));
-    if (gaps.some((gap) => !/^\s*$/.test(gap))) return null;
     // A nested list's lines start at its column ("- - a" opens one on its
-    // parent's line, so the column is spaces). A byte order mark before the
-    // note's first line takes no column.
-    const columns = (from: number) =>
-      text
-        .slice(text.lastIndexOf("\n", from - 1) + 1, from)
-        .replace(/^﻿/, "")
-        .replace(/\S/g, " ");
-    const indent = columns(items[0].from);
+    // parent's line, so the column is spaces), after the marks of its quote.
+    const indent = containerPrefix(text, items[0].from);
+    if (gaps.some((gap) => !(indent.includes(">") ? /^[\s>]*$/ : /^\s*$/).test(gap))) return null;
     // New items are spaced like the items next to the edit.
     const near: string | undefined =
       gaps[Math.min(Math.max(first - (oldLast > first ? 0 : 1), 0), gaps.length - 1)];
     const style = listStyle(projection, previous, context, near);
-    const gap = near ?? (style.loose ? "\n\n" : "\n") + indent;
-    const reindent = (source: string, by = indent) =>
-      source
-        .split("\n")
-        .map((line, j) => (j && line ? by + line : line))
-        .join("\n");
+    const gap = near ?? `${style.loose ? `\n${indent.trimEnd()}` : ""}\n${indent}`;
     // In a list numbered 1, 2, 3, the items after the change count on: each
     // is written again on its own, changing only its number (and the indent
     // of its later lines when the number's width changes), so the gaps
@@ -2309,13 +2404,13 @@ function listItemsPatch(
         counted.push({
           from: entry.from,
           to: entry.to,
-          insert: reindent(itemSource(next, i, projection, hint, style, stays), columns(entry.from)),
+          insert: prefixed(itemSource(next, i, projection, hint, style, stays), containerPrefix(text, entry.from)),
           expected: text.slice(entry.from, entry.to),
         });
       }
     const written: string[] = [];
     for (let i = first; i < newLast; i++) {
-      written.push(reindent(itemSource(next, i, projection, hint, style, stays)));
+      written.push(prefixed(itemSource(next, i, projection, hint, style, stays), indent));
     }
     let insert = written.join(gap),
       from: number,
@@ -2433,6 +2528,17 @@ export function structuralPatch(
     oldEnd--;
     newEnd--;
   }
+  // Text between two lists of one kind that is gone but for its line: Markdown
+  // reads one list over blank lines, so the list below is written again, and
+  // gets another marker (`blockSources`).
+  if (newEnd > prefix && next.content.content.slice(prefix, newEnd).every(isBlank)) {
+    const below = next.content.content.findIndex((node, index) => index >= newEnd && !isBlank(node)),
+      above = next.content.content.slice(0, prefix).findLast((node) => !isBlank(node));
+    if (below > 0 && above && isList(above) && next.child(below).type === above.type) {
+      oldEnd += below + 1 - newEnd;
+      newEnd = below + 1;
+    }
+  }
   const affected = projection.mapping.roots.slice(prefix, oldEnd);
   const content = Fragment.fromArray(next.content.content.slice(prefix, newEnd));
   if (!affected.length) {
@@ -2440,29 +2546,7 @@ export function structuralPatch(
     if (content.childCount === 1 && isBlank(content.firstChild!)) return blankParagraphPatch(projection, prefix);
     return insertedBlocksPatch(projection, prefix, blockSources(projection, next, content, prefix, oldEnd, TIGHT, hint));
   }
-  const originalList = projection.mapping.nodes.find(
-    (entry) =>
-      entry.node.type.name === "bullet_list" &&
-      entry.from >= affected[0].from &&
-      entry.to <= affected.at(-1)!.to,
-  );
-  const originalOrderedList = projection.mapping.nodes.find(
-    (entry) =>
-      entry.node.type.name === "ordered_list" &&
-      entry.from >= affected[0].from &&
-      entry.to <= affected.at(-1)!.to,
-  );
-  const style: ListStyle = {
-    ...TIGHT,
-    marker: originalList
-      ? (/^[-+*]/.exec(
-          projection.text.slice(originalList.from, originalList.to),
-        )?.[0] ?? "-")
-      : "-",
-    delimiter: originalOrderedList
-      ? (/^\d+([.)])/.exec(projection.text.slice(originalOrderedList.from, originalOrderedList.to))?.[1] ?? ".")
-      : ".",
-  };
+  const style = listStyleAt(projection, affected[0].from, affected.at(-1)!.to);
   const stays = blocksOf(next);
   const previous = affected[0].node,
     replacement = content.firstChild;
@@ -2534,14 +2618,15 @@ function blankTop(text: string, at: number): { from: number; to: number; end: st
  * paragraph, or on a selected table. Markdown has no empty paragraph, so it
  * is blank lines, as Enter at the end of a paragraph writes it: four line
  * breaks before the next block (a gap, which projects as an empty paragraph),
- * or two at the end of the note.
+ * or two at the end of the note, and a third where it ends in one: that stays
+ * its last once something is typed.
  */
 function blankParagraphPatch(projection: FluidProjection, index: number): SourcePatch {
   const following = projection.mapping.roots[index];
   const at = following ? following.from : projection.text.length;
   const blank = /\s*$/.exec(projection.text.slice(0, at))![0];
   const breaks = blank.split("\n").length - 1;
-  const insert = "\n".repeat(Math.max(0, (following ? 4 : 2) - breaks));
+  const insert = "\n".repeat(Math.max(0, (following ? 4 : breaks ? 3 : 2) - breaks));
   return { from: at, to: at, insert, expected: "" };
 }
 
@@ -2692,6 +2777,26 @@ function taskBoxPatch(
   };
 }
 
+/** The line end a note is written with: its first one. */
+const lineEnd = (text: string) => /\r\n|\n|\r/.exec(text)?.[0] ?? "\n";
+/** `source` with the line ends `text`, the note it goes in, is written with. */
+export const withLineEnds = (source: string, text: string) => {
+  const end = lineEnd(text);
+  return end === "\n" ? source : source.replace(/\r\n|\n|\r/g, end);
+};
+
+/**
+ * Where the source of a typed line, `root`, starts for the block that takes its
+ * place. A new line at the end of a note that ends with a line break is written
+ * after three of them. Beside a block the third shows as an empty line, so it
+ * goes, unless an empty line already shows there.
+ */
+function blockStart({ doc, text }: FluidProjection, root: MappedNode): number {
+  const above = doc.resolve(root.pos).nodeBefore;
+  const third = /(?:\r\n|\n|\r(?!\n)){2}(\r\n|\n|\r)$/.exec(text.slice(0, root.from))?.[1] ?? "";
+  return root.from - (above && !isBlank(above) ? third.length : 0);
+}
+
 /**
  * A top-level paragraph that is only a typed code fence opening (```js)
  * becomes an empty code block: its source is replaced by the fence, and
@@ -2705,15 +2810,11 @@ export function codeFenceFromParagraph(
   const root = projection.mapping.roots.find((entry) => entry.pos === pos);
   const opener = root ? codeFenceOpener(root.node) : null;
   if (!root || !opener) return null;
-  const open = opener.ticks + opener.info;
+  const from = blockStart(projection, root);
+  const open = opener.ticks + opener.info + lineEnd(projection.text);
   return {
-    patch: {
-      from: root.from,
-      to: root.to,
-      insert: `${open}\n${opener.ticks}`,
-      expected: projection.text.slice(root.from, root.to),
-    },
-    focus: root.from + open.length + 1,
+    patch: { from, to: root.to, insert: open + opener.ticks, expected: projection.text.slice(from, root.to) },
+    focus: from + open.length,
   };
 }
 
@@ -2730,17 +2831,10 @@ export function componentFromParagraph(
 ): { patch: SourcePatch; focus: number; typed: number } | null {
   const root = projection.mapping.roots.find((entry) => entry.pos === pos);
   if (!root || !typedComponent(root.node)) return null;
-  const { doc, text } = projection;
-  const newline = /\r\n|\n|\r/.exec(text)?.[0] ?? "\n";
-  const blank = (node: PMNode | null) => node?.type === fluidSchema.nodes.paragraph && node.content.size === 0;
-  // A new line at the end of a note that ends with a line break is written
-  // after three of them. Beside a block the third shows as an empty line, so
-  // it goes, unless an empty line already shows there.
-  const above = doc.resolve(pos).nodeBefore;
-  const third = /(?:\r\n|\n|\r(?!\n)){2}(\r\n|\n|\r)$/.exec(text.slice(0, root.from))?.[1] ?? "";
-  const extra = above && !blank(above) ? third.length : 0;
-  const from = root.from - extra;
-  const block = markup.replace(/\r\n|\r|\n/g, newline);
+  const { text } = projection;
+  const newline = lineEnd(text);
+  const from = blockStart(projection, root);
+  const block = withLineEnds(markup, text);
   // Then the caret's empty line, in place of the blank lines there: two line
   // breaks at the end of the note, or four, which show it before another
   // block and also show the two empty lines a note can end with. With any
@@ -2936,6 +3030,7 @@ export async function prepareFluidTransaction(
     const marked = formatted ? result.doc.slice(from, to).content : null;
     if (marked)
       attempts.push((hint) => inlinePatch(candidate, from, to, marked, false, hint));
+    attempts.push((hint) => quotePatch(candidate, written, hint));
     attempts.push((hint) => structuralPatch(candidate, written, hint));
     // Then a delete, typing or format change that leaves a formatting
     // delimiter where Markdown would not read it as one, with the spaces
@@ -2985,7 +3080,7 @@ export async function prepareFluidTransaction(
         const updated = applySourcePatches(
           { ...snapshot, text: candidate.text },
           snapshot.revision,
-          [patch],
+          [{ ...patch, insert: withLineEnds(patch.insert, snapshot.text) }],
         );
         let projecting = projections.get(updated.text);
         if (!projecting) {

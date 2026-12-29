@@ -86,8 +86,8 @@ export function CommentsSurfaceView({ compact, className }: { compact: boolean; 
     if (count > 0) setAnnouncement(count === 1 ? "1 new comment" : `${count} new comments`)
   }, [fileId, owner, status, threads, userId])
 
-  const [guestSubmissions] = useState(() => new CommentSubmissions())
-  const submissions = controller?.submissions ?? guestSubmissions
+  const [guests] = useState(() => new CommentSubmissions())
+  const submissions = controller?.submissions ?? guests
   const [nativeOpen, setNativeOpen] = useState(false)
   const currentComments = useRef(comments)
   useLayoutEffect(() => () => { currentComments.current = null }, [])
@@ -255,7 +255,8 @@ export function CommentsSurfaceView({ compact, className }: { compact: boolean; 
       <CommentDraft
         key={submissions.formKey(request)}
         initialDraft={submissions.readDraft(request)}
-        autoFocus={!submissions.readDraft(request)}
+        // One that was put away and is back waits for a click.
+        autoFocus={!submissions.typed(request)}
         draftPosition={submissions.position(request)}
         onDraftChange={text => submissions.writeDraft(request, text)}
         anchor={request.anchor.kind === "document" ? { kind: "document", label: `Whole ${noun}` } : anchorView(request.anchor, { attached: true, text: request.text })}
@@ -263,7 +264,10 @@ export function CommentsSurfaceView({ compact, className }: { compact: boolean; 
         offerAskAgent
         onSubmit={async (body, { askAgent }) => {
           const reservation = submissions.begin(request, body, askAgent)
-          const thread = await store.add({ threadId: reservation.id, fileId: request.file.fileId, fileVersion: request.file.fileVersion, anchor: request.anchor, body, askAgent })
+          const thread = await store.add({ threadId: reservation.id, fileId: request.file.fileId, fileVersion: request.file.fileVersion, anchor: request.anchor, body, askAgent }).catch((error: unknown) => {
+            submissions.failed(request)
+            throw error
+          })
           if (!submissions.release(request, reservation) || currentComments.current?.store !== store || controller.getState().request !== request) return
           controller.finishRequest(thread.id)
           setSent(thread.id)

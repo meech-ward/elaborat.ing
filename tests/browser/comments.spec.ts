@@ -416,14 +416,25 @@ test("a half-written comment and reply are still there when the panel opens agai
   await expect(panel(page)).toBeHidden()
 
   await toggle(page).click()
+  const comment = panel(page).getByRole("textbox", { name: "New comment" })
   await expect(whole.getByRole("textbox", { name: "Reply" })).toHaveValue("Half a thought")
-  // It waits for a click: opening the panel does not put the keyboard in it.
+  await expect(comment).toHaveValue("Half a comment")
+  // They wait for a click: opening the panel does not put the keyboard in them.
   await expect(whole.getByRole("textbox", { name: "Reply" })).not.toBeFocused()
+  await expect(comment).not.toBeFocused()
   await whole.getByRole("textbox", { name: "Reply" }).press("ControlOrMeta+Enter")
   await expect(whole.getByRole("paragraph").filter({ hasText: "Half a thought" })).toBeVisible()
   await whole.getByRole("button", { name: "Reply" }).click()
   await expect(whole.getByRole("textbox", { name: "Reply" })).toHaveValue("")
   expect(fake.comments.comments.map((comment) => comment.body)).toEqual(["Is the plan still current?", "Half a thought"])
+
+  // Given up, it is gone for good.
+  await comment.press("Escape")
+  await expect(comment).toHaveCount(0)
+  await toggle(page).click()
+  await toggle(page).click()
+  await expect(whole).toBeVisible()
+  await expect(comment).toHaveCount(0)
 })
 
 test("the shortcut shows the panel and focus goes back to the toggle when it closes", async ({ page }) => {

@@ -1,5 +1,5 @@
-import { CommentSubmissions } from "./commentSubmissions"
 import type { TextRange } from "./anchoring"
+import { CommentSubmissions } from "./commentSubmissions"
 import type { CommentAnchor } from "./placement"
 
 // What the comments panel and the file on screen tell each other, for one
@@ -60,9 +60,11 @@ export type CommentsUiState = {
    * actions attach it to their text instead of starting a comment.
    */
   attaching: string | null
+  /** Some comment or reply has words that were not sent yet, in the panel or put away. */
+  unsent: boolean
 }
 
-const INITIAL: CommentsUiState = { target: null, panelOpen: false, activeThreadId: null, request: null, attaching: null }
+export const INITIAL: CommentsUiState = { target: null, panelOpen: false, activeThreadId: null, request: null, attaching: null, unsent: false }
 const NO_PLACES: ReadonlyMap<string, ThreadPlace> = new Map()
 
 type Listener = () => void
@@ -71,11 +73,10 @@ type RequestListener = (request: CommentRequest) => void
 type AttachListener = (threadId: string, request: CommentRequest) => void
 
 export class CommentsController {
-  readonly submissions = new CommentSubmissions()
-  // Dismissal removes the highlight. Reopen a started draft only on the same file.
-  private suspended: CommentRequest | null = null
   private state: CommentsUiState = INITIAL
   private readonly places = new Map<string, ReadonlyMap<string, ThreadPlace>>()
+  /** What is written and not sent yet. A new comment with words in it waits with its file while the panel is closed or another file shows. */
+  readonly submissions = new CommentSubmissions((unsent) => this.set({ unsent }))
   private readonly listeners = new Set<Listener>()
   private readonly revealListeners = new Set<ThreadListener>()
   private readonly focusListeners = new Set<ThreadListener>()
@@ -94,27 +95,32 @@ export class CommentsController {
 
   /**
    * The file view that became active says what it shows. Showing another
-   * file closes its thread and drops a new comment started on the last one,
-   * and a thread being attached.
+   * file closes its thread and a thread being attached, and puts away a new
+   * comment started on the last one: with words in it, it is back when that
+   * file shows again.
    */
   show(target: CommentTarget): void {
     const current = this.state.target
     if (current && current.path === target.path && sameFile(current.file, target.file) && sameFile(current.elements ?? null, target.elements ?? null)) return
     const sameFileId = current?.file?.fileId !== undefined && current.file.fileId === target.file?.fileId
-    if (!sameFileId) this.suspended = null
     const request = this.state.request
+    const attaching = sameFileId ? this.state.attaching : null
     this.set({
       target,
       activeThreadId: sameFileId ? this.state.activeThreadId : null,
-      request: request && (request.file.fileId === target.file?.fileId || request.file.fileId === target.elements?.fileId) ? request : null,
-      attaching: sameFileId ? this.state.attaching : null,
+      request:
+        request && (request.file.fileId === target.file?.fileId || request.file.fileId === target.elements?.fileId)
+          ? request
+          : this.state.panelOpen
+            ? this.begunOn(target, attaching)
+            : null,
+      attaching,
     })
   }
 
   /** The file view at `path` is no longer on screen. */
   leave(path: string): void {
     if (this.state.target?.path !== path) return
-    this.suspended = null
     this.set({ target: null, activeThreadId: null, request: null, attaching: null })
   }
 
@@ -132,13 +138,14 @@ export class CommentsController {
    * the text leaves it there.
    */
   openThread(threadId: string, focus = true): void {
-    this.set({ panelOpen: true, activeThreadId: threadId })
+    this.set({ panelOpen: true, activeThreadId: threadId, request: this.state.request ?? this.begunOn(this.state.target) })
     if (focus) for (const listener of this.focusListeners) listener(threadId)
   }
 
   /**
    * The Comment action on a selection or a heading: open the panel with a
-   * new comment on it, or attach the thread being attached there.
+   * new comment on it, or attach the thread being attached there. Words
+   * already written for this file go along.
    */
   requestComment(request: CommentRequest): void {
     const attaching = this.state.attaching
@@ -146,7 +153,7 @@ export class CommentsController {
       for (const listener of this.attachListeners) listener(attaching, request)
       return
     }
-    this.suspended = null
+    this.submissions.carry(request)
     this.set({ panelOpen: true, activeThreadId: null, request })
   }
 
@@ -158,15 +165,16 @@ export class CommentsController {
   }
 
   setPanelOpen(open: boolean): void {
-    const { request } = this.state
-    if (open) {
-      const draft = this.suspended
-      this.suspended = null
-      this.set({ panelOpen: true, request: request ?? (draft && this.submissions.readDraft(draft) ? draft : null) })
-    } else {
-      if (request && this.submissions.readDraft(request)) this.suspended = request
-      this.set({ panelOpen: false, activeThreadId: null, request: null, attaching: null })
-    }
+    this.set(
+      open
+        ? { panelOpen: true, request: this.state.request ?? this.begunOn(this.state.target) }
+        : { panelOpen: false, activeThreadId: null, request: null, attaching: null },
+    )
+  }
+
+  private begunOn(target: CommentTarget | null, attaching = this.state.attaching): CommentRequest | null {
+    if (attaching) return null
+    return this.submissions.begunOn(target?.file?.fileId) ?? this.submissions.begunOn(target?.elements?.fileId)
   }
 
   /** The thread open in the panel, or null. */
@@ -192,6 +200,7 @@ export class CommentsController {
 
   /** The new comment was sent (it is now the thread `threadId`) or given up (no id). */
   finishRequest(threadId?: string): void {
+    if (this.state.request) this.submissions.release(this.state.request)
     this.set({ request: null, ...(threadId ? { activeThreadId: threadId } : {}) })
   }
 
@@ -205,7 +214,7 @@ export class CommentsController {
 
   /** The thread was attached, or attaching it was given up (Cancel, Escape). */
   stopAttach(): void {
-    this.set({ attaching: null })
+    this.set({ attaching: null, request: this.state.request ?? this.begunOn(this.state.target, null) })
   }
 
   // --- Events ---

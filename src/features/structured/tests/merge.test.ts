@@ -238,6 +238,39 @@ describe('field-wise three-way merge', () => {
     expect(out.scene.elements[0]?.text).toBe('A-edited');
   });
 
+  test('a label goes with its shape, and has the size of the words it now has', () => {
+    const label = (x: number, width: number, text: string, extra: Record<string, unknown> = {}) =>
+      rect('d2:a:label', x, { type: 'text', containerId: 'd2:a', y: 30, width, height: 20, text, originalText: text, fontSize: 16, ...extra });
+    const old = [rect('d2:a', 0), label(20, 60, 'Second step')];
+    // Renamed on the canvas, which measured the new words; the code took the name over.
+    const canvas = [rect('d2:a', 0), label(11, 78, 'Last step')];
+    const base: GeneratedBaseline = { language: 'd2', sourceHash: 'old', elements: Object.fromEntries(old.map((el) => [el.id, recordForElement(el)])) };
+    base.elements['d2:a:label'].snapshot = { ...base.elements['d2:a:label'].snapshot, text: 'Last step', originalText: 'Last step' };
+    const regenerate = (current: ExcalidrawElementSkeleton[], fresh: ExcalidrawElementSkeleton[]) =>
+      mergeRegeneration({ baseline: base, currentScene: { elements: current }, freshScene: { elements: fresh }, freshBaseline: { ...base, elements: Object.fromEntries(fresh.map((el) => [el.id, recordForElement(el)])) } });
+
+    const renamed = regenerate(canvas, [rect('d2:a', 0, { width: 160 }), label(16, 128, 'Renamed in code')]);
+    expect(renamed.scene.elements[1]).toMatchObject({ text: 'Renamed in code', x: 16, width: 128 });
+    expect(renamed.conflicts).toEqual([]);
+
+    // The new layout puts the shape elsewhere: the label is in its middle there.
+    const relaid = regenerate(canvas, [rect('d2:a', 300), label(312, 76, 'Last step')]);
+    expect(relaid.scene.elements[1]).toMatchObject({ text: 'Last step', x: 312, width: 76 });
+    expect(relaid.conflicts).toEqual([]);
+
+    // Moved on the canvas: the new words are measured by the code's layout, and placed where the shape is.
+    const moved = regenerate([rect('d2:a', 500, { y: 210 }), label(511, 78, 'Last step', { y: 230 })], [rect('d2:a', 300), label(286, 128, 'Renamed in code')]);
+    expect(moved.scene.elements[1]).toMatchObject({ x: 486, y: 230, width: 128 });
+    expect(moved.conflicts.map(({ elementId }) => elementId)).toEqual(['d2:a']);
+
+    // Words the code does not have yet keep the canvas's measure, and go with the shape.
+    const own = regenerate([rect('d2:a', 0), label(5, 90, 'My words')], [rect('d2:a', 300), label(316, 68, 'New words')]);
+    expect(own.scene.elements[1]).toMatchObject({ text: 'My words', x: 305, width: 90 });
+    expect(own.conflicts).toMatchObject([{ elementId: 'd2:a:label', kind: 'edited' }]);
+    // With nothing new in the code, all of it stays as the canvas has it.
+    expect(regenerate(canvas, [old[0], label(12, 76, 'Last step')]).scene.elements).toEqual(canvas);
+  });
+
   test('unknown native fields on generated elements survive regeneration', () => {
     const base = baseOf([node('d2:a')]);
     const out = mergeRegeneration({

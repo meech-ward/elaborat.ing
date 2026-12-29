@@ -11,6 +11,7 @@ test.describe.configure({ timeout: 60_000 })
 
 const DRAWING = '<Drawing src="a.excalidraw" />'
 const TABLE = "| a | b |\n| - | - |\n| one | two |"
+const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
 
 const objects = (page: Page) => frameOf(page).locator(".ProseMirror > [data-fluid-object]")
 const line = (page: Page) => frameOf(page).locator(".document-drop-cursor")
@@ -79,6 +80,29 @@ test("a picture among words is dragged into other words", async ({ page }) => {
   await select(page, picture)
   await drag(page, await middle(picture), await point(page, "Last.", 2))
   await expect.poll(() => source(page)).toBe("Words  more.\n\nLa![A](a.png)st.\n")
+  // Shown, and not selected, with words selected elsewhere: it goes, and they stay.
+  await page.evaluate((dataURL) => window.renderedHarness.setImages({ "a.png": { dataURL, width: 60, height: 40 } }), PNG)
+  const shown = frameOf(page).getByRole("button", { name: "View image: A" })
+  await expect(shown).toBeVisible()
+  await clickAt(page, "Words", 0)
+  await press(page, "Shift+End")
+  await drag(page, await middle(shown), await point(page, "Words", 5))
+  await expect.poll(() => source(page)).toBe("Words![A](a.png)  more.\n\nLast.\n")
+  await expect(refused(page)).toHaveCount(0)
+  // A click still shows it whole.
+  await shown.click()
+  await expect(frameOf(page).getByRole("dialog", { name: "A", exact: true })).toBeVisible()
+})
+
+test("an image with a caption is dragged by its picture, and one in a table moves nothing", async ({ page }) => {
+  await openHarness(page)
+  const figure = "<figure>\n\n![A](a.png)\n\n<figcaption>\n\nWords under it\n\n</figcaption>\n</figure>"
+  const table = "| a | b |\n| - | - |\n| ![B](a.png) | two |"
+  await show(page, `First.\n\n${figure}\n\n${table}\n\nLast.\n`)
+  await page.evaluate((dataURL) => window.renderedHarness.setImages({ "a.png": { dataURL, width: 60, height: 40 } }), PNG)
+  await drag(page, await middle(frameOf(page).getByRole("button", { name: "View image: B" })), await point(page, "First.", 0))
+  await drag(page, await middle(frameOf(page).getByRole("button", { name: "View image: A" })), await point(page, "Last.", 4))
+  await expect.poll(() => source(page)).toBe(`First.\n\n${table}\n\nLast.\n\n${figure}\n`)
   await expect(refused(page)).toHaveCount(0)
 })
 
@@ -162,6 +186,67 @@ for (const [kind, first, second, one] of [
     await drag(page, await middle(objects(page).first()), await point(page, "Zebra", 0))
     await expect.poll(() => source(page)).toBe(`${DRAWING}\n\nZebra\n\n${one}\n\nYak\n`)
     await expect(refused(page)).toHaveCount(0)
+  })
+
+const SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="120" viewBox="0 0 300 120"><rect width="300" height="120" fill="tan"/><text x="20" y="60">An idea</text></svg>'
+test("a drawing is dragged by its picture, selected or not, and a click on the picture still shows it whole", async ({ page }) => {
+  const errors = await openHarness(page)
+  await show(page, `First.\n\n${DRAWING}\n\nMiddle.\n\nLast.\n`)
+  await page.evaluate((svg) => window.renderedHarness.setResources({ "a.excalidraw": svg }), SVG)
+  const picture = frameOf(page).getByRole("button", { name: "View drawing a.excalidraw" })
+  await expect(picture).toBeVisible()
+  // Words are selected elsewhere: they stay, and the drawing goes.
+  await clickAt(page, "Middle.", 0)
+  await press(page, "Shift+End")
+  await drag(page, await middle(picture), await point(page, "Last.", 4), () => expect(line(page)).toBeVisible())
+  await expect.poll(() => source(page)).toBe(`First.\n\nMiddle.\n\nLast.\n\n${DRAWING}\n`)
+  // It is the selected one now, and goes by its picture all the same.
+  await expect(objects(page).first()).toHaveClass(/ProseMirror-selectednode/)
+  await drag(page, await middle(picture), await point(page, "Middle.", 0))
+  await expect.poll(() => source(page)).toBe(`First.\n\n${DRAWING}\n\nMiddle.\n\nLast.\n`)
+  // Part of a longer selection, it takes that along.
+  await clickAt(page, "First.", 3)
+  await page.keyboard.down("Shift")
+  await clickAt(page, "Middle.", 3)
+  await page.keyboard.up("Shift")
+  await drag(page, await middle(picture), await point(page, "Last.", 4))
+  const last = `Firdle.\n\nLastst.\n\n${DRAWING}\n\nMid.\n`
+  await expect.poll(() => source(page)).toBe(last)
+  await expect(refused(page)).toHaveCount(0)
+
+  const whole = page.getByRole("dialog", { name: /a\.excalidraw/ })
+  await expect(whole).toHaveCount(0)
+  await picture.click()
+  await expect(whole).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(whole).toHaveCount(0)
+  await page.waitForTimeout(700)
+  // A click with a mouse that slips a little.
+  const at = await middle(picture)
+  await page.mouse.move(at.x, at.y)
+  await page.mouse.down()
+  await page.mouse.move(at.x + 4, at.y + 1)
+  await page.mouse.up()
+  await expect(whole).toBeVisible()
+  expect(await source(page)).toBe(last)
+  expectNoErrors(errors)
+})
+
+for (const [what, block, words] of [
+  ["code block goes whole when it is dragged by its code", "```js\nconst a = 1\n```", (page) => frameOf(page).locator(".document-code pre").first()],
+  ["component goes whole when it is dragged by its title", '<Note title="A title">\n  Words here\n</Note>', (page) => frameOf(page).getByRole("button", { name: "Edit Note title" })],
+] as Array<[string, string, (page: Page) => Locator]>)
+  test(`a selected ${what}`, async ({ page }) => {
+    const errors = await openHarness(page)
+    await show(page, `First.\n\n${block}\n\nMiddle.\n\nLast.\n`)
+    await clickAt(page, "First.", 5)
+    await press(page, "End")
+    await page.keyboard.press("ArrowDown")
+    await expect(objects(page).first()).toHaveClass(/ProseMirror-selectednode/)
+    await drag(page, await pointIn(page, words(page), 1), await point(page, "Last.", 4))
+    await expect.poll(() => source(page)).toBe(`First.\n\nMiddle.\n\nLast.\n\n${block}\n`)
+    await expect(refused(page)).toHaveCount(0)
+    expectNoErrors(errors)
   })
 
 test("a component is dragged by its number too, and all that is typed next arrives", async ({ page }) => {
