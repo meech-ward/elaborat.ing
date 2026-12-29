@@ -519,13 +519,20 @@ export class ProjectFileStore {
 
     const batch = changes.length > 1 ? crypto.randomUUID() : null
     await this.db.transaction(this.partition, "readwrite", async (tx) => {
-      const project = await this.editableProject(tx)
+      const [project, directories, files] = await Promise.all([
+        this.editableProject(tx), tx.listFolders(this.projectId), tx.listFiles(this.projectId),
+      ])
+      // Each path occurs only once. Validate against one snapshot before
+      // queuing any changes, then submit all the writes in the same turn.
+      // Firefox can finish a transaction between requests during a reload.
+      const originals = new Map(files.map(file => [file.path, file]))
+      const writes: Array<() => Promise<void>> = []
       const inFlight = new Set(project.pending?.files.map((entry) => entry.localId) ?? [])
       // Where the project's folders and files are, read once and kept current
       // as the changes apply, so a large save does not reread them per file.
-      const folderRecords = new Map((await tx.listFolders(this.projectId)).map((folder) => [folder.path, folder]))
+      const folderRecords = new Map(directories.map((folder) => [folder.path, folder]))
       const folders = new Set([...folderRecords.values()].filter((folder) => folder.local).map((folder) => folder.path))
-      const live = new Map((await tx.listFiles(this.projectId)).filter((file) => file.content !== null).map((file) => [file.path, file.localId]))
+      const live = new Map(files.filter((file) => file.content !== null).map((file) => [file.path, file.localId]))
       let fileIndex = 0
       for (const change of changes) {
         if (change.kind === "mkdir") {
@@ -534,20 +541,20 @@ export class ProjectFileStore {
           if (blocking) throw new FileStoreError(`${blocking} is a file, so it cannot contain ${change.path}.`)
           if (folders.has(change.path)) throw new FileStoreError(`${change.path} already exists.`)
           const known = folderRecords.get(change.path)
-          await tx.putFolder({ partition: this.partition, projectId: this.projectId, path: change.path, base: known?.base ?? false, local: true, batch })
+          writes.push(() => tx.putFolder({ partition: this.partition, projectId: this.projectId, path: change.path, base: known?.base ?? false, local: true, batch }))
           folders.add(change.path)
           continue
         }
         if (change.kind === "rmdir") {
           const folder = folderRecords.get(change.path)
           if (!folder || !folders.has(change.path)) throw new FileStoreError(`There is no folder ${change.path}.`)
-          if (folder.base) await tx.putFolder({ ...folder, local: false, batch })
-          else await tx.deleteFolder(this.projectId, change.path)
+          if (folder.base) writes.push(() => tx.putFolder({ ...folder, local: false, batch }))
+          else writes.push(() => tx.deleteFolder(this.projectId, change.path))
           folders.delete(change.path)
           continue
         }
         const index = fileIndex++
-        const source = await tx.getFile(this.projectId, sourcePaths[index])
+        const source = originals.get(sourcePaths[index]) ?? null
         if (change.kind === "write" && change.expectedIdentity !== undefined &&
           (source?.localId !== change.expectedIdentity || source?.content === null ||
             source?.localId !== before[index]?.localId || (source?.base?.id ?? null) !== (before[index]?.base?.id ?? null))) {
@@ -584,7 +591,7 @@ export class ProjectFileStore {
             draft: null,
             conflict: null,
           }
-          await tx.putFile({
+          writes.push(() => tx.putFile({
             ...file,
             ...(change.kind === "asset" ? { kind: "image" as const, asset: change.asset, asset_id: change.asset.id } : {}),
             content: change.kind === "asset" ? "" : change.content,
@@ -592,7 +599,7 @@ export class ProjectFileStore {
             // This save supersedes a draft made on the same saved copy (or one it matches).
             draft:
               file.draft && (change.kind === "asset" ? file.draft.asset?.id === change.asset.id : file.draft.content === change.content || file.draft.token === change.expectedRevision) ? null : file.draft,
-          })
+          }))
           live.set(change.path, file.localId)
         } else if (change.kind === "move") {
           if (!source || source.content === null) throw new FileStoreError(`${change.from} is not in this project.`)
@@ -600,7 +607,7 @@ export class ProjectFileStore {
           if (source.kind === "image" && change.content !== undefined) throw new FileStoreError("An image cannot be moved with a text replacement.")
           if (change.asset && change.content !== undefined) throw new FileStoreError("An image replacement cannot include text content.")
           if (change.asset && !(await tx.getAsset(this.projectId, change.asset.id))) throw new FileStoreError("Download this image before moving it.")
-          const occupant = await tx.getFile(this.projectId, change.to)
+          const occupant = originals.get(change.to)
           if (occupant?.draft) throw new FileStoreError(`${change.to} has unsaved edits. Save or discard them first.`)
           if (occupant && (occupant.content !== null || occupant.base !== null)) {
             throw new FileStoreError(
@@ -610,8 +617,8 @@ export class ProjectFileStore {
             )
           }
           checkFree(folders, live, change.to, null)
-          await tx.deleteFile(this.projectId, source.path)
-          await tx.putFile({
+          writes.push(() => tx.deleteFile(this.projectId, source.path))
+          writes.push(() => tx.putFile({
             ...source,
             path: change.to,
             ...(change.asset ? { kind: "image" as const, asset: change.asset, asset_id: change.asset.id } : {}),
@@ -620,7 +627,7 @@ export class ProjectFileStore {
             draft: null,
             // Moving is how a file whose path was taken on the server gets a free one.
             conflict: source.conflict?.pathTaken ? null : source.conflict,
-          })
+          }))
           live.delete(source.path)
           live.set(change.to, source.localId)
         } else {
@@ -628,13 +635,14 @@ export class ProjectFileStore {
           if (source.draft) throw new FileStoreError(`Save or discard the unsaved edits in ${change.path} before deleting it.`)
           if (source.base === null && !inFlight.has(source.localId)) {
             // Never synced and not being sent: nothing to tell the server.
-            await tx.deleteFile(this.projectId, source.path)
+            writes.push(() => tx.deleteFile(this.projectId, source.path))
           } else {
-            await tx.putFile({ ...source, content: null, batch: batch ?? source.batch, draft: null })
+            writes.push(() => tx.putFile({ ...source, content: null, batch: batch ?? source.batch, draft: null }))
           }
           live.delete(source.path)
         }
       }
+      await Promise.all(writes.map(write => write()))
     })
     this.emit()
 

@@ -425,3 +425,15 @@ for (const mode of ["live", "manual"] as const) test(`a stalled ${mode} save rep
   expect(calls).toBe(1)
   expect(ada.status()).toMatchObject({ connection: "online", pending: false })
 })
+
+test("a flush racing a manual save does not request another version on page hide", async () => {
+  let versions = 0
+  const { open, pass } = await world(() => versions++)
+  const ada = await open("ada", "a", "manual")
+  await ada.type("Ready.")
+  await Promise.all([ada.connection.save(), ada.connection.flush()])
+  await ada.connection.flush()
+  await pass(30_000)
+  expect(ada.status().pending).toBe(false)
+  expect(versions).toBe(1)
+})

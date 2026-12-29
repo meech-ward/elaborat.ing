@@ -24,7 +24,9 @@ export function embeddedStatus(shown: LiveShown): string | undefined {
 export function liveReadOnly(shown: LiveShown | null): string | null {
   if (shown?.state === "archived") return "This project is archived.";
   if (shown?.state === "view-only") return "You can view this note but not change it.";
-  if (shown?.state === "no-access") return "This note was deleted, or you no longer have access to it.";
+  // Monaco keeps the last refusal in its screen-reader alert. A rejected edit
+  // can also mean a role change. Let the banner explain once the project answers.
+  if (shown?.state === "no-access") return "This note cannot be changed now.";
   return null;
 }
 

@@ -402,4 +402,23 @@ test.describe("touch drawing", () => {
     await page.setViewportSize({ width: 844, height: 390 })
     await expect(button("Rectangle")).toHaveAttribute("aria-pressed", "true")
   })
+
+  test("the hand finishes at release when the last movement falls between frames", { tag: "@mobile-parity" }, async ({ page }) => {
+    await openFile(page, { "box.excalidraw": drawing(900, 2000) }, "box.excalidraw")
+    await expect.poll(() => wholeDrawingShows(page), { timeout: 30_000 }).toBe(true)
+    await expect(page.getByRole("button", { name: "Hand", exact: true })).toHaveAttribute("aria-pressed", "true")
+    const red = (await drawn(page, RED))!
+    await page.locator(".excalidraw canvas.interactive").evaluate((canvas, box) => {
+      const pointer = (type: string, dx: number) => canvas.dispatchEvent(new PointerEvent(type, {
+        bubbles: true, cancelable: true, isPrimary: true, pointerType: "mouse", pointerId: 1,
+        button: 0, buttons: type === "pointerup" ? 0 : 1,
+        clientX: (box.left + box.right) / 2 + dx, clientY: (box.top + box.bottom) / 2,
+      }))
+      pointer("pointerdown", 0)
+      pointer("pointermove", 4)
+      pointer("pointerup", 32)
+    }, red)
+    await expect.poll(async () => Math.abs((await drawn(page, RED))!.left - red.left - 32)).toBeLessThan(2)
+    await expect(page.locator(".wb-native-view [aria-live]").first()).toContainText("Saved")
+  })
 })

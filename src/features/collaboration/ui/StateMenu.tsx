@@ -118,6 +118,7 @@ function StateMenu({ note, open, setOpen, trigger, align }: LiveControlProps & {
   const [chosen, setChosen] = useState<SyncMode | null>(null)
   /** What a choice in the menu opens. The menu closes after it. */
   const after = useRef<"changes" | null>(null)
+  const pressed = useRef<DOMRect | null>(null)
   const { binding, shown } = live
   if (!binding || !shown) return null
   const mode = chosen ?? shown.mode
@@ -137,11 +138,22 @@ function StateMenu({ note, open, setOpen, trigger, align }: LiveControlProps & {
   }
   return (
     <>
-      <DropdownMenu open={open === "menu"} onOpenChange={(next) => {
+      <DropdownMenu open={open === "menu"} onOpenChange={(next, details) => {
+        // Closing the side panel moves the trigger between press and release.
+        // A release inside the original button is still a click on it.
+        const box = pressed.current
+        const { event, reason } = details
+        if (reason === "cancel-open" && box && event instanceof MouseEvent &&
+          event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom) {
+          details.cancel()
+          return
+        }
         setOpen(next ? "menu" : after.current)
         after.current = null
       }}>
-        <DropdownMenuTrigger render={trigger} />
+        <DropdownMenuTrigger render={trigger} onMouseDownCapture={event => {
+          pressed.current = open === "changes" ? event.currentTarget.getBoundingClientRect() : null
+        }} />
         <DropdownMenuContent align={align} aria-label="Saving and updates" className="w-[330px]">
           <MenuBody note={note} binding={binding} shown={shown} mode={mode} choose={choose} discard={() => setAsking("discard")} show={() => { after.current = "changes" }} />
         </DropdownMenuContent>

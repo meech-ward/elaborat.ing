@@ -629,3 +629,20 @@ test("a version saved elsewhere before anyone typed live reaches a note that is 
   await eve.session.pull()
   expect([eve.session.text(), eve.session.ended]).toEqual([ada.session.text(), false])
 })
+
+test("an unchanged room read during private typing does not write the journal again", async () => {
+  const { db, disk } = await world()
+  const ada = new Tab(db, disk, "ada", "a", good)
+  await ada.start()
+  await ada.type()
+  await ada.session.send()
+  await ada.session.setMode("manual")
+  await ada.session.pull()
+  const word = await ada.type()
+  let writes = 0
+  ada.diskFails = () => { writes++; return false }
+  await ada.session.pull()
+  expect(writes).toBe(0)
+  await ada.start("manual")
+  expect(ada.session.text()).toContain(word)
+})
