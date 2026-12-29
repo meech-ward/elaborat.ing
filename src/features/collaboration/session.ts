@@ -1,4 +1,5 @@
 import * as Y from "yjs"
+import { undoText } from "../../../shared/live-undo"
 import {
   applyTextChanges,
   changesFromDelta,
@@ -150,6 +151,7 @@ export class LiveSession {
   private readonly sharedListeners = new Set<(event: SharedEvent) => void>()
   /** The newest change of the shared document, until its listeners hear of it. */
   private arrived: TextChange[] = []
+  private restored = false
   private group: string | undefined
 
   private constructor(
@@ -211,13 +213,17 @@ export class LiveSession {
   }
   private use(server: Y.Doc, doc: Y.Doc, known: Omit<KnownRoom, "snapshot">) {
     this.server = server
-    server.getText("source").observe((event) => void (this.arrived = changesFromDelta(event.delta)))
+    server.getText("source").observe((event) => {
+      this.arrived = changesFromDelta(event.delta)
+      this.restored = event.keysChanged.size > 0
+    })
     this.doc = doc
     this.known = known
     this.last = textOf(doc)
     this.look()
     const events: LiveTextEvent[] = []
     doc.getText("source").observe((event, transaction) => {
+      if (event.keysChanged.size && !event.delta.length) return
       const before = this.last,
         text = textOf(doc)
       this.last = text
@@ -397,8 +403,7 @@ export class LiveSession {
   history(direction: "undo" | "redo") {
     this.group = undefined
     this.undo.stopCapturing()
-    if (direction === "undo") this.undo.undo()
-    else this.undo.redo()
+    undoText(this.doc, this.undo, direction)
     return this.text()
   }
   /** Text typed here is not on the server. A private draft that says what the note says is none. */
@@ -701,10 +706,13 @@ export class LiveSession {
     try {
       const { sequence } = await this.remote.push(batch.session, batch.id, batch.update),
         update = decodeBytes(batch.update, LIVE_UPDATE_LIMIT)
+      // The room may have coalesced two concurrent restorations. Read
+      // its actual result even if ours was the next operation in order.
+      this.restored = false
       Y.applyUpdate(this.server, update, LIVE_REMOTE)
       if (this.shown) this.shown = Y.mergeUpdates([this.shown, update])
       this.look()
-      const next = sequence === this.known.sequence + 1
+      const next = !this.restored && sequence === this.known.sequence + 1
       if (next) this.known = { ...this.known, sequence }
       this.share({ sequence: this.known.sequence, own: true })
       this.batch = null

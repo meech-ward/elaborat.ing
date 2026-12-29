@@ -282,6 +282,72 @@ test("half of an emoji is never cut off", async () => {
   expect(ada.text()).toBe("a😁b😀")
 })
 
+test("a place inside deleted text follows another writer's Undo and Redo", async () => {
+  const { open } = await at("AwordB")
+  const ada = await open("ada"),
+    bob = await open("bob")
+  await together(ada, bob)
+  const place = ada.store.anchor(3)
+  bob.store.edit([{ from: 1, to: 5, insert: "" }], { origin: "source" })
+  await together(ada, bob)
+  expect(place.offset()).toBe(1)
+  for (const step of ["undo", "redo", "undo"] as const) {
+    bob.store.history(step)
+    await together(ada, bob)
+    expect(place.offset()).toBe(step === "undo" ? 3 : 1)
+  }
+})
+
+for (const hearFirst of [false, true])
+  test(`undoing overlapping deletions restores the shared letters once, ${hearFirst ? "after a pull" : "while offline"}`, async () => {
+    const { open } = await at("AwordB")
+    const ada = await open("ada"),
+      bob = await open("bob")
+    await together(ada, bob)
+    const place = bob.store.anchor(3)
+    ada.store.edit([{ from: 1, to: 4, insert: "" }], { origin: "source" })
+    bob.store.edit([{ from: 2, to: 5, insert: "" }], { origin: "source" })
+    ada.store.history("undo")
+    if (hearFirst) {
+      await ada.sync()
+      await bob.session.pull()
+    }
+    bob.store.history("undo")
+    await together(ada, bob)
+    expect(ada.text()).toBe("AwordB")
+    expect(place.offset()).toBe(3)
+    // Someone else can still type those exact letters in the same place.
+    ada.type("Aw", "or")
+    bob.type("Aw", "or")
+    await together(ada, bob)
+    expect(ada.text()).toBe("AwororordB")
+  })
+
+for (const mode of ["manual-live", "manual"] as const)
+  test(`sharing a restoration after another editor preserves later typing in ${mode}`, async () => {
+    const { open } = await at("A🙂wordB")
+    const ada = await open("ada"),
+      bob = await open("bob", mode)
+    await together(ada, bob)
+    for (const person of [ada, bob]) {
+      person.store.edit([{ from: 1, to: 7, insert: "" }], { origin: "source" })
+      person.store.history("undo")
+    }
+    await ada.sync()
+    bob.type("A🙂word", "!")
+    await bob.session.pull()
+    expect(ada.text()).toBe("A🙂wordB")
+    expect(bob.session.draft).toBe(true)
+    await bob.session.send(true)
+    await bob.session.pull(true)
+    await together(ada, bob)
+    expect(ada.text()).toBe("A🙂word!B")
+    expect(bob.session.pending).toBe(false)
+    const reader = await open("reader")
+    await reader.sync()
+    expect(reader.text()).toBe(ada.text())
+  })
+
 test("an anchor stays beside the same text", async () => {
   const { open } = await at()
   const ada = await open("ada"),
