@@ -224,7 +224,10 @@ function redo(steps: readonly Step[], from: PMNode, to: PMNode, back: readonly D
   for (let i = 0; i < count; i++) {
     const own = steps[i], mapped = own.map(mapping.slice(count - i));
     const step: Step | null = mapped && made ? withLinkThere(mapped, own, made, docs[i]) : mapped;
-    const dropped = made && own instanceof ReplaceStep ? openingSpaces(made, own.to) : null;
+    // Only the first queued edit can replace the word that left a gap.
+    // Later keystrokes extend that replacement through the mapping below.
+    // Once the writer has edited elsewhere the gap belongs to neither word.
+    const dropped = i === 0 && made && own instanceof ReplaceStep ? openingSpaces(made, own.to) : null;
     made = made && own.apply(made).doc;
     const place = step instanceof ReplaceStep ? step.to : -1;
     const returned = step instanceof ReplaceStep ? back.find(({ last }) => last === i)?.spaces : undefined;
