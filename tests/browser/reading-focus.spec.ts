@@ -126,3 +126,19 @@ test.describe("compact reading", () => {
     await expect(page.getByRole("button")).toHaveCount(count)
   })
 })
+
+test.describe("selected text in compact full screen", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
+
+  test("a pending comment action stays out of full screen", async ({ page }) => {
+    await open(page)
+    const paragraph = preview(page).locator("p").nth(3)
+    await paragraph.click({ clickCount: 3 })
+    await expect(button(page, "Comment")).toBeVisible()
+    await button(page, "Full screen").click()
+    await expect(button(page, "Exit full screen")).toBeVisible()
+    await expect(page.getByRole("button")).toHaveCount(1)
+    await page.keyboard.press("Escape")
+    await expect(button(page, "File actions")).toBeVisible()
+  })
+})

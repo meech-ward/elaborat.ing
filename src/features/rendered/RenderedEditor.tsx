@@ -2229,6 +2229,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     componentError != null || compileError?.text === document.text,
   );
   // Offline, Comment by a selection or heading shows off, and says why.
+  const showCommentActions = active && phone !== "focus";
   const offlineAction = comments?.offline && !comments.canComment ? (selectionAction ?? headingAction) : null;
   // The marker column shows while the note has commented text ("draft" is a new comment's, unmarked).
   const railShown = Boolean(comments?.marks.some((mark) => mark.id !== "draft"));
@@ -2324,7 +2325,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           <LoadingLine label="Loading components" />
         </div>
       ) : null}
-      {active && offlineAction && (
+      {showCommentActions && offlineAction && (
         <CommentActionButton
           disabled
           // It says why there is no button: clicks go through it to the note, and its end stays in view.
@@ -2334,7 +2335,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           Comments need a connection
         </CommentActionButton>
       )}
-      {active && comments?.canComment && selectionAction && (
+      {showCommentActions && comments?.canComment && selectionAction && (
         <CommentActionButton
           attach={comments.attaching}
           compact={selectionAction.compact}
@@ -2350,7 +2351,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           }}
         />
       )}
-      {active && comments?.canComment && headingAction && (
+      {showCommentActions && comments?.canComment && headingAction && (
         <CommentActionButton
           attach={comments.attaching}
           compact={headingAction.compact}
