@@ -134,6 +134,8 @@ export type RenderedEditorProps = {
   onContentHeight?: (height: number) => void;
   /** Space to scroll past floating controls without reducing the viewport. */
   bottomInset?: number;
+  phone?: "reading" | "focus";
+  onReading?: (action: "down" | "up" | "edit") => void;
   /** Small dialogs can allocate less than the editor's usual 320px minimum. */
   minViewportHeight?: number;
   onSave?: () => void;
@@ -381,6 +383,8 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     embeddedAncestors,
     onContentHeight,
     bottomInset = 0,
+    phone,
+    onReading,
     minViewportHeight = 320,
     onSave,
     active = true,
@@ -437,18 +441,18 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   // and what the frame on a port was last sent of them. A frame gets them
   // the moment it has its port, before anything about the note, so the
   // note's first paint is in them whenever its render comes.
-  const presentation = useRef({ appearance, reading, bottomInset });
+  const presentation = useRef({ appearance, reading, bottomInset, phone });
   useLayoutEffect(() => {
-    presentation.current = { appearance, reading, bottomInset };
+    presentation.current = { appearance, reading, bottomInset, phone };
   });
   const presented = useRef<{ port: MessagePort } & typeof presentation.current | null>(null);
   const present = useCallback((port: MessagePort) => {
-    const { appearance, reading, bottomInset } = presentation.current;
+    const { appearance, reading, bottomInset, phone } = presentation.current;
     const sent = presented.current?.port === port ? presented.current : null;
     if (sent?.appearance !== appearance) port.postMessage({ kind: "appearance", session, ...appearance });
-    if (sent?.reading !== reading || sent.bottomInset !== bottomInset)
-      port.postMessage({ kind: "reading-preferences", session, preferences: reading, bottomInset });
-    presented.current = { port, appearance, reading, bottomInset };
+    if (sent?.reading !== reading || sent.bottomInset !== bottomInset || sent.phone !== phone)
+      port.postMessage({ kind: "reading-preferences", session, preferences: reading, bottomInset, phone });
+    presented.current = { port, appearance, reading, bottomInset, phone };
   }, [session]);
   // The frame's document: the sandbox domain's page, or the `srcdoc`. Each
   // loads once and every render arrives on its port (sent again when the
@@ -933,7 +937,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   useEffect(() => {
     const port = portRef.current;
     if (port) present(port);
-  }, [appearance, reading, bottomInset, readyTick, present]);
+  }, [appearance, reading, bottomInset, phone, readyTick, present]);
 
   // The note's image pixels as of the latest render, whose sizes a whole
   // render carries (below).
@@ -1373,7 +1377,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   // another, and the handler stays the same across renders.
   const handlerProps = {
     document, exposed, componentEnvironment, allowedResourcePaths, availableResourcePaths, documentId, documentPath, externalFrame,
-    onActivity, onContentHeight, onEditResource, onError, onHistory, onInsertImage, onPatch, onPendingChange,
+    onActivity, onReading, onContentHeight, onEditResource, onError, onHistory, onInsertImage, onPatch, onPendingChange,
     onPendingChangeProp, onReadImage, onShown, rejectPendingDraft, readOnly: readOnly || !currentProjectionReady, currentPresentationRevision, resources,
   };
   const latest = useRef(handlerProps);
@@ -1384,7 +1388,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     const onMessage = (event: MessageEvent) => {
       const {
         document, exposed, componentEnvironment, allowedResourcePaths, availableResourcePaths, documentId, documentPath, externalFrame,
-        onActivity, onContentHeight, onEditResource, onError, onHistory, onInsertImage, onPatch, onPendingChange,
+        onActivity, onReading, onContentHeight, onEditResource, onError, onHistory, onInsertImage, onPatch, onPendingChange,
         onPendingChangeProp, onReadImage, onShown, rejectPendingDraft, currentPresentationRevision, resources,
       } = latest.current;
       // Undo and redo step through Source's own history, not a place in the
@@ -1606,7 +1610,8 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         return;
       }
       if (message.kind === "activity") {
-        onActivity?.(message.press);
+        if (message.reading) onReading?.(message.reading);
+        else onActivity?.(message.press);
         return;
       }
       if (message.kind === "place") {
@@ -2224,6 +2229,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     componentError != null || compileError?.text === document.text,
   );
   // Offline, Comment by a selection or heading shows off, and says why.
+  const showCommentActions = active && phone !== "focus";
   const offlineAction = comments?.offline && !comments.canComment ? (selectionAction ?? headingAction) : null;
   // The marker column shows while the note has commented text ("draft" is a new comment's, unmarked).
   const railShown = Boolean(comments?.marks.some((mark) => mark.id !== "draft"));
@@ -2319,7 +2325,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           <LoadingLine label="Loading components" />
         </div>
       ) : null}
-      {active && offlineAction && (
+      {showCommentActions && offlineAction && (
         <CommentActionButton
           disabled
           // It says why there is no button: clicks go through it to the note, and its end stays in view.
@@ -2329,7 +2335,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           Comments need a connection
         </CommentActionButton>
       )}
-      {active && comments?.canComment && selectionAction && (
+      {showCommentActions && comments?.canComment && selectionAction && (
         <CommentActionButton
           attach={comments.attaching}
           compact={selectionAction.compact}
@@ -2345,7 +2351,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           }}
         />
       )}
-      {active && comments?.canComment && headingAction && (
+      {showCommentActions && comments?.canComment && headingAction && (
         <CommentActionButton
           attach={comments.attaching}
           compact={headingAction.compact}

@@ -369,3 +369,48 @@ html[data-native-chrome="1"] .wb-app[data-compact="true"][data-focus="true"],
 .wb-app[data-compact="true"][data-focus="true"] .touch-source [aria-label="Source tools"] {
   padding-top: env(safe-area-inset-top);
 }
+
+/* Float the phone header over the scrolling document. Its initial clearance
+   lives inside the document, so hiding the bar never resizes the reader. */
+.wb-app[data-phone] .wb-session:is([data-reading], :has(.wb-source-stage:not([hidden]) .touch-source)) { padding-top: 0; }
+.wb-app[data-phone] .wb-session .cm-scroller { scroll-padding-top: 68px; }
+.wb-app[data-phone] .wb-session :is(.cm-content, .cm-gutter) { padding-top: 68px; }
+.wb-app[data-phone] [data-slot="phone-header"] {
+  padding: 10px 56px 10px 10px;
+  gap: 4px;
+  background: linear-gradient(var(--panel), color-mix(in srgb, var(--panel) 92%, transparent) 85%, transparent);
+}
+.wb-app[data-phone] [data-slot="phone-header"] > div:last-child { gap: 4px; }
+.wb-phone-focus {
+  position: absolute;
+  z-index: 35;
+  top: calc(10px + env(safe-area-inset-top));
+  right: calc(10px + env(safe-area-inset-right));
+}
+/* Leave the save state readable even with all five file buttons present. */
+.wb-app[data-phone] [data-slot="phone-header"] [role="status"] {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 359px) {
+  .wb-app[data-phone] [data-slot="phone-header"] { padding-inline: 4px 48px; gap: 2px; }
+  .wb-phone-focus { right: calc(4px + env(safe-area-inset-right)); }
+}
+.wb-app[data-phone] .touch-source [aria-label="Source tools"],
+.wb-app[data-phone] .touch-source [aria-label="Source tools"] + .shrink-0 {
+  order: 1;
+  overflow-x: auto;
+}
+/* The canvas reads its visible rectangle from this element. Keep it
+   measurable so entering Focus cannot move the scene or trigger Fit. */
+.wb-app[data-phone][data-focus="true"] [data-slot="canvas-controls"] { visibility: hidden; }
+.wb-app[data-reading-down] :is([data-slot="phone-header"], .wb-phone-focus),
+.wb-app[data-phone][data-focus="true"] :is(
+  [data-slot="canvas-comments"],
+  .layer-ui__wrapper, [aria-label="Source tools"], [aria-label="Source tools"] + .shrink-0,
+  .rendered-comment-rail,
+  input[type="file"], [data-slot="comment-marker"], [data-slot="selected-element-comment"]
+) { display: none; }
+@media (prefers-reduced-transparency: reduce) {
+  .wb-app[data-phone] [data-slot="phone-header"] { background: var(--panel); }
+}
