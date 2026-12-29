@@ -681,6 +681,9 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   // An edit came while the note's components were prepared again: the frame
   // sends it again then, unless the note has changed by that time.
   const leftUnanswered = useRef(false);
+  // An edit of a field that came just then. The page hears it once the same
+  // note shows again: only for a newer one does the frame see to it itself.
+  const leftField = useRef<{ port: MessagePort; edit: Extract<ChildMessage, { draftId?: number }> } | null>(null);
   const [readyTick, setReadyTick] = useState(0);
   // Frame modules sent to the frame since it last said ready: it asks for
   // each once, and again only after a failed load.
@@ -1344,6 +1347,16 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     });
   }, [exposed, readOnly, componentPending, componentFailure, approvedEnvironmentKey, readyTick, renderRequests, session, retainedSavedBuiltinPresentation, presentationScope, approvedPreparingPresentation, currentProjectionReady, displayReadOnly, preparing]);
 
+  // After the frame was given the note with its components made again, or when
+  // they cannot be made, where the edit is refused as any other.
+  useEffect(() => {
+    const left = leftField.current, shown = authority.current;
+    if (!left || !(shown || componentFailure)) return;
+    leftField.current = null;
+    if (left.port === portRef.current && (!shown || shown.revision === left.edit.revision))
+      left.port.dispatchEvent(new MessageEvent("message", { data: left.edit }));
+  }, [exposed, componentFailure]);
+
   // The paths the note may embed, once the frame has a render (it takes
   // them only after one), and again only when they change.
   useEffect(() => {
@@ -1815,7 +1828,12 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         }
         const parsed = childMessageSchema.safeParse(event.data);
         const stale = checked.error.startsWith("Rejected stale frame message");
-        if (stale && parsed.success && parsed.data.session === session && comesAgain(parsed.data)) return;
+        if (stale && parsed.success && parsed.data.session === session && "draftId" in parsed.data) {
+          const edit = parsed.data, again = comesAgain(edit);
+          const waits = !authority.current && (again || currentPresentationRevision === edit.revision);
+          if (waits) leftField.current = { port, edit };
+          if (waits || again) return;
+        }
         // A rejected rendered transaction resets the frame to the current document.
         const resetFrame = (answersPaste?: boolean) => {
           const current = authority.current;

@@ -2779,11 +2779,12 @@ component or a code block is on its way, the frame holds the edits of the note's
 own text (`busy` in `src/preview/fluidEditor.ts`), and maps them onto the note
 that comes back. After an edit in a field, a note that holds code prepares its
 components again, and the page takes no edit until it has. One sent just then is
-left unanswered, and the frame sends it again if the note is still the same
-(`again` in `protocol.ts`); a task ticked then is ticked after. A save alone
-prepares nothing. A component's text on more than one line is written only as the
-note still parses, with the tags on their own lines when it takes that, and a
-line break left at its end is dropped.
+left unanswered. If the note is still the same after that, the frame sends an
+edit of the note's own text again (`again` in `protocol.ts`), and the page takes
+up one of a field itself (`leftField` in `RenderedEditor.tsx`); a task ticked
+then is ticked after. A save alone prepares nothing. A component's text on more
+than one line is written only as the note still parses, with the tags on their
+own lines when it takes that, and a line break left at its end is dropped.
 
 **Decision: a code block's editor opens at the first key and has a way out.** A
 letter or paste after a click in the code shown opens the editor at the click;
