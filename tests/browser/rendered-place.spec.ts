@@ -119,6 +119,34 @@ async function enableSourceTyping(page: Page) {
 }
 
 function journeys() {
+  test("reading past an old caret keeps the visible passage when switching views", async ({ page }) => {
+    const { fake, id } = await openNote(page)
+    await caretInRendered(page, 1, 3)
+    await page.keyboard.type("X")
+    await expect(paragraph(page, 1)).toHaveText(line(1).replace("Par", "ParX"))
+    await paragraph(page, 35).evaluate(el => el.scrollIntoView({ block: "start" }))
+    await expect.poll(() => firstParagraphInFrame(page)).toBeGreaterThan(30)
+    const visible = await firstParagraphInFrame(page)
+    await showView(page, "Source")
+    await expect.poll(() => sourceShows(page, `Paragraph ${visible} of`)).toBe(true)
+    await showView(page, "Rendered")
+    await expect.poll(() => inFrameView(paragraph(page, visible))).toBe(true)
+    await expect(paragraph(page, 1)).not.toBeInViewport()
+    expect(await savedText(page, fake, id)).toBe(NOTE.replace("Par", "ParX"))
+  })
+
+  test("reading past an old source selection shows the new paragraph in Rendered", async ({ page }) => {
+    await openNote(page)
+    await showView(page, "Source")
+    await caretInSource(page, 2, 4)
+    await page.keyboard.press("Shift+ArrowRight")
+    await scrollSource(page, async () => (await firstParagraphInSource(page)) > 28)
+    const visible = await firstParagraphInSource(page)
+    await showView(page, "Rendered")
+    await expect.poll(() => inFrameView(paragraph(page, visible))).toBe(true)
+    await expect(paragraph(page, 2)).not.toBeInViewport()
+  })
+
   test("the caret in Rendered is where Source opens and explicit touch editing uses it", async ({ page }) => {
     const { fake, id } = await openNote(page)
     await caretInRendered(page, 45, "Paragraph ".length)
@@ -284,5 +312,36 @@ test.describe("on a phone", () => {
     await page.goto(page.url().replace(/[^/]+$/, "links.md"))
     await follow(page, "part 30")
     await expect(noteIn(page, "notes/parts.mdx").getByRole("heading", { name: "Part 30, in words" })).toBeInViewport({ timeout: 15_000 })
+  })
+})
+
+test.describe("direct source editing on the mobile web", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: false })
+
+  test("a single tap starts writing at the tapped character and Done dismisses the keyboard", async ({ page }) => {
+    const { fake, id } = await openNote(page)
+    await showView(page, "Source")
+    const source = sourceEditor(page).locator(".cm-content")
+    await sourceLine(page, 2).tap({ position: { x: 1, y: 6 } })
+    await expect(source).toHaveAttribute("contenteditable", "true")
+    await expect(source).toBeFocused()
+    await page.keyboard.type("Here ")
+    await expect(source).toContainText("Here Paragraph 2")
+    await page.getByRole("button", { name: "Done editing", exact: true }).tap()
+    await expect(source).not.toBeFocused()
+    await expect(source).toHaveAttribute("contenteditable", "false")
+    await page.getByRole("button", { name: "Save, unsaved changes", exact: true }).tap()
+    await expect.poll(() => fake.server.content(id, PATH)).toBe(NOTE.replace("Paragraph 2 ", "Here Paragraph 2 "))
+  })
+
+  test("a cancelled touch scroll never opens the keyboard", async ({ page }) => {
+    await openNote(page)
+    await showView(page, "Source")
+    const target = sourceLine(page, 1)
+    await target.dispatchEvent("pointerdown", { pointerType: "touch", pointerId: 1, isPrimary: true })
+    await target.dispatchEvent("pointercancel", { pointerType: "touch", pointerId: 1, isPrimary: true })
+    await sourceEditor(page).locator(".cm-scroller").evaluate(node => { node.scrollTop = 600 })
+    await expect(sourceEditor(page).locator(".cm-content")).toHaveAttribute("contenteditable", "false")
+    await expect(page.getByRole("button", { name: "Done editing" })).toHaveCount(0)
   })
 })

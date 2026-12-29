@@ -82,6 +82,18 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
     return true
   }
 
+  // Keep the keyboard request inside the tap, including on browsers that
+  // require a user gesture. A reveal or a cancelled scroll never goes here.
+  function startEditing(editor: EditorView, anchor?: number) {
+    if (current.current.readOnly) return
+    setEditing(true)
+    editor.dispatch({
+      effects: editable.current.reconfigure([EditorState.readOnly.of(false), EditorView.editable.of(true)]),
+      ...(anchor === undefined ? {} : { selection: { anchor } }),
+    })
+    editor.focus()
+  }
+
   useLayoutEffect(() => {
     if (!host.current) return
     const sync = (selection?: SourceSelection) => {
@@ -121,9 +133,16 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
           indentWithTab, ...defaultKeymap,
         ]),
         EditorView.domEventHandlers({
-          click(event) {
+          click(event, editor) {
             const id = event.target instanceof Element ? event.target.closest("[data-source-thread]")?.getAttribute("data-source-thread") : null
-            if (id && id !== DRAFT_MARK) current.current.comments?.onOpen(id, false)
+            if (id && id !== DRAFT_MARK) {
+              current.current.comments?.onOpen(id, false)
+              return
+            }
+            if (!editor.state.readOnly || current.current.readOnly || document.documentElement.dataset.nativeChrome === "1") return
+            if (!(event.target instanceof Element && event.target.closest(".cm-line")) || event.button !== 0 || event.shiftKey) return
+            const anchor = editor.posAtCoords({ x: event.clientX, y: event.clientY })
+            if (anchor !== null) startEditing(editor, anchor)
           },
           keydown(event) {
             used.current = true
@@ -172,11 +191,8 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
       if (focus) {
         // Revealing a comment is still reading. Only explicit editor focus
         // or Edit source enables input and summons the phone keyboard.
-        if (edit && !current.current.readOnly) {
-          setEditing(true)
-          editor.dispatch({ effects: editable.current.reconfigure([EditorState.readOnly.of(false), EditorView.editable.of(true)]) })
-        }
-        editor.focus()
+        if (edit && !current.current.readOnly) startEditing(editor)
+        else editor.focus()
       }
     }
     const detach = handoff.attachSurface({
@@ -185,7 +201,9 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
       place() {
         if (!used.current) return null
         const source = handoff.buffer.getValue()
-        if (!editor.state.readOnly) return { selection: { anchor: sourceOffset(source, editor.state.selection.main.anchor), head: sourceOffset(source, editor.state.selection.main.head) } }
+        const caret = editor.state.readOnly ? null : editor.coordsAtPos(editor.state.selection.main.head)
+        const box = editor.scrollDOM.getBoundingClientRect()
+        if (caret && caret.bottom > box.top && caret.top < box.bottom) return { selection: { anchor: sourceOffset(source, editor.state.selection.main.anchor), head: sourceOffset(source, editor.state.selection.main.head) } }
         let first = editor.lineBlockAtHeight(Math.max(0, editor.scrollDOM.scrollTop - editor.documentPadding.top))
         while ((first.top + editor.documentPadding.top < editor.scrollDOM.scrollTop || !editor.state.sliceDoc(first.from, first.to).trim()) && first.to < editor.state.doc.length) first = editor.lineBlockAt(first.to + 1)
         return { top: sourceOffset(source, first.from) }
@@ -260,9 +278,7 @@ export function TouchSourceEditor(props: SourceEditorProps & { handoff: SourceHa
       editor.contentDOM.blur()
       queueMicrotask(() => setEditing(false))
     } else {
-      setEditing(true)
-      editor.dispatch({ effects: editable.current.reconfigure([EditorState.readOnly.of(false), EditorView.editable.of(true)]) })
-      editor.focus()
+      startEditing(editor)
     }
   }
   return <div hidden={!visible} className="touch-source flex h-full min-h-0 flex-col" data-editing={editing}>

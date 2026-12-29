@@ -630,10 +630,12 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
       },
       place() {
         const selection = editor.getSelection();
-        if (usedRef.current.text && selection)
+        // Once the writer has scrolled away from the caret, follow what they are reading.
+        const ranges = editor.getVisibleRanges();
+        if (usedRef.current.text && selection && ranges.some((range) => range.containsPosition(selection.getPosition())))
           return { selection: { anchor: offsetAt(model, selection.getSelectionStart()), head: offsetAt(model, selection.getPosition()) } };
         // The first line wholly in view.
-        const shown = editor.getVisibleRanges()[0];
+        const shown = ranges[0];
         return usedRef.current.scroll && shown ? { top: offsetAt(model, shown.getStartPosition()) } : null;
       },
       showPlace(place) {

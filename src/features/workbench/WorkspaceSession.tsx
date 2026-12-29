@@ -938,6 +938,7 @@ export function WorkspaceSession({
 
   // A link clicked in the rendered note: a project file opens in a tab, a web
   // page in a new browser tab, which in a chat's panel the chat opens.
+  const returningFromLink = useRef(false);
   const handleOpenLink = useCallback(
     (href: string) => {
       const link = resolveNoteLink(href, initial.path);
@@ -951,11 +952,33 @@ export function WorkspaceSession({
       if (href.startsWith("#")) say(`There's no heading ${href} in this note.`);
       if (link.kind !== "file") return;
       const file = openedFile(href, initial.path, (path) => workspacePaths.includes(path));
-      if (file) openPath(file.path, linkedId(href));
-      else say(`There's no ${link.path} in this project.`);
+      if (file) {
+        returningFromLink.current = active && file.path !== initial.path && shownView.current !== "source";
+        openPath(file.path, linkedId(href));
+      } else say(`There's no ${link.path} in this project.`);
     },
     [initial.path, workspacePaths, openPath, active, onNotice],
   );
+
+  // When returning from an internal link, ask the visible editor for its
+  // current caret. Its positions may have moved while the tab was hidden.
+  useEffect(() => {
+    if (!active || !returningFromLink.current) return;
+    returningFromLink.current = false;
+    if (view === "source" || (linked && !goneTo.has(linked))) return;
+    let cancelled = false;
+    const cancel = () => { cancelled = true; };
+    window.addEventListener("pointerdown", cancel, true);
+    window.addEventListener("keydown", cancel, true);
+    void renderedApi.current?.place().then((place) => {
+      if (!cancelled && place && "selection" in place) setRenderedPlace(place);
+    });
+    return () => {
+      cancel();
+      window.removeEventListener("pointerdown", cancel, true);
+      window.removeEventListener("keydown", cancel, true);
+    };
+  }, [active, linked, view]);
 
   // A link to a heading of this note goes there in each view, as a view switch goes to the person's place.
   const goToHeading = useEffectEvent((offsetOf: typeof headingOffset, id: string) => {
