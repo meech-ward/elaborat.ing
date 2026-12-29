@@ -157,26 +157,19 @@ test("an older version is restored on a third device", async ({ browser }) => {
     c = await Device.open(browser, ann, note, "Source")
   await Promise.all([anns.on(Date.now() + 5_000, 600), bens.on(Date.now() + 5_000, 600)])
   await same(note, [a, b, c], [...anns.words(), ...bens.words()])
-  /** Through the history in the app, as often as it asks to open it again. */
+  /** Through the history in the app, opened once. */
   const restore = async (version: number) => {
-    for (let tries = 1; ; tries++) {
-      await c.page.getByRole("button", { name: "File actions", exact: true }).click()
-      await c.page.getByRole("menuitem", { name: "Version history", exact: true }).click()
-      const dialog = c.page.getByRole("dialog", { name: "Version history" }),
-        row = dialog.locator("summary").filter({ hasText: new RegExp(`^Version ${version}\\b`) })
-      await row.click()
-      const button = dialog.getByRole("button", { name: `Restore version ${version}`, exact: true })
-      await expect(button).toBeVisible()
-      const enabled = await button.isEnabled()
-      if (enabled) await button.click()
-      await sleep(1_500)
-      const said = (await dialog.getByRole("status").allInnerTexts()).join(" | ")
-      say(`Restore version ${version}, try ${tries}`, enabled ? said : `the button is off: ${said}`)
-      await c.page.keyboard.press("Escape")
-      await expect(dialog).toBeHidden()
-      if (/saved on this device/.test(said) || tries === 6) return Date.now()
-      await sleep(1_000)
-    }
+    await c.page.getByRole("button", { name: "File actions", exact: true }).click()
+    await c.page.getByRole("menuitem", { name: "Version history", exact: true }).click()
+    const dialog = c.page.getByRole("dialog", { name: "Version history" })
+    await dialog.locator("summary").filter({ hasText: new RegExp(`^Version ${version}\\b`) }).click()
+    await dialog.getByRole("button", { name: `Restore version ${version}`, exact: true }).click()
+    await expect(dialog.getByRole("status").filter({ hasText: `Version ${version} is restored for everyone.` })).toBeVisible({ timeout: 30_000 })
+    const at = Date.now()
+    await expect(dialog.locator("summary").filter({ hasText: `Restored version ${version}` }).first(), "the list shows it without being opened again").toBeVisible({ timeout: 15_000 })
+    await c.page.keyboard.press("Escape")
+    await expect(dialog).toBeHidden()
+    return at
   }
   const before = (await file(note))!
   await restore(1)

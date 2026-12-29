@@ -20,9 +20,12 @@ version check they always had.
 | The note editor on live text, in Source, Split, Rendered and embedded notes | Built and tested in the browser against the stand-in server. Used only where live editing is on |
 | What people see: how the note is saved and the choice of it, who is here, what changed since they last looked, what stops them | Built and tested in the browser against the stand-in server. Shown only where live editing is on. See [What people see](#what-people-see) |
 | Images, Format, copies, exports, downloads, moves, the assistant, and text left on a device, on live text | Built and tested against the stand-in server |
+| Restore in the version history, and Revert of an agent's change, while people type | Built and tested in the browser against the stand-in server. See [Bringing back older text](#bringing-back-older-text) |
 
 While live editing is off, every note is edited as before: drafts stay on the
-device until Save. The app asks once per project, and does nothing else.
+device until Save. The app asks once per project, and does nothing else. The first
+note that opens asks, or the agents' changes, when they show a changed note before
+one was opened.
 
 ## The database
 
@@ -213,9 +216,12 @@ suggestions and versions is in `_shared/liveReviews.ts`. It has these actions:
 since, nothing is accepted and the answer is the error `review`. If one of the
 suggestions has no place in the newest text any more, it is `passage`. `revert`
 keeps what others wrote since, and is `passage` too when the text it would undo
-was changed again.
+was changed again. `restore` is `changed` when people typed on in that version
+since it was listed. Both answer `same` when the note has that text already, and
+start a room when the note has none.
 
-In an archived project `open` shows what was saved last and takes nothing in.
+In an archived project `open` shows what was saved last and takes nothing in, and
+`restore` and `revert` answer `archived`.
 When others keep changing the note first, a request tries six times with a short
 random wait between, and then answers `busy`.
 
@@ -493,6 +499,40 @@ then says who is writing and opens the list of changes.
 `tests/browser/live-modes.spec.ts` checks all of this with a second person and an
 agent.
 
+## Bringing back older text
+
+**Restore** in the version history and **Revert** of an agent's change are done by
+the function (`restore`, `revert`) for every note of a project where live editing is
+on, whether the note is open here or not (`bringBack.ts`). It works on the text as
+it is by then, so nobody has to stop typing, and it does not matter how many
+versions came since the list was loaded. Everything else is an ordinary save from
+this device, as before: drawings, diagrams, pictures, notes that are not live, and
+an agent's change that made, moved or deleted a file.
+
+- **Once.** Pressed again while it runs, it is the same request. After a request
+  that got no answer the list says that it is not certain. Pressed again there, it
+  is still the same request, and happens once.
+- **For everyone** it is one change in the text they have open, and a version of
+  its own. The list shows that version without being opened again, and what was
+  pressed stays where it is on the screen (`src/lib/onScreen.ts`). The sentence
+  that says what happened comes onto the screen with it.
+- **What the person typed.** In Live it is sent first, so it is in the version
+  before the restored one. A private draft stays private, on top of the restored
+  text, and the list says so. Whoever takes in changes by hand sees a restored
+  version at once, because they asked for it. An undone change waits with what
+  waits for them already. A draft from before the note was live goes into it when
+  the note is opened. Until then Revert is off and says so.
+- **Undo** in the note does not take a restore back. The version before it is in
+  the list, and can be restored.
+- **What is refused** is one sentence beside the button: offline, no right to
+  change the note, an archived project, a full one, a note that changes too quickly,
+  and text that is there already. When people typed on in a version since the list
+  was loaded, nothing is restored: the list shows the version with its newer text,
+  to look at first. Revert is refused only when someone changed the same text since.
+
+`tests/browser/live-history.spec.ts` checks this with someone who types all the
+while, on a desktop's and a phone's width.
+
 ## Suggesting in a live note
 
 `useLiveReview.ts` opens the note's review once its text is live, with code of
@@ -573,6 +613,7 @@ An agent has no tool for suggestions, so it comments and edits. `accept` in the
 | `liveView.ts` | What one rendered view shows, which can be behind the text, and where its edits go in the text as it is. Why it can be behind is in [Rendered editing](architecture.md#rendered-editing) |
 | `kept.ts` | A passage that others changed too: where the person's own words belong now |
 | `decisions.ts` | Restore a version, or undo one, once however often the request is sent |
+| `bringBack.ts` | The same for the version history and the agents' changes: whether the notes are live, one request however often it is pressed, and what is said. Without Yjs until a button is pressed |
 
 Suggestions are in `src/features/suggestions/`:
 
@@ -589,7 +630,7 @@ Accept and Decline survive a reload, a closed tab and being offline. Before one 
 sent again the server is asked what was decided, so it happens once. If the
 suggestion has other words by then, or someone decided it the other way, the
 choice is dropped and the person is told. Restoring a version is not kept over a
-reload.
+reload: the list then shows whether it happened.
 
 When someone changes words beside or inside a suggestion that is then accepted,
 their suggestion becomes a change of the text with the accepted words in it. If it
@@ -688,6 +729,8 @@ switch, roles, moves, deletes and embedded notes. `LIVE_SECONDS=60` makes two pe
 type for a minute. `tests/browser/live-notes.spec.ts` checks that a note asks once
 and does nothing else while live editing is off, that a save beside someone who
 types live keeps both, and what the version history shows of a live note.
+`tests/browser/live-history.spec.ts` restores versions and undoes agents' changes
+while someone types.
 
 `tests/browser/live-rendered.spec.ts` plays the rendered view on its own, in
 Chromium and Firefox, with someone else changing its text. `LIVE_LETTERS=299` and

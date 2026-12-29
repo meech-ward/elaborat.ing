@@ -6,6 +6,7 @@ import { accountClient } from "@/lib/supabase/client"
 import type { LiveBinding, LiveLooking, LiveShown, LiveState, LiveTextStore, LiveTextView } from "./binding"
 import { Changes } from "./changes"
 import { LiveConnection, type LiveStatus } from "./connection"
+import { decideLive } from "./decisions"
 import { holdsText, liveDatabase, type LiveJournal, type SyncMode } from "./journal"
 import { LiveStore } from "./liveStore"
 import { LiveView } from "./liveView"
@@ -26,6 +27,10 @@ const HERE_EVERY = 30_000
 const ASK_EVERY = 5_000
 /** It shows someone as writing for 8 seconds after it was told so. */
 const WRITING_EVERY = 5_000
+
+/** Brings a version back or undoes an agent's, in a note that is open here or not (`bringBack.ts`). */
+export const decide = (scope: string, projectId: string, fileId: string, action: "restore" | "revert", version: number, id: string) =>
+  decideLive(new SupabaseLiveRemote(accountClient(accountOf(scope)), projectId, fileId), action, version, undefined, id)
 
 /** For one rendered view, starting from the document it has on screen. It listens while it has subscribers. */
 export const viewOf = (text: LiveTextStore, document: DocumentSnapshot): LiveTextView => new LiveView(text, document)

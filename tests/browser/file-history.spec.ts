@@ -145,7 +145,7 @@ test("UTC days show a combined diff and expand every save with its author and ti
   await expect(page.getByRole("button", { name: "File actions", exact: true })).toBeFocused()
 })
 
-test("restoring an individual save creates a new revision-checked save and keeps the originals", { tag: "@mobile-parity" }, async ({ page }) => {
+test("restoring an individual save creates a new revision-checked save and keeps the originals", { tag: ["@mobile-parity", "@ordinary-editor"] }, async ({ page }) => {
   const { fake, id, rows, original, revision } = await openProject(page)
   const dialog = await openHistory(page)
   await expand(version(dialog, 3))
@@ -218,7 +218,7 @@ test("an unsaved draft blocks restore and keeps the draft", { tag: "@ordinary-ed
   await expect(page.locator(".monaco-editor:visible .view-lines").first()).toContainText("Unsaved local text")
 })
 
-test("a server edit after history opens conflicts instead of being overwritten by restore", async ({ page, appErrors }) => {
+test("a server edit after history opens conflicts instead of being overwritten by restore", { tag: "@ordinary-editor" }, async ({ page, appErrors }) => {
   appErrors.expect("was changed on another device too, so its sync stopped.")
   appErrors.expect("Changed in two places: choose which version to keep")
   const { fake, id, revision } = await openProject(page)
@@ -237,7 +237,7 @@ test("a server edit after history opens conflicts instead of being overwritten b
   expect(fake.server.projects.get(id)!.files.get(PATH)!.version).toBe(revision + 1)
 })
 
-test("a note edited live says what was typed, what an agent wrote and why numbers are missing, and how to restore after it changed", async ({ page }) => {
+test("a note edited live says what was typed, what an agent wrote and why numbers are missing, and how to restore after it changed", { tag: "@ordinary-editor" }, async ({ page }) => {
   const { fake, id, rows } = await openProject(page)
   Object.assign(rows[3], { origin: "automatic", started_at: "2026-11-12T23:52:00.000Z", first_version: 4 })
   Object.assign(rows[2], { origin: "save" })

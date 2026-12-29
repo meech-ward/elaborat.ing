@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { liveIsOn, liveKnown, rememberLive } from "./enabled"
+import { liveIsOn, liveKnown, onLiveKnown, rememberLive } from "./enabled"
 
 function device() {
   const kept = new Map<string, string>()
@@ -58,4 +58,16 @@ test("without an answer the next note asks again", async () => {
   expect(await liveIsOn(project, () => Promise.reject(new Error("offline")), storage).catch(() => "no answer")).toBe("no answer")
   expect(liveKnown(project, storage)).toBeNull()
   expect(await liveIsOn(project, async () => true, storage)).toBe(true)
+})
+
+test("what shows it hears of every answer, until it is gone", async () => {
+  const storage = device(),
+    project = scope(),
+    heard: (boolean | null)[] = [],
+    stop = onLiveKnown(() => heard.push(liveKnown(project, storage)))
+  await liveIsOn(project, async () => true, storage)
+  rememberLive(project, false, storage)
+  stop()
+  rememberLive(project, true, storage)
+  expect(heard).toEqual([true, false])
 })
