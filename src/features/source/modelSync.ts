@@ -30,6 +30,7 @@ export function createModelDocumentSync(initial: ModelDocumentState) {
   const pending: string[] = []
   let replacing = false
   return {
+    get replacing() { return replacing },
     emitted(text: string) {
       if (!replacing) pending.push(text)
     },
