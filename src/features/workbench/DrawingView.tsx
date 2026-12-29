@@ -31,6 +31,7 @@ import { readProjectView, writeProjectView } from "./projectViews";
 import { ARRIVAL_WAIT_MS, ARRIVING_REVISION, type TabFile } from "./tabs";
 import { useCanvasPresentation, useCanvasTheme } from "./viewTheme";
 import { FileHeader } from "./FileHeader";
+import { recordFileSave } from "./nativeChrome";
 import { isStaleCleanDraft } from "./draftPersistence";
 import { useCanvasStage } from "./canvasStage";
 import { canvasViewFrom, useCanvasViews, type CanvasView } from "./canvasViews";
@@ -346,6 +347,7 @@ export function DrawingView({
       setConflict(null);
       setChangedElsewhere(null);
       setPersistenceFailure(null);
+      recordFileSave(path)
       setNotice(`Saved ${path}.`);
     } catch (error) {
       if (error instanceof LocalConflictError) {

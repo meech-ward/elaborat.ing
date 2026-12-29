@@ -28,7 +28,8 @@
 .rv-edit-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .rv-edit-heading strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rv-edit-heading button { min-height: 44px; min-width: 44px; }
-.rv-editor textarea { font: 16px/1.6 var(--font-mono, monospace); flex: 1; min-height: 0; resize: none; }
+.rv-input { flex: 1; min-height: 0; }
+.rv-source { height: 100%; }
 .rv-editor p { font-size: 14px; }
 .rv-problem { position: absolute; z-index: 3; inset: 80px 20px auto; padding: 12px; background: var(--panel); }
 .rv-surface {

@@ -389,6 +389,27 @@ export class ProjectLibrary {
     await this.loading
   }
 
+  /** Measure only on request. Blob sizes are available without decoding
+   * image data. The result describes saved content, drafts and cached
+   * images on this device, not the remote transfer size or database cost. */
+  async offlineContents(projectId: string) {
+    const { files, assets } = await this.db.transaction(this.partition, "readonly", async tx => ({
+      files: await tx.listFiles(projectId),
+      assets: await tx.listAssets(projectId),
+    }))
+    const utf8 = new TextEncoder()
+    let bytes = assets.reduce((sum, image) => sum + image.bytes.size + (image.preview?.size ?? 0), 0)
+    let drafts = 0
+    for (const file of files) {
+      if (file.content !== null) bytes += utf8.encode(file.content).byteLength
+      if (file.draft) {
+        bytes += utf8.encode(file.draft.content).byteLength
+        drafts++
+      }
+    }
+    return { bytes, drafts, images: assets.length }
+  }
+
   /** Explicit complete-package actions wait for every file and verified image. */
   async openComplete(projectId: string): Promise<boolean> {
     if (!await this.open(projectId)) return false

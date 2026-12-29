@@ -61,9 +61,13 @@ final class CanvasPalette: UIView {
     add(Tool("freedraw", "Draw", "pencil.tip"), to: tools)
     add(Tool("extras", "More tools", "ellipsis"), to: tools).showsMenuAsPrimaryAction = true
     let fit = add(Tool("fit", "Fit drawing", "viewfinder"), to: tools)
-    fit.accessibilityCustomActions = [("Zoom in", "zoom-in"), ("Zoom out", "zoom-out"), ("Reset zoom", "zoom-reset")].map { label, command in
-      UIAccessibilityCustomAction(name: label) { [weak self] _ in self?.tap(command); return self != nil }
-    }
+    fit.accessibilityCustomActions = [("Zoom in", "zoom-in"), ("Zoom out", "zoom-out"), ("Reset zoom", "zoom-reset")]
+      .map { label, command in
+        UIAccessibilityCustomAction(name: label) { [weak self] _ in
+          self?.tap(command)
+          return self != nil
+        }
+      }
     add(Tool("undo", "Undo", "arrow.uturn.backward"), to: history)
     add(Tool("redo", "Redo", "arrow.uturn.forward"), to: history)
     add(Tool("style", "Style", "paintpalette"), to: selection)
@@ -96,14 +100,18 @@ final class CanvasPalette: UIView {
   private func tap(_ id: String) {
     guard let state else { return }
     if id == "style" {
-      let sheet = UIHostingController(rootView: ObjectStyle(types: state.types) { [weak self] property, value in
-        self?.send?(state, property, value)
-      })
+      let sheet = UIHostingController(
+        rootView: ObjectStyle(types: state.types) { [weak self] property, value in
+          self?.send?(state, property, value)
+        }
+      )
       sheet.modalPresentationStyle = .formSheet
       sheet.sheetPresentationController?.detents = [.medium(), .large()]
       presentStyle?(sheet)
     }
-    else { send?(state, id == "shape" ? shape.id : id, nil) }
+    else {
+      send?(state, id == "shape" ? shape.id : id, nil)
+    }
   }
 
   private func choose(_ tool: Tool) {
@@ -116,13 +124,18 @@ final class CanvasPalette: UIView {
 
   private func menu(_ items: [Tool]) -> UIMenu {
     let scope = state?.scope
-    return UIMenu(children: items.map { tool in
-      UIAction(title: tool.title, image: UIImage(systemName: tool.symbol),
-        state: tool.id == state?.tool ? .on : .off) { [weak self] _ in
-        guard let self, state?.scope == scope else { return }
-        choose(tool)
+    return UIMenu(
+      children: items.map { tool in
+        UIAction(
+          title: tool.title,
+          image: UIImage(systemName: tool.symbol),
+          state: tool.id == state?.tool ? .on : .off
+        ) { [weak self] _ in
+          guard let self, state?.scope == scope else { return }
+          choose(tool)
+        }
       }
-    })
+    )
   }
 
   private func updateShape() {
@@ -170,8 +183,12 @@ final class CanvasPalette: UIView {
     selection.frame = CGRect(x: left, y: exit.minY - 60, width: 152, height: 52)
     // On narrow phones the island can occupy the space beside Back.
     let beside = safe.top < 48 || area.width >= 600
-    history.frame = CGRect(x: beside ? back.maxX + 8 : back.minX,
-      y: beside ? back.minY : back.maxY + 8, width: 100, height: 48)
+    history.frame = CGRect(
+      x: beside ? back.maxX + 8 : back.minX,
+      y: beside ? back.minY : back.maxY + 8,
+      width: 100,
+      height: 48
+    )
   }
 
   override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
@@ -181,8 +198,12 @@ final class CanvasPalette: UIView {
   private final class Strip: UIVisualEffectView {
     let stack = UIStackView()
     init() {
-      if #available(iOS 26, *) { super.init(effect: UIGlassEffect()) }
-      else { super.init(effect: UIBlurEffect(style: .systemMaterial)) }
+      if #available(iOS 26, *) {
+        super.init(effect: UIGlassEffect())
+      }
+      else {
+        super.init(effect: UIBlurEffect(style: .systemMaterial))
+      }
       clipsToBounds = true
       stack.distribution = .fillEqually
       contentView.addSubview(stack)
@@ -203,19 +224,36 @@ private struct ObjectStyle: View {
   @Environment(\.dismiss) private var dismiss
 
   private func options(_ title: String, _ property: String, _ values: [(String, String)]) -> some View {
-    Menu(title) {
-      ForEach(values, id: \.0) { name, value in
-        Button(name) {
+    NavigationLink(title) {
+      List(values, id: \.0) { name, value in
+        Button {
           choose(property, value)
           dismiss()
+        } label: {
+          HStack {
+            if value.hasPrefix("#"), let rgb = UInt32(value.dropFirst(), radix: 16) {
+              Circle().fill(
+                Color(
+                  red: Double(rgb >> 16) / 255,
+                  green: Double((rgb >> 8) & 255) / 255,
+                  blue: Double(rgb & 255) / 255
+                )
+              ).overlay(Circle().stroke(.secondary, lineWidth: 0.5)).frame(width: 22, height: 22)
+            }
+            Text(name)
+          }
         }
       }
+      .navigationTitle(title)
+      .navigationBarTitleDisplayMode(.inline)
     }
   }
 
   var body: some View {
-    let colors = [("Ink", "#1b1b1f"), ("Red", "#e03131"), ("Blue", "#1971c2"),
-      ("Green", "#2f9e44"), ("Violet", "#6741d9"), ("White", "#ffffff")]
+    let colors = [
+      ("Ink", "#1b1b1f"), ("Red", "#e03131"), ("Blue", "#1971c2"),
+      ("Green", "#2f9e44"), ("Violet", "#6741d9"), ("White", "#ffffff"),
+    ]
     NavigationStack {
       Form {
         if !types.contains("image") {
@@ -229,6 +267,10 @@ private struct ObjectStyle: View {
           }
         }
         options("Opacity", "opacity", ["25", "50", "75", "100"].map { ($0 + "%", $0) })
+        Button("All object properties") {
+          choose("properties", "")
+          dismiss()
+        }
       }
       .navigationTitle("Style")
       .navigationBarTitleDisplayMode(.inline)

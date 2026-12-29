@@ -7,6 +7,12 @@ import { observeMobileWorkspaceInput } from "./mobileWorkspaceInput"
 
 export const nativeChrome = () => typeof document !== "undefined" && window === window.top && document.documentElement.dataset.nativeChrome === "1"
 
+export function recordFileSave(path: string) {
+  if (typeof document !== "undefined" && document.documentElement.dataset.nativeLibrary === "1") {
+    window.dispatchEvent(new CustomEvent("elaborating:file-saved:v1", { detail: path }))
+  }
+}
+
 type Header = { path: string; active: boolean; view?: FileHeaderView; save: { disabled: boolean; onSave(): void } | null; actions: readonly MenuEntry[]; status: string; statusDetail?: string; retrySync?(): void; manageAccess?(): void; canInsert?: boolean; loading?: boolean; filesDestination: boolean; comments?(): void }
 export function useNativeFileHeader(header: Header) {
   const native = nativeChrome()

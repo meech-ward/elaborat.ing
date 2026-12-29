@@ -10,6 +10,7 @@ struct Discussion: Decodable {
   let scope: UUID
   let mode, fileName, quote: String
   let attached, canWrite, canReveal: Bool
+  let canAttach: Bool?
   let writeBlocked, draft, draftKey: String?
   let moreMessages: Bool?
   let messages: [Message]
@@ -139,7 +140,7 @@ final class Comments: NSObject, ObservableObject, UISheetPresentationControllerD
     if CommentInput(draft).canTransferDraft {
       command["draft"] = draft
     }
-    else if action == "web" {
+    else if action == "web" || action == "attach" {
       failure = "Shorten your draft before opening the full discussion."
       return
     }
@@ -323,7 +324,12 @@ private struct CommentSheet: View {
                 if !thread.quote.isEmpty {
                   passage(thread.quote)
                 }
-                if !thread.attached { Text("The passage has changed.").foregroundStyle(.secondary) }
+                if !thread.attached {
+                  Text("The passage has changed.").foregroundStyle(.secondary)
+                  if thread.canAttach == true {
+                    Button("Attach to new text") { comments.leave("attach") }.disabled(comments.busy)
+                  }
+                }
                 if thread.moreMessages == true {
                   Button("Show full discussion") { comments.leave("web") }
                 }

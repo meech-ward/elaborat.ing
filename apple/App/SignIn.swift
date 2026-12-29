@@ -6,7 +6,9 @@ struct SignIn: View {
   private enum Step { case welcome, email, check }
   enum Action: String {
     case email, code, passkey, google, github
-    case local, password = "sign-in", register = "sign-up"
+    case local
+    case password = "sign-in"
+    case register = "sign-up"
   }
   @State private var step = Step.welcome
   @State private var email = ""
@@ -28,9 +30,14 @@ struct SignIn: View {
   }
 
   @State private var pending: Request?
+  @State private var legacyAction: Action?
 
   private func start(_ action: Action) {
     guard pending == nil else { return }
+    if methods == nil, action == .password || action == .register {
+      legacyAction = action
+      return
+    }
     pending = Request(action: action, email: address, code: code.trimmingCharacters(in: .whitespacesAndNewlines))
   }
   @State private var problem: String?
@@ -62,6 +69,15 @@ struct SignIn: View {
       .scrollDismissesKeyboard(.interactively)
     }
     .disabled(pending != nil)
+    .confirmationDialog(
+      "This older workspace moves local projects into the next account that signs in.",
+      isPresented: Binding(get: { legacyAction != nil }, set: { if !$0 { legacyAction = nil } }),
+      titleVisibility: .visible,
+      presenting: legacyAction
+    ) { action in
+      Button("Continue") { pending = Request(action: action, email: "", code: "") }
+      Button("Cancel", role: .cancel) {}
+    }
     .onDisappear { pending = nil }
     .task(id: pending?.id) {
       guard let request = pending else { return }
@@ -114,11 +130,15 @@ struct SignIn: View {
     }
     if methods != nil {
       if passkey {
-        Button { showEmail() } label: {
+        Button {
+          showEmail()
+        } label: {
           Label("Continue with email", systemImage: "envelope").frame(maxWidth: .infinity, minHeight: 32)
         }.buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large)
       }
-      else { primary("Continue with email", symbol: "envelope", action: showEmail) }
+      else {
+        primary("Continue with email", symbol: "envelope", action: showEmail)
+      }
       if #available(iOS 17.4, *), let methods, !methods.providers.isEmpty {
         ViewThatFits(in: .horizontal) {
           HStack { providers(methods.providers) }.fixedSize(horizontal: true, vertical: false)
@@ -127,14 +147,19 @@ struct SignIn: View {
       }
       Button("Use a password") { start(.password) }.font(.callout)
     }
-    else { primary("Sign in", symbol: "person") { start(.password) } }
+    else {
+      primary("Sign in", symbol: "person") { start(.password) }
+    }
     Button("Create an account") { start(.register) }
     Divider()
     VStack(spacing: 4) {
       Button("Work on this device only") { start(.local) }
         .frame(minHeight: 44)
         .accessibilityIdentifier("Start writing")
-      Text("No account. Your work stays on this device.").font(.footnote).foregroundStyle(.secondary)
+      Text(
+        methods == nil
+          ? "Local work moves to your account when you sign in." : "No account. Your work stays on this device."
+      ).font(.footnote).foregroundStyle(.secondary)
     }
   }
 
@@ -163,13 +188,22 @@ struct SignIn: View {
   @ViewBuilder private var emailForm: some View {
     let checking = step == .check
     Button {
-      if checking { showEmail() }
-      else { step = .welcome; problem = nil }
+      if checking {
+        showEmail()
+      }
+      else {
+        step = .welcome
+        problem = nil
+      }
     } label: {
       Image(systemName: "chevron.backward").frame(width: 44, height: 44)
     }.accessibilityLabel("Back").frame(maxWidth: .infinity, alignment: .leading)
     Text(checking ? "Check your email" : "Sign in with email").font(.title.bold()).accessibilityAddTraits(.isHeader)
-    Text(checking ? "Open the link sent to \(address) on this device, or enter the code." : "We’ll send a one-time link to your inbox.").foregroundStyle(.secondary)
+    Text(
+      checking
+        ? "Open the link sent to \(address) on this device, or enter the code."
+        : "We’ll send a one-time link to your inbox."
+    ).foregroundStyle(.secondary)
     if checking {
       TextField("Email code", text: $code).textContentType(.oneTimeCode).keyboardType(.numberPad)
         .textFieldStyle(.roundedBorder).focused($activeField)
@@ -179,7 +213,9 @@ struct SignIn: View {
     }
     else {
       TextField("Email address", text: $email).keyboardType(.emailAddress).textContentType(.emailAddress)
-        .textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.roundedBorder).focused($activeField)
+        .textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.roundedBorder).focused(
+          $activeField
+        )
         .submitLabel(.send).onSubmit { if address.contains("@") { start(.email) } }
       primary("Send link", symbol: "arrow.right") { start(.email) }.disabled(!address.contains("@"))
     }

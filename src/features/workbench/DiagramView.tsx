@@ -33,6 +33,7 @@ import { readProjectView, writeProjectView } from "./projectViews";
 import type { TabFile } from "./tabs";
 import { useCanvasPresentation, useCanvasTheme } from "./viewTheme";
 import { FileHeader } from "./FileHeader";
+import { recordFileSave } from "./nativeChrome";
 import { isStaleCleanDraft } from "./draftPersistence";
 import { useMobileSource } from "./useMobileSource";
 import { useCanvasStage } from "./canvasStage";
@@ -488,6 +489,7 @@ export function DiagramView({
       setConflict(null);
       setChangedElsewhere(null);
       setPersistenceFailure(null);
+      recordFileSave(path)
       setNotice(`Saved ${path} and its generated files.`);
       return true;
     } catch (error) {

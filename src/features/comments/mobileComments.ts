@@ -9,7 +9,7 @@ type MobileComments = Pick<ProjectCommentsValue, "userId" | "owner" | "viewer" |
   & { store: Pick<ProjectCommentsValue["store"], "add" | "reply" | "threads" | "projectId"> }
 const command: z.ZodMiniType<CommentCommand> = z.union([
   z.object({ scope: z.uuid(), id: z.uuid(), action: z.literal("send"), body: z.string().check(z.maxLength(COMMENT_MAX_LENGTH * 2)) }),
-  z.object({ scope: z.uuid(), id: z.uuid(), action: z.enum(["close", "web", "reveal"]), draft: z.optional(z.string().check(z.maxLength(COMMENT_MAX_LENGTH * 2))) }),
+  z.object({ scope: z.uuid(), id: z.uuid(), action: z.enum(["close", "web", "reveal", "attach"]), draft: z.optional(z.string().check(z.maxLength(COMMENT_MAX_LENGTH * 2))) }),
 ])
 const stale = { ok: false, error: "This discussion has changed. Open it again." } as const
 const eventName = (name: string) => `elaborating:comment-${name}:v1`
@@ -47,6 +47,7 @@ function describe(comments: MobileComments, target: Target, scope: string, submi
     draftKey: JSON.stringify([comments.userId, comments.store.projectId, file.fileId, request ? submissions.formKey(request) : thread!.id]),
     draft: submissions.readDraft(request ?? thread!.id),
     mode: request ? "compose" : "thread", fileName: file.path, quote,
+    canAttach: Boolean(view?.attachable && comments.canWrite && comments.online && !comments.viewer),
     attached: !view?.detached, canReveal: Boolean(placed?.attached && placed.range),
     canWrite: comments.canWrite, writeBlocked: comments.canWrite ? null : comments.writeBlocked ?? "You can read comments in this project.",
     messages: view?.comments.map(entry => {
@@ -140,6 +141,14 @@ export function installMobileComments(host: EventTarget, context: () => MobileCo
     if (!parsed.success || !value || !target || !active || active.key !== parsed.data.scope || !current(active, value, target)) return stale
     const data = parsed.data
     if (data.action !== "send" && data.draft !== undefined) submissions.writeDraft(target.request ?? target.thread!.id, data.draft)
+    if (data.action === "attach") {
+      if (!target.thread || !describe(value, target, active.key, submissions).canAttach) return stale
+      // The shared editor owns replacement selection and the final anchor.
+      // Starting the picker does not change the thread or its stored quote.
+      value.controller.startAttach(target.thread.id)
+      refresh()
+      return { ok: true }
+    }
     if (data.action === "web") {
       webController = value.controller
       refresh()

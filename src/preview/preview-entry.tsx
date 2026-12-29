@@ -1726,6 +1726,16 @@ function revealCaret(view: FluidEditor["view"], scroller: Element): void {
   // A docked keyboard can leave just one line below the navigation bar.
   // Give the bar priority over the lower tools, which move to the sides.
   const native = document.documentElement.dataset.nativeControls === "true";
+  // A compact native keyboard can leave a single line of visible space.
+  // Centre the line itself here, without charging either reading inset.
+  if (native && height <= 60) {
+    const delta = (caret.top + caret.bottom - height) / 2;
+    if (Math.abs(delta) > 0.5) {
+      scroller.scrollTop += delta;
+      suppressedChromeScroll = scroller.scrollTop;
+    }
+    return;
+  }
   const room = Math.max(0, height - (caret.bottom - caret.top));
   const top = Math.min(inset("top"), native ? room : height / 3);
   const bottom = height - Math.min(inset("bottom"), native ? (room - top) / 2 : height / 3);
@@ -1747,7 +1757,10 @@ function scheduleCaretCheck(): void {
     if (scroller && view?.hasFocus() && view.state.selection.empty) revealCaret(view, scroller);
   });
 }
+// WebKit can pan the selection after its resize event while handing off
+// between the keyboard and viewport. Use the final visual viewport too.
 window.addEventListener("resize", scheduleCaretCheck);
+window.visualViewport?.addEventListener("resize", scheduleCaretCheck);
 
 function showPlace(): void {
   const place = placeToShow;

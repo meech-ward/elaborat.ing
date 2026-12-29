@@ -185,6 +185,7 @@ export type RenderedEditorProps = {
   /** Listing metadata for insertion, not authority to open/edit a resource. */
   availableResourcePaths?: readonly string[];
   editDiagram?: (path: string) => Promise<DiagramEdit>;
+  onDiagramPending?: (pending: boolean) => void;
   onEditResource?: (path: string) => void;
   /** A link in the note was clicked (its href as written), while the click is still active. */
   onOpenLink?: (href: string) => void;
@@ -691,8 +692,14 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   const [viewer, setViewer] = useState<{ path: string; svg: string } | null>(
     null,
   );
-  // Forget the inspection on hide without remounting the document frame.
-  if (!active && viewer !== null) setViewer(null);
+  const [diagramPending, setDiagramPending] = useState(false)
+  const reportDiagramPending = props.onDiagramPending
+  const editingDiagram = useCallback((pending: boolean) => {
+    setDiagramPending(pending)
+    reportDiagramPending?.(pending)
+  }, [reportDiagramPending])
+  // Only a passive inspection can be dismissed without an explicit choice.
+  if (!active && viewer !== null && !diagramPending) setViewer(null);
   // The Comment action by the selection, and Comment on section by the heading under the pointer.
   const rootRef = useRef<HTMLDivElement | null>(null);
   const [selectionAction, setSelectionAction] = useState<CommentAction | null>(null);
@@ -2156,7 +2163,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
       {/* A note on screen stays while its components are made again (another
       version of it came, or a module it imports changed); its next render
       takes its place. */}
-      <div style={{ display: externalFrame || (exposed !== null && (exposed.identity !== documentId || exposed.path !== documentPath) && !retainedSavedBuiltinPresentation) || displayedError ? "none" : "flex", flex: "1 1 auto", width: "100%" }}>
+      <div style={{ display: externalFrame || (exposed !== null && (exposed.identity !== documentId || exposed.path !== documentPath) && !retainedSavedBuiltinPresentation) || displayedError ? "none" : "flex", flex: "1 1 auto", minHeight: 0, width: "100%" }}>
         {!externalFrame && !frameDoc.stopped && (frameDoc.hosted || srcdoc) ? <iframe
           key={frameDoc.key}
           ref={frameRef}
@@ -2269,17 +2276,17 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         </CommentActionButton>
       )}
       <Dialog
-        open={active && viewer !== null}
+        open={(active || diagramPending) && viewer !== null}
         onOpenChange={(next) => {
           // Opening and closing the viewer posts no prose mutations and
           // never remounts the document editor above. Closing returns
           // focus to the originating View action inside the frame.
-          if (!next && viewer) closeViewer(viewer.path);
+          if (!next && viewer && !diagramPending) closeViewer(viewer.path);
         }}
       >
           <DialogContent className="rv-dialog translate-x-0 translate-y-0" finalFocus={false} showCloseButton={false}>
             {viewer ? (
-              <ResourceViewer editDiagram={!displayReadOnly && editDiagram && viewer.path.endsWith(".d2") && checkEditResource(allowedResourcePaths ?? [], viewer.path)
+              <ResourceViewer editing={editingDiagram} editDiagram={!displayReadOnly && editDiagram && viewer.path.endsWith(".d2") && checkEditResource(allowedResourcePaths ?? [], viewer.path)
                 ? () => editDiagram(viewer.path) : undefined} key={viewer.path} path={viewer.path} svg={viewer.svg} onClose={() => closeViewer(viewer.path)} />
             ) : null}
           </DialogContent>

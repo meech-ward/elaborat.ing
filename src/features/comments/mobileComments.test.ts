@@ -139,6 +139,26 @@ test("old sheet actions cannot write across a changed selection, account or rout
   expect((await env.send({ ...command, scope: newScope })).ok).toBe(false)
 })
 
+test("reattaching requires current permission and cancellation preserves the quote", async () => {
+  const env = setup()
+  const thread = discussion({ threadId: crypto.randomUUID(), fileId: file.fileId, fileVersion: 4, anchor: request().anchor, body: "First" })
+  const original = structuredClone(thread.anchor)
+  env.threads.push(thread)
+  env.account.editor = true
+  env.controller.place(file.fileId, new Map([[thread.id, { attached: false }]]))
+  env.controller.openThread(thread.id)
+  env.support()
+  expect(env.state.sheet?.canAttach).toBe(true)
+  const command = { scope: env.state.sheet!.scope, action: "attach", id: crypto.randomUUID() } as const
+  env.account.canWrite = false
+  expect((await env.send(command)).ok).toBe(false)
+  env.account.canWrite = true
+  expect((await env.send(command)).ok).toBe(true)
+  expect(env.controller.getState().attaching).toBe(thread.id)
+  env.controller.stopAttach()
+  expect(thread.anchor).toEqual(original)
+})
+
 test("offline and read-only sessions block writes, and unsupported or private threads stay in the full panel", async () => {
   const env = setup()
   const thread = discussion({ threadId: crypto.randomUUID(), fileId: file.fileId, fileVersion: 4, anchor: request().anchor, body: "First" })

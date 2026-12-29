@@ -88,6 +88,7 @@ import {
   followArea,
   fitViewport,
   openingViewport,
+  overview,
   zoomViewport,
   type CanvasArea,
   type CanvasViewport,
@@ -646,14 +647,14 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
     if (openWantedRef.current) {
       openWantedRef.current = false;
       const elements = api.getSceneElements();
-      const view = elements.length > 0 ? (appleCanvas ? fitViewport : openingViewport)(boundsNative(elements), area, OPENING_MARGIN[compact ? 'touch' : 'default']) : null;
+      const view = !elements.length ? null : appleCanvas ? overview(boundsNative(elements), area) : openingViewport(boundsNative(elements), area, OPENING_MARGIN[compact ? 'touch' : 'default']);
       fittedRef.current = view ? [...fittedRef.current.slice(-3), view] : [];
       if (view) setViewport(api, view);
       return;
     }
     if (!placed || (placed.left === area.left && placed.top === area.top && placed.width === area.width && placed.height === area.height)) return;
     if (appleCanvas && fittedRef.current.length && api.getSceneElements().length) {
-      const view = fitViewport(boundsNative(api.getSceneElements()), area, OPENING_MARGIN.touch)
+      const view = overview(boundsNative(api.getSceneElements()), area)
       if (view) {
         fittedRef.current = [...fittedRef.current.slice(-3), view]
         setViewport(api, view)
@@ -779,7 +780,7 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
     fit: () => {
       const api = apiRef.current, area = visibleArea();
       if (!api || !area || !boundsNative || !api.getSceneElements().length) return;
-      const view = fitViewport(boundsNative(api.getSceneElements()), area, OPENING_MARGIN[compact ? 'touch' : 'default']);
+      const view = appleCanvas ? overview(boundsNative(api.getSceneElements()), area) : fitViewport(boundsNative(api.getSceneElements()), area, OPENING_MARGIN[compact ? 'touch' : 'default']);
       if (view) {
         if (appleCanvas) fittedRef.current = [view]
         setViewport(api, view)

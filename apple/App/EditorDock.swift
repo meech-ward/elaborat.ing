@@ -14,8 +14,12 @@ final class EditorDock: UIVisualEffectView {
   var send: ((String) -> Void)?
 
   init() {
-    if #available(iOS 26, *) { super.init(effect: UIGlassEffect()) }
-    else { super.init(effect: UIBlurEffect(style: .systemMaterial)) }
+    if #available(iOS 26, *) {
+      super.init(effect: UIGlassEffect())
+    }
+    else {
+      super.init(effect: UIBlurEffect(style: .systemMaterial))
+    }
     clipsToBounds = true
     layer.cornerCurve = .continuous
     tintColor = .label
@@ -30,9 +34,12 @@ final class EditorDock: UIVisualEffectView {
       stack.addArrangedSubview(button)
     }
     mode.accessibilityIdentifier = "Document view"
-    mode.addAction(UIAction { [weak self] _ in
-      if let self, let destination { send?(destination) }
-    }, for: .touchUpInside)
+    mode.addAction(
+      UIAction { [weak self] _ in
+        if let self, let destination { send?(destination) }
+      },
+      for: .touchUpInside
+    )
     share.showsMenuAsPrimaryAction = true
     configure(share, "Share", "square.and.arrow.up")
     configure(comments, "Comments", "bubble.left.and.bubble.right", "comments")
@@ -59,11 +66,21 @@ final class EditorDock: UIVisualEffectView {
     destination = next?.id
     mode.accessibilityValue = choices.first { $0.checked == true }?.label
     if let next {
-      configure(mode, "Show " + next.label, next.id == "view:source" ? "chevron.left.forwardslash.chevron.right" : "eye")
+      configure(
+        mode,
+        "Show " + next.label,
+        next.id == "view:source" ? "chevron.left.forwardslash.chevron.right" : "eye"
+      )
     }
-    mode.menu = choices.count > 2 ? UIMenu(children: choices.map { choice in
-      UIAction(title: choice.label, state: choice.checked == true ? .on : .off) { [weak self] _ in self?.send?(choice.id) }
-    }) : nil
+    mode.menu =
+      choices.count > 2
+      ? UIMenu(
+        children: choices.map { choice in
+          UIAction(title: choice.label, state: choice.checked == true ? .on : .off) { [weak self] _ in
+            self?.send?(choice.id)
+          }
+        }
+      ) : nil
     mode.showsMenuAsPrimaryAction = mode.menu != nil
     mode.isHidden = editing || next == nil
     comments.isHidden = editing || !state.actions.contains { $0.id == "comments" && $0.disabled != true }

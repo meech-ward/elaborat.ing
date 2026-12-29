@@ -4,8 +4,8 @@ import { formatSelection, type SelectionFormat } from "./formatSelection"
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { Annotation, Compartment, EditorState, StateEffect, StateField, Transaction } from "@codemirror/state"
 import { Decoration, EditorView, drawSelection, highlightActiveLine, keymap, lineNumbers, type DecorationSet } from "@codemirror/view"
-import { bracketMatching, HighlightStyle, StreamLanguage, syntaxHighlighting } from "@codemirror/language"
-import { tags } from "@lezer/highlight"
+import { bracketMatching, syntaxHighlighting } from "@codemirror/language"
+import { d2, highlighting, theme } from "./touchTheme"
 import { defaultKeymap, indentWithTab } from "@codemirror/commands"
 import { markdown } from "@codemirror/lang-markdown"
 import { javascript } from "@codemirror/lang-javascript"
@@ -32,34 +32,6 @@ const commentMarks = StateField.define<DecorationSet>({
     return marks
   },
   provide: field => EditorView.decorations.from(field),
-})
-const highlighting = HighlightStyle.define([
-  { tag: [tags.heading, tags.keyword, tags.tagName], color: "var(--accent)", fontWeight: "600" },
-  { tag: [tags.string, tags.url], color: "var(--accent)" },
-  { tag: [tags.comment, tags.meta], color: "var(--muted)", fontStyle: "italic" },
-  { tag: [tags.number, tags.bool, tags.propertyName, tags.attributeName], color: "var(--text)", textDecoration: "underline dotted" },
-  { tag: tags.strong, fontWeight: "700" }, { tag: tags.emphasis, fontStyle: "italic" },
-  { tag: [tags.link, tags.monospace], color: "var(--accent)" },
-])
-const d2 = StreamLanguage.define({ token(stream) {
-  if (stream.eatSpace()) return null
-  if (stream.match(/^#.*/)) return "comment"
-  if (stream.match(/^"(?:[^"\\]|\\.)*"/)) return "string"
-  if (stream.match(/^(?:<->|->|<-|--|[{}:;])/)) return "keyword"
-  if (stream.match(/^(?:true|false)\b/)) return "bool"
-  if (stream.match(/^-?\d+(?:\.\d+)?\b/)) return "number"
-  stream.next(); return null
-} })
-const theme = EditorView.theme({
-  "&": { height: "100%", backgroundColor: "var(--panel)", color: "var(--text)", fontSize: "calc(16px * var(--native-text-scale, 1))" },
-  ".cm-scroller": { overflow: "auto", fontFamily: "var(--font-mono, Menlo, monospace)", lineHeight: "1.6", overscrollBehavior: "contain" },
-  ".cm-content": { padding: "max(12px, var(--source-top-inset, 0px)) 0 140px", caretColor: "var(--text)" },
-  ".cm-line": { padding: "0 12px" },
-  // CodeMirror positions the first gutter element using the measured document padding.
-  ".cm-gutters": { backgroundColor: "var(--panel)", color: "var(--muted)", border: "none", fontSize: "0.75em" },
-  ".cm-activeLine, .cm-activeLineGutter": { backgroundColor: "color-mix(in srgb, var(--accent) 7%, transparent)" },
-  "&.cm-focused": { outline: "none" },
-  "&.cm-focused .cm-selectionBackground, .cm-selectionBackground": { backgroundColor: "color-mix(in srgb, var(--accent) 24%, transparent)" },
 })
 
 // CodeMirror measures a start-aligned scroll from the uncovered viewport.

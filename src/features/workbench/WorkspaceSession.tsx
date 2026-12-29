@@ -4,6 +4,7 @@ import type { OperationSession } from "./operationSession";
 import type { DocumentEmbedSessions, EmbeddedDocumentView } from "./documentEmbeds";
 import { Banner, BannerAction, EDITOR_VIEWS, SplitPanes, commandShortcut, confirmAction, isApplePlatform, type EditorView, type MenuEntry } from "@/features/design-system";
 import { FileHeader } from "./FileHeader";
+import { recordFileSave } from "./nativeChrome";
 import { FileStatusContext } from "./fileStatus";
 import { isStaleCleanDraft } from "./draftPersistence";
 import { useMobileSource } from "./useMobileSource";
@@ -664,6 +665,7 @@ export function WorkspaceSession({
       setNotice(current => current === 'Finishing edit…' ? null : current);
     }
   }, [holdUnload, showMode]);
+  const handleDiagramPending = useCallback((pending: boolean) => handleViewPending("diagram", pending), [handleViewPending]);
   const handleRenderedPending = useCallback((pending: boolean) => handleViewPending("standalone", pending), [handleViewPending]);
   const savingRef = useRef(false);
   const pendingOperation = useRef(0);
@@ -1267,6 +1269,7 @@ export function WorkspaceSession({
         await refreshList();
         setSaveFailure(null);
         setDraftFailure(null);
+        recordFileSave(ok.path)
         const completion = resolveSaveCompletion(captured, store.snapshot());
         if (completion.outcome === "saved-other-file") {
           // Another document is open now: report the save truthfully and
@@ -1329,9 +1332,6 @@ export function WorkspaceSession({
     const target = saveTarget(openFile);
     const ownSaved = !store.snapshot().dirty && openFile.baseRevision !== null ? true
       : target ? await doWrite(target, openFile.baseRevision, openFile.path ? "Saved" : "Created") : false;
-    if (ownSaved && !failures.length && store.snapshot().docId === identity && window.document.documentElement.dataset.nativeLibrary === "1") {
-      window.dispatchEvent(new CustomEvent("elaborating:file-saved:v1", { detail: initial.path }));
-    }
     if (failures.length) setNotice(failures.join(" "));
     return ownSaved && failures.length === 0;
   }, [commenter, documentEmbeds, initial.path, keepReview, localReview, openFile, doWrite, readOnly, store]);
@@ -1905,6 +1905,7 @@ export function WorkspaceSession({
                 allowedResourcePaths={allowedResourcePaths}
                 availableResourcePaths={review ? [] : availableResourcePaths}
                 editDiagram={editDiagram}
+                onDiagramPending={handleDiagramPending}
                 onEditResource={handleEditResource}
                 onOpenLink={handleOpenLink}
                 readOnly={Boolean(editorReadOnly)}

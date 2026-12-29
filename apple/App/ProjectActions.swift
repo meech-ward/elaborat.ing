@@ -7,39 +7,54 @@ extension Folder {
     let saved = workspace.browsing.preferences.favourites.contains(project)
     var actions: [UIMenuElement] = []
     if project.wire != WorkspaceSite.localProject {
-      actions.append(UIAction(title: saved ? "Remove from Favourites" : "Add to Favourites", image: UIImage(systemName: saved ? "bookmark.slash" : "bookmark")) { [weak self] _ in
-        guard let self, catalog?.projectId == project else { return }
-        workspace.browsing.toggleFavourite(project)
-        statusChanged()
-      })
+      actions.append(
+        UIAction(
+          title: saved ? "Remove from Favourites" : "Add to Favourites",
+          image: UIImage(systemName: saved ? "bookmark.slash" : "bookmark")
+        ) { [weak self] _ in
+          guard let self, catalog?.projectId == project else { return }
+          workspace.browsing.toggleFavourite(project)
+          statusChanged()
+        }
+      )
     }
     if let catalog, let access = catalog.access {
       if access.owner && catalog.canManage == true {
-        actions.append(UIAction(title: "Rename project", image: UIImage(systemName: "pencil")) { [weak self] _ in
-          self?.showPanel(.rename, catalog: catalog)
-        })
+        actions.append(
+          UIAction(title: "Rename project", image: UIImage(systemName: "pencil")) { [weak self] _ in
+            self?.showPanel(.rename, catalog: catalog)
+          }
+        )
       }
       if access.online {
-        actions.append(UIAction(title: "Project access", image: UIImage(systemName: "person.2")) { [weak self] _ in
-          self?.showPanel(.access, catalog: catalog)
-        })
-        actions.append(UIAction(title: "Recently Deleted", image: UIImage(systemName: "trash")) { [weak self] _ in
-          self?.showPanel(.deleted, catalog: catalog)
-        })
+        actions.append(
+          UIAction(title: "Project access", image: UIImage(systemName: "person.2")) { [weak self] _ in
+            self?.showPanel(.access, catalog: catalog)
+          }
+        )
+        actions.append(
+          UIAction(title: "Recently Deleted", image: UIImage(systemName: "trash")) { [weak self] _ in
+            self?.showPanel(.deleted, catalog: catalog)
+          }
+        )
       }
       let url = workspace.site.home.appending(path: "projects/" + project.wire)
       if let link = workspace.site.shareable(url) {
-        actions.append(UIAction(title: "Share project link", image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
-          guard let self, self.catalog?.key == catalog.key else { return }
-          let share = UIActivityViewController(activityItems: [link], applicationActivities: nil)
-          share.popoverPresentationController?.barButtonItem = navigationItem.rightBarButtonItem
-          present(share, animated: true)
-        })
+        actions.append(
+          UIAction(title: "Share project link", image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
+            guard let self, self.catalog?.key == catalog.key else { return }
+            let share = UIActivityViewController(activityItems: [link], applicationActivities: nil)
+            share.popoverPresentationController?.barButtonItem = navigationItem.rightBarButtonItem
+            present(share, animated: true)
+          }
+        )
       }
     }
-    actions.append(UIAction(title: "Refresh", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in
-      self?.refresh(force: true)
-    })
+    actions.append(
+      UIAction(title: "Refresh", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in
+        self?.refresh(force: true)
+      }
+    )
     return UIMenu(title: title, children: actions)
   }
 
@@ -50,14 +65,24 @@ extension Folder {
 
   private func showPanel(_ mode: ProjectPanel.Mode, catalog: Catalog) {
     guard let access = catalog.access, let lifetime = catalog.lifetime, self.catalog?.key == catalog.key else { return }
-    let panel = ProjectPanel(mode: mode, name: catalog.title ?? "Project", access: access, writable: catalog.canManage == true) {
+    let panel = ProjectPanel(
+      mode: mode,
+      name: catalog.title ?? "Project",
+      access: access,
+      writable: catalog.canManage == true
+    ) {
       [weak self] input in
-      guard let self, let current = self.catalog, current.projectId == catalog.projectId, current.lifetime == lifetime else {
+      guard let self, let current = self.catalog, current.projectId == catalog.projectId, current.lifetime == lifetime
+      else {
         throw WorkspaceFailure.unavailable
       }
-      let response = try await workspace.request("files", [
-        "key": current.key.wire, "action": "project", "command": input,
-      ], as: ProjectPanel.Response.self)
+      let response = try await workspace.request(
+        "files",
+        [
+          "key": current.key.wire, "action": "project", "command": input,
+        ],
+        as: ProjectPanel.Response.self
+      )
       try Task.checkCancellation()
       guard self.catalog?.lifetime == lifetime else { throw WorkspaceFailure.unavailable }
       if let error = response.error { throw WorkspaceFailure.message(error) }
@@ -89,7 +114,10 @@ private struct ProjectPanel: View {
       let fileID: UUID
       let version: Int
       let path: String
-      enum CodingKeys: String, CodingKey { case fileID = "file_id", version, path }
+      enum CodingKeys: String, CodingKey {
+        case fileID = "file_id"
+        case version, path
+      }
       var id: UUID { fileID }
       var cursor: [String: Any] { ["file_id": fileID.wire, "version": version] }
     }
@@ -99,6 +127,7 @@ private struct ProjectPanel: View {
     let error: String?
     let warning: String?
     let prepared: Bool?
+    let bytes, drafts, images: Int?
   }
 
   let mode: Mode
@@ -123,6 +152,7 @@ private struct ProjectPanel: View {
   }
   @State private var submission: Submission?
   @State private var downloaded = false
+  @State private var storage: Response?
   @State private var busy = false
   @State private var notice: String?
   @State private var problem: String?
@@ -160,6 +190,7 @@ private struct ProjectPanel: View {
       }
       .task {
         title = name
+        if mode == .offline { await submit(["kind": "storage"]) }
         if mode == .access || mode == .deleted { await submit(["kind": mode == .access ? "access" : "deleted"]) }
       }
     }
@@ -180,6 +211,11 @@ private struct ProjectPanel: View {
 
   @ViewBuilder private var offline: some View {
     if let count = access.count { LabeledContent("Files", value: "\(count)") }
+    if let bytes = storage?.bytes {
+      LabeledContent("Local content", value: Int64(bytes).formatted(.byteCount(style: .file)))
+    }
+    if let images = storage?.images, images > 0 { LabeledContent("Cached images", value: "\(images)") }
+    if let drafts = storage?.drafts, drafts > 0 { LabeledContent("Local drafts", value: "\(drafts)") }
     if access.prepared || downloaded {
       Label("Available on this device", systemImage: "checkmark.icloud")
       Text("Your changes stay on this device and sync when you reconnect.")
@@ -201,7 +237,10 @@ private struct ProjectPanel: View {
         input["destination"] = destination
         run(input)
       }.disabled(destination.isEmpty)
-      Button("Cancel", role: .cancel) { self.selected = nil; problem = nil }
+      Button("Cancel", role: .cancel) {
+        self.selected = nil
+        problem = nil
+      }
     }
     else {
       if deleted.isEmpty && !busy && problem == nil { Text("No deleted files") }
@@ -245,7 +284,9 @@ private struct ProjectPanel: View {
       case "invite":
         email = ""
         notice = "Invitation sent."
-      case "offline": downloaded = result.prepared == true
+      case "storage", "offline":
+        storage = result
+        if result.prepared == true { downloaded = true }
       default: break
       }
       if let warning = result.warning { notice = warning }

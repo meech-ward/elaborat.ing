@@ -16,6 +16,7 @@ const file = { file_id: z.uuid(), version: z.int().check(z.positive()) }
 const command = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("access") }),
   z.object({ kind: z.literal("offline") }),
+  z.object({ kind: z.literal("storage") }),
   z.object({ kind: z.literal("rename"), title: z.string().check(z.trim(), z.minLength(1), z.maxLength(160)) }),
   z.object({ kind: z.literal("invite"), email: z.email(), role: z.enum(["viewer", "commenter", "editor"]) }),
   z.object({ kind: z.literal("deleted"), before: z.optional(z.object(file)) }),
@@ -35,6 +36,7 @@ export async function runProjectCommand(id: string, context: ProjectContext, inp
     if (context.access.online) void library.syncProject(id)
     return {}
   }
+  if (data.kind === "storage") return library.offlineContents(id)
   if (!context.access.online || state.offline) throw new Error("Connect to the internet and try again.")
   if (data.kind === "offline") {
     if (!await library.openComplete(id)) throw new Error("Could not download all project files.")
@@ -43,7 +45,7 @@ export async function runProjectCommand(id: string, context: ProjectContext, inp
     if (!local?.role || local.stopped === "access-lost" || local.preparation || local.status === "not-downloaded") {
       throw new Error("This project isn’t fully downloaded. Reopen it and check its offline status.")
     }
-    return { prepared: true }
+    return { prepared: true, ...await library.offlineContents(id) }
   }
   if (data.kind === "access" || data.kind === "invite") {
     if (data.kind === "invite") {

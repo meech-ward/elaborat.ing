@@ -18,6 +18,20 @@ test("the local project is made once, and asks the browser to keep its storage t
   expect((await local(db).read("a.md")).content).toBe("kept")
 })
 
+test("a change in another window during transfer preserves both the copy and the newer local edit", async () => {
+  const db = new MemoryProjectDatabase()
+  await ensureLocalProject(db)
+  await put(local(db), "a.md", "original")
+  const change = async () => {
+    await put(local(db), "b.md", "new edit")
+    return null
+  }
+  await expect(moveLocalProject(db, "account", undefined, undefined, change, "manual")).rejects.toThrow("A copy was made")
+  expect((await local(db).read("b.md")).content).toBe("new edit")
+  const [copy] = await db.listProjects("account")
+  expect((await new ProjectFileStore(db, "account", copy.id).read("a.md")).content).toBe("original")
+})
+
 test("signing in moves the local project into the account once, and sync uploads it as Local project", async () => {
   const server = new FakeProjectServer()
   const db = new MemoryProjectDatabase()

@@ -33,7 +33,15 @@
 }
 
 /* The Swift palette owns both the tool row and contextual selection. */
-[data-apple-tools="true"] .excalidraw :is(.App-bottom-bar, .App-menu__left) { display: none !important; }
+[data-apple-tools="true"]:not([data-properties]) .excalidraw :is(.App-bottom-bar, .App-menu__left),
+[data-apple-tools="true"] .excalidraw .App-bottom-bar .App-toolbar { display: none !important; }
+[data-apple-tools="true"][data-properties] .excalidraw:not(.excalidraw--view-mode) .App-bottom-bar {
+  display: block;
+  bottom: 132px;
+  max-height: calc(100% - 218px);
+  overflow: auto;
+}
+[data-apple-tools="true"][data-properties] .App-menu__left { margin-top: 72px; max-height: calc(100dvh - 222px); overflow: auto; }
 
 /* Keep the measurable area mounted: hiding chrome must not refit the scene. */
 [data-slot="canvas-controls"][data-immersive="true"] > * { display: none !important; }

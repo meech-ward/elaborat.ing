@@ -14,12 +14,13 @@ export type CommentSheetState = {
   /** More actions opens the complete discussion when an open thread grows beyond the transfer limit. */
   moreMessages?: boolean
   canReveal: boolean
+  canAttach?: boolean
 }
 
 /** Reuse the send ID and body when retrying an unacknowledged submission. */
 export type CommentCommand =
   | { scope: string; id: string; action: "send"; body: string }
-  | { scope: string; id: string; action: "close" | "web" | "reveal"; draft?: string }
+  | { scope: string; id: string; action: "close" | "web" | "reveal" | "attach"; draft?: string }
 
 /** Only a refusal before contacting the store lets the composer change its text. */
 export type CommentResult = { ok: true } | { ok: false; error: string; notSubmitted?: true }

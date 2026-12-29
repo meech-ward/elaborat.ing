@@ -50,6 +50,17 @@ export function useAppleCanvas(canvas: Canvas) {
     let selected = ""
     let token = crypto.randomUUID()
     let frame = 0
+    const stage = root?.closest<HTMLElement>('[data-slot="drawing-canvas"]')
+    const closeProperties = () => {
+      if (stage?.dataset.properties) {
+        delete stage.dataset.properties
+        latest.current.api()?.updateScene({ appState: { openMenu: null }, captureUpdate: "NEVER" })
+      }
+    }
+    const dismissProperties = (event: Event) => {
+      if (!(event.target instanceof Element && event.target.closest(".App-bottom-bar, .App-menu__left, .popover, .Modal"))) closeProperties()
+    }
+    root?.addEventListener("pointerdown", dismissProperties, true)
     const announce = (detail: unknown) => window.dispatchEvent(new CustomEvent("elaborating:canvas-tools:v1", { detail }))
     const publish = () => {
       frame = 0
@@ -57,6 +68,7 @@ export function useAppleCanvas(canvas: Canvas) {
       const view = api()
       if (!view) return
       const items = ui.get().selected ? selection(view) : []
+      if (!items.length) closeProperties()
       const identity = JSON.stringify(items.map(item => [item.id, item.version]))
       if (identity !== selected) { selected = identity; token = crypto.randomUUID() }
       const state = { scope, editable, generated, tool: ui.get().tool, ...commands.history(),
@@ -91,6 +103,11 @@ export function useAppleCanvas(canvas: Canvas) {
         if (!view || token !== event.detail.selection || !ui.get().selected) return
         const items = selection(view)
         if (!items.length || JSON.stringify(items.map(item => [item.id, item.version])) !== selected) { schedule(); return }
+        if (id === "properties" && stage) {
+          stage.dataset.properties = "true"
+          view.updateScene({ appState: { openMenu: "shape" }, captureUpdate: "NEVER" })
+          return
+        }
         if (id === "delete" || id === "duplicate") {
           const target = commands.canvas()
           if (!target) return
@@ -116,6 +133,8 @@ export function useAppleCanvas(canvas: Canvas) {
     return () => {
       cancelAnimationFrame(frame)
       observer.disconnect()
+      root?.removeEventListener("pointerdown", dismissProperties, true)
+      if (stage) delete stage.dataset.properties
       changes?.()
       stop()
       window.removeEventListener("elaborating:canvas-tool:v1", run)

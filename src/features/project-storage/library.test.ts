@@ -12,6 +12,16 @@ function library(server: FakeProjectServer, db = new MemoryProjectDatabase()) {
   return { db, library: new ProjectLibrary(db, server.remote(OWNER), partition) }
 }
 
+test("the offline sheet measures local UTF-8 content and drafts without a network request", async () => {
+  const { db, library: here } = library(new FakeProjectServer())
+  const id = await here.create("On device")
+  const store = new ProjectFileStore(db, partition, id)
+  await put(store, "Note.md", "Hello 🦊")
+  const saved = await store.read("Note.md")
+  await store.persistDrafts([{ path: saved.path, content: "new", baseRevision: saved.revision }])
+  expect(await here.offlineContents(id)).toEqual({ bytes: 13, drafts: 1, images: 0 })
+})
+
 test("the list shows projects on this device and on the server, with their state", async () => {
   const server = new FakeProjectServer()
   const elsewhere = library(server)

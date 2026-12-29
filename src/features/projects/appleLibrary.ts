@@ -40,7 +40,6 @@ export async function authenticate(
 
 export async function importTextFiles(account: ProjectAccount, files: { path: string; content: string }[]) {
   const { importPrototype, planImport, SAVE_BYTES } = await import("./prototypeImport")
-  const { libraryFor, fileStoreFor } = await import("./account")
   const library = libraryFor(account)
   const title = files[0].path.replace(/\.[^.]+$/, "").trim().slice(0, 160) || "Imported files"
   const encoder = new TextEncoder()
@@ -72,7 +71,7 @@ export async function findFiles(
   const cached: ProjectSearchHit[] = []
   const remote = account.online && !account.local && navigator.onLine
     ? searchAllProjects(query.trim(), signal).catch(() => ({ hits: [], warning: "Online search could not finish. Showing saved files." }))
-    : Promise.resolve({ hits: [], warning: "Searching files saved on this device." })
+    : Promise.resolve({ hits: [], warning: "Searching downloaded file names on this device." })
   for (const entry of projects) {
     signal.throwIfAborted()
     if (entry.status === "not-downloaded") continue

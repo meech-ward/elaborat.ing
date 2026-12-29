@@ -6,7 +6,7 @@
  * keep a D2 draft on a writable project. No source enters the preview. The
  * SVG is shown through a Blob-backed `img`, never inserted as parent DOM.
  */
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ActionMenu, RoundIconButton } from "@/features/design-system";
 import { useWorkbenchGeometry } from "@/features/workbench/WorkbenchPresentation";
 import { darkPicture } from "@/features/drawings/presentation.ts";
@@ -24,19 +24,27 @@ import {
 } from "./resourceViewer.ts";
 import "./resourceViewer.css";
 
+const DiagramSource = lazy(() => import("../source/DiagramSource"))
+
 function kindForPath(path: string): "Drawing" | "Diagram" {
   return path.endsWith(".d2") ? "Diagram" : "Drawing";
 }
 
 export type DiagramEdit = { text: string; finish(content: string): Promise<string> }
 
-export function ResourceViewer(props: { path: string; svg: string; onClose: () => void; editDiagram?: () => Promise<DiagramEdit> }): React.ReactNode {
+export function ResourceViewer(props: { path: string; svg: string; onClose: () => void; editDiagram?: () => Promise<DiagramEdit>; editing?(pending: boolean): void }): React.ReactNode {
   const { path, onClose, editDiagram } = props;
   const [draft, setDraft] = useState<DiagramEdit | null>(null)
   const [source, setSource] = useState("")
   const [preview, setPreview] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState("")
+  const pending = busy || draft !== null
+  const editing = props.editing
+  useLayoutEffect(() => {
+    editing?.(pending)
+    return () => editing?.(false)
+  }, [editing, pending])
   const svg = preview ?? props.svg
   async function edit() {
     if (busy || !editDiagram) return
@@ -236,8 +244,11 @@ export function ResourceViewer(props: { path: string; svg: string; onClose: () =
           <strong>{path}</strong>
           <Button size="icon" variant="ghost" aria-label="Keep diagram draft" disabled={busy || !editDiagram} onClick={edit}><Check /></Button>
         </div>
-        <textarea aria-label="Diagram source" value={source} readOnly={busy} autoCorrect="off" autoCapitalize="off" spellCheck={false}
-          onChange={event => setSource(event.target.value)} />
+        <div className="rv-input" inert={busy || undefined}>
+          <Suspense fallback={<p role="status">Opening source…</p>}>
+            <DiagramSource initial={draft.text} change={setSource} />
+          </Suspense>
+        </div>
         <p role="status">{problem || (busy ? "Rendering…" : "Done keeps a draft on this device.")}</p>
       </div>}
       {!draft && !focus && problem && <div className="rv-problem" role="alert">{problem}</div>}

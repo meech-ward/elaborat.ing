@@ -31,7 +31,8 @@ final class Projects: UIViewController, UISearchBarDelegate {
   private var welcome: UIHostingController<SignIn>?
   private var page: LibraryPage?
   private var sections: [Section] = []
-  private var rows: [LibraryPage.Row] = []
+  private var rows: [LibraryPage.Row] = [] { didSet { orderedRows = nil } }
+  private var orderedRows: (order: BrowserOrder, sorted: [LibraryPage.Row])?
   private var request: Task<Void, Never>?
   private var reading: Task<Void, Never>?
   private var finding: Task<Void, Never>?
@@ -85,6 +86,7 @@ final class Projects: UIViewController, UISearchBarDelegate {
 
   override func viewWillAppear(_ animated: Bool) {
     super.viewWillAppear(animated)
+    orderedRows = nil
     if page?.kind == .account { render() }
   }
 
@@ -95,6 +97,7 @@ final class Projects: UIViewController, UISearchBarDelegate {
     reading?.cancel()
     finding?.cancel()
     request = nil
+    importScope = nil
     reading = nil
     finding = nil
     results = nil
@@ -157,15 +160,23 @@ final class Projects: UIViewController, UISearchBarDelegate {
     if !next.loaded && next.error == nil && next.rows.isEmpty { return }
     loading.stopAnimating()
     if next.snapshot != nil {
-      if old?.snapshot != next.snapshot || old?.scope != next.scope || old?.categories?.map(\.name) != next.categories?.map(\.name) {
+      if old?.snapshot != next.snapshot || old?.scope != next.scope
+        || old?.categories?.map(\.name) != next.categories?.map(\.name)
+      {
         readProjects(next)
       }
     }
     else {
       // Earlier workbenches only offer one page per command.
-      if next.offset == 0 { rows = next.rows }
-      else if rows.count >= next.offset { rows = Array(rows.prefix(next.offset)) + next.rows }
-      else { fetchLegacyPage(next, offset: 0) }
+      if next.offset == 0 {
+        rows = next.rows
+      }
+      else if rows.count >= next.offset {
+        rows = Array(rows.prefix(next.offset)) + next.rows
+      }
+      else {
+        fetchLegacyPage(next, offset: 0)
+      }
       pendingOffset = nil
     }
     render()
@@ -182,10 +193,14 @@ final class Projects: UIViewController, UISearchBarDelegate {
       var index = next.rows
       do {
         while index.count < next.total {
-          let result = try await workspace.request("library", [
-            "id": UUID().wire, "scope": next.scope.wire, "action": "read",
-            "snapshot": snapshot.wire, "offset": index.count,
-          ], as: LibraryPage.Results.self)
+          let result = try await workspace.request(
+            "library",
+            [
+              "id": UUID().wire, "scope": next.scope.wire, "action": "read",
+              "snapshot": snapshot.wire, "offset": index.count,
+            ],
+            as: LibraryPage.Results.self
+          )
           guard let batch = result.rows, result.ok, !batch.isEmpty else { throw WorkspaceFailure.unavailable }
           index += batch
         }
@@ -206,7 +221,11 @@ final class Projects: UIViewController, UISearchBarDelegate {
     pendingOffset = offset
     reading = Task { [weak self, workspace] in
       do {
-        _ = try await workspace.command("library", scope: page.scope, ["action": "search", "query": "", "offset": offset])
+        _ = try await workspace.command(
+          "library",
+          scope: page.scope,
+          ["action": "search", "query": "", "offset": offset]
+        )
       }
       catch {
         guard !Task.isCancelled, self?.page?.scope == page.scope else { return }
@@ -224,10 +243,16 @@ final class Projects: UIViewController, UISearchBarDelegate {
     let content = SignIn(methods: page.methods) { [weak self, workspace] request in
       guard self?.page?.scope == page.scope else { throw WorkspaceFailure.unavailable }
       if request.action == .local, let id = UUID(uuidString: WorkspaceSite.localProject),
-        self?.navigation?.showOpenProject(id) == true { return }
+        self?.navigation?.showOpenProject(id) == true
+      {
+        return
+      }
       _ = try await workspace.command("library", scope: page.scope, request.command)
     }
-    if let welcome { welcome.rootView = content; return }
+    if let welcome {
+      welcome.rootView = content
+      return
+    }
     let host = UIHostingController(rootView: content)
     addChild(host)
     host.view.frame = view.bounds
@@ -251,9 +276,12 @@ final class Projects: UIViewController, UISearchBarDelegate {
     searching = true
     navigationItem.titleView = search
     navigationItem.leftBarButtonItem = nil
-    navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak self] _ in
-      self?.endSearch()
-    })
+    navigationItem.rightBarButtonItem = UIBarButtonItem(
+      systemItem: .cancel,
+      primaryAction: UIAction { [weak self] _ in
+        self?.endSearch()
+      }
+    )
     if page?.snapshot != nil {
       let frame = UIView(frame: CGRect(x: 0, y: 0, width: table.bounds.width, height: 50))
       scopes.frame = frame.bounds.insetBy(dx: 18, dy: 8)
@@ -303,9 +331,13 @@ final class Projects: UIViewController, UISearchBarDelegate {
     finding = Task { [weak self, workspace] in
       do {
         try await Task.sleep(for: .milliseconds(250))
-        let result = try await workspace.request("library", [
-          "id": UUID().wire, "scope": page.scope.wire, "action": "find", "query": text,
-        ], as: LibraryPage.Results.self)
+        let result = try await workspace.request(
+          "library",
+          [
+            "id": UUID().wire, "scope": page.scope.wire, "action": "find", "query": text,
+          ],
+          as: LibraryPage.Results.self
+        )
         guard !Task.isCancelled, self?.page?.scope == page.scope else { return }
         self?.results = result
         self?.render()
@@ -327,7 +359,10 @@ final class Projects: UIViewController, UISearchBarDelegate {
       title = name
       var titleStyle = UIButton.Configuration.plain()
       titleStyle.title = name
-      titleStyle.image = UIImage(systemName: "chevron.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .bold))
+      titleStyle.image = UIImage(
+        systemName: "chevron.down",
+        withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .bold)
+      )
       titleStyle.imagePlacement = .trailing
       titleStyle.imagePadding = 5
       titleStyle.titleLineBreakMode = .byTruncatingTail
@@ -341,84 +376,144 @@ final class Projects: UIViewController, UISearchBarDelegate {
       heading.accessibilityLabel = name
       heading.accessibilityHint = "Filter projects by category"
       heading.showsMenuAsPrimaryAction = true
-      let all = UIAction(title: "All projects", state: category == nil ? .on : .off) { [weak self] _ in self?.select(nil) }
-      heading.menu = UIMenu(children: [all] + categories.map { item in
-        UIAction(title: item.name, state: item.id == category ? .on : .off) { [weak self] _ in self?.select(item.id) }
-      })
+      let all = UIAction(title: "All projects", state: category == nil ? .on : .off) { [weak self] _ in
+        self?.select(nil)
+      }
+      heading.menu = UIMenu(
+        children: [all]
+          + categories.map { item in
+            UIAction(title: item.name, state: item.id == category ? .on : .off) { [weak self] _ in self?.select(item.id)
+            }
+          }
+      )
       navigationItem.titleView = heading
       if page.snapshot != nil, !page.offline {
-        actions.append(UIAction(title: "Move local work to account", image: UIImage(systemName: "icloud.and.arrow.up")) { [weak self] _ in
-          guard let self, self.page?.scope == page.scope else { return }
-          let alert = UIAlertController(title: "Move local work to this account?", message: "Your local project will move to this account and sync to its other devices.", preferredStyle: .alert)
-          alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-          alert.addAction(UIAlertAction(title: "Move to account", style: .default) { [weak self] _ in
-            if self?.page?.scope == page.scope { self?.perform(["action": "import-local"]) }
-          })
-          present(alert, animated: true)
-        })
+        actions.append(
+          UIAction(title: "Move local work to account", image: UIImage(systemName: "icloud.and.arrow.up")) {
+            [weak self] _ in
+            guard let self, self.page?.scope == page.scope else { return }
+            let alert = UIAlertController(
+              title: "Move local work to this account?",
+              message: "Your local project will move to this account and sync to its other devices.",
+              preferredStyle: .alert
+            )
+            alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+            alert.addAction(
+              UIAlertAction(title: "Move to account", style: .default) { [weak self] _ in
+                if self?.page?.scope == page.scope { self?.perform(["action": "import-local"]) }
+              }
+            )
+            present(alert, animated: true)
+          }
+        )
       }
       if let invites = page.invites, !invites.isEmpty {
         let choices = invites.map { invite in
           UIAction(title: invite.title, subtitle: invite.role.capitalized) { [weak self] _ in
             guard let self, self.page?.scope == page.scope else { return }
-            let dialog = UIAlertController(title: invite.title, message: "You’ve been invited to join as " + invite.role + ".", preferredStyle: .alert)
+            let dialog = UIAlertController(
+              title: invite.title,
+              message: "You’ve been invited to join as " + invite.role + ".",
+              preferredStyle: .alert
+            )
             dialog.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-            dialog.addAction(UIAlertAction(title: "Accept invitation", style: .default) { [weak self] _ in
-              if self?.page?.scope == page.scope { self?.perform(["action": "accept", "projectId": invite.projectId.wire, "role": invite.role]) }
-            })
+            dialog.addAction(
+              UIAlertAction(title: "Accept invitation", style: .default) { [weak self] _ in
+                if self?.page?.scope == page.scope {
+                  self?.perform(["action": "accept", "projectId": invite.projectId.wire, "role": invite.role])
+                }
+              }
+            )
             present(dialog, animated: true)
           }
         }
         actions.append(UIMenu(title: "Invitations", image: UIImage(systemName: "envelope"), children: choices))
       }
       else if page.invitations > 0 {
-        actions.append(UIAction(title: "Invitations (\(page.invitations))", image: UIImage(systemName: "envelope")) { [weak self] _ in self?.navigation?.manage() })
+        actions.append(
+          UIAction(title: "Invitations (\(page.invitations))", image: UIImage(systemName: "envelope")) {
+            [weak self] _ in self?.navigation?.manage()
+          }
+        )
       }
-      actions.append(UIAction(title: "Manage projects", image: UIImage(systemName: "folder.badge.gearshape")) { [weak self] _ in self?.navigation?.manage() })
-      actions.append(UIAction(title: "Connected agents", image: UIImage(systemName: "link.badge.plus")) { [weak self] _ in
-        guard let self else { return }
-        workspace.navigate(to: workspace.site.home.appending(path: "agents"))
-      })
-      if page.snapshot == nil {
-        actions.append(UIAction(title: "Search all files", image: UIImage(systemName: "doc.text.magnifyingglass")) { [weak self] _ in
+      actions.append(
+        UIAction(title: "Manage projects", image: UIImage(systemName: "folder.badge.gearshape")) { [weak self] _ in
+          self?.navigation?.manage()
+        }
+      )
+      actions.append(
+        UIAction(title: "Connected agents", image: UIImage(systemName: "link.badge.plus")) { [weak self] _ in
+          guard let self else { return }
+          workspace.navigate(to: workspace.site.home.appending(path: "agents"))
+        }
+      )
+    }
+    // Guests can search their local sample project after opening it. Older
+    // workspaces also rely on this route until they support inline results.
+    if page.snapshot == nil {
+      actions.append(
+        UIAction(title: "Search all files", image: UIImage(systemName: "doc.text.magnifyingglass")) { [weak self] _ in
           guard let self else { return }
           workspace.navigate(to: workspace.site.home.appending(path: "search"))
-        })
-      }
+        }
+      )
+    }
+    if page.kind == .account && page.deleted > 0 {
+      actions.append(
+        UIAction(title: "Deleted projects (\(page.deleted))", image: UIImage(systemName: "trash")) { [weak self] _ in
+          self?.navigation?.manage()
+        }
+      )
     }
     if page.snapshot != nil && page.kind == .account {
-      actions.append(UIAction(title: "Import files", image: UIImage(systemName: "square.and.arrow.down")) { [weak self] _ in
-        self?.chooseFiles()
-      })
-      if page.deleted > 0 {
-        actions.append(UIAction(title: "Deleted projects (\(page.deleted))", image: UIImage(systemName: "trash")) { [weak self] _ in
-          self?.navigation?.manage()
-        })
-      }
-      actions.append(UIAction(title: "Sign out", image: UIImage(systemName: "rectangle.portrait.and.arrow.right"),
-        attributes: .destructive) { [weak self] _ in
-        guard let self, self.page?.scope == page.scope else { return }
-        let alert = UIAlertController(title: "Sign out?", message: page.email, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        alert.addAction(UIAlertAction(title: "Sign out", style: .destructive) { [weak self] _ in
-          if self?.page?.scope == page.scope { self?.perform(["action": "sign-out"]) }
-        })
-        present(alert, animated: true)
-      })
+      actions.append(
+        UIAction(title: "Import files", image: UIImage(systemName: "square.and.arrow.down")) { [weak self] _ in
+          self?.chooseFiles()
+        }
+      )
+      actions.append(
+        UIAction(
+          title: "Sign out",
+          image: UIImage(systemName: "rectangle.portrait.and.arrow.right"),
+          attributes: .destructive
+        ) { [weak self] _ in
+          guard let self, self.page?.scope == page.scope else { return }
+          let alert = UIAlertController(title: "Sign out?", message: page.email, preferredStyle: .alert)
+          alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+          alert.addAction(
+            UIAlertAction(title: "Sign out", style: .destructive) { [weak self] _ in
+              if self?.page?.scope == page.scope { self?.perform(["action": "sign-out"]) }
+            }
+          )
+          present(alert, animated: true)
+        }
+      )
     }
     if let newWindow = navigation?.newWindowAction { actions.append(newWindow) }
     if workspace.display != nil {
-      actions.append(UIAction(title: "Display & Reading", image: UIImage(systemName: "textformat.size")) { [weak self] _ in
-        guard let self, let display = workspace.display else { return }
-        present(display.sheet(workspace: workspace), animated: true)
-      })
+      actions.append(
+        UIAction(title: "Display & Reading", image: UIImage(systemName: "textformat.size")) { [weak self] _ in
+          guard let self, let display = workspace.display else { return }
+          present(display.sheet(workspace: workspace), animated: true)
+        }
+      )
     }
-    actions.append(UIAction(title: "Open workspace link", image: UIImage(systemName: "link")) { [weak self] _ in self?.prompt(create: false) })
-    actions.append(UIAction(title: "Reload", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in
-      self?.workspace.run("navigate", ["action": "reload"])
-    })
+    actions.append(
+      UIAction(title: "Open workspace link", image: UIImage(systemName: "link")) { [weak self] _ in
+        self?.prompt(create: false)
+      }
+    )
+    actions.append(
+      UIAction(title: "Reload", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in
+        self?.workspace.run("navigate", ["action": "reload"])
+      }
+    )
     let guest = page.kind == .guest
-    let button = UIBarButtonItem(label: guest ? "Project actions" : "Account", symbol: guest ? "ellipsis" : "person.crop.circle", menu: UIMenu(title: page.email ?? "", children: actions))
+    let button = UIBarButtonItem(
+      label: guest ? "Project actions" : "Account",
+      symbol: guest ? "ellipsis" : "person.crop.circle",
+      menu: UIMenu(title: page.email ?? "", children: actions)
+    )
     navigationItem.leftBarButtonItem = guest ? nil : button
     navigationItem.rightBarButtonItem = guest ? button : nil
   }
@@ -449,7 +544,10 @@ final class Projects: UIViewController, UISearchBarDelegate {
           page?.scope == scope
         else { return }
         if create {
-          guard !input.isEmpty else { navigation?.showProblem("Enter a project title."); return }
+          guard !input.isEmpty else {
+            navigation?.showProblem("Enter a project title.")
+            return
+          }
           perform(["action": "create", "title": input])
         }
         else if let url = URL(string: input), workspace.site.incoming(url) != nil {
@@ -501,13 +599,40 @@ final class Projects: UIViewController, UISearchBarDelegate {
     }
   }
 
+  private func orderedProjects(_ settings: BrowsingHistory.Preferences) -> [LibraryPage.Row] {
+    if let orderedRows, orderedRows.order == settings.projectOrder { return orderedRows.sorted }
+    var dates: [UUID: Date] = [:]
+    switch settings.projectOrder {
+    case .name: break
+    case .viewed: dates = settings.opened
+    case .edited:
+      let format = ISO8601DateFormatter()
+      format.formatOptions.insert(.withFractionalSeconds)
+      let simple = ISO8601DateFormatter()
+      for row in rows {
+        if let value = row.updatedAt { dates[row.id] = format.date(from: value) ?? simple.date(from: value) }
+      }
+      for edit in settings.edits { dates[edit.project] = max(dates[edit.project] ?? .distantPast, edit.date) }
+    }
+    let sorted = rows.sorted { a, b in
+      if a.archived != b.archived { return !a.archived }
+      if dates[a.id] != dates[b.id] { return (dates[a.id] ?? .distantPast) > (dates[b.id] ?? .distantPast) }
+      let order = a.title.localizedStandardCompare(b.title)
+      return order == .orderedSame ? a.id.wire < b.id.wire : order == .orderedAscending
+    }
+    orderedRows = (settings.projectOrder, sorted)
+    return sorted
+  }
 
   private func render() {
     guard let page, page.kind == .account else { return }
     corners?.isHidden = searching || rows.isEmpty
     var groups: [Section] = []
     let settings = history.preferences
-    let allowed = Dictionary(rows.filter { $0.role != nil && $0.available && $0.blocked != true }.map { ($0.id, $0) }, uniquingKeysWith: { _, newer in newer })
+    let allowed = Dictionary(
+      rows.filter { $0.role != nil && $0.available && $0.blocked != true }.map { ($0.id, $0) },
+      uniquingKeysWith: { _, newer in newer }
+    )
     if let problem = failure ?? page.error { groups.append(Section(name: "", items: [.message(problem), .retry])) }
     if let notice = searchLimitNotice(for: query) {
       groups.append(Section(name: "", items: [.message(notice)]))
@@ -521,15 +646,23 @@ final class Projects: UIViewController, UISearchBarDelegate {
       if let notice = results?.warning ?? results?.error { items.append(.message(notice)) }
       if items.isEmpty {
         let prompt = query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        items = [.message(prompt ? (page.offline ? "Search downloaded files by name" : "Enter a file name or phrase") : results == nil ? "Searching…" : "No matching files")]
+        items = [
+          .message(
+            prompt
+              ? (page.offline ? "Search downloaded files by name" : "Enter a file name or phrase")
+              : results == nil ? "Searching…" : "No matching files"
+          )
+        ]
       }
       groups.append(Section(name: "", items: items))
     }
     else {
       let categoryName = page.categories?.first { $0.id == category }?.name
       let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
-      let projects = rows.filter { row in
-        if let category, let ids = row.categoryIds { return ids.contains(category) && (needle.isEmpty || row.title.localizedCaseInsensitiveContains(needle)) }
+      let projects = orderedProjects(settings).filter { row in
+        if let category, let ids = row.categoryIds {
+          return ids.contains(category) && (needle.isEmpty || row.title.localizedCaseInsensitiveContains(needle))
+        }
         if let categoryName, row.categories?.contains(categoryName) != true { return false }
         return needle.isEmpty || row.title.localizedCaseInsensitiveContains(needle)
       }
@@ -547,36 +680,23 @@ final class Projects: UIViewController, UISearchBarDelegate {
         shortcuts("Favourites", settings.favourites.compactMap { allowed[$0].map(Item.project) })
         shortcuts("Recents", Array(recent.dropFirst().prefix(5)))
       }
-      var dates: [UUID: Date] = [:]
-      switch settings.projectOrder {
-      case .name: break
-      case .viewed: dates = settings.opened
-      case .edited:
-        let format = ISO8601DateFormatter()
-        format.formatOptions.insert(.withFractionalSeconds)
-        let simple = ISO8601DateFormatter()
-        for row in projects {
-          if let value = row.updatedAt { dates[row.id] = format.date(from: value) ?? simple.date(from: value) }
-        }
-        for edit in settings.edits { dates[edit.project] = max(dates[edit.project] ?? .distantPast, edit.date) }
-      }
-      let sorted = projects.sorted { a, b in
-        if a.archived != b.archived { return !a.archived }
-        if dates[a.id] != dates[b.id] { return (dates[a.id] ?? .distantPast) > (dates[b.id] ?? .distantPast) }
-        let order = a.title.localizedStandardCompare(b.title)
-        return order == .orderedSame ? a.id.wire < b.id.wire : order == .orderedAscending
-      }
-      var items = sorted.map(Item.project)
+      var items = projects.map(Item.project)
       if page.snapshot == nil, failure == nil, rows.count < page.total { items.append(.more) }
       if items.isEmpty, page.loaded, page.error == nil {
         if rows.isEmpty && !searching && category == nil {
           items = page.snapshot == nil ? [.create] : [.create, .importFiles]
         }
-        else { items.append(.message("No matching projects")) }
+        else {
+          items.append(.message("No matching projects"))
+        }
       }
       let count = category == nil ? page.total : projects.count
       let name = category == nil ? "Projects  \(count)" : "\(count) \(count == 1 ? "project" : "projects")"
-      if !items.isEmpty { groups.append(Section(name: searching || rows.isEmpty ? "" : name, items: items, sortable: !searching && !rows.isEmpty)) }
+      if !items.isEmpty {
+        groups.append(
+          Section(name: searching || rows.isEmpty ? "" : name, items: items, sortable: !searching && !rows.isEmpty)
+        )
+      }
     }
     sections = groups
     table.reloadData()
@@ -585,7 +705,10 @@ final class Projects: UIViewController, UISearchBarDelegate {
   private func favourite(_ project: LibraryPage.Row) -> UIAction {
     let saved = history.preferences.favourites.contains(project.id)
     let identity = page?.identity
-    return UIAction(title: saved ? "Remove from Favourites" : "Add to Favourites", image: UIImage(systemName: saved ? "bookmark.slash" : "bookmark")) { [weak self] _ in
+    return UIAction(
+      title: saved ? "Remove from Favourites" : "Add to Favourites",
+      image: UIImage(systemName: saved ? "bookmark.slash" : "bookmark")
+    ) { [weak self] _ in
       guard let self, page?.identity == identity, rows.contains(where: { $0.id == project.id }) else { return }
       history.toggleFavourite(project.id)
       render()
@@ -611,17 +734,27 @@ extension Projects: UITableViewDataSource, UITableViewDelegate {
       let folded = history.preferences.folded.contains(group.name)
       let toggle = heading.addButton(folded ? "Expand" : "Collapse", image: folded ? "chevron.forward" : "chevron.down")
       toggle.accessibilityLabel = (folded ? "Expand " : "Collapse ") + group.name
-      toggle.addAction(UIAction { [weak self] _ in
-        guard let self else { return }
-        if folded { history.preferences.folded.remove(group.name) }
-        else { history.preferences.folded.insert(group.name) }
-        render()
-      }, for: .touchUpInside)
+      toggle.addAction(
+        UIAction { [weak self] _ in
+          guard let self else { return }
+          if folded {
+            history.preferences.folded.remove(group.name)
+          }
+          else {
+            history.preferences.folded.insert(group.name)
+          }
+          render()
+        },
+        for: .touchUpInside
+      )
       let disclosure = UIButton(type: .system)
       disclosure.frame = heading.bounds
       disclosure.autoresizingMask = [.flexibleWidth, .flexibleHeight]
       disclosure.isAccessibilityElement = false
-      disclosure.addAction(UIAction { [weak toggle] _ in toggle?.sendActions(for: .touchUpInside) }, for: .touchUpInside)
+      disclosure.addAction(
+        UIAction { [weak toggle] _ in toggle?.sendActions(for: .touchUpInside) },
+        for: .touchUpInside
+      )
       heading.addSubview(disclosure)
     }
     if group.sortable {
@@ -636,7 +769,9 @@ extension Projects: UITableViewDataSource, UITableViewDelegate {
   }
 
   func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-    let cell = tableView.dequeueReusableCell(withIdentifier: "project") ?? UITableViewCell(style: .subtitle, reuseIdentifier: "project")
+    let cell =
+      tableView.dequeueReusableCell(withIdentifier: "project")
+      ?? UITableViewCell(style: .subtitle, reuseIdentifier: "project")
     let group = sections[indexPath.section]
     var detail: String?
     var image: String?
@@ -645,16 +780,29 @@ extension Projects: UITableViewDataSource, UITableViewDelegate {
     cell.accessoryView = nil
     cell.accessoryType = .none
     switch group.items[indexPath.row] {
-    case .message(let text): label = text; enabled = false
-    case .more: label = "Loading projects…"; enabled = false
+    case .message(let text):
+      label = text
+      enabled = false
+    case .more:
+      label = "Loading projects…"
+      enabled = false
     case .create:
       label = "New project"
       image = "square.and.pencil"
       detail = "Group notes, diagrams and drawings in a project."
-    case .importFiles: label = "Import files"; image = "square.and.arrow.down"; detail = "Start a project from text files, notes or drawings."
-    case .retry: label = "Try again"; image = "arrow.clockwise"
-    case .openProjects: label = "Open Projects"; image = "folder"
-    case .copyComment: label = "Copy unfinished comment"; image = "doc.on.doc"
+    case .importFiles:
+      label = "Import files"
+      image = "square.and.arrow.down"
+      detail = "Start a project from text files, notes or drawings."
+    case .retry:
+      label = "Try again"
+      image = "arrow.clockwise"
+    case .openProjects:
+      label = "Open Projects"
+      image = "folder"
+    case .copyComment:
+      label = "Copy unfinished comment"
+      image = "doc.on.doc"
     case .project(let row):
       label = row.title
       enabled = row.available
@@ -665,7 +813,10 @@ extension Projects: UITableViewDataSource, UITableViewDelegate {
       if !group.folds && history.preferences.favourites.contains(row.id) {
         let mark = UIButton(type: .system)
         mark.frame.size = CGSize(width: 44, height: 44)
-        mark.setImage(UIImage(systemName: "bookmark.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 14)), for: .normal)
+        mark.setImage(
+          UIImage(systemName: "bookmark.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 14)),
+          for: .normal
+        )
         mark.tintColor = .secondaryLabel
         mark.accessibilityLabel = "Manage favourite " + row.title
         mark.menu = UIMenu(children: [favourite(row)])
@@ -674,7 +825,9 @@ extension Projects: UITableViewDataSource, UITableViewDelegate {
       }
     case .file(let project, let path):
       label = path.components(separatedBy: "/").last ?? path
-      image = path.hasSuffix(".d2") ? "point.3.connected.trianglepath.dotted" : path.contains(".excalidraw") ? "pencil.tip.crop.circle" : "doc.text"
+      image =
+        path.hasSuffix(".d2")
+        ? "point.3.connected.trianglepath.dotted" : path.contains(".excalidraw") ? "pencil.tip.crop.circle" : "doc.text"
       detail = ([project.title] + path.split(separator: "/").dropLast().map(String.init)).joined(separator: " · ")
     }
     var style = cell.defaultContentConfiguration()
@@ -698,12 +851,18 @@ extension Projects: UITableViewDataSource, UITableViewDelegate {
   }
 
   func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
-    guard let page, sections.indices.contains(indexPath.section), sections[indexPath.section].items.indices.contains(indexPath.row),
-      case .more = sections[indexPath.section].items[indexPath.row] else { return }
+    guard let page, sections.indices.contains(indexPath.section),
+      sections[indexPath.section].items.indices.contains(indexPath.row),
+      case .more = sections[indexPath.section].items[indexPath.row]
+    else { return }
     fetchLegacyPage(page, offset: rows.count)
   }
 
-  func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath, point: CGPoint) -> UIContextMenuConfiguration? {
+  func tableView(
+    _ tableView: UITableView,
+    contextMenuConfigurationForRowAt indexPath: IndexPath,
+    point: CGPoint
+  ) -> UIContextMenuConfiguration? {
     guard case .project(let row) = sections[indexPath.section].items[indexPath.row] else { return nil }
     let action = favourite(row)
     return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in UIMenu(children: [action]) }
@@ -722,7 +881,11 @@ extension Projects: UITableViewDataSource, UITableViewDelegate {
       request = Task { [weak self, workspace] in
         defer { if !Task.isCancelled { self?.request = nil } }
         do {
-          _ = try await workspace.command("library", scope: page.scope, ["action": "check-access", "projectId": row.id.wire])
+          _ = try await workspace.command(
+            "library",
+            scope: page.scope,
+            ["action": "check-access", "projectId": row.id.wire]
+          )
           guard !Task.isCancelled, self?.page?.scope == page.scope else { return }
           self?.navigation?.openShortcut(row.id, file: path)
         }

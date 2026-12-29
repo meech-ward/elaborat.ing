@@ -377,6 +377,11 @@ html[data-native-surface="1"] .wb-app[data-compact="true"] { padding: 0; }
 /* In phone landscape the WebKit accessory can occupy another row above
    the keyboard. Leave a complete line visible between the two bars. */
 @media (orientation: landscape) and (max-height: 500px) {
+  /* The keyboard actions have moved to the navigation bar. Keep the
+     entire remaining height available to the current line. */
+  html[data-native-library="1"] .wb-app[data-rendered-keyboard] {
+    --keyboard-controls: 0px !important;
+  }
   html[data-native-library="1"] .touch-source[data-editing="true"] {
     --source-top-inset: calc(var(--native-top, 0px) + 4px) !important;
   }

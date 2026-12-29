@@ -15,6 +15,7 @@ import {
   islandTool,
   nativeTool,
   openingViewport,
+  overview,
   pinScenePoint,
   sceneToCanvas,
   zoomViewport,
@@ -27,6 +28,15 @@ const onScreen = (view: CanvasViewport, x: number, y: number) => ({ x: (x + view
 
 // A 1440 by 900 canvas with the side panel's 280 and the top line's 60 covering it.
 const area: CanvasArea = { left: 280, top: 60, width: 1160, height: 840 };
+
+test("overview fits very wide drawings even after rotating to portrait", () => {
+  for (const [width, height] of [[390, 844], [844, 390]]) {
+    const view = overview([-1000, 0, 4100, 380], { left: 0, top: 0, width, height })!
+    expect(onScreen(view, -1000, 0).x).toBeCloseTo(16)
+    expect(onScreen(view, 4100, 380).x).toBeCloseTo(width - 16)
+    expect(onScreen(view, 1550, 190).y).toBeCloseTo(height / 2)
+  }
+})
 
 describe("openingViewport", () => {
   test("centres a small scene in the visible area at 100%", () => {

@@ -57,7 +57,8 @@ final class Journeys: XCTestCase {
     continueAfterFailure = false
     XCUIDevice.shared.orientation = .portrait
     app.terminate()
-    let url = try XCTUnwrap(URL(string: "\(scheme)://s/c5-\(name).html"))
+    let fixtureName = name == "c6-library" ? name : "c5-" + name
+    let url = try XCTUnwrap(URL(string: "\(scheme)://s/\(fixtureName).html"))
     app.open(url)
   }
 
@@ -207,11 +208,6 @@ final class Journeys: XCTestCase {
   }
 
   private func resetSearch() {
-    // The integrated iPad toolbar keeps search inline without a Cancel button.
-    if UIDevice.current.userInterfaceIdiom == .pad, app.buttons["Clear text"].exists {
-      app.buttons["Clear text"].tap()
-      return
-    }
     let button = app.buttons["close"].exists ? app.buttons["close"] : app.buttons["Cancel"]
     button.tap()
   }
@@ -252,6 +248,35 @@ final class Journeys: XCTestCase {
     XCTAssertTrue(first.isHittable)
   }
 
+  func testContinuousLibrary() throws {
+    try fixture("c6-library")
+    let field = target("Field notes")
+    XCTAssertTrue(field.waitForExistence(timeout: 25))
+    field.press(forDuration: 0.7)
+    let add = app.buttons["Add to Favourites"]
+    XCTAssertTrue(add.waitForExistence(timeout: 6), app.debugDescription)
+    add.tap()
+    XCTAssertTrue(target("Favourites").waitForExistence(timeout: 6))
+    capture("library-saved")
+    let search = openProjectSearch()
+    search.typeText("Trip 76")
+    XCTAssertTrue(target("Trip 76").waitForExistence(timeout: 8))
+    XCTAssertFalse(field.exists)
+    XCTAssertFalse(app.buttons["Next"].exists)
+    app.buttons["All files"].tap()
+    XCTAssertTrue(target("Trip 76.mdx").waitForExistence(timeout: 8), app.debugDescription)
+    capture("library-file-search")
+    app.buttons["Projects"].firstMatch.tap()
+    XCTAssertTrue(target("Trip 76").waitForExistence(timeout: 6))
+    resetSearch()
+    XCTAssertTrue(field.waitForExistence(timeout: 6))
+    app.buttons["All projects"].tap()
+    app.buttons["Work"].tap()
+    XCTAssertFalse(target("Garden plans").exists)
+    XCTAssertTrue(app.buttons["Work"].exists)
+    capture("filtered-library")
+  }
+
   func testClearingPendingProjectSearch() throws {
     try checkPendingProjectSearch(useButton: false)
   }
@@ -261,11 +286,6 @@ final class Journeys: XCTestCase {
   }
 
   private func checkPendingProjectSearch(useButton: Bool) throws {
-    func gardenWithStatus(_ status: String) -> XCUIElement {
-      app.descendants(matching: .any)
-        .matching(NSPredicate(format: "label == 'Garden plans' AND value == %@", "Owner · " + status))
-        .firstMatch
-    }
     try fixture("library")
     let garden = target("Garden plans")
     let notes = target("Field notes")
@@ -273,14 +293,15 @@ final class Journeys: XCTestCase {
     XCTAssertTrue(notes.exists)
     let field = openProjectSearch()
     field.typeText("G")
-    XCTAssertTrue(gardenWithStatus("Updating").waitForExistence(timeout: 6))
+    XCTAssertTrue(notes.waitForNonExistence(timeout: 6))
+    XCTAssertTrue(garden.isHittable)
     if useButton {
       resetSearch()
     }
     else {
       field.typeText(XCUIKeyboardKey.delete.rawValue)
     }
-    XCTAssertTrue(gardenWithStatus("Saved").waitForExistence(timeout: 10))
+    XCTAssertTrue(notes.waitForExistence(timeout: 10))
     capture(useButton ? "reset-search" : "cleared-search")
     XCTAssertTrue(notes.isHittable)
     XCTAssertTrue(garden.isHittable)
@@ -315,9 +336,11 @@ final class Journeys: XCTestCase {
 
   func testProjectNotices() throws {
     try fixture("library-change")
-    let invitations = target("2 project invitations")
-    XCTAssertTrue(invitations.waitForExistence(timeout: 30), app.debugDescription)
-    XCTAssertEqual(invitations.value as? String, "1 deleted project")
+    let account = app.buttons["Account"]
+    XCTAssertTrue(account.waitForExistence(timeout: 30))
+    account.tap()
+    let invitations = target("Invitations (2)")
+    XCTAssertTrue(invitations.waitForExistence(timeout: 6))
     capture("projects-invitations")
     let management = app.navigationBars["Manage projects"]
     invitations.tap()
@@ -325,7 +348,8 @@ final class Journeys: XCTestCase {
     app.webViews.buttons["Review invitations"].tap()
     back(in: management)
 
-    let deleted = target("1 deleted project")
+    account.tap()
+    let deleted = target("Deleted projects (1)")
     XCTAssertTrue(deleted.waitForExistence(timeout: 8), app.debugDescription)
     XCTAssertFalse(invitations.exists)
     capture("projects-deleted")
@@ -334,6 +358,7 @@ final class Journeys: XCTestCase {
     app.webViews.buttons["Dismiss deletion notice"].tap()
     back(in: management)
     XCTAssertTrue(target("Field notes").waitForExistence(timeout: 8))
+    account.tap()
     XCTAssertFalse(deleted.exists)
     XCTAssertFalse(invitations.exists)
   }
@@ -344,17 +369,10 @@ final class Journeys: XCTestCase {
     let garden = target("Garden plans")
     XCTAssertTrue(field.waitForExistence(timeout: 30), app.debugDescription)
     XCTAssertLessThan(field.frame.minY, garden.frame.minY)
-    XCTAssertTrue(target("2 project invitations").exists)
     let search = openProjectSearch()
     search.typeText("e")
-    let reordered = XCTNSPredicateExpectation(
-      predicate: NSPredicate { _, _ in
-        MainActor.assumeIsolated { garden.exists && field.exists && garden.frame.minY < field.frame.minY }
-      },
-      object: nil
-    )
-    XCTAssertEqual(XCTWaiter.wait(for: [reordered], timeout: 8), .completed)
-    XCTAssertFalse(target("2 project invitations").exists)
+    XCTAssertTrue(field.isHittable && garden.isHittable)
+    XCTAssertFalse(app.buttons["Account"].exists)
     capture("projects-reordered")
     garden.tap()
     XCTAssertTrue(target("Sunny coast").waitForExistence(timeout: 8), app.debugDescription)
@@ -2178,7 +2196,10 @@ final class Journeys: XCTestCase {
           let window = self.app.windows.firstMatch.frame
           let keys = keyboard.frame
           let top = accessory.exists ? min(accessory.frame.minY, keys.minY) : keys.minY
+          let bar = self.app.navigationBars.containing(.button, identifier: "File actions").firstMatch
+          let line = heading.frame
           return (window.width > window.height) == orientation.isLandscape
+            && (!bar.exists || line.minY >= bar.frame.maxY - 1) && line.maxY <= top + 1
             && keys.maxY <= window.maxY + 1 && top < window.maxY && dismiss.isHittable
             && buttons.allSatisfy { $0.frame.maxY <= top + 1 && $0.isHittable }
         }
@@ -2214,6 +2235,23 @@ final class Journeys: XCTestCase {
     XCTAssertTrue(heading.waitForExistence(timeout: 12))
     heading.tap()
     return heading
+  }
+
+  func testRenderedHistory() {
+    let heading = editWelcomeHeading()
+    _ = softwareKeyboard()
+    app.typeText("Mango")
+    let changed = app.webViews.descendants(matching: .any)
+      .matching(NSPredicate(format: "label CONTAINS %@", "Mango")).firstMatch
+    XCTAssertTrue(changed.waitForExistence(timeout: 8), app.debugDescription)
+    app.buttons["Undo"].tap()
+    XCTAssertTrue(heading.waitForExistence(timeout: 8), app.debugDescription)
+    XCTAssertTrue(changed.waitForNonExistence(timeout: 6))
+    app.buttons["Redo"].tap()
+    XCTAssertTrue(changed.waitForExistence(timeout: 8), app.debugDescription)
+    app.buttons["Undo"].tap()
+    XCTAssertTrue(heading.waitForExistence(timeout: 8))
+    XCTAssertTrue(changed.waitForNonExistence(timeout: 6))
   }
 
   func testInsertWhileTyping() {
@@ -2631,7 +2669,8 @@ final class Journeys: XCTestCase {
       XCTAssertEqual(exit.frame.midX, original.midX, accuracy: 2)
       XCTAssertEqual(exit.frame.midY, original.midY, accuracy: 2)
       for hidden in [
-        "Back", "File actions", "More tools", "Fit drawing", "Document view", "Drawing view", "Insert block", "Undo", "Redo", "Shape", "Share",
+        "Back", "File actions", "More tools", "Fit drawing", "Document view", "Drawing view", "Insert block", "Undo",
+        "Redo", "Shape", "Share",
       ] {
         XCTAssertFalse(target(hidden).exists, "\(hidden) should be hidden in full screen")
       }
@@ -2884,7 +2923,27 @@ final class Journeys: XCTestCase {
     XCTAssertTrue(undo.wait(for: \.isEnabled, toEqual: true, timeout: 7), app.debugDescription)
     XCTAssertTrue(app.buttons["Save"].exists)
     capture("selected-shape")
+    let style = app.buttons["Style"]
+    XCTAssertTrue(style.waitForExistence(timeout: 5))
+    style.tap()
+    let colour = target("Stroke colour")
+    XCTAssertTrue(colour.waitForExistence(timeout: 6), app.debugDescription)
+    colour.tap()
+    let blue = target("Blue")
+    XCTAssertTrue(blue.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+    capture("stroke-menu")
+    blue.tap()
+    XCTAssertTrue(style.wait(for: \.isHittable, toEqual: true, timeout: 8))
+    capture("styled-shape")
+    app.buttons["Duplicate selection"].tap()
+    XCTAssertTrue(app.buttons["Delete selection"].waitForExistence(timeout: 4))
+    capture("duplicate")
+    app.buttons["Delete selection"].tap()
+    XCTAssertTrue(style.waitForNonExistence(timeout: 6), app.debugDescription)
     undo.tap()
+    XCTAssertTrue(style.waitForExistence(timeout: 6))
+    for _ in 0..<3 { undo.tap() }
+
     let redo = app.buttons["Redo"]
     XCTAssertTrue(redo.wait(for: \.isEnabled, toEqual: true, timeout: 7))
     redo.tap()

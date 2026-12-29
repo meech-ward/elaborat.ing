@@ -64,6 +64,13 @@ export function openingViewport(bounds: SceneBounds, area: CanvasArea, margin: O
   return fitViewport(bounds, area, margin, READABLE_ZOOM);
 }
 
+/** The native Fit command can show a whole scene below the interactive
+ * zoom floor. Excalidraw resumes its normal limits on a manual zoom. */
+export function overview(bounds: SceneBounds, area: CanvasArea) {
+  if (bounds.some(value => !Number.isFinite(value))) return null
+  return fitViewport(bounds, area, OPENING_MARGIN.touch, 0)
+}
+
 /** An explicit Fit uses the canvas engine's full zoom range. The readability
  * floor for opening a drawing can leave its right or bottom edge offscreen. */
 export function fitViewport(bounds: SceneBounds, area: CanvasArea, margin: OpeningMargin, minimum = MIN_ZOOM): CanvasViewport | null {

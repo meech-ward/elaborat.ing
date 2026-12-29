@@ -59,9 +59,18 @@ extension Folder: UIDocumentPickerDelegate {
 
   private func rename(_ target: FileTarget) {
     let title = target.isFolder ? "Rename folder" : "Rename file"
-    let suffix = target.isFolder ? "" : target.name.range(of: #"(?:\.excalidraw\.md|\.[^/.]+)$"#, options: [.regularExpression, .caseInsensitive]).map { String(target.name[$0]) } ?? ""
+    let suffix =
+      target.isFolder
+      ? ""
+      : target.name.range(of: #"(?:\.excalidraw\.md|\.[^/.]+)$"#, options: [.regularExpression, .caseInsensitive]).map {
+        String(target.name[$0])
+      } ?? ""
     let base = String(target.name.dropLast(suffix.count))
-    let dialog = UIAlertController(title: title, message: suffix.isEmpty ? nil : "File type " + suffix, preferredStyle: .alert)
+    let dialog = UIAlertController(
+      title: title,
+      message: suffix.isEmpty ? nil : "File type " + suffix,
+      preferredStyle: .alert
+    )
     dialog.addTextField {
       $0.text = base
       $0.autocapitalizationType = .none
@@ -70,7 +79,8 @@ extension Folder: UIDocumentPickerDelegate {
     }
     dialog.addAction(UIAlertAction(title: "Cancel", style: .cancel))
     let accept = UIAlertAction(title: "Rename", style: .default) { [weak self, weak dialog] _ in
-      guard var name = dialog?.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return }
+      guard var name = dialog?.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty
+      else { return }
       if !name.hasSuffix(suffix) { name += suffix }
       guard name != target.name else { return }
       self?.perform(.rename, on: target, extra: ["name": name])
@@ -84,7 +94,12 @@ extension Folder: UIDocumentPickerDelegate {
   }
 
   private func move(_ target: FileTarget) {
-    let picker = MoveLocation(workspace: workspace, key: target.key, source: target.path, project: catalog?.title ?? "Project") { [weak self] folder in
+    let picker = MoveLocation(
+      workspace: workspace,
+      key: target.key,
+      source: target.path,
+      project: catalog?.title ?? "Project"
+    ) { [weak self] folder in
       self?.perform(.move, on: target, extra: ["into": folder])
     }
     let host = UIHostingController(rootView: picker)
@@ -99,7 +114,9 @@ extension Folder: UIDocumentPickerDelegate {
     var detail = "\(files) \(files == 1 ? "file" : "files")"
     if folders > 0 { detail += " and \(folders) \(folders == 1 ? "folder" : "folders")" }
     detail += " will be deleted from this project."
-    if catalog?.access != nil && !target.isFolder { detail += " Synced versions can be restored from Recently Deleted." }
+    if catalog?.access != nil && !target.isFolder {
+      detail += " Synced versions can be restored from Recently Deleted."
+    }
     if references > 0 {
       detail += "\n\nLinks in \(references) other \(references == 1 ? "file" : "files") will stop working."
     }

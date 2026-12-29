@@ -90,9 +90,9 @@ export function ConflictBanner({ name, path, client, compareAs, noun, hasUnsaved
       action={
         <span className="wb-conflict-actions inline-flex flex-wrap gap-x-3">
           <BannerAction disabled={resolving} onClick={() => void compare()}>Compare</BannerAction>
+          <BannerAction disabled={resolving} onClick={() => void resolve("both")}>Keep both</BannerAction>
           <BannerAction disabled={resolving} onClick={() => void resolve("mine")}>Keep mine</BannerAction>
           <BannerAction disabled={resolving} onClick={() => void resolve("theirs")}>Keep theirs</BannerAction>
-          <BannerAction disabled={resolving} onClick={() => void resolve("both")}>Keep both</BannerAction>
         </span>
       }
     >
@@ -165,14 +165,14 @@ function CompareDialog({ name, path, copies, compareAs, unsaved, resolving, erro
           <Button ref={close} variant="outline" disabled={resolving} onClick={onClose}>
             Close
           </Button>
+          <Button disabled={resolving} onClick={() => onChoose("both")}>
+            Keep both
+          </Button>
           <Button variant="secondary" disabled={resolving} onClick={() => onChoose("mine")}>
             Keep mine
           </Button>
           <Button variant="secondary" disabled={resolving} onClick={() => onChoose("theirs")}>
             Keep theirs
-          </Button>
-          <Button variant="secondary" disabled={resolving} onClick={() => onChoose("both")}>
-            Keep both
           </Button>
         </DialogFooter>
       </DialogContent>

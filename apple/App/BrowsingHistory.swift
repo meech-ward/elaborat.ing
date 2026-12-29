@@ -7,9 +7,11 @@ enum BrowserOrder: String, CaseIterable, Codable {
   case name = "Name"
 
   @MainActor func menu(_ select: @escaping (Self) -> Void) -> UIMenu {
-    UIMenu(children: Self.allCases.map { order in
-      UIAction(title: order.rawValue, state: self == order ? .on : .off) { _ in select(order) }
-    })
+    UIMenu(
+      children: Self.allCases.map { order in
+        UIAction(title: order.rawValue, state: self == order ? .on : .off) { _ in select(order) }
+      }
+    )
   }
 }
 
@@ -37,7 +39,8 @@ enum BrowserOrder: String, CaseIterable, Codable {
 
     init(key: String? = nil) {
       self.key = key
-      value = key.flatMap { UserDefaults.standard.data(forKey: $0) }
+      value =
+        key.flatMap { UserDefaults.standard.data(forKey: $0) }
         .flatMap { try? JSONDecoder().decode(Preferences.self, from: $0) } ?? Preferences()
     }
   }
@@ -58,9 +61,14 @@ enum BrowserOrder: String, CaseIterable, Codable {
   }
 
   func select(origin: String, account: UUID?) {
-    guard let account else { store = Store(); return }
+    guard let account else {
+      store = Store()
+      return
+    }
     let next = storageKey(origin, account.wire)
-    if let existing = Self.accounts[next] { store = existing }
+    if let existing = Self.accounts[next] {
+      store = existing
+    }
     else {
       store = Store(key: next)
       Self.accounts[next] = store
@@ -90,7 +98,9 @@ enum BrowserOrder: String, CaseIterable, Codable {
     if preferences.favourites.contains(project) {
       preferences.favourites.removeAll { $0 == project }
     }
-    else { preferences.favourites.insert(project, at: 0) }
+    else {
+      preferences.favourites.insert(project, at: 0)
+    }
   }
 
   func visit(_ project: UUID, file: String? = nil, saved: Bool = false) {

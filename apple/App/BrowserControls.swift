@@ -14,7 +14,8 @@ final class BrowserControls: UIView {
       table.topEdgeEffect.style = .soft
       table.bottomEdgeEffect.style = .soft
     }
-    for (button, label, name) in [(search, searchLabel, "magnifyingglass"), (create, createLabel, "square.and.pencil")] {
+    for (button, label, name) in [(search, searchLabel, "magnifyingglass"), (create, createLabel, "square.and.pencil")]
+    {
       var style: UIButton.Configuration
       if #available(iOS 26, *) {
         style = .glass()
@@ -77,7 +78,10 @@ final class BrowserHeading: UIStackView {
     let button = UIButton(type: .system)
     button.accessibilityLabel = name
     button.tintColor = .secondaryLabel
-    button.setImage(UIImage(systemName: image, withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .medium)), for: .normal)
+    button.setImage(
+      UIImage(systemName: image, withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .medium)),
+      for: .normal
+    )
     button.widthAnchor.constraint(equalToConstant: 44).isActive = true
     button.heightAnchor.constraint(equalToConstant: 44).isActive = true
     addArrangedSubview(button)

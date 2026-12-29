@@ -1,4 +1,4 @@
-import type { ProjectDatabase } from "./database"
+import type { ProjectDatabase, StorageTransaction } from "./database"
 import type { LocalFile, LocalProject } from "./model"
 import { defaultLock, type Lock } from "./sync"
 
@@ -69,6 +69,15 @@ async function onlyStarter(files: LocalFile[], starter: Starter): Promise<boolea
   return files.every((file) => file.draft === null && made.get(file.path) === file.content)
 }
 
+async function readLocal(tx: StorageTransaction) {
+  return {
+    project: await tx.getProject(LOCAL_PROJECT_ID),
+    files: await tx.listFiles(LOCAL_PROJECT_ID),
+    folders: await tx.listFolders(LOCAL_PROJECT_ID),
+    assets: await tx.listAssets(LOCAL_PROJECT_ID),
+  }
+}
+
 /**
  * Move the local project into an account's partition as a new project named
  * "Local project", not yet on the server, so the next sync creates it and
@@ -79,12 +88,7 @@ async function onlyStarter(files: LocalFile[], starter: Starter): Promise<boolea
  */
 export function moveLocalProject(db: ProjectDatabase, partition: string, lock: Lock = defaultLock(), starter: Starter = noStarter, prepareReviews?: PrepareReviewTransfer, transfer: "automatic" | "manual" = "automatic"): Promise<string | null> {
   return lock(LOCAL_PROJECT_LOCK, async () => {
-    const found = await db.transaction(LOCAL_PARTITION, "readonly", async (tx) => ({
-      project: await tx.getProject(LOCAL_PROJECT_ID),
-      files: await tx.listFiles(LOCAL_PROJECT_ID),
-      folders: await tx.listFolders(LOCAL_PROJECT_ID),
-      assets: await tx.listAssets(LOCAL_PROJECT_ID),
-    }))
+    const found = await db.transaction(LOCAL_PARTITION, "readonly", readLocal)
     if (!found.project) return null
     const files = found.files.filter((file) => file.content !== null || file.draft !== null)
     const reviews = files.length ? await prepareReviews?.(files, partition) : null
@@ -121,7 +125,17 @@ export function moveLocalProject(db: ProjectDatabase, partition: string, lock: L
     // Inspecting a local project from Account must not delete it on a no-op.
     if (!id && transfer === "manual") return null
     reviews?.copied()
-    await db.transaction(LOCAL_PARTITION, "readwrite", (tx) => tx.deleteProject(LOCAL_PROJECT_ID))
+    // Writers in another window do not acquire the transfer lock. Recheck
+    // the original records in the transaction that will remove them. Blob
+    // contents are immutable and identified by the asset's SHA-256 field.
+    const removed = await db.transaction(LOCAL_PARTITION, "readwrite", async tx => {
+      if (JSON.stringify(await readLocal(tx)) !== JSON.stringify(found)) return false
+      await tx.deleteProject(LOCAL_PROJECT_ID)
+      return true
+    })
+    if (!removed) throw new Error(id
+      ? "A copy was made. Newer changes are still in the local project on this device."
+      : "The local project changed. It was kept on this device.")
     reviews?.finished()
     return id
   })

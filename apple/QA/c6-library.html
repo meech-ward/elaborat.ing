@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="elaborating-apple-workbench" content="1">
+<title>Native library fixture</title>
+<script>
+history.replaceState({}, "", "/")
+const scope = crypto.randomUUID()
+const snapshot = crypto.randomUUID()
+const work = { id: crypto.randomUUID(), name: "Work" }
+const projects = Array.from({ length: 77 }, (_, i) => ({
+  id: crypto.randomUUID(), title: i === 0 ? "Field notes" : i === 1 ? "Garden plans" : "Trip " + i,
+  role: "owner", status: "Saved", available: true, archived: false, fileCount: i + 3,
+  categoryIds: i % 2 === 0 ? [work.id] : [], updatedAt: new Date(1700000000000 - i * 1000).toISOString(),
+}))
+const page = {
+  scope, snapshot, profile: crypto.randomUUID(), identity: crypto.randomUUID(), kind: "account",
+  loaded: true, offline: false, invitations: 1, deleted: 0, offset: 0, query: "", total: projects.length,
+  email: "reader@example.com", categories: [work], rows: projects.slice(0, 24),
+  invites: [{projectId: crypto.randomUUID(), title: "Invited project", role: "viewer"}],
+}
+addEventListener("elaborating:library-probe:v1", () => {
+  dispatchEvent(new CustomEvent("elaborating:library-state:v1", {detail: page}))
+})
+addEventListener("elaborating:library-command:v1", event => {
+  const {command, reply} = event.detail
+  if (command.scope !== scope) return reply({ok:false})
+  if (command.action === "read" && command.snapshot === snapshot) {
+    return reply({ok:true, rows:projects.slice(command.offset, command.offset + 24)})
+  }
+  if (command.action === "find") {
+    return setTimeout(() => reply({ok:true, files:[{projectId:projects[76].id, path:"research/" + command.query + ".mdx"}]}), 450)
+  }
+  if (command.action === "cancel-find") return reply({ok:true})
+  reply({ok:false,error:"Read-only fixture"})
+})
+</script>
+</html>

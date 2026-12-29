@@ -371,7 +371,7 @@ export function WorkspaceWorkbench({
   const presentation = useMemo(() => ({ focus, exitFocus, folds,
     textScale: Math.max(0.5, Math.min(4, geometry?.textScale ?? 1)),
     topInset: hasBanner ? 12 : documentTopInset(geometry, narrow, focus, nativeChrome()
-      ? (geometry?.restingTop ?? restingTop) + (geometry?.height && geometry.height <= 500 ? (geometry.renderedKeyboard ? 26 : 30) : 16)
+      ? (geometry?.restingTop ?? restingTop) + (geometry?.height && geometry.height <= 500 ? (geometry.renderedKeyboard ? (geometry.restingTop === 0 ? 0 : 26) : 30) : 16)
       : headerSize?.path === state.active ? headerSize.height : undefined),
     bottomInset: focus ? 0 : Math.max(geometry?.bottom ?? 0, narrow ? 76 : 0),
   }), [focus, exitFocus, folds, geometry, restingTop, narrow, headerSize, state.active, hasBanner]);

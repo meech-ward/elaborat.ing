@@ -65,7 +65,12 @@ final class Folder: UIViewController, UISearchBarDelegate {
     view.addSubview(files.view)
     files.didMove(toParent: self)
     setContentScrollView(files.tableView, for: .top)
-    let dock = BrowserControls(in: view, table: files.tableView, searchLabel: "Search", createLabel: "New file or folder")
+    let dock = BrowserControls(
+      in: view,
+      table: files.tableView,
+      searchLabel: "Search",
+      createLabel: "New file or folder"
+    )
     dock.create.isHidden = true
     dock.create.showsMenuAsPrimaryAction = true
     dock.search.addAction(UIAction { [weak self] _ in self?.beginSearch() }, for: .touchUpInside)
@@ -94,16 +99,19 @@ final class Folder: UIViewController, UISearchBarDelegate {
     searching = true
     controls?.isHidden = true
     navigationItem.titleView = search
-    navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak self] _ in
-      guard let self else { return }
-      search.resignFirstResponder()
-      searching = false
-      search.text = ""
-      controls?.isHidden = false
-      navigationItem.titleView = nil
-      filter("")
-      configureHeading()
-    })
+    navigationItem.rightBarButtonItem = UIBarButtonItem(
+      systemItem: .cancel,
+      primaryAction: UIAction { [weak self] _ in
+        guard let self else { return }
+        search.resignFirstResponder()
+        searching = false
+        search.text = ""
+        controls?.isHidden = false
+        navigationItem.titleView = nil
+        filter("")
+        configureHeading()
+      }
+    )
     configureHeading()
     navigationController?.navigationBar.layoutIfNeeded()
     search.becomeFirstResponder()
@@ -124,11 +132,18 @@ final class Folder: UIViewController, UISearchBarDelegate {
     heading.directionalLayoutMargins = .init(top: 0, leading: 18, bottom: 0, trailing: 10)
     heading.label.font = .preferredFont(forTextStyle: .subheadline)
     heading.label.textColor = .secondaryLabel
-    heading.label.text = catalog == nil ? nil : String.localizedStringWithFormat(
-      listing.total == 1 ? "%d item" : "%d items", listing.total)
+    heading.label.text =
+      catalog == nil
+      ? nil
+      : String.localizedStringWithFormat(
+        listing.total == 1 ? "%d item" : "%d items",
+        listing.total
+      )
     if let access = catalog?.access {
-      let offline = heading.addButton(access.prepared ? "Manage offline copy" : "Keep offline",
-        image: access.prepared ? "checkmark.icloud" : "icloud.and.arrow.down")
+      let offline = heading.addButton(
+        access.prepared ? "Manage offline copy" : "Keep offline",
+        image: access.prepared ? "checkmark.icloud" : "icloud.and.arrow.down"
+      )
       offline.addAction(UIAction { [weak self] _ in self?.offlineCopy(access) }, for: .touchUpInside)
     }
     let sort = heading.addButton("Sort files", image: "arrow.up.arrow.down")
@@ -140,7 +155,11 @@ final class Folder: UIViewController, UISearchBarDelegate {
     }
     header = heading
     files.tableView.tableHeaderView = heading
-    navigationItem.rightBarButtonItem = UIBarButtonItem(label: "Project actions", symbol: "ellipsis", menu: projectActions(title: projectTitle))
+    navigationItem.rightBarButtonItem = UIBarButtonItem(
+      label: "Project actions",
+      symbol: "ellipsis",
+      menu: projectActions(title: projectTitle)
+    )
   }
 
   func indicateOpenFile(_ path: String?, inSidebar: Bool = true) {
@@ -244,7 +263,9 @@ final class Folder: UIViewController, UISearchBarDelegate {
           try await workspace.request(
             "files",
             [
-              "key": catalog.key.wire, "action": "browse", "folder": query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? path : "", "query": query, "offset": offset, "priority": priority,
+              "key": catalog.key.wire, "action": "browse",
+              "folder": query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? path : "", "query": query,
+              "offset": offset, "priority": priority,
             ],
             as: FileListing.Page.self
           )

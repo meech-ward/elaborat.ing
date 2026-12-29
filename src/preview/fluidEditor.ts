@@ -315,6 +315,7 @@ export class FluidEditor {
   private lastInput = 0;
   private historyPending: ("undo" | "redo")[] = [];
   private awaitingHistory = false;
+  private afterHistory = "";
   private keysSinceFocus = false;
   /** Until when Tab and Shift+Tab leave the text, after Escape (see `indenting`). */
   private tabLeaves = 0;
@@ -517,6 +518,12 @@ export class FluidEditor {
       handleDOMEvents: {
         beforeinput: (view, event) => {
           if (event.target !== view.dom || !event.cancelable || !view.editable) return false;
+          if ((this.awaitingHistory || this.historyPending.length) && event.inputType === "insertText" && event.data) {
+            // Intent belongs to the restored selection, not the old epoch.
+            event.preventDefault();
+            this.afterHistory += event.data;
+            return true;
+          }
           if (event.inputType !== "historyUndo" && event.inputType !== "historyRedo") return false;
           event.preventDefault();
           this.history(event.inputType === "historyUndo" ? "undo" : "redo");
@@ -735,6 +742,11 @@ export class FluidEditor {
         this.dropBreak();
       return;
     }
+    if (this.awaitingHistory || this.historyPending.length) {
+      this.view.updateState(this.view.state);
+      this.post({ kind: "edit-rejected", message: "Undo or Redo is still finishing. Try that edit again." });
+      return;
+    }
     if (this.fence) {
       // Any other edit (a paste, an input method's) waits for the code block.
       this.view.updateState(this.view.state);
@@ -913,6 +925,7 @@ export class FluidEditor {
     }
     this.group++;
     this.historyPending.push(direction);
+    this.post({ kind: "fluid-pending", pending: true });
     this.flush();
   }
 
@@ -976,7 +989,7 @@ export class FluidEditor {
   }
 
   private flush() {
-    if (this.inFlight || this.epoch < 0) return;
+    if (this.inFlight || this.awaitingHistory || this.epoch < 0) return;
     const next = this.queue.shift();
     if (next) {
       const { doc, ...edit } = next;
@@ -993,10 +1006,9 @@ export class FluidEditor {
       this.fence.sent = true;
       this.post({ kind: "fluid-pending", pending: false });
       this.post({ kind: "fluid-code-fence", epoch: this.epoch, pos: this.fence.pos });
-    } else if (this.historyPending.length && !this.awaitingHistory) {
+    } else if (this.historyPending.length) {
       const direction = this.historyPending.shift()!;
       this.awaitingHistory = true;
-      this.post({ kind: "fluid-pending", pending: false });
       this.post({ kind: "fluid-history", epoch: this.epoch, direction });
     } else {
       this.post({ kind: "fluid-pending", pending: false });
@@ -1024,7 +1036,10 @@ export class FluidEditor {
       this.inFlight = false;
       this.sent = null;
       this.queue = [];
-      if (!preserveSelection || !this.awaitingHistory) this.historyPending = [];
+      if (!preserveSelection || !this.awaitingHistory) {
+        this.historyPending = [];
+        this.afterHistory = "";
+      }
       this.awaitingHistory = false;
       this.group++;
       const doc = fluidSchema.nodeFromJSON(fluid.doc);
@@ -1051,7 +1066,12 @@ export class FluidEditor {
       }
       this.view.updateState(state);
       if (fluid.selection) this.view.focus();
-      if (this.historyPending.length) this.flush();
+      if (!this.historyPending.length && this.afterHistory) {
+        const input = this.afterHistory;
+        this.afterHistory = "";
+        if (!isReadOnly()) this.dispatch(this.view.state.tr.insertText(input));
+        else this.post({ kind: "edit-rejected", message: "The document became read-only. Your last edit wasn't applied." });
+      }
     } else if (fluid.operation === this.operation && fluid.epoch === this.epoch) {
       // The optimistic document and selection are already ahead during a
       // burst. An ack only advances authority; it never overwrites that view,
@@ -1078,7 +1098,7 @@ export class FluidEditor {
 
   /** Source boundary metadata describes only edits the parent has confirmed. */
   get hasPendingEdits(): boolean {
-    return this.inFlight || this.queue.length > 0 || this.fence !== null || this.heldBreak() !== null;
+    return this.inFlight || this.awaitingHistory || this.historyPending.length > 0 || this.queue.length > 0 || this.fence !== null || this.heldBreak() !== null;
   }
 
   /** Mark commented text: every mark is replaced. */

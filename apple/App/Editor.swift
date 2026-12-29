@@ -12,6 +12,7 @@ final class Editor: UIViewController {
   private let palette = CanvasPalette()
   private var visited: WorkspaceRoute?
   private var keyboardLimit: NSLayoutConstraint?
+  private var viewportPan: NSKeyValueObservation?
   private let documentTitle = DocumentTitle()
   private let fileActions = UIBarButtonItem(
     label: "File actions",
@@ -109,7 +110,8 @@ final class Editor: UIViewController {
     palette.presentStyle = { [weak self] sheet in self?.present(sheet, animated: true) }
     palette.send = { [weak self] canvas, command, value in
       guard let self, !palette.isHidden, session.canvasTools?.scope == canvas.scope,
-        session.canvasTools?.selection == canvas.selection, state?.surface == "canvas" else { return }
+        session.canvasTools?.selection == canvas.selection, state?.surface == "canvas"
+      else { return }
       var input = ["scope": canvas.scope.wire, "id": command, "path": session.path]
       input["selection"] = canvas.selection?.wire
       input["value"] = value
@@ -342,7 +344,7 @@ final class Editor: UIViewController {
       }
     }
     spinner.center = CGPoint(x: pane.midX, y: pane.midY)
-    session.web.frame = editorFrame
+    layoutViewport()
     guard let window = view.window, let bar = navigationController?.navigationBar, session.ready else { return }
     let physical = window.safeAreaInsets
     let safe = view.safeAreaInsets
@@ -350,6 +352,7 @@ final class Editor: UIViewController {
       restingBarHeight = bar.bounds.height
     }
     let resting = physical.top + max(restingBarHeight, traitCollection.verticalSizeClass == .compact ? 32 : 44)
+    let editorTop = session.web.frame.minY
     // DOM scrolling leaves WKWebView's own scroll offset at zero. Keep the
     // status area legible even after UIKit has removed its navigation bar.
     let height = protectedHeight(physical: physical.top, resting: resting)
@@ -361,13 +364,38 @@ final class Editor: UIViewController {
     fade.locations = [0, NSNumber(value: Double(height / (height + 20))), 1]
     CATransaction.commit()
     let box: [String: Any] = [
-      "top": safe.top, "left": safe.left, "right": safe.right, "bottom": safe.bottom,
+      "top": max(0, safe.top - editorTop), "left": safe.left, "right": safe.right, "bottom": safe.bottom,
       "renderedKeyboard": keyboard && state?.surface == "document" && state?.sourceInput == false,
-      "width": view.bounds.width, "height": view.bounds.height, "restingTop": resting, "regions": regions.wire,
+      "width": view.bounds.width, "height": view.bounds.height, "restingTop": editorTop > 0 ? 0 : resting,
+      "regions": regions.wire,
       "safe": ["top": physical.top, "bottom": physical.bottom, "left": physical.left, "right": physical.right],
       "textScale": UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection).pointSize / 17,
     ]
     session.layout(box)
+  }
+
+  // WebKit can scroll its outer UIScrollView *after* a rotation has
+  // finished, even with no scrollable content. Only the nested document
+  // scrolls in this short viewport. Leave zoom and normal scrolling alone.
+  private func layoutViewport() {
+    let web = session.web
+    let frame = editorFrame
+    web.frame = frame
+    guard frame.minY > 0, !session.overlay else {
+      viewportPan = nil
+      return
+    }
+    let scroll = web.scrollView
+    if viewportPan == nil {
+      viewportPan = scroll.observe(\.contentOffset) { [weak self] _, _ in
+        MainActor.assumeIsolated {
+          self?.surface.setNeedsLayout()
+        }
+      }
+    }
+    if scroll.zoomScale == 1, scroll.contentOffset.y != 0 {
+      scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: 0), animated: false)
+    }
   }
 
   // The rendered document scrolls inside a frame. If the outer web view
@@ -381,6 +409,16 @@ final class Editor: UIViewController {
       overlap.minY > frame.minY
     {
       frame.size.height = overlap.minY - frame.minY
+      // There may only be room for one line in landscape. Keep the
+      // editable viewport below the bar so WebKit can centre the caret
+      // without moving the whole line behind the controls on a half-turn.
+      if view.bounds.height <= 500, !immersive, let bar = navigationController?.navigationBar, !bar.isHidden {
+        let top = bar.convert(bar.bounds, to: view).maxY
+        if top > 0, top + 24 <= overlap.minY {
+          frame.origin.y = top
+          frame.size.height = max(42, overlap.minY - top)
+        }
+      }
     }
     return frame
   }
@@ -598,17 +636,25 @@ final class Editor: UIViewController {
     if session.catalog?.access?.online == false {
       message.append("Offline. Changes saved on this device will sync when you reconnect.")
     }
-    let detail = UIAlertController(title: state.title, message: message.filter { !$0.isEmpty }.joined(separator: "\n"), preferredStyle: .actionSheet)
+    let detail = UIAlertController(
+      title: state.title,
+      message: message.filter { !$0.isEmpty }.joined(separator: "\n"),
+      preferredStyle: .actionSheet
+    )
     if state.actions.contains(where: { $0.id == "sync" }) {
       let retry = state.status == "Not synced"
-      detail.addAction(UIAlertAction(title: retry ? "Retry sync" : "Sync now", style: .default) { [weak self] _ in
-        self?.session.send("sync", scope: state.scope)
-      })
+      detail.addAction(
+        UIAlertAction(title: retry ? "Retry sync" : "Sync now", style: .default) { [weak self] _ in
+          self?.session.send("sync", scope: state.scope)
+        }
+      )
     }
     if state.saveEnabled {
-      detail.addAction(UIAlertAction(title: state.status == "Not saved" ? "Retry save" : "Save", style: .default) { [weak self] _ in
-        self?.session.send("save", scope: state.scope)
-      })
+      detail.addAction(
+        UIAlertAction(title: state.status == "Not saved" ? "Retry save" : "Save", style: .default) { [weak self] _ in
+          self?.session.send("save", scope: state.scope)
+        }
+      )
     }
     detail.addAction(UIAlertAction(title: "Close", style: .cancel))
     detail.popoverPresentationController?.sourceView = documentTitle
@@ -631,15 +677,22 @@ final class Editor: UIViewController {
     var commands: [UIMenuElement] = state.actions.compactMap { item in
       guard item.id != "files" else { return nil }
       if item.id == "access" {
-        sharing.append(UIAction(title: item.label, image: UIImage(systemName: "person.2")) { [weak self] _ in
-          self?.session.send("access", scope: state.scope)
-        })
+        sharing.append(
+          UIAction(title: item.label, image: UIImage(systemName: "person.2")) { [weak self] _ in
+            self?.session.send("access", scope: state.scope)
+          }
+        )
       }
       if item.role == "export-document" {
-        sharing.append(UIAction(title: "Share a copy", image: UIImage(systemName: "doc.on.doc"),
-          attributes: item.disabled == true ? .disabled : []) { [weak self] _ in
-          self?.session.send(item.id, scope: state.scope)
-        })
+        sharing.append(
+          UIAction(
+            title: "Share a copy",
+            image: UIImage(systemName: "doc.on.doc"),
+            attributes: item.disabled == true ? .disabled : []
+          ) { [weak self] _ in
+            self?.session.send(item.id, scope: state.scope)
+          }
+        )
       }
       var attributes: UIMenuElement.Attributes = []
       if item.disabled == true { attributes.insert(.disabled) }
@@ -650,11 +703,18 @@ final class Editor: UIViewController {
       }
     }
     if let url = session.web.url.flatMap(session.site.shareable) {
-      let shareLink = UIAction(title: "Share link", subtitle: "For people with access", image: UIImage(systemName: "link")) { [weak self] _ in
-        guard let self, self.state?.scope == state.scope, session.web.url.flatMap(session.site.shareable) == url else { return }
+      let shareLink = UIAction(
+        title: "Share link",
+        subtitle: "For people with access",
+        image: UIImage(systemName: "link")
+      ) { [weak self] _ in
+        guard let self, self.state?.scope == state.scope, session.web.url.flatMap(session.site.shareable) == url else {
+          return
+        }
         let share = UIActivityViewController(activityItems: [url], applicationActivities: nil)
         share.popoverPresentationController?.sourceView = view
-        share.popoverPresentationController?.sourceRect = controls.canvas
+        share.popoverPresentationController?.sourceRect =
+          controls.canvas
           ? CGRect(x: view.bounds.maxX - 52, y: 52, width: 1, height: 1)
           : dock.share.convert(dock.share.bounds, to: view)
         present(share, animated: true)
@@ -663,11 +723,19 @@ final class Editor: UIViewController {
       if controls.canvas { commands.append(shareLink) }
     }
     if state.canInsert == true {
-      commands.insert(UIAction(title: "Insert block", image: UIImage(systemName: "plus")) { [weak self] _ in
-        self?.session.send("insert", scope: state.scope)
-      }, at: 0)
+      commands.insert(
+        UIAction(title: "Insert block", image: UIImage(systemName: "plus")) { [weak self] _ in
+          self?.session.send("insert", scope: state.scope)
+        },
+        at: 0
+      )
     }
-    dock.apply(state, shareMenu: sharing.isEmpty ? nil : UIMenu(children: sharing), editing: keyboard, insertInBar: insertInBar)
+    dock.apply(
+      state,
+      shareMenu: sharing.isEmpty ? nil : UIMenu(children: sharing),
+      editing: keyboard,
+      insertInBar: insertInBar
+    )
     if let newWindow = (navigationController as? Navigation)?.newWindowAction { commands.append(newWindow) }
     let menu = UIMenu(title: state.status ?? "", children: commands)
     controls.fileMenu = menu
@@ -685,9 +753,11 @@ final class Editor: UIViewController {
     let editingRendered = keyboard && state.sourceInput != true
     if insertInBar && state.editingHistory == true {
       for (command, image) in [("undo", "arrow.uturn.backward"), ("redo", "arrow.uturn.forward")] {
-        items.append(UIBarButtonItem(label: command.capitalized, symbol: image) { [weak self] _ in
-          self?.session.send(command, scope: state.scope)
-        })
+        items.append(
+          UIBarButtonItem(label: command.capitalized, symbol: image) { [weak self] _ in
+            self?.session.send(command, scope: state.scope)
+          }
+        )
       }
     }
     if state.dirty {
