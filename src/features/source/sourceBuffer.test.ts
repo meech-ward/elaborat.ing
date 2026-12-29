@@ -33,6 +33,18 @@ describe("createSourceBuffer", () => {
     expect(b.history("redo", false).text).toBe("-abcd")
   })
 
+  it("puts the caret after the first changed text for an edit that does not say where the person was", () => {
+    const { buffer: b } = buffer("# Kid\n\ntable\n")
+    b.applyPatches([insert(13, "\nBelow\n")])
+    expect(b.history("undo", false)).toEqual({ text: "# Kid\n\ntable\n", selection: { anchor: 13, head: 13 } })
+    expect(b.history("redo", false).selection).toEqual({ anchor: 20, head: 20 })
+    // Two places in one edit.
+    const text = b.getValue()
+    b.applyPatches([replace(text, 2, 5, "Child"), replace(text, 7, 12, "")])
+    expect(b.history("undo", false)).toEqual({ text, selection: { anchor: 5, head: 5 } })
+    expect(b.history("redo", false).selection).toEqual({ anchor: 7, head: 7 })
+  })
+
   it("starts a new step when the group changes, and after undo or redo", () => {
     const { buffer: b } = buffer("")
     b.applyPatches([insert(0, "a")], { group: "s:1" })
@@ -59,6 +71,18 @@ describe("createSourceBuffer", () => {
     expect(b.history("undo", true).text).toBe("x1")
     expect(heard).toEqual(["x1"])
     expect(b.steps().map((step) => step.kind)).toEqual(["patches"])
+  })
+
+  it("has nothing to undo in a group of edits that ended where it started", () => {
+    const { buffer: b, heard } = buffer("a")
+    b.applyPatches([insert(1, "b")])
+    b.applyPatches([insert(2, "c")], { group: "code", unshown: true })
+    b.applyPatches([{ from: 2, to: 3, expected: "c", insert: "" }], { group: "code", unshown: true })
+    expect(b.getValue()).toBe("ab")
+    expect(b.history("undo", false).text).toBe("a")
+    expect(heard).toEqual(["ab", "abc", "ab", "a"])
+    expect(b.history("redo", false).text).toBe("ab")
+    expect(b.history("redo", false).text).toBe("ab")
   })
 
   it("keeps a format as one step of its own that ends the rendered group", () => {

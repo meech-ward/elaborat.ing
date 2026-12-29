@@ -1,0 +1,41 @@
+--- a/tests/mobile/source.spec.ts
++++ b/tests/mobile/source.spec.ts
+@@ -113,0 +114,2 @@
++  // An emulated iPhone uses Apple's editor shortcuts even on a Linux CI host.
++  const modifier = test.info().project.name.startsWith("iphone-") ? "Meta" : "ControlOrMeta"
+@@ -127,2 +129,3 @@
+-  await area.focus()
+-  await area.evaluate(element => { const input = element as HTMLTextAreaElement; input.setSelectionRange(input.value.length, input.value.length) })
++  await expect(area).toHaveAttribute("contenteditable", "false")
++  await page.getByRole("button", { name: "Edit source", exact: true }).click()
++  await area.press(`${modifier}+End`)
+@@ -132 +135 @@
+-  expect(await area.inputValue()).toBe(source.replace(/\r\n?/g,"\n"))
++  await expect(page.getByRole("button", {name:"Save, unsaved changes",exact:true})).toHaveCount(0)
+@@ -134 +137 @@
+-  expect(await area.inputValue()).toBe(edited.replace(/\r\n?/g,"\n"))
++  await expect(page.getByRole("button", {name:"Save, unsaved changes",exact:true})).toBeVisible()
+@@ -141,6 +144,5 @@
+-  await area.evaluate(element => {
+-    const input = element as HTMLTextAreaElement
+-    const at = input.value.indexOf("One") + 3
+-    input.setSelectionRange(at, at)
+-  })
+-  await page.getByRole("button",{name:"Full code editor"}).click()
++  await area.press(`${modifier}+Home`)
++  await area.press("ArrowDown")
++  await area.press("ArrowDown")
++  await area.press("End")
++  await page.getByRole("button",{name:"More tools",exact:true}).click()
+@@ -162 +164,2 @@
+-  expect(await area.inputValue()).toBe(final.replace(/\r\n?/g,"\n"))
++  await expect(area).toHaveAttribute("contenteditable", "false")
++  expect(fake.server.content(id,path)).toBe(final)
+@@ -175 +178 @@
+-  await expect(page.locator(".monaco-editor .view-lines").first()).toBeVisible()
++  await expect(page.getByRole("textbox", { name: "Source text" })).toBeVisible()
+--- a/tests/mobile/sync-conflicts.spec.ts
++++ b/tests/mobile/sync-conflicts.spec.ts
+@@ -52 +52 @@
+-  const desktop = await browser.newContext({ viewport: { width: 1360, height: 900 }, serviceWorkers: "block" })
++  const desktop = await browser.newContext({ viewport: { width: 1360, height: 900 }, hasTouch: false, isMobile: false, serviceWorkers: "block" })

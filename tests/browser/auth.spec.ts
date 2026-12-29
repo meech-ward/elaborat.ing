@@ -1,7 +1,8 @@
 import AxeBuilder from "./axe.ts"
 import { expect, test } from "./fixtures.ts"
-import { fakeSupabase, otpCode, person as user, signedIn, SUPABASE } from "./fake-supabase.ts"
+import { emailTokenHash, fakeSupabase, otpCode, person as user, signedIn, SUPABASE } from "./fake-supabase.ts"
 import { APP_URL } from "./urls.ts"
+import { navigationScript } from "../../mobile/src/navigation"
 
 // Sign-in and an agent's consent request, against the stand-in Supabase in
 // fake-supabase.ts (the build points at it through `.env.browser-test`).
@@ -64,6 +65,43 @@ test("an emailed sign-in link is asked for, returning to the page that needed it
 
 const consentNext = "sign-in?next=%2Foauth%2Fconsent%3Fauthorization_id%3Dauth-123"
 
+test("a direct email link verifies once, removes its credential and continues in the app", { tag: "@mobile-parity" }, async ({ page }) => {
+  const seen = await fakeAuth(page)
+  const fragment = new URLSearchParams({ token_hash: emailTokenHash, type: "email", redirect_to: new URL(consentNext, APP_URL).href })
+  await page.goto(new URL(`sign-in#${fragment}`, APP_URL).href)
+  await expect(page).toHaveURL(new URL("oauth/consent?authorization_id=auth-123", APP_URL).href)
+  await expect(page.getByText("Authorize Claude")).toBeVisible()
+  const verification = seen.filter(request => new URL(request.url()).pathname.endsWith("/verify"))
+  expect(verification).toHaveLength(1)
+  expect(verification[0]!.postDataJSON()).toMatchObject({ token_hash: emailTokenHash, type: "email" })
+  expect(seen.every(request => !request.url().includes(emailTokenHash))).toBe(true)
+})
+
+test("an expired email link still permits a fresh password sign-in", { tag: "@mobile-parity" }, async ({ page, appErrors }) => {
+  appErrors.expect("This sign-in link has expired")
+  await fakeAuth(page)
+  await page.goto(new URL(`${consentNext}#token_hash=expired-email-token-hash-123456&type=email`, APP_URL).href)
+  await expect(page.getByRole("alert")).toContainText("This sign-in link has expired")
+  expect(new URL(page.url()).hash).toBe("")
+  await signInWithPassword(page)
+  await expect(page).toHaveURL(new URL("oauth/consent?authorization_id=auth-123", APP_URL).href)
+  await expect(page.getByText("Authorize Claude")).toBeVisible()
+})
+
+test("a warm email link verifies while the installed app is already waiting at sign-in", { tag: "@mobile-parity" }, async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "userAgent", { value: navigator.userAgent + " ElaboratingMobile/1" })
+  })
+  const seen = await fakeAuth(page)
+  await page.goto(new URL("sign-in", APP_URL).href)
+  await expect(page.getByRole("button", { name: "Email me a sign-in link" })).toBeVisible()
+  const fragment = new URLSearchParams({ token_hash: emailTokenHash, type: "email", redirect_to: new URL(consentNext, APP_URL).href })
+  await page.evaluate(navigationScript(new URL(APP_URL).origin, { action: "open", url: new URL(`sign-in#${fragment}`, APP_URL).href }))
+  await expect(page.getByText("Authorize Claude")).toBeVisible()
+  expect(new URL(page.url()).hash).toBe("")
+  expect(seen.filter(request => new URL(request.url()).pathname.endsWith("/verify"))).toHaveLength(1)
+})
+
 /** Ask for the emailed link and code, on the sign-in page that `next` leads back from. */
 async function emailMe(page: import("@playwright/test").Page) {
   await page.getByLabel("Email", { exact: true }).last().fill(user.email)
@@ -114,6 +152,16 @@ test("a provider Auth has on gets a button that starts its sign-in, returning to
   expect(`${authorize.origin}${authorize.pathname}`).toBe(`${SUPABASE}/auth/v1/authorize`)
   expect(authorize.searchParams.get("provider")).toBe("github")
   expect(authorize.searchParams.get("redirect_to")).toBe(new URL(consentNext, APP_URL).href)
+})
+
+test("back from a provider that refused, the page says sign-in did not finish and drops the provider's words", async ({ page, appErrors }) => {
+  await fakeSupabase(page, { providers: { github: true } })
+  appErrors.expect("Sign-in didn’t finish. Try again or choose another method.")
+  await page.goto(new URL("sign-in?next=%2Fsearch#error=access_denied&error_description=Words+from+elsewhere", APP_URL).href)
+  await expect(page.getByRole("alert")).toHaveText("Sign-in didn’t finish. Try again or choose another method.")
+  await expect(page.getByRole("button", { name: "Continue with GitHub" })).toBeVisible()
+  await expect(page.getByText("Words from elsewhere")).toHaveCount(0)
+  await expect(page).toHaveURL(new URL("sign-in?next=%2Fsearch", APP_URL).href)
 })
 
 test("with GitHub and Google off, no provider buttons show", async ({ page }) => {
@@ -167,7 +215,9 @@ test("the home page shows who is signed in, and signing out forgets the account 
   await page.getByRole("menuitem", { name: "Sign out" }).click()
   await expect(page.getByRole("banner").getByRole("link", { name: "Sign in" })).toBeVisible()
   expect(await remembered()).toBeNull()
-  expect(seen.some((request) => new URL(request.url()).pathname.endsWith("/logout"))).toBe(true)
+  // Only this device is signed out: the person's other ones stay signed in.
+  const signedOut = seen.map((request) => new URL(request.url())).filter((url) => url.pathname.endsWith("/logout"))
+  expect(signedOut.map((url) => url.searchParams.get("scope"))).toEqual(["local"])
 })
 
 test("the signed-out home offers Sign in, Start writing and sign up, and Sign in leads to the sign-in page", async ({ page }) => {

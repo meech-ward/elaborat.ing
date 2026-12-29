@@ -33,36 +33,37 @@ const clampZoom = (zoom: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom))
 
 const centre = (area: CanvasArea) => ({ x: area.left + area.width / 2, y: area.top + area.height / 2 });
 
-/** The smallest zoom a scene opens at, so its shapes and words stay readable. */
+/** How far the view zooms out to follow elements that arrive out of sight, so their shapes and words stay readable. */
 export const READABLE_ZOOM = 0.6;
 
 /**
- * Room a scene keeps from the area's edges when it opens, clear of the canvas
+ * Room a fitted scene keeps from the area's edges, clear of the canvas
  * islands: on a desktop the tool island at the top and the zoom island at the
  * bottom; on a phone the round buttons at the top and the tool island at the
  * bottom. The same at both ends, so a scene that fits has its middle in the
  * middle of the area.
  */
-export const OPENING_MARGIN = {
+export const FIT_MARGIN = {
   default: { x: 32, y: 72 },
   touch: { x: 16, y: 84 },
 } as const;
 
-export type OpeningMargin = (typeof OPENING_MARGIN)[keyof typeof OPENING_MARGIN];
+export type FitMargin = (typeof FIT_MARGIN)[keyof typeof FIT_MARGIN];
 
 /**
- * The zoom and scroll a scene opens at: fitted inside the area, less the
- * margin, never above 100%, with its middle in the middle of the area. A
- * scene that would fit only below READABLE_ZOOM opens at that zoom instead,
- * with its top left corner (in each direction it does not fit) at the
- * margin, so its shapes stay readable. Null when the area has no room.
+ * The zoom and scroll that show a whole scene, which it opens at and Fit
+ * brings back: fitted inside the area, less the margin, never above 100%,
+ * with its middle in the middle of the area. A scene too big for that even at
+ * Excalidraw's smallest zoom shows at that zoom, with its top left corner (in
+ * each direction it does not fit) at the margin. Null when the area has no
+ * room.
  */
-export function openingViewport(bounds: SceneBounds, area: CanvasArea, margin: OpeningMargin = OPENING_MARGIN.default): CanvasViewport | null {
+export function fitViewport(bounds: SceneBounds, area: CanvasArea, margin: FitMargin = FIT_MARGIN.default): CanvasViewport | null {
   if (area.width <= 0 || area.height <= 0) return null;
   const [minX, minY, maxX, maxY] = bounds;
   const room = { width: Math.max(1, area.width - 2 * margin.x), height: Math.max(1, area.height - 2 * margin.y) };
   const fit = Math.min(1, room.width / Math.max(1, maxX - minX), room.height / Math.max(1, maxY - minY));
-  const zoom = Math.max(fit, READABLE_ZOOM);
+  const zoom = clampZoom(fit);
   const { x, y } = centre(area);
   // Excalidraw draws scene point p at (p + scroll) * zoom.
   const scroll = (start: number, middle: number, min: number, max: number, size: number) =>
@@ -270,8 +271,16 @@ export function centreOn(current: CanvasViewport, area: CanvasArea, point: Scene
   return { zoom: current.zoom, scrollX: x / current.zoom - point.x, scrollY: y / current.zoom - point.y };
 }
 
+/** Whether any of a scene extent shows in the area at this view. */
+export function boundsShow(bounds: SceneBounds, view: CanvasViewport, area: CanvasArea): boolean {
+  const [minX, minY, maxX, maxY] = bounds;
+  const start = sceneToCanvas({ x: minX, y: minY }, view);
+  const end = sceneToCanvas({ x: maxX, y: maxY }, view);
+  return end.x > area.left && end.y > area.top && start.x < area.left + area.width && start.y < area.top + area.height;
+}
+
 /** Whether all of a scene extent shows in the area, less the margin, at this view. */
-export function boundsInView(bounds: SceneBounds, view: CanvasViewport, area: CanvasArea, margin: OpeningMargin): boolean {
+export function boundsInView(bounds: SceneBounds, view: CanvasViewport, area: CanvasArea, margin: FitMargin): boolean {
   const [minX, minY, maxX, maxY] = bounds;
   const start = sceneToCanvas({ x: minX, y: minY }, view);
   const end = sceneToCanvas({ x: maxX, y: maxY }, view);
@@ -287,7 +296,7 @@ export function boundsInView(bounds: SceneBounds, view: CanvasViewport, area: Ca
  * The area, less the margin, as offsets in from each edge of a canvas this
  * size: what Excalidraw's scrollToContent fits content into.
  */
-export function areaOffsets(canvas: { width: number; height: number }, area: CanvasArea, margin: OpeningMargin) {
+export function areaOffsets(canvas: { width: number; height: number }, area: CanvasArea, margin: FitMargin) {
   return {
     left: area.left + margin.x,
     top: area.top + margin.y,

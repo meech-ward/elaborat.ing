@@ -43,7 +43,7 @@ if (target === 'cloudflare') {
   try {
     const filename = path.join(directory, 'preview.env')
     await writeFile(filename, `AGENT_PREVIEW_SECRET=${secret}\nAGENT_PREVIEW_ENDPOINT=${endpoint.href}\n`, { mode: 0o600 })
-    const child = Bun.spawn(['bunx', 'supabase@2.118.0', 'secrets', 'set', '--project-ref', project, '--env-file', filename], { stdout: 'inherit', stderr: 'inherit' })
+    const child = Bun.spawn(['bunx', 'supabase@3.6.0', 'secrets', 'set', `--remote=${project}`, '--yes', '--env-file', filename], { stdout: 'inherit', stderr: 'inherit' })
     if (await child.exited !== 0) throw new Error('The Supabase preview credential could not be configured.')
   } finally { await rm(directory, { recursive: true, force: true }) }
 }

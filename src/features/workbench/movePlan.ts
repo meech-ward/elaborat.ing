@@ -182,10 +182,15 @@ function planMoves(files: readonly MoveSourceFile[], moves: Array<{ from: string
       const content = holdsReferences(file.path) ? pick(file) : null
       return content === null ? [] : [{ path: file.path, content }]
     })
-  const plan = planMoveReferences(referring((file) => file.saved), moves)
+  // Only the files whose text changes: a folder's own pictures keep their paths when it moves.
+  const planned = (pick: (file: MoveSourceFile) => string | null) => {
+    const { updates, blockers } = planMoveReferences(referring(pick), moves, byPath.keys())
+    return { updates: updates.filter((update) => update.content !== pick(byPath.get(update.path)!)), blockers }
+  }
+  const plan = planned((file) => file.saved)
   for (const blocker of plan.blockers) block(blocker.path, blocker.reason)
   // Unsaved edits are checked too: saving them later must not bring an old path back.
-  const drafted = planMoveReferences(referring((file) => file.draft), moves)
+  const drafted = planned((file) => file.draft)
   for (const path of new Set([...plan.updates, ...drafted.updates].map((update) => update.path))) {
     const file = byPath.get(path)!
     if (!leaving.has(path)) unsettled(file, "its references are updated")

@@ -82,6 +82,8 @@ test("a person sees what deleting does, confirms with their email, and the accou
     localStorage.setItem(lookalike, "removed")
     localStorage.setItem(preference, "removed")
     localStorage.setItem(other, "kept")
+    // Many files' views: a browser may put the rest in another order as each one goes.
+    for (let file = 0; file < 200; file++) localStorage.setItem(`${preference}.${file}`, "removed")
   }, keys)
 
   const dialog = await startDeleting(page)
@@ -113,6 +115,7 @@ test("a person sees what deleting does, confirms with their email, and the accou
   await expect.poll(() => page.evaluate(() => localStorage.getItem("elaborating.offline-account.v1"))).toBeNull()
   expect(await page.evaluate(({ receipt, lookalike, preference, other }) =>
     [receipt, lookalike, preference, other].map(key => localStorage.getItem(key)), keys)).toEqual(["1", null, null, "kept"])
+  expect(await page.evaluate((id) => Object.keys(localStorage).filter((key) => key.includes(id)), person.id)).toEqual([keys.receipt])
 })
 
 test("Transfer first hands a shared project to a member, so deleting the account keeps it", async ({ page }) => {

@@ -7,6 +7,14 @@ before relying on it for something new, and update this page when it moves.
 
 ## Supabase: schema and config as code
 
+- **CLI 3.6.0 is pinned**, checked against npm and the stable GitHub release
+  on 2026-12-10. Prefer the CLI for queries, logs, advisors and project
+  operations; Supabase MCP is a fallback for missing capabilities or execution
+  environments without the CLI. v3 targets local services by default; use
+  `--remote=<project-ref>` for hosted work and `--yes` for authorized unattended
+  writes. `db query --read-only` needs no hosted-write confirmation.
+  [Release](https://github.com/supabase/cli/releases/tag/v3.6.0),
+  [v3 migration guide](https://supabase.com/docs/guides/local-development/cli/migrating-to-v3)
 - **Declarative schemas use pg-delta**, the default diff engine for projects
   created by a recent `supabase init` (still under `[experimental.pgdelta]`,
   pre-1.0). Migrations are generated with `supabase db schema declarative sync`,
@@ -49,9 +57,10 @@ before relying on it for something new, and update this page when it moves.
 - **`supabase config push`** writes API, database settings, network
   restrictions, SSL enforcement, Auth and Storage settings. It is not a full
   reconciler: undeclared remote values are left alone. It never sets JWT signing
-  keys, and it does not push passkey or WebAuthn settings in 2.118.0 (not
+  keys, and it does not push passkey or WebAuthn settings in 3.6.0 (not
   even listed in `config diff`), though `supabase start` applies them.
   `[auth.oauth_server]` is pushed.
+  [3.6.0 Auth encoder](https://github.com/supabase/cli/blob/v3.6.0/apps/cli/src/commands/config/push/push.encoders.ts)
 - **Storage buckets** in `config.toml` are applied by `supabase seed buckets`,
   not `config push`.
 - **Vault secrets** declared under `[db.vault]` are synced by `supabase db push`
@@ -122,7 +131,7 @@ Checked on 2026-11-12 against Supabase Auth documentation and the Auth server.
   branch creation. With the GitHub integration, `config.toml` applies to
   preview branches by default and to persistent ones only through a
   `[remotes.<name>]` block. Branches created from the CLI or dashboard don't get
-  it automatically: run `config push --project-ref <branch>`.
+  it automatically: run `config push --remote=<branch>`.
 - **Free projects** pause after a week of inactivity, and a free account can
   have two active projects. [Pricing](https://supabase.com/pricing)
 
@@ -181,6 +190,11 @@ Realtime's own source in `supabase/realtime`.
   [semantic search example](https://supabase.com/docs/guides/functions/examples/semantic-search)
 - **Hosted function limits:** 2 s CPU per request, 256 MB memory, 150 s wall
   clock on Free. [Limits](https://supabase.com/docs/guides/functions/limits)
+  The CPU time is counted for a worker as a whole (`cpu_time_used` in its
+  `shutdown` log). A worker can have several requests at once, and an idle one
+  takes later requests for a minute or more. So a request can find most of it used, and be stopped with a 546 before
+  it has done much. `beforeunload` comes a little before the limit, too late
+  when the work under way takes longer than what is left.
 - **Self-hosted Supabase (Docker)** is a different setup from running your own
   copy on Supabase Cloud, and elaborat.ing doesn't target it yet. There,
   functions default to 150 MB and 60 s with one global `verify_jwt` setting,

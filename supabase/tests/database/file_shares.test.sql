@@ -31,6 +31,10 @@ select ok(not exists (
 ), 'Anonymous users can execute only the public discussion projection');
 select function_privs_are('private', 'active_file_share', array['text'], 'authenticated', array[]::text[], 'Accounts cannot call internal token resolver');
 select function_privs_are('private', 'lock_file_share_comment', array['text'], 'authenticated', array[]::text[], 'Accounts cannot call internal write-lock helper');
+select function_privs_are('private', 'is_valid_file_share_view', array['jsonb'], 'authenticated', array[]::text[], 'Accounts cannot call the internal view check');
+select function_privs_are('public', 'set_file_share_view', array['uuid', 'uuid', 'jsonb'], 'anon', array[]::text[], 'Visitors cannot call the view change');
+select function_privs_are('public', 'set_file_share', array['uuid', 'uuid', 'boolean', 'boolean', 'jsonb'], 'anon', array[]::text[], 'Visitors cannot call the link change');
+select hasnt_function('public', 'set_file_share', array['uuid', 'uuid', 'boolean', 'boolean'], 'There is one set_file_share, so an older app''s call has one meaning');
 
 insert into auth.users (id, email, raw_user_meta_data) values
   ('11111111-1111-4111-8111-111111111111', 'share-owner@example.com', '{"display_name":"Owner"}'),
@@ -67,6 +71,10 @@ create function pg_temp.act(user_id uuid, agent boolean default false) returns v
     || case when agent then '{"client_id":"agent-client"}'::jsonb else '{}'::jsonb end)::text, true)
 $$;
 
+create function pg_temp.look(view jsonb) returns jsonb language sql as $$
+  select public.set_file_share_view('aaaaaaaa-0000-4000-8000-000000000001','f0000000-0000-4000-8000-000000000001',view)
+$$;
+
 set local role authenticated;
 select pg_temp.act('11111111-1111-4111-8111-111111111111');
 select is(public.get_file_share('aaaaaaaa-0000-4000-8000-000000000001','f0000000-0000-4000-8000-000000000001'), null::jsonb, 'File sharing starts disabled');
@@ -79,12 +87,32 @@ select throws_ok($$select public.set_file_share('aaaaaaaa-0000-4000-8000-0000000
 select throws_ok($$select public.set_file_share('aaaaaaaa-0000-4000-8000-000000000001','f0000000-0000-4000-8000-000000000003',true)$$,'42501','File unavailable','A foreign file cannot be bound to an owned project');
 select throws_ok($$select * from private.file_shares$$,'42501',null,'Even an owner cannot directly enumerate capability rows');
 select throws_ok($$select public.file_share_context(pg_temp.token())$$,'42501',null,'An owner cannot bypass the dependency API');
+
+-- How the link opens. The service checks below still expect revision 8: none
+-- of these changes makes an open page load its file again.
+select is(public.get_file_share('aaaaaaaa-0000-4000-8000-000000000001','f0000000-0000-4000-8000-000000000001')->'view','null'::jsonb,'A link made without a view has none, as every older link does');
+select is(pg_temp.look('{"width":"wide","textSize":"large","wideTables":true,"fullHeightDrawings":true}')->'view','{"width":"wide","textSize":"large","wideTables":true,"fullHeightDrawings":true}'::jsonb,'The owner chooses how their link opens');
+select is(public.get_file_share('aaaaaaaa-0000-4000-8000-000000000001','f0000000-0000-4000-8000-000000000001')->>'token',pg_temp.token(),'Changing the view keeps the same link');
+select is(public.set_file_share('aaaaaaaa-0000-4000-8000-000000000001','f0000000-0000-4000-8000-000000000001',true,false,'{"width":"full"}')->'view','{"width":"wide","textSize":"large","wideTables":true,"fullHeightDrawings":true}'::jsonb,'Enabling a link that is already on leaves its view alone');
+select throws_ok(format('select pg_temp.look(%L)',bad),'22023',null,'A link refuses '||coalesce(bad,'no view at all')) from unnest(array[
+  '{"width":"120vw"}','{"width":null}','{"width":["wide"]}','{"textSize":17}','{"wideMedia":"true"}','{"wideCode":null}','{"fullHeightDrawings":{"css":"x"}}',
+  '{"theme":"circuit"}','{"width":"wide","title":"Private words"}','[]','["width"]','"wide"','true','null',null]) bad;
+select throws_ok($$select public.set_file_share('aaaaaaaa-0000-4000-8000-000000000001','f0000000-0000-4000-8000-000000000001',true,true,'{"width":"120vw"}')$$,'22023',null,'A new link refuses the same values');
+select is(public.get_file_share('aaaaaaaa-0000-4000-8000-000000000001','f0000000-0000-4000-8000-000000000001')->>'token',pg_temp.token(),'A refused view does not replace the link');
+select is(public.get_file_share('aaaaaaaa-0000-4000-8000-000000000001','f0000000-0000-4000-8000-000000000001')->'view','{"width":"wide","textSize":"large","wideTables":true,"fullHeightDrawings":true}'::jsonb,'A refused view changes nothing');
+select is(pg_temp.look('{}')->'view','{}'::jsonb,'An empty view is the standard one');
+select lives_ok($$select pg_temp.look('{"width":"wide","textSize":"large","wideTables":true,"fullHeightDrawings":true}')$$,'The view can be changed back');
 select pg_temp.act('11111111-1111-4111-8111-111111111111',true);
 select throws_ok($$select public.get_file_share('aaaaaaaa-0000-4000-8000-000000000001','f0000000-0000-4000-8000-000000000001')$$,'42501',null,'Agents cannot read the owner share capability');
 select throws_ok($$select public.set_file_share('aaaaaaaa-0000-4000-8000-000000000001','f0000000-0000-4000-8000-000000000001',false)$$,'42501',null,'Agents cannot revoke a link');
+select throws_ok($$select pg_temp.look('{}')$$,'42501',null,'Agents cannot change how a link opens');
 select pg_temp.act('44444444-4444-4444-8444-444444444444');
 select throws_ok($$select public.get_file_share('aaaaaaaa-0000-4000-8000-000000000001','f0000000-0000-4000-8000-000000000001')$$,'42501','File unavailable','Project editors cannot inspect owner link secrets');
 select throws_ok($$select public.set_file_share('aaaaaaaa-0000-4000-8000-000000000001','f0000000-0000-4000-8000-000000000001',true)$$,'42501','File unavailable','Project editors cannot publish files');
+select throws_ok($$select pg_temp.look('{}')$$,'42501','File unavailable','Project editors cannot change how a link opens');
+select pg_temp.act('33333333-3333-4333-8333-333333333333');
+select throws_ok($$select pg_temp.look('{}')$$,'42501','File unavailable','Another person cannot change how a link opens');
+select throws_ok($$select public.get_file_share('aaaaaaaa-0000-4000-8000-000000000001','f0000000-0000-4000-8000-000000000001')$$,'42501','File unavailable','Another person cannot read how a link opens');
 
 set local role anon;
 set local request.jwt.claims to '{}';
@@ -97,12 +125,14 @@ select throws_ok($$select * from public.project_files$$,'42501',null,'Anonymous 
 select throws_ok($$select * from private.file_share_comments$$,'42501',null,'Anonymous comments are only available through the safe projection');
 select throws_ok($$select public.get_file_share('aaaaaaaa-0000-4000-8000-000000000001','f0000000-0000-4000-8000-000000000001')$$,'42501',null,'Anonymous visitors cannot enumerate owner links');
 select throws_ok($$select public.add_file_share_comment(pg_temp.token(),gen_random_uuid(),gen_random_uuid(),7,'{"kind":"document"}','Anonymous')$$,'42501',null,'Visitors must sign in before posting');
+select throws_ok($$select pg_temp.look('{}')$$,'42501',null,'Visitors cannot change how a link opens');
 
 set local role service_role;
 select throws_ok($$select * from public.project_files$$,'42501',null,'Service reads do not require or add broad file table grants');
 select throws_ok($$select * from public.image_assets$$,'42501',null,'The service cannot enumerate image reservations directly');
 select is(public.file_share_context(pg_temp.token())->>'file_id','f0000000-0000-4000-8000-000000000001','Server context is bound to the root file id');
 select is(public.file_share_context(pg_temp.token())->>'content','# Share me','Server context contains only the current root');
+select is(public.file_share_context(pg_temp.token())->'view','{"width":"wide","textSize":"large","wideTables":true,"fullHeightDrawings":true}'::jsonb,'Server context says how the link opens');
 select is(public.file_share_context(pg_temp.token())->>'revision','8','Server context revision includes link changes for consistent dependency reads');
 select ok(not (public.file_share_context(pg_temp.token()) ? 'title'),'Server context does not unnecessarily include the private project title');
 select is(public.file_share_dependencies(pg_temp.token(),array['secret.md'])#>>'{0,path}','secret.md','The trusted server can resolve its parsed dependency path');
@@ -174,6 +204,7 @@ select is((select version from public.project_files where id='f0000000-0000-4000
   'Discussion changes never change the saved file version');
 select is((select count(*)::int from public.project_members where project_id='aaaaaaaa-0000-4000-8000-000000000001'),1,'Public comment authors are never added as project members');
 select is((select count(*)::int from private.file_share_comments where deleted_at is not null),2,'Deleted comments are retained as soft-deleted rows');
+select throws_ok($$update private.file_shares set view='{"title":"Private words"}'$$,'23514',null,'The table itself refuses anything but view settings');
 update public.projects set archived_at=now() where id='aaaaaaaa-0000-4000-8000-000000000001';
 set local role authenticated;
 select pg_temp.act('22222222-2222-4222-8222-222222222222');
@@ -185,12 +216,17 @@ select pg_temp.act('11111111-1111-4111-8111-111111111111');
 insert into pg_temp.share_state select 'old',value from pg_temp.share_state where key='share';
 update pg_temp.share_state set value=public.set_file_share('aaaaaaaa-0000-4000-8000-000000000001','f0000000-0000-4000-8000-000000000001',true,true) where key='share';
 select isnt(pg_temp.token(),pg_temp.old_token(),'Replacing the link creates a new unpredictable capability even while archived');
+select is(public.get_file_share('aaaaaaaa-0000-4000-8000-000000000001','f0000000-0000-4000-8000-000000000001')->'view','{"width":"wide","textSize":"large","wideTables":true,"fullHeightDrawings":true}'::jsonb,'A replacement opens the way the old link did');
 select throws_ok($$select public.list_file_share_comments(pg_temp.old_token())$$,'42501','Shared file unavailable','Replacing invalidates the old URL');
 select is(jsonb_array_length(public.list_file_share_comments(pg_temp.token())->'threads'),0,'A replacement link starts a separate public discussion');
 select lives_ok($$select public.set_file_share('aaaaaaaa-0000-4000-8000-000000000001','f0000000-0000-4000-8000-000000000001',false)$$,'Owners can revoke links to archived files');
 select throws_ok($$select public.list_file_share_comments(pg_temp.token())$$,'42501','Shared file unavailable','Revocation blocks public discussion immediately');
+select throws_ok($$select pg_temp.look('{}')$$,'22023','This link is off. Enable it to choose how it opens.','Changing the view never turns a link back on');
+select isnt(public.get_file_share('aaaaaaaa-0000-4000-8000-000000000001','f0000000-0000-4000-8000-000000000001')->'revoked_at','null'::jsonb,'The link is still off');
 update pg_temp.share_state set value=public.set_file_share('aaaaaaaa-0000-4000-8000-000000000001','f0000000-0000-4000-8000-000000000001',true) where key='share';
 select isnt(pg_temp.token(),pg_temp.old_token(),'Re-enabling never reuses a previous capability');
+select is(public.get_file_share('aaaaaaaa-0000-4000-8000-000000000001','f0000000-0000-4000-8000-000000000001')->'view','null'::jsonb,'A link made again starts with what its own call says, here nothing');
+select lives_ok($$select pg_temp.look('{"width":"wide","textSize":"large","wideTables":true,"fullHeightDrawings":true}')$$,'An archived project''s owner can still choose how the link opens');
 
 reset role;
 update public.projects set archived_at=null where id='aaaaaaaa-0000-4000-8000-000000000001';
@@ -217,8 +253,11 @@ update public.projects set owner_id='22222222-2222-4222-8222-222222222222' where
 set local role authenticated;
 select pg_temp.act('11111111-1111-4111-8111-111111111111');
 select throws_ok($$select public.get_file_share('aaaaaaaa-0000-4000-8000-000000000001','f0000000-0000-4000-8000-000000000001')$$,'42501','File unavailable','Previous owners cannot manage capability after ownership transfer');
+select throws_ok($$select pg_temp.look('{}')$$,'42501','File unavailable','Previous owners cannot change how the link opens');
 select pg_temp.act('22222222-2222-4222-8222-222222222222');
 select is(public.get_file_share('aaaaaaaa-0000-4000-8000-000000000001','f0000000-0000-4000-8000-000000000001')->>'token',pg_temp.token(),'The new project owner controls the existing link');
+select is(public.get_file_share('aaaaaaaa-0000-4000-8000-000000000001','f0000000-0000-4000-8000-000000000001')->'view','{"width":"wide","textSize":"large","wideTables":true,"fullHeightDrawings":true}'::jsonb,'A link opens the same way under its new owner');
+select lives_ok($$select pg_temp.look('{}')$$,'The new owner can change that');
 reset role;
 delete from public.project_files where id='f0000000-0000-4000-8000-000000000001';
 set local role anon;

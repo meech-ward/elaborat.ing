@@ -1,13 +1,13 @@
 appId: ing.elaborat.mobile
-name: Edit and reopen an iPhone source document
+name: Edit and reopen an inline iPhone source document
 ---
-# Use a signed-out staging installation. NOTE_BASENAME must be a fresh name
-# without an extension, e.g. PhoneSourceTrial04. This creates one local note.
+# Use a signed-out staging installation. NOTE_BASENAME must be fresh.
 - launchApp
-- extendedWaitUntil:
-    visible: "Start writing"
-    timeout: 45000
-- tapOn: "Start writing"
+- runFlow:
+    when:
+      visible: "New note in Workspace root"
+    commands:
+      - tapOn: "Cancel"
 - openLink: elaborating://projects/6c0ca1a0-0000-4000-8000-000000000001/welcome.mdx
 - runFlow:
     when:
@@ -15,28 +15,35 @@ name: Edit and reopen an iPhone source document
     commands:
       - tapOn: "Open"
 - extendedWaitUntil:
-    visible: "Back to files and projects"
+    visible: "File actions"
     timeout: 45000
-- tapOn: "Back to files and projects"
+- tapOn: "File actions"
+- tapOn: "Manage files"
 - tapOn: "New file"
 - tapOn: "New note"
-# The workbench selects the suggested basename while keeping .mdx.
+- tapOn: "Name"
+- eraseText: 100
 - inputText: ${NOTE_BASENAME}
+- assertVisible: "${NOTE_BASENAME}.mdx"
+- runFlow:
+    when:
+      visible: "Done"
+    commands:
+      - tapOn: "Done"
 - tapOn: "Create"
 - extendedWaitUntil:
-    visible: "Open native source editor"
+    visible: "File actions"
     timeout: 20000
-- tapOn: "Open native source editor"
-- tapOn: "Source text"
+- assertVisible: "${NOTE_BASENAME}.mdx"
+- tapOn: "File actions"
+- tapOn: "Source"
+- tapOn: "Edit source"
 - inputText: "The coast path is clear."
-- extendedWaitUntil:
-    visible: "Draft on this device"
-    timeout: 10000
+- tapOn: "Done editing"
 - tapOn: "Save"
 - extendedWaitUntil:
-    visible: "Saved file"
+    notVisible: "Save"
     timeout: 10000
-- tapOn: "Done"
 - stopApp
 - launchApp
 - openLink: elaborating://projects/6c0ca1a0-0000-4000-8000-000000000001/${NOTE_BASENAME}.mdx
@@ -46,11 +53,14 @@ name: Edit and reopen an iPhone source document
     commands:
       - tapOn: "Open"
 - extendedWaitUntil:
-    visible: "The coast path is clear."
-    timeout: 45000
-- tapOn: "Open native source editor"
-- tapOn: "Source tools"
-- tapOn: "Full source editor"
-- extendedWaitUntil:
     visible: "File actions"
-    timeout: 15000
+    timeout: 45000
+- assertVisible: "${NOTE_BASENAME}.mdx"
+- tapOn: "File actions"
+- tapOn: "Rendered"
+- assertVisible: ".*The coast path is clear.*"
+- tapOn: "File actions"
+- tapOn: "Source"
+- tapOn: "More tools"
+- assertVisible: "Source history"
+- takeScreenshot: reopened-inline-source

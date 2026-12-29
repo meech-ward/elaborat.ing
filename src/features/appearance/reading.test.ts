@@ -3,9 +3,11 @@ import {
   DEFAULT_READING,
   READING_STORAGE_KEY,
   parseReading,
+  parseReadingChoices,
   readReading,
   readingStyle,
   resetReading,
+  sameReading,
 } from "./reading";
 import { APPEARANCE_STORAGE_KEY, parseAppearanceSetting } from "./tokens";
 import { checkParentMessage } from "../rendered/protocol";
@@ -17,7 +19,10 @@ test("valid reading records round-trip; unknown and invalid settings recover to 
     wideMedia: true,
     wideTables: false,
   } as const;
-  expect(parseReading(custom)).toEqual(custom);
+  // The settings added since this record was saved are at their defaults.
+  expect(parseReading(custom)).toEqual({ ...custom, wideCode: false, fullHeightDrawings: false });
+  const all = { ...custom, wideCode: true, fullHeightDrawings: true };
+  expect(parseReading(all)).toEqual(all);
   for (const invalid of [
     null,
     [],
@@ -103,4 +108,22 @@ test("the default reading is C5's note: a 680px column of 15.5px text, 16px on a
     "--reading-mobile-scale": "1",
   });
   expect(readingStyle({ ...DEFAULT_READING, textSize: "larger" })["--reading-font-size"]).toBe("19px");
+});
+
+test("a link's settings keep what this version knows and never fail", () => {
+  for (const nothing of [null, undefined, "wide", 3, [], [{ width: "wide" }], {}])
+    expect(parseReadingChoices(nothing)).toEqual({});
+  expect(
+    parseReadingChoices({
+      width: "wide", textSize: "huge", wideMedia: "true", wideTables: false,
+      fullHeightDrawings: true, wideCode: null, palette: "other", __proto__: { wideCode: true },
+    }),
+  ).toEqual({ width: "wide", wideTables: false, fullHeightDrawings: true });
+  expect(parseReadingChoices(DEFAULT_READING)).toEqual(DEFAULT_READING);
+});
+
+test("two views are the same when what they leave out is at its default", () => {
+  expect(sameReading({}, DEFAULT_READING)).toBe(true);
+  expect(sameReading({ width: "wide" }, { ...DEFAULT_READING, width: "wide" })).toBe(true);
+  expect(sameReading({ fullHeightDrawings: true }, {})).toBe(false);
 });

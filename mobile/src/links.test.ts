@@ -16,7 +16,7 @@ describe("workbench navigation", () => {
   })
 
   test("preserves the exact document path, query and fragment on verified links", () => {
-    for (const path of ["/projects/p/note%20one.md?mode=source#heading", "/s/token", "/sign-in?next=%2Fprojects%2Fp#access_token=test", "/update-password?code=test"]) {
+    for (const path of ["/projects/p/note%20one.md?mode=source#heading", "/s/token", "/sign-in?next=%2Fprojects%2Fp#access_token=test", "/sign-in#token_hash=synthetic-token&type=email&redirect_to=https%3A%2F%2Fwork.example%2Fsign-in", "/update-password?code=test"]) {
       expect(workbenchLink(origin + path, origin)).toBe(origin + path)
     }
     for (const url of [null, origin + "/", origin + "/oauth/consent", origin + "/sign-in/other", "http://work.example/s/t", "https://evil.test/s/t"]) {

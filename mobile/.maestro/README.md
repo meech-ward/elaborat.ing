@@ -1,5 +1,30 @@
 # Installed app smoke test
 
+## Version 0.2 navigation and source
+
+Use a dedicated, signed-out iPhone simulator with the 0.2 Release shell and
+the matching HTTPS workbench. These flows exercise UIKit navigation, inline
+highlighted source, keyboard dismissal, full screen, landscape and guarded
+interactive back gestures. `native-gestures.yaml` edits the local starter note,
+so use a disposable QA installation.
+
+```sh
+maestro --device "$DEVICE_ID" test mobile/.maestro/native-polish.yaml
+maestro --device "$DEVICE_ID" test mobile/.maestro/native-gestures.yaml
+maestro --device "$DEVICE_ID" test -e NOTE_BASENAME=PhoneSourceTrial01 mobile/.maestro/source-workspace.yaml
+```
+
+The source flow creates a note through **Manage files**, edits and saves in
+the inline source view, terminates the app, and checks the reopened text and
+**More tools** handoff. Use a fresh basename each time.
+
+## Earlier shell compatibility
+
+The older flows below exercise the 0.1 shell's bottom toolbar and native source
+sheet. Keep them for compatibility testing with older installed releases;
+their control labels do not match the 0.2 navigation bar. The shared browser
+suite continues to cover both capability paths.
+
 Install the release build on a dedicated, signed-out iOS simulator or Android emulator with a network connection. Use Maestro CLI 2.12.1. From the repository root, set `DEVICE_ID` to the simulator UDID or emulator serial and run
 
 ```sh
@@ -45,14 +70,6 @@ Run `maestro --device "$DEVICE_ID" test mobile/.maestro/ios-workspace-dialog.yam
 The flow submits an invalid filename and checks that the native Source and
 Files buttons stay unavailable until the dialog closes. It then reopens the
 same welcome note without saving a new file.
-
-## Native source editing
-
-Install a Release that points to the corresponding workbench on a dedicated, signed-out staging iPhone. The [source flow](source-workspace.yaml) creates a note, types into the native text view, saves, terminates the app, and checks the reopened document and the handoff to the full source editor. Use a new basename without an extension on each run.
-
-```sh
-maestro --device "$DEVICE_ID" test -e NOTE_BASENAME=PhoneSourceTrial01 mobile/.maestro/source-workspace.yaml
-```
 
 ## Import an iPhone photo
 

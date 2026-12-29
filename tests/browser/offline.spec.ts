@@ -326,6 +326,30 @@ async function serveBuild(root: string) {
   return { site, url: `http://127.0.0.1:${port}/`, close: () => new Promise((resolve) => server.close(resolve)) }
 }
 
+test("a version deployed while a page stays open is offered there within the hour, and one press runs it", async ({ page }) => {
+  const host = await serveBuild(DIST)
+  try {
+    await page.clock.install()
+    await fakeSupabase(page)
+    await signedIn(page)
+    // The first visit: no version ran before this page.
+    await page.goto(host.url)
+    const heading = page.getByRole("heading", { name: /^Your projects/ })
+    await expect(heading).toHaveText("Your projects")
+    await offlineReady(page)
+    host.site.root = NEXT
+    const update = page.getByRole("button", { name: "Update ready" })
+    await page.clock.fastForward(65 * 60_000)
+    await expect(update).toBeVisible({ timeout: 45_000 })
+    // Nothing reloads by itself.
+    await expect(heading).toHaveText("Your projects")
+    await update.click()
+    await expect(heading).toHaveText("Your projects, updated")
+  } finally {
+    await host.close()
+  }
+})
+
 test("a new version waits until the person chooses Update ready, then runs", async ({ page, context }) => {
   const host = await serveBuild(DIST)
   const stayed = (tab: Page) => tab.evaluate(() => (window as { stayed?: boolean }).stayed === true)

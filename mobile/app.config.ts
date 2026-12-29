@@ -16,7 +16,7 @@ const config: ExpoConfig = {
   name: "elaborat.ing",
   slug: "elaborating-mobile",
   scheme: "elaborating",
-  version: "0.1.0",
+  version: "0.2.0",
   icon: "./assets/icon.png",
   platforms: ["ios", "android"],
   ios: {
@@ -25,6 +25,8 @@ const config: ExpoConfig = {
     supportsTablet: true,
     associatedDomains: [`applinks:${workspace.hostname}`, `webcredentials:${workspace.hostname}`],
     infoPlist: {
+      // The owner's declaration for build 1. Reassess when adding cryptography.
+      ITSAppUsesNonExemptEncryption: false,
       WKAppBoundDomains: [workspace.hostname],
       NSCameraUsageDescription: "Take a photo to add it to your project.",
       NSPhotoLibraryUsageDescription: "Choose a photo to add it to your project.",

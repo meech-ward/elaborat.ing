@@ -8,6 +8,26 @@ const origin = "https://workspace.example"
 const key = "test capability"
 const file: SourceMeta = { scope: crypto.randomUUID(), recoveryKey: "partition/project/local-file-id", path: "notes/a.md",
   revision: 1, editable: true, dirty: false }
+
+test("inline source skips the old sheet only when no native draft needs recovery", () => {
+  const h = setup()
+  h.meta({ ...file, inline: true })
+  h.session.openInline()
+  expect(h.last().action).toBe("advanced")
+  expect(h.session.snapshot().editor).toBeNull()
+  h.result(h.last(), { ok: true, revision: 1, dirty: false })
+  h.store.records.set(JSON.stringify([origin, file.recoveryKey]), { base: "old", submitted: null, text: "unsent" })
+  h.session.openInline()
+  expect(h.last().action).toBe("open")
+  h.result(h.last(), { ok: true, revision: 1, dirty: false, text: "old" })
+  expect(h.session.snapshot().editor?.text).toBe("unsent")
+  h.session.dispose()
+  const legacy = setup()
+  legacy.meta(file)
+  legacy.session.openInline()
+  expect(legacy.last().action).toBe("open")
+  legacy.session.dispose()
+})
 function journal() {
   const records = new Map<string, NonNullable<ReturnType<SourceRecovery["read"]>>>()
   return { records, read: k => records.get(k) ?? null, write(k, v) { records.set(k, structuredClone(v)) },

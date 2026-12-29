@@ -46,13 +46,14 @@ describe('provisional presentation boundary', () => {
       expect(checkChildMessage({...context,data}).ok).toBe(true);
       expect(checkChildMessage({...context,data,source:OTHER}).ok).toBe(false);
       expect(checkChildMessage({...context,data,session:'other-session'}).ok).toBe(false);
-      expect(checkChildMessage({...context,data,presentationRevision:8}).ok).toBe(false);
-      expect(checkChildMessage({...context,data,presentationRevision:undefined}).ok).toBe(false);
+      // A height is the page's, whatever its text: one sent while an edit is on its way counts.
+      expect(checkChildMessage({...context,data,presentationRevision:8}).ok).toBe(data === height);
+      expect(checkChildMessage({...context,data,presentationRevision:undefined}).ok).toBe(data === height);
     }
     for (const data of [
       {kind:'fluid-history',session:context.session,revision:7,epoch:1,direction:'undo'},
       {kind:'export-snapshot-result',session:context.session,revision:7,epoch:1,request:'request-1234',entries:[]},
-      {kind:'edit-resource',session:context.session,revision:7,path:'drawing.excalidraw'},
+      {kind:'image-edit',session:context.session,revision:7,key:'photo.svg',from:0,action:'remove'},
       {kind:'document-embed-open',session:context.session,revision:7,id:'embed-1234',path:'private.md',from:0},
     ]) {
       expect(childMessageSchema.safeParse(data).success).toBe(true);
@@ -211,6 +212,20 @@ describe('checkChildMessage', () => {
       { ...valid, data: { ...valid.data, message: 'x'.repeat(2001) } },
     ]) expect(checkChildMessage(invalid).ok).toBe(false);
   });
+  test('what is commented on says where it is and where the text column ends', () => {
+    const base = { session: 'session-1234', revision: 7, rect: { top: 1, left: 2, bottom: 3, right: 4 }, edge: 740 };
+    const check = (data: object) => checkChildMessage({ data, source: FRAME, expectedSource: FRAME, session: 'session-1234', revision: 7 }).ok;
+    for (const message of [
+      { ...base, kind: 'comment-selection', range: { from: 1, to: 5 } },
+      { ...base, kind: 'comment-heading', pos: 1 },
+    ]) {
+      const { edge, ...withoutEdge } = message;
+      expect(check(message)).toBe(true);
+      expect(check({ ...message, rect: null, edge: null })).toBe(true);
+      expect(check(withoutEdge)).toBe(false);
+      expect(check({ ...message, edge: String(edge) })).toBe(false);
+    }
+  });
   test('accepts a well-formed edit from the known frame', () => {
     const result = checkChildMessage({
       data: proseEdit(),
@@ -286,7 +301,36 @@ describe('checkChildMessage', () => {
     expect(checkChildMessage({ ...valid, source: OTHER }).ok).toBe(false);
     expect(checkChildMessage({ ...valid, session: 'another-session' }).ok).toBe(false);
     expect(checkChildMessage({ ...valid, data: { ...valid.data, revision: 7 } }).ok).toBe(false);
+    expect(checkChildMessage({ ...valid, data: { ...valid.data, press: true } }).ok).toBe(true);
+    expect(checkChildMessage({ ...valid, data: { ...valid.data, press: { x: 1, y: 2 } } }).ok).toBe(false);
   });
+});
+
+test('a press that names what it is about counts at any revision of the note, from the frame and its session only', () => {
+  const session = 'session-1234';
+  for (const data of [
+    { kind: 'copy-code', session, revision: 7, request: 4, text: 'const a = 1' },
+    { kind: 'open-link', session, revision: 7, href: 'https://example.com' },
+    { kind: 'edit-resource', session, revision: 7, path: 'drawings/a.excalidraw' },
+    { kind: 'view-resource', session, revision: 7, path: 'drawings/a.excalidraw' },
+    { kind: 'comment-open', session, revision: 7, id: 'thread-1' },
+    { kind: 'document-embed-action', session, revision: 7, id: 'embed-1234', action: 'open' },
+  ]) {
+    const valid = { data, source: FRAME, expectedSource: FRAME, session, revision: 7 };
+    // No version of the note is ready while the next one is prepared (-1).
+    for (const revision of [7, 8, -1]) expect([data.kind, checkChildMessage({ ...valid, revision }).ok]).toEqual([data.kind, true]);
+    expect(checkChildMessage({ ...valid, source: OTHER }).ok).toBe(false);
+    expect(checkChildMessage({ ...valid, session: 'another-session' }).ok).toBe(false);
+  }
+  // A place in the text is one in that version only.
+  for (const data of [
+    { kind: 'comment-shortcut', session, revision: 7, from: 1, to: 4 },
+    { kind: 'image-edit', session, revision: 7, key: 'photo.svg', from: 0, action: 'remove' },
+  ]) {
+    const valid = { data, source: FRAME, expectedSource: FRAME, session, revision: 7 };
+    expect(checkChildMessage(valid).ok).toBe(true);
+    expect(checkChildMessage({ ...valid, revision: 8 }).ok).toBe(false);
+  }
 });
 
 describe('frame modules', () => {
@@ -315,7 +359,7 @@ describe('code copy protocol', () => {
   const request = { kind: 'copy-code', session: 'session-1234', revision: 7, request: 4, text: 'int main() {\n  return 0;\n}\n' };
   const valid = { data: request, source: FRAME, expectedSource: FRAME, session: request.session, revision: 7 };
 
-  test('bounded plain text needs the current sender, session and revision', () => {
+  test('bounded plain text needs the current sender and session', () => {
     expect(checkChildMessage(valid).ok).toBe(true);
     expect(checkChildMessage({ ...valid, data: { ...request, text: '', request: MAX_CODE_COPY_REQUEST } }).ok).toBe(true);
     expect(checkChildMessage({ ...valid, data: { ...request, text: 'x'.repeat(MAX_CODE_COPY_TEXT_LENGTH) } }).ok).toBe(true);
@@ -323,7 +367,6 @@ describe('code copy protocol', () => {
       { ...valid, source: OTHER },
       { ...valid, expectedSource: null },
       { ...valid, session: 'session-other' },
-      { ...valid, revision: 8 },
       ...[
         { ...request, text: 'x'.repeat(MAX_CODE_COPY_TEXT_LENGTH + 1) },
         { ...request, text: 1 },
@@ -351,6 +394,7 @@ describe('code copy protocol', () => {
 describe('staleChildMessage', () => {
   test('a message about an older revision is status, dropped, a refusal or a lost edit, never a render error', () => {
     const outcomes: Record<ChildMessage['kind'], ReturnType<typeof staleChildMessage>> = {
+      'edits-finished': 'drop',
       'source-draft-pending': 'status',
       'fluid-pending': 'status',
       ready: 'drop',
@@ -380,8 +424,10 @@ describe('staleChildMessage', () => {
       place: 'drop',
       'edit-rejected': 'refusal',
       'fluid-transaction': 'lost-edit',
-      'fluid-history': 'lost-edit',
+      'fluid-history': 'history',
       'fluid-code-fence': 'lost-edit',
+      'fluid-component': 'lost-edit',
+      'fluid-paste': 'lost-edit',
       'prose-enter': 'lost-edit',
       'block-edit': 'lost-edit',
       'insert-block': 'lost-edit',
@@ -606,11 +652,10 @@ describe('view-resource requests', () => {
     revision: 7,
   });
 
-  test('view-resource validates sender/session/revision/shape like edit-resource', () => {
+  test('view-resource validates sender/session/shape like edit-resource', () => {
     expect(checkChildMessage(args(view('drawings/a.excalidraw'))).ok).toBe(true);
     expect(checkChildMessage({ ...args(view('drawings/a.excalidraw')), source: OTHER }).ok).toBe(false);
     expect(checkChildMessage({ ...args(view('drawings/a.excalidraw')), session: 'another-session' }).ok).toBe(false);
-    expect(checkChildMessage({ ...args(view('drawings/a.excalidraw')), revision: 8 }).ok).toBe(false);
     expect(checkChildMessage(args({ ...view('drawings/a.excalidraw'), path: '' })).ok).toBe(false);
     expect(checkChildMessage(args({ kind: 'view-resource', session: 'session-1234', revision: 7 })).ok).toBe(false);
   });

@@ -1,4 +1,4 @@
-export { AppearanceProvider, useAppearance } from "./AppearanceProvider";
+export { AppearanceProvider, ReadingScope, useAppearance } from "./AppearanceProvider";
 export {
   APPEARANCE_STORAGE_KEY,
   DEFAULT_APPEARANCE,

@@ -287,8 +287,57 @@ test("someone removed from a project they have open is told, and the page stops 
   await expect.poll(() => fake.left).toContain(topic)
 })
 
+test("someone invited back gets the project's current files again, as the role they have now", async ({ page, appErrors }) => {
+  const server = new FakeProjectServer()
+  const id = crypto.randomUUID()
+  const owner = server.remote(OWNER)
+  await owner.createProject(id, "Their notes")
+  await owner.saveFiles(id, crypto.randomUUID(), [{ op: "put", path: "a.md", content: "# A\n" }])
+  server.share(id, person.id, "editor")
+  const fake = await fakeSupabase(page, { server })
+  await signedIn(page)
+  await page.goto(new URL(`projects/${id}/a.md`, APP_URL).href)
+  const synced = page.getByRole("status").filter({ hasText: "Synced" })
+  await expect(synced).toBeVisible({ timeout: 15_000 })
+  appErrors.expect("You can no longer change this project. Your work stays on this device.")
+  appErrors.expect("You no longer have access; your copy stays on this device")
+  await owner.shareProject(id, person.id, null)
+  fake.signal(id, server.projects.get(id)!.revision)
+  const told = page.getByText("You can no longer change this project. Your work stays on this device.")
+  await expect(told.first()).toBeVisible()
+
+  server.share(id, person.id, "viewer")
+  await owner.saveFiles(id, crypto.randomUUID(), [{ op: "put", path: "a.md", content: "# A\n\nWritten meanwhile.\n", base_version: 1 }])
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+  await expect(page.locator(".monaco-editor:visible .view-lines").first()).toContainText("Written meanwhile.")
+  await expect(told).toHaveCount(0)
+  // As a viewer: typing in it changes nothing.
+  await page.locator(".monaco-editor:visible .view-lines").first().click()
+  await page.keyboard.type("Not mine to change.")
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toHaveCount(0)
+})
+
 test.describe("on a phone", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
+
+  test("someone removed from the project they have open is told over the file", async ({ page, appErrors }) => {
+    const server = new FakeProjectServer()
+    const id = crypto.randomUUID()
+    await server.remote(OWNER).createProject(id, "Their notes")
+    await server.remote(OWNER).saveFiles(id, crypto.randomUUID(), [{ op: "put", path: "a.md", content: "# A\n\nStill readable.\n" }])
+    server.share(id, person.id, "editor")
+    const fake = await fakeSupabase(page, { server })
+    await signedIn(page)
+    await page.goto(new URL(`projects/${id}/a.md`, APP_URL).href)
+    const note = page.frameLocator('iframe[title="Isolated document preview"]').getByText("Still readable.")
+    await expect(note).toBeVisible({ timeout: 15_000 })
+    appErrors.expect("You can no longer change this project. Your work stays on this device.")
+    appErrors.expect("You no longer have access; your copy stays on this device")
+    await server.remote(OWNER).shareProject(id, person.id, null)
+    fake.signal(id, server.projects.get(id)!.revision)
+    await expect(page.locator(".wb-notice").filter({ hasText: "You can no longer change this project. Your work stays on this device." })).toBeVisible()
+    await expect(note).toBeVisible()
+  })
 
   test("the members dialog fits, and axe finds nothing in it", async ({ page }) => {
     const server = new FakeProjectServer()

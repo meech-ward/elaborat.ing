@@ -35,10 +35,14 @@ class StalePlanError extends Error {
  * saved on this device as one change, which sync sends to the server as one
  * save, and the tabs of deleted files close.
  */
-export function useFileDeletes({ client, tabs, sessions, notify, onDeleted }: {
+export function useFileDeletes({ client, tabs, sessions, busyRef, onBusy, notify, onDeleted }: {
   client: WorkspaceStore;
   tabs: RefObject<OpenTab[]>;
   sessions: RefObject<Map<string, OperationSession>>;
+  /** One file operation at a time, shared with moves and with following what others do. */
+  busyRef: RefObject<boolean>;
+  /** Called as a delete starts, and as it ends with its tabs already told. */
+  onBusy: (busy: boolean) => void;
   notify: (message: string) => void;
   /** Called with the deleted files once the delete is saved, to close their tabs. */
   onDeleted: (paths: string[]) => void;
@@ -50,7 +54,6 @@ export function useFileDeletes({ client, tabs, sessions, notify, onDeleted }: {
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [stale, setStale] = useState(false);
-  const busy = useRef(false);
   const sequence = useRef(0);
 
   const planFor = useCallback(async (next: DeleteRequest) => {
@@ -64,7 +67,7 @@ export function useFileDeletes({ client, tabs, sessions, notify, onDeleted }: {
   const sessionProblem = (next: DeletePlan) => (next.blockers.length ? null : openFilesProblem(next.files, tabs.current, sessions.current));
 
   const openFor = async (next: DeleteRequest) => {
-    if (busy.current) return;
+    if (busyRef.current) return;
     const current = ++sequence.current;
     setRequest(next);
     setPlan(null);
@@ -84,8 +87,9 @@ export function useFileDeletes({ client, tabs, sessions, notify, onDeleted }: {
   };
 
   const commit = async () => {
-    if (!request || !plan || busy.current || plan.blockers.length) return;
-    busy.current = true;
+    if (!request || !plan || busyRef.current || plan.blockers.length) return;
+    busyRef.current = true;
+    onBusy(true);
     setPending(true);
     setDeleting(true);
     setError(null);
@@ -120,7 +124,8 @@ export function useFileDeletes({ client, tabs, sessions, notify, onDeleted }: {
         setError(message(cause));
       }
     } finally {
-      busy.current = false;
+      busyRef.current = false;
+      onBusy(false);
       setPending(false);
       setDeleting(false);
     }
@@ -132,7 +137,7 @@ export function useFileDeletes({ client, tabs, sessions, notify, onDeleted }: {
     deleteFile: (path: string) => void openFor({ path }),
     deleteFolder: (folder: string) => void openFor({ folder }),
     close: () => {
-      if (busy.current) return;
+      if (busyRef.current) return;
       ++sequence.current;
       setRequest(null);
       setPlan(null);

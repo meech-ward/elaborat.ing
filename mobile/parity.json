@@ -1,9 +1,16 @@
 [
   {
+    "name": "Live notes client library, not in the app yet",
+    "delivery": "shared",
+    "surfaces": ["src/features/collaboration", "src/features/suggestions/liveSession.ts"],
+    "checks": ["tests/browser/live-notes.spec.ts", "src/features/project-storage/liveNotes.test.ts", "src/features/collaboration/document.test.ts", "src/features/collaboration/session.test.ts", "src/features/suggestions/liveSession.test.ts", "src/features/suggestions/liveGames.test.ts"],
+    "deviceCheck": "Nothing to check until the note editor uses it. Then: marked text, dictation, Undo, reconnect, app backgrounding and recovery after relaunch while someone else edits another passage, on signed installations."
+  },
+  {
     "name": "Projects, membership and personal categories",
     "delivery": "shared",
-    "surfaces": ["src/routes/index.tsx", "src/routes/projects.$projectId.tsx", "src/routes/projects.$projectId.index.tsx", "src/features/projects", "src/features/project-categories"],
-    "checks": ["tests/browser/local-project.spec.ts", "tests/browser/projects.spec.ts", "tests/browser/members.spec.ts", "tests/browser/project-categories.spec.ts", "tests/browser/read-only.spec.ts", "tests/browser/deleted-project.spec.ts"]
+    "surfaces": ["src/routes/index.tsx", "src/routes/search.tsx", "src/routes/projects.$projectId.tsx", "src/routes/projects.$projectId.index.tsx", "src/features/projects", "src/features/project-categories"],
+    "checks": ["tests/mobile/polish.spec.ts", "src/features/projects/search.test.ts", "tests/browser/local-project.spec.ts", "tests/browser/projects.spec.ts", "tests/browser/members.spec.ts", "tests/browser/project-categories.spec.ts", "tests/browser/read-only.spec.ts", "tests/browser/deleted-project.spec.ts"]
   },
   {
     "name": "Sign-in, registration, recovery, passkeys and OAuth consent",
@@ -22,7 +29,7 @@
     "name": "File explorer, commands, search and source editing",
     "delivery": "shared",
     "surfaces": ["src/features/workbench", "src/features/workspace", "src/features/source", "src/features/navigation", "src/routes/projects.$projectId.$.tsx"],
-    "checks": ["tests/mobile/file-actions.spec.ts", "tests/browser/workbench.spec.ts", "tests/browser/side-panels.spec.ts", "tests/browser/new-files.spec.ts", "tests/browser/moves.spec.ts", "tests/browser/deletes.spec.ts", "tests/browser/duplicate.spec.ts", "tests/browser/focus.spec.ts", "tests/browser/navigation.spec.ts"],
+    "checks": ["tests/mobile/file-actions.spec.ts", "tests/browser/workbench.spec.ts", "tests/browser/concurrent-updates.spec.ts", "tests/browser/source-update-continuity.spec.ts", "tests/browser/save-continuity.spec.ts", "tests/browser/side-panels.spec.ts", "tests/browser/new-files.spec.ts", "tests/browser/moves.spec.ts", "tests/browser/deletes.spec.ts", "tests/browser/followed-files.spec.ts", "tests/browser/duplicate.spec.ts", "tests/browser/focus.spec.ts", "tests/browser/navigation.spec.ts"],
     "deviceCheck": "Locate a nested file, type with the software keyboard, save, and return to it through Back and Forward. Verify that changing apps while typing preserves the draft."
   },
   {
@@ -43,8 +50,8 @@
     "name": "Rendered Markdown, MDX components and embedded documents",
     "delivery": "shared",
     "surfaces": ["src/features/document", "src/features/rendered", "src/features/custom-code", "src/preview"],
-    "checks": ["tests/mobile/workbench.spec.ts", "tests/browser/rendered-editing.spec.ts", "tests/browser/rendered-touch.spec.ts", "tests/browser/code-highlighting.spec.ts", "tests/browser/rendered-switching.spec.ts", "tests/browser/components.spec.ts", "tests/browser/document-embeds.spec.ts", "tests/browser/custom-code.spec.ts", "tests/browser/rendered-sandbox.spec.ts"],
-    "deviceCheck": "Scroll without focus, tap to type, select text across lines, switch views, open an embedded document and preview a shared component through the existing consent flow."
+    "checks": ["tests/mobile/workbench.spec.ts", "tests/browser/concurrent-updates.spec.ts", "tests/browser/rendered-selection-updates.spec.ts", "tests/browser/rendered-editing.spec.ts", "tests/browser/rendered-click-to-write.spec.ts", "tests/browser/rendered-every-key.spec.ts", "tests/browser/rendered-links.spec.ts", "tests/browser/rendered-touch.spec.ts", "tests/browser/code-highlighting.spec.ts", "tests/browser/rendered-switching.spec.ts", "tests/browser/components.spec.ts", "tests/browser/component-popup.spec.ts", "tests/browser/document-embeds.spec.ts", "tests/browser/custom-code.spec.ts", "tests/browser/rendered-sandbox.spec.ts"],
+    "deviceCheck": "Scroll without focus, tap to type, tap the space under a drawing and type, type < on a new line and choose a drawing, select text across lines, switch views, open an embedded document and preview a shared component through the existing consent flow."
   },
   {
     "name": "Excalidraw, D2 diagrams and drawing playback",
@@ -64,8 +71,8 @@
     "name": "File sharing and comments",
     "delivery": "shared",
     "surfaces": ["src/features/file-sharing", "src/routes/s.$token.tsx", "src/features/comments"],
-    "checks": ["tests/browser/file-sharing-owner.spec.ts", "tests/browser/file-sharing-public.spec.ts", "tests/browser/comments.spec.ts", "tests/browser/comments-notes.spec.ts", "tests/browser/comments-drawings.spec.ts", "tests/mobile/comments.spec.ts", "src/features/comments/mobileComments.test.ts", "mobile/src/commentSession.test.ts"],
-    "deviceCheck": "Open an unlisted link and confirm disabling it stops access. In a signed-in project select text on an iPhone, post in the native sheet, reply on desktop and reveal the same passage on the phone. Check dictation, VoiceOver, More actions and a lost acknowledgement."
+    "checks": ["tests/browser/file-sharing-owner.spec.ts", "tests/browser/file-sharing-public.spec.ts", "tests/browser/file-sharing-display.spec.ts", "tests/browser/comments.spec.ts", "tests/browser/comments-notes.spec.ts", "tests/browser/comments-drawings.spec.ts", "tests/mobile/comments.spec.ts", "src/features/comments/mobileComments.test.ts", "mobile/src/commentSession.test.ts"],
+    "deviceCheck": "Open an unlisted link, change its Display settings and reopen it, then confirm disabling it stops access. In a signed-in project select text on an iPhone, post in the native sheet, reply on desktop and reveal the same passage on the phone. Check dictation, VoiceOver, More actions and a lost acknowledgement."
   },
   {
     "name": "Durable drafts, sync, conflict recovery and offline restart",
@@ -125,9 +132,9 @@
   {
     "name": "Native navigation, clipboard, deep links and browser handoff",
     "delivery": "native",
-    "surfaces": ["mobile/App.tsx", "mobile/src/WorkspaceControls.tsx", "mobile/src/links.ts", "mobile/src/incomingLinks.ts", "mobile/src/navigation.ts", "src/lib/mobileNavigation.ts"],
-    "checks": ["mobile/src/incomingLinks.test.ts", "tests/mobile/sync-conflicts.spec.ts", "mobile/src/links.test.ts", "mobile/src/associations.test.ts", "mobile/src/navigation.test.ts", "worker/appLinks.test.ts", "tests/browser/navigation.spec.ts", "tests/mobile/workbench.spec.ts"],
-    "deviceCheck": "Open a project link with the app closed, immediately after a normal launch, and while the app is already running. Edit a note, then go back, open a pasted link and reload. Exercise the draft guard. Copy, share and open the canonical project link in the system browser."
+    "surfaces": ["mobile/modules/workspace-navigation", "mobile/src/NativeNavigation.tsx", "mobile/src/chromeBridge.ts", "shared/mobileChrome.ts", "src/features/workbench/nativeChrome.ts", "mobile/App.tsx", "mobile/src/WorkspaceControls.tsx", "mobile/src/links.ts", "mobile/src/incomingLinks.ts", "mobile/src/navigation.ts", "src/lib/mobileNavigation.ts"],
+    "checks": ["tests/mobile/chrome.spec.ts", "mobile/src/chromeBridge.test.ts", "mobile/src/incomingLinks.test.ts", "tests/mobile/sync-conflicts.spec.ts", "mobile/src/links.test.ts", "mobile/src/associations.test.ts", "mobile/src/navigation.test.ts", "worker/appLinks.test.ts", "tests/browser/navigation.spec.ts", "tests/mobile/workbench.spec.ts"],
+    "deviceCheck": "Open a project link with the app closed, immediately after a normal launch, and while the app is already running. Edit a note, then go back, open a pasted link and reload. Complete and cancel UIKit back gestures, exercise the draft guard, and check full screen in portrait and landscape. Copy, share and open the canonical project link in the system browser."
   },
   {
     "name": "Native file handoff",
@@ -147,8 +154,8 @@
     "name": "iPhone project library",
     "delivery": "native",
     "surfaces": ["shared/libraryContract.ts", "mobile/src/LibraryScreen.tsx", "src/features/projects/mobileLibrary.ts"],
-    "checks": ["tests/browser/project-categories.spec.ts", "tests/mobile/library.spec.ts", "src/features/projects/mobileLibrary.test.ts", "mobile/src/librarySession.test.ts"],
-    "deviceCheck": "Open the local project signed out. Sign in, create and open a project, then use Full library to manage its members and categories. Verify the library after returning from another app."
+    "checks": ["mobile/src/libraryPages.test.ts", "tests/browser/project-categories.spec.ts", "tests/mobile/library.spec.ts", "src/features/projects/mobileLibrary.test.ts", "mobile/src/librarySession.test.ts"],
+    "deviceCheck": "Open the local project signed out. Sign in, create and open a project, scroll to load more projects, filter a category, then use Manage to edit its members and categories. Verify the library after returning from another app."
   },
   {
     "name": "iPhone source editor and typing recovery",

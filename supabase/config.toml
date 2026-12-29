@@ -171,7 +171,7 @@ site_url = "https://elaborat.ing"
 # elaborat.ing: any path on the site (Supabase matches these as globs), so an
 # email sign-in link can return to the page that asked for it, such as an
 # agent's consent page.
-additional_redirect_urls = ["https://elaborat.ing/**", "http://localhost:5173/**", "http://127.0.0.1:5173/**"]
+additional_redirect_urls = ["https://elaborat.ing/**", "https://mobile-preview.elaborat.ing/**", "http://localhost:5173/**", "http://127.0.0.1:5173/**"]
 # How long tokens are valid for, in seconds. Defaults to 3600 (1 hour), maximum 604,800 (1 week).
 jwt_expiry = 3600
 # JWT issuer URL. If not set, defaults to auth.external_url.
@@ -201,7 +201,7 @@ password_requirements = "letters_digits"
 # Configure passkey sign-ins.
 # elaborat.ing: on. A person signs in another way first, then adds a passkey
 # in Settings. `config push` does not send this section or [auth.webauthn]
-# yet (CLI 2.118.0), so the hosted project sets the same values in the
+# yet (CLI 3.6.0), so the hosted project sets the same values in the
 # dashboard (Authentication, Passkeys); `supabase start` applies them.
 [auth.passkey]
 enabled = true
@@ -212,7 +212,7 @@ enabled = true
 [auth.webauthn]
 rp_display_name = "elaborat.ing"
 rp_id = "elaborat.ing"
-rp_origins = ["https://elaborat.ing"]
+rp_origins = ["https://elaborat.ing", "https://mobile-preview.elaborat.ing"]
 
 [auth.rate_limit]
 # Number of emails that can be sent per hour. Requires auth.email.smtp to be enabled.
@@ -241,7 +241,7 @@ web3 = 30
 
 [auth.email]
 # Allow/disallow new user signups via email to your project.
-enable_signup = true
+enabled = true
 # If enabled, a user will be required to confirm any email change on both the old, and new email
 # addresses. If disabled, only the new email is required to confirm.
 double_confirm_changes = true
@@ -312,9 +312,9 @@ content_path = "./supabase/templates/password_changed_notification.html"
 
 [auth.sms]
 # Allow/disallow new user signups via SMS to your project.
-enable_signup = false
+enabled = false
 # If enabled, users need to confirm their phone number before signing in.
-enable_confirmations = false
+enable_confirmations = true
 # Template for sending OTP to users
 template = "Your code is {{ .Code }}"
 # Controls the minimum amount of time that must pass before sending another sms otp.
@@ -492,6 +492,9 @@ verify_jwt = true
 # Uploads verify user tokens in withSupabase; the cleanup route verifies a
 # secret key instead. Storage writes use trusted validated bytes only.
 [functions.images]
+verify_jwt = false
+
+[functions.live-notes]
 verify_jwt = false
 
 [edge_runtime]

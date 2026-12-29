@@ -60,7 +60,7 @@ export function useFileSwitcher(origin: string, capability: string, currentUrl: 
 type Controller = ReturnType<typeof useFileSwitcher>
 const fileLabels = { note: "Note", diagram: "Diagram", drawing: "Drawing", image: "Image", text: "Text" }
 
-export function FileSwitcher({ controller }: { controller: Controller }) {
+export function FileSwitcher({ controller, onManage }: { controller: Controller; onManage?: () => void }) {
   const { page } = controller
   return <Modal visible={!!page} presentationStyle="pageSheet" animationType="slide" onRequestClose={controller.close}
     supportedOrientations={["portrait", "landscape"]}>
@@ -71,6 +71,7 @@ export function FileSwitcher({ controller }: { controller: Controller }) {
           <Button variant="quiet" label="Done" onPress={controller.close} />
         </View>
         {page && <>
+          {onManage && <Button variant="quiet" label="Manage files" onPress={() => { Keyboard.dismiss(); controller.close(); onManage() }} />}
           <TextInput accessibilityLabel="Filter project files" placeholder="Find a file by name or path" placeholderTextColor={colors.muted}
             autoCapitalize="none" autoCorrect={false} clearButtonMode="while-editing" returnKeyType="search" maxLength={200}
             value={page.query} onChangeText={query => controller.search(query, 0)} style={styles.search} />

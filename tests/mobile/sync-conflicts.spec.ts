@@ -49,7 +49,7 @@ test("Keep both recovers the offline phone save and the desktop save after recon
   await quiet(phone)
 
   const source = await phoneSource(page)
-  const desktop = await browser.newContext({ viewport: { width: 1360, height: 900 }, serviceWorkers: "block" })
+  const desktop = await browser.newContext({ viewport: { width: 1360, height: 900 }, hasTouch: false, isMobile: false, serviceWorkers: "block" })
   try {
     const web = await desktop.newPage()
     const desktopBackend = await fakeSupabase(web, { server: phone.server })

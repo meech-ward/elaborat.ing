@@ -38,5 +38,6 @@ test('image and ordinary block insertion preserve CRLF so the source model keeps
   expect(image.patch.insert.replaceAll('\r\n','')).not.toContain('\n');
   const {insertBlock} = await import('./insertBlock');
   const block = insertBlock(document,1,projection.instrumentation.boundaries,{boundary:boundary.id,element:'Heading'},[]);
-  expect(block.patch.insert).toBe('\r\n\r\n## \r\n\r\n');
+  // The blank line after it is there already.
+  expect(block.patch.insert).toBe('\r\n\r\n## ');
 });

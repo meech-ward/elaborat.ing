@@ -121,6 +121,24 @@ Deno.test('append_to_note creates the note, then adds each section after it', as
   assertEquals(saves[1].changes[0].base_version, 1)
 })
 
+Deno.test('text that leaves an MDX note unable to render is saved, and the result says why, also for a retry', async () => {
+  const { supabase, files } = project({ [PATH]: { content: NOTE, version: 2 } })
+  const args = { text: '| Limit |\n| --- |\n| <5ms |', mutation_id: '9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b' }
+  for (const result of [await append(supabase, args), await append(supabase, args)]) {
+    assert(!result.isError, text(result))
+    const saved = result.structuredContent as { version: number; syntax_errors: { path: string; message: string }[] }
+    assertEquals([saved.version, saved.syntax_errors.map(({ path }) => path)], [3, [PATH]])
+    assertStringIncludes(saved.syntax_errors[0].message, 'Invalid MDX: ')
+    assertStringIncludes(saved.syntax_errors[0].message, '(7:4)')
+    assertStringIncludes((result.content[1] as { text: string }).text, `Saved, but ${PATH} will not render.`)
+  }
+  assertStringIncludes(files[PATH].content, '<5ms')
+  // The next section says so again until the note is fixed; a .md note is never checked.
+  assertEquals(((await append(supabase, { text: 'More.' })).structuredContent as { syntax_errors?: unknown[] }).syntax_errors?.length, 1)
+  const plain = await append(project({}).supabase, { path: 'notes/launch.md', text: '| <5ms |' })
+  assertEquals(plain.content.length, 1)
+})
+
 Deno.test('the text goes after the note with exactly one blank line between, whatever whitespace either has there', async () => {
   // The note, the text, the note after, and the characters added.
   const cases: [string, string, string, number][] = [
@@ -189,7 +207,7 @@ Deno.test('with a base_version the note no longer has, append_to_note saves noth
   assertEquals(raced.files[PATH].content, `${NOTE}\nTheirs.\n`)
 })
 
-Deno.test('append_to_note adds once more to a note someone saved in between, and returns the conflict when it happens again', async () => {
+Deno.test('append_to_note adds once more to a note someone saved in between, and returns the conflict when it keeps happening', async () => {
   const theirs = (content: string) => `${content.trimEnd()}\n\nTheirs.\n`
 
   // Once: the person saves first; the text goes after their change.
@@ -203,13 +221,13 @@ Deno.test('append_to_note adds once more to a note someone saved in between, and
   assertEquals(once.saves.map((save) => save.changes[0].base_version), [7, 8])
   assertEquals(once.files[PATH].content, '# Launch plan\n\nWhat ships on day one.\n\nTheirs.\n\n## Next\n')
 
-  // Twice: nothing is saved, and it says the note changed.
-  const twice = project({ [PATH]: { content: NOTE, version: 7 } }, ({ save }) => save(PATH, theirs(twice.files[PATH].content)))
-  const conflict = await append(twice.supabase, { text: '## Next' })
+  // Every time: nothing is saved, and it says the note changed.
+  const always = project({ [PATH]: { content: NOTE, version: 7 } }, ({ save }) => save(PATH, theirs(always.files[PATH].content)))
+  const conflict = await append(always.supabase, { text: '## Next' })
   assert(conflict.isError)
-  assertEquals(text(conflict), `${PATH} changed while the text was being added: it is now version 9. Nothing was saved. Call append_to_note again.`)
-  assertEquals(twice.saves.length, 2)
-  assert(!twice.files[PATH].content.includes('## Next'))
+  assertEquals(text(conflict), `${PATH} changed while the text was being added: it is now version 12. Nothing was saved. Call append_to_note again.`)
+  assertEquals(always.saves.length, 5)
+  assert(!always.files[PATH].content.includes('## Next'))
 })
 
 Deno.test('a call repeated with its mutation_id gets the save it made, so the text is added once', async () => {

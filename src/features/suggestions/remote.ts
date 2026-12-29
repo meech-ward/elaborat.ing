@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod/mini";
 import { ProjectPath } from "../project-storage/model";
 import type { ReviewState } from "./review";
+import type { Decided } from "./liveReview";
 import { checkedReview, ReviewSchema } from "./validation";
 
 const version = z.int().check(z.positive());
@@ -9,9 +10,16 @@ const ReviewRecord = z.object({
   id: z.uuid(), project_id: z.uuid(), file_id: z.uuid(), path: ProjectPath,
   base_version: version, version, status: z.enum(["open", "closed"]),
   payload: ReviewSchema, original_bundle: ReviewSchema,
+  /** Who made each suggestion of a review that several people changed, and those that lost their place in a live note. */
+  suggestion_authors: z.optional(z.record(z.string(), z.nullable(z.string()))),
+  displaced: z.optional(z.array(z.object({
+    id: z.string(), expected: z.string(), insert: z.string(), before: z.string(), after: z.string(),
+    sourceIds: z.optional(z.array(z.string())), edited: z.optional(z.literal(true)),
+  }))),
   created_by: z.nullable(z.uuid()), updated_by: z.nullable(z.uuid()), created_at: z.string(), updated_at: z.string(), closed_at: z.nullable(z.string()),
 });
 const AcceptedFile = z.object({ id: z.uuid(), path: ProjectPath, version, content: z.string() });
+const DecidedList = z.array(z.object({ id: z.string(), action: z.enum(["accept", "reject"]), expected: z.string(), insert: z.string() }));
 export type SharedReviewRecord = z.infer<typeof ReviewRecord>;
 export type SharedReviewFile = z.infer<typeof AcceptedFile>;
 export type SharedReviewDecision = { review: SharedReviewRecord; file: SharedReviewFile | null };
@@ -46,6 +54,9 @@ export class SupabaseReviewRemote implements SharedReviewPersistence {
   dispose(): void { this.disposed = true; }
 
   private async rpc(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
+    const reading = name === "get_note_review";
+    const unreachable = reading ? "Shared suggestions could not be reached."
+      : "The shared review could not be reached. Keep this tab open and retry saving, or export the review.";
     let answer;
     try {
       if (this.disposed) throw new SharedReviewError("access", "This review session has closed. Reopen the note before changing its suggestions.");
@@ -62,12 +73,18 @@ export class SupabaseReviewRemote implements SharedReviewPersistence {
     } catch (error) {
       if (error instanceof SharedReviewError) throw error;
       signal?.throwIfAborted();
-      throw new SharedReviewError("network", "The shared review could not be reached. Keep this tab open and retry saving, or export the review.");
+      throw new SharedReviewError("network", unreachable);
     }
     signal?.throwIfAborted();
     if (answer.error) {
-      if (answer.status === 0) throw new SharedReviewError("network", "The shared review could not be reached. Keep this tab open and retry saving, or export the review.");
+      if (answer.status === 0) throw new SharedReviewError("network", unreachable);
       const code = answer.error.code;
+      if (reading) {
+        if (code === "42501" || code === "403" || code === "55000")
+          throw new SharedReviewError("access", "You don’t have access to shared suggestions for this note.");
+        if (answer.status >= 500) throw new SharedReviewError("network", unreachable);
+        throw new SharedReviewError("invalid", "Shared suggestions could not be loaded.");
+      }
       if (code === "40001") throw new SharedReviewError("conflict", "This review or its saved file changed. Export your review before reloading the shared version.");
       if (code === "42501" || code === "403" || code === "55000") throw new SharedReviewError("access", "This shared review cannot be changed with your current access or project state.");
       throw new SharedReviewError("invalid", "The shared review request was refused. Your proposed text is still available for export.");
@@ -97,6 +114,27 @@ export class SupabaseReviewRemote implements SharedReviewPersistence {
     return result.review === null ? null : this.checked(result.review);
   }
 
+  /** For live notes: the newest review, and what was decided about suggestions this device still holds. */
+  async loadDecided(ids: string[]): Promise<{ review: SharedReviewRecord | null; decided: Decided[] }> {
+    const result = z.object({ review: z.nullable(z.unknown()), decided: DecidedList }).parse(await this.rpc("get_note_review", {
+      project_id: this.context.projectId, file_id: this.context.fileId, suggestion_ids: ids.slice(0, 512),
+    }));
+    return { review: result.review === null ? null : this.checked(result.review), decided: result.decided };
+  }
+
+  /** For live notes: store the review as written for the saved version it names. A lost answer is found again by loading. */
+  async saveAs(id: string, expected: number | null, baseVersion: number, payload: ReviewState): Promise<SharedReviewRecord> {
+    const record = this.response(await this.rpc("save_note_review", {
+      project_id: this.context.projectId, file_id: this.context.fileId, review_id: id, expected_version: expected,
+      base_version: baseVersion, mutation_id: crypto.randomUUID(), payload: checkedReview(payload),
+    }));
+    if (record.id !== id || record.version !== (expected ?? 0) + 1) throw new SharedReviewError("invalid", "The saved shared review identity or version could not be verified.");
+    return record;
+  }
+
+  /** The review in an answer of the live-notes function. */
+  fromLive(value: unknown): SharedReviewRecord { return this.response(value); }
+
   async save(payload: ReviewState, current: SharedReviewRecord | null, mutationId: string): Promise<SharedReviewRecord> {
     const checked = checkedReview(payload);
     this.creatingId ??= current ? null : crypto.randomUUID();
@@ -118,6 +156,12 @@ export class SupabaseReviewRemote implements SharedReviewPersistence {
     const result = z.object({ review: z.unknown(), file: z.nullable(AcceptedFile) }).parse(await this.rpc("decide_note_review", {
       project_id: this.context.projectId, review_id: current.id, expected_version: current.version,
       mutation_id: z.uuid().parse(mutationId), decision, suggestion_id: suggestionId,
+    }).catch(async (error: unknown) => {
+      // Text others typed live refuses an acceptance, and the refusal undoes its
+      // version again. Saved by itself, it shows after a reload what changed.
+      if (decision === "accept" && error instanceof SharedReviewError && error.kind === "conflict")
+        await this.rpc("save_live_note", { project_id: this.context.projectId, file_id: this.context.fileId }).catch(() => {});
+      throw error;
     }));
     if (result.file && result.file.id !== this.context.fileId) throw new SharedReviewError("invalid", "The accepted file identity could not be verified.");
     if ((decision === "accept") !== Boolean(result.file)) throw new SharedReviewError("invalid", "The review decision returned an unexpected file result.");

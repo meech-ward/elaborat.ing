@@ -37,12 +37,42 @@ const subscribe = (listener: () => void) => { listeners.add(listener); return ()
 export function setDocumentEmbedContext(session: string, revision: number): void {
   context = { session, revision };
 }
+/**
+ * While a pointer is down in this note, a document that gets shorter keeps its
+ * height: a press under it closes a list open in it, and what was pressed
+ * would move away before the release that clicks it.
+ */
+let pressed = false;
+const shorter = new Map<string, number>();
+window.addEventListener('pointerdown', event => { pressed = event.button === 0; }, true);
+for (const kind of ['pointerup', 'pointercancel', 'contextmenu', 'blur'] as const)
+  window.addEventListener(kind, event => {
+    if (!pressed || kind === 'blur' && event.target !== window) return;
+    // After the click that follows the release.
+    setTimeout(() => {
+      pressed = false;
+      for (const [id, height] of shorter) {
+        const entry = entries.get(id);
+        if (entry) entries.set(id, {...entry, state: {...entry.state, height}});
+      }
+      shorter.clear();
+      for (const listener of listeners) listener();
+    });
+  }, true);
 export function receiveDocumentEmbed(message: Extract<ParentMessage, {kind:'document-embed-bootstrap'|'document-embed-state'}>): void {
   if (message.session !== context.session) return;
   const previous = entries.get(message.id) ?? EMPTY;
   if (message.kind === 'document-embed-bootstrap') {
     entries.set(message.id, {...previous, srcdoc: message.srcdoc});
-  } else entries.set(message.id, {...previous, state: {...previous.state, ...message.state}});
+  } else {
+    const state = {...previous.state, ...message.state};
+    if (message.state.height !== undefined) shorter.delete(message.id);
+    if (pressed && previous.state.height !== undefined && message.state.height !== undefined && message.state.height < previous.state.height) {
+      shorter.set(message.id, message.state.height);
+      state.height = previous.state.height;
+    }
+    entries.set(message.id, {...previous, state});
+  }
   for (const listener of listeners) listener();
 }
 

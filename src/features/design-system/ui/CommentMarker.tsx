@@ -111,32 +111,40 @@ export function CommentHighlight({ active = false, className, ...props }: Compon
  * ring) holding the icon and the word, with the key when the view has one.
  * 32 high (`touch`: 40, 15px). With `attach`, while a detached thread is
  * being attached again (CommentAttachPrompt), it reads Attach here, with
- * the link icon, in place of its words.
+ * the link icon, in place of its words. `label` is its accessible name where
+ * the words say less ("Comment on section"). `compact` is for a narrow
+ * margin: the icon alone, with the label and the key in a tooltip.
  */
 export function CommentActionButton({
   size = "default",
   shortcut,
   attach = false,
+  compact = false,
+  label,
   className,
   children = "Comment",
   ...props
-}: Omit<ComponentProps<typeof Button>, "variant" | "size"> & { size?: CommentsSize; shortcut?: Shortcut; attach?: boolean }) {
-  return (
+}: Omit<ComponentProps<typeof Button>, "variant" | "size" | "aria-label"> & { size?: CommentsSize; shortcut?: Shortcut; attach?: boolean; compact?: boolean; label?: string }) {
+  const name = attach ? "Attach here" : (label ?? (compact ? "Comment" : undefined))
+  const button = (
     <Button
       variant="ghost"
       aria-keyshortcuts={shortcut?.aria}
+      aria-label={name}
       className={cn(
         "rounded-tile bg-island text-tool-ink shadow-island hover:bg-[color-mix(in_oklab,var(--seg)_60%,var(--island))] hover:text-tool-ink active:bg-seg",
         size === "touch" ? "h-10 gap-2 px-3.5 text-[15px] [&_svg:not([class*='size-'])]:size-5" : "h-8 gap-1.5 px-2.5",
         className,
+        compact && "size-8 p-0 pointer-coarse:size-10 pointer-coarse:p-0",
       )}
       {...props}
     >
       {attach ? <LinkIcon aria-hidden="true" /> : <MessageSquarePlus aria-hidden="true" />}
-      {attach ? "Attach here" : children}
-      {shortcut && <ButtonShortcut className="text-dim pointer-coarse:hidden">{shortcut.label}</ButtonShortcut>}
+      {!compact && (attach ? "Attach here" : children)}
+      {!compact && shortcut && <ButtonShortcut className="text-dim pointer-coarse:hidden">{shortcut.label}</ButtonShortcut>}
     </Button>
   )
+  return compact ? <Hint label={name!} shortcut={shortcut?.label} side="left">{button}</Hint> : button
 }
 
 /**

@@ -35,15 +35,22 @@ import {
 } from "react";
 import { createRoot } from "react-dom/client";
 import { createPortal, flushSync } from "react-dom";
-import { captureDraftsBeforeRender, setSourceDraftContext, finishSourceDraftRender, queueRangeEdit, queueComponentValueEdit, settleSourceDraft } from './sourceDrafts';
+import { captureSourceDrafts, finishSourceDraftRender, queueComponentValueEdit, queueRangeEdit, sendOpenField, setSourceDraftContext, settleSourceDraft, sourceDraftsBusy, takeTurnsWith, takenText, type DraftRegion } from './sourceDrafts';
+import { historyKey, holdKeyboard, leaveForHistory, returnFromHistory } from './fieldHistory';
 import { FluidEditor } from "./fluidEditor";
+import { headingFor, linkClicks, opensAtOnce, showLinkActions } from "./linkActions";
+import { clickToWrite } from "./blankClick";
 import { typeIn, typeInPlugin, type TypeIn } from "./typeIn";
-import { TextSelection, type EditorState } from "prosemirror-state";
+import { componentPopup } from "./componentPopup";
+import { TextSelection } from "prosemirror-state";
 import { mapThroughDoc } from "../features/document/writeIn";
 import { Note, Warning, Important, Instruction, SideBySide, SideBySideBlock, ExampleCard, Tabs, Tab, type SideBySideProps } from '../features/rendered/documentBlocks';
 import { InlineLiteral } from './InlineLiteral';
-import { isReadOnly, setReadOnly, subscribeReadOnly, useReadOnly } from './readOnly';
+import { LiteralField } from './LiteralField';
+import { islandKeys, type IslandKey } from './islandKeys';
+import { isReadOnly, isShownOnly, setReadOnly, subscribeReadOnly, useReadOnly } from './readOnly';
 import {SavedFocusLease} from './savedFocusHandoff';
+import { captureReadingPosition, holdReadingPlace, restoreReadingPosition } from './readingPosition';
 import { CodeFence } from '../features/rendered/codeFence';
 import { LAZY_CHART_COMPONENTS } from './lazyCharts';
 import {withExportSignal} from './withExportSignal';
@@ -95,8 +102,12 @@ import {
   BlockPicker,
   RestoreAuthoringFocus,
   setAuthoringContext,
+  arePathsLoading,
+  getPaths,
+  insertableComponents,
+  noteFormat,
   setAuthoringPaths,
-  setCodeBlockHooks,
+  setObjectHooks,
   settleDirectEdit,
 } from "./authoring";
 
@@ -110,6 +121,7 @@ type PendingRender = {
   /** A whole render's (with its document), or an ack's (`render-ack`), which has none. */
   fluid?: RenderMessage["fluid"] | (RenderAckMessage["fluid"] & { scopeKey?: string });
   readOnly?: boolean;
+  preparing?: boolean;
   focusHandoff?: RenderMessage['focusHandoff'];
   imageSizes?: RenderMessage["imageSizes"];
 };
@@ -263,7 +275,11 @@ if (location.protocol === "https:" || location.protocol === "http:") {
 // view switch) work while the keyboard is in the frame: the frame passes them
 // up instead of letting the frame or the browser act on them. The comment key
 // comments on the selection, or on the heading holding the caret; elsewhere it
-// is passed up too (it shows or hides the comments).
+// is passed up too (it shows or hides the comments). What the field with the
+// keyboard holds goes first, so saving, or another view, has it. Save goes up
+// twice: as a window post, which shows the app that a person pressed it, and
+// on the port, where it comes after everything typed before it.
+let savePresses = 0;
 window.addEventListener(
   "keydown",
   (event) => {
@@ -282,12 +298,29 @@ window.addEventListener(
     if (key === 's' && !event.isTrusted) return;
     event.preventDefault();
     event.stopPropagation();
-    const message = { kind: "shortcut", session: activeSession, key, meta: event.metaKey, ctrl: event.ctrlKey, alt: event.altKey };
-    if (key === 's') postLinkToParent(message);
-    else postToParent(message);
+    sendOpenField();
+    const message = { kind: "shortcut", session: activeSession, key, meta: event.metaKey, ctrl: event.ctrlKey, alt: event.altKey, ...(key === "s" ? { press: ++savePresses } : {}) };
+    postToParent(message);
+    if (key === "s") postLinkToParent(message);
   },
   true,
 );
+// Undo and redo are the note's wherever in it the keyboard is, but for a text
+// field with typing of its own to take back: on a button or shown code, the
+// browser's would take back typing somewhere else on the page.
+window.addEventListener("keydown", (event) => {
+  const step = historyKey(event), { target } = event;
+  if (!step || !fluidEditor || isShownOnly() || !(target instanceof HTMLElement)) return;
+  if (event.defaultPrevented) {
+    // Asked for already. From the note's own text, no object gets the keyboard back.
+    if (!target.closest("[data-fluid-object]")) leaveForHistory(null);
+    return;
+  }
+  if (target.isContentEditable || target.matches("textarea,input:not([type=checkbox],[type=radio],[type=button])")) return;
+  event.preventDefault();
+  leaveForHistory(target);
+  fluidEditor[step]();
+});
 // An Escape no control in the note used is passed up too: outside the frame
 // it stops attaching a comment to text. The note's text (ProseMirror) marks
 // every Escape as handled, so only a control's use counts, such as a field
@@ -314,6 +347,14 @@ for (const type of ["keydown", "pointerdown", "wheel", "touchstart"]) {
     { capture: true, passive: true },
   );
 }
+// A press is always passed up: a panel open over the note closes on it, as it
+// does on a press outside the frame. A finger's counts once it lifts, because
+// one that scrolls the note is cancelled instead.
+for (const type of ["pointerdown", "pointerup"] as const)
+  window.addEventListener(type, (event) => {
+    if (activeSession && (event.pointerType === "mouse") === (type === "pointerdown"))
+      postToParent({ kind: "activity", session: activeSession, press: true });
+  }, { capture: true, passive: true });
 
 // The page never zooms on phones and tablets (docs/architecture.md): a pinch
 // over the frame must not zoom the app's page either. iOS Safari ignores the
@@ -324,7 +365,7 @@ for (const type of ["gesturestart", "gesturechange"]) {
 
 /** A component's editable properties, or none while the document is read-only. */
 function slotByIndex(index: number): SlotInfo | undefined {
-  if (isReadOnly()) return undefined;
+  if (isShownOnly()) return undefined;
   return slotTable.find((slot) => slot.index === index);
 }
 
@@ -352,65 +393,21 @@ function useSlot(index: unknown): SlotInfo | undefined {
   return useSyncExternalStore(subscribeSlots, () => (typeof index === "number" ? slotByIndex(index) : undefined));
 }
 
-/**
- * One editable prose leaf, edited in place where it renders (inside its
- * heading, emphasis, list item, ...). The span stays uncontrolled while
- * typing so text and selection are never disturbed; the edit commits to
- * source on blur or Enter, Escape restores the rendered text.
- *
- * `expected` is the exact source slice for this leaf (entities and escapes
- * intact); `children` is the decoded text. Commits echo `expected` back so
- * the parent can match its own instrumentation before patching.
- */
-function NumberControl(props: {
+/** A number or a text of a component, in the row of controls beside it. */
+function PropControl({ label, value, region, onCommit }: {
   label: string;
-  value: number;
-  onCommit: (next: number) => void;
+  value: string | number;
+  region?: DraftRegion;
+  onCommit: (next: string | number) => void;
 }): ReactNode {
-  const [draft, setDraft] = useState(String(props.value));
+  const number = typeof value === "number";
   return (
     <label
       className="authoring-prop-control"
       style={{ display: "inline-flex", gap: "0.25rem", alignItems: "center" }}
     >
-      {props.label}
-      <input
-        aria-label={props.label}
-        inputMode="numeric"
-        value={draft}
-        size={4}
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={() => {
-          const next = Number(draft);
-          if (Number.isFinite(next) && next !== props.value)
-            props.onCommit(next);
-          else setDraft(String(props.value));
-        }}
-      />
-    </label>
-  );
-}
-
-function StringControl(props: {
-  label: string;
-  value: string;
-  onCommit: (next: string) => void;
-}): ReactNode {
-  const [draft, setDraft] = useState(props.value);
-  return (
-    <label
-      className="authoring-prop-control"
-      style={{ display: "inline-flex", gap: "0.25rem", alignItems: "center" }}
-    >
-      {props.label}
-      <input
-        aria-label={props.label}
-        value={draft}
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={() => {
-          if (draft !== props.value) props.onCommit(draft);
-        }}
-      />
+      {label}
+      <LiteralField label={label} value={String(value)} region={region} number={number} onCommit={(text) => onCommit(number ? Number(text) : text)} />
     </label>
   );
 }
@@ -455,8 +452,7 @@ function CustomControls(props: {__slot?: number; inline?: boolean; children?: Re
         return <span key={prop.name+':'+prop.expected} className="custom-component-control">
           {prop.kind === 'boolean' ? <label className="custom-component-check"><input aria-label={label} type="checkbox" checked={prop.value === true} onChange={e => commit(e.target.checked)} />{prop.name}</label>
             : prop.choices ? <label>{prop.name}<select aria-label={label} value={String(prop.value ?? '')} onChange={e => commit(e.target.value)}>{prop.choices.map(choice => <option key={choice}>{choice}</option>)}</select></label>
-            : prop.kind === 'number' ? <NumberControl label={label} value={Number(prop.value)} onCommit={commit} />
-            : <StringControl label={label} value={String(prop.value ?? '')} onCommit={commit} />}
+            : <PropControl label={label} value={prop.kind === 'number' ? Number(prop.value) : String(prop.value ?? '')} region={prop} onCommit={commit} />}
         </span>;
       })}
     </fieldset> : slot ? <small className="authoring-actions">{slot.reason ?? 'Edit this component in Source.'}</small> : null}
@@ -487,9 +483,10 @@ function CounterWithControls(props: {
       {editable &&
       initialProp?.kind === "number" &&
       typeof props.__slot === "number" ? (
-        <NumberControl
+        <PropControl
           label="initial"
           value={typeof props.initial === "number" ? props.initial : 0}
+          region={initialProp}
           onCommit={(next) =>
             commitProp(props.__slot as number, "initial", next)
           }
@@ -498,9 +495,10 @@ function CounterWithControls(props: {
       {editable &&
       stepProp?.kind === "number" &&
       typeof props.__slot === "number" ? (
-        <NumberControl
+        <PropControl
           label="step"
           value={typeof props.step === "number" ? props.step : 1}
+          region={stepProp}
           onCommit={(next) => commitProp(props.__slot as number, "step", next)}
         />
       ) : null}
@@ -528,7 +526,7 @@ function CalloutWithControls(props: {
   const tones = CALLOUT_TONES.includes(tone) ? CALLOUT_TONES : [tone, ...CALLOUT_TONES];
   const titleControl = editable && titleProp?.kind === "string" && slotIndex !== null;
   const toneControl = editable && toneProp?.kind === "string" && slotIndex !== null;
-  const commit = (name: string, next: string) => {
+  const commit = (name: string, next: string | number) => {
     if (slotIndex !== null) commitProp(slotIndex, name, next);
   };
   // reading.css keeps the controls out of the note until the callout is
@@ -546,9 +544,10 @@ function CalloutWithControls(props: {
       {titleControl || toneControl ? (
         <span className="callout-controls">
           {titleControl ? (
-            <StringControl
+            <PropControl
               label="title"
               value={typeof props.title === "string" ? props.title : ""}
+              region={titleProp}
               onCommit={(next) => commit("title", next)}
             />
           ) : null}
@@ -720,8 +719,13 @@ const subscribeIslands = (listener: () => void) => {
   };
 };
 let fluidEditor: FluidEditor | null = null;
-/** Resolve nested prose and component DOM to its top-level editor block. */
+clickToWrite(document, () => fluidEditor);
+/** Resolve nested prose and component DOM to its top-level editor block, as the note has it. */
 function blockPositionAt(event: globalThis.MouseEvent | ClipboardEvent | DragEvent): number | null {
+  const position = shownBlockAt(event);
+  return position === null || position < 0 ? position : fluidEditor!.blockInNote(position);
+}
+function shownBlockAt(event: globalThis.MouseEvent | ClipboardEvent | DragEvent): number | null {
   const view = fluidEditor?.view;
   if (!view || fluidEditor?.hasPendingEdits || !(event.target instanceof Element)) return null;
   if (!('clientY' in event) || event.button !== 2 && event.target === view.dom) {
@@ -746,6 +750,38 @@ function blockPositionAt(event: globalThis.MouseEvent | ClipboardEvent | DragEve
   const position = view.state.doc.resolve(view.posAtDOM(block, 0));
   return position.depth ? position.before(1) : position.pos;
 }
+/** For Insert block's Paragraph: an empty line after the block at `position` of the note, or above the note for -1. */
+function openLineAfter(position: number): boolean {
+  if (!fluidEditor) return false;
+  fluidEditor.closeLine();
+  const { doc } = fluidEditor.view.state;
+  const node = position < 0 ? null : doc.nodeAt(position);
+  return position < 0 ? fluidEditor.openLine(0) : node !== null && fluidEditor.openLine(position + node.nodeSize);
+}
+
+function insertionPosition(): number | null {
+  const position = shownInsertionPosition();
+  return position === null || position < 0 ? position : fluidEditor!.blockInNote(position);
+}
+function shownInsertionPosition(): number | null {
+  // The desktop end-of-document button retains its existing insertion point.
+  if (!matchMedia("(pointer: coarse)").matches) return null;
+  const view = fluidEditor?.view;
+  if (!view || fluidEditor?.hasPendingEdits) return null;
+  const selection = window.getSelection();
+  if (view.hasFocus() && selection?.anchorNode && view.dom.contains(selection.anchorNode)) {
+    const position = view.state.doc.resolve(view.posAtDOM(selection.anchorNode, selection.anchorOffset));
+    return position.depth ? position.before(1) : position.pos;
+  }
+  let block: Element | null = null;
+  for (const child of view.dom.children) {
+    if (child.getBoundingClientRect().top > innerHeight / 2) break;
+    block = child;
+  }
+  if (!block) return -1;
+  const position = view.state.doc.resolve(view.posAtDOM(block, 0));
+  return position.depth ? position.before(1) : position.pos;
+}
 /** The fluid render epoch the editor shows; -1 before its first render. */
 let shownEpoch = -1;
 /** What a newer saved version added, writing in (typeIn.ts). */
@@ -766,6 +802,9 @@ let bodyCalledHooks = false;
 let workspaceRun: { key: string; modules: WorkspaceModules } | null = null;
 let originalIslandOffsets = new Map<string, number>();
 let currentIslandOffsets = new Map<string, number>();
+/** The note's objects on screen, in its order, and React's key for each (islandKeys.ts). */
+let shownIslands: IslandKey[] = [];
+let islandKeyOf: ReadonlyMap<unknown, string> = new Map();
 const IslandOffset = createContext(0);
 
 /**
@@ -786,9 +825,13 @@ const bodyReact: typeof trustedReact = Object.freeze(Object.fromEntries(
   ]),
 )) as typeof trustedReact;
 
+/** React's key for an object of the note is the frame's to choose: it knows what the person is typing in. */
+const withIslandKeys = (jsx: typeof jsxRuntime.jsx): typeof jsxRuntime.jsx => (type, props, key) =>
+  jsx(type, props, type === FluidIsland ? islandKeyOf.get((props as { id?: unknown }).id) ?? key : key);
+
 /** Runs a note's compiled code in the frame, with what the frame gives it. */
 const runCode = (code: string, workspaceModules: WorkspaceModules) =>
-  run(code, { ...jsxRuntime, workspaceModules, trustedReact: bodyReact, projectImage: ProjectImage } as Parameters<typeof run>[1]);
+  run(code, { ...jsxRuntime, jsx: withIslandKeys(jsxRuntime.jsx), jsxs: withIslandKeys(jsxRuntime.jsxs), workspaceModules, trustedReact: bodyReact, projectImage: ProjectImage } as Parameters<typeof run>[1]);
 
 /** The note's body, noting whether its own text called a hook. */
 function renderBody(content: Content): ReactNode {
@@ -804,9 +847,9 @@ function renderBody(content: Content): ReactNode {
 /**
  * The note: one component for the frame's life, which calls the latest
  * compiled content. New code only gives it a new function to call, and React
- * keeps each island it has by the island's key (its id, fluidProjection.ts),
- * so the islands an edit did not change keep their state, their charts and
- * their embedded documents. It renders again only for new code: an island's
+ * keeps each island it has by the island's key (islandKeys.ts), so the
+ * islands an edit did not change keep their state, their charts and their
+ * embedded documents. It renders again only for new code: an island's
  * offsets reach it through IslandOffset, and what it reads for each revision
  * (slots, read-only) by subscription.
  */
@@ -825,7 +868,6 @@ function FluidIsland({ id, children }: { id: string; children: ReactNode }) {
     ? createPortal(
         <IslandOffset value={delta}>{children}</IslandOffset>,
         container,
-        id,
       )
     : null;
 }
@@ -947,7 +989,12 @@ async function renderDocument(pending: PendingRender): Promise<void> {
   setDocumentEmbedContext(pending.session, pending.revision);
   setSlotTable(pending.slots);
   savedFocusLease.prepare(pending.session,pending.focusHandoff,pending.readOnly === true && document.hasFocus() && fluidEditor?.view.hasFocus() === true);
-  setReadOnly(pending.readOnly === true);
+  setReadOnly(pending.readOnly === true, pending.preparing === true);
+  const takes = !pending.readOnly ? "edits" : pending.preparing ? "later" : "none";
+  const props = pending.slots.flatMap((slot) => [
+    ...slot.props.map(({ from, to, expected, value }) => ({ from, to, expected, baseline: String(value ?? "") })),
+    ...(slot.titleInsertion ? [slot.titleInsertion] : []),
+  ]);
   try {
     if (pending.fluid) {
       if (!fluidEditor) {
@@ -958,12 +1005,33 @@ async function renderDocument(pending: PendingRender): Promise<void> {
           },
           message => postToParent((message as {kind?: unknown}).kind === 'rendered'
             ? {...message, epoch:shownEpoch} : message),
-          { codeFences: true, plugins: [typeInPlugin] },
+          {
+            format: noteFormat,
+            codeFences: true,
+            busy: sourceDraftsBusy,
+            sendField: sendOpenField,
+            plugins: [
+              typeInPlugin,
+              linkClicks(),
+              componentPopup({
+                components: insertableComponents,
+                paths: getPaths,
+                loading: arePathsLoading,
+                insert: (pos, element, path) => fluidEditor?.insertComponent(pos, element, path),
+              }),
+            ],
+          },
         ));
-        setCodeBlockHooks({
-          typed: () => editor.typedForCodeBlock,
-          undo: () => editor.undo(),
+        setObjectHooks({
+          typed: () => editor.takeTypedCode(),
+          history: (direction, field, steps) => {
+            const taken = direction === "undo" ? steps.leave() : null;
+            leaveForHistory(field);
+            editor[direction](taken === null ? undefined : () => takenText(field, taken));
+          },
+          leave: (element, where) => editor.leaveObject(element, where),
         });
+        takeTurnsWith(editor);
       }
       if (!fluidContent || runtimeKey !== pending.fluid.runtimeKey) {
         const modules = pending.modules ?? [];
@@ -997,12 +1065,11 @@ async function renderDocument(pending: PendingRender): Promise<void> {
       const editor = fluidEditor;
       const Content = fluidContent;
       const shown = editor.view.state;
-      // A new document that replaces the one on screen without placing the
-      // caret (such as a newer saved version an agent saved) keeps the
-      // person's caret and selection where they were in it.
-      const replaced =
+      // External updates keep the text being read at its current viewport
+      // position. A caret left elsewhere in the note does not own scrolling.
+      const reading =
         whole && shownEpoch !== -1 && (whole.reset || whole.epoch !== shownEpoch) && !whole.selection
-          ? shown
+          ? captureReadingPosition(editor.view)
           : null;
       // What a newer saved version added, the first time this frame shows
       // it, writes in (typeIn.ts), from where the one before is still
@@ -1017,23 +1084,29 @@ async function renderDocument(pending: PendingRender): Promise<void> {
       // parent sends marks again only when they change.
       const marksKept = !(whole && (whole.reset || whole.epoch !== shownEpoch)) && commentMarks !== null && commentMarks.revision === editor.shownRevision;
       shownEpoch = projection.epoch;
+      const giveKeyboardBack = holdKeyboard();
       flushSync(() => {
-      captureDraftsBeforeRender();
-      setSourceDraftContext(pending.session, pending.revision, pending.authoring?.editAck, pending.slots);
+      captureSourceDrafts();
+      const own = setSourceDraftContext(pending.session, pending.revision, takes, pending.authoring?.editAck, pending.slots);
+      const ids = projection.islands.map(({ id }) => id);
+      // Text typed in one of the note's objects: the others, and its own field, stay as they are.
+      const typedIn = own === "text" && ids.length === shownIslands.length;
+      const renamed = typedIn ? new Map(shownIslands.map(({ id }, index) => [id, ids[index]])) : undefined;
+      shownIslands = islandKeys(shownIslands, ids, typedIn);
+      islandKeyOf = new Map(shownIslands.map(({ id, key }) => [id, key]));
       currentIslandOffsets = new Map(
         projection.islands.map(({ id, from }) => [id, from]),
       );
       for (const listener of islandListeners) listener();
       for (const listener of slotListeners) listener();
       setAuthoringContext(pending.session, pending.revision, pending.authoring);
-      editor.receive({ session: pending.session, revision: pending.revision, fluid: projection });
-      if (replaced) keepSelection(editor, replaced);
+      editor.receive({ session: pending.session, revision: pending.revision, fluid: projection, own: own !== null, renamed, preparing: pending.preparing || pending.focusHandoff?.capture });
       if (marksKept) commentMarks = { ...commentMarks!, revision: pending.revision };
       else applyCommentMarks();
       root.render(
         <StrictMode>
           <DocumentBody key={`${bodyScope}:${bodyGeneration}`} content={Content} />
-          <BlockPicker blockPositionAt={blockPositionAt} />
+          <BlockPicker blockPositionAt={blockPositionAt} insertionPosition={insertionPosition} openLine={openLineAfter} />
         </StrictMode>,
       );
       });
@@ -1042,7 +1115,12 @@ async function renderDocument(pending: PendingRender): Promise<void> {
         if (restoreFocus && document.hasFocus() && (document.activeElement === document.body || document.activeElement === document.documentElement))
           editor.view.focus();
       } else if (!pending.focusHandoff?.capture) savedFocusLease.cancel();
-      finishSourceDraftRender(pending.slots.flatMap(slot => [...slot.props, ...(slot.titleInsertion ? [slot.titleInsertion] : [])]));
+      finishSourceDraftRender(props);
+      const returned = (whole?.selection || editor.answersHistory) && returnFromHistory(!editor.view.state.doc.eq(shown.doc));
+      // What undo, a paste or a new component did is seen: the page scrolls to the caret it left.
+      if (whole?.selection && !returned) editor.showCaret();
+      giveKeyboardBack();
+      restoreReadingPosition(editor.view, reading);
       // Writing in stops with the document it was writing into.
       if (editor.view.state.doc !== shown.doc) {
         typing?.finish();
@@ -1050,13 +1128,16 @@ async function renderDocument(pending: PendingRender): Promise<void> {
       }
       if (writtenIn !== undefined) {
         const { doc } = editor.view.state;
-        const start = writing === null ? writtenIn : Math.min(writtenIn, mapThroughDoc(shown.doc, doc)(writing));
+        const at = editor.onScreen(writtenIn);
+        const start = writing === null ? at : Math.min(at, mapThroughDoc(shown.doc, doc)(writing));
         const $start = doc.resolve(start);
         followed = follow ? { top: document.scrollingElement?.scrollTop ?? 0, target: -Infinity } : null;
         if (follow) revealWrittenIn(editor, $start.parent.isTextblock ? $start.before() : start);
         typing = typeIn(editor.view, start, keepWritingInView);
       }
       showPlace();
+      // One reported for the revision before went nowhere if this one was made already.
+      if (reportedSelection !== "null") reportSelection();
       snapshotRender = {session: pending.session, revision: pending.revision, epoch: projection.epoch, sequence: seq};
       return;
     }
@@ -1071,8 +1152,8 @@ async function renderDocument(pending: PendingRender): Promise<void> {
     const { default: Content } = await run(pending.code, { ...jsxRuntime, workspaceModules, trustedReact, projectImage:ProjectImage } as Parameters<typeof run>[1]);
     if (seq !== renderSeq) return;
     flushSync(() => {
-    captureDraftsBeforeRender();
-    setSourceDraftContext(pending.session, pending.revision, pending.authoring?.editAck, pending.slots);
+    captureSourceDrafts();
+    setSourceDraftContext(pending.session, pending.revision, takes, pending.authoring?.editAck, pending.slots);
     setAuthoringContext(pending.session, pending.revision, pending.authoring);
     root.render(
       <StrictMode>
@@ -1106,7 +1187,7 @@ async function renderDocument(pending: PendingRender): Promise<void> {
       </StrictMode>,
     );
     });
-    finishSourceDraftRender(pending.slots.flatMap(slot => [...slot.props, ...(slot.titleInsertion ? [slot.titleInsertion] : [])]));
+    finishSourceDraftRender(props);
     postToParent({
       kind: "rendered",
       session: pending.session,
@@ -1299,21 +1380,26 @@ function onParentMessage(event: MessageEvent): void {
     return;
   }
   if (message.kind === "reading-preferences") {
+    // What is being read stays where it is while the note's size changes
+    // around it. Browsers do this only for some changes, and Safari for fewer.
+    const restore = fluidEditor && holdReadingPlace(fluidEditor.view);
     document.documentElement.style.setProperty('--reading-bottom-inset', `${message.bottomInset ?? 0}px`);
     for (const [property, value] of Object.entries(
       readingStyle(message.preferences),
     ))
       document.documentElement.style.setProperty(property, value);
-    document.documentElement.dataset.wideMedia = String(
-      message.preferences.wideMedia,
-    );
-    document.documentElement.dataset.wideTables = String(
-      message.preferences.wideTables,
-    );
+    const { wideMedia, wideTables, wideCode = false, fullHeightDrawings = false } = message.preferences;
+    for (const [name, on] of Object.entries({ wideMedia, wideTables, wideCode, fullHeightDrawings }))
+      document.documentElement.dataset[name] = String(on);
+    restore?.();
+    // The commented and the selected text moved with it.
+    scheduleMovedReport();
     return;
   }
   if (message.kind === "authoring-paths") {
-    setAuthoringPaths(message.paths);
+    setAuthoringPaths(message.paths, message.loading);
+    // An open list of files shows them (componentPopup.ts).
+    fluidEditor?.view.updateState(fluidEditor.view.state);
     return;
   }
   if (message.kind === "resource-focus") {
@@ -1340,6 +1426,8 @@ function onParentMessage(event: MessageEvent): void {
     commentMarks = message;
     applyCommentMarks();
     if (!message.canComment) resetCommentReports();
+    // Text may have been selected before comments were on.
+    else reportSelection();
     return;
   }
   if (message.kind === "comment-reveal") {
@@ -1349,6 +1437,23 @@ function onParentMessage(event: MessageEvent): void {
   }
   if (message.kind === "place-request") {
     answerPlace();
+    return;
+  }
+  if (message.kind === "finish-edits") {
+    // An open text sends itself when it loses the keyboard. The note's prose
+    // sends as it is typed, and keeps the caret.
+    const open = document.activeElement;
+    let closed = false;
+    if (open instanceof HTMLElement && open !== fluidEditor?.view.dom) {
+      closed = document.hasFocus() && (open.isContentEditable || open instanceof HTMLInputElement || open instanceof HTMLTextAreaElement);
+      open.blur();
+      // WebKit leaves the caret in the prose around it, where the next letters typed would land.
+      if (closed) {
+        window.getSelection()?.removeAllRanges();
+        fluidEditor?.view.dom.blur();
+      }
+    }
+    if (activeSession) postToParent({ kind: "edits-finished", session: activeSession, ...(closed ? { closed } : {}) });
     return;
   }
   if (message.kind === "place-show") {
@@ -1420,6 +1525,7 @@ function onParentMessage(event: MessageEvent): void {
       authoring: message.authoring && { ...message.authoring, components: base.components },
       fluid: { ...message.fluid, scopeKey: base.fluid.scopeKey },
       readOnly: message.readOnly,
+      preparing: message.preparing,
       focusHandoff: message.focusHandoff,
     });
     return;
@@ -1440,6 +1546,7 @@ function onParentMessage(event: MessageEvent): void {
     authoring: render.authoring,
     fluid: render.fluid,
     readOnly: render.readOnly,
+    preparing: render.preparing,
     focusHandoff: render.focusHandoff,
     imageSizes: render.imageSizes,
   });
@@ -1634,6 +1741,7 @@ function answerPlace(): void {
     return;
   }
   const { view } = editor;
+  editor.closeLine();
   const box = view.dom.getBoundingClientRect();
   const top = box.height > 0 ? (view.posAtCoords({ left: box.left + box.width / 2, top: Math.max(box.top, 0) + 1 })?.pos ?? null) : null;
   const { anchor, head } = view.state.selection;
@@ -1671,20 +1779,6 @@ if (typeof IntersectionObserver !== "undefined" && document.documentElement) {
   new IntersectionObserver((entries) => {
     if (entries.some((entry) => entry.isIntersecting)) showPlace();
   }).observe(document.documentElement);
-}
-
-/**
- * The editor took a new document in place of `shown`'s: put the person's
- * caret and selection back where they were, mapped through what changed
- * (src/features/document/writeIn.ts), instead of at the top. A selection
- * alone: focus and scroll stay as they are.
- */
-function keepSelection(editor: FluidEditor, shown: EditorState): void {
-  const { state } = editor.view;
-  const place = mapThroughDoc(shown.doc, state.doc);
-  const at = (pos: number) => state.doc.resolve(Math.max(0, Math.min(place(pos), state.doc.content.size)));
-  const kept = TextSelection.between(at(shown.selection.anchor), at(shown.selection.head));
-  if (!kept.eq(state.selection)) editor.view.dispatch(state.tr.setSelection(kept));
 }
 
 // Comments. The parent sends the commented text as document ranges for a
@@ -1730,7 +1824,6 @@ function scheduleMarkerReport(): void {
 }
 // Lines move when the frame changes size and when the document changes (a
 // mutation observer: a resize observer here would trip over the frame's own).
-window.addEventListener("resize", scheduleMarkerReport, { passive: true });
 new MutationObserver(scheduleMarkerReport).observe(document.body, { childList: true, subtree: true, characterData: true });
 void document.fonts.ready.then(scheduleMarkerReport);
 
@@ -1747,8 +1840,16 @@ function frameRect(rect: DOMRect): FrameRect {
   return { top: Math.round(rect.top), left: Math.round(rect.left), bottom: Math.round(rect.bottom), right: Math.round(rect.right) };
 }
 
+/** Where the note's text ends at the right, by the block holding `node`: the parent puts Comment beside it, never over words. */
+function columnEdge(node: Node): number {
+  const dom = fluidEditor!.view.dom;
+  let block = node instanceof Element ? node : node.parentElement;
+  while (block && block.parentElement !== dom) block = block.parentElement;
+  return Math.round((block ?? dom).getBoundingClientRect().right);
+}
+
 /** The selected text as document positions and where it is on screen, or null when nothing is selected there. */
-function selectedText(): { range: { from: number; to: number }; rect: FrameRect } | null {
+function selectedText(): { range: { from: number; to: number }; rect: FrameRect; edge: number } | null {
   const selection = document.getSelection();
   const view = fluidEditor?.view;
   if (!view || !selection || selection.isCollapsed || selection.rangeCount === 0) return null;
@@ -1759,7 +1860,12 @@ function selectedText(): { range: { from: number; to: number }; rect: FrameRect 
     if (anchor === head) return null;
     // The box around all its lines: the parent offers Comment over its first line, or under its last.
     const range = selection.getRangeAt(0);
-    return { range: { from: Math.min(anchor, head), to: Math.max(anchor, head) }, rect: frameRect(range.getBoundingClientRect()) };
+    const inNote = (pos: number) => fluidEditor!.inNote(pos);
+    return {
+      range: { from: inNote(Math.min(anchor, head)), to: inNote(Math.max(anchor, head)) },
+      rect: frameRect(range.getBoundingClientRect()),
+      edge: columnEdge(selection.focusNode!),
+    };
   } catch {
     return null;
   }
@@ -1781,7 +1887,7 @@ function commentTarget(): { from: number; to: number } | null {
   const heading = headingOf(selection?.anchorNode ?? null);
   if (!heading || !fluidEditor) return null;
   try {
-    const pos = fluidEditor.view.posAtDOM(heading, 0);
+    const pos = fluidEditor.inNote(fluidEditor.view.posAtDOM(heading, 0));
     return { from: pos, to: pos };
   } catch {
     return null;
@@ -1789,13 +1895,23 @@ function commentTarget(): { from: number; to: number } | null {
 }
 
 let reportedSelection = "null";
+let selectionTimer = 0;
+/** Tell the parent what is selected, once that rests: while it is still being made, a part of it is not what the person means. */
 function reportSelection(): void {
-  if (!canComment()) return;
+  if (!canComment() || selectionTimer) return;
   const selected = selectedText();
-  const key = JSON.stringify(selected);
+  // The parent takes a place in the note only for the revision it has.
+  const key = JSON.stringify(selected && [selected, activeRevision]);
   if (key === reportedSelection) return;
   reportedSelection = key;
-  postToParent({ kind: "comment-selection", session: activeSession, revision: activeRevision, range: selected?.range ?? null, rect: selected?.rect ?? null });
+  postToParent({ kind: "comment-selection", session: activeSession, revision: activeRevision, range: selected?.range ?? null, rect: selected?.rect ?? null, edge: selected?.edge ?? null });
+}
+
+function settleSelection(): void {
+  if (!selectionTimer) return;
+  window.clearTimeout(selectionTimer);
+  selectionTimer = 0;
+  reportSelection();
 }
 
 let hoveredHeading: Element | null = null;
@@ -1804,18 +1920,21 @@ function reportHeading(heading: Element | null): void {
   hoveredHeading = heading;
   let pos: number | null = null;
   let rect: FrameRect | null = null;
-  if (heading) {
+  let edge: number | null = null;
+  // An empty heading is a line to type in: there is nothing to comment on yet.
+  if (heading?.textContent.trim()) {
     try {
-      pos = fluidEditor.view.posAtDOM(heading, 0);
-      // Beside the heading's words, not its full-width box.
+      pos = fluidEditor.inNote(fluidEditor.view.posAtDOM(heading, 0));
+      // By the heading's first line.
       const words = document.createRange();
       words.selectNodeContents(heading);
-      rect = frameRect(words.getBoundingClientRect());
+      rect = frameRect(words.getClientRects()[0] ?? heading.getBoundingClientRect());
+      edge = columnEdge(heading);
     } catch {
       pos = null;
     }
   }
-  postToParent({ kind: "comment-heading", session: activeSession, revision: activeRevision, pos, rect: pos === null ? null : rect });
+  postToParent({ kind: "comment-heading", session: activeSession, revision: activeRevision, pos, rect: pos === null ? null : rect, edge: pos === null ? null : edge });
 }
 
 /** Comments were turned off (a viewer, or offline): forget what was reported. */
@@ -1824,10 +1943,14 @@ function resetCommentReports(): void {
   hoveredHeading = null;
 }
 
-let selectionTimer = 0;
 document.addEventListener("selectionchange", () => {
   window.clearTimeout(selectionTimer);
-  selectionTimer = window.setTimeout(reportSelection, 120);
+  selectionTimer = window.setTimeout(settleSelection, 120);
+});
+// Someone who goes on to the page around has made it: a Comment pressed there is about all of it.
+window.addEventListener("blur", settleSelection);
+document.documentElement.addEventListener("mouseleave", (event) => {
+  if (!event.buttons) settleSelection();
 });
 document.addEventListener("mouseover", (event) => {
   const heading = headingOf(event.target instanceof Node ? event.target : null);
@@ -1836,32 +1959,41 @@ document.addEventListener("mouseover", (event) => {
 document.documentElement.addEventListener("mouseleave", () => {
   if (hoveredHeading) reportHeading(null);
 });
-let scrollFrame = 0;
-window.addEventListener(
-  "scroll",
-  () => {
-    cancelAnimationFrame(scrollFrame);
-    scrollFrame = requestAnimationFrame(() => {
-      // Whatever was reported has moved: report it again where it is now.
-      reportedSelection = "";
-      reportSelection();
-      if (hoveredHeading) reportHeading(hoveredHeading);
-      reportMarkers();
-    });
-  },
-  { passive: true },
-);
+let movedFrame = 0;
+/** Whatever was reported has moved: report it again where it is now. */
+function scheduleMovedReport(): void {
+  cancelAnimationFrame(movedFrame);
+  movedFrame = requestAnimationFrame(() => {
+    reportedSelection = "";
+    reportSelection();
+    if (hoveredHeading) reportHeading(hoveredHeading);
+    reportMarkers();
+  });
+}
+window.addEventListener("scroll", scheduleMovedReport, { passive: true });
+window.addEventListener("resize", scheduleMovedReport, { passive: true });
 // A link in the note opens through the app: a file in the project in a tab, a
 // web page in a new browser tab. The frame never navigates itself, and a link
-// to a heading of this note scrolls to it. Clicks a component handled itself
-// (it called preventDefault) and selections that end on a link are left alone.
+// to a heading of this note scrolls to it. In the note's text, where the
+// person can edit it, a click puts the caret in the link and offers Open link
+// and Edit link (linkActions.ts); with Command or Ctrl, in a table, a component
+// or another object, and in a note they only read, it opens the link at once.
+// So does a press by assistive technology, a click with no pointer
+// (`detail` is 0): nothing would tell the person that actions appeared.
+// Clicks a component handled itself (it called preventDefault) and selections
+// that end on a link are left alone.
 document.addEventListener("click", (event) => {
   if (event.defaultPrevented || event.button !== 0 || !(event.target instanceof Element)) return;
-  const link = event.target.closest("a[href]");
+  const link = event.target.closest<HTMLAnchorElement>("a[href]");
   if (!link) return;
   event.preventDefault();
   const href = link.getAttribute("href") ?? "";
-  if (!document.getSelection()?.isCollapsed) return;
+  if (opensAtOnce(event) || event.detail === 0) openLink(href);
+  else if (!document.getSelection()?.isCollapsed) return;
+  else if (fluidEditor?.takesText && inNoteText(link)) showLinkActions(fluidEditor.view, link, event.clientY, () => openLink(href));
+  else openLink(href);
+});
+function openLink(href: string): void {
   if (href.startsWith("#")) {
     let id = href.slice(1);
     try {
@@ -1869,11 +2001,14 @@ document.addEventListener("click", (event) => {
     } catch {
       // Use the id as written.
     }
-    (document.getElementById(id) ?? document.getElementsByName(id)[0])?.scrollIntoView({ block: "start" });
-    return;
+    const headings = (fluidEditor?.view.dom ?? document).querySelectorAll("h1, h2, h3, h4, h5, h6");
+    const place = headingFor(headings, id) ?? document.getElementById(id) ?? document.getElementsByName(id)[0];
+    place?.scrollIntoView({ block: "start" });
+    // The app says when there is none.
+    if (place || !id) return;
   }
   if (activeSession && href.trim()) postLinkToParent({ kind: "open-link", session: activeSession, revision: activeRevision, href: href.slice(0, 2048) });
-});
+}
 // Commented text opens its thread when clicked (not when a selection ends on it).
 document.addEventListener("click", (event) => {
   if (!activeSession || !commentMarks || !(event.target instanceof Element)) return;

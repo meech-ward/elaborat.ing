@@ -7,9 +7,12 @@ const page: z.ZodMiniType<LibraryPage> = z.object({
   invitations: z.int().check(z.nonnegative()), deleted: z.int().check(z.nonnegative()),
   query: z.string().check(z.maxLength(200)), offset: z.int().check(z.nonnegative()), total: z.int().check(z.nonnegative()),
   error: z.nullable(z.string()),
+  category: z.optional(z.nullable(z.uuid())),
+  categories: z.optional(z.array(z.object({ id: z.uuid(), name: z.string() }))),
   rows: z.array(z.object({
     id: z.uuid(), title: z.string(), role: z.nullable(z.enum(["owner", "editor", "commenter", "viewer"])),
     archived: z.boolean(), status: z.string(), available: z.boolean(),
+    categories: z.optional(z.array(z.string())),
   })).check(z.maxLength(LIBRARY_PAGE_SIZE)),
 })
 const result: z.ZodMiniType<LibraryResult> = z.discriminatedUnion("ok", [

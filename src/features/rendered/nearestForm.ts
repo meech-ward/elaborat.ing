@@ -1,12 +1,13 @@
-import type { MarkType, Node as PMNode } from "prosemirror-model";
-import { Mapping, Transform, type Step } from "prosemirror-transform";
+import { Fragment, Slice, type Mark, type MarkType, type Node as PMNode } from "prosemirror-model";
+import { Mapping, ReplaceStep, StepMap, Transform, type Step } from "prosemirror-transform";
 import { fluidSchema } from "./fluidSchema";
 
 /**
  * The nearest form Markdown can store (docs/architecture.md, Rendered
  * editing). An edit in a note's Rendered view is accepted when the document
  * its source change reads back as is the editor's own, or differs from it
- * only by whitespace Markdown cannot hold: `markdownForm` says exactly which.
+ * only by whitespace and line breaks Markdown cannot hold: `markdownForm` says
+ * exactly which.
  * The editor then takes the document the source makes in place of its own
  * (`changeTo`), and redoes on it the edits it made since (`rebaseSteps`).
  * The app and the frame both use this module.
@@ -20,21 +21,51 @@ const DELIMITED: readonly MarkType[] = [
 ];
 
 /**
- * `doc` as Markdown can hold it: spaces and tabs at the start or end of bold,
- * italics or strikethrough moved just outside them (`*a *b` holds as
- * `*a* b`), and none at the start of a paragraph or heading, where Markdown
- * drops them. Nothing else changes: the same blocks, every other character,
- * and the formatting on every other character. Its mapping says where each
- * position goes.
+ * `doc` with its line breaks as Markdown can hold them: one in a heading or in
+ * code, which stay on one line, is a space, and one in a paragraph has no
+ * formatting. Nor is an island code.
  */
-export function markdownForm(doc: PMNode): Transform {
+export function heldBreaks(doc: PMNode): Transform {
   const tr = new Transform(doc);
-  const leading: Array<[number, number]> = [];
+  const { hard_break, heading } = fluidSchema.nodes, { code } = fluidSchema.marks;
+  const spaces: Array<{ from: number; to: number; marks: readonly Mark[] }> = [];
   doc.descendants((block, pos) => {
     if (!block.isTextblock) return true;
+    block.forEach((child, offset, index) => {
+      const at = pos + 1 + offset;
+      if (child.isText) {
+        if (code.isInSet(child.marks) || block.type === heading)
+          for (const { 0: ended, index } of child.text!.matchAll(/\r\n?|\n/g)) spaces.push({ from: at + index, to: at + index + ended.length, marks: child.marks });
+      } else if (child.type !== hard_break) tr.removeMark(at, at + child.nodeSize, code);
+      else if (block.type === heading) {
+        // With the formatting on both sides of it.
+        const after = block.maybeChild(index + 1)?.marks ?? [];
+        spaces.push({ from: at, to: at + 1, marks: (block.maybeChild(index - 1)?.marks ?? []).filter((mark) => mark.isInSet(after)) });
+      } else tr.removeMark(at, at + 1);
+    });
+    return false;
+  });
+  // From the end, so each place still holds.
+  for (const { from, to, marks } of spaces.reverse()) tr.replaceWith(from, to, fluidSchema.text(" ", marks));
+  return tr;
+}
+
+/**
+ * `doc` as Markdown can hold it: line breaks as `heldBreaks` has them, spaces
+ * and tabs at the start or end of bold, italics or strikethrough moved just
+ * outside them (`*a *b` holds as `*a* b`), and none at the start of a
+ * paragraph, a heading or a line in one, where Markdown drops them. Nothing
+ * else changes: the same blocks, every other character, and the formatting on
+ * every other character. Its mapping says where each position goes.
+ */
+export function markdownForm(doc: PMNode): Transform {
+  const tr = heldBreaks(doc);
+  const dropped: Array<[number, number]> = [];
+  tr.doc.descendants((block, pos) => {
+    if (!block.isTextblock) return true;
     const start = pos + 1;
-    // One character per position: an atom or a line break is not whitespace.
-    const text = block.textBetween(0, block.content.size, undefined, "￼");
+    // One character per position: an atom or a hard line break is not whitespace.
+    const text = block.textBetween(0, block.content.size, undefined, (leaf) => (leaf.type === fluidSchema.nodes.hard_break ? "\v" : "￼"));
     for (const type of DELIMITED) {
       let from: number | null = null;
       const span = (to: number) => {
@@ -51,29 +82,60 @@ export function markdownForm(doc: PMNode): Transform {
       });
       if (from !== null) span(block.content.size);
     }
-    const lead = /^[ \t]*/.exec(text)![0].length;
-    if (lead) leading.push([start, start + lead]);
+    for (const match of text.matchAll(/(?<=^|[\n\v])[ \t]+/g))
+      dropped.push([start + match.index, start + match.index + match[0].length]);
     return false;
   });
   // Marks move no position; take the spaces out from the end, so each range still holds.
-  for (const [from, to] of leading.reverse()) tr.delete(from, to);
+  for (const [from, to] of dropped.reverse()) tr.delete(from, to);
   return tr;
 }
 
-/** Whether two documents differ only by whitespace Markdown cannot hold. */
+/** The text of a block, a line break in it as `\n` and a picture or component as a character that is none of the rest. */
+const textIn = (block: PMNode, from: number, to: number) =>
+  block.textBetween(from, to, undefined, (leaf) => (leaf.type === fluidSchema.nodes.hard_break ? "\n" : "\ufffc"));
+
+/** The character before `pos` in its block of text, or "" at its start. */
+export function textBefore(doc: PMNode, pos: number): string {
+  const { parent, parentOffset: at } = doc.resolve(pos);
+  return parent.isTextblock && at ? textIn(parent, at - 1, at) : "";
+}
+
+/** The spaces at `pos` when they start a line of text, or only spaces are before them there: Markdown drops them all (`markdownForm`). */
+export function openingSpaces(doc: PMNode, pos: number): Fragment | null {
+  const { parent, parentOffset: at } = doc.resolve(pos);
+  if (!parent.isTextblock || !/(?:^|\n)[ \t]*$/.test(textIn(parent, 0, at))) return null;
+  const [, spaces] = /^([ \t]+)\S/.exec(textIn(parent, at, parent.content.size)) ?? [];
+  return spaces ? parent.content.cut(at, at + spaces.length) : null;
+}
+
+/** Whether two documents differ only by whitespace and line breaks Markdown cannot hold. */
 export function sameMarkdownForm(a: PMNode, b: PMNode): boolean {
   return a.eq(b) || markdownForm(a).doc.eq(markdownForm(b).doc);
 }
 
+/** Give `tr`'s document the links of `to`, by mark steps, which move no position; false when the two differ by more than links. */
+function takeLinks(tr: Transform, to: PMNode): boolean {
+  const start = tr.doc.content.findDiffStart(to.content), end = tr.doc.content.findDiffEnd(to.content);
+  if (start === null || !end || end.a !== end.b) return false;
+  const { link } = fluidSchema.marks;
+  tr.removeMark(start, end.a, link);
+  to.nodesBetween(start, end.a, (node, pos) => {
+    const mark = node.isInline && link.isInSet(node.marks);
+    if (mark) tr.addMark(Math.max(pos, start), Math.min(pos + node.nodeSize, end.a), mark);
+  });
+  return tr.doc.eq(to);
+}
+
 /**
  * A change from `from` to `to` whose mapping says where each position in
- * `from` goes: Markdown's form of `from` when that is `to`, so only the
- * whitespace it drops moves, else one replacement of the stretch where the
- * two differ.
+ * `from` goes: Markdown's form of `from` when that is `to`, or is but for the
+ * links, so only the whitespace it changes moves, else one replacement of the
+ * stretch where the two differ.
  */
 export function changeTo(from: PMNode, to: PMNode): Transform {
   const form = markdownForm(from);
-  if (form.doc.eq(to)) return form;
+  if (form.doc.eq(to) || takeLinks(form, to)) return form;
   const tr = new Transform(from);
   const start = from.content.findDiffStart(to.content);
   if (start === null) return tr;
@@ -89,34 +151,90 @@ export function changeTo(from: PMNode, to: PMNode): Transform {
 }
 
 /**
+ * `redone`, which types or pastes text in `onto` as `step` did in `made`, with
+ * the link its place has there. Text typed in the middle of an address takes
+ * that address's link, and Markdown has since made another of the changed one:
+ * the old one would be written out in brackets around the letters.
+ */
+function withLinkThere(redone: Step, step: Step, made: PMNode, onto: PMNode): Step {
+  if (!(step instanceof ReplaceStep && redone instanceof ReplaceStep)) return redone;
+  const { link } = fluidSchema.marks;
+  const linkAt = (doc: PMNode, pos: number) => link.isInSet(doc.resolve(pos).marks());
+  const was = linkAt(made, step.from), now = linkAt(onto, redone.from);
+  if (!was || (now && was.eq(now))) return redone;
+  const { content, openStart, openEnd } = redone.slice;
+  const nodes = content.content.map((node) => (was.isInSet(node.marks) ? node.mark(now ? now.addToSet(node.marks) : was.removeFromSet(node.marks)) : node));
+  return new ReplaceStep(redone.from, redone.to, new Slice(Fragment.from(nodes), openStart, openEnd));
+}
+
+/** `step` with `spaces` after what it puts in its place. */
+function withSpaces({ from, to, slice }: ReplaceStep, spaces: Fragment): Step {
+  const after = (blocks: Fragment, open: number): Fragment =>
+    open ? blocks.replaceChild(blocks.childCount - 1, blocks.lastChild!.copy(after(blocks.lastChild!.content, open - 1))) : blocks.append(spaces);
+  return new ReplaceStep(from, to, new Slice(after(slice.content, slice.openEnd), slice.openStart, slice.openEnd));
+}
+
+/** Spaces Markdown dropped at the start of a line, before which steps put something: at `pos` in the document those made, the last of them being step `last`. */
+type Dropped = { pos: number; last: number; spaces: Fragment };
+
+/**
  * Steps made one after another from `from`, redone one after another from
  * `to` (what `from` became through a change they did not make), each mapped
  * through that change, as prosemirror-collab rebases unconfirmed steps.
  * `docs[i]` is the document the first `i` redone steps make, and
  * `mapping(i)` maps a position in the one the first `i` steps made from
  * `from` to it. Null when a step no longer applies.
+ *
+ * Spaces Markdown dropped at the start of a line are back (`spaces`) where the
+ * steps put another word before them, which would run into the next one.
  */
 export function rebaseSteps(
   steps: readonly Step[],
   from: PMNode,
   to: PMNode,
-): { steps: Step[]; docs: PMNode[]; mapping: (i: number) => Mapping } | null {
+): Rebased | null {
+  const plain = redo(steps, from, to, []);
+  if (!plain?.spaces.length) return plain;
+  const end = plain.docs.at(-1)!;
+  const between = plain.spaces.filter(({ pos }) => /\S/.test(textBefore(end, pos)) && pos < end.resolve(pos).end() && /\S/.test(textBefore(end, pos + 1)));
+  return between.length ? redo(steps, from, to, between) : { ...plain, spaces: [] };
+}
+
+type Rebased = { steps: Step[]; docs: PMNode[]; mapping: (i: number) => Mapping; spaces: Dropped[] };
+
+function redo(steps: readonly Step[], from: PMNode, to: PMNode, back: readonly Dropped[]): Rebased | null {
   const count = steps.length;
   // Back through the steps, newest first, then through the change, then forward through each redone step.
   const mapping = new Mapping();
   for (let i = count - 1; i >= 0; i--) mapping.appendMap(steps[i].getMap().invert());
   mapping.appendMapping(changeTo(from, to).mapping);
-  const changed = mapping.maps.length;
+  /** How many maps lead to each of `docs`. */
+  const maps = [mapping.maps.length];
   const redone: Step[] = [];
   const docs = [to];
+  let spaces: Dropped[] = [];
+  let made: PMNode | null = from;
   for (let i = 0; i < count; i++) {
-    const step = steps[i].map(mapping.slice(count - i));
-    const doc = step?.apply(docs[i]).doc;
-    if (!step || !doc) return null;
+    const own = steps[i], mapped = own.map(mapping.slice(count - i));
+    const step: Step | null = mapped && made ? withLinkThere(mapped, own, made, docs[i]) : mapped;
+    const dropped = made && own instanceof ReplaceStep ? openingSpaces(made, own.to) : null;
+    made = made && own.apply(made).doc;
+    const place = step instanceof ReplaceStep ? step.to : -1;
+    const returned = step instanceof ReplaceStep ? back.find(({ last }) => last === i)?.spaces : undefined;
+    const all = returned ? withSpaces(step as ReplaceStep, returned) : step;
+    const doc = all?.apply(docs[i]).doc;
+    if (!step || !all || !doc) return null;
     // The redone step mirrors the one undone, so a position in what it typed comes back to its place.
-    mapping.appendMap(step.getMap(), count - 1 - i);
-    redone.push(step);
+    const map = step.getMap(), end = map.map(place);
+    mapping.appendMap(map, count - 1 - i);
+    // The caret right before the spaces that are back stays there: they count as put in a place further on.
+    const more = new StepMap(returned ? [end + 1, 0, returned.size] : []);
+    mapping.appendMap(more);
+    spaces = spaces.map((entry) => ({ ...entry, pos: more.map(map.map(entry.pos)), last: entry.pos === place ? i : entry.last }));
+    if (dropped && !openingSpaces(docs[i], place) && !spaces.some(({ last }) => last === i)) spaces.push({ pos: end, last: i, spaces: dropped });
+    redone.push(all);
     docs.push(doc);
+    maps.push(mapping.maps.length);
   }
-  return { steps: redone, docs, mapping: (i) => mapping.slice(count - i, changed + i) };
+  return { steps: redone, docs, mapping: (i) => mapping.slice(count - i, maps[i]), spaces };
 }

@@ -1,0 +1,73 @@
+appId: ing.elaborat.mobile
+name: Native navigation, inline source and full screen
+---
+- launchApp
+- runFlow:
+    when:
+      visible: 'Open in .*elaborat.*'
+    commands:
+      - tapOn: "Open"
+- runFlow:
+    when:
+      visible: "Done"
+    commands:
+      - tapOn: "Done"
+- runFlow:
+    when:
+      visible: "Update ready"
+    commands:
+      - tapOn: "Update ready"
+- runFlow:
+    when:
+      visible: "Start writing"
+    commands:
+      - tapOn: "Start writing"
+- openLink: elaborating://projects/6c0ca1a0-0000-4000-8000-000000000001/welcome.mdx
+- runFlow:
+    when:
+      visible: 'Open in .*elaborat.*'
+    commands:
+      - tapOn: "Open"
+- extendedWaitUntil:
+    visible: "File actions"
+    timeout: 45000
+- tapOn: "File actions"
+- tapOn: "Source"
+- extendedWaitUntil:
+    visible: "Edit source"
+    timeout: 30000
+- takeScreenshot: source-reading
+- swipe:
+    start: "50%,70%"
+    end: "50%,40%"
+- assertVisible: "Edit source"
+- tapOn: "Edit source"
+- assertVisible: "Done editing"
+- runFlow:
+    when:
+      visible: "Continue"
+    commands:
+      - tapOn: "Continue"
+- takeScreenshot: source-keyboard
+- tapOn: "Done editing"
+- assertVisible: "Edit source"
+- tapOn: "File actions"
+- tapOn: "Rendered"
+- tapOn: "File actions"
+- tapOn: "Full screen"
+- assertVisible: "Exit full screen"
+- takeScreenshot: fullscreen-portrait
+- setOrientation: LANDSCAPE_LEFT
+- takeScreenshot: fullscreen-landscape
+- tapOn: "Exit full screen"
+- takeScreenshot: document-landscape
+- setOrientation: PORTRAIT
+- tapOn: "Home"
+- extendedWaitUntil:
+    visible: "Start writing"
+    timeout: 30000
+- tapOn: "Start writing"
+- extendedWaitUntil:
+    visible: "File actions"
+    timeout: 30000
+- takeScreenshot: return-document

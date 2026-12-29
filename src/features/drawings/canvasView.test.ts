@@ -1,24 +1,27 @@
 import { describe, expect, test } from "bun:test";
 import {
-  OPENING_MARGIN,
+  FIT_MARGIN,
+  MIN_ZOOM,
   READABLE_ZOOM,
   areaOffsets,
   boundsInView,
+  boundsShow,
   canvasToScene,
   canvasUiFrom,
   centreOn,
   createCanvasUiStore,
   elementAt,
   elementPoint,
+  fitViewport,
   followArea,
   islandTool,
   nativeTool,
-  openingViewport,
   pinScenePoint,
   sceneToCanvas,
   zoomViewport,
   type CanvasArea,
   type CanvasViewport,
+  type FitMargin,
 } from "./canvasView";
 
 /** Where a scene point lands on the canvas. */
@@ -27,37 +30,58 @@ const onScreen = (view: CanvasViewport, x: number, y: number) => ({ x: (x + view
 // A 1440 by 900 canvas with the side panel's 280 and the top line's 60 covering it.
 const area: CanvasArea = { left: 280, top: 60, width: 1160, height: 840 };
 
-describe("openingViewport", () => {
+describe("fitViewport", () => {
   test("centres a small scene in the visible area at 100%", () => {
-    const view = openingViewport([100, 100, 300, 200], area)!;
+    const view = fitViewport([100, 100, 300, 200], area)!;
     expect(view.zoom).toBe(1);
     expect(onScreen(view, 200, 150)).toEqual({ x: 280 + 580, y: 60 + 420 });
   });
 
   test("fits a scene wider than the area inside it, clear of the islands, its middle in the middle", () => {
     // C5's drawing: 1300 wide, beside the side panel.
-    const view = openingViewport([120, 170, 1420, 740], area)!;
-    expect(view.zoom).toBeCloseTo((1160 - 2 * OPENING_MARGIN.default.x) / 1300);
+    const view = fitViewport([120, 170, 1420, 740], area)!;
+    expect(view.zoom).toBeCloseTo((1160 - 2 * FIT_MARGIN.default.x) / 1300);
     expect(onScreen(view, 770, 455).x).toBeCloseTo(280 + 580);
     expect(onScreen(view, 770, 455).y).toBeCloseTo(60 + 420);
-    expect(onScreen(view, 120, 170).x).toBeCloseTo(280 + OPENING_MARGIN.default.x);
-    expect(onScreen(view, 1420, 740).x).toBeCloseTo(1440 - OPENING_MARGIN.default.x);
+    expect(onScreen(view, 120, 170).x).toBeCloseTo(280 + FIT_MARGIN.default.x);
+    expect(onScreen(view, 1420, 740).x).toBeCloseTo(1440 - FIT_MARGIN.default.x);
     // The whole window (focus mode) has room for it at 100%.
-    expect(openingViewport([120, 170, 1420, 740], { left: 0, top: 0, width: 1440, height: 900 })!.zoom).toBe(1);
+    expect(fitViewport([120, 170, 1420, 740], { left: 0, top: 0, width: 1440, height: 900 })!.zoom).toBe(1);
   });
 
-  test("opens a scene too big to read when fitted at the readable zoom, its top left corner at the margin", () => {
-    // The same drawing on a phone.
+  test("shows all of a scene that is small to read once fitted, on a computer and on a phone", () => {
+    const bounds = [-200, 50, 2800, 2050] as const;
     const phone: CanvasArea = { left: 0, top: 0, width: 390, height: 844 };
-    const view = openingViewport([120, 170, 1420, 740], phone, OPENING_MARGIN.touch)!;
-    expect(view.zoom).toBe(READABLE_ZOOM);
-    expect(onScreen(view, 120, 170).x).toBeCloseTo(OPENING_MARGIN.touch.x);
-    // 570 high at 60% fits the height, so it stays in the middle that way.
-    expect(onScreen(view, 770, 455).y).toBeCloseTo(422);
+    for (const [place, margin] of [[area, FIT_MARGIN.default], [phone, FIT_MARGIN.touch]] as const) {
+      const view = fitViewport(bounds, place, margin)!;
+      expect(view.zoom).toBeLessThan(READABLE_ZOOM);
+      expect(boundsInView(bounds, view, place, { x: margin.x - 0.01, y: margin.y - 0.01 } as FitMargin)).toBe(true);
+      expect(onScreen(view, 1300, 1050).x).toBeCloseTo(place.left + place.width / 2);
+      expect(onScreen(view, 1300, 1050).y).toBeCloseTo(place.top + place.height / 2);
+    }
+  });
+
+  test("starts at the top left corner of a scene that does not fit at the smallest zoom", () => {
+    const view = fitViewport([1000, 2000, 41_000, 2400], area)!;
+    expect(view.zoom).toBe(MIN_ZOOM);
+    expect(onScreen(view, 1000, 2000).x).toBeCloseTo(area.left + FIT_MARGIN.default.x);
+    // It fits from top to bottom, so it stays in the middle that way.
+    expect(onScreen(view, 1000, 2200).y).toBeCloseTo(480);
   });
 
   test("has nothing to open into when the canvas is hidden", () => {
-    expect(openingViewport([0, 0, 10, 10], { left: 0, top: 0, width: 0, height: 0 })).toBeNull();
+    expect(fitViewport([0, 0, 10, 10], { left: 0, top: 0, width: 0, height: 0 })).toBeNull();
+  });
+});
+
+describe("boundsShow", () => {
+  test("tells a view with some of the scene in it from one with none", () => {
+    const view: CanvasViewport = { zoom: 1, scrollX: 0, scrollY: 0 };
+    expect(boundsShow([0, 0, 300, 100], view, area)).toBe(true);
+    // Only under the side panel, or only past the far edge.
+    expect(boundsShow([0, 0, 280, 900], view, area)).toBe(false);
+    expect(boundsShow([1440, 100, 1500, 200], view, area)).toBe(false);
+    expect(boundsShow([-5000, -5000, 5000, 5000], view, area)).toBe(true);
   });
 });
 
@@ -203,7 +227,7 @@ describe("comments on elements", () => {
 describe("following elements that arrive", () => {
   test("a scene extent is in view only when all of it is in the area, clear of the islands", () => {
     const view: CanvasViewport = { zoom: 1, scrollX: 0, scrollY: 0 };
-    const margin = OPENING_MARGIN.default;
+    const margin = FIT_MARGIN.default;
     expect(boundsInView([400, 200, 600, 300], view, area, margin)).toBe(true);
     expect(boundsInView([280 + 32, 60 + 72, 1440 - 32, 900 - 72], view, area, margin)).toBe(true);
     // Under the side panel, past the right edge, under the bottom island, or far away.
@@ -216,6 +240,6 @@ describe("following elements that arrive", () => {
   });
 
   test("the area less the margin is what the offsets in from the canvas's edges leave", () => {
-    expect(areaOffsets({ width: 1440, height: 900 }, area, OPENING_MARGIN.default)).toEqual({ left: 312, top: 132, right: 32, bottom: 72 });
+    expect(areaOffsets({ width: 1440, height: 900 }, area, FIT_MARGIN.default)).toEqual({ left: 312, top: 132, right: 32, bottom: 72 });
   });
 });

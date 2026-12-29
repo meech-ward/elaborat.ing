@@ -77,7 +77,7 @@ export function installMobileSource(host: EventTarget, read: (checkInput?: boole
       opened = false
     }
     const meta: SourceMeta | null = session && doc ? { scope: session.scope, recoveryKey: session.recoveryKey, path: doc.path,
-      editable: doc.editable, revision: doc.revision, dirty: doc.dirty } : null
+      editable: doc.editable, revision: doc.revision, dirty: doc.dirty, inline: true } : null
     const encoded = JSON.stringify(meta)
     if (force || encoded !== previous) {
       previous = encoded
@@ -107,10 +107,12 @@ export function installMobileSource(host: EventTarget, read: (checkInput?: boole
         ? { start: Math.min(range.anchor, range.head), end: Math.max(range.anchor, range.head) } : undefined
       return success(doc, { text: doc.text, selection })
     }
-    if (!opened || (cmd.revision !== doc.revision && cmd.action !== "close" && cmd.action !== "advanced")) return stale
-    if (cmd.action === "close" || cmd.action === "advanced") {
+    // Opening the shared source view is not a native edit session. It still uses
+    // the scoped document and the same pending-input guard as opening a sheet.
+    if (cmd.action === "advanced") { opened = false; doc.advanced(); return success(doc) }
+    if (!opened || (cmd.revision !== doc.revision && cmd.action !== "close")) return stale
+    if (cmd.action === "close") {
       opened = false
-      if (cmd.action === "advanced") doc.advanced()
       return success(doc)
     }
     if (cmd.action === "complete") {
@@ -141,7 +143,7 @@ export function installMobileSource(host: EventTarget, read: (checkInput?: boole
     const parsed = commandSchema.safeParse(raw)
     if (!parsed.success) return stale
     const cmd = parsed.data
-    const doc = refresh(false, cmd.action === "open")
+    const doc = refresh(false, cmd.action === "open" || cmd.action === "advanced")
     if (!doc || !session || cmd.scope !== session.scope) return stale
     const encoded = JSON.stringify(cmd)
     const prior = requests.get(cmd.id)

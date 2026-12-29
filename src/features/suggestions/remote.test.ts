@@ -137,6 +137,16 @@ describe("shared review transport", () => {
     await expect(remote().save({ base, suggestions: [] }, { ...record, version: 99 }, crypto.randomUUID())).rejects.toMatchObject({ kind: "conflict" });
   });
 
+  test("a refused acceptance saves what others typed live, so a reload shows what changed", async () => {
+    const { state, remote } = backend();
+    const transport = remote();
+    const record = await transport.save({ base, suggestions: [] }, null, crypto.randomUUID());
+    await expect(transport.decide({ ...record, version: 7 }, "accept", null, crypto.randomUUID())).rejects.toMatchObject({ kind: "conflict" });
+    expect(state.calls.at(-1)).toEqual({ name: "save_live_note", args: { project_id: projectId, file_id: fileId } });
+    await expect(transport.decide({ ...record, version: 7 }, "reject", null, crypto.randomUUID())).rejects.toMatchObject({ kind: "conflict" });
+    expect(state.calls.at(-1)?.name).toBe("decide_note_review");
+  });
+
   test("an account switch refuses queued calls, and a captured request keeps its checked bearer", async () => {
     const { state, remote } = backend();
     const transport = remote();
@@ -178,7 +188,11 @@ describe("server-backed review sessions", () => {
     expect(current.snapshot().ready).toBe(true);
     state.postgrestOffline = true;
     await current.refresh(next.signal);
-    expect(current.snapshot().error).toContain("could not be reached");
+    expect(current.snapshot()).toMatchObject({ readUnavailable: true, error: "Shared suggestions could not be reached." });
+    state.postgrestOffline = false;
+    await current.restore();
+    expect(current.snapshot()).toMatchObject({ readUnavailable: false, error: null });
+    expect(state.calls.map(call => call.name)).toEqual(["get_note_review", "get_note_review", "get_note_review"]);
   });
 
   test("disposal cancels debounced work, clears subscribers and blocks later calls", async () => {
@@ -253,6 +267,7 @@ describe("server-backed review sessions", () => {
     state.unavailable = true;
     await current.restore();
     expect(current.snapshot()).toMatchObject({ ready: false, loading: false, review: null, kept: false });
+    expect(current.snapshot()).toMatchObject({ readUnavailable: true, error: "Shared suggestions could not be reached." });
     await expect(current.importBundle(bundle(), base, "hash")).rejects.toThrow("Load the shared review");
     await expect(current.keep()).rejects.toThrow("Load the shared review");
     state.unavailable = false;
@@ -298,6 +313,25 @@ describe("server-backed review sessions", () => {
     expect(state.calls.filter(call => call.name === "save_note_review")).toHaveLength(1);
     expect(proposedSource(state.row!.payload)).toBe(`${base}!!`);
     expect(current.snapshot().kept).toBe(true);
+  });
+
+  test("a failed background read cannot hide a failed save or replace the proposal", async () => {
+    const { state, session } = backend();
+    const current = session();
+    await current.restore();
+    current.start(base, "hash");
+    current.changeSource("Keep my draft");
+    state.unavailable = true;
+    await expect(current.keep()).rejects.toThrow("retry saving, or export");
+    await current.refresh();
+    expect(current.snapshot()).toMatchObject({
+      kept: false, readUnavailable: false, document: { text: "Keep my draft" },
+      error: expect.stringContaining("retry saving, or export"),
+    });
+    state.unavailable = false;
+    await current.keep();
+    expect(proposedSource(state.row!.payload)).toBe("Keep my draft");
+    expect(current.snapshot()).toMatchObject({ kept: true, error: null });
   });
 
   test("lost save responses replay the original request before sending newer typing", async () => {

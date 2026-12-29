@@ -6,6 +6,7 @@ const integer = z.int().check(z.nonnegative())
 const metadata = z.object({
   scope: z.uuid(), recoveryKey: z.string().check(z.minLength(1), z.maxLength(16_384)),
   path: z.string().check(z.minLength(1), z.maxLength(8192)), revision: integer, editable: z.boolean(), dirty: z.boolean(),
+  inline: z.optional(z.boolean()),
 }) satisfies z.ZodMiniType<SourceMeta>
 
 const selection = z.object({ start: integer, end: integer }) satisfies z.ZodMiniType<SourceSelection>

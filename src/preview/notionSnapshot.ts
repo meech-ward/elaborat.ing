@@ -34,6 +34,8 @@ export type NotionSnapshotOptions = {
   /** A finite set of presentation styles, read only from this frame. */
   style?: (element: Element) => string;
   hidden?: (element: Element) => boolean;
+  /** The HTML for an element that is written another way, safe as it is. */
+  written?: (element: Element) => string | undefined;
 };
 
 /**
@@ -61,6 +63,8 @@ export function serializeNotionSnapshot(root: Element, options: NotionSnapshotOp
     const element = node as Element;
     const tag = element.localName?.toLowerCase() ?? element.tagName.toLowerCase();
     if (OMIT.has(tag) || skipSnapshotChrome(element) || element.hasAttribute('hidden') || options.hidden?.(element)) return;
+    const written = options.written?.(element);
+    if (written !== undefined) {append(written); return;}
     if (tag === 'canvas') {
       const data = (options.canvas ?? rasterizeNotionCanvas)(element);
       if (!safeImage(data)) throw new Error('A canvas could not be exported within the image limit.');

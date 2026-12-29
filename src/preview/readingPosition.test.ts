@@ -1,0 +1,86 @@
+import { expect, test } from 'bun:test';
+import type { Node as PMNode } from 'prosemirror-model';
+import { fluidSchema } from '../features/rendered/fluidSchema';
+import { mapReadingAnchor, readingAnchor } from './readingPosition';
+
+const paragraph = (text: string) => fluidSchema.node('paragraph', null, fluidSchema.text(text));
+const note = (...blocks: PMNode[]) => fluidSchema.node('doc', null, blocks);
+const positionOf = (doc: PMNode, text: string) => {
+  let result = -1;
+  doc.descendants((node, position) => {
+    if (node.isText && node.text!.includes(text)) result = position + node.text!.indexOf(text);
+  });
+  if (result < 0) throw new Error(`Missing fixture text: ${text}`);
+  return result;
+};
+
+test('keeps the same visible words when a save changes above and below the viewport', () => {
+  const reading = paragraph('The paragraph being read stays exactly in place.');
+  const before = note(paragraph('Before.'), reading, paragraph('After.'));
+  const after = note(paragraph('Several new lines above.'), paragraph('Another new paragraph.'), reading, paragraph('Rewritten below.'));
+  const anchor = readingAnchor(before, positionOf(before, 'being read'));
+  expect(mapReadingAnchor(anchor, after)).toBe(positionOf(after, 'being read'));
+});
+
+test('follows an unchanged nested paragraph after blocks above it are deleted', () => {
+  const quote = fluidSchema.node('blockquote', null, paragraph('A quotation being read.'));
+  const before = note(paragraph('Remove this.'), paragraph('And this.'), quote, paragraph('End.'));
+  const after = note(quote, paragraph('New end.'));
+  expect(mapReadingAnchor(readingAnchor(before, positionOf(before, 'being read')), after))
+    .toBe(positionOf(after, 'being read'));
+});
+
+test('maps an edited paragraph and falls back to a surviving position when it is deleted', () => {
+  const before = note(paragraph('First.'), paragraph('The quick fox reads this.'), paragraph('Last.'));
+  const after = note(paragraph('First.'), paragraph('The slow fox reads this.'), paragraph('Last.'));
+  const anchor = readingAnchor(before, positionOf(before, 'reads'));
+  expect(mapReadingAnchor(anchor, after)).toBe(positionOf(after, 'reads'));
+  const removed = note(paragraph('First.'), paragraph('Last.'));
+  expect(mapReadingAnchor(anchor, removed)).toBe(removed.child(0).nodeSize);
+});
+
+test('does not jump to an earlier duplicate paragraph when its position still maps', () => {
+  const repeated = paragraph('Repeated paragraph.');
+  const before = note(repeated, paragraph('Middle.'), repeated);
+  const after = note(paragraph('Inserted.'), repeated, paragraph('Middle.'), repeated);
+  const anchor = readingAnchor(before, positionOf(before, 'paragraph'));
+  expect(mapReadingAnchor(anchor, after)).toBe(positionOf(after, 'paragraph'));
+});
+
+test('uses neighboring context for a repeated paragraph inside a widely changed range', () => {
+  const repeated = paragraph('Repeated paragraph.');
+  const before = note(paragraph('Old start. '.repeat(100)), repeated, paragraph('Middle.'), repeated, paragraph('Old end. '.repeat(200)));
+  const after = note(paragraph('New start.'), repeated, paragraph('Middle.'), repeated, paragraph('New end.'));
+  const anchor = readingAnchor(before, positionOf(before, 'paragraph'));
+  expect(mapReadingAnchor(anchor, after)).toBe(positionOf(after, 'paragraph'));
+});
+
+test('keeps both ends of a backward selection inside unchanged prose between separate edits', () => {
+  const selected = paragraph('Keep these selected words while edits arrive elsewhere.');
+  const before = note(paragraph('Old introduction.'), selected, paragraph('Old conclusion.'));
+  const after = note(paragraph('A longer revised introduction.'), paragraph('An added paragraph.'), selected, paragraph('A revised conclusion.'));
+  const head = positionOf(before, 'selected words');
+  const anchor = head + 'selected words'.length;
+  const mappedHead = mapReadingAnchor(readingAnchor(before, head), after);
+  const mappedAnchor = mapReadingAnchor(readingAnchor(before, anchor), after);
+  expect(mappedHead).toBe(positionOf(after, 'selected words'));
+  expect(after.textBetween(mappedHead, mappedAnchor)).toBe('selected words');
+});
+
+test('keeps a boundary beside an unchanged chart between separate edits', () => {
+  const chart = fluidSchema.node('object', { id: 'unchanged-chart' });
+  const before = note(paragraph('Old introduction.'), chart, paragraph('Old conclusion.'));
+  const after = note(paragraph('A longer revised introduction.'), paragraph('An added paragraph.'), chart, paragraph('A revised conclusion.'));
+  const boundary = before.child(0).nodeSize;
+  expect(mapReadingAnchor(readingAnchor(before, boundary), after)).toBe(after.child(0).nodeSize + after.child(1).nodeSize);
+});
+
+test('editing one repeated paragraph does not move its selection into another copy', () => {
+  const repeated = paragraph('Same line');
+  const before = note(paragraph('Alpha'), repeated, paragraph('First context'), paragraph('Beta'), repeated, paragraph('Second context'));
+  const after = note(paragraph('Alpha'), paragraph('Changed line'), paragraph('First context'), paragraph('Beta'), repeated, paragraph('Second context'));
+  const start = before.child(0).nodeSize + 1 + 'Same '.length;
+  const mapped = mapReadingAnchor(readingAnchor(before, start), after);
+  expect(mapped).toBe(after.child(0).nodeSize + 1 + 'Changed '.length);
+  expect(after.textBetween(mapped, mapped + 'line'.length)).toBe('line');
+});

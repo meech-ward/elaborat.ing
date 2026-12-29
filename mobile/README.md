@@ -1,7 +1,7 @@
 # elaborat.ing for iOS and Android
 
 The iPhone app opens the same projects and saved files as elaborat.ing on
-the web. It has a native project library, file finder, source editor, note
+the web. It has a native project library, UIKit navigation, file finder, note
 comment sheet, deep links and iOS sharing. The workbench supplies rich editing,
 Excalidraw, D2, account permissions, offline sync and the Google Docs exporter.
 The candidate native features require the matching HTTPS workbench.
@@ -9,11 +9,21 @@ The candidate native features require the matching HTTPS workbench.
 
 ### Try the library and source editor
 
-Open **Projects** to search or create a project, or choose **Start writing** for
-the device-local workspace. Open a note, choose **Source**, type and tap
-**Save**. **Done** returns to the original file. **Source tools** opens undo,
-redo, suggestions and the full editor. Native typing has SQLite recovery
-if iOS interrupts the app before the workbench acknowledges an edit.
+Open **Home** to browse projects and their categories, or choose **Start writing**
+for the device-local workspace. The library loads more projects as you scroll.
+The magnifying glass searches project titles, file names and document contents.
+
+Open a note and choose **Source** in **File actions**. Source stays in the same
+page with highlighted, wrapped code. **Edit source** enables typing; **Done
+editing** dismisses the keyboard. **Save** uses the shared document and sync
+queue. **More tools** opens the desktop editor with the same text and selection.
+An older native editor with an unacknowledged SQLite draft opens its recovery
+flow before switching to the new inline editor.
+
+Use **Home** or the native back gesture to return to the library. Dirty or busy
+documents use the explicit departure guard before leaving. **Full screen**
+hides the navigation bar; the floating exit button restores it. The rendered
+page keeps **Insert block** within reach while reading.
 
 ### Try the native comments candidate
 
@@ -27,7 +37,8 @@ and workbenches use the existing web composer.
 
 ### Files, history and project transfers
 
-From an open file, tap **Back to files and projects**. Each file or folder
+From an open file, choose **File actions → Manage files**, or **Files → Manage
+files**. Each file or folder
 has an actions menu for operations such as Rename and Move. An open file
 also offers **Close file**. A dirty file asks before discarding its edits.
 
@@ -46,6 +57,21 @@ sheet.
 
 ## Install on an iPhone
 
+The [public TestFlight invitation](https://testflight.apple.com/join/vuKY8xEZ)
+is limited to 1,000 testers. As of December 4, 2026, build **0.1.0 (1)** is
+**Waiting for Review**. Apple will allow enrollment after approval.
+Automatic tester notifications are enabled for this build.
+
+Before submitting another build, read back **TestFlight → Test Information**
+after saving. Include the beta description, feedback email, marketing and
+privacy URLs, review contact details, and detailed review notes. Select
+**Sign-in required** and supply the dedicated review account in Apple's
+private fields: guest mode does not cover cloud projects, sharing or comments.
+Verify a fresh password-only sign-in and the synthetic **Apple Review**
+project's note, drawing, diagram and comment. Keep its credentials outside the
+repository and its sample data available throughout review. The stored review
+fields and this account flow were verified on December 4, 2026.
+
 Use a signed Release build for daily use on a phone. It bundles the React
 Native code so launching it away from the Mac works. The first visit to the
 workbench needs a connection.
@@ -59,16 +85,61 @@ workbench needs a connection.
   with the publishing team and include them in the ad hoc provisioning
   profile, then distribute the signed build's install link.
   [Expo internal distribution](https://docs.expo.dev/build/internal-distribution/)
-- **Ongoing beta updates.** TestFlight can distribute successive builds to
-  the same testers without per-phone provisioning. It requires an App Store
-  Connect app and a signed beta upload. The `testflight` build profile
-  increments the iOS build number in the publisher’s Expo project. From
-  `mobile/`, the release commands are `eas build --platform ios --profile testflight`
-  and `eas submit --platform ios --profile testflight --id <EAS-build-ID>`.
-  [Expo build profiles](https://docs.expo.dev/eas/json/) · [Apple TestFlight](https://developer.apple.com/testflight/)
+- **Owner's iPhones.** In App Store Connect, create the internal
+  **Personal devices** group with **Enable automatic distribution** selected,
+  add the existing owner as its tester, and assign the processed build if
+  it is missing from the group. Accept the invitation with the owner’s Apple
+  Account. On each iPhone, open TestFlight, install elaborat.ing and enable
+  **Automatic Updates** for the app. Apple supports up to 30 devices per tester.
+  [App Store Connect group setup](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers/) · [TestFlight for testers](https://testflight.apple.com/)
+- **iPhones with other Apple Accounts.** Create the external **Public beta**
+  group with a public link limited to 1,000 testers. The review copy and
+  published contact details are in [testflight-review.json](testflight-review.json).
+  Add an eligible processed build, enter **What to Test**,
+  and submit it for TestFlight App Review when Apple requests it. Select
+  **Automatically notify testers**. After approval, invite the intended Apple
+  Accounts by email or share the group's TestFlight public link. A public
+  link can have a tester limit and can be disabled. On each phone, open the
+  invitation in TestFlight, tap **Install** and enable **Automatic Updates**.
+  [Apple's external testing guide](https://developer.apple.com/help/app-store-connect/test-a-beta-version/invite-external-testers/)
 
 Verify launch with the Mac disconnected, an account save visible on a second
 device, offline draft recovery and an in-place update on the target iPhones.
+
+### Publish a native TestFlight update
+
+Use the Mac signed in to the publishing Apple Developer account in Xcode.
+Install the project's Bun version, Node 24, full Xcode and CocoaPods. From
+`mobile/` in a clean commit, run `bun run ios:testflight --check` to verify
+the checkout and local toolchain. Run **`bun run ios:testflight`** to archive,
+verify and upload a Release build. For a signed local rehearsal, use
+`bun run ios:testflight --archive-only`.
+
+The command builds the committed mobile app and shared bridge in a temporary
+directory. It checks the signed bundle and team identifier, universal links,
+web credentials, bundled JavaScript and the workspace and authentication
+origins embedded in the archived app. Releases use the origins in the committed
+Expo configuration. The default signing team is
+`7GT6EK8D4J`. Forks with their own app identity can set
+`ELABORATING_IOS_TEAM_ID`. Each attempt keeps its archive, export outputs,
+private log and release receipt in its own ignored `mobile/build/testflight/`
+directory. Xcode manages upload build numbers. The receipt records the
+archive build, public origins and source commit.
+
+After Apple finishes processing the upload, verify its version and assigned
+build number under **TestFlight → iOS Builds**. For each external
+release, add the processed build to the external group, complete any review
+Apple requests, and notify testers. The existing public link or email enrollment
+continues to give testers access to subsequent approved builds in that group.
+Phones with automatic updates enabled receive builds available to their group.
+Builds are available for up to 90 days.
+The installed app loads the hosted workbench, so compatible workbench updates
+ship with the normal web release. Shell or native dependency changes need a
+new TestFlight build. [TestFlight builds](https://appstoreconnect.apple.com/apps/6841778249/testflight)
+
+The iOS configuration records the owner's existing export compliance declaration
+for this build's encryption. Reassess that declaration if the app's use of
+cryptography changes. [Apple's encryption declaration key](https://developer.apple.com/documentation/bundleresources/information-property-list/itsappusesnonexemptencryption)
 
 ## Run a development build
 
@@ -213,6 +284,42 @@ can prepare offline content.
 
 ## Validation record
 
+### December 5 mobile polish candidate
+
+Version 0.2.0 uses UIKit navigation, a continuous project library, shared
+project/document search and inline highlighted Source. The installed Release
+was tested on a dedicated iPhone 16 Pro Max simulator running iOS 27.0, against
+an HTTPS build of the matching workbench.
+
+- The native navigation checks exercised cancelled and completed interactive
+  back gestures, dirty-draft protection, keyboard dismissal, full screen,
+  portrait, landscape and dark appearance.
+- Password sign-in, filename search, inline editing, Save and reopening ran
+  against the hosted backend. An independent API read verified the simulator's
+  saved text and retained original content at revision 2. The synthetic QA
+  project was archived; the existing Apple Review project was preserved.
+- The root unit suite passed 1,950 tests with 13 skips. The native suite passed
+  all 43 tests. TypeScript, lint, Expo dependency checks, both platform exports,
+  chat-card regeneration and all seven first-paint bundle checks passed.
+- The shipped 0.1 iPhone bridge passed all 22 compatibility journeys against
+  the candidate workbench. Its archived tests have a narrow DOM-interaction
+  patch for CodeMirror; the archived bridge code and exact-byte save assertions
+  remain unchanged.
+- Phone-browser coverage includes direct/warm email links, expired-link recovery,
+  Source comments and selection, incoming-save reading continuity, search,
+  insertion, native menu scoping, full screen and landscape. The final CI run
+  supplies the complete browser and native-build release result.
+
+The embedded projects page measured 266.6 kB gzip, just above its previous
+266 kB limit. Its budget is now 280 kB, the prescribed 5% margin, to cover the
+shared project/category metadata and search entry point. Other budgets are
+unchanged. CodeMirror, Monaco, charts and compilers remain outside first paint.
+
+No physical iPhone was available for this update. A real Proton Mail tap,
+verified iOS universal-link dispatch, dictation/VoiceOver and an upgrade with
+an existing device draft are distinct physical acceptance checks; simulator
+results do not claim those checks passed.
+
 On November 25, 2026, version 0.1.0 was built from the working tree based on
 `3cc8b66` using Expo SDK 58, React Native 0.88.1 and Xcode 27.1. The iOS
 Release build ran without Metro on an iPhone 16 simulator running iOS 18.6.
@@ -262,7 +369,7 @@ Xcode archived the Release shell from `6c820cb7dbcd4a6de9c8313aef6ddfe12c941dd7`
 - The initial development-signed IPA installed and launched on a wired physical iPhone. Its signature omitted the associated domains. The replacement archive is version `0.1.0 (1)` with application identifier `7GT6EK8D4J.ing.elaborat.mobile`. Both the signature and embedded personal-team provisioning profile verified. The binary includes `applinks:elaborat.ing` and `webcredentials:elaborat.ing`.
 - CoreDevice installed the replacement over the first build on an `iPhone15,2` running iOS 26.6.2 (23G90). The app installation path changed while its Documents, Library, Preferences and WebKit directory metadata remained intact. The replacement launched the signed-out home. Delivering the HTTPS sign-in route to the running app displayed its sign-in form. The custom link to the guest welcome note opened its text and embedded drawing. This was a same-build-number replacement. Unsaved draft recovery and a later TestFlight build upgrade still need physical acceptance.
 - Xcode exported a separate App Store Connect IPA for the same bundle ID, version, build and personal team. Its distribution signature enables beta reporting, disables debugger attachment and includes both associated domains. The local IPA SHA-256 is `a25624c523e66dc8235009512a9a78f1cef9d9435c7850eca6813ae983d0b5b1`.
-- Apple accepted version `0.1.0 (1)` on December 2 at 03:44 UTC and completed processing. After the owner’s encryption declaration, TestFlight showed “Ready to Submit” with 90 days remaining. This status allows internal distribution or submission for external beta review. The build has no tester group or invitations. The personal-team app record uses Apple ID `6841778249`, the bundle ID as its SKU, US English and Limited Access. [TestFlight builds](https://appstoreconnect.apple.com/apps/6841778249/testflight) · [Apple’s build statuses](https://developer.apple.com/help/app-store-connect/reference/app-uploads/app-build-statuses/)
+- Apple accepted version `0.1.0 (1)` on December 2 at 03:44 UTC and completed processing. After the owner’s encryption declaration, TestFlight showed “Ready to Submit” with 90 days remaining. This status allows internal distribution or submission for external beta review. At that check, the build had no tester group or invitations. The personal-team app record uses Apple ID `6841778249`, the bundle ID as its SKU, US English and Limited Access. [TestFlight builds](https://appstoreconnect.apple.com/apps/6841778249/testflight) · [Apple’s build statuses](https://developer.apple.com/help/app-store-connect/reference/app-uploads/app-build-statuses/)
 - The original 22 iPhone WebKit journeys from the archived source passed against the browser-test build of web candidate `d64be33` under Node 24.8 on macOS.
 
 ### December 2 production iPhone acceptance

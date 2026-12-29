@@ -17,6 +17,7 @@ import { registerTools, type ToolContext } from './index.ts'
 const PROJECT = '6f1c2d3e-4b5a-4c6d-8e7f-901a2b3c4d5e'
 const MEMBER = '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d'
 const MUTATION = '9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b'
+const FILE = '2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e'
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 type Answer = { data: unknown; error: unknown }
@@ -26,10 +27,12 @@ type Call = { rpc: string; args?: unknown } | { table: string; query: unknown[][
  * Records calls and answers each rpc or table with `answers[name]`, or throws
  * `failure`. Unanswered queries get what supabase-js gives for no rows.
  */
-function fakeSupabase(answers: Record<string, Answer>, failure?: Error) {
+function fakeSupabase(answers: Record<string, Answer | Answer[]>, failure?: Error) {
   const calls: Call[] = []
+  // Of a list, each call takes the next one.
+  const next = (name: string) => [answers[name]].flat().at(calls.filter((call) => name === ('rpc' in call ? call.rpc : call.table)).length - 1)
   const answer = (name: string, empty: unknown = null) =>
-    failure ? Promise.reject(failure) : Promise.resolve(answers[name] ?? { data: empty, error: null })
+    failure ? Promise.reject(failure) : Promise.resolve((Array.isArray(answers[name]) ? next(name) : answers[name] as Answer) ?? { data: empty, error: null })
   const supabase = {
     rpc(name: string, args?: Record<string, unknown>) {
       // What goes over the wire: JSON drops keys whose value is undefined.
@@ -57,7 +60,7 @@ function fakeSupabase(answers: Record<string, Answer>, failure?: Error) {
 async function callTool(
   name: string,
   args: Record<string, unknown> = {},
-  answers: Record<string, Answer> = {},
+  answers: Record<string, Answer | Answer[]> = {},
   failure?: Error,
 ): Promise<{ result: CallToolResult; calls: Call[] }> {
   const { supabase, calls } = fakeSupabase(answers, failure)
@@ -94,7 +97,8 @@ const CASES: [string, Record<string, unknown>, Call[], Record<string, Answer>?][
   ['list_project_categories', {}, [{ rpc: 'list_project_categories' }]],
   ['create_project_category', { category_id: MUTATION, name: '  Video scripts  ' }, [{ rpc: 'create_project_category', args: { category_id: MUTATION, name: 'Video scripts' } }]],
   ['rename_project_category', { category_id: MUTATION, name: 'Work' }, [{ rpc: 'rename_project_category', args: { category_id: MUTATION, name: 'Work' } }]],
-  ['set_project_category_archived', { category_id: MUTATION, archived: true }, [{ rpc: 'set_project_category_archived', args: { category_id: MUTATION, archived: true } }]],
+  ['move_project_category', { category_id: MUTATION, parent_id: PROJECT }, [{ rpc: 'move_project_category', args: { category_id: MUTATION, parent_id: PROJECT } }]],
+  ['set_project_category_archived', { category_id: MUTATION, archived: true }, [{ rpc: 'set_project_category_archived', args: { category_id: MUTATION, archived: true, with_contents: true } }]],
   ['set_project_category_membership', { category_id: MUTATION, project_id: PROJECT, included: true }, [{ rpc: 'set_project_category_membership', args: { category_id: MUTATION, project_id: PROJECT, included: true } }]],
   ['set_project_categories', { project_id: PROJECT, category_ids: [MUTATION] }, [{ rpc: 'set_project_categories', args: { project_id: PROJECT, category_ids: [MUTATION] } }]],
   ['list_invitations', {}, [{ rpc: 'list_invitations' }]],
@@ -118,14 +122,18 @@ const CASES: [string, Record<string, unknown>, Call[], Record<string, Answer>?][
       {
         table: 'project_files',
         query: [
-          ['select', 'path, content, kind, asset, version, updated_at'],
+          ['select', 'id, path, content, kind, asset, version, updated_at'],
           ['eq', 'project_id', PROJECT],
           ['eq', 'path', 'notes/plan.md'],
           ['maybeSingle'],
         ],
       },
+      { rpc: 'save_live_note', args: { project_id: PROJECT, file_id: FILE } },
     ],
-    { project_files: { data: { path: 'notes/plan.md', content: '# Plan', version: 3 }, error: null } },
+    {
+      project_files: { data: { id: FILE, path: 'notes/plan.md', content: '# Plan', version: 3 }, error: null },
+      save_live_note: { data: { status: 'saved', version: 3 }, error: null },
+    },
   ],
   ['rename_project', { project_id: PROJECT, title: 'Plans' }, [
     { rpc: 'rename_project', args: { project_id: PROJECT, title: 'Plans' } },
@@ -220,9 +228,10 @@ Deno.test('the tests cover every tool the server lists', async () => {
     const { tools } = await client.listTools()
     // search is tested in search.test.ts, show_file, preview_component,
     // create_and_show, update_and_show and card_embed in fileView.test.ts, draw in draw.test.ts,
-    // append_to_note in appendToNote.test.ts, the comment tools in comments.test.ts, and open_panel,
+    // append_to_note in appendToNote.test.ts, edit_note in liveNotes.test.ts, the comment tools in comments.test.ts, and open_panel,
     // panel_pass and panel_origins in panel.test.ts.
     const tested = [
+      'edit_note',
       ...CASES.map(([name]) => name),
       'create_project',
       'open_panel',
@@ -280,12 +289,23 @@ Deno.test('category creation supplies an identity and category lists wrap readab
   assertMatch(String(category_id), UUID)
   assertEquals(name, 'Video scripts')
 
-  const categories = [{ id: MUTATION, name: 'Video scripts', archived_at: null, revision: 2, project_ids: [PROJECT] }]
+  const categories = [{ id: MUTATION, parent_id: null, name: 'Video scripts', archived_at: null, revision: 2, project_ids: [PROJECT] }]
   const listed = await callTool('list_project_categories', {}, { list_project_categories: { data: categories, error: null } })
   assertEquals(listed.result.structuredContent, { categories })
   const assigned = await callTool('set_project_categories', { project_id: PROJECT, category_ids: [] }, { set_project_categories: { data: categories, error: null } })
   assertEquals(assigned.calls, [{ rpc: 'set_project_categories', args: { project_id: PROJECT, category_ids: [] } }])
   assertEquals(assigned.result.structuredContent, { categories })
+})
+
+Deno.test('a category goes inside another only when its parent is named, and moves to the top with null', async () => {
+  const PARENT = 'c0a8f3d2-6b1e-4d75-9f24-8e3a1b7c5d60'
+  const created = await callTool('create_project_category', { category_id: MUTATION, name: 'Shorts', parent_id: PARENT })
+  assertEquals(created.calls, [{ rpc: 'create_project_category', args: { category_id: MUTATION, name: 'Shorts', parent_id: PARENT } }])
+  // The top is said by leaving parent_id out, so this server also works with a database from before nesting.
+  const top = await callTool('create_project_category', { category_id: MUTATION, name: 'Shorts', parent_id: null })
+  assertEquals(top.calls, [{ rpc: 'create_project_category', args: { category_id: MUTATION, name: 'Shorts' } }])
+  const moved = await callTool('move_project_category', { category_id: MUTATION, parent_id: null })
+  assertEquals(moved.calls, [{ rpc: 'move_project_category', args: { category_id: MUTATION, parent_id: null } }])
 })
 
 Deno.test('category name limits count Unicode characters rather than UTF-16 units', async () => {
@@ -300,6 +320,34 @@ Deno.test('category name limits count Unicode characters rather than UTF-16 unit
   }
 })
 
+Deno.test('read_file reads a note again when what people typed became a new version, and works without that', async () => {
+  const read: Answer = { data: { id: FILE, path: 'notes/plan.md', content: '# Plan', version: 3 }, error: null }
+  const args = { project_id: PROJECT, path: 'notes/plan.md' }
+  const names = (calls: Call[]) => calls.map((call) => ('rpc' in call ? call.rpc : call.table))
+  const typed = await callTool('read_file', args, { project_files: read, save_live_note: { data: { status: 'saved', version: 4 }, error: null } })
+  assertEquals(names(typed.calls), ['project_files', 'save_live_note', 'project_files'])
+  const refused = await callTool('read_file', args, { project_files: read, save_live_note: { data: null, error: { code: 'PT429', message: 'Too many' } } })
+  assertEquals(names(refused.calls), ['project_files', 'save_live_note'])
+  assertEquals(refused.result.structuredContent, { path: 'notes/plan.md', content: '# Plan', version: 3 })
+  const drawing = await callTool('read_file', { ...args, path: 'a.excalidraw' }, { project_files: read })
+  assertEquals(names(drawing.calls), ['project_files'])
+})
+
+Deno.test('read_file gives the very text its version number stays with, when someone types on while it reads', async () => {
+  const file = (version: number, content: string): Answer => ({ data: { id: FILE, path: 'notes/plan.md', content, kind: 'text', asset: null, version, updated_at: '2026-01-05T12:00:00Z' }, error: null })
+  const { result, calls } = await callTool('read_file', { project_id: PROJECT, path: 'notes/plan.md' }, {
+    project_files: [file(3, '# Plan'), file(5, '# Plan, typed on, and on')],
+    save_live_note: { data: { status: 'saved', version: 4 }, error: null },
+    file_versions: { data: { path: 'notes/plan.md', content: '# Plan, typed on', kind: 'text', asset: null, version: 4, updated_at: '2026-01-05T11:59:00Z' }, error: null },
+  })
+  // Version 5 is still being typed in, and soon has another number.
+  assertEquals(result.structuredContent, { path: 'notes/plan.md', content: '# Plan, typed on', kind: 'text', asset: null, version: 4, updated_at: '2026-01-05T11:59:00Z' })
+  assertEquals(calls.at(-1), {
+    table: 'file_versions',
+    query: [['select', 'path, content, kind, asset, version, updated_at:created_at'], ['eq', 'project_id', PROJECT], ['eq', 'file_id', FILE], ['eq', 'version', 4], ['maybeSingle']],
+  })
+})
+
 Deno.test('write_file without base_version sends a create', async () => {
   const { calls } = await callTool('write_file', { project_id: PROJECT, path: 'new.md', content: 'Hello' })
   const [call] = calls
@@ -308,6 +356,32 @@ Deno.test('write_file without base_version sends a create', async () => {
   // With no mutation_id, the tool makes one up, so a retry by the client is a new change.
   assertMatch(String(mutation_id), UUID)
   assertEquals(rest, { project_id: PROJECT, changes: [{ op: 'put', path: 'new.md', content: 'Hello' }] })
+})
+
+Deno.test('write_file and save_files say which saved notes will not render, and nothing when none was saved', async () => {
+  const saved = { save_files: { data: { status: 'saved', changes: [] }, error: null } }
+  const written = await callTool('write_file', { project_id: PROJECT, path: 'plan.mdx', content: 'Set {x here.\n' }, saved)
+  assert(!written.result.isError, JSON.stringify(written.result))
+  // Saved exactly as sent.
+  const [call] = written.calls
+  assert('rpc' in call)
+  assertEquals((call.args as { changes: unknown[] }).changes, [{ op: 'put', path: 'plan.mdx', content: 'Set {x here.\n' }])
+  const one = written.result.structuredContent as { status: string; syntax_errors: { path: string; message: string }[] }
+  assertEquals([one.status, one.syntax_errors.length, one.syntax_errors[0].path], ['saved', 1, 'plan.mdx'])
+  assertMatch((written.result.content[1] as { text: string }).text, /^Saved, but plan\.mdx will not render\. Invalid MDX: /)
+
+  const changes = [
+    { op: 'put', path: 'fine.mdx', content: 'Under \\<5ms.\n' },
+    { op: 'put', path: 'plain.md', content: 'Set {x here.\n' },
+    { op: 'put', path: 'open.mdx', content: 'Some <b>bold\n' },
+    { op: 'mkdir', path: 'notes' },
+  ]
+  const several = await callTool('save_files', { project_id: PROJECT, changes }, saved)
+  assertEquals((several.result.structuredContent as { syntax_errors: { path: string }[] }).syntax_errors.map(({ path }) => path), ['open.mdx'])
+  const fine = await callTool('save_files', { project_id: PROJECT, changes: changes.slice(0, 2) }, saved)
+  assertEquals([fine.result.content.length, fine.result.structuredContent], [1, { status: 'saved', changes: [] }])
+  const refused = await callTool('save_files', { project_id: PROJECT, changes }, { save_files: { data: { status: 'conflict', conflicts: [] }, error: null } })
+  assertEquals([refused.result.content.length, refused.result.structuredContent], [1, { status: 'conflict', conflicts: [] }])
 })
 
 Deno.test('share_project with role null removes the member', async () => {
@@ -413,6 +487,10 @@ Deno.test('invalid input is rejected before any Supabase call', async () => {
     ['share_project', { project_id: PROJECT, member_id: MEMBER, role: 'owner' }],
     ['create_project_category', { name: '   ' }],
     ['rename_project_category', { category_id: MUTATION, name: 'x'.repeat(161) }],
+    ['create_project_category', { name: 'Shorts', parent_id: 'Videos' }],
+    // A move says where to, so a call that forgot the parent never puts a category at the top.
+    ['move_project_category', { category_id: MUTATION }],
+    ['move_project_category', { category_id: MUTATION, parent_id: 'not-a-uuid' }],
     ['set_project_category_archived', { category_id: 'not-a-uuid', archived: true }],
     ['set_project_category_membership', { category_id: MUTATION, project_id: PROJECT, included: 'true' }],
     ['set_project_categories', { project_id: PROJECT, category_ids: ['not-a-uuid'] }],

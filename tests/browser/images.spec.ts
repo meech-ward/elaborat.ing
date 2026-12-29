@@ -2,7 +2,7 @@ import AxeBuilder from "./axe.ts"
 import { expect, test, type Page } from "./fixtures.ts"
 import { fakeSupabase, person, signedIn } from "./fake-supabase.ts"
 import { APP_URL } from "./urls.ts"
-import { recordFrameMessages } from "./rendered-support.ts"
+import { press, recordFrameMessages } from "./rendered-support.ts"
 import { inspectImage } from "../../src/features/images/format.ts"
 
 // Real file input and frame context-menu gestures. The signed-out project
@@ -74,6 +74,32 @@ test("upload inserts a portable reference, Undo and Redo work, and Save and relo
   await expect(lines(page)).toContainText("After paragraph.")
 })
 
+test("a note's pictures stay while its source, being typed in Split, does not parse for a moment", async ({ page, appErrors }) => {
+  appErrors.expect("Invalid MDX")
+  await openNote(page)
+  await upload(page, "A red pixel")
+  await page.getByRole("button", { name: "Split", exact: true }).click()
+  await expect(lines(page)).toBeVisible()
+  // Every change in the frame that leaves the picture without its pixels.
+  await frame(page).locator("body").evaluate((body) => {
+    const seen = { missing: 0 }
+    Object.assign(window, { seen })
+    new MutationObserver(() => {
+      if (!body.querySelector('img[alt="A red pixel"][src^="data:"]')) seen.missing++
+    }).observe(body, { attributes: true, childList: true, subtree: true })
+  })
+  await lines(page).locator(".view-line").filter({ hasText: "After" }).click()
+  await press(page, "End")
+  await page.keyboard.type(" <")
+  await expect(page.getByRole("alert").filter({ hasText: "Render error: Invalid MDX" })).toBeVisible()
+  await page.waitForTimeout(500)
+  await page.keyboard.press("Backspace")
+  await page.keyboard.type("done")
+  await expect(frame(page).locator("p").filter({ hasText: "After paragraph. done" })).toBeVisible()
+  await page.waitForTimeout(500)
+  expect(await frame(page).locator("body").evaluate(() => (window as unknown as { seen: { missing: number } }).seen.missing)).toBe(0)
+})
+
 test("an embedded image keeps original screenshot detail before opening, after closing, and after reload", async ({page}) => {
   const original = await page.evaluate(() => {
     const canvas = document.createElement('canvas')
@@ -134,7 +160,6 @@ test("Cancel keeps the note unchanged and a saved project image can be reused wi
 test("the image picker is accessible on a phone and Decorative produces an empty alt", async ({ page }) => {
   await openNote(page)
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.getByRole("navigation", { name: "Workspace files" }).getByRole("button", { name: "pictures.mdx", exact: true }).click()
   const dialog = await picker(page)
   await dialog.getByLabel("Upload images", { exact: true }).setInputFiles(file)
   const decorative = dialog.getByRole("checkbox", { name: "Decorative image", exact: true })

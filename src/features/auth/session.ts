@@ -17,7 +17,7 @@ export interface AuthClientLike {
     getSession(): Promise<{ data: { session: Session | null }; error?: { status?: number } | null }>
     getUser(): Promise<{ data: { user: User | null }; error?: { status?: number } | null }>
     onAuthStateChange(callback: (event: AuthChangeEvent, session: Session | null) => void): { data: { subscription: { unsubscribe(): void } } }
-    signOut(): Promise<{ error: { message: string } | null }>
+    signOut(options: { scope: "local" }): Promise<{ error: { message: string } | null }>
   }
 }
 
@@ -121,11 +121,14 @@ export class AuthController {
     this.setState(user ? { status: "ready", user, email: user.email ?? null } : { status: "signed-out" })
   }
 
-  /** Sign out and discard any load still in flight. Never throws; the page signs out even if the server call fails. */
+  /**
+   * Sign out on this device and discard any load still in flight; other devices stay signed in (Settings > Account signs
+   * those out). Never throws; the page signs out even if the server call fails.
+   */
   async signOut(): Promise<void> {
     this.generation += 1
     try {
-      await this.client.auth.signOut()
+      await this.client.auth.signOut({ scope: "local" })
     } catch {
       // The local session is cleared either way.
     }

@@ -1,12 +1,14 @@
 import { expect, test } from "bun:test";
 import { AddMarkStep, RemoveMarkStep, ReplaceStep, Transform } from "prosemirror-transform";
-import { Slice, Fragment } from "prosemirror-model";
+import { Slice, Fragment, type Mark, type Node as PMNode } from "prosemirror-model";
 import { fluidSchema } from "./fluidSchema";
 import { codeFenceFromParagraph, projectFluidSource, prepareFluidTransaction } from "./fluidProjection";
 import { applySourcePatches } from "../document";
 import {
   fluidPositionForSourceOffset,
+  fluidSelectionForSourceOffset,
   fluidSourceOffsetForPosition,
+  fluidSourceSelection,
 } from "./fluidProjection";
 import {
   EditorState,
@@ -20,8 +22,9 @@ import {
   sinkListItem,
   wrapInList,
 } from "prosemirror-schema-list";
-import { emptyListBackspace, keepingEmptyParagraphs, quoteStartEnter } from "./fluidCommands";
-import { baseKeymap, splitBlock } from "prosemirror-commands";
+import { awaitsText, emptyListBackspace, keepingEmptyParagraphs, quoteStartEnter } from "./fluidCommands";
+import { changeTo } from "./nearestForm";
+import { baseKeymap, setBlockType, splitBlock, toggleMark } from "prosemirror-commands";
 
 const guard = "export const preserved = 7;\n\n{/* keep  this comment */}\n\n";
 const tail = "\n\n<Counter initial={preserved} />\n\nUntouched tail.";
@@ -35,6 +38,10 @@ const replace = (from: number, to: number, text: string) =>
       0,
     ),
   ).toJSON();
+const insert = (at: number, text: string) => replace(at, at, text);
+/** Text typed at `at`, with the formatting the editor gives it there. */
+const typed = ({ doc }: { doc: PMNode }, at: number, text: string) =>
+  new ReplaceStep(at, at, new Slice(Fragment.from(fluidSchema.text(text, doc.resolve(at).marks())), 0, 0)).toJSON();
 async function edit(text: string, steps: readonly unknown[]) {
   const projection = await projectFluidSource(text, "mdx");
   return prepareFluidTransaction(
@@ -43,6 +50,33 @@ async function edit(text: string, steps: readonly unknown[]) {
     steps,
   );
 }
+
+test.each([
+  ["", 1, "import taxes are high", " import taxes are high"],
+  ["", 1, "export it", " export it"],
+  ["One.\n\ntaxes\n\nTwo.\n", 7, "import ", "One.\n\n import taxes\n\nTwo.\n"],
+  ["- a\n", 4, " import b", "- a import b\n"],
+])("a paragraph of an MDX note can start with import or export: %p at %p, %p", async (text, at, words, result) => {
+  let projection = await projectFluidSource(text, "mdx");
+  for (const character of words) projection = (await prepareFluidTransaction({ text: projection.text, format: "mdx", revision: 0 }, projection, [insert(at++, character)])).projection;
+  expect(projection.text).toBe(result);
+  // Written again as another block and back, it has one space still.
+  const { heading, paragraph } = fluidSchema.nodes;
+  for (const type of [heading, paragraph, heading, paragraph]) {
+    const state = EditorState.create({ doc: projection.doc });
+    let steps: unknown[] = [];
+    setBlockType(type)(state.apply(state.tr.setSelection(TextSelection.create(state.doc, Math.min(at, state.doc.content.size)))), (tr) => (steps = tr.steps.map((step) => step.toJSON())));
+    if (steps.length) projection = (await prepareFluidTransaction({ text: projection.text, format: "mdx", revision: 0 }, projection, steps)).projection;
+  }
+  expect(projection.text).toBe(result);
+});
+
+test("a link's address is written plainly where it can be", async () => {
+  for (const [href, written] of [["https://a.com/b_c?d=1#e", "https://a.com/b_c?d=1#e"], ["https://a.com/b_(c)", "<https://a.com/b_(c)>"], ["images/my cat.png", "<images/my cat.png>"], ["https://a.com/?a&copy", "<https://a.com/?a&copy>"]]) {
+    const next = await edit("See this", [new AddMarkStep(5, 9, fluidSchema.marks.link.create({ href })).toJSON()]);
+    expect(next.text).toBe(`See [this](${written})`);
+  }
+});
 
 test("ordinary typing retains intermediate trailing spaces and following letters", async () => {
   let projection = await projectFluidSource("", "mdx");
@@ -93,25 +127,243 @@ test("decoded escapes/entities remain source-mapped and unrelated MDX stays exac
 });
 
 for (const format of ["md", "mdx"] as const) {
-  test(`bracketed autolinks protect only the prose without source positions in ${format}`, async () => {
+  test(`an address in brackets keeps its place in the source, so all of its paragraph can be edited, in ${format}`, async () => {
     const url = "https://example.com/page";
-    const quote = `[Review here: ${url}]`;
-    const bold = `**${url}**`;
-    const text = `> ${quote}\n\n[See ${bold} here]\n\nOrdinary ${url}\n`;
+    const text = `> [Review here: ${url}]\n\n[See **${url}** here]\n\nOrdinary ${url}\n`;
     const projection = await projectFluidSource(text, format);
+    expect(projection.islands).toEqual([]);
+    expect(projection.doc.textBetween(0, projection.doc.content.size, "\n")).toBe(`[Review here: ${url}]\n[See ${url} here]\nOrdinary ${url}`);
+    for (const word of ["Review", "here]", "page]", "page** here"]) {
+      const pos = fluidPositionForSourceOffset(projection, text.indexOf(word))!;
+      const next = await prepareFluidTransaction({ text, format, revision: 0 }, projection, [typed(projection, pos, "x")]);
+      expect(next.text).toBe(text.replace(word, `x${word}`));
+    }
+  });
 
-    expect(projection.doc.child(0).type.name).toBe("blockquote");
-    expect(projection.doc.child(0).firstChild!.type.name).toBe("object");
-    expect(projection.doc.child(1).textContent).toBe("[See  here]");
-    expect(projection.islands.map(({ from, to, inline }) => [text.slice(from, to), inline]))
-      .toEqual([[quote, false], [bold, true]]);
-    expect(projection.doc.child(2).lastChild!.marks[0].attrs.href).toBe(url);
+  // Each key is one edit, as at a person's pace.
+  test(`punctuation is written as it is typed, and escaped only where Markdown would read it, in ${format}`, async () => {
+    const keys = async (text: string, words: string, at?: (doc: PMNode) => number) => {
+      let projection = await projectFluidSource(text, format);
+      let pos = at ? at(projection.doc) : TextSelection.atEnd(projection.doc).from;
+      for (const key of words) {
+        const next = await prepareFluidTransaction({ text, format, revision: 0 }, projection, [typed(projection, pos++, key)]);
+        expect(next.nearest).toBeNull();
+        ({ text, projection } = next);
+      }
+      return text;
+    };
+    for (const words of [" a well-known R&D note!", " 2 + 2 = 4, 5 * 3 > 9", " C# and #tag, ~5 | snake_case", " [x] and [ ] and !", " - dash", " 1. one"])
+      expect(await keys("Go\n", words)).toBe(`Go${words}\n`);
+    for (const [text, words, written] of [
+      ["Go\n", " _so_ *so*", "Go _so\\_ *so\\*\n"],
+      ["Go\n", " &amp; <b", "Go &amp;amp; \\<b\n"],
+      ["## C\n", " #", "## C \\#\n"],
+    ])
+      expect(await keys(text, words)).toBe(written);
+    const start = () => 1;
+    expect(await keys("x\n", "-", start)).toBe("-x\n");
+    expect(await keys("x\n", "- ", start)).toBe("\\- x\n");
+    expect(await keys("[a](b)\n", "!", start)).toBe("\\![a](b)\n");
+    // A mark alone on its line is a list's or a heading's; with a letter right after it, it is text.
+    for (const [line, words, written] of [
+      ["\\+", "1 or 2", "+1 or 2"], ["\\-", "5", "-5"], ["\\#", "tag", "#tag"], ["\\##", "x", "##x"], ["1\\.", "5", "1.5"], ["2\\)", "a", "2)a"],
+      ["- \\+", "1", "- +1"], ["> \\#", "a", "> #a"], ["\\+", " 1", "\\+ 1"], ["\\#", " a", "\\# a"], ["Go\n\\-", "-", "Go\n-\\-"], ["\\--", "-", "\\---"],
+    ])
+      expect(await keys(`${line}\n`, words)).toBe(`${written}\n`);
+  });
 
-    const pos = fluidPositionForSourceOffset(projection, text.indexOf("here]"))!;
-    const next = await prepareFluidTransaction({ text, format, revision: 0 }, projection, [
-      replace(pos, pos + 4, "there"),
-    ]);
-    expect(next.text).toBe(text.replace(" here]", " there]"));
+  test(`text that reads as something else in its new place is escaped there, in ${format}`, async () => {
+    const edited = async (text: string, change: (tr: Transform, doc: PMNode) => Transform) => {
+      const projection = await projectFluidSource(text, format);
+      const tr = change(new Transform(projection.doc), projection.doc);
+      const next = await prepareFluidTransaction({ text, format, revision: 0 }, projection, tr.steps.map((step) => step.toJSON()));
+      expect(next.projection.doc.eq(tr.doc)).toBe(true);
+      return next.text;
+    };
+    const { bullet_list, list_item } = fluidSchema.nodes;
+    expect(await edited("[ ] milk\n", (tr, doc) => tr.wrap(doc.resolve(1).blockRange()!, [{ type: bullet_list }, { type: list_item }]))).toBe("- \\[ \\] milk\n");
+    for (const mark of ["- ", "> ", "+ ", "* ", "# ", "1. "]) {
+      const escaped = mark.replace(/[-+*>#.]/, "\\$&");
+      expect(await edited(`5 ${mark}2 **b**\n`, (tr) => tr.split(3))).toBe(`5 \n\n${escaped}2 **b**\n`);
+    }
+  });
+
+  // The parser reads half of the emoji there, which is no punctuation to it.
+  test(`an emoji beside bold text that ends or starts in punctuation is accepted in ${format}`, async () => {
+    for (const [text, at, written] of [
+      ["**Big news!** ok\n", 10, "**Big news!**&#127881; ok\n"],
+      ["Go **!now**\n", 4, "Go &#127881;**!now**\n"],
+      ["*wow*\n", 4, "*wow*🎉\n"],
+    ] as const) {
+      const projection = await projectFluidSource(text, format);
+      const tr = new Transform(projection.doc).insert(at, fluidSchema.text("🎉"));
+      const next = await prepareFluidTransaction({ text, format, revision: 0 }, projection, tr.steps.map((step) => step.toJSON()));
+      expect(next.text).toBe(written);
+      expect(next.projection.doc.eq(tr.doc)).toBe(true);
+    }
+  });
+
+  test(`the empty line under a table, code or text that ends the note becomes a heading or a list in ${format}`, async () => {
+    const { bullet_list, heading } = fluidSchema.nodes;
+    for (const block of ["| a | b |\n| --- | --- |\n| c | d |", "```js\nx\n```", "Text"])
+      for (const blank of ["\n\n", "\n\n\n", "\n\n\n\n"])
+        for (const [command, marker] of [[setBlockType(heading, { level: 2 }), "## "], [wrapInList(bullet_list), "- "]] as const) {
+          const text = block + blank;
+          const projection = await projectFluidSource(text, format);
+          const state = EditorState.create({ doc: projection.doc, selection: TextSelection.atEnd(projection.doc) });
+          let tr!: Transaction;
+          command(state, (made) => { tr = made; });
+          const next = await prepareFluidTransaction({ text, format, revision: 0 }, projection, tr.steps.map((step) => step.toJSON()));
+          expect(next.projection.doc.eq(tr.doc)).toBe(true);
+          // An empty line takes two line breaks, and one more is the note's last.
+          expect(next.text).toBe(`${block}${"\n".repeat(blank.length - (blank.length % 2))}${marker}${"\n".repeat(blank.length % 2)}`);
+        }
+  });
+
+  // Bold and the others as the toolbar makes them. In what is selected, "/" is
+  // a line break the note has a mark for and "@" an image.
+  for (const [text, selected, written] of [
+    ["a\\\nb c\n", "a/b", { strong: "**a\\\nb** c\n", em: "*a\\\nb* c\n", strike: "~~a\\\nb~~ c\n", code: "`a`\\\n`b` c\n" }],
+    ["- a  \n  b\n", "a/b", { strong: "- **a\\\n  b**\n" }],
+    // Code is on one line; the others keep the lines, and what a list or a quote has before them.
+    ["One\ntwo x\n", "One\ntwo", { strong: "**One\ntwo** x\n", code: "`One two` x\n" }],
+    ["- One\n  two x\n", "One\ntwo", { em: "- *One\n  two* x\n", code: "- `One two` x\n" }],
+    ["> One\n> two x\n", "One\ntwo", { strike: "> ~~One\n> two~~ x\n", code: "> `One two` x\n" }],
+    ["> One\ntwo x\n", "One\ntwo", { strong: "> **One\ntwo** x\n" }],
+    // An address that is a link by itself, written out where it cannot stay one.
+    ["See www.a.com now\n", "www.a.com", { strong: "See **[www.a.com](http://www.a.com)** now\n", code: "See `www.a.com` now\n" }],
+    ["See www.a.com now\n", "www", { em: "See [*www*.a.com](http://www.a.com) now\n", code: "See `www`[.a.com](http://www.a.com) now\n" }],
+    ["me@a.com ok\n", "me@a.com", { strike: "~~[me@a.com](mailto:me@a.com)~~ ok\n", code: "`me@a.com` ok\n" }],
+    ["See [our site](https://a.com) now\n", "See our", { code: "`See our`[ site](https://a.com) now\n" }],
+    // Beside bold text that a letter follows.
+    ["a **b**c\n", "a b", { em: "*a **b***c\n", strike: "~~a **b**~~&#99;\n" }],
+    // An image keeps its source; code holds none.
+    ["a ![i](i.png) b\n", "a @ b", { strong: "**a ![i](i.png) b**\n", code: "`a `![i](i.png)` b`\n" }],
+    ["a ![i](i.png) b\n", "@", { em: "a *![i](i.png)* b\n", code: "a ![i](i.png) b\n" }],
+    ["**a ![i](i.png) b**\n", "a @ b", { strong: "a ![i](i.png) b\n" }],
+    ["- one ![i](i.png)\n  two\n", "one @\ntwo", { strong: "- **one ![i](i.png)\n  two**\n" }],
+  ] as Array<[string, string, Partial<Record<"strong" | "em" | "strike" | "code", string>>]>)
+    for (const [mark, source] of Object.entries(written))
+      test(`${mark} over ${JSON.stringify(selected)} in ${JSON.stringify(text)} is written, in ${format}`, async () => {
+        const projection = await projectFluidSource(text, format);
+        let shown = "";
+        const at: number[] = [];
+        projection.doc.descendants((node, pos) => {
+          const characters = node.text ?? (node.type.name === "hard_break" ? "/" : node.isInline ? "@" : "");
+          for (let i = 0; i < characters.length; i++) at.push(pos + i);
+          shown += characters;
+        });
+        const from = shown.indexOf(selected);
+        const state = EditorState.create({ doc: projection.doc, selection: TextSelection.create(projection.doc, at[from], at[from + selected.length - 1] + 1) });
+        let tr!: Transaction;
+        expect(toggleMark(fluidSchema.marks[mark])(state, (made) => { tr = made; })).toBe(true);
+        const next = await prepareFluidTransaction({ text, format, revision: 0 }, projection, tr.steps.map((step) => step.toJSON()));
+        expect(next.text).toBe(source);
+        // The same text shows, and what is written reads back as it is.
+        expect(next.projection.doc.textContent).toBe(mark === "code" ? projection.doc.textContent.replace("\n", " ") : projection.doc.textContent);
+        expect((await projectFluidSource(next.text, format)).doc.eq(next.projection.doc)).toBe(true);
+      });
+
+  test(`a line break in a link's text leaves one link, in ${format}`, async () => {
+    const text = "See [**one** two](https://a.com) x\n";
+    const projection = await projectFluidSource(text, format);
+    const at = fluidPositionForSourceOffset(projection, text.indexOf("two"))!;
+    const tr = new Transform(projection.doc).insert(at, fluidSchema.nodes.hard_break.create());
+    const next = await prepareFluidTransaction({ text, format, revision: 0 }, projection, tr.steps.map((step) => step.toJSON()));
+    expect(next.text).toBe("See [**one** \\\ntwo](https://a.com) x\n");
+    expect(next.projection.doc.eq(tr.doc)).toBe(true);
+  });
+
+  test(`a paragraph with a line break becomes a heading on one line, in ${format}`, async () => {
+    const text = "One\\\n**two**\n\nMore.\n";
+    const projection = await projectFluidSource(text, format);
+    const tr = new Transform(projection.doc).setBlockType(1, undefined, fluidSchema.nodes.heading, { level: 2 });
+    const next = await prepareFluidTransaction({ text, format, revision: 0 }, projection, tr.steps.map((step) => step.toJSON()));
+    expect(next.text).toBe("## One **two**\n\nMore.\n");
+  });
+
+  test(`text typed right before formatted text on a wrapped line leaves the lines as they are, in ${format}`, async () => {
+    for (const [text, before, written] of [
+      ["- one\n    two **bold** x\n", "bold", "- one\n    two x**bold** x\n"],
+      ["> one\n> two `code` x\n", "code", "> one\n> two x`code` x\n"],
+    ]) {
+      const projection = await projectFluidSource(text, format);
+      const at = fluidPositionForSourceOffset(projection, text.indexOf(before))!;
+      const next = await prepareFluidTransaction({ text, format, revision: 0 }, projection, [new ReplaceStep(at, at, new Slice(Fragment.from(fluidSchema.text("x")), 0, 0)).toJSON()]);
+      expect(next.text).toBe(written);
+    }
+  });
+
+  // Markdown makes a link of an address by itself and has no escapes in it.
+  // Each key is one edit, as at a person's pace; `address` is what is typed and what the source then holds.
+  for (const [address, href, note = "Go.\n", written = address] of [
+    ["https://my-site.com/a_b?c=1&d=2#e", "https://my-site.com/a_b?c=1&d=2#e"],
+    ["http://localhost:3000/~me", "http://localhost:3000/~me"],
+    ["www.example.com/a*b", "http://www.example.com/a*b"],
+    ["me@example.com", "mailto:me@example.com"],
+    ["https://example.com/a_b", "https://example.com/a_b", "- one\n- two **Go.** three\n"],
+    ["<https://example.com>", "https://example.com", "Go.\n", "\\<https://example.com&gt;"],
+    ["my_host.b_c https://a_b/c_d", null],
+  ] as Array<[string, string | null, string?, string?]>)
+    test(`every key of ${address} is written, in ${format}${note === "Go.\n" ? "" : ", in bold in a list"}`, async () => {
+      let text = note, projection = await projectFluidSource(text, format);
+      let caret = fluidPositionForSourceOffset(projection, text.indexOf("Go.") + 3)!;
+      for (const key of ` ${address}`) {
+        const next = await prepareFluidTransaction({ text, format, revision: 0 }, projection, [typed(projection, caret, key)]);
+        // The caret stays right after the key, also when the editor takes the link.
+        expect(next.nearest?.(caret + 1) ?? caret + 1).toBe(caret + 1);
+        ({ text, projection } = next);
+        caret++;
+      }
+      expect(text).toBe(note.replace("Go.", `Go. ${written}`));
+      const links: unknown[] = [];
+      projection.doc.descendants((node) => void node.marks.forEach((mark) => mark.type.name === "link" && links.push(mark.attrs.href)));
+      expect(links).toEqual(href ? [href] : []);
+    });
+
+  test(`an address edited in its middle, or cut short, takes its link along, in ${format}`, async () => {
+    const text = "Go to https://example.com/page now.\n";
+    const projection = await projectFluidSource(text, format);
+    const at = 1 + "Go to https://example".length;
+    const more = await prepareFluidTransaction({ text, format, revision: 0 }, projection, [insert(at, "-2")]);
+    expect(more.text).toBe("Go to https://example-2.com/page now.\n");
+    expect(more.projection.doc.child(0).child(1).marks[0].attrs.href).toBe("https://example-2.com/page");
+    const none = await prepareFluidTransaction({ text, format, revision: 0 }, projection, [new ReplaceStep(at - 7, at + 9, Slice.empty).toJSON()]);
+    expect(none.text).toBe("Go to https:// now.\n");
+    expect(none.projection.doc.child(0).childCount).toBe(1);
+    // A link with words of its own keeps where it goes.
+    const named = await projectFluidSource("[https://example.com](https://example.org)\n", format);
+    const kept = await prepareFluidTransaction({ text: named.text, format, revision: 0 }, named, [typed(named, 9, "x")]);
+    expect(kept.text).toBe("[https://xexample.com](https://example.org)\n");
+  });
+
+  // What stands around an address decides how it is written; the note always shows what was typed.
+  for (const [where, note] of [
+    ["bold text", "Go **now Go.** there\n"],
+    ["a link's text", "[Go. on](https://example.org) there\n"],
+    ["open brackets", "[Go. on] there\n"],
+    ["front of bold text", "Go.**bold** there\n"],
+    ["front of a link", "Go.[a link](https://example.org) there\n"],
+  ] as const)
+    test(`an address with marks in it, typed or pasted in ${where}, is written, in ${format}`, async () => {
+      const words = " https://example.com/_a_";
+      for (const parts of [[words], [...words]]) {
+        let text: string = note, projection = await projectFluidSource(text, format);
+        const shown = projection.doc.textContent;
+        let caret = 1 + shown.indexOf("Go.") + 3;
+        for (const part of parts) {
+          ({ text, projection } = await prepareFluidTransaction({ text, format, revision: 0 }, projection, [typed(projection, caret, part)]));
+          caret += part.length;
+        }
+        expect(projection.doc.textContent).toBe(shown.replace("Go.", `Go.${words}`));
+      }
+    });
+
+  test(`pasted text with addresses is written whole, in ${format}`, async () => {
+    const pasted = " See https://my-site.com/a_b?c=1&d=2 (or www.example.com/x*y), or write to first_last@example.com.";
+    const next = await prepareFluidTransaction({ text: "Go.\n", format, revision: 0 }, await projectFluidSource("Go.\n", format), [insert(4, pasted)]);
+    expect(next.projection.doc.textContent).toBe(`Go.${pasted}`);
+    expect(next.text).toContain("https://my-site.com/a_b?c=1&d=2 (or www.example.com/x*y)");
   });
 }
 
@@ -255,10 +507,14 @@ test("stable islands preserve ESM and literal control slots without treating inl
   expect(next.projection.islands.map((island) => island.id)).toEqual(
     projection.islands.map((island) => island.id),
   );
+  // Text over a selection with the counter in it takes its place, and nothing else goes.
+  const over = await prepareFluidTransaction({ text, revision: 0, format: "mdx" }, projection, [replace(3, 10, "low")]);
+  expect(over.text).toBe(text.replace("Before <Counter initial={2} /> after.", "Below" + "after."));
+  expect(over.projection.islands.map((island) => island.id)).toEqual([projection.islands[1].id]);
+  // An island that is not the note's own never gets in.
+  const forged = new ReplaceStep(8, 9, new Slice(Fragment.from(fluidSchema.nodes.inline_object.create({ id: "forged" })), 0, 0));
   await expect(
-    prepareFluidTransaction({ text, revision: 0, format: "mdx" }, projection, [
-      replace(3, 10, "bad"),
-    ]),
+    prepareFluidTransaction({ text, revision: 0, format: "mdx" }, projection, [forged.toJSON()]),
   ).rejects.toThrow(/protected/);
 });
 
@@ -533,7 +789,7 @@ test("partial-bold cross-item replacement keeps an unrelated fenced item exactly
   }
 });
 
-test("crossing, deleting or marking a fenced island is still refused", async () => {
+test("a fenced island goes with a selection across it, or alone, and is never marked", async () => {
   const text = "1. Alpha omega.\n2. __second__ tail.\n3. Keeper\n   ```sql\n   SELECT 1\n   ```\n\nTail.";
   const projection = await projectFluidSource(text, "mdx");
   const before = projection.doc.toJSON();
@@ -544,17 +800,15 @@ test("crossing, deleting or marking a fenced island is still refused", async () 
     doc: projection.doc,
     selection: TextSelection.create(projection.doc, from, to),
   }).tr.insertText("X");
-  for (const steps of [
-    crossing.steps.map((step) => step.toJSON()),
-    [replace(island.pos, island.end, "")],
-    [new AddMarkStep(from, to, fluidSchema.marks.strong.create()).toJSON()],
-  ]) {
-    await expect(
-      prepareFluidTransaction({ text, revision: 0, format: "mdx" }, projection, steps),
-    ).rejects.toThrow(/protected object/);
-    expect(projection.text).toBe(text);
-    expect(projection.doc.toJSON()).toEqual(before);
-  }
+  const written = async (steps: unknown[]) =>
+    (await prepareFluidTransaction({ text, revision: 0, format: "mdx" }, projection, steps)).text;
+  expect(await written(crossing.steps.map((step) => step.toJSON()))).toBe("1. AlpXil.");
+  expect(await written([replace(island.pos, island.end, "")])).toBe("1. Alpha omega.\n2. __second__ tail.\n3. Keeper\n\nTail.");
+  await expect(
+    written([new AddMarkStep(from, to, fluidSchema.marks.strong.create()).toJSON()]),
+  ).rejects.toThrow(/protected object/);
+  expect(projection.text).toBe(text);
+  expect(projection.doc.toJSON()).toEqual(before);
 });
 
 test("quote prose stays editable beside a fenced code sibling", async () => {
@@ -866,6 +1120,78 @@ test("bold or italics added up to the space before a word, or taken off a word i
   expect(await format("one (two)three", "(two)", "three", AddMarkStep)).toEqual({ text: "one **(two)**&#116;hree", nearest: false });
 });
 
+test("punctuation typed at the edge of bold or italics that touch a letter is written, with that letter as a reference", async () => {
+  /** Type `typed` in the text with `inside`'s formatting, at its end or its start. */
+  const type = async (text: string, inside: string, side: "end" | "start", typed: string) => {
+    const { doc } = await projectFluidSource(text, "mdx");
+    const tr = new Transform(doc);
+    doc.descendants((node, pos) => {
+      if (node.text === inside) tr.insert(side === "end" ? pos + node.nodeSize : pos, fluidSchema.text(typed, node.marks));
+    });
+    expect(tr.steps).toHaveLength(1);
+    const next = await edit(text, tr.steps.map((step) => step.toJSON()));
+    if (next.nearest === null) expect((await projectFluidSource(next.text, "mdx")).doc.eq(tr.doc)).toBe(true);
+    return next.text;
+  };
+  const text = "Some **bold words**here.";
+  expect(await type(text, "bold words", "end", "?")).toBe("Some **bold words?**&#104;ere.");
+  expect(await type(text, "bold words", "end", ",")).toBe("Some **bold words,**&#104;ere.");
+  expect(await type(text, "bold words", "end", ")")).toBe("Some **bold words)**&#104;ere.");
+  // A letter needs no help, and a space goes outside the bold.
+  expect(await type(text, "bold words", "end", "s")).toBe("Some **bold wordss**here.");
+  expect(await type(text, "bold words", "end", " ")).toBe("Some **bold words** here.");
+  // Text typed after it goes on as before.
+  expect(await type("Some **bold words?**&#104;ere.", "bold words?", "end", ",")).toBe("Some **bold words?,**&#104;ere.");
+  expect(await type("*it*1", "it", "end", "?")).toBe("*it?*&#49;");
+  expect(await type("- Some ~~old~~here", "old", "end", "?")).toBe("- Some ~~old?~~&#104;ere");
+  expect(await type("Some **bold *in***here.", "in", "end", "?")).toBe("Some **bold *in?***&#104;ere.");
+  expect(await type("Pre**bold**", "bold", "start", "(")).toBe("Pr&#101;**(bold**");
+});
+
+test("text typed right after bold or italics that end in punctuation or a space, and a space typed first in bold, are written", async () => {
+  const { strong, em } = fluidSchema.marks;
+  const type = async (text: string, typed: string, marks: Mark[] = []) => {
+    const { doc } = await projectFluidSource(text, "mdx");
+    const next = await edit(text, new Transform(doc).insert(doc.content.size - 1, fluidSchema.text(typed, marks)).steps.map((step) => step.toJSON()));
+    return { text: next.text, nearest: next.nearest !== null };
+  };
+  expect(await type("Hi. **bold?**", "p")).toEqual({ text: "Hi. **bold?**&#112;", nearest: false });
+  expect(await type("Hi. *(it)*", "plain")).toEqual({ text: "Hi. *(it)*&#112;lain", nearest: false });
+  // The space goes outside the bold.
+  expect(await type("Hi. **bold&#32;**", "p")).toEqual({ text: "Hi. **bold** p", nearest: true });
+  expect(await type("Hello", " bold", [strong.create()])).toEqual({ text: "Hello **bold**", nearest: true });
+  expect(await type("Hello", " it", [em.create()])).toEqual({ text: "Hello *it*", nearest: true });
+});
+
+test("bold inside italics is written inside them, and bold italic text typed a letter at a time is one span", async () => {
+  const { strong, em } = fluidSchema.marks;
+  const add = async (text: string, words: string) => {
+    const shown = (await projectFluidSource(text, "mdx")).doc.textContent;
+    const from = 1 + shown.indexOf(words);
+    return (await edit(text, [new AddMarkStep(from, from + words.length, strong.create()).toJSON()])).text;
+  };
+  expect(await add("*Hello there you*", "there")).toBe("*Hello **there** you*");
+  expect(await add("*Hello there you*", "ell")).toBe("*H**ell**o there you*");
+  let text = "Hello";
+  for (const [index, letter] of [..."abc"].entries())
+    text = (await edit(text, [new ReplaceStep(1 + index, 1 + index, new Slice(Fragment.from(fluidSchema.text(letter, [em.create(), strong.create()])), 0, 0)).toJSON()])).text;
+  expect(text).toBe("***abc***Hello");
+});
+
+test("a list typed under one of its kind in a quote stays a list of its own", async () => {
+  const typed = async (text: string, list: "bullet_list" | "ordered_list") => {
+    const { doc } = await projectFluidSource(text, "mdx");
+    const item = fluidSchema.nodes.list_item.create(null, fluidSchema.nodes.paragraph.create(null, fluidSchema.text("two")));
+    const quote = doc.firstChild!;
+    const next = doc.copy(Fragment.from(quote.copy(quote.content.replaceChild(1, fluidSchema.nodes[list].create(null, item)))));
+    return (await edit(text, changeTo(doc, next).steps.map((step) => step.toJSON()))).text;
+  };
+  expect(await typed("> - one\n>\n> x", "bullet_list")).toBe("> - one\n> \n> * two");
+  expect(await typed("> 1. one\n>\n> x", "ordered_list")).toBe("> 1. one\n> \n> 1) two");
+  // The list after it keeps its marker.
+  expect(await typed("> - one\n>\n> x\n>\n> + three", "bullet_list")).toBe("> - one\n> \n> * two\n> \n> + three");
+});
+
 test("Enter right before a space splits there, and the new paragraph or heading starts with the next word", async () => {
   const enter = async (text: string, offset: number) => {
     const projection = await projectFluidSource(text, "mdx");
@@ -895,6 +1221,20 @@ test("Enter right before a space splits there, and the new paragraph or heading 
   expect(await enter("A `b c` d", "A `b".length)).toMatchObject({ text: "A `b`\n\n` c` d", nearest: false });
 });
 
+test("a list in a quote has one blank line under it, however often the quote is written again", async () => {
+  for (const under of ["last", "# T", "```js\nlet a\n```", "| a | b |\n| - | - |\n| 1 | 2 |"]) {
+    const quoted = (...more: string[]) => `${["p", "- a\n  - b\n- c", under, ...more].join("\n\n").replace(/^/gm, "> ")}\n\nAfter\n`;
+    let text = quoted();
+    for (const typed of [["one"], ["one", "two"]]) {
+      const { doc } = await projectFluidSource(text, "mdx");
+      const line = fluidSchema.nodes.paragraph.create(null, fluidSchema.text(typed.at(-1)!));
+      const end = doc.firstChild!.nodeSize - 1;
+      ({ text } = await edit(text, [new ReplaceStep(end, end, new Slice(Fragment.from(line), 0, 0)).toJSON()]));
+      expect(text).toBe(quoted(...typed));
+    }
+  }
+});
+
 test("Enter at the start of a line in a quote puts an empty paragraph just outside the quote, above that line", async () => {
   const enter = async (text: string, offset: number) => {
     const projection = await projectFluidSource(text, "mdx");
@@ -915,11 +1255,47 @@ test("Enter at the start of a line in a quote puts an empty paragraph just outsi
   expect(await enter("> First.\n", 2)).toBe("\n\n\n\n> First.\n");
   const lines = "> First line.\n>\n> Second line.\n\nMore.\n";
   expect(await enter(lines, lines.indexOf("Second"))).toBe("> First line.\n\n\n\n> Second line.\n\nMore.\n");
+  // Below a paragraph of several lines too.
+  expect(await enter("> one\n> two\n>\n> three", "> one\n> two\n>\n> ".length)).toBe("> one\n> two\n\n\n\n> three");
   // Only at the start of a line with text in it.
   expect(await enter(quote, quote.indexOf("quoted"))).toBeNull();
 });
 
-test("Enter that would leave two empty paragraphs side by side where Markdown keeps one does nothing", async () => {
+for (const format of ["md", "mdx"] as const)
+  test(`text and code that a list or a quote wraps onto another line are read, and typed in where they show, in ${format}`, async () => {
+    const { nodes, marks } = fluidSchema;
+    const code = (text: string) => fluidSchema.text(text, [marks.code.create()]);
+    const words = (...content: Array<string | PMNode>) => nodes.paragraph.create(null, content.map((part) => (typeof part === "string" ? fluidSchema.text(part) : part)));
+    const quote = (...content: PMNode[]) => nodes.blockquote.create(null, content);
+    const item = (...content: PMNode[]) => nodes.bullet_list.create(null, nodes.list_item.create(null, content));
+    const notes: Array<[string, PMNode]> = [
+      ["- Run `bun run\n  build` first\n", item(words("Run ", code("bun run build"), " first"))],
+      ["> Run `bun\n> run\n> build` first\n", quote(words("Run ", code("bun run build"), " first"))],
+      ["> - a ``b\n>   ` c`` d\n", quote(item(words("a ", code("b ` c"), " d")))],
+      // An escaped ">" beside the quote's own mark, and on a line without it.
+      ["> one\n> \\>two\n", quote(words("one\n>two"))],
+      ["> one\n>\\> two\n", quote(words("one\n> two"))],
+      ["> > one\n> &gt;two\n", quote(quote(words("one\n>two")))],
+    ];
+    // Too far in to start a quote, except in MDX, which has no indented code.
+    if (format === "md") notes.push(["> one\n>     >two\n", quote(words("one\n>two"))], ["one\n    >two\n", words("one\n>two")]);
+    for (const [text, block] of [...notes, ...notes.map(([text, block]) => [text.replaceAll("\n", "\r\n"), block] as [string, PMNode])]) {
+      const projection = await projectFluidSource(text, format);
+      expect(projection.doc.toString()).toBe(nodes.doc.create(null, block).toString());
+      const { from, to } = { from: 1, to: projection.doc.content.size };
+      for (let at = from; at < to; at++) {
+        const $at = projection.doc.resolve(at);
+        if (!$at.parent.isTextblock) continue;
+        // Typed in the text, so with the formatting of what is before it.
+        const tr = new Transform(projection.doc).insert(at, fluidSchema.text("x", $at.marks()));
+        const next = await prepareFluidTransaction({ text, format, revision: 0 }, projection, tr.steps.map((step) => step.toJSON()));
+        expect(next.projection.doc.eq(tr.doc)).toBe(true);
+        expect(next.text.length).toBeLessThanOrEqual(text.length + 6);
+      }
+    }
+  });
+
+test("Enter that would leave two empty paragraphs side by side where Markdown keeps one holds the line for text, or does nothing", async () => {
   const enter = async (text: string, block: number) => {
     const projection = await projectFluidSource(text, "mdx");
     let pos = 1;
@@ -927,14 +1303,18 @@ test("Enter that would leave two empty paragraphs side by side where Markdown ke
     const state = EditorState.create({ doc: projection.doc, selection: TextSelection.create(projection.doc, pos) });
     let transaction: Transaction | undefined;
     expect(keepingEmptyParagraphs(baseKeymap.Enter)(state, (tr) => (transaction = tr))).toBe(true);
-    return transaction ? (await edit(text, transaction.steps.map((step) => step.toJSON()))).text : null;
+    if (!transaction) return null;
+    // A line the editor holds goes with the text typed on it, as one step.
+    const steps = awaitsText(transaction) ? changeTo(projection.doc, transaction.insertText("x").doc).steps : transaction.steps;
+    return (await edit(text, steps.map((step) => step.toJSON()))).text;
   };
-  // On the empty line Enter made between two blocks, at the start of the
-  // block after it, on one before the first block, and on the note's second
-  // last empty line: nothing changes, and nothing is refused.
-  expect(await enter("A\n\n\n\nB", 1)).toBeNull();
+  // On the empty line Enter made between two blocks, and on one before the
+  // first block: one more line, for text.
+  expect(await enter("A\n\n\n\nB", 1)).toBe("A\n\n\n\nx\n\nB");
+  expect(await enter("\n\n\n\nA", 0)).toBe("\n\n\n\nx\n\nA");
+  // At the start of the block after an empty line, and on the note's second
+  // empty line at its end: nothing changes, and nothing is refused.
   expect(await enter("A\n\n\n\nB", 2)).toBeNull();
-  expect(await enter("\n\n\n\nA", 0)).toBeNull();
   expect(await enter("A\n\n\n\n", 2)).toBeNull();
   // The note's last empty line takes a second one after it, as before.
   expect(await enter("A\n\n", 1)).toBe("A\n\n\n\n");
@@ -971,4 +1351,94 @@ test("an empty paragraph added before a heading, the note's first block or after
   const first = "First paragraph.\n\nMore.\n";
   const split = new Transform((await projectFluidSource(first, "mdx")).doc).split(1);
   expect((await edit(first, split.steps.map((step) => step.toJSON()))).text).toBe(`\n\n\n\n${first}`);
+});
+
+test("an empty line beside source the note does not show is taken out, and text typed on it goes there", async () => {
+  /** Enter at the start of block `index`, then `next` on the empty line it made. */
+  const over = async (text: string, index: number, next: (doc: PMNode, at: number) => Transform) => {
+    const { doc } = await projectFluidSource(text, "mdx");
+    let at = 0;
+    for (let i = 0; i < index; i++) at += doc.child(i).nodeSize;
+    const line = await edit(text, new Transform(doc).split(at + 1).steps.map((step) => step.toJSON()));
+    expect(line.projection.doc.child(index).content.size).toBe(0);
+    return (await edit(line.text, next(line.projection.doc, at).steps.map((step) => step.toJSON()))).text;
+  };
+  const remove = (doc: PMNode, at: number) => new Transform(doc).delete(at, at + 2);
+  const join = (doc: PMNode, at: number) => new Transform(doc).join(at + 2);
+  const type = (doc: PMNode, at: number) => new Transform(doc).insert(at + 1, fluidSchema.text("New"));
+  for (const hidden of ["---\ntitle: x\n---\n\n", "export const a = 1\n\n", "{/* note */}\n\n", "\ufeff---\ntitle: x\n---\n\n"]) {
+    for (const [text, index] of [[`${hidden}First.\n\nMore.\n`, 0], [`Top.\n\n${hidden.startsWith("\ufeff") || hidden.startsWith("---") ? "" : hidden}First.\n`, 1]] as const) {
+      expect(await over(text, index, remove)).toBe(text);
+      expect(await over(text, index, join)).toBe(text);
+      expect(await over(text, index, type)).toBe(text.replace("First.", "New\n\nFirst."));
+    }
+  }
+  // A byte order mark stays, also on its own.
+  const marked = "\ufeff\n\n\n\nA\n", line = await projectFluidSource(marked, "mdx");
+  expect((await edit(marked, remove(line.doc, 0).steps.map((step) => step.toJSON()))).text).toBe("\ufeffA\n");
+  // Hidden source under the empty line.
+  const text = "Top.\n\n\n\nexport const a = 1\n\nEnd.\n";
+  const { doc } = await projectFluidSource(text, "mdx");
+  expect(doc.childCount).toBe(3);
+  expect((await edit(text, new Transform(doc).delete(6, 8).steps.map((step) => step.toJSON()))).text).toBe("Top.\n\nexport const a = 1\n\nEnd.\n");
+});
+
+test("a note's first text takes the place of the blank lines above it", async () => {
+  const { heading } = fluidSchema.nodes;
+  for (const format of ["md", "mdx"] as const)
+    for (const [text, words, title] of [
+      ["\n\n\n\nA\n", "New\n\nA\n", "# New\n\nA\n"],
+      ["\ufeff\n\n\n\nA\n", "\ufeffNew\n\nA\n", "\ufeff# New\n\nA\n"],
+      ["\n\n\n\n", "New\n", "# New\n"],
+      ["", "New", "# New"],
+    ]) {
+      const projection = await projectFluidSource(text, format);
+      expect(projection.doc.firstChild!.content.size).toBe(0);
+      const put = async (change: Transform) =>
+        (await prepareFluidTransaction({ text, revision: 3, format }, projection, change.steps.map((step) => step.toJSON()))).text;
+      expect(await put(new Transform(projection.doc).insert(1, fluidSchema.text("New")))).toBe(words);
+      expect(await put(new Transform(projection.doc).replaceWith(0, 2, heading.create({ level: 1 }, fluidSchema.text("New"))))).toBe(title);
+    }
+});
+
+test("a delete that leaves a space at the start of a line takes it from the source too", async () => {
+  for (const format of ["md", "mdx"] as const)
+    for (const [note, left] of [
+      ["|Budget| review\n", "review\n"],
+      ["## |Budget|  review\n", "## review\n"],
+      ["- |Budget| review\n  - x\n", "- review\n  - x\n"],
+      ["1. a\n2. |Budget| review\n   more\n", "1. a\n2. review\n   more\n"],
+      ["> a\n> |Budget| review\n", "> a\n> review\n"],
+      ["a\\\n|Budget| review\n", "a\\\nreview\n"],
+      ["**|Budget| review** it\n", "**review** it\n"],
+      ["[|Budget| review](https://a.com) it\n", "[review](https://a.com) it\n"],
+      ["|One two\n\n- three| four\n", "- four\n"],
+      // Code has it, and so has the middle of a line.
+      ["`|Budget| review` it\n", "` review` it\n"],
+      ["a |b| c\n", "a  c\n"],
+    ]) {
+      const [before, taken, after] = note.split("|"), text = before + taken + after;
+      const projection = await projectFluidSource(text, format);
+      const from = fluidPositionForSourceOffset(projection, before.length)!, to = fluidPositionForSourceOffset(projection, before.length + taken.length)!;
+      const change = new Transform(projection.doc).deleteRange(from, to);
+      const made = await prepareFluidTransaction({ text, revision: 3, format }, projection, change.steps.map((step) => step.toJSON()));
+      expect(made.text).toBe(left);
+      const caret = change.mapping.map(to);
+      expect(made.nearest?.(caret) ?? caret).toBe(fluidPositionForSourceOffset(made.projection, left.search(/four|review| c| review`/))!);
+    }
+});
+
+test("undo of an edit in or beside a table selects the table, and of one in text puts the caret there", async () => {
+  const table = "| a |\n| - |\n| 1 |";
+  const text = `# Kid\n\n${table}\n\nEnd\n`;
+  const projection = await projectFluidSource(text, "mdx");
+  const from = text.indexOf("|"), to = from + table.length, whole = { anchor: 5, head: 6 };
+  expect(projection.doc.nodeAt(5)!.type).toBe(fluidSchema.nodes.object);
+  for (const offset of [from, from + 4, to]) expect(fluidSelectionForSourceOffset(projection, offset)).toEqual(whole);
+  expect(fluidSelectionForSourceOffset(projection, 2)).toEqual({ anchor: 1, head: 1 });
+  expect(fluidSelectionForSourceOffset(projection, text.indexOf("End") + 3)).toEqual({ anchor: 10, head: 10 });
+  // The table selected is its source, and text its own.
+  expect(fluidSourceSelection(projection, whole)).toEqual({ anchor: from, head: to });
+  expect(fluidSourceSelection(projection, { anchor: 4, head: 1 })).toEqual({ anchor: 5, head: 2 });
+  expect(fluidSourceSelection(projection, { anchor: 5, head: 5 })).toBeNull();
 });

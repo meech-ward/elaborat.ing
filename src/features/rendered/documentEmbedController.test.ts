@@ -78,6 +78,19 @@ describe('document embed capabilities', () => {
       f.controller.handle({kind:'document-embed-action',session:f.context.session,revision:3,id:'first',action},true);
     expect(f.actions).toEqual([['session-1234:first','open'],['session-1234:first','save'],['session-1234:first','run']]);
   });
+  test('an action pressed while a newer version of the note is on its way counts, as long as the note still has the document', () => {
+    const f = fixture();
+    f.open(); f.ready();
+    const press = () => f.controller.handle({kind:'document-embed-action',session:f.context.session,revision:3,id:'first',action:'save'},true);
+    f.context.revision = 4;
+    f.context.text = `Typed.\n\n${f.context.text}`;
+    press();
+    expect(f.actions).toEqual([['session-1234:first','save']]);
+    f.context.revision = 5;
+    f.context.text = 'Typed.';
+    press();
+    expect(f.actions).toHaveLength(1);
+  });
   test('nonce, direct parent relationship, instance identity and removed references gate a ready frame', () => {
     const f = fixture();
     f.open();

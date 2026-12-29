@@ -9,6 +9,8 @@ export type SourceMeta = {
   revision: number
   editable: boolean
   dirty: boolean
+  /** The workbench can open the touch-capable source view without a native sheet. */
+  inline?: boolean
 }
 /** UIKit, JavaScript and the workbench all use UTF-16 offsets. */
 export type SourceSelection = { start: number; end: number }

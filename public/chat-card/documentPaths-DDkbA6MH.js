@@ -1,0 +1,1 @@
+function e(e){return e.length>0&&e.length<=512&&/\.(?:md|mdx)$/i.test(e)&&!/\.excalidraw\.md$/i.test(e)&&e.normalize(`NFC`)===e&&new TextEncoder().encode(e).length<=1024&&!/[\\:\u0000-\u001f\u007f-\u009f]/.test(e)&&e.split(`/`).every(e=>e.length>0&&!e.startsWith(`.`))}export{e as t};

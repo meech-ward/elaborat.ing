@@ -19,7 +19,9 @@ import {
   type PropSyntax,
 } from "./protocol";
 import type { DocumentFormat } from "./types";
+import { addressPlacesPlugin } from "./addressPlaces";
 import { collectBlocks, type BlockMap } from "./blocks";
+import { proseWithin, type ProseWithin } from "../document";
 import { COMPONENT_CATALOG, type ComponentDefinition } from "../document/componentCatalog";
 import { workspaceImportPlugin } from "../document/componentModules";
 import { codeRegion, type CodeRegion } from './sourceRegions';
@@ -31,7 +33,7 @@ export { encodeTextLeaf } from './sourceRegions';
 export type SourceRange = { from: number; to: number };
 
 /** An editable run of prose with its exact source range. */
-export type TextLeaf = SourceRange & { expected: string; literal?: boolean; code?: CodeRegion };
+export type TextLeaf = SourceRange & { expected: string; literal?: boolean; code?: CodeRegion; within?: ProseWithin; around?: readonly [string, string] };
 
 export type { LiteralPropKind };
 
@@ -84,6 +86,19 @@ function offsets(node: Positioned): SourceRange | null {
   if (typeof from !== "number" || typeof to !== "number" || !(from < to))
     return null;
   return { from, to };
+}
+
+const SPACES_TO_LINE_END = /[ \t]*(?=\r?\n|$)/y;
+/**
+ * The spaces after `node`, the last text of a paragraph or heading, up to the
+ * end of its line. Markdown leaves them out of the text, but someone typing
+ * there has them before the next word.
+ */
+function spacesAfter(source: string, node: unknown, parent: unknown, to: number): string {
+  const { type, children } = (parent ?? {}) as { type?: string; children?: unknown[] };
+  if ((type !== "paragraph" && type !== "heading") || children?.at(-1) !== node) return "";
+  SPACES_TO_LINE_END.lastIndex = to;
+  return SPACES_TO_LINE_END.exec(source)?.[0] ?? "";
 }
 
 /** Literal source text for a new numeric prop value, e.g. `4`. */
@@ -226,13 +241,15 @@ export function extractLiteralProps(
 
 function collectMdx(tree: unknown, source: string, catalog: readonly ComponentDefinition[] = COMPONENT_CATALOG): Instrumentation {
   const elements: Array<MdxJsxElement & SourceRange> = [];
-  const texts: Array<{ node: Positioned; range: SourceRange; value: string }> =
-    [];
+  const texts: Array<{ range: SourceRange; within?: ProseWithin; spaces?: string }> = [];
   const codes: TextLeaf[] = [];
+  const around = new Map<unknown, ProseWithin | undefined>();
 
-  visit(tree as never, (node: unknown) => {
+  visit(tree as never, (node: unknown, _index: unknown, parent: unknown) => {
     const typed = node as { type?: string; value?: unknown } & Positioned &
       MdxJsxElement;
+    const within = around.get(parent);
+    around.set(node, proseWithin(typed, source, within));
     if (
       typed.type === "mdxJsxFlowElement" ||
       typed.type === "mdxJsxTextElement"
@@ -246,8 +263,10 @@ function collectMdx(tree: unknown, source: string, catalog: readonly ComponentDe
     if (typed.type === "text" && typeof typed.value === "string") {
       if (typed.value.trim() === "") return;
       const range = offsets(typed);
-      if (range) texts.push({ node: typed, range, value: typed.value });
+      if (range) texts.push({ range, within, spaces: spacesAfter(source, node, parent, range.to) });
     }
+    if (typed.type === "table")
+      for (const { at } of openCells(source, typed)) texts.push({ range: { from: at, to: at }, within });
     if (typed.type === 'code' && typeof typed.value === 'string') {
       const range = offsets(typed);
       if (range) {
@@ -304,17 +323,21 @@ function collectMdx(tree: unknown, source: string, catalog: readonly ComponentDe
 
   const leaves: TextLeaf[] = texts
     .filter(({ range }) => !insideUnsupported(range))
-    .map(({ range }) => ({
-      from: range.from,
-      to: range.to,
-      expected: source.slice(range.from, range.to),
-      ...(components.some(component => component.editableChildren && range.from >= component.from && range.to <= component.to) ? { literal: true } : {}),
-    }));
+    .map(({ range, within, spaces = '' }) => {
+      const literal = components.some(component => component.editableChildren && range.from >= component.from && range.to <= component.to);
+      const to = range.to + (literal ? spaces.length : 0);
+      return {
+        from: range.from,
+        to,
+        expected: source.slice(range.from, to),
+        ...(within ? { within } : {}),
+        ...(range.from === range.to && CLOSES_TIGHTLY.test(source.slice(0, range.from)) ? { tight: true } : {}),
+        ...(literal ? { literal: true } : {}),
+      };
+    });
   for (const component of components.filter(entry => entry.editableChildren)) {
-    const insertion = emptyChildInsertion(source, component);
-    if (insertion !== undefined && !insideUnsupported({ from: insertion, to: insertion })) {
-      leaves.push({ from: insertion, to: insertion, expected: '', literal: true });
-    }
+    const empty = emptyContent(source, component);
+    if (empty && !insideUnsupported(empty)) leaves.push({ ...empty, literal: true, around: aroundText(empty.expected) });
   }
 
   const blockMap = collectBlocks(tree, source);
@@ -369,7 +392,7 @@ function sourceOffsetsPlugin() {
 }
 
 // The offsets plugin runs first, before any plugin reads a position.
-const SHARED_REMARK_PLUGINS = [sourceOffsetsPlugin, remarkGfm, remarkFrontmatter] as const;
+const SHARED_REMARK_PLUGINS = [sourceOffsetsPlugin, remarkGfm, addressPlacesPlugin, remarkFrontmatter] as const;
 
 // Only components whose implementations preserve their static children. Chart
 // descriptors, resources and unknown JSX never acquire text-edit authority here.
@@ -384,17 +407,61 @@ const editableChildNames = new Set([
   'table', 'thead', 'tbody', 'tr', 'td', 'th',
 ]);
 
-function emptyChildInsertion(source: string, component: SourceRange): number | undefined {
+/** Text that ends in closing marks which a letter right after them would stop from closing. */
+const CLOSES_TIGHTLY = /(?:_|[^\p{L}\p{N}\s*~][*~]+)$/u;
+const FORMATTED = new Set(['strong', 'emphasis', 'delete', 'inlineCode', 'link']);
+
+/**
+ * A table's cells with a place for text that no text is in yet, and where that
+ * is. In an empty one, `| |`, it is where a cell's text starts in a table laid
+ * out by Format, so a cell whose text was deleted is the same place, and keeps
+ * the caret (SourceDraftStore.cell). In one that ends in formatted text it is
+ * after that text, so writing goes on without the formatting.
+ */
+function openCells(source: string, table: unknown): { cell: { children: unknown[] }; at: number }[] {
+  const { align, children: rows } = table as { align?: (string | null)[]; children: { children: ({ children: unknown[] } & Positioned)[] }[] };
+  return rows.flatMap((row) => row.children.flatMap((cell, column) => {
+    const last = cell.children.at(-1) as ({ type?: string } & Positioned) | undefined;
+    if (last) {
+      const at = FORMATTED.has(last.type ?? '') ? offsets(last) : null;
+      // An address Markdown makes a link of goes on being typed.
+      return at && (last.type !== 'link' || source[at.from] === '[') ? [{ cell, at: at.to }] : [];
+    }
+    const range = offsets(cell);
+    if (!range) return [];
+    const [, bar, space] = /^(\|?)([ \t]*)/.exec(source.slice(range.from, range.to))!;
+    const before = align?.[column] === 'right' ? space.length - 1 : align?.[column] === 'center' ? Math.floor(space.length / 2) : 1;
+    return [{ cell, at: range.from + bar.length + Math.max(0, Math.min(before, space.length)) }];
+  }));
+}
+
+/** The space between the tags of a component with nothing in it, which its first text takes. */
+function emptyContent(source: string, component: SourceRange): (SourceRange & { expected: string }) | undefined {
   const raw = source.slice(component.from, component.to);
   const close = /<\/[\w.:-]+\s*>$/.exec(raw);
   if (!close) return undefined;
   // A conservative first delimiter avoids mistaking a nested child's closing
   // tag for this element's opener. An attribute containing `>` simply does not
-  // get an empty-child insertion target (nonempty children still work).
-  const openingEnd = raw.indexOf('>');
-  return openingEnd >= 0 && /^\s*$/.test(raw.slice(openingEnd + 1, close.index))
-    ? component.from + close.index
+  // get a place for text (nonempty children still work).
+  const opened = raw.indexOf('>') + 1, expected = raw.slice(opened, close.index);
+  return opened && !expected.trim()
+    ? { from: component.from + opened, to: component.from + close.index, expected }
     : undefined;
+}
+
+/**
+ * What stands before and after a text written in `space`, all there is
+ * between a component's tags. A closing tag on a line of its own ends the
+ * component only below its text: the text takes the middle line between the
+ * tags, where one that was deleted stood, or a new one, as far in as the
+ * tag is.
+ */
+function aroundText(space: string): [string, string] {
+  const lines = space.split(/(\r?\n)/), breaks = (lines.length - 1) / 2;
+  if (!breaks) return ['', ''];
+  const at = 2 * Math.max(1, Math.floor(breaks / 2)), last = lines.at(-1)!;
+  const indent = lines[at].length < last.length ? last : lines[at];
+  return [lines.slice(0, at).join('') + indent, lines.slice(at + 1).join('') || lines[1] + last];
 }
 
 /**
@@ -583,10 +650,12 @@ function markPlugin(
       slotByRange.set(`${slot.from}:${slot.to}`, slot.index);
     const insideUnsupported = (from: number, to: number): boolean =>
       unsupportedRanges.some((range) => from >= range.from && to <= range.to);
+    const isLiteral = (from: number, to: number): boolean =>
+      slots.some((slot) => slot.editableChildren && from >= slot.from && to <= slot.to);
     // Ranges already wrapped: `visit` descends into the replacement children,
     // so without this the new child text node would wrap itself forever.
     const wrapped = new Set<string>();
-    visit(tree as never, (node: unknown) => {
+    visit(tree as never, (node: unknown, _index: unknown, parent: unknown) => {
       const typed = node as Record<string, unknown>;
       if (typed.type === 'code') {
         const range = offsets(typed as Positioned);
@@ -605,6 +674,16 @@ function markPlugin(
         typed.children = [];
         return;
       }
+      if (typed.type === 'table')
+        for (const { cell, at } of openCells(source, typed)) {
+          if (insideUnsupported(at, at)) continue;
+          cell.children = [...cell.children, { type: 'mdxJsxTextElement', name: 'SourceText', attributes: [
+            { type: 'mdxJsxAttribute', name: 'from', value: expressionLiteral(String(at)) },
+            { type: 'mdxJsxAttribute', name: 'to', value: expressionLiteral(String(at)) },
+            { type: 'mdxJsxAttribute', name: 'expected', value: '' },
+            ...(isLiteral(at, at) ? [{ type: 'mdxJsxAttribute', name: 'literal', value: null }] : []),
+          ], children: [] }];
+        }
       if (typed["type"] === "text") {
         const value = typed["value"];
         if (typeof value !== "string" || value.trim() === "") return;
@@ -621,6 +700,7 @@ function markPlugin(
           return;
         }
         wrapped.add(`${from}:${to}`);
+        const spaces = isLiteral(from, to) ? spacesAfter(source, node, parent, to) : "";
         // Wrap the leaf so the child can report source-range patches
         // without ever seeing the source. `expected` carries the exact
         // source slice (entities/escapes intact); the child element holds
@@ -637,19 +717,19 @@ function markPlugin(
           {
             type: "mdxJsxAttribute",
             name: "to",
-            value: expressionLiteral(String(to)),
+            value: expressionLiteral(String(to + spaces.length)),
           },
           {
             type: "mdxJsxAttribute",
             name: "expected",
-            value: source.slice(from, to),
+            value: source.slice(from, to + spaces.length),
           },
         ];
-        if (slots.some(slot => slot.editableChildren && from >= slot.from && to <= slot.to)) {
+        if (isLiteral(from, to)) {
           (typed.attributes as unknown[]).push({ type: 'mdxJsxAttribute', name: 'literal', value: null });
         }
         typed["children"] = [
-          { type: "text", value, position: typed["position"] },
+          { type: "text", value: value + spaces, position: typed["position"] },
         ];
         return;
       }
@@ -669,14 +749,12 @@ function markPlugin(
             ? (slotByRange.get(`${from}:${to}`) ?? slotCursor)
             : slotCursor;
         const slot = slots.find(entry => entry.index === index);
-        const insertion = slot?.editableChildren && !insideUnsupported(slot.from, slot.to)
-          ? emptyChildInsertion(source, slot)
-          : undefined;
-        if (insertion !== undefined) {
+        const empty = slot?.editableChildren && !insideUnsupported(slot.from, slot.to) ? emptyContent(source, slot) : undefined;
+        if (empty) {
           typed.children = [{ type: 'mdxJsxTextElement', name: 'SourceText', attributes: [
-            { type: 'mdxJsxAttribute', name: 'from', value: expressionLiteral(String(insertion)) },
-            { type: 'mdxJsxAttribute', name: 'to', value: expressionLiteral(String(insertion)) },
-            { type: 'mdxJsxAttribute', name: 'expected', value: '' },
+            { type: 'mdxJsxAttribute', name: 'from', value: expressionLiteral(String(empty.from)) },
+            { type: 'mdxJsxAttribute', name: 'to', value: expressionLiteral(String(empty.to)) },
+            { type: 'mdxJsxAttribute', name: 'expected', value: empty.expected },
             { type: 'mdxJsxAttribute', name: 'literal', value: null },
           ], children: [] }];
         }

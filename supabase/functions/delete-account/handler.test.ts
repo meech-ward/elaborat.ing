@@ -15,7 +15,7 @@ function fake({
   email = 'person@example.com' as string | null,
   exists = true,
   failProject = null as string | null,
-  failUser = false,
+  failUser = 0,
 } = {}) {
   const calls: Array<[string, unknown?]> = []
   let attempts = 0
@@ -41,7 +41,7 @@ function fake({
     },
     deleteUser: async (userId) => {
       calls.push(['deleteUser', userId])
-      return { error: failUser ? { message: 'Database error deleting user', status: 500 } : null }
+      return { error: failUser-- > 0 ? { message: 'Database error deleting user', status: 500 } : null }
     },
   }
   return { deps, calls }
@@ -128,10 +128,18 @@ Deno.test('a project that cannot be deleted stops before the account, and says h
 })
 
 Deno.test('the account failing to delete after its projects says so', async () => {
-  const { deps } = fake({ failUser: true })
+  const { deps } = fake({ failUser: 3 })
   const response = await handleDeleteAccount(person, body, deps)
   assertEquals(response.status, 502)
   assertEquals(await response.json(), { error: 'Your projects were deleted, but your account could not be. Try again.' })
+})
+
+Deno.test('an account that could not be deleted because a request of the same person was waiting is deleted on the next try', async () => {
+  const { deps, calls } = fake({ failUser: 1 })
+  const response = await handleDeleteAccount(person, body, deps)
+  assertEquals(response.status, 200)
+  assertEquals(await response.json(), { deleted: true, projects: 2 })
+  assertEquals(calls.filter(([name]) => name === 'deleteUser').length, 2)
 })
 
 Deno.test('an account already deleted answers as deleted, so the app can finish signing out', async () => {

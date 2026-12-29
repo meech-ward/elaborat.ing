@@ -53,7 +53,7 @@ test("touch menus rename, move and delete unopened files without leaving the act
 
   // A landscape iPhone passes the desktop CSS breakpoint while still using the compact explorer.
   const size = page.viewportSize()!
-  await page.setViewportSize({ width: size.height, height: size.width })
+  await page.setViewportSize({ width: 956, height: 440 })
   await expect(menuButton(page, "field.md")).toHaveCSS("opacity", "1")
   await choose(page, "field.md", "Move to folder")
   const move = page.getByRole("dialog", { name: "Move to folder" })

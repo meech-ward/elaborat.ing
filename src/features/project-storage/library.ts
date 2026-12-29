@@ -32,7 +32,7 @@ export type ProjectEntry = {
   stopped: LocalProject["syncError"]
   stoppedDetail?: string | null
   archived: boolean
-  preparation?: { metadata: boolean; images: number; total: number; error?: string }
+  preparation?: { initial: boolean; metadata: boolean; images: number; total: number; error?: string }
 }
 
 /**
@@ -70,6 +70,9 @@ export type LibraryState = {
   loaded: boolean
 }
 
+type FileObservation = { metadata: string; saved: Array<string | null> }
+type FileSubscription = { listeners: Set<() => void>; observed: FileObservation | null }
+
 /** Files with changes the server does not have: saved but not synced, unsaved edits, or a conflict. */
 const waiting = (files: LocalFile[]) => files.filter((file) => isDirty(file) || file.draft !== null || file.conflict !== null)
 
@@ -85,6 +88,11 @@ export class ProjectLibrary {
   private state: LibraryState = { entries: [], deleted: [], invitations: [], offline: false, syncing: [], loaded: false }
   private readonly syncing = new Set<{ projectId: string }>()
   private catalog: RemoteProject[] = []
+  /** For each list on its way from the server, what the person changed since it was asked for (null: gone). */
+  private readonly listings = new Set<Map<string, RemoteProject | null>>()
+  /** How many lists were asked for, and which of them the catalog is from. */
+  private asked = 0
+  private answered = 0
   private readonly preparationErrors = new Map<string, string>()
   private readonly downloads = new Map<string, { ready: Promise<boolean>; complete: Promise<LocalProject> }>()
   /** Deleted projects removed from this device since this page opened, still to tell the person about. */
@@ -92,6 +100,8 @@ export class ProjectLibrary {
   /** The last load asked for, which the next one waits for. */
   private loading: Promise<void> = Promise.resolve()
   private readonly listeners = new Set<() => void>()
+  private readonly fileSubscriptions = new Map<string, FileSubscription>()
+  private readonly preparedProjects = new Set<string>()
 
   constructor(
     private readonly db: ProjectDatabase,
@@ -116,6 +126,29 @@ export class ProjectLibrary {
     this.listeners.add(listener)
     return () => {
       this.listeners.delete(listener)
+    }
+  }
+
+  /**
+   * Observe this project's durable files, including writes another browser
+   * tab already synced into the shared database. Library status changes do
+   * not themselves mean the file list changed. Keep observations only for
+   * open workspaces and compare source strings directly, without copying
+   * whole documents into a serialized cache.
+   */
+  subscribeFiles(projectId: string, listener: () => void): () => void {
+    let subscription = this.fileSubscriptions.get(projectId)
+    if (!subscription) {
+      subscription = { listeners: new Set(), observed: null }
+      this.fileSubscriptions.set(projectId, subscription)
+      // Establish the observation and catch a write racing the first list.
+      void this.load().catch(() => {})
+    }
+    subscription.listeners.add(listener)
+    const current = subscription
+    return () => {
+      current.listeners.delete(listener)
+      if (current.listeners.size === 0 && this.fileSubscriptions.get(projectId) === current) this.fileSubscriptions.delete(projectId)
     }
   }
 
@@ -144,13 +177,38 @@ export class ProjectLibrary {
     const local = await this.db.listProjects(this.partition)
     const entries: ProjectEntry[] = []
     const deleted: DeletedProject[] = []
+    const observations = new Map<string, { subscription: FileSubscription; observed: FileObservation }>()
     for (const project of local) {
-      const files = await this.db.transaction(this.partition, "readonly", (tx) => tx.listFiles(project.id))
+      // Revision zero can also be a completely prepared empty project.
+      if (!project.partial || project.revision > 0) this.preparedProjects.add(project.id)
+      const subscription = this.fileSubscriptions.get(project.id)
+      const { files, folders, cached } = await this.db.transaction(this.partition, "readonly", async tx => {
+        const files = await tx.listFiles(project.id)
+        return {
+          files,
+          folders: subscription ? await tx.listFolders(project.id) : [],
+          // Blob handles expose size/type without reading or decoding bytes.
+          // Plain-text projects do not visit the image cache for observations.
+          cached: project.partial || subscription && files.some(file => file.kind === "image") ? await tx.listAssets(project.id) : [],
+        }
+      })
+      if (subscription) observations.set(project.id, {
+        subscription,
+        observed: {
+          metadata: JSON.stringify({
+            files: files.map(file => [file.localId, file.path, file.kind, file.asset, file.base?.id, file.base?.path, file.base?.version,
+              isDirty(file), Boolean(file.draft), file.draft?.asset, file.conflict?.pathTaken, file.conflict?.current?.id, file.conflict?.current?.version]),
+            folders: folders.filter(folder => folder.local).map(folder => folder.path),
+            images: cached.map(asset => [asset.id, asset.asset, asset.bytes.size, asset.bytes.type, asset.preview?.size, asset.preview?.type]),
+          }),
+          saved: files.map(file => file.content),
+        },
+      })
       if (project.syncError === "deleted") {
         deleted.push({ id: project.id, title: project.pendingTitle ?? project.title, unsaved: waiting(files).length })
         continue
       }
-      const assets = project.partial ? new Set((await this.db.transaction(this.partition, "readonly", tx => tx.listAssets(project.id))).filter(asset => asset.preview).map(asset => asset.id)) : null
+      const assets = project.partial ? new Set(cached.filter(asset => asset.preview).map(asset => asset.id)) : null
       const images = files.flatMap(file => file.kind === "image" && file.asset ? [file.asset.id] : [])
       const conflict = files.some((file) => file.conflict !== null)
       const unsynced = !project.created || project.pending !== null || project.pendingTitle !== null || files.some(isDirty)
@@ -162,7 +220,7 @@ export class ProjectLibrary {
         stopped: project.syncError,
         stoppedDetail: project.syncError ? project.syncErrorDetail ?? null : null,
         archived: project.archivedAt !== null,
-        ...(project.partial ? { preparation: { metadata: project.partial.metadata, images: images.filter(id => assets?.has(id)).length, total: images.length, ...(this.preparationErrors.has(project.id) ? { error: this.preparationErrors.get(project.id)! } : {}) } } : {}),
+        ...(project.partial ? { preparation: { initial: !this.preparedProjects.has(project.id), metadata: project.partial.metadata, images: images.filter(id => assets?.has(id)).length, total: images.length, ...(this.preparationErrors.has(project.id) ? { error: this.preparationErrors.get(project.id)! } : {}) } } : {}),
       })
     }
     for (const gone of this.removed.values()) if (!deleted.some((entry) => entry.id === gone.id)) deleted.push(gone)
@@ -173,6 +231,17 @@ export class ProjectLibrary {
     }
     entries.sort((a, b) => a.title.localeCompare(b.title) || (a.id < b.id ? -1 : 1))
     this.set({ entries, deleted, loaded: true })
+    for (const [projectId, subscription] of this.fileSubscriptions) {
+      if (!observations.has(projectId)) observations.set(projectId, { subscription, observed: { metadata: "missing", saved: [] } })
+    }
+    for (const [projectId, { subscription, observed }] of observations) {
+      if (this.fileSubscriptions.get(projectId) !== subscription) continue
+      const before = subscription.observed
+      subscription.observed = observed
+      if (before?.metadata === observed.metadata && before.saved.length === observed.saved.length
+        && before.saved.every((content, index) => content === observed.saved[index])) continue
+      for (const listener of [...subscription.listeners]) listener()
+    }
   }
 
   /**
@@ -211,10 +280,42 @@ export class ProjectLibrary {
     await this.load()
   }
 
+  /** Ask the server for a list, with what the person changed meanwhile: the answer can be from before that, and what they did stands. */
+  private async listed<T>(ask: () => Promise<T[]>): Promise<{ list: T[]; since: ReadonlyMap<string, RemoteProject | null> }> {
+    const since = new Map<string, RemoteProject | null>()
+    this.listings.add(since)
+    try {
+      return { list: await ask(), since }
+    } finally {
+      this.listings.delete(since)
+    }
+  }
+
+  private async listProjects(ask: () => Promise<RemoteProject[]>): Promise<void> {
+    const asked = ++this.asked
+    const { list, since } = await this.listed(ask)
+    // A later question was answered first: this answer is from before that one.
+    if (asked < this.answered) return
+    this.answered = asked
+    const catalog = new Map(list.map((entry) => [entry.id, entry]))
+    for (const [id, entry] of since) {
+      if (!entry) catalog.delete(id)
+      // Unless the list is from later, with what someone else changed after that.
+      else if ((catalog.get(id)?.revision ?? 0) <= entry.revision) catalog.set(id, entry)
+    }
+    this.catalog = [...catalog.values()]
+  }
+
+  /** A project as the server just changed it for the person, or null when it is no longer theirs. */
+  private put(projectId: string, project: RemoteProject | null) {
+    for (const since of this.listings) since.set(projectId, project)
+    this.catalog = [...this.catalog.filter((entry) => entry.id !== projectId), ...(project ? [project] : [])]
+  }
+
   /** Ask the server for the account's projects and pull changes into those on this device. */
   async refresh(): Promise<void> {
     try {
-      this.catalog = await this.sync.refresh()
+      await this.listProjects(() => this.sync.refresh())
       this.set({ offline: false })
     } catch (error) {
       if (!(error instanceof RemoteError) || error.kind !== "network") throw error
@@ -263,7 +364,7 @@ export class ProjectLibrary {
     if (!entry) {
       try {
         // Opening a requested project must not await pulls of unrelated projects.
-        this.catalog = await this.remote.listProjects(signal)
+        await this.listProjects(() => this.remote.listProjects(signal))
         this.set({ offline: false })
       } catch (error) {
         if (!(error instanceof RemoteError) || error.kind !== "network") throw error
@@ -338,8 +439,9 @@ export class ProjectLibrary {
   /** Ask the server for the invitations waiting for this account. Offline, the last ones stay. */
   async refreshInvitations(): Promise<void> {
     try {
-      const listed = await this.remote.listInvitations()
-      this.set({ invitations: listed.map((entry) => ({ projectId: entry.project_id, title: entry.title, role: entry.role })), offline: false })
+      const { list, since } = await this.listed(() => this.remote.listInvitations())
+      const open = list.filter((entry) => !since.has(entry.project_id))
+      this.set({ invitations: open.map((entry) => ({ projectId: entry.project_id, title: entry.title, role: entry.role })), offline: false })
     } catch (error) {
       if (!(error instanceof RemoteError) || error.kind !== "network") throw error
       this.set({ offline: true })
@@ -349,8 +451,10 @@ export class ProjectLibrary {
   /** Accept an invitation: the project joins the list and is downloaded to this device. */
   async accept(projectId: string): Promise<void> {
     const project = await this.remote.acceptInvitation(projectId)
-    this.catalog = [...this.catalog.filter((entry) => entry.id !== project.id), project]
+    this.put(project.id, project)
     this.set({ invitations: this.state.invitations.filter((entry) => entry.projectId !== project.id) })
+    // A copy from before their access ended may still be here.
+    await this.sync.adopt(project)
     await this.sync.download(project)
     await this.load()
   }
@@ -384,7 +488,7 @@ export class ProjectLibrary {
       if (error instanceof RemoteError && error.kind === "network") throw new Error("Leaving a project needs a connection. Try again when you are online.")
       throw error
     }
-    this.catalog = this.catalog.filter((entry) => entry.id !== projectId)
+    this.put(projectId, null)
     await this.sync.forget(projectId)
     await this.load()
   }
@@ -451,7 +555,7 @@ export class ProjectLibrary {
       if (error instanceof RemoteError && error.kind === "network") throw new Error("Transferring a project needs a connection. Try again when you are online.")
       throw error
     }
-    this.catalog = [...this.catalog.filter((entry) => entry.id !== project.id), project]
+    this.put(project.id, project)
     await this.sync.adopt(project)
     await this.load()
   }
@@ -489,7 +593,7 @@ export class ProjectLibrary {
       }
       throw error
     }
-    this.catalog = [...this.catalog.filter((entry) => entry.id !== project.id), project]
+    this.put(project.id, project)
     await this.sync.adopt(project)
     await this.load()
   }
@@ -515,7 +619,7 @@ export class ProjectLibrary {
         throw error
       }
     }
-    this.catalog = this.catalog.filter((entry) => entry.id !== projectId)
+    this.put(projectId, null)
     await this.sync.forget(projectId)
     await this.load()
   }

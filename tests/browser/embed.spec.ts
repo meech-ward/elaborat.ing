@@ -134,6 +134,7 @@ test("signed in, the panel lists the projects, opens one, and works with its vie
   expect(await preview.getAttribute("src")).toBeNull()
   // A web link in the note goes to the view too, which opens it through the chat.
   await app.frameLocator('iframe[title="Isolated document preview"]').getByRole("link", { name: "The docs" }).click()
+  await app.frameLocator('iframe[title="Isolated document preview"]').getByRole("button", { name: "Open link", exact: true }).click()
   await expect.poll(() => messages(page)).toContainEqual({ origin: APP, data: { type: "elaborating-embed:open", url: "https://example.com/docs" } })
   expect(page.context().pages()).toHaveLength(1)
 

@@ -5,18 +5,47 @@ export const readingPreferencesSchema = z.object({
   textSize: z.enum(["default", "large", "larger"]),
   wideMedia: z.boolean(),
   wideTables: z.boolean(),
+  // Added later, so optional: a record saved before them, or an app shell
+  // that does not know them, leaves them out.
+  wideCode: z.optional(z.boolean()),
+  fullHeightDrawings: z.optional(z.boolean()),
 });
 export type ReadingPreferences = z.infer<typeof readingPreferencesSchema>;
+/** Some of the settings: what a file link opens with, or what a reader changed on one. */
+export type ReadingChoices = Partial<ReadingPreferences>;
 export const READING_STORAGE_KEY = "elaborating.reading.v1";
 export const DEFAULT_READING: ReadingPreferences = {
   width: "standard",
   textSize: "default",
   wideMedia: false,
   wideTables: false,
+  wideCode: false,
+  fullHeightDrawings: false,
 };
 export function parseReading(value: unknown): ReadingPreferences {
   const parsed = readingPreferencesSchema.safeParse(value);
-  return parsed.success ? parsed.data : resetReading();
+  return parsed.success ? { ...DEFAULT_READING, ...parsed.data } : resetReading();
+}
+/**
+ * The settings in `value` this version knows. Anything else is left out and
+ * nothing is an error, so a file link made by an older or newer version of
+ * the app always opens. The file-share Edge Function reads a link's with
+ * this too.
+ */
+export function parseReadingChoices(value: unknown): ReadingChoices {
+  const record = z.record(z.string(), z.unknown()).safeParse(value);
+  if (!record.success) return {};
+  const choices: Record<string, unknown> = {};
+  for (const [name, setting] of Object.entries(readingPreferencesSchema.shape)) {
+    const parsed = setting.safeParse(record.data[name]);
+    if (parsed.success && parsed.data !== undefined) choices[name] = parsed.data;
+  }
+  return choices;
+}
+/** Whether two views look the same: a setting left out is at its default. */
+export function sameReading(a: ReadingChoices, b: ReadingChoices): boolean {
+  const names = Object.keys(DEFAULT_READING) as (keyof ReadingPreferences)[];
+  return names.every((name) => (a[name] ?? DEFAULT_READING[name]) === (b[name] ?? DEFAULT_READING[name]));
 }
 export function readReading(
   storage: Pick<Storage, "getItem">,

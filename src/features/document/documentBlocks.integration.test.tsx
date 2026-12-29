@@ -45,8 +45,8 @@ test('compound member names complete as full valid MDX tags', () => {
   expect(found[0].to).toBe(text.length);
 });
 
-test('the published MDX guide examples pass the component compiler and workspace import boundary', async () => {
-  const guide = await readFile(new URL('../../../plugins/elaborating/skills/mdx-notes/SKILL.md', import.meta.url), 'utf8');
+test('the published MDX component examples pass the compiler and workspace import boundary', async () => {
+  const guide = await readFile(new URL('../../../plugins/elaborating/skills/mdx-notes/references/components.md', import.meta.url), 'utf8');
   const examples = [...guide.matchAll(/^```mdx\r?\n([\s\S]*?)^```/gm)].map(match => match[1]);
   const module = examples.find(source => source.includes('export function Status('));
   expect(module).toBeDefined();

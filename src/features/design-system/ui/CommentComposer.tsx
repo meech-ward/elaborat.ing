@@ -2,6 +2,7 @@ import { CircleAlert } from "lucide-react"
 import { useId, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
+import { useAskBeforeLeaving } from "@/lib/useAskBeforeLeaving"
 import { cn } from "@/lib/utils"
 import { ButtonShortcut } from "./ButtonShortcut"
 import { useCommentsSize, type CommentsSize } from "./commentTypes"
@@ -100,6 +101,8 @@ export function CommentComposer({
   }
   const disabled = Boolean(disabledReason)
   const touch = size === "touch"
+  // Not while it is being sent: a reader's comment is kept and the page left to sign in.
+  useAskBeforeLeaving(!pending && value.trim() !== "" && value.trim() !== defaultValue.trim())
 
   const submit = async () => {
     if (disabled || pending || !sendable) return

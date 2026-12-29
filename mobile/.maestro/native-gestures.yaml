@@ -1,0 +1,50 @@
+appId: ing.elaborat.mobile
+name: Native back gestures and draft protection
+---
+- launchApp
+- openLink: elaborating://projects/6c0ca1a0-0000-4000-8000-000000000001/welcome.mdx
+- runFlow:
+    when:
+      visible: 'Open in .*elaborat.*'
+    commands:
+      - tapOn: "Open"
+- extendedWaitUntil:
+    visible: "File actions"
+    timeout: 45000
+- swipe:
+    start: "1%,50%"
+    end: "20%,50%"
+    duration: 2000
+- assertVisible: "File actions"
+- assertNotVisible: "Start writing"
+- swipe:
+    start: "1%,50%"
+    end: "95%,50%"
+    duration: 700
+- extendedWaitUntil:
+    visible: "Start writing"
+    timeout: 15000
+- tapOn: "Start writing"
+- assertVisible: "File actions"
+- tapOn: "File actions"
+- tapOn: "Source"
+- assertVisible: "Edit source"
+- takeScreenshot: source-dark-reading
+- tapOn: "Edit source"
+- inputText: "Native gesture draft. "
+- tapOn: "Done editing"
+- assertVisible: "Save"
+- swipe:
+    start: "1%,50%"
+    end: "95%,50%"
+    duration: 700
+- assertVisible: "File actions"
+- assertVisible: "Save"
+- assertNotVisible: "Start writing"
+- tapOn: "Save"
+- extendedWaitUntil:
+    notVisible: "Save"
+    timeout: 15000
+- tapOn: "File actions"
+- tapOn: "Rendered"
+- takeScreenshot: document-dark

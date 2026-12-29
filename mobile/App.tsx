@@ -1,4 +1,7 @@
 import Constants from "expo-constants"
+import { NativeNavigation, type NavigationAction } from "./src/NativeNavigation"
+import { chromeInstallScript, chromeCommandScript, readChromeReport } from "./src/chromeBridge"
+import type { ChromeInsets, ChromeState } from "../shared/mobileChrome"
 import { randomUUID } from "expo-crypto"
 import { clearInitialURL, getLinkingURL } from "expo-linking"
 import * as Browser from "expo-web-browser"
@@ -35,6 +38,10 @@ function Workspace() {
   const [initialUrl, setInitialUrl] = useState<string | null>(null)
   const [currentUrl, setCurrentUrl] = useState(origin + "/")
   const [failed, setFailed] = useState(false)
+  const [chrome, setChrome] = useState<ChromeState | null>(null)
+  const [focused, setFocused] = useState(false)
+  const [chromeInsets, setChromeInsets] = useState<ChromeInsets>({ top: 0, bottom: 0, left: 0, right: 0 })
+  const [toolsRequest, setToolsRequest] = useState(0)
   const [reloadKey, setReloadKey] = useState(0)
   const [nativeHistory, setNativeHistory] = useState({ back: false, forward: false })
   const [pageHistory, setPageHistory] = useState({ back: false, forward: false })
@@ -50,6 +57,9 @@ function Workspace() {
   const browserCallback = useRef<string | null>(null)
   const source = useMemo(() => initialUrl ? { uri: initialUrl } : undefined, [initialUrl])
   const inject = useCallback((script: string) => browser.current?.injectJavaScript(script), [])
+  useEffect(() => {
+    if (ready.current && NativeNavigation) inject(chromeInstallScript(origin, capability, chromeInsets))
+  }, [capability, chromeInsets, inject])
   const switcher = useFileSwitcher(origin, capability, currentUrl, inject)
   const library = useLibrary(origin, capability, currentUrl, inject)
   // Both native editors dispatch only from user or lifecycle events.
@@ -188,9 +198,14 @@ function Workspace() {
     setFailed(true)
   }
 
-  return (
-    <SafeAreaView style={styles.screen}>
-      <StatusBar barStyle={Platform.OS === "ios" && scheme === "dark" ? "light-content" : "dark-content"} />
+  const nativeAction = (event: NavigationAction) => {
+    if (event.action === "home") navigate({ action: "open", url: origin + "/" })
+    else if (event.action === "files") switcher.open()
+    else if (event.action === "search") navigate({ action: "open", url: origin + "/search" })
+    else if (event.action === "tools") setToolsRequest(value => value + 1)
+    else if (chrome && (event.action === "save" || event.action === "file")) inject(chromeCommandScript(origin, chrome.scope, event.action === "save" ? "save" : event.id ?? ""))
+  }
+  const workbench = <>
       {failed ? (
         <View style={styles.recovery}>
           <Brand />
@@ -205,7 +220,7 @@ function Workspace() {
               ref={browser} key={reloadKey} source={source}
               style={styles.web} applicationNameForUserAgent="ElaboratingMobile/1"
               contentInsetAdjustmentBehavior="never" automaticallyAdjustContentInsets={false}
-              limitsNavigationsToAppBoundDomains allowsInlineMediaPlayback allowsBackForwardNavigationGestures
+              limitsNavigationsToAppBoundDomains allowsInlineMediaPlayback allowsBackForwardNavigationGestures={!NativeNavigation}
               allowFileAccess={false} allowFileAccessFromFileURLs={false} allowUniversalAccessFromFileURLs={false}
               mixedContentMode="never" thirdPartyCookiesEnabled={false} geolocationEnabled={false}
               // Handle every scheme here. The library launches unmatched schemes itself.
@@ -220,11 +235,14 @@ function Workspace() {
                 if (classifyLink(targetUrl, origin) === "workbench") navigate({ action: "open", url: targetUrl })
                 else void openExternal(targetUrl)
               }}
+              injectedJavaScriptBeforeContentLoaded={NativeNavigation ? chromeInstallScript(origin, capability, chromeInsets) : undefined}
               injectedJavaScriptForMainFrameOnly
-              injectedJavaScript={historyScript(origin, capability) + downloads.script + switcher.script + iosScript}
+              injectedJavaScript={(NativeNavigation ? chromeInstallScript(origin, capability, chromeInsets) : "") + historyScript(origin, capability) + downloads.script + switcher.script + iosScript}
               onLoadStart={() => {
                 if (reloadKey !== viewGeneration.current) return
                 ready.current = false
+                setChrome(null)
+                setFocused(false)
                 downloads.reset()
                 switcher.reset()
                 library.reset()
@@ -248,6 +266,12 @@ function Workspace() {
               }}
               onMessage={({ nativeEvent: { url, data } }) => {
                 if (reloadKey !== viewGeneration.current || classifyLink(url, origin) !== "workbench") return
+                if (NativeNavigation && data.startsWith('{"type":"chrome-')) {
+                  const report = readChromeReport(origin, capability, url, data)
+                  if (report?.type === "chrome-state") setChrome(report.state)
+                  if (report?.type === "chrome-focus") setFocused(report.focused)
+                  return
+                }
                 if (Platform.OS === "ios" && data.startsWith('{"type":"comment-') && comments.receive(url, data)) return
                 if (Platform.OS === "ios" && data.startsWith('{"type":"source-') && editing.receive(url, data)) return
                 if (Platform.OS === "ios" && data.startsWith('{"type":"library-') && library.receive(url, data)) return
@@ -290,11 +314,29 @@ function Workspace() {
               renderLoading={() => <View style={styles.loading}><ActivityIndicator color={colors.accent} accessibilityLabel="Opening workspace" /></View>}
             />
           </View>
-          {Platform.OS === "ios" && <LibraryScreen controller={library} />}
         </View>
       ) : <View style={styles.loading}><ActivityIndicator accessibilityLabel="Opening workspace" /></View>}
-      {!failed && <WorkspaceControls workspaceOrigin={origin} currentUrl={currentUrl} canGoBack={back} canGoForward={forward}
-        onEditSource={Platform.OS === "ios" && editorView.available ? editing.open : undefined}
+  </>
+  return (
+    <View style={styles.screen}>
+      <StatusBar barStyle={Platform.OS === "ios" && scheme === "dark" ? "light-content" : "dark-content"} />
+      {NativeNavigation ? <NativeNavigation style={styles.web}
+        workspaceVisible={!library.visible && (currentUrl !== origin + "/" || library.hidden)}
+        documentTitle={chrome?.title ?? (currentUrl.endsWith("/sign-in") ? "Sign in" : currentUrl.endsWith("/search") ? "Search" : "elaborat.ing")}
+        focused={focused} canSwipeBack={Boolean(chrome && !chrome.dirty && editorView.available && !editorOpen && !sheet)}
+        fileActions={chrome?.actions ?? []} filesAvailable={switcher.available} showSave={Boolean(chrome?.dirty)} saveEnabled={Boolean(chrome?.saveEnabled)}
+        onAction={({ nativeEvent }) => nativeAction(nativeEvent)}
+        onInsets={({ nativeEvent }) => setChromeInsets(nativeEvent)}>
+        <View collapsable={false} style={styles.nativeScreen}>
+          <View style={[styles.web, { marginTop: chromeInsets.top, marginBottom: chromeInsets.bottom,
+            marginLeft: chromeInsets.left, marginRight: chromeInsets.right }]}>
+            {library.page ? <LibraryScreen controller={{ ...library, visible: true }} /> : <View style={styles.loading}><ActivityIndicator accessibilityLabel="Loading projects" /></View>}
+          </View>
+        </View>
+        <View collapsable={false} style={styles.nativeScreen}>{workbench}</View>
+      </NativeNavigation> : <SafeAreaView style={styles.web}>{workbench}</SafeAreaView>}
+      {!failed && <WorkspaceControls hideBar={Boolean(NativeNavigation)} toolsRequest={toolsRequest} workspaceOrigin={origin} currentUrl={currentUrl} canGoBack={back} canGoForward={forward}
+        onEditSource={Platform.OS === "ios" && editorView.available ? editing.openInline : undefined}
         onProjects={library.visible ? undefined : () => {
           if (library.available && currentUrl === origin + "/") library.open()
           else navigate({ action: "open", url: origin + "/" })
@@ -302,13 +344,13 @@ function Workspace() {
         onFindFile={switcher.available ? switcher.open : undefined}
         onBack={goBack} onForward={() => browser.current?.goForward()}
         onReload={() => navigate({ action: "reload" })} onOpenLink={url => navigate({ action: "open", url })} />}
-      {!failed && <FileSwitcher controller={switcher} />}
+      {!failed && <FileSwitcher controller={switcher} onManage={chrome ? () => inject(chromeCommandScript(origin, chrome.scope, "files")) : undefined} />}
       {!failed && Platform.OS === "ios" && <SourceEditorSheet session={editing} view={editorView} />}
       {!failed && sheet && <CommentSheet key={sheet.scope} state={sheet} sending={commentView.sending}
         error={commentView.error} sentCount={commentView.sentCount} retryOnly={commentView.retryOnly}
         onSend={body => comments.send(sheet.scope, body)} onClose={() => comments.leave(sheet.scope, "close")}
         onReveal={() => comments.leave(sheet.scope, "reveal")} onWeb={() => comments.leave(sheet.scope, "web")} />}
-    </SafeAreaView>
+    </View>
   )
 }
 
@@ -319,6 +361,7 @@ export default function App() {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.paper },
   web: { flex: 1 },
+  nativeScreen: { ...StyleSheet.absoluteFill, backgroundColor: colors.paper },
   loading: { ...StyleSheet.absoluteFill, alignItems: "center", justifyContent: "center", backgroundColor: colors.paper },
   recovery: { flex: 1, justifyContent: "center", alignItems: "flex-start", alignSelf: "center", maxWidth: 480, padding: 28, gap: 16 },
   heading: { color: colors.ink, fontSize: 26, fontWeight: "700" },

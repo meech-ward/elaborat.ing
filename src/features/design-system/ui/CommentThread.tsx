@@ -398,6 +398,9 @@ export type CommentThreadProps = Omit<ComponentProps<"article">, "children"> & {
   onReply?: (body: string) => void | Promise<unknown>
   /** The person explicitly discarded their reply, including any unconfirmed submission. */
   onCancelReply?: () => void
+  /** A reply begun earlier: its field opens with it, without taking the keyboard. */
+  initialReply?: string
+  onReplyChange?: (text: string) => void
   onEdit?: (commentId: string, body: string) => void | Promise<unknown>
   /** Delete a comment. Focus then moves to the thread's Reply, or to the thread. */
   onDelete?: (commentId: string) => void | Promise<unknown>
@@ -457,6 +460,8 @@ export function CommentThread({
   onReopen,
   onReply,
   onCancelReply,
+  initialReply = "",
+  onReplyChange,
   onEdit,
   onDelete,
   askAgent = false,
@@ -475,8 +480,8 @@ export function CommentThread({
 }: CommentThreadProps) {
   const size = useCommentsSize(sizeProp)
   const touch = size === "touch"
-  const [replying, setReplying] = useState(defaultReplying)
-  const [reply, setReply] = useState("")
+  const [replying, setReplying] = useState(defaultReplying || initialReply.length > 0)
+  const [reply, setReply] = useState(initialReply)
   const [editing, setEditing] = useState<string | null>(null)
   const resolvedId = useId()
   const card = useRef<HTMLElement>(null)
@@ -517,6 +522,7 @@ export function CommentThread({
     replyFocus.current = true
     setReplying(false)
     setReply("")
+    onReplyChange?.("")
   }
   useEffect(() => {
     if (replying || !replyFocus.current) return
@@ -649,13 +655,13 @@ export function CommentThread({
             placeholder="Reply"
             submitLabel="Reply"
             value={reply}
-            onValueChange={setReply}
+            onValueChange={text => { setReply(text); onReplyChange?.(text) }}
             onSubmit={async (body) => {
               await onReply(body)
               closeReply()
             }}
             onCancel={() => { onCancelReply?.(); closeReply() }}
-            autoFocus={!defaultReplying}
+            autoFocus={!defaultReplying && !initialReply}
             start={askSwitch}
             size={size}
           />
@@ -701,6 +707,8 @@ export function CommentThread({
  * the Ask an agent switch, off at first, and `onSubmit` hears how it was set.
  */
 export function CommentDraft({
+  initialDraft = "",
+  onDraftChange,
   anchor,
   onSubmit,
   onCancel,
@@ -710,6 +718,8 @@ export function CommentDraft({
   size: sizeProp,
   className,
 }: {
+  initialDraft?: string
+  onDraftChange?: (text: string) => void
   anchor: CommentAnchorView
   onSubmit: (body: string, options: { askAgent: boolean }) => void | Promise<unknown>
   onCancel: () => void
@@ -735,6 +745,8 @@ export function CommentDraft({
       <CommentAnchorLine anchor={anchor} size={size} />
       <CommentComposer
         label="New comment"
+        defaultValue={initialDraft}
+        onValueChange={onDraftChange}
         onSubmit={(body) => onSubmit(body, { askAgent: offerAskAgent && askAgent })}
         onCancel={onCancel}
         disabledReason={disabledReason}

@@ -61,6 +61,25 @@ test("the block menu supports keyboard selection", async ({ page }) => {
   await expect.poll(() => source(page)).toBe("# Title\n\nFirst **formatted** paragraph.\n\n---\n\n\n\nSecond paragraph.\n")
 })
 
+test("Paragraph opens a line under the block, which the note has once text is typed on it", async ({ page }) => {
+  await load(page, note, "md", "First formatted paragraph.")
+  const paragraphs = frameOf(page).locator(".ProseMirror > p")
+  const pick = async () => {
+    await paragraph(page, "First formatted paragraph.").click({ button: "right" })
+    await frameOf(page).getByRole("menu", { name: "Insert block" }).getByRole("menuitem", { name: "Paragraph", exact: true }).click()
+    await expect(paragraphs).toHaveText(["First formatted paragraph.", "", "Second paragraph."])
+  }
+  await pick()
+  expect(await source(page)).toBe(note)
+  // Left without text, it goes, and the note is as it was.
+  await clickAt(page, "Second paragraph.", 3)
+  await expect(paragraphs).toHaveText(["First formatted paragraph.", "Second paragraph."])
+  expect(await source(page)).toBe(note)
+  await pick()
+  await page.keyboard.type("Between.")
+  await expect.poll(() => source(page)).toBe("# Title\n\nFirst **formatted** paragraph.\n\nBetween.\n\nSecond paragraph.\n")
+})
+
 test("Escape and a click outside dismiss the block menu without changing the note", async ({ page }) => {
   await load(page, note, "md", "First formatted paragraph.")
   const first = paragraph(page, "First formatted paragraph.")
@@ -95,7 +114,7 @@ test("block insertion waits until typed edits have reached the source", async ({
   await settled(page)
   await paragraph(page, "Second paragraph.").click({ button: "right" })
   await menu.getByRole("menuitem", { name: "Divider", exact: true }).click()
-  await expect.poll(() => source(page)).toBe("# Title\n\nFirst **formatted** paragraph.x\n\nSecond paragraph.\n\n---\n\n\n")
+  await expect.poll(() => source(page)).toBe("# Title\n\nFirst **formatted** paragraph.x\n\nSecond paragraph.\n\n---\n\n")
 })
 
 test("the full block menu fits near the viewport corner and has no accessibility problems", async ({ page }) => {

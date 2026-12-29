@@ -1,6 +1,30 @@
 import { expect, test } from "./fixtures.ts"
-import { fakeSupabase } from "./fake-supabase.ts"
+import { fakeSupabase, person, signedIn } from "./fake-supabase.ts"
 import { APP_URL } from "./urls.ts"
+
+test("Back returns home while the project workbench is still downloading", { tag: "@mobile-parity" }, async ({ page }) => {
+  const fake = await fakeSupabase(page)
+  const id = crypto.randomUUID()
+  await fake.server.remote(person.id).createProject(id, "Opening project")
+  await signedIn(page)
+  let requested = false
+  let release = () => {}
+  const ready = new Promise<void>(resolve => { release = resolve })
+  await page.route(/\/assets\/WorkspaceWorkbench-[\w-]+\.js$/, async route => {
+    requested = true
+    await ready
+    await route.continue()
+  })
+  try {
+    await page.goto(APP_URL)
+    await page.getByRole("link", { name: "Opening project", exact: true }).click()
+    await expect(page).toHaveURL(new URL(`projects/${id}`, APP_URL).href)
+    await expect.poll(() => requested).toBe(true)
+    await page.goBack()
+    await expect(page.getByRole("heading", { name: "Your projects", exact: true })).toBeVisible()
+    await expect(page.getByRole("link", { name: "Opening project", exact: true })).toBeVisible()
+  } finally { release() }
+})
 
 // A link to a page whose code has not downloaded yet: the page being left
 // takes no input from the moment the link is followed, and the loading state

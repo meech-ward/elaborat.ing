@@ -20,9 +20,12 @@ export type BufferStep =
 /** Keep edit ranges, so typing in a multi-megabyte file does not retain a copy per keystroke. */
 type UndoStep = {
   edits: Array<{ forward: readonly SourcePatch[]; backward: SourcePatch[] }>;
-  beforeSelection: SourceSelection;
-  afterSelection: SourceSelection;
+  /** Where the person was before and after it, when its edits say so. */
+  before?: SourceSelection;
+  after?: SourceSelection;
 };
+/** The step edits still join, and the text it started from. */
+type OpenStep = UndoStep & { from: string };
 
 export type SourceBuffer = TextModelLike & {
   /** The text the steps start from: the file as opened, or its last outside replacement. */
@@ -42,19 +45,20 @@ export function createSourceBuffer(initial: string, onChange: (text: string) => 
   let steps: BufferStep[] = [];
   let done: UndoStep[] = [];
   let undone: UndoStep[] = [];
-  let open: UndoStep | null = null;
+  let open: OpenStep | null = null;
   let group: string | undefined;
   let selection: SourceSelection = { anchor: 0, head: 0 };
 
-  // Monaco's undo stop: the open step is finished.
+  // Monaco's undo stop: the open step is finished. One that ended where it
+  // started (code typed and taken back in its block) is nothing to undo.
   const stop = () => {
-    if (open) done.push(open);
+    if (open && open.from !== text) done.push({ edits: open.edits, before: open.before, after: open.after });
     open = null;
   };
   // Monaco's edit: it joins the open step or starts one, which drops the redo steps.
-  const edit = (patches: readonly SourcePatch[], after?: SourceSelection) => {
+  const edit = (patches: readonly SourcePatch[], options?: RenderedPatchOptions) => {
     if (!open) {
-      open = { edits: [], beforeSelection: selection, afterSelection: selection };
+      open = { edits: [], before: options?.before, from: text };
       undone = [];
     }
     let delta = 0;
@@ -66,8 +70,8 @@ export function createSourceBuffer(initial: string, onChange: (text: string) => 
     });
     open.edits.push({ forward, backward });
     text = applyPatches(text, forward);
-    if (after) selection = after;
-    open.afterSelection = selection;
+    open.after = options?.after;
+    if (options?.after) selection = options.after;
     onChange(text);
   };
 
@@ -90,10 +94,9 @@ export function createSourceBuffer(initial: string, onChange: (text: string) => 
     applyPatches(patches, options) {
       if (patches.length === 0) return;
       if (!options?.group || options.group !== group) stop();
-      if (options?.before) selection = options.before;
       steps.push({ kind: "patches", patches: [...patches], options });
       group = options?.group;
-      edit(patches, options?.after);
+      edit(patches, options);
       if (!group) stop();
     },
     history(direction, readOnly) {
@@ -103,12 +106,13 @@ export function createSourceBuffer(initial: string, onChange: (text: string) => 
       if (step) {
         (direction === "undo" ? undone : done).push(step);
         steps.push({ kind: "history", direction });
-        if (direction === "undo") {
-          for (let index = step.edits.length - 1; index >= 0; index--) text = applyPatches(text, step.edits[index].backward);
-        } else {
-          for (const change of step.edits) text = applyPatches(text, change.forward);
-        }
-        selection = direction === "undo" ? step.beforeSelection : step.afterSelection;
+        const undoes = direction === "undo";
+        const changes = undoes ? step.edits.map(({ backward }) => backward).reverse() : step.edits.map(({ forward }) => forward);
+        for (const patches of changes) text = applyPatches(text, patches);
+        // Without a place the person was at, after the first changed text, as the editor does.
+        const [first] = changes.at(-1)!;
+        const edge = first.from + first.insert.length;
+        selection = (undoes ? step.before : step.after) ?? { anchor: edge, head: edge };
         onChange(text);
       }
       return { text, selection };
