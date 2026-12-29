@@ -40,7 +40,6 @@ import { accountName, personName, signOut, useAuth } from "@/features/auth";
 import { LocalConflictError } from "@/features/project-storage/fileStore";
 import { companionPaths, isValidProjectPath } from "@/features/project-storage/model";
 import type { ConflictChoice, ConflictResolution } from "@/features/project-storage/sync";
-import { parseDrawingFile } from "@/features/drawings/parse";
 import { readChosenFile } from "@/lib/fileAdapter";
 import { kindForPath } from "./session";
 import { useMobileFiles } from "./mobileFiles";
@@ -886,7 +885,10 @@ export function WorkspaceWorkbench({
             "That file is already open. Close its tab before importing another copy.",
           );
         const kind = kindForPath(opened.name);
-        if (kind === "drawing") parseDrawingFile(opened.text, opened.name);
+        if (kind === "drawing") {
+          const { parseDrawingFile } = await import("@/features/drawings/parse");
+          parseDrawingFile(opened.text, opened.name);
+        }
         if (kind === "drawing" || kind === "diagram") {
           const saved = await client.write(opened.name, {
             content: opened.text,
