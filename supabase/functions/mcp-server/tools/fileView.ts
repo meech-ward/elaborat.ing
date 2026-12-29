@@ -39,6 +39,7 @@ import type { ToolContext } from './types.ts'
 export const FILE_VIEW_URI = 'ui://elaborating/file-view-v80.html'
 /** Earlier URIs still served, with the current HTML, until hosts refresh the tool list. */
 const OLD_FILE_VIEW_URIS = [
+  'ui://elaborating/file-view-v79.html',
   'ui://elaborating/file-view-v78.html',
   'ui://elaborating/file-view-v77.html',
   'ui://elaborating/file-view-v76.html',
