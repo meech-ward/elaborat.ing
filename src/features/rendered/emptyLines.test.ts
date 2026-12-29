@@ -193,6 +193,27 @@ test("a line waits for text where Markdown has no empty paragraph", async () => 
   expect(await waits("Words.\n\n\n\nMore.\n", (state) => run(state, baseKeymap.Enter), 9)).toBe(true);
 });
 
+test("a space typed over the only word of a line goes where Markdown has no empty line, and the line waits for text", async () => {
+  /** Whether the line waits for text once `put` is typed over "Alpha"; null when it goes to the note as it is. */
+  const over = async (text: string, put = " ") => {
+    const { doc } = await projectFluidSource(text, "mdx");
+    let at = -1;
+    doc.descendants((node, pos) => { if (node.text === "Alpha") at = pos; });
+    const tr = caret(doc, at).tr.insertText(put, at, at + 5);
+    const spaces = loneSpaces(tr.before, tr.doc);
+    if (spaces) tr.delete(spaces.from, spaces.to);
+    return spaces && awaitsText(tr);
+  };
+  for (const text of ["> Alpha\n>\n> more\n", "> more\n>\n> Alpha\n", "- top\n\n  Alpha\n- other\n", "- Alpha\n\n  more\n", `- ${BLOCKS.drawing}\n\n  Alpha\n`]) {
+    expect(await over(text), text).toBe(true);
+    expect(await over(text, "  "), text).toBe(true);
+    expect(await over(text, " P"), text).toBeNull();
+  }
+  // Markdown has these empty, and formatted spaces.
+  for (const text of ["Alpha\n", "## Alpha\n", "> Alpha\n", "- Alpha\n- other\n", "- top\n  - Alpha\n", "> **Alpha**\n>\n> more\n", "> `Alpha`\n>\n> more\n"])
+    expect(await over(text), text).toBeNull();
+});
+
 test("only empty lines count as nothing added", async () => {
   const { doc } = await projectFluidSource("One.\n\n***\n", "mdx");
   const with_ = (node: PMNode, at: number) => new Transform(doc).insert(at, node).doc;

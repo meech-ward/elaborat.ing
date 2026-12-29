@@ -164,6 +164,11 @@ test("signed in, the panel lists the projects, opens one, and works with its vie
   await tab.press("Delete")
   await app.getByRole("alertdialog").getByRole("button", { name: "Discard" }).click()
   await expect(app.getByRole("tab", { name: /notes\/plan\.md/ })).toHaveCount(0)
+  // Opening it again is still in the project: nothing says that the panel stayed there.
+  await app.getByRole("button", { name: "notes/plan.md", exact: true }).click()
+  await expect(app.getByRole("tab", { name: "notes/plan.md" })).toBeVisible()
+  await expect.poll(() => html.url()).toBe(`${APP}/embed/projects/${id}/notes/plan.md`)
+  await expect(app.getByText(/^Stayed in this project/)).toHaveCount(0)
   expect(nativeDialogs).toEqual([])
 })
 

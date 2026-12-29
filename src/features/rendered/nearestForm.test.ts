@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import type { MarkType, Node as PMNode } from "prosemirror-model";
 import { Transform } from "prosemirror-transform";
 import { fluidSchema } from "./fluidSchema";
-import { changeTo, openingSpaces, rebaseSteps, sameMarkdownForm } from "./nearestForm";
+import { changeTo, lineBefore, openingSpaces, rebaseSteps, sameMarkdownForm } from "./nearestForm";
 
 const { em, strong, link } = fluidSchema.marks;
 const text = (value: string, ...marks: MarkType[]) =>
@@ -82,6 +82,13 @@ test("of several spaces the source drops at the start of a line, those after a w
   expect(rebaseSteps(new Transform(made).insert(5, text("P")).steps, made, taken)).toBeNull();
   expect([4, 5, 6].map((at) => openingSpaces(made, at)?.textBetween(0, openingSpaces(made, at)!.size) ?? null)).toEqual(["  ", " ", null]);
   expect(openingSpaces(doc(p(text("a  b"))), 3)).toBeNull();
+});
+
+test("the line before a place starts after the last break, and its opening spaces count as far as there", () => {
+  const note = doc(p(text("  a b"), fluidSchema.node("hard_break"), text(" \tc\nd")));
+  expect([1, 2, 3, 6].map((at) => lineBefore(note, at))).toEqual([{ start: 1, spaces: 0 }, { start: 1, spaces: 1 }, { start: 1, spaces: 2 }, { start: 1, spaces: 2 }]);
+  expect([7, 8, 9, 10].map((at) => lineBefore(note, at))).toEqual([{ start: 7, spaces: 0 }, { start: 7, spaces: 1 }, { start: 7, spaces: 2 }, { start: 7, spaces: 2 }]);
+  expect(lineBefore(note, 12)).toEqual({ start: 11, spaces: 0 });
 });
 
 test("taking the link of an address moves no position, so the caret in it stays put", () => {

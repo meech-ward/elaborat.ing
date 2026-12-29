@@ -1099,3 +1099,59 @@ test("a link in a rendered note opens the file it names in a tab, says when ther
   await expect(frame.getByRole("heading", { name: "Start here" })).toBeVisible()
   expect(await page.evaluate(() => (window as unknown as { linkPosts: number }).linkPosts)).toBe(3)
 })
+
+for (const view of ["Source", "Rendered"]) test.describe(`File actions while typing in ${view}`, () => {
+  async function editing(page: Page) {
+    const note = ["First", ...Array.from({ length: 9 }, (_, i) => `Line ${i}`), "Last"].join("\n\n") + "\n"
+    const { fake, id } = await openProject(page, { "a.md": note }, "a.md")
+    await showView(page, view)
+    const line = (text: string) => view === "Rendered"
+      ? page.frameLocator('iframe[title="Isolated document preview"]').getByText(text, { exact: true })
+      : editorText(page).locator(".view-line").filter({ hasText: text })
+    await line("First").click()
+    await press(page, "End")
+    await page.keyboard.type("Z")
+    await expect(line("FirstZ")).toBeVisible()
+    const trigger = page.getByRole("button", { name: "File actions", exact: true })
+    const menu = page.getByRole("menu", { name: "File actions" })
+    return { line, trigger, menu, saved: () => serverContent(fake, id, "a.md"), note: note.replace("First", "FirstZ") }
+  }
+
+  for (const close of ["Escape", "button", "another paragraph"]) test(`typing continues after closing with ${close}`, async ({ page }) => {
+    const { line, trigger, menu, saved, note } = await editing(page)
+    await line("Last").scrollIntoViewIfNeeded()
+    const last = (await line("Last").boundingBox())!
+    const button = (await trigger.boundingBox())!
+    await trigger.click()
+    await expect(menu).toBeVisible()
+    if (close === "Escape") await page.keyboard.press("Escape")
+    if (close === "button") await page.mouse.click(button.x + button.width / 2, button.y + button.height / 2)
+    if (close === "another paragraph") await page.mouse.click(last.x + 85, last.y + last.height / 2)
+    await expect(menu).toHaveCount(0)
+    await page.keyboard.type(" done")
+    await expect(line(close === "another paragraph" ? "Last done" : "FirstZ done")).toBeVisible()
+    await page.keyboard.press("ControlOrMeta+s")
+    await expect.poll(saved).toBe(close === "another paragraph" ? note.replace("Last", "Last done") : note.replace("FirstZ", "FirstZ done"))
+    await expect(page.getByRole("tab")).toHaveCount(1)
+  })
+
+  test("a keyboard opening returns focus to the button", async ({ page }) => {
+    const { trigger, menu } = await editing(page)
+    await trigger.focus()
+    await page.keyboard.press("Enter")
+    await expect(menu).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(trigger).toBeFocused()
+  })
+
+  test("a chosen dialog keeps the keyboard", async ({ page }) => {
+    const { trigger } = await editing(page)
+    await trigger.click()
+    await page.getByRole("menuitem", { name: "Version history", exact: true }).click()
+    const dialog = page.getByRole("dialog", { name: "Version history" })
+    await expect(dialog).toBeVisible()
+    await expect.poll(() => dialog.evaluate(el => el.contains(document.activeElement))).toBe(true)
+    await page.keyboard.press("Escape")
+    await expect(dialog).toBeHidden()
+  })
+})

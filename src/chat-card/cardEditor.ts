@@ -370,7 +370,7 @@ export async function startCardEditor(options: CardEditorOptions): Promise<CardE
 
   const editor = new FluidEditor(mount, () => queueMicrotask(fillIslands), receive, { format: () => format })
   const closed = new AbortController()
-  clickToWrite(document, () => editor, closed.signal)
+  clickToWrite(document, () => editor, { signal: closed.signal })
   render(true)
 
   return {

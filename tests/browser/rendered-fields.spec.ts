@@ -337,6 +337,40 @@ test("the keyboard stays on the next control when a component is made anew", asy
   await expect(tone(page)).toBeFocused()
 })
 
+for (const held of [0, 100]) {
+  test(`a component's button pressed for ${held} ms right after typing in one of its fields does what it says`, async ({ page }) => {
+    // The press sends what was typed, and the component is made anew with it: before the button is up, or after.
+    const { stored } = await open(page, NOTE.replace(CALLOUT, `<Note title="Nt">\n\n${CODE}\n\n</Note>`))
+    const hold = async (name: string) => {
+      const box = (await note(page).getByRole("button", { name, exact: true }).last().boundingBox())!
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+      await page.mouse.down()
+      await page.waitForTimeout(held)
+      await page.mouse.up()
+    }
+    const count = note(page).locator("output")
+    await edit(page, "number")
+    await page.keyboard.type("1")
+    await hold("Increment")
+    await expect(count).toHaveText("72")
+    await hold("Increment")
+    await expect(count).toHaveText("73")
+    await edit(page, "number")
+    await page.keyboard.type("5")
+    await hold("Decrement")
+    await expect(count).toHaveText("714")
+    // Code in a Note, after its title.
+    await note(page).getByRole("button", { name: "Edit Note title" }).click()
+    await press(page, "End")
+    await page.keyboard.type(" one")
+    await hold("Edit code")
+    await expect(codeEditor(page)).toBeFocused()
+    await page.keyboard.type("//")
+    await save(page)
+    await expect.poll(stored).toBe(NOTE.replace(CALLOUT, `<Note title="Nt one">\n\n${CODE.replace("const", "//const")}\n\n</Note>`).replace("{7}", "{715}"))
+  })
+}
+
 test("someone else's change to a title or code leaves the keyboard in it, at the same place", async ({ page }) => {
   const { stored, elsewhere } = await open(page)
   await edit(page, "title")

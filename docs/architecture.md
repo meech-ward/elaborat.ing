@@ -2270,7 +2270,8 @@ from 160 px to its height, which nothing knows before it renders.
 
 **Decision: displayed code keeps the browser's text selection.** Code blocks
 are object islands outside the prose editor, so code pointer and keyboard
-events do not focus prose or select its containing atom. Dragging or
+events do not focus prose or select its containing atom. A click on the bar
+above the code selects the block. Dragging or
 double-clicking code preserves the selected text and reading position in
 editable and read-only notes. Editing starts with **Edit code**; selecting
 the displayed code never replaces it with an autofocus textarea or saves it.
@@ -2299,7 +2300,9 @@ Markdown has no empty paragraph in most of those places. So the frame shows
 the empty line and sends nothing. The line and its first text go to the app as
 one step (`HeldLine`, `src/preview/fluidEditor.ts`). Leaving the line without
 text takes it out again, and nothing was dirty or saved. Undo on a line a
-click opened takes back the edit before it, since a click is no edit. A newer
+click opened takes back the edit before it, since a click is no edit. On a line
+that a delete, or a space typed over its only word, left empty where Markdown
+has no empty one, undo brings the word back. A newer
 version of the note keeps the line open under the same block, whatever changed
 around it, also while that version is prepared, and the keys pressed then are
 typed on it.
@@ -2321,6 +2324,17 @@ click that ended a selection or closed the frame's menu, or on a control. A tap
 is taken when the finger lifts, and only over the text column, so holding the
 phone does not open its keyboard. A note with nothing in it
 shows "Write something…" where the text goes.
+
+A press beside the words of a cell or a component is for them, also when it
+ends as a double click, or after the pointer moved, which can only select some
+of those words. (In a component that is selected, a longer pull drags it.) It
+counts when the button is up, not as a click. The press takes the keyboard out
+of the field that was typed in, which sends its text, and the component can be
+made anew with it under the pointer: then the browser makes no click. So the
+words are looked up again by their place (`samePlace`,
+`src/preview/fieldHistory.ts`). A click on a component's own button, link or
+box waits for that text too, and is made on the new component
+(`src/preview/keepClicks.ts`), since what it did to the old one would be gone.
 
 **Decision: a typed `<` lists the components a note can hold.** At the start
 of a top-level paragraph in an editable MDX note, `<` opens the list, letters
@@ -2410,7 +2424,10 @@ kept as `&#32;` reads back exactly), so the frame does not normalize its own
 document. Where a delete takes a line's first word, the space after it is one the
 note drops. The frame remembers it (`Dropped` in `src/preview/fluidEditor.ts`)
 until something else is edited, and what is typed there next gets it back, so
-the words do not run together.
+the words do not run together. A space typed first on a line is not shown either,
+though the person typed it: the frame counts it (`Leading`), and Backspace or the
+left arrow right after it goes back over it, not into the line above. Enter there
+is Enter at the start of the line.
 
 **Decision: text typed in the rendered note is written without escapes where
 Markdown reads it as text.** So the source holds "well-known", "R&D" and
@@ -2598,15 +2615,26 @@ pictures are written again as when a note moves.
 What is dragged goes the same way: the drop is a paste where the line under the
 pointer shows (`prosemirror-dropcursor`), with the range it was dragged from
 (`cut`), so a drawing leaves one place and comes to the other as one change and
-one undo step, and nothing between the two is written again. A drawing,
-diagram or image is dragged by its picture, which is a button that opens it: a
-press that hardly moves still counts as a click (`pullByPicture`). Any other
-object is dragged once a click or a key has selected it, and then goes whole,
-also when pulled by its code or its title. Text to type in, such as a table's
-cell, keeps the press for itself. Dropped on an object, even on the text in it,
-it goes beside that object. A word dragged inside a table's cell or a component's
-text is that field's own, and dragged out of it, a copy goes in. Cut and paste is
-the way without a pointer.
+one undo step, and nothing between the two is written again. An object is dragged
+with no click on it first, by its picture or any part that has no use for the
+press itself (`letPull`). Once a click or a key has selected it, its code, its
+title and its buttons pull it too. A component that runs the note's own code can
+have something in it to pull, such as a knob, so that one is always selected
+first (`runsOwnCode`). A press that hardly moves still counts as a click
+(`pullByPicture`). Text to type in, such as a table's cell, keeps the press for
+itself. A picture alone in its paragraph takes that along, as an empty one has no
+Markdown in a list or a quote. Dropped on an object, even on the text in it, it
+goes beside that object, and dropped on the page around the text it stays where it
+was. A word dragged inside a table's cell or a component's text is that field's
+own, and dragged out of it, a copy goes in. Cut and paste is the way without a
+pointer. What is typed after a press that dragged nothing goes after the object
+that was pressed.
+
+**Decision: closing a menu preserves the typing position.** When a mouse
+opens File actions while someone is typing, Escape or a second click on
+the button returns focus to that editor. A click in a different paragraph
+places the caret there. A keyboard-opened menu returns focus to its trigger.
+A dialog opened from a menu keeps focus.
 
 **Decision: Tab and Shift+Tab keep the keyboard in the text.** While the
 rendered text has focus they move a list item in or out a level where they
@@ -2668,7 +2696,9 @@ that is not a replace, so list Enter, joins and lifts undo on their own. Undo
 and redo asked from Rendered put the code editor's caret where the rendered edit
 recorded it was before its group, or after it for redo. Each press counts, also
 one made before the note the last one made has rendered: they step through the
-note's own history, so the revision the frame shows does not matter.
+note's own history, so the revision the frame shows does not matter. Each has a
+number, and a version of the note says which it has (`history`): what is typed
+after the last press goes into the version with that one.
 
 **Decision: the rendered view parses a note once per projection.**
 `compileProjection` (`src/features/rendered/instrumentation.ts`) runs one

@@ -53,6 +53,7 @@ import {
 import { FRAME_PAGE_PATH } from "virtual:preview-frame/page";
 import { moduleLoader, useModule } from "@/lib/moduleLoader";
 import { useSettledError } from "@/lib/settledError";
+import { onPressed } from "@/lib/typedIn";
 import { SANDBOX_ORIGIN, sandboxFrameUrl } from "./sandboxFrame";
 import { handleCodeCopyRequest } from '../../preview/codeClipboard';
 import {
@@ -96,7 +97,6 @@ import {
   type FrameRect,
   type RenderAckMessage,
   type RenderMessage,
-  type TakenText,
   type ResourcesMessage,
   type ImagesMessage,
 } from "./protocol";
@@ -366,6 +366,8 @@ type Exposed = FluidProjection & {
   nearest?: boolean;
   /** This is in answer to the frame's paste. */
   answersPaste?: boolean;
+  /** The last step in the note's history the frame asked for, which this has. */
+  history?: number;
   /** The note as the frame has it, with its components prepared again: an edit left unanswered meanwhile comes again. */
   again?: boolean;
   editAck?: NonNullable<RenderMessage['authoring']>['editAck'];
@@ -745,6 +747,11 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   useLayoutEffect(() => {
     viewerActive.current = active;
   }, [active]);
+  // A press on the note that closed one of the app's menus never reached the frame.
+  useEffect(() => rootRef.current ? onPressed(rootRef.current, ({ x, y }) => {
+    const box = frameRef.current?.getBoundingClientRect();
+    if (box && x >= box.left && x <= box.right && y >= box.top && y <= box.bottom) portRef.current?.postMessage({ kind: "pressed", session, x: x - box.left, y: y - box.top });
+  }) : undefined, [session]);
   const closeViewer = useCallback(
     (path: string) => {
       setViewer(null);
@@ -763,6 +770,8 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   );
   // The note the last undo or redo from the frame made, until the app renders it.
   const stepped = useRef<{ revision: number; text: string } | null>(null);
+  /** Which of those the frame asked for it was. */
+  const historyStep = useRef<number | undefined>(0);
   const hasExposed = exposed !== null;
   const imageTarget = useRef({documentId,documentPath,active,onPatch});
   const imageReadInFlight = useRef<{key:string;preview?:ImagePreview;identity?:number;path:string;text:string;revision:number;format:DocumentSnapshot['format'];port:MessagePort;reader:NonNullable<RenderedEditorProps['onReadImage']>} | null>(null);
@@ -871,6 +880,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
             epoch: generation,
             operation: 0,
             reset: true,
+            history: historyStep.current,
             again: !provisional && exposed !== null && !exposed.provisional && matchesPresentationScope(exposed, presentationScope) || undefined,
             focus,
             selection: place?.undone
@@ -1040,6 +1050,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         selection: exposed.selection,
         nearest: !exposed.reset && exposed.nearest ? true : undefined,
         answersPaste: exposed.answersPaste,
+        history: exposed.history,
         again: exposed.again,
         islands: islands.map((island) => ({ ...island, source: sources.get(island.id) })),
         writeIn: writingIn.current?.exposed === exposed ? writingIn.current.position : undefined,
@@ -1391,7 +1402,8 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
       // frame's document, so each one counts: also while the note the last
       // one made is still being projected (a held Ctrl+Z asks faster than a
       // long note projects), and while the note does not compile.
-      const stepHistory = (direction: 'undo' | 'redo', taken?: TakenText) => {
+      const stepHistory = ({ direction, step, taken }: Extract<ChildMessage, { kind: 'fluid-history' }>) => {
+        historyStep.current = step;
         try {
           if (!onHistory) throw new Error('Source history is unavailable.');
           const known = stepped.current && stepped.current.revision > latestDocument.current.revision ? stepped.current : latestDocument.current;
@@ -1412,7 +1424,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
             pendingFocus.current = { revision: revision + 1, offset: result.selection.head, undone: true };
           } else if (before && before.epoch === epoch.current && before.text === result.text) {
             // Nothing left to undo or redo: the caret stays where it is.
-            const reset = { ...before, epoch: ++epoch.current, operation: 0, reset: true, selection: undefined };
+            const reset = { ...before, epoch: ++epoch.current, operation: 0, reset: true, selection: undefined, history: step };
             authority.current = reset;
             setExposed(reset);
           }
@@ -1421,7 +1433,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           const current = authority.current;
           if (!current) return;
           // The frame keeps what is typed until it hears back.
-          authority.current = { ...current, epoch: ++epoch.current, operation: 0, reset: true, selection: undefined };
+          authority.current = { ...current, epoch: ++epoch.current, operation: 0, reset: true, selection: undefined, history: step };
           setExposed(authority.current);
         }
       };
@@ -1525,7 +1537,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           const outcome = staleChildMessage(message.kind);
           if (outcome === "status" && message.kind === "fluid-pending") onPendingChange?.(message.pending);
           if (outcome === "refusal" && message.kind === "edit-rejected") setEditNotice(message.message);
-          if (outcome === "history" && message.kind === "fluid-history") stepHistory(message.direction);
+          if (outcome === "history" && message.kind === "fluid-history") stepHistory({ ...message, taken: undefined });
           if (["fluid-transaction", "fluid-code-fence", "fluid-component"].includes(message.kind) && !authority.current &&
             currentPresentationRevision === ("revision" in message ? message.revision : undefined)) {
             leftUnanswered.current = true;
@@ -1828,7 +1840,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         return;
       }
       if (message.kind === "fluid-history") {
-        stepHistory(message.direction, message.taken);
+        stepHistory(message);
         return;
       }
       if (message.kind === "fluid-code-fence" || message.kind === "fluid-component") {

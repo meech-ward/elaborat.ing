@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "./fixtures.ts"
+import { expect, test, type Locator, type Page } from "./fixtures.ts"
 import { fakeSupabase, person, signedIn } from "./fake-supabase.ts"
 import { accepted, clickAt, frameOf, load, openHarness, point, press, revision, selection, source } from "./rendered-support.ts"
 import { APP_URL } from "./urls.ts"
@@ -33,6 +33,19 @@ async function underNote(page: Page) {
 async function clickUnder(page: Page) {
   const { x, y } = await underNote(page)
   await page.mouse.click(x, y)
+}
+/** A place `right` of an element, at half its height. */
+async function beside(target: Locator, right: number) {
+  const box = (await target.boundingBox())!
+  return { x: box.x + box.width + right, y: box.y + box.height / 2 }
+}
+/** Press as a hand does: the button is down for a while, and the pointer can move, to `to`, before it is up. */
+async function hold(page: Page, at: { x: number; y: number }, to = at) {
+  await page.mouse.move(at.x, at.y)
+  await page.mouse.down()
+  await page.waitForTimeout(100)
+  if (to !== at) await page.mouse.move(to.x, to.y, { steps: 8 })
+  await page.mouse.up()
 }
 /** The caret is on an empty line, block `index` of the note. */
 async function onEmptyLine(page: Page, index: number) {
@@ -378,6 +391,137 @@ test.describe("in a note", () => {
     await expect.poll(() => source(page)).toBe("One\n\n<Counter initial={755} />\n\nEnxd\n")
     await expect(page.getByText(/^Preview failed/)).toHaveCount(0)
   })
+
+  test("a slow press beside a component's text gives it the caret, also right after typing in the component", async ({ page }) => {
+    // The press takes the keyboard out of the field, which sends its text: the
+    // component is then made anew before the button is up.
+    const counter = "One\n\n<Counter initial={7} />\n\nEnd\n"
+    const field = (name: string) => frameOf(page).getByRole("textbox", { name, exact: true })
+    await show(page, counter)
+    for (const [index, typed] of ["1", "2", "3"].entries()) {
+      await hold(page, await beside(field("initial"), 40))
+      await page.keyboard.type(typed)
+      await expect(field("initial")).toHaveValue("7123".slice(0, index + 2))
+      await page.waitForTimeout(400)
+    }
+    await clickAt(page, "End", 2)
+    await expect.poll(() => source(page)).toBe(counter.replace("7", "7123"))
+    // Beside another field, or another text, of the same component.
+    await show(page, counter.replace("{7}", "{7} step={2}"))
+    await field("initial").click()
+    await press(page, "End")
+    await page.keyboard.type("1")
+    await hold(page, await beside(field("step"), 40))
+    await page.keyboard.type("5")
+    await clickAt(page, "End", 2)
+    await expect.poll(() => source(page)).toBe(counter.replace("{7}", "{71} step={25}"))
+    const callout = 'One\n\n<Callout tone="info" title="Heading">Body</Callout>\n\nEnd\n'
+    await show(page, callout)
+    await frameOf(page).locator(".callout-block").hover()
+    await field("title").click()
+    await press(page, "End")
+    await page.keyboard.type(" one")
+    await hold(page, await beside(field("Edit component text"), 60))
+    await page.keyboard.type(" two")
+    await clickAt(page, "End", 2)
+    await expect.poll(() => source(page)).toBe(callout.replace("Heading", "Heading one").replace("Body", "Body two"))
+    // A table is made anew with the text of its cells.
+    await show(page, `One\n\n${TABLE}\n\nEnd\n`)
+    for (const [index, typed] of [[0, "x"], [0, "y"], [1, "z"]] as const) {
+      await hold(page, await beside(frameOf(page).locator("td").nth(index), -5))
+      await page.keyboard.type(typed)
+    }
+    await clickAt(page, "End", 2)
+    await expect.poll(() => source(page)).toBe(`One\n\n${TABLE.replace("one | two", "onexy | twoz")}\n\nEnd\n`)
+    await expect(refused(page)).toHaveCount(0)
+  })
+
+  test("a double-click beside a component's text, or a press there that moves, gives it the caret", async ({ page }) => {
+    const note = `One\n\n<Counter initial={7} />\n\n<Callout tone="info" title="Heading">Body words</Callout>\n\n${TABLE}\n\nEnd\n`
+    await show(page, note)
+    const number = frameOf(page).getByRole("textbox", { name: "initial" }), body = frameOf(page).getByRole("textbox", { name: "Edit component text" })
+    const { x, y } = await beside(number, 40)
+    await page.mouse.dblclick(x, y)
+    await page.keyboard.type("1")
+    await expect(number).toHaveValue("71")
+    for (const [right, value] of [[8, "712"], [20, "7123"], [60, "71234"]] as const) {
+      const at = await beside(number, 40)
+      await hold(page, at, { x: at.x + right, y: at.y + 2 })
+      await page.keyboard.type(value.at(-1)!)
+      await expect(number).toHaveValue(value)
+    }
+    // In a component that is selected, a press that slips is a short drag of it to the browser.
+    const counter = (await frameOf(page).locator(".ProseMirror > [data-fluid-object]").first().boundingBox())!
+    await page.mouse.click(counter.x - 24, counter.y + counter.height / 2)
+    const at = await beside(number, 40)
+    await hold(page, at, { x: at.x + 7, y: at.y })
+    await page.keyboard.type("5")
+    await expect(number).toHaveValue("712345")
+    const words = await beside(body, 60)
+    await hold(page, words, { x: words.x + 8, y: words.y })
+    await page.keyboard.type(" on")
+    await expect(body).toHaveText("Body words on")
+    // Drawn over the text, it is selected. Drawn to the next cell, the first one's text still has the caret.
+    const cell = frameOf(page).locator("td").first(), blank = await beside(cell, -5)
+    await hold(page, blank, { x: (await cell.boundingBox())!.x + 2, y: blank.y })
+    await page.keyboard.type("new")
+    await expect(cell).toHaveText("new")
+    await hold(page, await beside(cell, -5), await beside(cell, 30))
+    await page.keyboard.type("er")
+    await expect(cell).toHaveText("newer")
+    await clickAt(page, "End", 2)
+    await expect.poll(() => source(page)).toBe(note.replace("{7}", "{712345}").replace("words", "words on").replace("| one", "| newer"))
+    await expect(refused(page)).toHaveCount(0)
+  })
+
+  test("a click on the bar of a code block selects the block, and what is typed goes on a line after it", async ({ page }) => {
+    const note = "Words.\n\n```js\nlet a = 1\n```\n\nMore.\n"
+    await load(page, note, "mdx", "More.")
+    await clickAt(page, "Words.", 2)
+    await frameOf(page).locator(".document-code-label").click()
+    await expect(blocks(page).nth(1)).toHaveClass(/ProseMirror-selectednode/)
+    await page.keyboard.type("After.")
+    await expect.poll(() => source(page)).toBe(note.replace("More.", "After.\n\nMore."))
+    await expect(refused(page)).toHaveCount(0)
+  })
+
+  test("a click right of a callout's options selects the callout, and opens no line above it", async ({ page }) => {
+    const note = 'Words.\n\n<Callout tone="info" title="Heading">Body</Callout>\n\nMore.\n'
+    await load(page, note, "mdx", "More.")
+    // The options are half over the callout's top edge, and their middle is in the pixel that has it.
+    for (const right of [4, 20]) {
+      await clickAt(page, "Words.", 2)
+      await blocks(page).nth(1).hover()
+      const { x, y } = await beside(frameOf(page).getByRole("combobox", { name: "tone" }), right)
+      await page.mouse.click(x, y)
+      await expect(blocks(page)).toHaveCount(3)
+      await expect(blocks(page).nth(1)).toHaveClass(/ProseMirror-selectednode/)
+    }
+    await page.keyboard.type("After.")
+    await expect.poll(() => source(page)).toBe(note.replace("More.", "After.\n\nMore."))
+    await expect(refused(page)).toHaveCount(0)
+  })
+
+  for (const [place, format, before, after] of [
+    ["in a quote", "mdx", "> said\n>\n> ```js\n> let a = 1\n> ```\n>\n> more\n", "> said\n>\n> ```js\n> let b = 2\n>\n> let c\n> ```\n>\n> more\n"],
+    ["in a quote's list", "md", "> - said\n>\n>   ```\n>   let a = 1\n>   ```\n>\n> more\n", "> - said\n>\n>   ```\n>   let b = 2\n>\n>   let c\n>   ```\n>\n> more\n"],
+    ["right after a list's mark", "mdx", "- ```js\n  let a = 1\n  ```\n- more\n", "- ```js\n  let b = 2\n\n  let c\n  ```\n- more\n"],
+  ] as const) {
+    test(`code ${place} is typed in where it is clicked, and stays there`, async ({ page }) => {
+      await load(page, before, format, "more")
+      const code = frameOf(page).locator(".document-code")
+      await code.getByText("let").click()
+      await page.keyboard.type("x")
+      await expect(code.getByRole("textbox")).toBeFocused()
+      await page.keyboard.press("ControlOrMeta+a")
+      await page.keyboard.type("let b = 2\n\nlet c")
+      await expect.poll(() => source(page)).toBe(after)
+      await clickAt(page, "more", 2)
+      await page.keyboard.type("x")
+      await expect.poll(() => source(page)).toBe(after.replace("more", "moxre"))
+      await expect(refused(page)).toHaveCount(0)
+    })
+  }
 
   test("a click in the words of a link in a table's cell puts the caret there, and a double-click takes the word", async ({ page }) => {
     const table = (name: string, address: string) => `Words.\n\n| Site | More |\n| - | - |\n| [${name}](https://example.com) | x |\n| ${address} | y |\n`

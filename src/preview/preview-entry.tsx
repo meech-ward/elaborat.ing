@@ -36,11 +36,12 @@ import {
 import { createRoot } from "react-dom/client";
 import { createPortal, flushSync } from "react-dom";
 import { captureSourceDrafts, finishSourceDraftRender, queueComponentValueEdit, queueRangeEdit, sendOpenField, setSourceDraftContext, settleSourceDraft, sourceDraftsBusy, takeTurnsWith, takenText, type DraftRegion } from './sourceDrafts';
-import { historyKey, holdKeyboard, leaveForHistory, returnFromHistory } from './fieldHistory';
+import { historyKey, holdKeyboard, leaveForHistory, returnFromHistory, samePlace } from './fieldHistory';
 import { FluidEditor } from "./fluidEditor";
 import { linkClicks, linkFromKeyboard, opensAtOnce, showLinkActions } from "./linkActions";
 import { headingFor, linkedId } from "../features/workspace/headingNames";
 import { clickToWrite } from "./blankClick";
+import { keepClicks } from "./keepClicks";
 import { typeIn, typeInPlugin, type TypeIn } from "./typeIn";
 import { componentPopup } from "./componentPopup";
 import { TextSelection } from "prosemirror-state";
@@ -305,28 +306,43 @@ window.addEventListener(
     if (key === "k" && event.target instanceof Element && (event.target.closest(".document-link-editor") ||
       (fluidEditor?.takesText && event.target === fluidEditor.view.dom && linkFromKeyboard(fluidEditor.view)))) return;
     sendOpenField();
-    if (key === "k" || key === "p") menuFrom = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const message = { kind: "shortcut", session: activeSession, key, meta: event.metaKey, ctrl: event.ctrlKey, alt: event.altKey, ...(key === "s" ? { press: ++savePresses } : {}) };
     postToParent(message);
     if (key === "s") postLinkToParent(message);
   },
   true,
 );
-// The app's commands and its list of files take the keyboard, and the browser
+// The app's menus, commands and dialogs take the keyboard, and the browser
 // forgets which element here had it. As they close, the app can only give it to
-// the frame: from there it goes back to where they were opened from. A press in
-// the note says itself where it goes.
-let menuFrom: HTMLElement | null = null;
+// the frame: from there it goes back to where it was. A press in the note says
+// itself where it goes.
+let lost: HTMLElement | null = null;
+let hadKeyboard: HTMLElement | null = null;
 window.addEventListener("pointerdown", () => {
-  menuFrom = null;
+  hadKeyboard = null;
 }, { capture: true, passive: true });
-window.addEventListener("focus", () => {
-  const from = menuFrom;
-  menuFrom = null;
-  if (!from?.isConnected || document.activeElement !== document.body) return;
+window.addEventListener("focusout", ({ target, relatedTarget }) => {
+  if (relatedTarget || !(target instanceof HTMLElement)) return;
+  // The window says next that it has no keyboard any more, when that is why.
+  lost = target;
+  setTimeout(() => {
+    lost = null;
+  });
+}, true);
+window.addEventListener("blur", () => {
+  if (lost) hadKeyboard = lost;
+});
+// Firefox can focus the document without firing a window focus event when
+// the parent returns focus to the frame from a menu button.
+function resumeTyping(event: FocusEvent) {
+  if (event.target !== window && event.target !== document) return;
+  const from = hadKeyboard;
+  hadKeyboard = null;
+  if (!from?.isConnected || document.activeElement !== document.body || !document.hasFocus()) return;
   if (from === fluidEditor?.view.dom) fluidEditor.view.focus();
   else from.focus({ preventScroll: true });
-});
+}
+window.addEventListener("focus", resumeTyping, true);
 // Undo and redo are the note's wherever in it the keyboard is, but for a text
 // field with typing of its own to take back: on a button or shown code, the
 // browser's would take back typing somewhere else on the page.
@@ -741,7 +757,8 @@ const subscribeIslands = (listener: () => void) => {
   };
 };
 let fluidEditor: FluidEditor | null = null;
-clickToWrite(document, () => fluidEditor);
+clickToWrite(document, () => fluidEditor, { samePlace });
+keepClicks(document);
 /** Resolve nested prose and component DOM to its top-level editor block, as the note has it. */
 function blockPositionAt(event: globalThis.MouseEvent | ClipboardEvent | DragEvent): number | null {
   const position = shownBlockAt(event);
@@ -1483,6 +1500,10 @@ function onParentMessage(event: MessageEvent): void {
     showPlace();
     return;
   }
+  if (message.kind === "pressed") {
+    fluidEditor?.caretAt(message.x, message.y);
+    return;
+  }
   if (message.kind === "resources") {
     // Notify only the embed subscribers. Re-evaluating the document creates
     // a new Content component and unmounts focused prose/literal controls,
@@ -1594,8 +1615,15 @@ const fluidComponents = {
   ),
 };
 
+/**
+ * The browser's own word that something changed a size while sizes were being
+ * told of, such as a component that fits itself to its text. It tells of the
+ * new size a frame later, and nothing failed.
+ */
+const SIZE_TOLD_LATER = "ResizeObserver loop";
+
 window.addEventListener("error", (event: ErrorEvent) => {
-  if (activeSession == null) return;
+  if (activeSession == null || (!event.error && event.message.startsWith(SIZE_TOLD_LATER))) return;
   postToParent({
     kind: "render-error",
     session: activeSession,
