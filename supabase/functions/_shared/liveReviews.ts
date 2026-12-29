@@ -144,6 +144,19 @@ function accepting(deps: LiveDeps, keys: Keys, input: Decision<'accept'>) {
     }
   }
 }
+/** A restore replaces whole words at a line's end including their separating
+ * space. A writer can concurrently append " more" there. Either run can come
+ * first in the shared document, so both need their own leading space. */
+export function restoreChanges(before: string, after: string): TextChange[] {
+  const changes = textChanges(before, after)
+  return changes.map((change, index) => {
+    const { from, to, insert } = change
+    if (to <= from || from <= (changes[index - 1]?.to ?? 0) || before[from - 1] !== ' ' ||
+      !/^\S/.test(insert) || !/\S/.test(before[from]) || (to < before.length && !/[\r\n]/.test(before[to]))) return change
+    return { from: from - 1, to, insert: ' ' + insert }
+  })
+}
+
 async function bringingBack(deps: DecisionDeps, keys: Keys, input: Decision<'restore' | 'revert'>) {
   const look = async () => {
     const old = await deps.version(keys.project_id, keys.file_id, input.version)
@@ -159,7 +172,7 @@ async function bringingBack(deps: DecisionDeps, keys: Keys, input: Decision<'res
       if (version !== input.version) throw new LiveError('changed', 'This version has newer text now. Look at it again before restoring it.')
       return text === content
         ? null
-        : { changes: textChanges(text, content), label: `Restored version ${version}`, more: { origin: 'restore', origin_version: version } }
+        : { changes: restoreChanges(text, content), label: `Restored version ${version}`, more: { origin: 'restore', origin_version: version } }
     }
   }
   const { version, content } = await look()

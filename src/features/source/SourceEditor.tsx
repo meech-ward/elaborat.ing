@@ -113,8 +113,13 @@ export function preloadSourceEditor(): void {
  * drawing only on its canvas, never loads Monaco.
  */
 export function SourceEditor(props: SourceEditorProps) {
-  const { visible, apiRef, documentText, documentId, onChange, readOnly, historyOwner } = props;
+  const { visible, apiRef, documentText, documentId, onChange: changed, readOnly, historyOwner } = props;
   const [handoff] = useState(() => createSourceHandoff(props.initialText, props.documentId));
+  // Setting the model from props also emits a change. A shared review can
+  // arrive meanwhile, and must never interpret that echo as a suggestion.
+  const onChange = useCallback<SourceEditorProps["onChange"]>((...args) => {
+    if (!handoff.documentSync.replacing) changed(...args);
+  }, [changed, handoff]);
   useEffect(() => {
     handoff.connect({ onChange, readOnly: Boolean(readOnly), historyOwner });
   }, [handoff, onChange, readOnly, historyOwner]);
@@ -152,14 +157,14 @@ export function SourceEditor(props: SourceEditorProps) {
   const shown = mode !== null;
   if (mode === "touch" && touch.module) {
     const { TouchSourceEditor } = touch.module;
-    return <TouchSourceEditor {...props} handoff={handoff} onFull={() => { pendingPlace.current = handoff.api.place(); setMode("code-with-touch-controls"); }} />;
+    return <TouchSourceEditor {...props} onChange={onChange} handoff={handoff} onFull={() => { pendingPlace.current = handoff.api.place(); setMode("code-with-touch-controls"); }} />;
   }
   if (mode === "touch" && touch.error) {
     return <Banner tone="danger" action={<BannerAction onClick={touch.retry}>Try again</BannerAction>}>The source editor could not load.</Banner>;
   }
   if (showCode && module) {
     const { MonacoSourceEditor } = module;
-    const editor = <MonacoSourceEditor {...props} handoff={handoff} onShown={fullShown} />;
+    const editor = <MonacoSourceEditor {...props} onChange={onChange} handoff={handoff} onShown={fullShown} />;
     if (mode === "code") return editor;
     // iOS can send Undo to Monaco's input textarea without undoing the document.
     return <div hidden={!visible} className="flex h-full min-h-0 flex-col">
