@@ -34,12 +34,14 @@
 // enter/exit animation classes are dropped: this app does not load
 // tw-animate-css, so they did nothing.
 // Base UI owns keyboard, focus (and its return to the trigger), typeahead,
-// dismissal and the portal.
+// dismissal and the portal. For someone who was typing and opened the menu
+// with the mouse, focus returns to what they typed in (src/lib/typedIn.ts).
 "use client"
 
 import * as React from "react"
 import { ContextMenu as ContextMenuPrimitive } from "@base-ui/react/context-menu"
 import { ChevronRightIcon, CheckIcon } from "lucide-react"
+import { backToTyping, typedIn, type Point } from "@/lib/typedIn"
 import { cn } from "@/lib/utils"
 
 const popupClass =
@@ -47,8 +49,29 @@ const popupClass =
 const itemClass =
   "relative flex min-h-[30px] w-full cursor-default items-center gap-2.5 rounded-row px-2.5 text-left text-[13px] leading-5 outline-none select-none pointer-coarse:min-h-10 max-[650px]:min-h-10 data-highlighted:bg-accent data-highlighted:text-accent-foreground data-inset:pl-8 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4"
 
-function ContextMenu({ ...props }: ContextMenuPrimitive.Root.Props) {
-  return <ContextMenuPrimitive.Root data-slot="context-menu" {...props} />
+/** What had the keyboard when the menu was opened with the mouse, and the press that closed it. */
+const Opened = React.createContext<{
+  from: HTMLElement | null
+  setFrom: (from: HTMLElement | null) => void
+  pressed: React.RefObject<Point | null>
+} | null>(null)
+
+function ContextMenu({ onOpenChange, ...props }: ContextMenuPrimitive.Root.Props) {
+  const [from, setFrom] = React.useState<HTMLElement | null>(null)
+  const pressed = React.useRef<Point | null>(null)
+  return (
+    <Opened value={{ from, setFrom, pressed }}>
+      <ContextMenuPrimitive.Root
+        data-slot="context-menu"
+        onOpenChange={(open, details) => {
+          const { event, reason } = details
+          pressed.current = !open && reason === "outside-press" && event instanceof MouseEvent ? { x: event.clientX, y: event.clientY } : null
+          onOpenChange?.(open, details)
+        }}
+        {...props}
+      />
+    </Opened>
+  )
 }
 
 function ContextMenuPortal({ ...props }: ContextMenuPrimitive.Portal.Props) {
@@ -57,12 +80,23 @@ function ContextMenuPortal({ ...props }: ContextMenuPrimitive.Portal.Props) {
 
 function ContextMenuTrigger({
   className,
+  onPointerDownCapture,
+  onKeyDownCapture,
   ...props
 }: ContextMenuPrimitive.Trigger.Props) {
+  const opened = React.useContext(Opened)
   return (
     <ContextMenuPrimitive.Trigger
       data-slot="context-menu-trigger"
       className={cn("select-none", className)}
+      onPointerDownCapture={(event) => {
+        opened?.setFrom(event.pointerType === "touch" ? null : typedIn())
+        onPointerDownCapture?.(event)
+      }}
+      onKeyDownCapture={(event) => {
+        opened?.setFrom(null)
+        onKeyDownCapture?.(event)
+      }}
       {...props}
     />
   )
@@ -75,6 +109,7 @@ function ContextMenuContent({
   sideOffset = 0,
   className,
   container,
+  finalFocus,
   ...props
 }: ContextMenuPrimitive.Popup.Props &
   Pick<
@@ -84,6 +119,7 @@ function ContextMenuContent({
     /** Where the portal renders; the body by default. */
     container?: ContextMenuPrimitive.Portal.Props["container"]
   }) {
+  const opened = React.useContext(Opened)
   return (
     <ContextMenuPrimitive.Portal container={container}>
       <ContextMenuPrimitive.Positioner
@@ -96,6 +132,7 @@ function ContextMenuContent({
         <ContextMenuPrimitive.Popup
           data-slot="context-menu-content"
           className={cn(popupClass, className)}
+          finalFocus={opened ? backToTyping(opened.from, () => opened.pressed.current, finalFocus) : finalFocus}
           {...props}
         />
       </ContextMenuPrimitive.Positioner>

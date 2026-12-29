@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "./fixtures.ts"
 import { fakeSupabase, person, quiet, signedIn, type FakeSupabase } from "./fake-supabase.ts"
-import { clickAt, press } from "./rendered-support.ts"
+import { clickAt, holdNote, press, recordFrameMessages, settled } from "./rendered-support.ts"
 import { APP_URL } from "./urls.ts"
 import { showView } from "./views.ts"
 
@@ -185,6 +185,47 @@ test("undo and redo pressed faster than a long note is checked each take one ste
   for (let step = 0; step < 3; step++) await page.keyboard.press("ControlOrMeta+Shift+z")
   await expect(first(page)).toHaveText(`${FIRST} one two three four`)
 })
+
+test("letters typed right after undo and redo go in the note that redo makes", async ({ page }) => {
+  await recordFrameMessages(page)
+  const held = await holdNote(page)
+  const { fake, id } = await openNote(page)
+  await typeAtEnd(page, first(page), "")
+  await page.keyboard.insertText(" Pl") // One step for undo, however slow the computer is.
+  await page.waitForFunction(() => window.frameMessages.some((message) => message.kind === "fluid-transaction"))
+  await settled(page)
+  await held.close()
+  await page.keyboard.press("ControlOrMeta+z")
+  await held.whole(1)
+  await page.keyboard.press("ControlOrMeta+Shift+z")
+  await held.whole(2)
+  // The note as undo made it shows first, and the letters are typed before the one redo made does.
+  await held.next()
+  await expect(first(page)).toHaveText(FIRST)
+  await page.keyboard.type("an")
+  await held.release()
+  await expect(first(page)).toHaveText(`${FIRST} Plan`)
+  await page.keyboard.type("s")
+  await expect(first(page)).toHaveText(`${FIRST} Plans`)
+  await expect(page.getByText(/^Edit not applied:/)).toHaveCount(0)
+  expect(await saved(page, fake, id)).toBe(NOTE.replace(FIRST, `${FIRST} Plans`))
+})
+
+for (const key of ["Backspace", "Space"])
+  test(`one undo brings back the only word of a quote's line after ${key} over it`, async ({ page }) => {
+    // Markdown has no empty line there: the line that is left waits for text.
+    const note = "Top\n\n> Alpha\n>\n> more\n\nEnd\n"
+    const word = frameOf(page).locator("p").filter({ hasText: /^Alpha$/ })
+    const { fake, id } = await openNote(page, note, () => expect(word).toBeVisible())
+    await word.dblclick({ position: { x: 12, y: 10 } })
+    await page.keyboard.press(key)
+    await expect(word).toHaveCount(0)
+    await expect(page.getByText("Unsaved changes", { exact: true }).first()).toBeAttached()
+    await page.keyboard.press("ControlOrMeta+z")
+    await expect(word).toBeVisible()
+    await expect(page.getByText(/^Edit not applied:/)).toHaveCount(0)
+    expect(await saved(page, fake, id)).toBe(note)
+  })
 
 for (const delimiter of [".", ")"]) {
   test(`ordered ${delimiter} list Enter keeps exact source through rendered Undo and Redo`, async ({ page }) => {

@@ -325,6 +325,16 @@ const store = new SourceDraftStore(
   },
   () => note.sending,
 );
+/** What waits until the note shows all that was typed in its fields. */
+const waiting: (() => void)[] = [];
+/** Do `next` then, once what is being done now is over. */
+export function onceSent(next: () => void) {
+  waiting.push(next);
+  goOn();
+}
+const goOn = () => queueMicrotask(() => {
+  while (!store.busy && waiting.length) waiting.shift()!();
+});
 const selector = '[data-authoring-from][data-authoring-to][data-authoring-expected][data-authoring-value]';
 /** The note's code blocks: also with its editor closed, code typed in one may be on its way. */
 const codeRegions = new Set<FieldRegion>();
@@ -522,6 +532,8 @@ export function restoreSourceDraft(element: HTMLElement): boolean | undefined {
  * one did: `text` when it was code or a component's text, typed in place.
  */
 export function setSourceDraftContext(session: string, revision: number, takes: 'edits' | 'later' | 'none', ack?: EditAck, slots: readonly DraftSlot[] = []): 'text' | 'edit' | null {
+  // What waits was done in the note before.
+  if (session !== browserSession) waiting.length = 0;
   browserSession = session; browserRevision = revision;
   store.setTakes(takes);
   return store.beginRender(session, revision, ack, slots);
@@ -534,6 +546,7 @@ export function settleSourceDraft(draftId: number, outcome: 'noop' | 'rejected',
   const settled = store.settle(draftId, outcome, reason);
   renderRecoveryNotice();
   if (!store.busy) note.resume();
+  goOn();
   return settled;
 }
 
@@ -553,6 +566,7 @@ export function finishSourceDraftRender(props: readonly FieldRegion[] = []) {
   if (interrupted) for (const element of document.querySelectorAll(selector)) if (again || element !== document.activeElement) sendField(element);
   renderRecoveryNotice();
   if (!store.busy) note.resume();
+  goOn();
 }
 
 function renderRecoveryNotice() {

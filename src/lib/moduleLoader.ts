@@ -122,10 +122,10 @@ function reached(): Promise<boolean> {
  * What was typed in a file is kept on this device, and the browser asks first
  * when something is not stored yet, as with a comment being written.
  */
-async function loadPageAgain(wanted: AbortSignal) {
+export async function loadPageAgain(wanted?: AbortSignal) {
   // Not in a frame: a note's is replaced by the app, a chat's belongs to the chat.
   if (window !== window.top) return
-  if (await reached() && !wanted.aborted) window.location.reload()
+  if (await reached() && !wanted?.aborted) window.location.reload()
 }
 
 /**

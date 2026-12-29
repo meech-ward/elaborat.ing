@@ -45,3 +45,13 @@ test("in the margins a click goes to the line beside it, or selects the object b
   expect(blankAction(rows("object"), 400, beside(0))).toBeNull();
   expect(blankAction([], 400, 40)).toBeNull();
 });
+
+test("a click in the pixel that an object begins in is beside it or on its edge, not above it", () => {
+  const blocks = rows("text", "object");
+  blocks[1].top = 68.8;
+  for (const x of [400, 900]) {
+    expect(blankAction(blocks, x, 67)).toEqual({ line: 1 });
+    expect(blankAction(blocks, x, 68)).toEqual({ select: 1 });
+  }
+  expect(blankAction(blocks, 400, 69)).toBeNull();
+});

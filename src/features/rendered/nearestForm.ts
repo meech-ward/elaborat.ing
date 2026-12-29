@@ -109,6 +109,13 @@ export function openingSpaces(doc: PMNode, pos: number): Fragment | null {
   return spaces ? parent.content.cut(at, at + spaces.length) : null;
 }
 
+/** The line of text `pos` is in, as far as there: where it starts, and how many spaces it starts with. */
+export function lineBefore(doc: PMNode, pos: number): { start: number; spaces: number } {
+  const { parent, parentOffset: at } = doc.resolve(pos);
+  const line = /[^\n]*$/.exec(textIn(parent, 0, at))![0];
+  return { start: pos - line.length, spaces: /^[ \t]*/.exec(line)![0].length };
+}
+
 /** Whether two documents differ only by whitespace and line breaks Markdown cannot hold. */
 export function sameMarkdownForm(a: PMNode, b: PMNode): boolean {
   return a.eq(b) || markdownForm(a).doc.eq(markdownForm(b).doc);

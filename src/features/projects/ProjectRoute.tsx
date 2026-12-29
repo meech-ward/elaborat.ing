@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router"
 import { PanelPage } from "@/components/panel"
+import { SignInProblem } from "@/features/auth"
 import { parseProjectLocation, useProjectHref } from "@/features/navigation"
 import { LOCAL_PROJECT_ID } from "@/features/project-storage/localProject"
 import { LOCAL_ACCOUNT, useProjectAccount, type ProjectAccount } from "./account"
@@ -27,6 +28,13 @@ export function ProjectRoute({ children }: { children: (account: ProjectAccount)
     return (
       <PanelPage>
         <p role="alert">This copy of elaborat.ing is not connected to a Supabase project yet.</p>
+      </PanelPage>
+    )
+  }
+  if (result.problem) {
+    return (
+      <PanelPage>
+        <SignInProblem message={result.problem} />
       </PanelPage>
     )
   }

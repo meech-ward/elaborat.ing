@@ -34,6 +34,26 @@ test('code no-op preserves CRLF and edits preserve indentation and longer closin
   expect((await instrumentMdxSource(next)).leaves.find(entry => entry.code)?.code?.value).toBe('const after = 2;\nconst next = 3;');
 });
 
+test('code in a quote or a list item is written with their marks before each line, and lines that stay keep their own', async () => {
+  const f = '```';
+  for (const [source, value, written] of [
+    [`> a\n>\n> ${f}js\n> one\n>\n>two\n> ${f}\n`, 'one 1\n\ntwo', `> a\n>\n> ${f}js\n> one 1\n>\n>two\n> ${f}\n`],
+    [`> ${f}js\n> ${f}\n`, 'one\n\ntwo', `> ${f}js\n> one\n>\n> two\n> ${f}\n`],
+    [`> ${f}js\r\n> one\r\n> ${f}\r\n`, 'one\ntwo', `> ${f}js\r\n> one\r\n> two\r\n> ${f}\r\n`],
+    [`> ${f}js\n> one\n> ${f}\n`, `one\n${f}`, `> ${f}\`js\n> one\n> ${f}\n> ${f}\`\n`],
+    // Not closed: it goes on to the end of the quote, and a deeper mark is code.
+    [`> ${f}js\n> > ${f}\n\nafter\n`, `> ${f}\nnew`, `> ${f}js\n> > ${f}\n> new\n\nafter\n`],
+    [`- ${f}js\n  one\n  ${f}\n- b\n`, 'one\n\ntwo', `- ${f}js\n  one\n\n  two\n  ${f}\n- b\n`],
+    [`10. > ${f}js\n    > one\n    > ${f}\n`, 'one\n\ntwo', `10. > ${f}js\n    > one\n    >\n    > two\n    > ${f}\n`],
+  ]) {
+    const leaf = (await instrumentMdxSource(source)).leaves.find(entry => entry.code)!;
+    expect(encodeTextLeaf(leaf, leaf.code!.value, 'mdx')).toBe(leaf.expected);
+    const next = source.slice(0, leaf.from) + encodeTextLeaf(leaf, value, 'mdx') + source.slice(leaf.to);
+    expect(next).toBe(written);
+    expect((await instrumentMdxSource(next)).leaves.find(entry => entry.code)?.code?.value).toBe(value);
+  }
+});
+
 test('text beside or inside an address is written by what stands around it, as in a table cell', async () => {
   const source = '| https://example.com/a_b | **bold** | [words](https://example.org) |\n| --- | --- | --- |\n| a | b | c |\n';
   const { leaves } = await instrumentMdxSource(source);

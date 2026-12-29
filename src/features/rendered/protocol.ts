@@ -352,6 +352,11 @@ export const fluidRenderSchema = z.object({
    */
   answersPaste: z.optional(z.boolean()),
   /**
+   * The last undo or redo the frame asked for that the note has here, by its
+   * `step`. When the frame asked for another since, that one's version follows.
+   */
+  history: z.optional(whole),
+  /**
    * The note is the one the frame has, and only its components were prepared
    * again. An edit sent meanwhile was left as it was: the frame sends it again.
    */
@@ -677,6 +682,14 @@ export const parentMessageSchema = z.union([
     selection: z.optional(z.strictObject({ anchor: whole, head: whole })),
     top: z.optional(whole),
   }),
+  // A press at this point of the frame closed one of the app's menus, and did
+  // nothing else. The caret goes to the text there.
+  z.strictObject({
+    kind: z.literal("pressed"),
+    session: z.string().check(z.minLength(8)),
+    x: z.number(),
+    y: z.number(),
+  }),
 ]);
 
 export type ParentMessage = z.infer<typeof parentMessageSchema>;
@@ -785,6 +798,8 @@ export const childMessageSchema = z.discriminatedUnion("kind", [
     revision: whole,
     epoch: whole,
     direction: z.enum(["undo", "redo"]),
+    /** Which one the frame has asked for this is, counted from 1. */
+    step: z.optional(whole),
     /** Undo went on from a field: what was typed there and taken back, for redo to bring back (takenText.ts). */
     taken: z.optional(takenTextSchema),
   }),

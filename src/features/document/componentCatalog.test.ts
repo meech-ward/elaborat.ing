@@ -3,6 +3,7 @@ import { CHART_COMPONENT_CATALOG } from './chartCatalog';
 import {
   COMPONENT_CATALOG,
   getComponentDefinition,
+  runsOwnCode,
   type ComponentName,
 } from './componentCatalog';
 
@@ -48,6 +49,14 @@ describe('componentCatalog', () => {
     expect(getComponentDefinition('Unknown')).toBeUndefined();
     expect(getComponentDefinition('')).toBeUndefined();
     expect(getComponentDefinition('counter')).toBeUndefined();
+  });
+
+  test('only an expression, a handler or a component of the note runs code of its own', () => {
+    for (const { template } of COMPONENT_CATALOG) expect([template, runsOwnCode(template)]).toEqual([template, false]);
+    for (const source of ['![Pic](a.png)', '| a |\n| - |\n| `List<Knob>` |', '```jsx\n<Knob onPull={go} />\n```', '````md\n```jsx\n<Knob />\n```\n````', '<div>Raw</div>'])
+      expect([source, runsOwnCode(source)]).toEqual([source, false]);
+    for (const source of ['{1 + 1}', '{`${n}`}', '<Knob />', '| a |\n| - |\n| <Knob /> |', '<Callout>\n\n<Knob />\n\n</Callout>', '<SideBySide.Block><Knob /></SideBySide.Block>', '<div onPointerDown={go}>Raw</div>'])
+      expect([source, runsOwnCode(source)]).toEqual([source, true]);
   });
 
   test('Counter documents numeric initial/step defaults', () => {

@@ -10,6 +10,7 @@ import { parseErrorPosition, type SourceEditorProps } from "./SourceEditor";
 import type { SourceEditorApi, SourceHandoff } from "./sourceBuffer";
 import type { RenderedPatchOptions, SourceSelection } from "./renderedHistory";
 import type { SourcePatch } from "@/features/document";
+import { onPressed, type Point } from "@/lib/typedIn";
 import { MonacoFile } from "./monacoFile";
 import { languageForFormat } from "./modelSync";
 import { appendedFrom, mapThroughText } from "../document/writeIn";
@@ -489,6 +490,12 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
     const scrolls = ["wheel", "touchstart", "pointerdown"] as const;
     for (const type of scrolls) container.addEventListener(type, scrolled, { capture: true, passive: true });
     disposables.push({ dispose: () => scrolls.forEach((type) => container.removeEventListener(type, scrolled, { capture: true })) });
+    // A press on the text that closed a menu of the app puts the caret there too.
+    const pressed = ({ x, y }: Point) => {
+      const target = editor.getTargetAtClientPoint(x, y);
+      if (target?.position && (target.type === monaco.editor.MouseTargetType.CONTENT_TEXT || target.type === monaco.editor.MouseTargetType.CONTENT_EMPTY)) editor.setPosition(target.position);
+    };
+    disposables.push({ dispose: onPressed(container, pressed) });
 
     // The formatted text as one undo step of its own.
     const applyFormatted = (formatted: string) => {
