@@ -506,7 +506,9 @@ export class LiveSession {
    * call sends just that.
    */
   send(save = false): Promise<boolean> {
-    if (!save || this.mode === "live") return this.inTurn(() => this.deliver())
+    // A background send can wait behind Save in the queue. Recheck here:
+    // counting an empty send as another delivery schedules a second version.
+    if (!save || this.mode === "live") return this.inTurn(() => !save && !this.sending ? Promise.resolve(false) : this.deliver())
     this.approve()
     return this.inTurn(async () => {
       await this.written()
