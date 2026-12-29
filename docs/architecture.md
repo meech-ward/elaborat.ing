@@ -662,6 +662,14 @@ disables another manual retry while work is pending. Stopped explanations
 come from the refreshed project, and older requests cannot restore stale
 transient errors after a newer retry succeeds.
 
+A request that gets no answer is not a stop: the change waits on this device
+and is sent again after 3 seconds, then after twice as long each time, until the
+regular refresh each minute is as soon (`askAgainSoon`). A database that is
+restarting, out of connections or too slow counts as no answer too (`classify`
+in `project-storage/remote.ts`). A page loaded while the sign-in service does not
+answer opens the last account's projects from the device, shows that account with
+its sync status, and asks the service again in the same way (`keepAsking`).
+
 **Decision: a rename or move is one save on the device.** The workbench plans
 it from the files on the device: the file moves (a D2 source takes its
 generated canvas and sidecar along), and every note, drawing and diagram that
@@ -734,6 +742,15 @@ additions and moved shapes, and the `.d2.json` sidecar with the generation
 baseline. They save on the device as one change, so a file that changed
 elsewhere stops the whole save rather than leaving the source ahead of its
 canvas.
+
+When the code changes, its new drawing is merged with the canvas shape by shape
+(`mergeRegeneration` in `src/features/structured/merge.ts`): what the person
+changed stays theirs, and all else follows the code. The merge reports every
+decision, which agents get as they are. A person reads short sentences about
+what they may want to act on (`diagramNotes.ts`), and can dismiss them: a shape
+drawn as a simpler one, their change kept over the code's, or a change in the
+code to something they had deleted from the canvas. A label moves with its
+shape and stays centred, so its own place never counts as a change.
 
 (The prototype stored a full snapshot of the whole project as each revision.
 That was simple for one person, but it duplicates everything on every save and
@@ -1083,6 +1100,9 @@ longer than 12 lines shows folded, with Show more.
   meanwhile. The app shows the last list it loaded in this session, and none
   after a reload while offline. The no-account local project, a project not
   yet created on the server and a file not yet synced have no comments.
+  A new comment that is not sent yet waits in this tab with its file while the
+  panel is closed or another file shows, and goes along to other text chosen in
+  that file (`commentSubmissions.ts`). The browser asks before the page goes.
 - **One anchoring code for the app and the MCP server.** `anchoring.ts` and
   `placement.ts` are copied into `supabase/functions/_shared/comments/`, since
   the functions deploy without building the app; `sharedCopies.test.ts` fails
@@ -2366,6 +2386,11 @@ separate timer of our own can run too late, after key events that slip in
 between. If ProseMirror fixes this upstream, both can go; the browser test
 "Enter straight after arrow keys splits at the caret, every time" shows
 whether they are still needed.
+To the start or end of a line with a picture or a value in it, the editor goes
+itself (`toLineEdge`): browsers take the line to end beside one, put the caret
+inside it, or go on to the line above. Text typed over one or right beside one is
+put in by the editor too (`beforeinput`): a browser would put it on the wrong side
+of a line break there, or take the break along.
 
 **Decision: an edit Markdown cannot store exactly is taken in its nearest
 form, a document that differs from the editor's only by whitespace Markdown
@@ -2478,6 +2503,16 @@ the person that they appeared.
   formatting and the title stay as written (`linkDestinationPatch` in
   `fluidProjection.ts`). An agent's edit made meanwhile moves the link, and the
   change still goes to it.
+- Command+K (Ctrl+K) in the note's text is for a link where there can be one:
+  Add link for the words selected, Edit link for the link that they or the caret
+  are in. Elsewhere it opens the app's commands, as before. A web address pasted
+  over words links them too, unless they are an address themselves or Shift is
+  held (`linkWords`). Either is one step to undo, and typing goes on after the
+  words. Words can become a link when they are in one block, with no inline code,
+  picture or line break among them (`linkableWords`). Edit link can take the link
+  off again, but for an address, which Markdown links by itself: one among the
+  words becomes a link to itself then. Tab stays in the dialog, which has only
+  the frame for itself, not the app around it.
 - A link whose text is its address, as one Markdown makes by itself, gets the
   new address as its text too, and the dialog says so. It stays a bare address
   where Markdown links all of the new one, and gets brackets where it does not,
@@ -2511,8 +2546,9 @@ changes; a list numbered all `1.` stays so, and one whose numbers follow no
 rule keeps each item's number. Two lists of one kind side by side, which
 Markdown would read as one, are written with different bullets (`-` then `*`)
 or delimiters (`.` then `)`): Enter on an empty middle item of a top-level
-list splits it that way around an empty paragraph, and joining the two again
-writes one list with the first one's marker. In a nested list that item moves
+list splits it that way around an empty paragraph, as does taking out the last
+of the text between two lists, and joining the two again writes one list with
+the first one's marker. In a nested list that item moves
 out a level instead. Enter at the start of an item's later paragraph makes it
 the next item. In a quote, Enter at the start of a paragraph or heading puts
 the empty line outside the quote, and Enter on an empty line at its end leaves
@@ -2556,10 +2592,10 @@ can hold none, goes on the text beside it. A multi-line island in a quote, or in
 indented with a tab, has no such copy: the list around it may change while it
 stays, but an edit that moves it is refused. Text typed or deleted beside an
 inline island at a line's edge, such as an image, is written at the island's
-source edge, inside its formatting. Backspace or Delete in text right beside a
-block island selects it, and pressed again deletes it (`removeIsland`), with
-undo, leaving the caret on an empty line in its place, in a list or a quote
-too; a key held down stops at the selected island. Pasted and dictated text
+source edge, inside its formatting. Backspace or Delete in text right beside an
+island selects it, and pressed again deletes it (`removeIsland`), with undo. A
+block island leaves the caret on an empty line in its place, in a list or a
+quote too; a key held down stops at the selected island. Pasted and dictated text
 goes on a line after a selected island or divider, as typed text does. Up on a
 selected first block, or Down on a selected last one, opens a line above or
 below it.
@@ -2592,10 +2628,14 @@ What is dragged goes the same way: the drop is a paste where the line under the
 pointer shows (`prosemirror-dropcursor`), with the range it was dragged from
 (`cut`), so a drawing leaves one place and comes to the other as one change and
 one undo step, and nothing between the two is written again. A drawing,
-component or picture is dragged once a click has selected it. Dropped on an
-object, even on the text in it, it goes beside that object. A word dragged
-inside a table's cell or a component's text is that field's own, and dragged out
-of it, a copy goes in. Cut and paste is the way without a pointer.
+diagram or image is dragged by its picture, which is a button that opens it: a
+press that hardly moves still counts as a click (`pullByPicture`). Any other
+object is dragged once a click or a key has selected it, and then goes whole,
+also when pulled by its code or its title. Text to type in, such as a table's
+cell, keeps the press for itself. Dropped on an object, even on the text in it,
+it goes beside that object. A word dragged inside a table's cell or a component's
+text is that field's own, and dragged out of it, a copy goes in. Cut and paste is
+the way without a pointer.
 
 **Decision: Tab and Shift+Tab keep the keyboard in the text.** While the
 rendered text has focus they move a list item in or out a level where they

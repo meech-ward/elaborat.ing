@@ -38,7 +38,8 @@ import { createPortal, flushSync } from "react-dom";
 import { captureSourceDrafts, finishSourceDraftRender, queueComponentValueEdit, queueRangeEdit, sendOpenField, setSourceDraftContext, settleSourceDraft, sourceDraftsBusy, takeTurnsWith, takenText, type DraftRegion } from './sourceDrafts';
 import { historyKey, holdKeyboard, leaveForHistory, returnFromHistory } from './fieldHistory';
 import { FluidEditor } from "./fluidEditor";
-import { headingFor, linkClicks, opensAtOnce, showLinkActions } from "./linkActions";
+import { linkClicks, linkFromKeyboard, opensAtOnce, showLinkActions } from "./linkActions";
+import { headingFor, linkedId } from "../features/workspace/headingNames";
 import { clickToWrite } from "./blankClick";
 import { typeIn, typeInPlugin, type TypeIn } from "./typeIn";
 import { componentPopup } from "./componentPopup";
@@ -298,13 +299,34 @@ window.addEventListener(
     if (key === 's' && !event.isTrusted) return;
     event.preventDefault();
     event.stopPropagation();
+    // For what follows, the caret is where a click or a key just put it, also when the editor has not heard of that yet.
+    if (key === "k" || key === "p") fluidEditor?.adoptCaret();
+    // In the note's text this key is for a link, where there can be one. Held down, it comes again in the link's dialog.
+    if (key === "k" && event.target instanceof Element && (event.target.closest(".document-link-editor") ||
+      (fluidEditor?.takesText && event.target === fluidEditor.view.dom && linkFromKeyboard(fluidEditor.view)))) return;
     sendOpenField();
+    if (key === "k" || key === "p") menuFrom = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const message = { kind: "shortcut", session: activeSession, key, meta: event.metaKey, ctrl: event.ctrlKey, alt: event.altKey, ...(key === "s" ? { press: ++savePresses } : {}) };
     postToParent(message);
     if (key === "s") postLinkToParent(message);
   },
   true,
 );
+// The app's commands and its list of files take the keyboard, and the browser
+// forgets which element here had it. As they close, the app can only give it to
+// the frame: from there it goes back to where they were opened from. A press in
+// the note says itself where it goes.
+let menuFrom: HTMLElement | null = null;
+window.addEventListener("pointerdown", () => {
+  menuFrom = null;
+}, { capture: true, passive: true });
+window.addEventListener("focus", () => {
+  const from = menuFrom;
+  menuFrom = null;
+  if (!from?.isConnected || document.activeElement !== document.body) return;
+  if (from === fluidEditor?.view.dom) fluidEditor.view.focus();
+  else from.focus({ preventScroll: true });
+});
 // Undo and redo are the note's wherever in it the keyboard is, but for a text
 // field with typing of its own to take back: on a button or shown code, the
 // browser's would take back typing somewhere else on the page.
@@ -2014,17 +2036,13 @@ document.addEventListener("click", (event) => {
 });
 function openLink(href: string): void {
   if (href.startsWith("#")) {
-    let id = href.slice(1);
-    try {
-      id = decodeURIComponent(id);
-    } catch {
-      // Use the id as written.
-    }
+    const id = linkedId(href);
+    if (id === null) return;
     const headings = (fluidEditor?.view.dom ?? document).querySelectorAll("h1, h2, h3, h4, h5, h6");
     const place = headingFor(headings, id) ?? document.getElementById(id) ?? document.getElementsByName(id)[0];
     place?.scrollIntoView({ block: "start" });
     // The app says when there is none.
-    if (place || !id) return;
+    if (place) return;
   }
   if (activeSession && href.trim()) postLinkToParent({ kind: "open-link", session: activeSession, revision: activeRevision, href: href.slice(0, 2048) });
 }

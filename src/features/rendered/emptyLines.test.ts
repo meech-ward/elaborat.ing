@@ -150,7 +150,7 @@ test("a heading takes the level typed in front of its words", async () => {
     ["### #Plan *now* ###\n", "# Plan *now*\n"],
     ["##Plan\n===\n\nWords.\n", "## Plan\n\nWords.\n"],
     ["###Plan\n---\n", "### Plan\n"],
-    ["> # ###Plan\n>\n> said\n", "> ### Plan\n> \n> said\n"],
+    ["> # ###Plan\n>\n> said\n", "> ### Plan\n>\n> said\n"],
     ["- one\n  # ##Plan\n- two\n", "- one\n  ## Plan\n- two\n"],
   ]) {
     const projection = await projectFluidSource(text, "mdx");
@@ -342,7 +342,7 @@ describe("a selected drawing, table, component or picture is deleted", () => {
     for (const [note, left] of [
       ["> ```js\n> a\n> ```\n", "> \n"],
       ["> ![A](a.png)\n", "> \n"],
-      ["> before\n>\n> ```js\n> a\n> ```\n>\n> after\n", "> before\n> \n> after\n"],
+      ["> before\n>\n> ```js\n> a\n> ```\n>\n> after\n", "> before\n>\n> after\n"],
       ["> - one\n>\n>   ```js\n>   a\n>   ```\n> - two\n", "> - one\n> - two\n"],
       ["- one\n\n  ```js\n  a\n  ```\n\n  more\n- two\n", "- one\n\n  more\n- two\n"],
       ["1. one\n\n   ![A](a.png)\n\n   more\n2. two\n", "1. one\n\n   more\n2. two\n"],

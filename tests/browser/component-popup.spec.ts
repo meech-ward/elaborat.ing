@@ -672,7 +672,7 @@ test.describe("in the app", () => {
     await page.keyboard.type("<No")
     await page.keyboard.press("Enter")
     await expect.poll(() => blocks(page)).toEqual(["First.", "Last.", "component", ""])
-    await saves("First.\r\n\r\nLast.\n\n<Note>\r\n\r\nA useful detail.\r\n\r\n</Note>\r\n\r\n")
+    await saves("First.\r\n\r\nLast.\r\n\r\n<Note>\r\n\r\nA useful detail.\r\n\r\n</Note>\r\n\r\n")
   })
 
   test("files with a percent sign in their path go in and show", async ({ page }) => {

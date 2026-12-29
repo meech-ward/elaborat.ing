@@ -91,6 +91,62 @@ describe("CommentsController", () => {
     expect(controller.getState()).toMatchObject({ panelOpen: false, request: null, activeThreadId: null })
   })
 
+  test("a new comment with words in it waits behind the closed panel and while another file shows", () => {
+    const controller = new CommentsController()
+    const asked = request(A)
+    controller.show({ path: A.path, file: A })
+    controller.requestComment(asked)
+    controller.submissions.writeDraft(asked, "Half")
+    controller.setPanelOpen(false)
+    expect(controller.getState().request).toBeNull()
+    controller.setPanelOpen(true)
+    expect(controller.getState().request).toBe(asked)
+    controller.show({ path: B.path, file: B })
+    expect(controller.getState()).toMatchObject({ panelOpen: true, request: null })
+    controller.leave(B.path)
+    // Its file is back, in a newer version.
+    controller.show({ path: A.path, file: { ...A, fileVersion: 4 } })
+    expect(controller.getState().request).toBe(asked)
+    // With the panel closed it waits until a marker or the button opens it.
+    controller.setPanelOpen(false)
+    controller.show({ path: B.path, file: B })
+    controller.show({ path: A.path, file: A })
+    expect(controller.getState()).toMatchObject({ panelOpen: false, request: null })
+    controller.openThread("t1")
+    expect(controller.getState()).toMatchObject({ activeThreadId: "t1", request: asked })
+    // Attaching a thread comes first.
+    controller.startAttach("t1")
+    controller.show({ path: A.path, file: { ...A, fileVersion: 5 } })
+    controller.openThread("t2")
+    expect(controller.getState().request).toBeNull()
+    controller.stopAttach()
+    expect(controller.getState().request).toBe(asked)
+
+    // A Comment action on other text takes its place, and giving that up ends it.
+    const other = { ...request(A), anchor: textAnchor("Hello world", 6, 11), text: "world" }
+    controller.requestComment(other)
+    expect([asked, other].map((each) => controller.submissions.readDraft(each))).toEqual(["", "Half"])
+    controller.setPanelOpen(false)
+    controller.setPanelOpen(true)
+    expect(controller.getState()).toMatchObject({ request: other, unsent: true })
+    controller.finishRequest()
+    expect(controller.getState().unsent).toBe(false)
+    controller.setPanelOpen(false)
+    controller.setPanelOpen(true)
+    expect(controller.getState().request).toBeNull()
+
+    // Emptied again, or sent while the panel was closed, it is not there either.
+    for (const emptied of [true, false]) {
+      controller.requestComment(asked)
+      controller.submissions.writeDraft(asked, "Half")
+      if (emptied) controller.submissions.writeDraft(asked, "")
+      controller.setPanelOpen(false)
+      controller.submissions.release(asked)
+      controller.setPanelOpen(true)
+      expect(controller.getState().request).toBeNull()
+    }
+  })
+
   test("while a thread is attached again, a Comment action attaches it instead of starting a comment, until it stops", () => {
     const controller = new CommentsController()
     const attached: [string, unknown][] = []

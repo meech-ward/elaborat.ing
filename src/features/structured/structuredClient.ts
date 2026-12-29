@@ -212,7 +212,7 @@ export function applySidecar(
     diagnostics.push({
       severity: "warning",
       code: "sidecar/stale",
-      message: "Override sidecar was saved for an older source; moves still applied, reset to drop them.",
+      message: "The code changed after shapes were last moved. Your moves are kept; Reset layout drops them.",
     });
   }
   const ids = new Set(scene.elements.map((el) => el.id));
@@ -241,7 +241,7 @@ export function applySidecar(
     diagnostics.push({
       severity: "warning",
       code: "sidecar/skipped",
-      message: `${skipped} override(s) target ids absent from the fresh compile; ignored until those ids return.`,
+      message: `${skipped === 1 ? "A change" : `${skipped} changes`} to shapes that are no longer in the code ${skipped === 1 ? "is" : "are"} not shown.`,
     });
   }
   return { scene: { ...scene, elements }, diagnostics };

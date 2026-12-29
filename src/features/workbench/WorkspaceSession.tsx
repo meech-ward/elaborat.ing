@@ -1,5 +1,5 @@
 import {LazyComponentTargetNotice} from '../component-links/LazyComponentTargetNotice';
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type ComponentProps } from "react";
+import { useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type ComponentProps } from "react";
 import { EDITING_PAUSE_MS, type OperationSession, type ViewPlace } from "./operationSession";
 import type { DocumentEmbedSessions, EmbeddedDocumentView } from "./documentEmbeds";
 import { Banner, BannerAction, EDITOR_VIEWS, SplitPanes, commandShortcut, confirmAction, isApplePlatform, type EditorView, type MenuEntry } from "@/features/design-system";
@@ -21,6 +21,7 @@ import { hideGeneratedFiles } from "./folderTree";
 import type { WriteIn } from "@/features/document/writeIn";
 import { LazyRenderedEditor, preloadRenderedEditor } from "./LazyRenderedEditor";
 import type { NotePlace, RenderedPatchOptions } from "../source/renderedHistory";
+import type { headingOffset } from "../workspace/noteHeadings";
 import { LocalConflictError } from "@/features/project-storage/fileStore";
 import type { ConflictChoice, ConflictResolution } from "@/features/project-storage/sync";
 import { settleChoice } from "./conflictChoice";
@@ -56,6 +57,7 @@ import {
   type OpenFile,
 } from "./session";
 import { openedFile, resolveNoteLink } from "./noteLinks";
+import { linkedId } from "../workspace/headingNames";
 import { useSettledError, useTyping } from "@/lib/settledError";
 import { LazyNotionExportDialog } from "@/features/exports/LazyNotionExportDialog";
 import type { DocumentExportFormat } from "@/features/exports/NotionExportDialog";
@@ -76,6 +78,10 @@ const noReview = () => NO_REVIEW;
 const noReviewSubscription = () => () => {};
 /** Where the person was in a note opened again (TabFile.place), if that was in this view. */
 const placeIn = (file: TabFile, view: ViewPlace["view"]) => (file.place?.view === view ? file.place.at : null);
+/** What the link that opened a file names in it, such as a heading ("plan.md#goals"). */
+export type LinkedPlace = { path: string; id: string };
+/** Those already gone to: a note shown or opened again stays where the person is. */
+const goneTo = new WeakSet<LinkedPlace>();
 /** Suggestions only this editor has: the project does not have them yet, or there is no project to keep them. */
 const heldSuggestions = (state: LocalReviewSnapshot | undefined): boolean =>
   Boolean(state?.review && (state.durability === "server" ? !state.kept : state.review.suggestions.length));
@@ -118,6 +124,7 @@ export function WorkspaceSession({
   localFileId,
   initial,
   componentHash,
+  linked = null,
   active,
   workspacePaths,
   filesLoading = false,
@@ -146,11 +153,14 @@ export function WorkspaceSession({
   localFileId?: string;
   initial: TabFile;
   componentHash?: string;
+  /** The link last opened, when it was to a place in this file. */
+  linked?: LinkedPlace | null;
   active: boolean;
   workspacePaths: readonly string[];
   /** More of the project's files are still to come. */
   filesLoading?: boolean;
-  onOpen: (path: string) => void;
+  /** `id`: what a link names in that file, such as a heading. */
+  onOpen: (path: string, id?: string | null) => void;
   refreshList: () => Promise<void>;
   onState: (path: string, dirty: boolean, notice: string | null) => void;
   /** Says something above the open file, for a note shown inside it. */
@@ -642,7 +652,9 @@ export function WorkspaceSession({
     const from = shownView.current;
     const beside = (place: NotePlace | null): NotePlace | null =>
       next === "split" && place && "selection" in place ? { top: Math.min(place.selection.anchor, place.selection.head) } : place;
-    setRenderedPlace(from === "source" && next !== "source" ? beside(editorApi.current?.place() ?? null) : null);
+    const inSource = from === "source" && next !== "source" ? beside(editorApi.current?.place() ?? null) : null;
+    // Source not used since a link opened the note at a heading: Rendered opens there too.
+    setRenderedPlace((linked) => (from === "source" ? inSource ?? linked : null));
     const show = (place: NotePlace | null) => {
       sourcePlace.current = beside(place);
       setMode(next);
@@ -792,8 +804,8 @@ export function WorkspaceSession({
   }, []);
 
   const openPath = useCallback(
-    (path: string) => {
-      onOpen(path);
+    (path: string, id?: string | null) => {
+      onOpen(path, id);
     },
     [onOpen],
   );
@@ -939,11 +951,30 @@ export function WorkspaceSession({
       if (href.startsWith("#")) say(`There's no heading ${href} in this note.`);
       if (link.kind !== "file") return;
       const file = openedFile(href, initial.path, (path) => workspacePaths.includes(path));
-      if (file) openPath(file.path);
+      if (file) openPath(file.path, linkedId(href));
       else say(`There's no ${link.path} in this project.`);
     },
     [initial.path, workspacePaths, openPath, active, onNotice],
   );
+
+  // A link to a heading of this note goes there in each view, as a view switch goes to the person's place.
+  const goToHeading = useEffectEvent((offsetOf: typeof headingOffset, id: string) => {
+    const top = offsetOf(viewDocument.text, viewDocument.format, id);
+    if (top === null) {
+      setNotice(`There's no heading #${id} in this note.`);
+      return;
+    }
+    setRenderedPlace({ top });
+    if (view !== "rendered") editorApi.current?.showPlace({ top });
+  });
+  useEffect(() => {
+    if (!linked || !active || !isNote || goneTo.has(linked)) return;
+    goneTo.add(linked);
+    void import("../workspace/noteHeadings").then(
+      (headings) => goToHeading(headings.headingOffset, linked.id),
+      () => {}, // Not downloaded, and offline: the note stays at its top.
+    );
+  }, [linked, active, isNote]);
 
   // Notes compile-check while Source shows (same pipeline as Rendered): its
   // banner and marks are all that show the result, and Rendered reports its

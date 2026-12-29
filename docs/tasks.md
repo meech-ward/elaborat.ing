@@ -874,10 +874,6 @@ matters.
   as "this chat does not let it run D2's engine".
 - A host that allows `blob:` workers but not WebAssembly takes the same path
   in the card as one that allows neither, with no test of its own.
-- A code fence typed at the end of a note whose source ends in a line break
-  leaves an empty line above the new code block in Rendered.
-  `codeFenceFromParagraph` in `src/features/rendered/fluidProjection.ts` could
-  drop the extra line break as `componentFromParagraph` does.
 - A delete or a format change in a note's Rendered view that leaves italics
   or bold ending in a quote or other punctuation right before a letter writes
   that letter as a numeric reference (`*"*&#116;hese`, `**(two)**&#116;hree`):
@@ -902,20 +898,9 @@ matters.
   where the container's prefix is not plain spaces. Make it strip quote
   markers exactly, and test that the island's bytes and id are unchanged
   after the move.
-- Tab on an item after one whose text starts with a list on its marker's line
-  (`- - b\n- c`) is refused, since Markdown would merge the item into that
-  list. Write the new nested list with another bullet, so it stays apart.
-- Shift+Tab on a top-level item, and splitting a list around an empty
-  paragraph, write the gaps between the items they rewrite anew: in
-  `- a\n- b\n- c\n\n- d`, Shift+Tab on b writes `- c\n- d`. Keep each item's
-  gap from the source, as `listItemsPatch` does for other list edits.
-- Enter in a loose list inside a quote (`> 1. a\n> 2. b\n>\n> 3. c`) writes
-  the whole quote again and drops its blank `>` line: `listItemsPatch` gives
-  up when a gap holds `>`.
-- Shift+Tab out of a loose list writes the list it joins tight:
-  `- alpha\n\n  - beta\n\n- gamma` becomes `alpha\n\n- beta\n- gamma`, since
-  the style comes from the one-item nested list. Keep it loose when the
-  original list was.
+- In a quote, Tab on an item after one that opens with a list
+  (`> - - b\n> - c`) is refused: the parser ends the inner list after the next
+  line's quote mark, so the island it is has another name afterwards.
 - After a held line break (Shift+Enter at the end of a line), Home, PageUp
   and the arrow keys with Alt, Ctrl or Meta take the break out, then move from
   the end of the line above.
@@ -923,9 +908,6 @@ matters.
   quote (HTML, a table, JSX, math) beside a paragraph in a list item writes a
   blank line between them, which makes the list loose (`followsTightly` in
   `fluidProjection.ts`).
-- In Chromium, Home or ArrowLeft before an image at the start of a line puts
-  the caret inside the image island's hidden controls, so typing there does
-  nothing. Keep the caret out of an island's inactive controls in the frame.
 - An island edit (a code block, a table cell, a component's prop) renders
   every island again, though none starts again. Charts get new data arrays,
   so with Recharts' default animation each runs a 400 to 1500 ms animation
@@ -942,11 +924,33 @@ matters.
   the regions in a registry in the frame, and give the controls of Counter,
   Callout and custom components a slot selector that ignores offsets, which
   they need only to commit.
-- In a note's Rendered view a table cannot be dragged by its cells, which take
-  the press for their own text. Select it from the text beside it with an arrow
-  key, then cut and paste it.
-- Lines added to a note with Windows line ends get plain ones, so the note has
-  both kinds.
+- In a note's Rendered view a table cannot be dragged by the words in its cells,
+  which take the press for their own text, selected or not. Select it from the text
+  beside it with an arrow key, and drag it by the space in a cell, or cut and paste it.
+- Code, and text in a component, that is changed in the Rendered view of a note
+  with Windows line ends gets plain ones, so the note has both kinds. The frame
+  compares that text with the source letter by letter (`sourceDrafts.ts`).
+- Tab on an item of a quoted list rewrites the marker of quote lines it does not
+  change when they are not written as `> `: `> ` alone becomes `>`, and `>- one`
+  becomes `> - one`. In a note's Rendered view (`fluidProjection.ts`).
+- Enter over the selected first line of a wrapped paragraph in a quote, and Enter,
+  Shift+Enter, Enter at the start of a line there, are refused in a note's
+  Rendered view.
+- A line cut together with the start of the next block (Shift+Down) and pasted at
+  the start of a heading or a list item in a note's Rendered view becomes a
+  heading or an item.
+- An address pasted over part of some formatting in a note's Rendered view links
+  the right words but writes more than it must: `_the plan_` becomes
+  `*[the plan](…)*`, and over a part of an address there are three links side by
+  side. After undoing a pasted link the words are not selected again.
+- A paragraph in a quote whose text starts with an encoded line break (`&#10;`)
+  gets two spaces after the `#` when it is made a heading.
+- What a diagram says of its code stays when the change of the code is undone, and
+  in Split it can go at the next pause in typing. It names shapes by their keys in
+  the code and not by the words they show. A diagram opened with a mistake in its
+  code says that the last valid canvas is kept, also when there was none.
+- A save that waits in one project is sent only at the regular refresh, within a
+  minute, once another project is open.
 - Text pasted into a note's Rendered view that is code, but does not say so, such
   as a YAML list from a Copy button, comes in as text or a list. Offer it as a
   code block. A link's address given on a line of its own (`[name]: https://…`)
@@ -974,26 +978,24 @@ matters.
   links side by side that go to the same place are edited as one.
 - A link in a table or a component opens on a click and cannot be edited there.
   Offer Open link and Edit link on it too, with a source edit of its own.
-- Open link and Edit link in a note's Rendered view need a click or a tap. Give
-  the link at the caret a key, and have a screen reader say that they appeared.
-  Until then a press by assistive technology opens the link at once.
+- Open link in a note's Rendered view needs a click or a tap: Command+K opens
+  Edit link for the link at the caret, but no key opens the link. Give it one, and
+  have a screen reader say that the actions appeared. Until then a press by
+  assistive technology opens the link at once.
+- In a table's cell and a component's text, an address pasted over words takes
+  their place, and Command+K opens the app's commands. In the rest of a note
+  they link the words.
 - In a note's Rendered view, a link that names its address elsewhere in the note
   (`[words][name]`) opens on a click, and neither it nor its words can be edited
   there: the editor holds it as an object.
-- A link to a heading in another file (`plan.md#goals`) opens the file at its
-  top. Go to the heading, as a link to one in the same note does.
 - On an iPhone, Open link on a heading of an embedded document does not move the
   page: Safari does not scroll a page from inside a frame. Tell the outer page
   where the heading is.
 - In a note's Rendered view, bold beside italics that end in punctuation, with
   no space between (`**a?***b*`), refuses some edits at the place they touch.
-- After an image is inserted, and after a reload straight into Rendered, the
-  workbench reads the pixels after the note's first render, so the picture
-  still pushes the note down when they come: a whole render carries sizes
-  only for pixels the workbench already has. Hand the inserted image's
-  preview over with the edit, keep previews across a reload, or give sizes
-  from the image file's metadata (`WorkspaceSession.tsx`,
-  `RenderedEditor.tsx`).
+- An inserted image's box gets its size a frame after the note first shows it,
+  so what is below moves twice. Hand the size over with the edit
+  (`chooseImages` in `WorkspaceSession.tsx`).
 - An embedded document's header gets its Open separately and Save document
   buttons only at the first expansion, which reflows the header row
   (`src/preview/DocumentEmbed.tsx`).
@@ -1092,7 +1094,9 @@ matters.
 - In a note's Rendered view, a click on a link puts the caret in its words and
   offers Open link and Edit link, which changes where it goes and leaves the
   rest of its Markdown as written. Command-click or Ctrl-click opens it at once,
-  as does a click by someone who can only read the note.
+  as does a click by someone who can only read the note. Command+K or Ctrl+K, and
+  a web address pasted over words, make a link of the words selected, and Edit
+  link can take a link off.
   `rendered-links.spec.ts` covers it in Chromium, Firefox and on a phone.
 
 - What is pasted in Rendered comes in as headings, lists, tasks, tables, code

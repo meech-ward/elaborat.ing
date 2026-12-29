@@ -45,6 +45,28 @@ export function typedDestination(typed: string): { href: string; text: string } 
   return { href: file ? text : addressHref(text), text }
 }
 
+/** Text that is an address, whole: pasted over words, it is where they link to. */
+export const isAddress = (text: string) => /^(?:https?:\/\/|www\.|mailto:)\S+$/i.test(text)
+
+/**
+ * The words from `from` to `to` that can become one link, without the spaces
+ * at either end. Null when there are none, or not in one block, or with
+ * something no link goes over: code, a picture, a line break.
+ */
+export function linkableWords(doc: Node, from: number, to: number): { from: number; to: number; text: string } | null {
+  const { parent } = doc.resolve(from)
+  if (!doc.resolve(from).sameParent(doc.resolve(to)) || !parent.inlineContent || !parent.type.allowsMarkType(fluidSchema.marks.link)) return null
+  let only = true
+  doc.nodesBetween(from, to, (node) => {
+    if (node.isInline && (!node.isText || node.marks.some((mark) => mark.type === fluidSchema.marks.code))) only = false
+  })
+  const selected = doc.textBetween(from, to)
+  const text = selected.trim()
+  if (!only || !text) return null
+  const start = from + selected.length - selected.trimStart().length
+  return { from: start, to: start + text.length, text }
+}
+
 /**
  * The whole link at a position. One Markdown link can show as several anchors
  * around bold or italic text. Null where only part of it could be changed,

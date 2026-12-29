@@ -567,6 +567,11 @@ export const selectIsland =
   (state, dispatch) => {
     const { $from, empty } = state.selection;
     if (!empty || !$from.parent.isTextblock || !$from.depth) return false;
+    // A picture or a value in the line, right beside the caret.
+    if ((direction < 0 ? $from.nodeBefore : $from.nodeAfter)?.type === fluidSchema.nodes.inline_object) {
+      dispatch?.(state.tr.setSelection(NodeSelection.create(state.doc, $from.pos - (direction < 0 ? 1 : 0))).scrollIntoView());
+      return true;
+    }
     if ($from.parentOffset !== (direction < 0 ? 0 : $from.parent.content.size)) return false;
     const at = direction < 0 ? $from.before() : $from.after();
     const $at = state.doc.resolve(at);

@@ -293,8 +293,8 @@ test.describe("in a note", () => {
     await press(page, "Enter")
     await expect(frameOf(page).locator("blockquote > p")).toHaveText(["said"])
     await page.keyboard.type("After.")
-    // As after any Enter at the end of a note, its last line break is now the one over the new line.
-    await expect.poll(() => source(page)).toBe("> said\n\nAfter.")
+    // As after any Enter at the end of a note, its last line break is still there.
+    await expect.poll(() => source(page)).toBe("> said\n\nAfter.\n")
     await expect(refused(page)).toHaveCount(0)
   })
 
@@ -470,6 +470,8 @@ test.describe("in a note", () => {
 
 test.describe("in the app", () => {
   test.describe.configure({ timeout: 60_000 })
+  // In WebKit, requests pass the fake server by once a service worker has the page.
+  test.use({ serviceWorkers: "block" })
   const NOTE = `# Title\n\n${TABLE}\n`
 
   async function open(page: Page, viewer = false, note = NOTE) {
