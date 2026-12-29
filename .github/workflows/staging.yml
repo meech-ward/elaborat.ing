@@ -35,7 +35,7 @@ jobs:
           node-version: 24
       - uses: supabase/setup-cli@45a513f8c64c0bc8e0e3dfe572b5c95be85f6359 # v3.0.1
         with:
-          version: 2.118.0
+          version: 3.6.0
       # Supabase's setup action installs its own Bun. Restore the app's
       # pinned version afterward, before reading this repository's lockfile.
       - uses: oven-sh/setup-bun@v2

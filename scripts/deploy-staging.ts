@@ -14,7 +14,7 @@ const STAGING_REDIRECT_URLS = [
   "http://localhost:5174/**",
   "http://127.0.0.1:5174/**",
 ]
-const CLI_VERSION = "supabase@2.118.0"
+const CLI_VERSION = "supabase@3.6.0"
 export const STAGING_BROWSER_FUNCTIONS = ["embed", "search", "images", "file-share", "share", "delete-account"] as const
 type Environment = Record<string, string | undefined>
 
@@ -92,9 +92,9 @@ export function validateStagingWorker(raw: string, settings: StagingSettings): v
 export function renderStagingConfig(template: string, settings: StagingSettings): string {
   if (!template.includes("__STAGING_APP_ORIGIN__")) throw new Error("The staging Auth template needs its origin placeholder.")
   const rendered = template.replaceAll("__STAGING_APP_ORIGIN__", settings.appOrigin)
-  const config = Bun.TOML.parse(rendered) as { auth?: { site_url?: string; additional_redirect_urls?: string[]; enable_signup?: boolean; email?: { enable_signup?: boolean; enable_confirmations?: boolean; smtp?: { enabled?: boolean } } } }
+  const config = Bun.TOML.parse(rendered) as { auth?: { site_url?: string; additional_redirect_urls?: string[]; enable_signup?: boolean; sms?: { enabled?: boolean }; email?: { enabled?: boolean; enable_confirmations?: boolean; smtp?: { enabled?: boolean } } } }
   if (config.auth?.site_url !== settings.appOrigin || JSON.stringify(config.auth?.additional_redirect_urls) !== JSON.stringify(STAGING_REDIRECT_URLS) ||
-      config.auth?.enable_signup !== false || config.auth?.email?.enable_signup !== true ||
+      config.auth?.enable_signup !== false || config.auth?.email?.enabled !== true || config.auth?.sms?.enabled !== false ||
       config.auth?.email?.enable_confirmations !== false || config.auth?.email?.smtp?.enabled !== false) {
     throw new Error("Staging Auth must use its exact canonical, compatibility and local origins, disable public signup, keep email sign-in and avoid production SMTP.")
   }
@@ -157,13 +157,13 @@ export async function deployStaging(options: DeployOptions = {}): Promise<void> 
     await writeFile(functionEnvironment, `ELABORATING_APP_ORIGIN=${settings.appOrigin}\nELABORATING_ALLOW_NEW_USER_INVITATIONS=false\n`, { mode: 0o600 })
     const cli = async (label: string, args: string[], workdir = root) => {
       log(label)
-      await run({ label, command: [bun, "x", CLI_VERSION, ...args, "--project-ref", settings.projectId, "--workdir", workdir, "--yes"], cwd: root, env: supabaseEnv })
+      await run({ label, command: [bun, "x", CLI_VERSION, ...args, `--remote=${settings.projectId}`, "--workdir", workdir, "--yes"], cwd: root, env: supabaseEnv })
     }
     await cli("Setting staging invitation policy", ["secrets", "set", "--env-file", functionEnvironment])
     await cli("Deploying staging browser functions", ["functions", "deploy", ...STAGING_BROWSER_FUNCTIONS, "--use-api"])
     await run({
       label: "Applying staging migrations and Vault configuration",
-      command: [bun, "scripts/push-migrations.mjs", "--project-ref", settings.projectId, "--workdir", root],
+      command: [bun, "scripts/push-migrations.mjs", `--remote=${settings.projectId}`, "--workdir", root],
       cwd: root, env: supabaseEnv,
     })
     log("Provisioning the private staging image bucket")

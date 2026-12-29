@@ -28,7 +28,7 @@ including project invitations to people without an account, is disabled.
 Sharing with existing staging accounts still works.
 
 The staging Auth overlay sets global `auth.enable_signup = false` while
-keeping `auth.email.enable_signup = true`, which keeps the email sign-in
+keeping `auth.email.enabled = true`, which keeps the email sign-in
 provider available. The share function receives
 `ELABORATING_ALLOW_NEW_USER_INVITATIONS=false`. The public
 `VITE_SIGNUPS_DISABLED=1` build setting removes registration prompts and shows

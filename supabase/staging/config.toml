@@ -15,7 +15,7 @@ minimum_password_length = 10
 # Administrators create staging accounts in Supabase. Keep the email provider
 # enabled so those accounts can sign in with a password without production SMTP.
 [auth.email]
-enable_signup = true
+enabled = true
 enable_confirmations = false
 secure_password_change = false
 
@@ -23,7 +23,7 @@ secure_password_change = false
 enabled = false
 
 [auth.sms]
-enable_signup = false
+enabled = false
 
 [auth.external.github]
 enabled = false

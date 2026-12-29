@@ -126,10 +126,11 @@ test("the Worker guard refuses production routes, inherited names, wrong output 
 test("the staging Auth template disables public signup and keeps email sign-in with only staging redirects", async () => {
   const template = await readFile(new URL("../supabase/staging/config.toml", import.meta.url), "utf8")
   const rendered = renderStagingConfig(template, stagingSettings(environment, publicEnvironment))
-  const config = Bun.TOML.parse(rendered) as { auth: { site_url: string; enable_signup: boolean; additional_redirect_urls: string[]; email: { enable_signup: boolean; enable_confirmations: boolean; smtp: { enabled: boolean } }; external: { github: { enabled: boolean }; google: { enabled: boolean } }; oauth_server: { enabled: boolean } } }
+  const config = Bun.TOML.parse(rendered) as { auth: { site_url: string; enable_signup: boolean; additional_redirect_urls: string[]; sms: { enabled: boolean }; email: { enabled: boolean; enable_confirmations: boolean; smtp: { enabled: boolean } }; external: { github: { enabled: boolean }; google: { enabled: boolean } }; oauth_server: { enabled: boolean } } }
   expect(config.auth.site_url).toBe(appOrigin)
   expect(config.auth.enable_signup).toBe(false)
-  expect(config.auth.email.enable_signup).toBe(true)
+  expect(config.auth.email.enabled).toBe(true)
+  expect(config.auth.sms.enabled).toBe(false)
   expect(config.auth.additional_redirect_urls).toEqual([`${appOrigin}/**`, "https://elaborating-staging.sam-da1.workers.dev/**", "http://localhost:5174/**", "http://127.0.0.1:5174/**"])
   expect(config.auth.email.enable_confirmations).toBe(false)
   expect(config.auth.email.smtp.enabled).toBe(false)
@@ -140,11 +141,20 @@ test("the staging Auth template disables public signup and keeps email sign-in w
   const invalidPolicies = [
     template.replace("https://elaborating-staging.sam-da1.workers.dev/**", "https://elaborat.ing/**"),
     template.replace("enable_signup = false", "enable_signup = true"),
-    template.replace("[auth.email]\nenable_signup = true", "[auth.email]\nenable_signup = false"),
+    template.replace("[auth.email]\nenabled = true", "[auth.email]\nenabled = false"),
+    template.replace("[auth.sms]\nenabled = false", "[auth.sms]\nenabled = true"),
     template.replace("enable_confirmations = false", "enable_confirmations = true"),
     template.replace("[auth.email.smtp]\nenabled = false", "[auth.email.smtp]\nenabled = true"),
   ]
   for (const invalid of invalidPolicies) expect(() => renderStagingConfig(invalid, stagingSettings(environment, publicEnvironment))).toThrow("Staging Auth must")
+})
+
+test("the staging workflow installs the same Supabase CLI as the migration runner", async () => {
+  const workflow = await readFile(new URL("../.github/workflows/staging.yml", import.meta.url), "utf8")
+  const migrations = await readFile(new URL("./push-migrations.mjs", import.meta.url), "utf8")
+  const version = migrations.match(/supabase@(\d+\.\d+\.\d+)/)?.[1]
+  expect(version).toBe("3.6.0")
+  expect(workflow).toContain(`version: ${version}`)
 })
 
 test("bootstrap runs the browser backend, Vault migrations and private bucket before its isolated frontend", async () => {
@@ -157,13 +167,14 @@ test("bootstrap runs the browser backend, Vault migrations and private bucket be
       calls.push(step.label)
       expect(step.cwd).toBe(root)
       if (step.command.includes("scripts/push-migrations.mjs")) {
-        expect(step.command).toEqual(["/cached/bun", "scripts/push-migrations.mjs", "--project-ref", projectId, "--workdir", root])
+        expect(step.command).toEqual(["/cached/bun", "scripts/push-migrations.mjs", `--remote=${projectId}`, "--workdir", root])
         expect(step.env.SUPABASE_ACCESS_TOKEN).toBe(environment.STAGING_SUPABASE_ACCESS_TOKEN)
-      } else if (step.command.includes("supabase@2.118.0")) {
-        expect(step.command[step.command.indexOf("--project-ref") + 1]).toBe(projectId)
+      } else if (step.command.includes("supabase@3.6.0")) {
+        expect(step.command.filter(arg => arg.startsWith("--remote"))).toEqual([`--remote=${projectId}`])
+        expect(step.command).not.toContain("--project-ref")
         expect(step.env.SUPABASE_ACCESS_TOKEN).toBe(environment.STAGING_SUPABASE_ACCESS_TOKEN)
         if (step.command.includes("functions")) {
-          expect(step.command).toEqual(["/cached/bun", "x", "supabase@2.118.0", "functions", "deploy", ...STAGING_BROWSER_FUNCTIONS, "--use-api", "--project-ref", projectId, "--workdir", root, "--yes"])
+          expect(step.command).toEqual(["/cached/bun", "x", "supabase@3.6.0", "functions", "deploy", ...STAGING_BROWSER_FUNCTIONS, "--use-api", `--remote=${projectId}`, "--workdir", root, "--yes"])
           expect(step.command).not.toContain("mcp-server")
           expect(step.command).not.toContain("send-events")
         }
