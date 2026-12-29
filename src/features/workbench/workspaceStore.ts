@@ -1,3 +1,4 @@
+import { MissingFileError } from "./missingFileError"
 import { FileStoreError, type ConflictCopies, type FileRef, type FileStoreChange, type LocalChange, type ProjectFileStore, type StoredFile } from "@/features/project-storage/fileStore"
 import { subscribeOpenText } from "@/features/project-storage/openText"
 import type { ImageAsset } from "@/features/images/types"
@@ -70,13 +71,7 @@ export type WorkspaceFile = Omit<StoredFile, "revision" | "draftRevision"> & { r
 
 const revisionOf = (token: string): string | null => (token === "" ? null : token)
 
-/** The file is not in the project (a remembered tab whose file is gone, for example). */
-export class MissingFileError extends Error {
-  constructor(readonly path: string) {
-    super(`${path} is not in this project.`)
-    this.name = "MissingFileError"
-  }
-}
+export { MissingFileError }
 
 /** The key that scopes a project's workbench preferences in this browser (`WorkspaceStore.persistenceKey`). */
 export const workspacePersistenceKey = (partition: string, projectId: string): string => JSON.stringify([partition, projectId])
