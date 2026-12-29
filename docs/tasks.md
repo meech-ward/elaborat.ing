@@ -751,14 +751,6 @@ See the scope for exact evidence and remaining host-specific checks.
   job waits behind the import's (`docs/architecture.md`, Automatic embeddings).
   Edits could have a lane of their own: a mark in the queued message, which
   `process_file_passages` reads first (`pgmq.read` takes a condition).
-- The random edits in `liveStore.test.ts` fail with `LIVE_SEED=812236864`: a kept
-  place ends beside another character than the one it was put at. No text is lost
-  or doubled. Find out whether the place or the test's rule is wrong when a
-  character is taken out and brought back.
-- When two people take out the same letters of a live note before either hears of
-  the other, and both undo it, the letters come back twice: each Undo puts back its
-  own copy. Nothing is lost. The same test finds it with `LIVE_SEED=915364208`.
-  Decide whether the second Undo should see that they are back, or the test allow it.
 - File history and image downloads still use the browser's shared client
   (`loadedClient`), not the one bound to an account (`accountClient`). They only
   read, so no text goes out with them. Use the bound one there too.
@@ -1190,6 +1182,11 @@ matters.
   brought the place into view (about 1 run in 50). That one may be the app's.
 
 ## Earlier work
+
+- Undo in a live note keeps a place inside text restored by another editor,
+  and two people undoing the same deletion restore the letters once.
+  `liveStore.test.ts` covers overlapping deletions, private drafts, intentional
+  repetition and the random edits with seeds 812236864 and 915364208.
 
 - After a file or folder is renamed or moved in the app, each link in a note
   opens the file it opened before, written again only where it would not. The

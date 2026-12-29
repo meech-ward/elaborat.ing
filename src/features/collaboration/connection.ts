@@ -264,6 +264,9 @@ export class LiveConnection {
     try {
       if (!(await sent)) throw new LiveRemoteError(this.session.stopped ?? "busy")
       this.arrived()
+      // A draft from before Live can now return to Live. A slow file
+      // version must not leave the next keystrokes in a private draft.
+      this.publish()
       const version = await this.version(true)
       this.connection = "online"
       return version

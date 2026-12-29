@@ -1,4 +1,5 @@
 import * as Y from "yjs"
+import { followRestored } from "../../../shared/live-undo"
 import { applySourcePatches, type SourcePatch } from "@/features/document"
 import { movedOffset } from "@/features/source/movedOffset"
 import type { SourceHistoryResult, SourceSelection } from "@/features/source/renderedHistory"
@@ -18,7 +19,7 @@ const placeIn = (doc: Y.Doc, offset: number) => {
   const source = doc.getText("source")
   return Y.createRelativePositionFromTypeIndex(source, Math.max(0, Math.min(offset, source.length)), -1)
 }
-const offsetIn = (doc: Y.Doc, at: Y.RelativePosition) => Y.createAbsolutePositionFromRelativePosition(at, doc)?.index
+const offsetIn = (doc: Y.Doc, at: Y.RelativePosition) => Y.createAbsolutePositionFromRelativePosition(followRestored(doc, at), doc)?.index
 const inOrder = (changes: readonly TextChange[]) => [...changes].sort((a, b) => a.from - b.from || a.to - b.to)
 
 /**

@@ -215,12 +215,25 @@ test("an old draft waits for Save, and then the note is live", { tag: "@mobile-p
   await page.waitForTimeout(3000)
   expect(shared(note)).not.toContain("An old draft.")
   expect(shared(note)).not.toContain("And more.")
+  // The draft stays private until the server has actually received it.
+  const release = await hold(page, "functions/v1/live-notes")
+  const sending = page.waitForRequest("**/functions/v1/live-notes")
   await save(page)
+  await sending
+  try {
+    await expect(page.getByText("Saving your earlier draft…")).toBeVisible()
+    expect(shared(note)).not.toContain("An old draft.")
+  } finally {
+    release()
+  }
   await expect.poll(() => shared(note)).toBe(NOTE.replace("First paragraph.", "First paragraph. An old draft.").replace("Second paragraph.", "Second paragraph. And more.").replace("Third", "Theirs. Third"))
   await expect(page.getByText("You have changes from before that nobody else has seen.")).toHaveCount(0)
+  await expect(stateWord(page)).toHaveText("Live")
   // From now on it is live, as this person chose for every note.
   await page.keyboard.type(" Live now.")
+  await expect(source(page)).toContainText("And more. Live now.")
   await expect.poll(() => shared(note)).toContain("And more. Live now.")
+  await expect.poll(() => file(note)).toContain("An old draft.")
 })
 
 test("Save makes a version at once, and closing asks nothing", async ({ page }) => {

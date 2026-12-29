@@ -27,7 +27,8 @@ function stop({ live: { binding, shown }, reads }: LiveHeaderNote, could: boolea
   const last = dirty ? " What you typed last is only on this device." : ""
   if (state === "archived" && (could || dirty)) return { key: state, text: `This project was archived. Nobody can change its notes now.${last}`, copy: dirty }
   if (state === "view-only" && (could || dirty)) return { key: state, text: `${reading}${last}`, copy: dirty }
-  if (fromBefore && !reads) return { key: "before", text: "You have changes from before that nobody else has seen. Others see them when you save.", save: true }
+  if (fromBefore && !reads && !shown.draft && state === "saving") return { key: "sending", text: "Saving your earlier draft…" }
+  if (fromBefore && !reads && shown.draft) return { key: "before", text: "You have changes from before that nobody else has seen. Others see them when you save.", save: true }
   // The phone app's own header has no place for the state.
   if (native && (state === "offline" || state === "retrying")) return { key: state, text: liveWords(shown).sentence }
   return null

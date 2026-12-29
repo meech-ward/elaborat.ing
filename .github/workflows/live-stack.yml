@@ -9,6 +9,7 @@ on:
     paths:
       - .github/workflows/live-stack.yml
       - shared/live-note.ts
+      - shared/live-undo.ts
       - shared/text-merge.ts
       - src/features/collaboration/**
       - src/features/suggestions/**
