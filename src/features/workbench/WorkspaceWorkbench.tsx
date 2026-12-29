@@ -1444,7 +1444,9 @@ export function WorkspaceWorkbench({
         const previous = Number(target.dataset.readingTop ?? 0);
         if (top > 0 && Math.abs(top - previous) < 8) return;
         target.dataset.readingTop = String(top);
-        reading(top > 64 && top > previous ? "down" : "up");
+        // A caret jump or an undo in the touch editor must leave Save reachable.
+        const editing = target.closest('.touch-source[data-editing="true"]');
+        reading(!editing && top > 64 && top > previous ? "down" : "up");
       }}
       onFocusCapture={event => {
         if (phone && event.target.matches(".cm-content[contenteditable=true],.monaco-editor textarea")) reading("edit");
