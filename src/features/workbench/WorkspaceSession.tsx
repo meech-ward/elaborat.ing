@@ -1924,6 +1924,7 @@ export function WorkspaceSession({
   // text it showed before: the views write in what it added.
   const [arrived, setArrived] = useState<WriteIn | null>(null);
   const adoptedReplacement = useRef(replacementEpoch);
+  const nowLive = useEffectEvent(() => binding !== null);
   useLayoutEffect(() => {
     if (adoptedReplacement.current === replacementEpoch) return;
     adoptedReplacement.current = replacementEpoch;
@@ -1970,7 +1971,9 @@ export function WorkspaceSession({
     void client
       .read(path)
       .then((read) => {
-        if (store.snapshot().docId !== identity) return;
+        // Attaching a live note keeps its docId. A file read started before
+        // that switch must not turn the older file into a new shared edit.
+        if (nowLive() || store.snapshot().docId !== identity) return;
         if (read.revision === null || read.savedContent === null) return;
         const current = store.snapshot();
         const { file: next, adopt } = applyReload(fileNow.current, { revision: read.revision, content: read.savedContent }, current.dirty || renderedPendingRef.current);
