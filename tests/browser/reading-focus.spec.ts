@@ -142,3 +142,22 @@ test.describe("selected text in compact full screen", () => {
     await expect(button(page, "File actions")).toBeVisible()
   })
 })
+
+test.describe("small phone with unsaved text", () => {
+  test.use({ viewport: { width: 320, height: 660 }, hasTouch: true })
+
+  test("the save status fits beside the full screen control", async ({ page }) => {
+    await open(page)
+    await preview(page).getByRole("heading", { name: "Reading" }).tap()
+    await page.keyboard.type("Draft")
+    const header = page.locator('[data-slot="phone-header"]:visible')
+    const status = header.getByRole("status")
+    await expect(status).toHaveText("Unsaved")
+    await expect(button(page, "Save, unsaved changes")).toBeVisible()
+    expect(await status.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    const save = (await button(page, "Save, unsaved changes").boundingBox())!
+    const focus = (await button(page, "Full screen").boundingBox())!
+    expect(save.x + save.width).toBeLessThan(focus.x)
+    expect(focus.x + focus.width).toBeLessThanOrEqual(320)
+  })
+})

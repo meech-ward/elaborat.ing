@@ -387,6 +387,15 @@ html[data-native-chrome="1"] .wb-app[data-compact="true"][data-focus="true"],
   top: calc(10px + env(safe-area-inset-top));
   right: calc(10px + env(safe-area-inset-right));
 }
+/* Leave the save state readable even with all five file buttons present. */
+.wb-app[data-phone] [data-slot="phone-header"] [role="status"] {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 359px) {
+  .wb-app[data-phone] [data-slot="phone-header"] { padding-inline: 4px 48px; gap: 2px; }
+  .wb-phone-focus { right: calc(4px + env(safe-area-inset-right)); }
+}
 .wb-app[data-phone] .touch-source [aria-label="Source tools"],
 .wb-app[data-phone] .touch-source [aria-label="Source tools"] + .shrink-0 {
   order: 1;
