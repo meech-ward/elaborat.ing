@@ -1,3 +1,4 @@
+import { CommentSubmissions } from "./commentSubmissions"
 import type { TextRange } from "./anchoring"
 import type { CommentAnchor } from "./placement"
 
@@ -70,6 +71,9 @@ type RequestListener = (request: CommentRequest) => void
 type AttachListener = (threadId: string, request: CommentRequest) => void
 
 export class CommentsController {
+  readonly submissions = new CommentSubmissions()
+  // Dismissal removes the highlight. Reopen a started draft only on the same file.
+  private suspended: CommentRequest | null = null
   private state: CommentsUiState = INITIAL
   private readonly places = new Map<string, ReadonlyMap<string, ThreadPlace>>()
   private readonly listeners = new Set<Listener>()
@@ -97,6 +101,7 @@ export class CommentsController {
     const current = this.state.target
     if (current && current.path === target.path && sameFile(current.file, target.file) && sameFile(current.elements ?? null, target.elements ?? null)) return
     const sameFileId = current?.file?.fileId !== undefined && current.file.fileId === target.file?.fileId
+    if (!sameFileId) this.suspended = null
     const request = this.state.request
     this.set({
       target,
@@ -109,6 +114,7 @@ export class CommentsController {
   /** The file view at `path` is no longer on screen. */
   leave(path: string): void {
     if (this.state.target?.path !== path) return
+    this.suspended = null
     this.set({ target: null, activeThreadId: null, request: null, attaching: null })
   }
 
@@ -140,6 +146,7 @@ export class CommentsController {
       for (const listener of this.attachListeners) listener(attaching, request)
       return
     }
+    this.suspended = null
     this.set({ panelOpen: true, activeThreadId: null, request })
   }
 
@@ -151,7 +158,15 @@ export class CommentsController {
   }
 
   setPanelOpen(open: boolean): void {
-    this.set(open ? { panelOpen: true } : { panelOpen: false, activeThreadId: null, request: null, attaching: null })
+    const { request } = this.state
+    if (open) {
+      const draft = this.suspended
+      this.suspended = null
+      this.set({ panelOpen: true, request: request ?? (draft && this.submissions.readDraft(draft) ? draft : null) })
+    } else {
+      if (request && this.submissions.readDraft(request)) this.suspended = request
+      this.set({ panelOpen: false, activeThreadId: null, request: null, attaching: null })
+    }
   }
 
   /** The thread open in the panel, or null. */

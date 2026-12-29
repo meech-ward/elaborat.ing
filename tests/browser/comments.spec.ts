@@ -584,3 +584,57 @@ test.describe("on a phone", () => {
     await expect(sheet.getByRole("textbox", { name: "New comment" })).toBeFocused()
   })
 })
+
+for (const phone of [false, true]) test.describe(phone ? "touch drafts" : "desktop drafts", () => {
+  test.use({ viewport: { width: phone ? 390 : 1280, height: 844 }, hasTouch: phone })
+
+  for (const replying of [true, false]) test(`resume the selection in a ${replying ? "reply" : "new comment"} after dismissal and resize`, async ({ page }) => {
+    await openNote(page, { comments: ["Please explain"] })
+    await toggle(page).click()
+    await page.getByRole("button", { name: replying ? "Reply" : "Comment on the whole note", exact: true }).first().click()
+    const field = page.getByRole("textbox", { name: replying ? "Reply" : "New comment" })
+    await field.fill("Half a thought")
+    await field.press("Shift+ArrowLeft")
+    await field.press("Shift+ArrowLeft")
+    const check = async () => {
+      await expect(field).toHaveValue("Half a thought")
+      await expect.poll(() => field.evaluate((input: HTMLTextAreaElement) =>
+        [input.selectionStart, input.selectionEnd, input.selectionDirection])).toEqual([12, 14, "backward"])
+    }
+    await check()
+    await page.getByRole("button", { name: "Close comments" }).click()
+    await expect(field).toBeHidden()
+    await toggle(page).click()
+    await check()
+    await expect(field).not.toBeFocused()
+    if (phone) {
+      await page.setViewportSize({ width: 1024, height: 768 })
+      await expect(panel(page)).toBeVisible()
+      await check()
+    }
+    await field.press("Escape")
+    await expect(field).toBeHidden()
+    await page.getByRole("button", { name: replying ? "Reply" : "Comment on the whole note", exact: true }).first().click()
+    await expect(field).toHaveValue("")
+  })
+})
+
+test.describe("short comment sheet", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
+
+  test("landscape keeps the anchor and reply controls together while typing", async ({ page }) => {
+    await openNote(page, { comments: ["Please explain. ".repeat(35)] })
+    await toggle(page).click()
+    await page.getByRole("button", { name: "Reply", exact: true }).click()
+    const field = page.getByRole("textbox", { name: "Reply" })
+    await field.fill("Half a thought")
+    await page.setViewportSize({ width: 844, height: 390 })
+    await expect(field).toBeFocused()
+    await expect(page.getByRole("button", { name: "Go to Whole note" })).toBeInViewport({ ratio: 0.99 })
+    await expect(field).toBeInViewport({ ratio: 0.99 })
+    await expect(page.getByRole("button", { name: "Reply", exact: true })).toBeInViewport({ ratio: 0.99 })
+    await field.blur()
+    await expect(page.getByText(/^Please explain/)).toBeVisible()
+    await expect(field).toHaveValue("Half a thought")
+  })
+})
