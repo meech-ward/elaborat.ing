@@ -1666,7 +1666,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   const handlerProps = {
     document, exposed, componentEnvironment, allowedResourcePaths, availableResourcePaths, documentId, documentPath, externalFrame,
     onActivity, onReading, onContentHeight, onEditResource, onError, onHistory, onInsertImage, onPatch, onPendingChange,
-    onPendingChangeProp, onReadImage, onShown, rejectPendingDraft, readOnly: readOnly || !currentProjectionReady, currentPresentationRevision, resources,
+    onReadImage, onShown, rejectPendingDraft, readOnly: readOnly || !currentProjectionReady, currentPresentationRevision, resources,
     incoming, onIncoming, readyTick, viewOnly: readOnly, givenEnvironment,
   };
   const latest = useRef(handlerProps);
@@ -1680,7 +1680,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
       const {
         document, exposed, componentEnvironment, allowedResourcePaths, availableResourcePaths, documentId, documentPath, externalFrame,
         onActivity, onReading, onContentHeight, onEditResource, onError, onHistory, onInsertImage, onPatch, onPendingChange,
-        onPendingChangeProp, onReadImage, onShown, rejectPendingDraft, currentPresentationRevision, resources, onIncoming, readyTick, givenEnvironment,
+        onReadImage, onShown, rejectPendingDraft, currentPresentationRevision, resources, onIncoming, readyTick, givenEnvironment,
       } = latest.current;
       // Undo and redo step through Source's own history, not a place in the
       // frame's document, so each one counts: also while the note the last

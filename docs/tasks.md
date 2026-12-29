@@ -29,16 +29,6 @@ maintainer turns the ones to fix into tasks here.
 
 ## Open
 
-The [app-wide progressive loading requirement](progressive-loading.md) applies
-to every surface, including existing features. Its completed implementation
-tasks are [T55](#t55-show-unlisted-content-before-independent-assets),
-[T56](#t56-open-the-requested-project-file-before-offline-preparation),
-[T57](#t57-prepare-only-visible-assets-and-publish-each-ready-result),
-[T58](#t58-show-safe-document-content-while-mdx-components-prepare), and
-[T59](#t59-check-time-until-useful-content-across-the-app).
-Implementation was authorized on 2026-11-04. Each task below records the
-corresponding implementation and verification status.
-
 ## T34: check live drawing and writing in Claude and ChatGPT, and answer three host questions
 
 **Status:** Both desktop and iPhone hosts completed drawing and note writes.
@@ -83,6 +73,45 @@ What it answers:
 The remaining acceptance check is the second page of the signed-in panel
 (T38). Record the result in [platform notes](platform-notes.md).
 
+## T38: panel_pass works where a host drops _meta from the view's own calls
+
+**Status:** Waiting (T34's answer on `_meta`)
+
+The panel's view gets a one-time pass for each page it opens from
+`panel_pass` (`supabase/functions/mcp-server/tools/panel.ts`), in the
+result's `_meta` only. If ChatGPT drops `_meta` from the results of the view's
+own calls, the panel can't open a second page. If T34 finds it does, send the
+pass where the view can read it; the tool is the view's alone.
+
+## T41: one D2 engine at a time across chat cards
+
+**Status:** Waiting (host coordination for a global cap across isolated cards)
+
+Cards that share a storage bucket use an exclusive Web Lock around each
+layout. Each card creates its worker only for an actual compile, terminates
+it on completion or failure and stops a stalled compile after 30 seconds.
+Live source needs no engine. These changes remove idle worker overlap when
+diagrams arrive back to back. Cached results need no worker.
+
+Opaque cards cannot acquire a shared Web Lock, and distinct host-provided
+origins or storage partitions have different lock managers. Active compiles
+in those cards can still overlap. A hard cap across them requires a
+cooperating host or a service that coordinates layout. The existing host
+policy declares no new frame or connection origins.
+[Diagram worker and isolation](architecture.md#agents-mcp)
+
+## Done
+
+The [app-wide progressive loading requirement](progressive-loading.md) applies
+to every surface, including existing features. Its completed implementation
+tasks are [T55](#t55-show-unlisted-content-before-independent-assets),
+[T56](#t56-open-the-requested-project-file-before-offline-preparation),
+[T57](#t57-prepare-only-visible-assets-and-publish-each-ready-result),
+[T58](#t58-show-safe-document-content-while-mdx-components-prepare), and
+[T59](#t59-check-time-until-useful-content-across-the-app).
+Implementation was authorized on 2026-11-04. Each task below records the
+corresponding implementation and verification status.
+
 ## T35: show D2 diagrams in chats whose policy doesn't let the card run D2's engine
 
 **Status:** Done for the verified Claude desktop and iPhone hosts. The new D2 drawing
@@ -103,16 +132,6 @@ to 1.8 s with ELK (about 150 MB), so a small container service would do, at
 some cost. Done when this is decided, and, if built, `show_file` sends a
 server-drawn SVG for a diagram the app hasn't drawn yet.
 
-## T38: panel_pass works where a host drops _meta from the view's own calls
-
-**Status:** Waiting (T34's answer on `_meta`)
-
-The panel's view gets a one-time pass for each page it opens from
-`panel_pass` (`supabase/functions/mcp-server/tools/panel.ts`), in the
-result's `_meta` only. If ChatGPT drops `_meta` from the results of the view's
-own calls, the panel can't open a second page. If T34 finds it does, send the
-pass where the view can read it; the tool is the view's alone.
-
 ## T39: the diagram view shows D2's errors as plain lines
 
 **Status:** Done
@@ -132,23 +151,6 @@ draws, including adaptive, proportional and explicit corner radii. The saved
 and live versions share the calculation and retain the normal 8 px binding
 gap. The drawing tests cover straight sides, square corners, rotated shapes
 and asymmetric approaches to rounded corners.
-
-## T41: one D2 engine at a time across chat cards
-
-**Status:** Waiting (host coordination for a global cap across isolated cards)
-
-Cards that share a storage bucket use an exclusive Web Lock around each
-layout. Each card creates its worker only for an actual compile, terminates
-it on completion or failure and stops a stalled compile after 30 seconds.
-Live source needs no engine. These changes remove idle worker overlap when
-diagrams arrive back to back. Cached results need no worker.
-
-Opaque cards cannot acquire a shared Web Lock, and distinct host-provided
-origins or storage partitions have different lock managers. Active compiles
-in those cards can still overlap. A hard cap across them requires a
-cooperating host or a service that coordinates layout. The existing host
-policy declares no new frame or connection origins.
-[Diagram worker and isolation](architecture.md#agents-mcp)
 
 ## T43: prove the image asset contract and validation
 
@@ -1182,7 +1184,7 @@ matters.
   place they changed" can find the page scrolled away again right after Undo
   brought the place into view (about 1 run in 50). That one may be the app's.
 
-## Done
+## Earlier work
 
 - After a file or folder is renamed or moved in the app, each link in a note
   opens the file it opened before, written again only where it would not. The

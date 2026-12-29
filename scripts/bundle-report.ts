@@ -140,6 +140,7 @@ const FEATURES: Feature[] = [
  * against module ids.
  */
 const HEAVY: Array<{ name: string; modules: RegExp }> = [
+  { name: "drawing imports", modules: /(?:node_modules\/lz-string\/|src\/features\/drawings\/parse\.ts$)/ },
   { name: "monaco-editor", modules: /node_modules\/monaco-editor\// },
   { name: "@excalidraw/excalidraw", modules: /node_modules\/@excalidraw\// },
   { name: "@terrastruct/d2", modules: /node_modules\/@terrastruct\// },

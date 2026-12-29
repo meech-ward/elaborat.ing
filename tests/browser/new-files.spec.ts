@@ -171,6 +171,19 @@ test("a new folder from the palette is named in the selected folder, and Enter c
   await expect.poll(() => [...fake.server.projects.get(id)!.folders]).toEqual(["notes/drafts"])
 })
 
+test("drawing import validates the file before writing it to a project", async ({ page }) => {
+  const { fake, id } = await openProject(page, { "a.md": "a\n" })
+  const picker = page.getByLabel("Import a file from this computer into the project")
+  const name = "sample.excalidraw"
+  await picker.setInputFiles({ name, mimeType: "application/json", buffer: Buffer.from("broken") })
+  await expect(page.getByText(/Import failed: invalid drawing sample/)).toBeVisible()
+  expect(fake.server.content(id, name)).toBeUndefined()
+  const content = JSON.stringify({ type: "excalidraw", version: 2, elements: [] })
+  await picker.setInputFiles({ name, mimeType: "application/json", buffer: Buffer.from(content) })
+  await expect.poll(() => fake.server.content(id, name)).toBe(content)
+  await expect(page.getByRole("tab", { name })).toBeVisible()
+})
+
 test("a new note that was never saved can be renamed, and is saved under the new name", async ({ page }) => {
   const { fake, id } = await openProject(page, { "a.md": "a\n" })
   // An imported note is not a file until it is saved; an edit keeps it as a draft across a reload.
