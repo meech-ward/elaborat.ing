@@ -37,10 +37,6 @@ export const test = base.extend<{ appErrors: AppErrors }>({
       const shown: ShownError[] = []
       const expected: (string | RegExp)[] = []
       const at = () => (Date.now() - started) / 1000
-      // WebKit says the same of a request to the stand-in server that leaving the page cut short.
-      const left: number[] = []
-      context.on("page", (page) => page.on("framenavigated", (frame) => { if (frame === page.mainFrame()) left.push(at()) }))
-      const cutShort = (error: ShownError) => error.kind === "uncaught" && /^Fetch API cannot load https?:.* due to access control checks\.$/.test(error.text) && left.some((at) => at >= error.at && at - error.at < 2)
       context.on("weberror", (webError) => {
         const error = webError.error()
         if (notTheApps(error, webError.page()?.url())) return
@@ -50,7 +46,7 @@ export const test = base.extend<{ appErrors: AppErrors }>({
       await context.addInitScript(watchForErrors, REPORT)
 
       const matches = (text: string) => expected.some((message) => (typeof message === "string" ? text.includes(message) : message.test(text)))
-      const unexpected = () => shown.filter((error) => !matches(error.text) && !cutShort(error))
+      const unexpected = () => shown.filter((error) => !matches(error.text))
       await use({ expect: (message) => void expected.push(message), unexpected })
 
       const errors = unexpected()
@@ -67,18 +63,11 @@ export const test = base.extend<{ appErrors: AppErrors }>({
  * this script as web-inspector bootstrap code and may append the stack that
  * mounted the frame. WebKit also reports a request that leaving the page cut
  * short as one that access control refused, though it was to the page's own
- * origin, which access control never refuses. A live note sends what was typed
- * and reads its suggestions by itself, so leaving the page can cut that short too.
- * And every browser says so when a size changes while sizes are being told of,
- * such as under a menu that follows its button: it tells the new size a frame
- * later. A note that took this for a failure would say so on screen, which counts.
+ * origin, which access control never refuses.
  */
 function notTheApps(error: Error, page?: string) {
-  if (error.message.startsWith("ResizeObserver loop ")) return true
-  // Playwright takes what is before the address's colon for the error's name.
-  const refused = /^Fetch API cannot load (https?:\/\/\S+) due to access control checks\.$/m.exec(`${error.message}\n${error.stack ?? ""}`)?.[1]
+  const refused = /^Fetch API cannot load (https?:\/\/\S+) due to access control checks\.$/.exec(error.message)?.[1]
   if (refused && page && URL.canParse(page) && new URL(refused).origin === new URL(page).origin) return true
-  if (refused && /\/(?:functions\/v1\/live-notes|rpc\/(?:\w*live_note\w*|get_note_review))$/.test(refused)) return true
   const frames = (error.stack ?? "").split("\n").filter((line) => /^\s+at /.test(line))
   if (error.message === "Service Worker is disabled because the context is sandboxed and lacks the 'allow-same-origin' flag"
     && frames[0]?.includes("(web-inspector://bootstrap.js:")) return true
