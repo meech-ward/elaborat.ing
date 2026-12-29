@@ -107,7 +107,11 @@ before any hosted writes. It never runs `supabase link`.
 
 ## Current limits
 
-Staging tests browser notes, drawings, MDX, comments, files, images and search.
+Staging tests browser notes, drawings, MDX, comments, files, images, search and live editing.
+The staging deployment includes the live-notes function. After the Worker
+ships it initializes the staging live switch if missing. It preserves an
+existing off switch or owner list. See [live notes](live-notes.md) for the
+switch and for testing a shared project with two staging accounts.
 It uses the supported inline component preview frame rather than the production
 sandbox domain. MCP, chat cards, agent callbacks and event webhook delivery are
 not deployed here yet.

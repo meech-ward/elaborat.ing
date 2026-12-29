@@ -175,8 +175,16 @@ test("bootstrap runs the browser backend, Vault migrations and private bucket be
         expect(step.env.SUPABASE_ACCESS_TOKEN).toBe(environment.STAGING_SUPABASE_ACCESS_TOKEN)
         if (step.command.includes("functions")) {
           expect(step.command).toEqual(["/cached/bun", "x", "supabase@3.6.0", "functions", "deploy", ...STAGING_BROWSER_FUNCTIONS, "--use-api", `--remote=${projectId}`, "--workdir", root, "--yes"])
+          expect(step.command).toContain("live-notes")
           expect(step.command).not.toContain("mcp-server")
           expect(step.command).not.toContain("send-events")
+        }
+        if (step.command.includes("query")) {
+          expect(step.command).toEqual([
+            "/cached/bun", "x", "supabase@3.6.0", "db", "query",
+            "insert into private.live_settings (enabled) values (true) on conflict (id) do nothing",
+            `--remote=${projectId}`, "--workdir", root, "--yes",
+          ])
         }
         if (step.command.includes("secrets")) {
           const file = step.command[step.command.indexOf("--env-file") + 1]
@@ -202,6 +210,7 @@ test("bootstrap runs the browser backend, Vault migrations and private bucket be
   expect(calls).toEqual([
     "Setting staging invitation policy", "Deploying staging browser functions", "Applying staging migrations and Vault configuration", "bucket",
     "Checking staging Auth configuration", "Applying staging Auth configuration", "Building the staging app", "Deploying the staging Worker",
+    "Initialize live notes on staging",
   ])
   await expect(access(configWorkdir)).rejects.toThrow()
   expect(await readFile(path.join(root, "supabase/config.toml"), "utf8")).not.toContain(appOrigin)

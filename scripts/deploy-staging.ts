@@ -15,7 +15,7 @@ const STAGING_REDIRECT_URLS = [
   "http://127.0.0.1:5174/**",
 ]
 const CLI_VERSION = "supabase@3.6.0"
-export const STAGING_BROWSER_FUNCTIONS = ["embed", "search", "images", "file-share", "share", "delete-account"] as const
+export const STAGING_BROWSER_FUNCTIONS = ["embed", "search", "images", "file-share", "share", "delete-account", "live-notes"] as const
 type Environment = Record<string, string | undefined>
 
 export type StagingSettings = {
@@ -174,6 +174,11 @@ export async function deployStaging(options: DeployOptions = {}): Promise<void> 
     await run({ label: "Building the staging app", command: [bun, "run", "build:staging"], cwd: root, env: browserEnv })
     log("Deploying the staging Worker")
     await run({ label: "Deploying the staging Worker", command: [bun, "x", "wrangler", "deploy", "--env", "staging"], cwd: root, env: browserEnv })
+    // Do this only once the matching browser and functions have shipped.
+    // A later explicit off switch or owner allowlist always wins.
+    await cli("Initialize live notes on staging", [
+      "db", "query", "insert into private.live_settings (enabled) values (true) on conflict (id) do nothing",
+    ])
     log(`Staging is deployed at ${settings.appOrigin}. MCP, agent callbacks and production SMTP are not deployed.`)
   } finally {
     await rm(temporary, { recursive: true, force: true })
