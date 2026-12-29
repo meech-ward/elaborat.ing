@@ -30,6 +30,30 @@ share link into Open workspace link to open its path on the installed origin.
 Account callbacks always belong to the installed origin. The app does not
 claim the public site's Universal Links.
 
+### Disposable simulators
+
+Use the newest compatible installed iOS runtime for routine tests. Omit
+the runtime when creating a simulator so Xcode selects it. Use a specific
+older runtime for a compatibility check and record which version ran.
+Keep the shared runtimes and existing devices intact.
+
+For a manual journey, start a dedicated Bash shell in `apple` and run
+
+```bash
+set -euo pipefail
+source QA/simulator.sh
+create_test_simulator 'elaborat.ing manual QA' 'iPhone 16 Pro Max'
+export SIMULATOR_ID="$sim"
+xcrun simctl bootstatus "$SIMULATOR_ID" -b
+```
+
+Run the checks in that shell, then exit it. The helper shuts down and
+deletes only the simulator it created, including on test failure. After
+an interruption, check the printed UDID with `xcrun simctl list devices`
+and remove it if it remains. Use temporary derived data for local runs.
+Save any required evidence and remove that run’s scratch files afterward.
+Keep release archives and signing material.
+
 ### Verify Universal Links
 
 Use a fresh, disposable iPhone or iPad simulator with network access. Set
@@ -340,8 +364,9 @@ position of the same row after returning from a file and clearing search.
 
 With the simulator guest built above, run `bash QA/test-scenes.sh` from
 this directory. Keep `GUEST_DERIVED_DATA` set to the same directory.
-The script creates an iPad mini on iPadOS 18.6 and checks the browser
-and a two-window relaunch in Split View. It types a draft into a nested
+The script creates an iPad mini on the newest compatible runtime. Set
+`SCENE_RUNTIME` to select a specific version for a compatibility check.
+It checks the browser and a two-window relaunch. It types a draft into a nested
 note and opens Projects beside it. Only after the runner presses Home
 does the script terminate its own guest. After relaunch, a link to
 another note must reuse the project window. The test checks the draft
@@ -372,7 +397,7 @@ Back clears the system window buttons, then use it to return to the list.
 ### Editor process recovery
 
 After `bun run build:browser-test` at the repository root, run these
-commands from `apple` on a Mac with an iOS 18.6 simulator runtime.
+commands from `apple` on a Mac with an installed iOS simulator runtime.
 
 ```sh
 export GUEST_DERIVED_DATA="$(mktemp -d)/Build"
@@ -381,10 +406,11 @@ bash QA/test-recovery.sh
 bash QA/test-exports.sh
 ```
 
-Each script creates a disposable iPhone 16 Pro Max simulator. Run them
-sequentially so only one guest uses the loopback port. To select another
-compatible runtime, set `RECOVERY_RUNTIME` or `EXPORT_RUNTIME` to its identifier from
-`xcrun simctl list runtimes`. The simulator build needs no signing team.
+Each script creates a disposable iPhone 16 Pro Max on the newest
+compatible installed runtime. Run them sequentially so only one guest
+uses the loopback port. For compatibility checks, set `RECOVERY_RUNTIME`
+or `EXPORT_RUNTIME` to an identifier from `xcrun simctl list runtimes`.
+The simulator build needs no signing team.
 
 The tests stop the disposable simulator’s WebKit content process with a
 draft, comment sheet, fullscreen drawing or backgrounded reader open. They check the return
@@ -403,7 +429,7 @@ relaunch. Neither test chooses a recipient or sends data.
 After building the simulator guest above, run `bun QA/test-legacy-draft.ts`
 from `apple`. Set `RECOVERY_DEVICE` and `RECOVERY_RUNTIME` to a compatible
 device type and runtime if needed. The defaults are iPhone 16 Pro Max
-and iOS 18.6.
+and the newest compatible installed iOS runtime.
 
 The runner creates its own simulator, opens the guest welcome note, then
 terminates the app. It reads the generated file identifier from that

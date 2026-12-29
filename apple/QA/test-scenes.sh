@@ -8,16 +8,10 @@ guest="$GUEST_DERIVED_DATA/Build/Products/Debug-iphonesimulator/Elaborating.app"
 bundle=ing.elaborat.mobile.SwiftQA
 test -f "$guest/Guest.bundle/index.html"
 test "$(plutil -extract CFBundleIdentifier raw "$guest/Info.plist")" = "$bundle"
-run=$(mktemp -d)
+run=$(mktemp -d "$GUEST_DERIVED_DATA/scenes.XXXXXXXX")
 echo "Results in $run"
-sim=$(xcrun simctl create "elaborat.ing scene recovery" \
-  com.apple.CoreSimulator.SimDeviceType.iPad-mini-A17-Pro \
-  com.apple.CoreSimulator.SimRuntime.iOS-18-6)
-cleanup() {
-  xcrun simctl shutdown "$sim" || true
-  xcrun simctl delete "$sim"
-}
-trap cleanup EXIT
+source QA/simulator.sh
+create_test_simulator 'elaborat.ing scene recovery' 'iPad mini (A17 Pro)' "${SCENE_RUNTIME:-}"
 xcrun simctl bootstatus "$sim" -b >"$run/boot.log"
 xcrun simctl install "$sim" "$guest"
 xcodebuild -project UITests/Journeys.xcodeproj -scheme Journeys \

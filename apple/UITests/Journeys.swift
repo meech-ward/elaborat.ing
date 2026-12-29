@@ -1045,8 +1045,14 @@ final class Journeys: XCTestCase {
       close.tap()
     }
     else {
-      // ActivityListView can cover the whole window, including the dimmed area.
-      app.coordinate(withNormalizedOffset: CGVector(dx: 0.07, dy: 0.10)).tap()
+      // A compact activity popover can cover the old dismissal point at the top.
+      let lower = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
+      if sheet.exists, sheet.frame.maxY < lower.screenPoint.y {
+        lower.tap()
+      }
+      else {
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.07, dy: 0.10)).tap()
+      }
     }
     XCTAssertTrue(sheet.waitForNonExistence(timeout: 8))
     XCTAssertTrue(files.waitForNonExistence(timeout: 8))

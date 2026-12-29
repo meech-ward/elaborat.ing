@@ -74,9 +74,10 @@ function seed(container: string) {
 }
 
 const testBuild = join(derived, "LegacyTests")
-const runtime = process.env.RECOVERY_RUNTIME ?? "com.apple.CoreSimulator.SimRuntime.iOS-18-6"
+const runtime = process.env.RECOVERY_RUNTIME
 const device = process.env.RECOVERY_DEVICE ?? "com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro-Max"
-const sim = simctl("create", "elaborat.ing legacy draft", device, runtime)
+const sim = simctl("create", "elaborat.ing legacy draft", device, ...(runtime ? [runtime] : []))
+console.log("Disposable simulator:", sim)
 function journey(test: string) {
   const result = join(run, test + ".xcresult")
   execFileSync("xcodebuild", [

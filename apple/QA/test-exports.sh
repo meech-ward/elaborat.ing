@@ -10,13 +10,8 @@ bundle=ing.elaborat.mobile.SwiftQA
 [[ "$(plutil -extract WorkspaceHost raw "$guest/Info.plist")" = localhost ]]
 run=$(mktemp -d "$GUEST_DERIVED_DATA/exports.XXXXXXXX")
 echo "Export results in $run"
-sim=$(xcrun simctl create 'elaborat.ing sharing' com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro-Max \
-  "${EXPORT_RUNTIME:-com.apple.CoreSimulator.SimRuntime.iOS-18-6}")
-cleanup() {
-  xcrun simctl shutdown "$sim" || true
-  xcrun simctl delete "$sim"
-}
-trap cleanup EXIT
+source QA/simulator.sh
+create_test_simulator 'elaborat.ing sharing' 'iPhone 16 Pro Max' "${EXPORT_RUNTIME:-}"
 xcrun simctl bootstatus "$sim" -b >"$run/boot.log"
 xcrun simctl install "$sim" "$guest"
 container=$(xcrun simctl get_app_container "$sim" "$bundle" data)

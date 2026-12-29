@@ -12,14 +12,8 @@ bundle=ing.elaborat.mobile.SwiftQA
 test -s "$guest/Guest.bundle/s/c5-comments.html"
 run=$(mktemp -d "$GUEST_DERIVED_DATA/recovery.XXXXXXXX")
 echo "Recovery results in $run"
-sim=$(xcrun simctl create "elaborat.ing recovery" \
-  com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro-Max \
-  "${RECOVERY_RUNTIME:-com.apple.CoreSimulator.SimRuntime.iOS-18-6}")
-cleanup() {
-  xcrun simctl shutdown "$sim" || true
-  xcrun simctl delete "$sim"
-}
-trap cleanup EXIT
+source QA/simulator.sh
+create_test_simulator 'elaborat.ing recovery' 'iPhone 16 Pro Max' "${RECOVERY_RUNTIME:-}"
 xcrun simctl bootstatus "$sim" -b
 xcrun simctl install "$sim" "$guest"
 

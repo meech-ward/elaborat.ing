@@ -73,6 +73,12 @@ regenerating migrations from `supabase/schemas/` would change
 
 ## Rules
 
+- **Use [disposable simulators](apple/README.md#disposable-simulators).**
+  Default to the newest compatible installed iOS runtime. Use older versions
+  for targeted compatibility checks. Before handoff, verify that the run’s
+  simulator and temporary build files are gone. Preserve requested evidence,
+  archives and devices belonging to other runs.
+
 - **Keep the web and mobile workbench in sync.** Implement shared product
   behavior once. When changing a route, editor, account flow or file
   operation, follow the [mobile parity plan](docs/mobile-parity.md) and
