@@ -89,7 +89,7 @@ export async function openLive({ scope, projectId, fileId, path, saved, mode, fr
   const db = liveDatabase(),
     userId = accountOf(scope),
     remote = new SupabaseLiveRemote(accountClient(userId), projectId, fileId),
-    { journal, release } = await acquireJournal(db, { scope, fileId })
+    { journal, release, otherWriters } = await acquireJournal(db, { scope, fileId })
   try {
     const first = fromBefore && mode === "live" ? "manual-live" : mode,
       session = await LiveSession.open(remote, journal, { ...saved, path }, first)
@@ -103,7 +103,7 @@ export async function openLive({ scope, projectId, fileId, path, saved, mode, fr
       accompany: (beside) => journal.accompany(scope, fileId, beside),
     }, remote)
     // It stays in that mode when the draft is saved too, as its menu says.
-    return new Binding(scope, remote, session, journal, changes, userId, release, fromBefore ? mode : session.mode, fromBefore)
+    return new Binding(scope, remote, session, journal, changes, userId, release, fromBefore ? mode : session.mode, fromBefore, otherWriters)
   } catch (error) {
     // The project may have left this device meanwhile. Text that was here before stays for the next try.
     const stored = await journal.load().catch(() => null)
@@ -142,6 +142,7 @@ class Binding implements LiveBinding {
     /** The mode the person chose. A draft of the ordinary editor from before keeps the note in another until it is saved. */
     private chosen: SyncMode,
     private fromBefore: boolean,
+    otherWriters: boolean,
   ) {
     this.fileId = remote.fileId
     this.journal = disk.key
@@ -175,6 +176,7 @@ class Binding implements LiveBinding {
       () => clearTimeout(this.looks),
     ]
     this.here()
+    if (otherWriters) this.lookForDrafts()
   }
 
   /** Edits go out more often while somebody else has the note open. */
@@ -335,9 +337,12 @@ class Binding implements LiveBinding {
   abandon() {
     return this.end(() => this.disk.remove())
   }
-  refresh() {
+  refresh(checkTabs = true) {
     this.connection.refresh()
     this.here()
+    if (checkTabs) this.lookForDrafts()
+  }
+  private lookForDrafts() {
     this.looks ??= setTimeout(() => {
       this.looks = undefined
       this.takeLeft().catch(() => {})
