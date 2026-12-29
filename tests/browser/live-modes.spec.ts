@@ -1,6 +1,6 @@
 import type { Locator, Page, Route } from "@playwright/test"
 import AxeBuilder from "./axe.ts"
-import { fakeSupabase, person, signedIn, somebodyElse } from "./fake-supabase.ts"
+import { fakeSupabase, person, quiet, signedIn, somebodyElse } from "./fake-supabase.ts"
 import { expect, test } from "./fixtures.ts"
 import {
   agentWrites,
@@ -367,7 +367,11 @@ test("what others changed since the person last looked, passage by passage", { t
   await expect(page.locator(".comment-highlight-flash").first()).toContainText("The last")
   if (phone(page)) await openChanges(page)
 
-  // It is the same after a reload.
+  // Verify the automatic version as well as the change list. Reloading
+  // during its request aborts the intercepted response in WebKit.
+  await expect.poll(() => note.fake.requests.some(request => new URL(request.url()).pathname.endsWith("/rpc/save_live_note")), { timeout: 30_000 }).toBe(true)
+  await expect.poll(() => savedText(note)).toContain("First paragraph. Mine.")
+  await quiet(note.fake)
   await page.reload()
   await expect(changes(page)).toHaveAccessibleName("2 changes since you last looked", { timeout: 30_000 })
   await openChanges(page)
@@ -569,6 +573,11 @@ test("a passage of the person's that is not in the note stays until they choose,
   await page.evaluate(() => window.dispatchEvent(new Event("online")))
   await expect(source(page)).toContainText("by someone else.", { timeout: 20_000 })
   await expect(word(page)).toHaveText("1 left out")
+  // The reconnect refreshes the project list as well. Check that it
+  // finishes without sharing the unresolved text before the reload.
+  await quiet(note.fake)
+  expect(sharedText(note)).toContain("Written again, by someone else.")
+  expect(sharedText(note)).not.toContain("Written again, by me.")
   await page.reload()
   await expect(word(page)).toHaveText("1 left out", { timeout: 30_000 })
   await state(page).click()

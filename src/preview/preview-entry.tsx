@@ -2205,6 +2205,16 @@ function scheduleMovedReport(): void {
 }
 window.addEventListener("scroll", scheduleMovedReport, { passive: true });
 window.addEventListener("resize", scheduleMovedReport, { passive: true });
+// WebKit can snap a first tap to the end of the word, outside the link.
+// It reports the resulting click as a mouse click. Remember the touch, but
+// place the caret only after a completed tap, never on a scroll or drag.
+let tappedLink: HTMLAnchorElement | null = null;
+document.addEventListener("pointerdown", event => {
+  tappedLink = event.isPrimary && event.pointerType === "touch" && event.target instanceof Element
+    ? event.target.closest<HTMLAnchorElement>("a[href]") : null;
+}, true);
+document.addEventListener("pointercancel", () => { tappedLink = null; }, true);
+
 // A link in the note opens through the app: a file in the project in a tab, a
 // web page in a new browser tab. The frame never navigates itself, and a link
 // to a heading of this note scrolls to it. In the note's text, where the
@@ -2216,6 +2226,8 @@ window.addEventListener("resize", scheduleMovedReport, { passive: true });
 // Clicks a component handled itself (it called preventDefault) and selections
 // that end on a link are left alone.
 document.addEventListener("click", (event) => {
+  const tapped = tappedLink;
+  tappedLink = null;
   if (event.defaultPrevented || event.button !== 0 || !(event.target instanceof Element)) return;
   const link = event.target.closest<HTMLAnchorElement>("a[href]");
   if (!link) return;
@@ -2223,8 +2235,16 @@ document.addEventListener("click", (event) => {
   const href = link.getAttribute("href") ?? "";
   if (opensAtOnce(event) || event.detail === 0) openLink(href);
   else if (!document.getSelection()?.isCollapsed) return;
-  else if (fluidEditor?.takesText && inNoteText(link)) showLinkActions(fluidEditor.view, link, event.clientY, () => openLink(href));
-  else openLink(href);
+  else if (fluidEditor?.takesText && inNoteText(link)) {
+    const { view } = fluidEditor;
+    if (tapped === link && event.detail === 1 && !event.shiftKey) {
+      const at = view.posAtCoords({ left: event.clientX, top: event.clientY });
+      if (at && at.pos > view.posAtDOM(link, 0) && at.pos < view.posAtDOM(link, link.childNodes.length)) {
+        view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, at.pos)));
+      }
+    }
+    showLinkActions(view, link, event.clientY, () => openLink(href));
+  } else openLink(href);
 });
 function openLink(href: string): void {
   if (href.startsWith("#")) {
