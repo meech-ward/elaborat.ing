@@ -451,6 +451,23 @@ test.describe("in a project", () => {
     return { fake, id }
   }
 
+  test.describe("a touch link in an editable note", () => {
+    test.use({ hasTouch: true })
+    test("the first tap inserts at the tapped character, not after the link", { tag: "@mobile-parity" }, async ({ page }) => {
+      const note = NOTE.replace("Keep [my", "Read [draft](other.md) before leaving.\n\nKeep [my")
+      const { fake, id } = await openNote(page, { note })
+      const link = frameOf(page).getByRole("link", { name: "draft", exact: true })
+      const point = await pointIn(page, link, 2, `${FRAME}:visible`)
+      await page.touchscreen.tap(point.x, point.y)
+      await expect(actions(page).getByRole("button", { name: "Open link" })).toBeVisible()
+      await expect(actions(page).getByRole("button", { name: "Edit link" })).toBeVisible()
+      await page.keyboard.type("X")
+      await expect(frameOf(page).getByRole("link", { name: "drXaft", exact: true })).toBeVisible()
+      await page.keyboard.press("ControlOrMeta+s")
+      await expect.poll(() => fake.server.content(id, "note.md")).toBe(note.replace("[draft]", "[drXaft]"))
+    })
+  })
+
   for (const phone of [false, true]) test.describe(phone ? "phone link return" : "desktop link return", () => {
     test.use({ viewport: { width: phone ? 390 : 1280, height: 844 }, hasTouch: phone })
     test("Back after opening another file resumes typing in the edited link", async ({ page }) => {
