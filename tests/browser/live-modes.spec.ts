@@ -1007,6 +1007,11 @@ test("a narrow private draft keeps its save menu and regains its tab after chang
   await panel(page).getByRole("button", { name: "Close", exact: true }).click()
   await expect(panel(page)).toHaveCount(0)
   await expect(page.getByRole("tab", { name: /^note\.md/ })).toBeVisible()
+  // Reserve room for the tab even on platforms with a long shortcut.
+  const save = page.getByRole("button", { name: "Save", exact: true })
+  await expect(save).toBeVisible()
+  await expect(save.locator("span[aria-hidden=true]")).toHaveCount(1)
+  await expect(save.locator("span[aria-hidden=true]")).toBeHidden()
   await expect(page.getByRole("button", { name: "1 more open file" })).toHaveCount(0)
   expect(await wrongInLine(page)).toEqual([])
   expect(sharedText(note)).not.toContain("Mine.")

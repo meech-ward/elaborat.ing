@@ -23,8 +23,8 @@ const first = (page: Page) => frameOf(page).locator("p").filter({ hasText: "The 
 const second = (page: Page) => frameOf(page).locator("p").filter({ hasText: "The second paragraph" })
 const sourceText = (page: Page) => page.locator(".monaco-editor:visible .view-lines")
 
-async function openNote(page: Page, note = NOTE, shown = (page: Page) => expect(first(page)).toHaveText(FIRST, { timeout: 15_000 })) {
-  const fake = await fakeSupabase(page)
+async function openNote(page: Page, note = NOTE, shown = (page: Page) => expect(first(page)).toHaveText(FIRST, { timeout: 15_000 }), live?: boolean) {
+  const fake = await fakeSupabase(page, { live })
   const remote = fake.server.remote(person.id)
   const id = crypto.randomUUID()
   await remote.createProject(id, "Notes")
@@ -186,30 +186,31 @@ test("undo and redo pressed faster than a long note is checked each take one ste
   await expect(first(page)).toHaveText(`${FIRST} one two three four`)
 })
 
-test("letters typed right after undo and redo go in the note that redo makes", async ({ page }) => {
-  await recordFrameMessages(page)
-  const held = await holdNote(page)
-  const { fake, id } = await openNote(page)
-  await typeAtEnd(page, first(page), "")
-  await page.keyboard.insertText(" Pl") // One step for undo, however slow the computer is.
-  await page.waitForFunction(() => window.frameMessages.some((message) => message.kind === "fluid-transaction"))
-  await settled(page)
-  await held.close()
-  await page.keyboard.press("ControlOrMeta+z")
-  await held.whole(1)
-  await page.keyboard.press("ControlOrMeta+Shift+z")
-  await held.whole(2)
-  // The note as undo made it shows first, and the letters are typed before the one redo made does.
-  await held.next()
-  await expect(first(page)).toHaveText(FIRST)
-  await page.keyboard.type("an")
-  await held.release()
-  await expect(first(page)).toHaveText(`${FIRST} Plan`)
-  await page.keyboard.type("s")
-  await expect(first(page)).toHaveText(`${FIRST} Plans`)
-  await expect(page.getByText(/^Edit not applied:/)).toHaveCount(0)
-  expect(await saved(page, fake, id)).toBe(NOTE.replace(FIRST, `${FIRST} Plans`))
-})
+for (const live of [undefined, true])
+  test(`letters typed right after undo and redo go in the note that redo makes${live ? " in Live" : ""}`, async ({ page }) => {
+    await recordFrameMessages(page)
+    const held = await holdNote(page)
+    const { fake, id } = await openNote(page, NOTE, undefined, live)
+    await typeAtEnd(page, first(page), "")
+    await page.keyboard.insertText(" Pl") // One step for undo, however slow the computer is.
+    await page.waitForFunction(() => window.frameMessages.some((message) => message.kind === "fluid-transaction"))
+    await settled(page)
+    await held.close()
+    await page.keyboard.press("ControlOrMeta+z")
+    await held.whole(1)
+    await page.keyboard.press("ControlOrMeta+Shift+z")
+    await held.whole(2)
+    // The note as undo made it shows first, and the letters are typed before the one redo made does.
+    await held.next()
+    await expect(first(page)).toHaveText(FIRST)
+    await page.keyboard.type("an")
+    await held.release()
+    await expect(first(page)).toHaveText(`${FIRST} Plan`)
+    await page.keyboard.type("s")
+    await expect(first(page)).toHaveText(`${FIRST} Plans`)
+    await expect(page.getByText(/^Edit not applied:/)).toHaveCount(0)
+    expect(await saved(page, fake, id)).toBe(NOTE.replace(FIRST, `${FIRST} Plans`))
+  })
 
 for (const key of ["Backspace", "Space"])
   test(`one undo brings back the only word of a quote's line after ${key} over it`, async ({ page }) => {
@@ -328,19 +329,20 @@ for (const loaded of [false, true]) {
     expect(await saved(page, fake, id)).toBe(`${note}\nQ\n`)
   })
 
-  test(`with nothing to undo, Ctrl+Z leaves the caret where it is, with the code editor ${loaded ? "loaded" : "not loaded"}`, async ({ page }) => {
-    await openNote(page)
-    if (loaded) {
-      await toSource(page)
-      await toRendered(page)
-    }
-    await second(page).click()
-    await press(page, "End")
-    await press(page, "ControlOrMeta+z")
-    await page.waitForTimeout(300)
-    await page.keyboard.type(" MORE")
-    await expect(second(page)).toHaveText(`${SECOND} MORE`)
-  })
+  for (const live of [undefined, true])
+    test(`with nothing to undo, Ctrl+Z leaves the caret where it is, with the code editor ${loaded ? "loaded" : "not loaded"}${live ? " in Live" : ""}`, async ({ page }) => {
+      await openNote(page, NOTE, undefined, live)
+      if (loaded) {
+        await toSource(page)
+        await toRendered(page)
+      }
+      await second(page).click()
+      await press(page, "End")
+      await press(page, "ControlOrMeta+z")
+      await page.waitForTimeout(300)
+      await page.keyboard.type(" MORE")
+      await expect(second(page)).toHaveText(`${SECOND} MORE`)
+    })
 }
 
 test("a note opened in Rendered edits and undoes without loading the code editor, and Source takes its history over", async ({ page }) => {

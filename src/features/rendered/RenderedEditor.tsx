@@ -1202,6 +1202,9 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     const newest = newestOffer.current;
     if (newest?.incoming === incoming && newest.base === base && newest.port === port) return;
     const { text, format, revision } = incoming.document;
+    // Capture the request before projecting. Another undo or redo can arrive
+    // while this version is being made, with keys waiting for that later one.
+    const history = historyStep.current;
     const checked = incomingEnvironment?.source === text ? incomingEnvironment : undefined;
     const mayRun = !componentEnvironment || checked !== undefined || codeOf(text) === codeOf(base.text);
     const current = () => authority.current === base && portRef.current === port;
@@ -1240,6 +1243,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         epoch: ++issued.current,
         operation: 0,
         reset: true,
+        history: given.selection ? history : undefined,
         selection: given.selection && (fluidSelectionForSourceOffset(projection, given.selection.head) ?? undefined),
         editAck: { fromRevision: base.revision, patches: changes.map(({ from, to, insert }) => ({ from, to, insertLength: insert.length })), others: true },
       };
@@ -1699,7 +1703,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
               historyAsked.current = false;
               const current = authority.current;
               if (!current) return;
-              authority.current = { ...current, epoch: nextEpoch(), operation: 0, reset: true, selection: undefined, editAck: undefined };
+              authority.current = { ...current, epoch: nextEpoch(), operation: 0, reset: true, selection: undefined, history: step, editAck: undefined };
               setExposed(authority.current);
             };
             onHistory(direction);
