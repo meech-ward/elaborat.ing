@@ -96,6 +96,28 @@ test("Enter between two words and Backspace leaves them as they were", async ({ 
   expectNoErrors(errors)
 })
 
+test("a first word deleted before the note answers leaves no space after editing elsewhere", async ({ page }) => {
+  const errors = await openHarness(page)
+  const editor = frameOf(page).locator(".ProseMirror")
+  await load(page, "Top\n\nOne two\n\nEnd\n", "mdx", "Top")
+  await clickAt(page, "One two", 1)
+  await press(page, "Home")
+  await page.evaluate(() => { window.transactionGate.enabled = true })
+  await press(page, "Delete", 3)
+  await expect.poll(() => page.evaluate(() => window.transactionGate.held.length)).toBeGreaterThan(0)
+  await press(page, "ArrowDown")
+  await press(page, "Home")
+  await page.keyboard.type("!")
+  await press(page, "ArrowUp")
+  await press(page, "Home")
+  await page.keyboard.type("s")
+  await releaseTransactions(page)
+  await expect.poll(() => source(page)).toBe("Top\n\nstwo\n\n!End\n")
+  await settled(page)
+  await expect(editor.locator("p").nth(1)).toHaveText("stwo")
+  expectNoErrors(errors)
+})
+
 test("another first word typed before the note has answered keeps the space, and an address below keeps its link", async ({ page }) => {
   const errors = await openHarness(page)
   const editor = frameOf(page).locator(".ProseMirror")

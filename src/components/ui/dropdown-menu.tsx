@@ -106,12 +106,13 @@ function DropdownMenuContent({
   className,
   container,
   positionerClassName,
+  disableAnchorTracking,
   finalFocus,
   ...props
 }: MenuPrimitive.Popup.Props &
   Pick<
     MenuPrimitive.Positioner.Props,
-    "align" | "alignOffset" | "side" | "sideOffset"
+    "align" | "alignOffset" | "side" | "sideOffset" | "disableAnchorTracking"
   > & {
     /** Where the portal renders; the body by default. */
     container?: MenuPrimitive.Portal.Props["container"]
@@ -125,6 +126,7 @@ function DropdownMenuContent({
         className={cn("isolate z-[20010] outline-none", positionerClassName)}
         align={align}
         alignOffset={alignOffset}
+        disableAnchorTracking={disableAnchorTracking}
         side={side}
         sideOffset={sideOffset}
       >

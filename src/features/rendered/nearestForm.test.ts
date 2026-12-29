@@ -68,6 +68,8 @@ test("a space the source drops at the start of a line is back when a word is put
   // The line above joined to it, a word typed elsewhere since, and one typed and taken back.
   expect(after((tr) => void tr.join(3)).redone.docs.at(-1)!.eq(doc(p(text("A b "), text("c", strong))))).toBe(true);
   expect(after((tr) => (type("Plan")(tr), type("x", 2)(tr))).redone.docs.at(-1)!.eq(doc(p(text("Ax")), p(text("Plan b "), text("c", strong))))).toBe(true);
+  // Editing the other line first ends the replacement, even before the note answers.
+  expect(after((tr) => (type("x", 2)(tr), type("s", 5)(tr))).redone.docs.at(-1)!.eq(doc(p(text("Ax")), p(text("sb "), text("c", strong))))).toBe(true);
   expect(after((tr) => (type("Pl")(tr), void tr.delete(4, 6))).redone.docs.at(-1)!.eq(taken)).toBe(true);
   expect(after(type("x", 6)).redone.docs.at(-1)!.eq(doc(p(text("A")), p(text("bx "), text("c", strong))))).toBe(true);
 });

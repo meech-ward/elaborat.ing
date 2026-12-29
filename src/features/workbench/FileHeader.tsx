@@ -107,7 +107,7 @@ export function FileHeader({
           </span>
         )}
         {/* It goes once everything is saved, so the keyboard stays where the person is writing. */}
-        {save && <SaveButton disabled={save.disabled} onMouseDown={(event) => event.preventDefault()} onClick={save.onSave} className={LiveUi ? "@max-[620px]/header:[&>span]:hidden" : undefined} />}
+        {save && <SaveButton disabled={save.disabled} onMouseDown={(event) => event.preventDefault()} onClick={save.onSave} className={LiveUi ? "@max-[740px]/header:[&>span]:hidden" : undefined} />}
       </TablineActions>
     );
   if (!navigation) return null;
@@ -141,7 +141,9 @@ export function FileHeader({
         entries={[...fileActions, ...(share ? [{ label: "Share file", onSelect: share }] : []), { label: "Full screen", onSelect: () => window.dispatchEvent(new Event("elaborating:toggle-focus:v1")) }]}
         choice={choice}
         status={fillsScreen ? status : undefined}
-        contentProps={{ align: "end", "aria-label": "File actions" }}
+        // The phone header stays above the scrolling note. Keep viewport
+        // resizing, but avoid a WebKit resize loop as menu items arrive.
+        contentProps={{ align: "end", "aria-label": "File actions", disableAnchorTracking: true }}
         trigger={
           <RoundIconButton label="File actions">
             <MoreHorizontal />

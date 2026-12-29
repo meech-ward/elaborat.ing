@@ -192,6 +192,15 @@ test.describe("Restore", () => {
     await expect(says(first)).toHaveText("Version 1 is restored for everyone.")
     await expect(row(page, made(note, "restore")[0].version)).toBeVisible()
     await expect.poll(async () => Math.abs((await first.getByRole("button", { name: "Restored", exact: true }).boundingBox())!.y - place.y)).toBeLessThanOrEqual(1)
+    // The combined comparison gains another line just as the person
+    // presses the same spot, before the browser has delivered its resize.
+    const restored = first.getByRole("button", { name: "Restored", exact: true })
+    await first.evaluate(row => {
+      document.addEventListener("pointerdown", () => { row.style.marginTop = "24px" }, { capture: true, once: true })
+    })
+    await page.mouse.click(place.x + 12, place.y + place.height / 2)
+    await expect.poll(async () => Math.abs((await restored.boundingBox())!.y - place.y)).toBeLessThanOrEqual(1)
+    expect(asked(note, "restore")).toBe(1)
     // Something else is pressed, and the list goes on as ever.
     await show(page, made(note, "restore")[0].version)
     await expect(first.getByRole("button", { name: "Restored", exact: true })).toBeVisible()

@@ -25,10 +25,10 @@ export function holdOnScreen(pressed: Element, area: HTMLElement, list: Element)
   const keep = () => {
     if (over || !pressed.isConnected) return
     const by = place() - top
-    // A list that ends on the screen has nothing to scroll by. It gets the space that this needs, and no more.
-    if (by > 0) below(area.clientHeight + by)
+    // Reserve only the missing space below a short list. Padding larger
+    // than the viewport would resize the scroll area itself mid-measurement.
+    if (by > 0) below(Math.max(padding, area.getBoundingClientRect().bottom - list.getBoundingClientRect().bottom + by))
     area.scrollTop += by
-    if (by > 0) below(Math.max(padding, by + area.scrollTop + 2 * area.clientHeight - area.scrollHeight))
     at = area.scrollTop
   }
   // It hears of a change before that is on the screen.
@@ -41,8 +41,12 @@ export function holdOnScreen(pressed: Element, area: HTMLElement, list: Element)
   }
   // Pressed once more on the same spot, or with the same key, somebody still waits for it.
   const tapped = ({ clientX, clientY }: PointerEvent) => {
-    const { left, right, top, bottom } = pressed.getBoundingClientRect()
-    if (clientX < left || clientX > right || clientY < top || clientY > bottom) end()
+    // A comparison can finish between the last paint and this press.
+    // Test the spot we held, without scrolling under a different target.
+    const { left, right, height } = pressed.getBoundingClientRect()
+    const y = clientY - area.getBoundingClientRect().top
+    if (clientX < left || clientX > right || y < top || y > top + height || area.scrollTop !== at) end()
+    else keep()
   }
   const typed = ({ target, key }: KeyboardEvent) => {
     if (target !== pressed || (key !== "Enter" && key !== " ")) end()
