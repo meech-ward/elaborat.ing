@@ -162,4 +162,6 @@ test("version history names stretches of typing, agents' edits, restores and acc
   await expect(open).toContainText(`Version ${growing} took newer text while people were typing. It is version ${versions().at(-1)} now.`)
   expect(versions().at(-1)).toBeGreaterThan(growing)
   await expect(open.locator(".editor.modified")).toContainText("Three. Four. First paragraph.")
+  // Reading a changing note must never propose another person's writing.
+  expect(fake.requests.filter(request => request.url().endsWith("/rpc/save_note_review"))).toHaveLength(0)
 })
