@@ -276,7 +276,10 @@ export function FileHistoryView({ workspace, projectId, path, compact, readOnly,
                         disabled={Boolean(blocked) || (!deleted && Boolean(restoreBlocked(current, version, readOnly, isDirty(current?.path ?? path)))) || restoring !== null || version.version === baseline?.server?.version}
                         onClick={() => void restore(version)}>{restoring === versionKey(version) ? "Restoring…" : `${deleted ? "Recover" : "Restore"} version ${version.version}`}</Button>}
                       {version.deleted && <p className="m-0 text-xs text-muted-foreground">This save records a deletion. Expand an earlier save to restore its content.</p>}
-                      {(byServer ? version.version === latest && (current?.server?.version ?? 0) <= version.version : version.version === baseline?.server?.version) && <p className="m-0 text-xs text-muted-foreground">Current saved version</p>}
+                      {/* Keep the last row in place under the pointer while others type. */}
+                      {version.version === (byServer ? latest : baseline?.server?.version) && <p className="m-0 text-xs text-muted-foreground">
+                        {byServer && (current?.server?.version ?? 0) > version.version ? "A newer version is available." : "Current saved version"}
+                      </p>}
                       {!byServer && results.has(versionKey(version)) && <p role="status" className="m-0 text-xs">{results.get(versionKey(version))}</p>}
                     </div>}
                   </details>)}
