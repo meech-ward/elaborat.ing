@@ -62,6 +62,7 @@ import {
   applyReload,
   clearSave,
   editorLanguageForPath,
+  keepEditing,
   kindForPath,
   markConflict,
   markSaved,
@@ -420,6 +421,8 @@ export function WorkspaceSession({
 
   const editorApi = useRef<SourceEditorApi | null>(null);
   const frozen = useRef(false);
+  /** Live text the person could write in. What a rendered view sent before it heard that this ended is theirs, and goes in. */
+  const takesLate = useRef(false);
   // A conflict choice is being stored (settleChoice): edits go on, and are kept once it is.
   const choosing = useRef(false);
   /** The save on its way, which tells whether it stored the file. */
@@ -454,7 +457,7 @@ export function WorkspaceSession({
         setLocalReview(null);
         setFact(before => before === KEPT_HERE ? null : before);
       }
-      else if (unsentSuggestions.current) setFact("Live editing was turned off. Suggestions that were not sent yet are kept in this browser. They come back when it is on again.");
+      else if (unsentSuggestions.current) setFact(liveKnown(client.persistenceKey) ? KEPT_HERE : "Live editing was turned off. Suggestions that were not sent yet are kept in this browser. They come back when it is on again.");
       setSaveFailure(null);
       setDraftFailure(null);
     },
@@ -471,7 +474,7 @@ export function WorkspaceSession({
   const canPropose = !accessNotice && (!readOnly || commenter);
   // The suggestions on live text. While this person suggests, `proposal` is the
   // text in their editors, and the note goes on in `store` with everyone's writing.
-  const liveReview = useLiveReview({ active, binding, client, fileId: server?.id, format: snapshot.format, canDecide: !projectReadOnly, resume,
+  const liveReview = useLiveReview({ active, binding, client, fileId: binding?.fileId, format: snapshot.format, canDecide: !projectReadOnly, resume,
     canPropose: canPropose && liveShown?.state !== "no-access" && liveShown?.state !== "archived" });
   const proposal = liveReview?.proposal ?? null;
   const liveReviewOpen = liveReview?.open;
@@ -881,7 +884,10 @@ export function WorkspaceSession({
   useLayoutEffect(() => { fileNow.current = openFile; }, [openFile]);
   // Live text is not a file being moved or saved: what is typed meanwhile goes in like any other edit.
   const locked = (blocked && !binding) || (proposal ? editorReadOnly !== null : Boolean(readOnly && !(review && commenter)));
-  useLayoutEffect(() => { frozen.current = locked; }, [locked]);
+  useLayoutEffect(() => {
+    frozen.current = locked;
+    takesLate.current = binding !== null && (!locked || takesLate.current);
+  }, [binding, locked]);
   const persistDraft = useCallback(async () => {
     if (binding) return binding.keep();
     if (readOnly || notAnEdit(store.snapshot().dirty)) return;
@@ -1115,7 +1121,7 @@ export function WorkspaceSession({
 
   /** An edit made in a rendered view of text that others change too: the view knows where it belongs in the text now. */
   const handleViewPatch = useCallback((view: LiveTextView, revision: number, patches: SourcePatch[], options?: RenderedPatchOptions) => {
-    if (frozen.current) return false;
+    if (frozen.current && !takesLate.current) return false;
     try {
       view.patch(revision, patches, options);
       setPatchError(null);
@@ -1943,7 +1949,9 @@ export function WorkspaceSession({
       return;
     }
     if (savedRevision === openFile.baseRevision || openFile.save.stage === "saving" || savingRef.current) return;
-    if (openFile.serverChanged?.currentRevision === savedRevision || checkingSaved.current) return;
+    // The version they are asked about, or work on beside. Without changes of theirs there is nothing to keep beside it.
+    const asked = openFile.save.stage === "conflict" ? openFile.save : openFile.serverChanged?.aside && !snapshot.dirty ? null : openFile.serverChanged;
+    if (asked?.currentRevision === savedRevision || checkingSaved.current) return;
     const path = openFile.path;
     const identity = store.snapshot().docId;
     checkingSaved.current = true;
@@ -1953,7 +1961,7 @@ export function WorkspaceSession({
         if (store.snapshot().docId !== identity) return;
         if (read.revision === null || read.savedContent === null) return;
         const current = store.snapshot();
-        const { file: next, adopt } = applyReload(openFile, { revision: read.revision, content: read.savedContent }, current.dirty || renderedPendingRef.current);
+        const { file: next, adopt } = applyReload(fileNow.current, { revision: read.revision, content: read.savedContent }, current.dirty || renderedPendingRef.current);
         setOpenFile(next);
         if (adopt && read.savedContent !== current.text) {
           setComponentGeneration((value) => value + 1);
@@ -1968,7 +1976,7 @@ export function WorkspaceSession({
       .finally(() => {
         checkingSaved.current = false;
       });
-  }, [binding, client, holdBack, initial.path, openFile, savedRevision, store]);
+  }, [binding, client, holdBack, initial.path, openFile, savedRevision, snapshot.dirty, store]);
 
   // Keep theirs and Keep both leave this device's version, unsaved edits
   // included, in the copy, so the editor then shows the version taken.
@@ -2086,6 +2094,7 @@ export function WorkspaceSession({
   const inSource = view !== "rendered" || !isNote;
   const inRendered = isNote && view !== "source";
   const conflict = openFile.save.stage === "conflict" ? openFile.save : null;
+  const changedElsewhere = openFile.serverChanged?.aside ? null : openFile.serverChanged;
 
   useMobileSource(active, () => {
     if (review || proposal || !client.projectId || !localFileId || !editorApi.current || openFile.baseRevision === ARRIVING_REVISION) return null;
@@ -2093,7 +2102,7 @@ export function WorkspaceSession({
     return {
       ...current, live: binding !== null, projectId: client.projectId, path: initial.path, identity: current.docId,
       recoveryKey: JSON.stringify([client.persistenceKey, localFileId]),
-      editable: !frozen.current && !renderedPendingRef.current && !savingRef.current && !conflict && !conflicted && !openFile.serverChanged,
+      editable: !frozen.current && !renderedPendingRef.current && !savingRef.current && !conflict && !conflicted && !changedElsewhere,
       place: () => editorApi.current?.place() ?? null,
       apply: edit => handlePatch(edit.revision, [{
         from: edit.from, to: edit.to, insert: edit.insert, expected: current.text.slice(edit.from, edit.to),
@@ -2152,13 +2161,18 @@ export function WorkspaceSession({
   // The file's actions: its tab's menu on a desktop, "..." on a phone.
   // A menu opened in an edit's first moments shows them on: each action that
   // needs the edit waits for it when chosen (editLanded, doWrite).
-  const liveHeader: LiveHeaderNote | null = told ? {
+  // An ordinary note too, where a passage from when it was live waits for a choice. Its panel does not close by itself once that is made.
+  const [waited, setWaited] = useState(false);
+  if (live.kept.length && !waited) setWaited(true);
+  const liveHeader: LiveHeaderNote | null = told || waited ? {
     live, scope: client.persistenceKey, path: initial.path, reads: projectReadOnly, commenter: Boolean(commenter), suggesting: proposal !== null, onScreen: active || previewActive,
-    text: () => store.snapshot().text, onSave: save, onNotice: setNotice,
+    text: () => store.snapshot().text, onSave: save, onNotice: setNotice, onGone: async () => client.sharedReviews?.refresh(),
     onShow: (place) => review ? setNotice("Return to editing to see the passage in the note.") : revealPassage(place, false),
     onUse: (passage) => {
-      const changes = placeKept(store.snapshot().text, passage, "mine");
+      const { text, revision } = store.snapshot();
+      const changes = placeKept(text, passage, "mine");
       try {
+        if (changes && !told) return handlePatch(revision, changes.map((change) => ({ ...change, expected: text.slice(change.from, change.to) })));
         if (changes) store.text().edit(changes, { origin: "replace" });
         return changes !== null;
       } catch (error) {
@@ -2314,7 +2328,7 @@ export function WorkspaceSession({
               <BannerAction onClick={() => void doWrite(conflict.currentRevision)}>
                 Overwrite with my version
               </BannerAction>
-              <BannerAction onClick={() => setOpenFile((f) => clearSave(f))}>Keep editing</BannerAction>
+              <BannerAction onClick={() => setOpenFile(keepEditing)}>Keep editing</BannerAction>
             </span>
           }
         >
@@ -2322,7 +2336,7 @@ export function WorkspaceSession({
           opened it. Your edits are intact; nothing was overwritten.
         </Banner>
       )}
-      {openFile.serverChanged && (
+      {changedElsewhere && (
         <Banner
           role="alert"
           className="mt-2"
@@ -2331,15 +2345,15 @@ export function WorkspaceSession({
               <BannerAction
                 onClick={() =>
                   void adoptServerText(
-                    openFile.serverChanged?.currentContent ?? "",
-                    openFile.serverChanged?.currentRevision ?? "",
+                    changedElsewhere.currentContent,
+                    changedElsewhere.currentRevision,
                     `Loaded the saved version of ${displayName}.`,
                   )
                 }
               >
                 Load the saved version
               </BannerAction>
-              <BannerAction onClick={() => setOpenFile((f) => ({ ...f, serverChanged: null }))}>Keep editing mine</BannerAction>
+              <BannerAction onClick={() => setOpenFile(keepEditing)}>Keep editing mine</BannerAction>
             </span>
           }
         >

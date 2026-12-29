@@ -324,7 +324,10 @@ Yjs. `openLive.ts` and everything that needs Yjs loads when a note goes live.
   and every place that embeds it. The last one to leave sends what is left, and it
   closes 5 seconds later.
 - **On the device** there is one copy of a live note's text: the library's journal.
-  The ordinary draft store has none.
+  The ordinary draft store has none. Each tab writes one of its own. A private draft
+  that a closed tab left goes on in a tab that has the note open, two seconds after
+  the person opens it or comes back to it (`takeLeft`). It stays private there until
+  they save, also when that tab was in Live.
 - **Save** makes a version of everything that has arrived, also when nothing is
   unsaved. A version that comes back is only the new base: it never replaces the
   text, and there is no "changed on another device".
@@ -336,12 +339,23 @@ Yjs. `openLive.ts` and everything that needs Yjs loads when a note goes live.
 - **A viewer or commenter** follows live text that is there and never starts it.
   The note says "View only" from the start, also before the server has answered.
 - **A role that is lost, a project that is archived, a note that is deleted**: the
-  text stays on screen, read only, to copy or export. What was not sent goes when
-  the person may edit again.
+  text stays on screen, read only, to copy or export. What was typed until then is in
+  it, also what a rendered view had on its way or a table's cell had not handed over
+  yet (`takesLate` in `WorkspaceSession.tsx`). What was not sent goes when the person
+  may edit again.
+- **A deleted note that is recovered**, or another file under its path, is a file
+  with another id. The open note lets go of the deleted one, and the new one is live
+  in its place. What was typed and had not arrived is a private draft in it, however
+  the person saves. Suggestions that were not sent go along (`carryUnsent.ts`).
 - **A renamed or moved note** keeps its connection, its text and what was typed.
 - **Switched off while a note is open**: the note becomes the ordinary editor in
   place. What the server has not is placed in the saved file as an ordinary
-  unsaved draft. Undo starts new there (`localTextStore.ts`).
+  unsaved draft. Undo starts new there (`localTextStore.ts`). When someone else saves
+  first, one message asks what to do: that the file changed, or, once a Save was
+  refused, the one with the choice. Keep editing hides it until the next Save.
+  A passage that waits for the person's choice stays in this browser until they have
+  chosen, also after the page is loaded again (`passages.ts`). It counts as text that
+  is only on this device.
 - **Someone else's code** in a live note asks before it runs, as in a shared
   project, also when this person has been typing. The text stays editable.
 
@@ -393,6 +407,13 @@ starts, comes back or is online again, without opening the note: one tab does it
 for an account (`sendLeftText`). A private draft is never sent. Where live
 editing was switched off meanwhile, the text goes on as an unsaved draft of the
 ordinary editor; where someone else changed the same words, both are in it.
+
+A note that someone deleted elsewhere takes its file from the list. What was typed in
+it here and is in no version goes on as a file of its own that is not saved yet, as
+the ordinary editor's draft of a deleted file does: under the path the note had, or
+as "(my copy)" beside another file there. `listEntries` makes it (`keepDeletedText`),
+from the journals that no tab has open. Leaving, deleting and downloading a deleted
+project count the open ones too.
 
 Signing out keeps what was typed for that account, as it keeps ordinary drafts,
 and the next account never sees it: every journal, mode and suggestion is under
@@ -487,15 +508,21 @@ is not live, a local project, a drawing and a diagram show none of it.
 - **A passage of the person's that is not in the note** is a word on the state's
   button, and in the same panel with both versions: Use mine, Copy, Leave it out.
   Leaving it out asks first, because the words are kept nowhere else.
+  Where live editing was switched off there is no state, and "1 left out" opens the
+  panel.
 - **What stops the person** is a card over the top right of the note, so no line
   moves: they may only read now, the project was archived, the note was deleted,
   it or its project is full, this browser cannot keep text, or live editing was switched off.
+  Someone taken out of the project hears it from the project. The note hears it first,
+  so it asks the project, and has a card only where the project's message is not on screen.
 - **The phone app** draws its own header, so the same menu opens from "Saving and
   updates" in the file's actions, and the card also says when the note is offline.
 - **Embedded notes** have the state's word beside their name.
 
 A narrow header leaves out the people first, then the changes. The state's menu
-then says who is writing and opens the list of changes.
+then says who is writing and opens the list of changes. Beside an open panel in a
+small window Share file and Focus go too, which Cmd+K has as well (`live.css`), and
+the state while there is Save.
 `tests/browser/live-modes.spec.ts` checks all of this with a second person and an
 agent.
 

@@ -2167,14 +2167,18 @@ label and source remain unchanged. Grammar data ships inside the lazy
 highlighter and is registered together on first use, so optional embedded
 languages inside Markdown/MDX are available before output is cached. This
 follows Shiki's [fine-grained bundle guidance](https://shiki.style/guide/best-performance),
-without document-time imports, network access or WebAssembly. The per-line
-tokenization budget is two seconds because Shiki's 500 ms default can cut
-cold C++ and embedded-language lines short in Firefox. TextMate reports when
-that budget expires, but Shiki's HTML renderer otherwise consumes partial
-tokens. The shared renderer retries one interrupted line per fence with the
-warmed grammar and its original parser state. It caches only completed HTML.
-A further timeout, an unknown or missing language, or code over 32,000
-characters uses the original escaped text.
+without document-time imports, network access or WebAssembly. Each language is
+made once. Left to itself Shiki makes one again as each language it can hold
+is registered, and in Firefox the whole tab waited seconds for that. While a
+code block's editor is open nothing is highlighted, so what is typed there
+does not wait for it on its way to the note. The per-line tokenization budget
+is two seconds because Shiki's 500 ms default can cut cold C++ and
+embedded-language lines short in Firefox. TextMate reports when that budget
+expires, but Shiki's HTML renderer otherwise consumes partial tokens. The
+shared renderer retries one interrupted line per fence with the warmed grammar
+and its original parser state. It caches only completed HTML. A further
+timeout, an unknown or missing language, or code over 32,000 characters uses
+the original escaped text.
 
 Code blocks also offer **Copy code**, including plain/unknown languages,
 read-only notes, live chat cards and nested component previews. Copy takes
@@ -2781,11 +2785,12 @@ component or a code block is on its way, the frame holds the edits of the note's
 own text (`busy` in `src/preview/fluidEditor.ts`), and maps them onto the note
 that comes back. After an edit in a field, a note that holds code prepares its
 components again, and the page takes no edit until it has. One sent just then is
-left unanswered, and the frame sends it again if the note is still the same
-(`again` in `protocol.ts`); a task ticked then is ticked after. A save alone
-prepares nothing. A component's text on more than one line is written only as the
-note still parses, with the tags on their own lines when it takes that, and a
-line break left at its end is dropped.
+left unanswered. If the note is still the same after that, the frame sends an
+edit of the note's own text again (`again` in `protocol.ts`), and the page takes
+up one of a field itself (`leftField` in `RenderedEditor.tsx`); a task ticked
+then is ticked after. A save alone prepares nothing. A component's text on more
+than one line is written only as the note still parses, with the tags on their
+own lines when it takes that, and a line break left at its end is dropped.
 
 **Decision: a code block's editor opens at the first key and has a way out.** A
 letter or paste after a click in the code shown opens the editor at the click;

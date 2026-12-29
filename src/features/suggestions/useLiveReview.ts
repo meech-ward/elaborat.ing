@@ -72,6 +72,8 @@ export function useLiveReview({ active, binding, client, fileId, format, canDeci
   const userId = client.sharedReviews?.userId
   const role = useRef(canDecide)
   const resumes = useRef(resume)
+  /** The same as `left` for this view, whose note is another file once it was deleted and recovered. */
+  const leftHere = useRef(0)
   useEffect(() => {
     resumes.current = resume
   }, [resume])
@@ -83,8 +85,9 @@ export function useLiveReview({ active, binding, client, fileId, format, canDeci
     if (!code || !binding || !projectId || !fileId || !userId) return
     const key = JSON.stringify([scope, fileId])
     const open = code.openLiveReview({ client: accountClient(userId), main: loadedClient(), scope, projectId, fileId, userId, canDecide: role.current, format, binding })
-    if (resumes.current || Date.now() - (left.get(key) ?? 0) < COMES_BACK) open.start()
+    if (resumes.current || Date.now() - (left.get(key) ?? leftHere.current) < COMES_BACK) open.start()
     left.delete(key)
+    leftHere.current = 0
     setHeld({ binding, open })
     let soon: ReturnType<typeof setTimeout> | undefined
     const look = () => {
@@ -107,7 +110,7 @@ export function useLiveReview({ active, binding, client, fileId, format, canDeci
       window.removeEventListener("online", look)
       window.removeEventListener("focus", look)
       document.removeEventListener("visibilitychange", seen)
-      if (open.snapshot().suggesting) left.set(key, Date.now())
+      if (open.snapshot().suggesting) left.set(key, (leftHere.current = Date.now()))
       open.dispose()
       setHeld(null)
     }

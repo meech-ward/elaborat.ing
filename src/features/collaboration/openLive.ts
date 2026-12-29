@@ -1,6 +1,7 @@
 /** Opens a live note. Loads with Yjs, the first time a project where live editing is on shows a note. */
 import type { DocumentSnapshot } from "@/features/document"
 import { accountOf } from "@/features/project-storage/model"
+import { openTextChanged } from "@/features/project-storage/openText"
 import type { StoreState } from "@/lib/documentStore"
 import { accountClient } from "@/lib/supabase/client"
 import type { LiveBinding, LiveLooking, LiveShown, LiveState, LiveTextStore, LiveTextView } from "./binding"
@@ -11,10 +12,11 @@ import { holdsText, liveDatabase, type LiveJournal, type SyncMode } from "./jour
 import { LiveStore } from "./liveStore"
 import { LiveView } from "./liveView"
 import { People } from "./people"
-import { acquireJournal, takeDraft } from "./recovery"
+import { acquireJournal, lockName, takeDraft, takeLeft } from "./recovery"
 import { SupabaseLiveRemote } from "./remote"
 import { LiveRemoteError, LiveSession } from "./session"
 
+export { carryUnsent } from "@/features/suggestions/carryUnsent"
 export { createLocalTextStore } from "./localTextStore"
 
 /** "Saved" is said when nothing has been typed or sent this long, so typing changes the status twice and not at every key. */
@@ -27,6 +29,8 @@ const HERE_EVERY = 30_000
 const ASK_EVERY = 5_000
 /** It shows someone as writing for 8 seconds after it was told so. */
 const WRITING_EVERY = 5_000
+/** A tab that reloads has its journal back by then. The one that was closed does not come back. */
+const LEFT_AFTER = 2_000
 
 /** Brings a version back or undoes an agent's, in a note that is open here or not (`bringBack.ts`). */
 export const decide = (scope: string, projectId: string, fileId: string, action: "restore" | "revert", version: number, id: string) =>
@@ -40,6 +44,7 @@ export type LiveOpening = {
   scope: string
   projectId: string
   fileId: string
+  path: string
   /** The newest saved version on this device, with exactly the server's text. */
   saved: { version: number; content: string }
   /** How this person works on this note. */
@@ -80,14 +85,14 @@ function stateOf({ connection, refusal, stopped, ended, canEdit, pending, sendin
   return connection === "waiting" ? "retrying" : "saving"
 }
 
-export async function openLive({ scope, projectId, fileId, saved, mode, fromBefore, reads, draft, discard }: LiveOpening): Promise<LiveBinding> {
+export async function openLive({ scope, projectId, fileId, path, saved, mode, fromBefore, reads, draft, discard }: LiveOpening): Promise<LiveBinding> {
   const db = liveDatabase(),
     userId = accountOf(scope),
     remote = new SupabaseLiveRemote(accountClient(userId), projectId, fileId),
     { journal, release } = await acquireJournal(db, { scope, fileId })
   try {
     const first = fromBefore && mode === "live" ? "manual-live" : mode,
-      session = await LiveSession.open(remote, journal, saved, first)
+      session = await LiveSession.open(remote, journal, { ...saved, path }, first)
     if (reads) session.canEdit = false
     // Text typed in Live that has not arrived still goes. Only a private draft that a live note kept holds the note in its own mode: Live would share it.
     if (session.mode !== first && !(first === "live" && session.draft)) await session.setMode(first)
@@ -98,7 +103,7 @@ export async function openLive({ scope, projectId, fileId, saved, mode, fromBefo
       accompany: (beside) => journal.accompany(scope, fileId, beside),
     }, remote)
     // It stays in that mode when the draft is saved too, as its menu says.
-    return new Binding(remote, session, journal, changes, userId, release, fromBefore ? mode : session.mode, fromBefore)
+    return new Binding(scope, remote, session, journal, changes, userId, release, fromBefore ? mode : session.mode, fromBefore)
   } catch (error) {
     // The project may have left this device meanwhile. Text that was here before stays for the next try.
     const stored = await journal.load().catch(() => null)
@@ -118,6 +123,7 @@ class Binding implements LiveBinding {
   private readonly listeners = new Set<() => void>()
   private readonly stops: (() => void)[]
   private quiet: ReturnType<typeof setTimeout> | undefined
+  private looks: ReturnType<typeof setTimeout> | undefined
   private readonly peer = crypto.randomUUID()
   readonly people: People
   /** When something was last typed here, and when the server was last told. */
@@ -126,6 +132,7 @@ class Binding implements LiveBinding {
   private closing: Promise<void> | null = null
 
   constructor(
+    private readonly scope: string,
     private readonly remote: SupabaseLiveRemote,
     private readonly session: LiveSession,
     private readonly disk: LiveJournal,
@@ -165,6 +172,7 @@ class Binding implements LiveBinding {
       () => clearInterval(here),
       () => clearInterval(ask),
       () => clearTimeout(this.quiet),
+      () => clearTimeout(this.looks),
     ]
     this.here()
   }
@@ -330,6 +338,17 @@ class Binding implements LiveBinding {
   refresh() {
     this.connection.refresh()
     this.here()
+    this.looks ??= setTimeout(() => {
+      this.looks = undefined
+      this.takeLeft().catch(() => {})
+    }, LEFT_AFTER)
+  }
+  /** What a closed tab left of this note has to be where the person looks for it. */
+  private async takeLeft() {
+    const { scope, fileId, session, journal } = this
+    if (this.closing || !(await this.connection.told(() => takeLeft(liveDatabase(), { scope, fileId }, session, journal)))) return
+    this.fromBefore = true
+    this.changed()
   }
   flush() {
     void this.connection.flush()
@@ -350,6 +369,8 @@ class Binding implements LiveBinding {
         for (const stop of this.stops) stop()
         this.current?.dispose()
         this.release()
+        // A note that was deleted leaves what was typed in it to a file of its own, as soon as the files are listed again.
+        if (this.session.stopped === "access") void navigator.locks.request(lockName(this.journal), () => openTextChanged(this.scope))
       }
     })())
   }

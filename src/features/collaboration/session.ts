@@ -40,6 +40,8 @@ export interface LiveRemote {
 const REFUSED = new Set<string>(["changed", "writer", "too-large", "invalid", "limit"])
 /** Refusals that last until someone does something about them. */
 const STOPS = new Set<string>(["access", "archived", "off", "limit", "too-large", "invalid"])
+/** Text this person typed in another tab: not sent, and not what they just typed here, so no step of Undo either. */
+const ELSEWHERE = Symbol("elsewhere")
 const textOf = (doc: Y.Doc) => doc.getText("source").toString()
 const documentOf = (state: Uint8Array) => {
   const doc = new Y.Doc()
@@ -140,6 +142,8 @@ export class LiveSession {
   incoming = false
   /** Where the note is now, from the newest answer. Null before the first. */
   path: string | null = null
+  /** Where it was when it was opened, or when this device last knew. */
+  private knownAs: string | undefined
   private taken = ""
   private readonly textListeners = new Set<(event: LiveTextEvent) => void>()
   private readonly replacedListeners = new Set<() => void>()
@@ -162,11 +166,12 @@ export class LiveSession {
   static async open(
     remote: LiveRemote,
     journal: LiveJournal,
-    saved: { version: number; content: string },
+    saved: { version: number; content: string; path?: string },
     mode: SyncMode = "live",
   ): Promise<LiveSession> {
     const session = new LiveSession(remote, journal, mode),
       stored = await journal.load()
+    session.knownAs = saved.path ?? stored?.path
     // Without text of its own a journal is only a cache, and the saved copy on this device may be newer.
     if (stored && (holdsText(stored) || stored.room.saved_version >= saved.version)) {
       if (holdsText(stored)) session.mode = stored.mode
@@ -189,7 +194,7 @@ export class LiveSession {
         session.shown = session.mode === "manual" ? (session.shown ?? snapshot) : null
         session.use(server, documentOf(session.shown ?? snapshot), known)
         await session.store(() => journal.replace(session.document(), [], null))
-      } else if (session.mode !== stored.mode) await session.store(() => journal.remember(session.document()))
+      } else if (session.mode !== stored.mode || session.knownAs !== stored.path) await session.store(() => journal.remember(session.document()))
     } else {
       const server = seedLiveDocument(saved.content)
       if (mode === "manual") session.shown = Y.encodeStateAsUpdate(server)
@@ -216,7 +221,7 @@ export class LiveSession {
       const before = this.last,
         text = textOf(doc)
       this.last = text
-      events.push({ before, text, changes: changesFromDelta(event.delta), remote: transaction.origin === LIVE_REMOTE })
+      events.push({ before, text, changes: changesFromDelta(event.delta), remote: transaction.origin === LIVE_REMOTE || transaction.origin === ELSEWHERE })
     })
     // Told when the change is whole: `pending` counts it, and a listener can change the text again.
     doc.on("afterAllTransactions", () => {
@@ -242,7 +247,7 @@ export class LiveSession {
   private document() {
     const snapshot = Y.encodeStateAsUpdate(this.server)
     this.size = snapshot.length
-    return { room: { ...this.known, snapshot }, ...this.state() }
+    return { room: { ...this.known, snapshot }, ...this.state(), path: this.path ?? this.knownAs }
   }
   private tell(event: LiveTextEvent) {
     for (const listener of [...this.textListeners]) listener(event)
@@ -350,6 +355,31 @@ export class LiveSession {
     this.whole = true
     this.change(merge.changes)
     return this.persist()
+  }
+  /**
+   * A private draft that another tab left when it was closed, with its passages
+   * that wait for a choice. Nobody else has seen it, so in Live the note goes on
+   * in private with it. False when the text here cannot change now.
+   */
+  takeLeft(name: string, left: Stored): Promise<boolean> {
+    return this.inTurn(async () => {
+      if (this.holding || this.stopped || !this.canEdit) return false
+      if (!this.hasDraft(name)) {
+        await this.persist().catch(() => {})
+        if (left.edits.length && this.mode === "live") {
+          // What was typed here in Live still goes.
+          this.approved = this.pending ? this.order : null
+          this.mode = "manual-live"
+        }
+        const merge = storedIn(left, this.text())
+        this.kept = [...this.kept, ...left.kept, ...keptPassages(merge)]
+        this.drafts = [...this.drafts, name]
+        this.whole = true
+        applyTextChanges(this.doc, merge.changes, ELSEWHERE)
+      }
+      await this.persist()
+      return true
+    })
   }
   /** The ordinary editor no longer has these. */
   forgetDrafts(): Promise<void> {

@@ -8,7 +8,8 @@
  * may load Yjs, and the device's live notes are read only where there are some.
  */
 import { moduleLoader } from "@/lib/moduleLoader"
-import type { LocalFile } from "./model"
+import type { ProjectDatabase } from "./database"
+import type { LocalFile, LocalProject } from "./model"
 
 /**
  * `unsaved`: something typed here is on this device only. `waiting` goes by itself when it can, `private` waits for Save.
@@ -126,6 +127,17 @@ export async function wholeTexts(scope: string, fileId?: string): Promise<Newest
     return whole ? whole(saved, version, shown, note?.journal) : shown
   }
 }
+const mayKeepTextOf = ({ partition, id }: LocalProject) => mayKeepText(JSON.stringify([partition, id]))
+/**
+ * A note that someone deleted elsewhere takes its file from the list. What was
+ * typed in it here becomes a file of its own that is not saved yet. True when
+ * the project's files may be others now.
+ */
+export const keepDeletedText = async (db: ProjectDatabase, project: LocalProject, files: readonly LocalFile[]): Promise<boolean> =>
+  mayKeepTextOf(project) && (await leftTexts.load()).keepDeleted(db, project, files)
+/** What was typed in such notes, also while a tab still has them open. */
+export const deletedNotes = async (project: LocalProject, files: readonly LocalFile[]): Promise<{ path: string; content: string }[]> =>
+  mayKeepTextOf(project) ? (await leftTexts.load()).deletedNotes(project, files) : []
 /** Before that is counted: text typed in Live a moment ago gets a little time to arrive. */
 export async function letTextArrive(scope: string): Promise<void> {
   if (mayKeepText(scope)) await (await leftTexts.load()).letArrive(scope)
@@ -142,8 +154,8 @@ export async function sendLeftText(account: string, filesOf: Parameters<Awaited<
   return navigator.locks.request(`live-send:${account}`, { ifAvailable: true }, async (lock) => (lock ? (await leftTexts.load()).sendLeft(account, scopes, filesOf) : []))
 }
 
-/** What a project's live notes keep in this browser besides their text: how each is saved, and suggestions that were not sent. */
-const SETTINGS = ["live-mode:", "live-on:", KEPT, "elaborating:unsent-suggestions:"]
+/** What a project's live notes keep in this browser besides their text: how each is saved, suggestions that were not sent, and passages that wait for a choice. */
+const SETTINGS = ["live-mode:", "live-on:", "live-passages:", KEPT, "elaborating:unsent-suggestions:"]
 /** A project leaves this device, or a whole account does, and its live notes with it. */
 export async function forgetLiveText(partition: string, projectId?: string): Promise<void> {
   const start = projectId === undefined ? JSON.stringify([partition]).slice(0, -1) + "," : JSON.stringify([partition, projectId])

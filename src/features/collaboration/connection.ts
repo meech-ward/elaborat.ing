@@ -283,6 +283,10 @@ export class LiveConnection {
     await this.session.discard().finally(() => this.publish())
     this.ask({ send: true })
   }
+  /** `work` changes the session beside what goes through here. */
+  told<T>(work: () => Promise<T>): Promise<T> {
+    return work().finally(() => this.publish())
+  }
   /** The person settled a passage that both sides changed. */
   settle(passage: Kept) {
     this.session.settle(passage)

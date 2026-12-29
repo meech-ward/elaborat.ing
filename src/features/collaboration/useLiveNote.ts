@@ -10,9 +10,10 @@ import { accountClient, loadClient } from "@/lib/supabase/client"
 import type { LiveBinding, LiveShown, LiveTextView } from "./binding"
 import { askLive, liveIsOn, rememberLive } from "./enabled"
 import { keptPassages, type Kept } from "./kept"
-import { onModes, rememberedMode } from "./mode"
+import { onModes, rememberedMode, rememberMode } from "./mode"
 import { liveCode, openNotes } from "./openNotes"
 import { addOpenNote } from "./openVersions"
+import { leavePassages, onPassages, passagesLeft } from "./passages"
 
 /** How soon a note that could not go live tries again. */
 const AGAIN_FIRST = 5_000
@@ -83,7 +84,6 @@ const never = () => () => {}
 export function useLiveNote({ client, path, server, wanted, reads, store, opening, base, busy, onSwitch, onStay, storeSuggestions }: LiveNoteOptions): LiveNote {
   const [held, setHeld] = useState<{ key: string; binding: LiveBinding } | null>(null)
   const [code, setCode] = useState<{ module: Awaited<ReturnType<typeof liveCode.load>>; from: DocumentSnapshot } | null>(null)
-  const [left, setLeft] = useState<readonly Kept[]>(NO_CLASHES)
   const binding = held?.binding ?? null
   const shown = useSyncExternalStore(binding?.shown.subscribe ?? never, () => binding?.shown.snapshot() ?? null)
   /** A failed start is tried again after a while, and at once when the network or the window comes back. */
@@ -101,6 +101,8 @@ export function useLiveNote({ client, path, server, wanted, reads, store, openin
   const fileId = server?.id
   const { persistenceKey: scope, projectId } = client
   const key = projectId && fileId ? JSON.stringify([scope, fileId]) : null
+  /** Passages that waited when live editing was switched off. */
+  const left = useSyncExternalStore(onPassages, () => (key ? passagesLeft(scope, fileId!) : NO_CLASHES))
   const version = server?.version
   useEffect(() => {
     if (!held) return
@@ -201,6 +203,7 @@ export function useLiveNote({ client, path, server, wanted, reads, store, openin
             scope,
             projectId,
             fileId,
+            path,
             saved: { version: file.server!.version, content: savedContent },
             mode: rememberedMode(scope, fileId),
             fromBefore: Boolean(file.draft) && fromBefore.current,
@@ -245,37 +248,45 @@ export function useLiveNote({ client, path, server, wanted, reads, store, openin
     }
   }, [attempt, base, binding, client, enter, fileId, key, opening, path, projectId, reads, scope, store, version, wanted])
 
-  // Live editing was switched off, or a reader's note has no live text any more: the ordinary editor goes on in place.
-  const over = shown?.state === "off" || shown?.state === "ended" ? shown.state : null
+  // Live editing was switched off, a reader's note has no live text any more, or the note was deleted and there is
+  // another file in its place, as when it is recovered: the ordinary editor goes on in place, and is live again when it can be.
+  const replaced = shown?.state === "no-access" && held !== null && key !== null && key !== held.key
+  const over = shown?.state === "off" || shown?.state === "ended" ? shown.state : replaced ? "replaced" : null
   useEffect(() => {
     if (!held || !over) return
     const { key, binding } = held
     let gone = false
     const goBack = async () => {
-      const { createLocalTextStore } = await liveCode.load()
+      const { carryUnsent, createLocalTextStore } = await liveCode.load()
       // What others typed is a version first, or it would leave the screen until it is one.
-      await binding
-        .version()
-        .then(() => client.sharedReviews?.refresh())
-        .catch(() => {})
+      if (over !== "replaced")
+        await binding
+          .version()
+          .then(() => client.sharedReviews?.refresh())
+          .catch(() => {})
       await latest.current.storeSuggestions()
       while (!gone && latest.current.busy()) await new Promise((resolve) => setTimeout(resolve, 50))
       if (gone) return
-      const { savedContent, revision } = await client.read(path)
+      const { savedContent, revision, server } = await client.read(path)
       if (gone || savedContent === null || revision === null) return
-      fromBefore.current = binding.shown.snapshot().fromBefore
+      // What was typed and did not arrive before the note was deleted is this person's to save, however they worked in it.
+      if (over === "replaced" && server) rememberMode(scope, server.id, rememberedMode(scope, binding.fileId))
+      fromBefore.current = over === "replaced" || binding.shown.snapshot().fromBefore
       const placed = binding.placedIn(savedContent),
         { text } = placed
       const now = store.snapshot()
       flushSync(() => {
         store.attach(createLocalTextStore({ ...now, text, revision: now.revision + Number(text !== now.text) }, savedContent))
         openNotes.drop(key)
-        setLeft((before) => [...before, ...binding.shown.snapshot().kept, ...keptPassages(placed)])
+        const waits = [...binding.shown.snapshot().kept, ...keptPassages(placed)],
+          fileId = server?.id ?? binding.fileId
+        if (waits.length) leavePassages(scope, fileId, [...passagesLeft(scope, fileId), ...waits])
         setHeld(null)
         // On this device it is remembered only below: a page that closes first has to find the live note's text again.
         if (over === "off") rememberLive(scope, false, { setItem() {}, removeItem() {} })
         latest.current.onSwitch("ordinary", revision)
       })
+      if (over === "replaced" && server) carryUnsent(scope, binding.fileId, server.id)
       await client.persistDrafts([{ path, content: text, baseRevision: revision }])
       await client.flushLocalDrafts()
       await binding.abandon()
@@ -324,9 +335,9 @@ export function useLiveNote({ client, path, server, wanted, reads, store, openin
   const settle = useCallback(
     (passage: Kept) => {
       binding?.settle(passage)
-      setLeft((before) => (before.includes(passage) ? before.filter((other) => other !== passage) : before))
+      if (fileId && left.includes(passage)) leavePassages(scope, fileId, left.filter((other) => other !== passage))
     },
-    [binding],
+    [binding, fileId, left, scope],
   )
   const settled = useCallback(async () => {
     while (crossing.current) await crossing.current

@@ -183,8 +183,8 @@ test("a note goes live under the hands of someone who types, with what they type
 /** Someone else changes the file itself, as a restore, an agent's write_file, a move or an older app does. */
 async function changeFile({ fake, id, path }: Note, change: (file: { content: string; base_version: number }) => SaveChange) {
   for (;;) {
-    const known = fake.server.projects.get(id)!.files.get(path)!
-    const saved = await fake.server.remote(somebodyElse.id).saveFiles(id, crypto.randomUUID(), [change({ content: known.content, base_version: known.version })])
+    const known = fake.server.projects.get(id)!.files.get(path)
+    const saved = await fake.server.remote(somebodyElse.id).saveFiles(id, crypto.randomUUID(), [change({ content: known?.content ?? "", base_version: known?.version ?? 0 })])
     // What was typed live becomes a version first, and then this one is made from that.
     if (saved.status === "conflict") continue
     for (const page of fake.live.pages) page.signal(id, saved.project.revision)
@@ -348,6 +348,48 @@ for (const view of ["Source", "Rendered"])
     await expect(view === "Source" ? source(page) : rendered(page)).toContainText("until the very end. More.", { timeout: 30_000 })
   })
 
+test("live editing is switched off while two people type and both save: one message asks what to do, and only again at the next save", async ({ page, browser, appErrors }) => {
+  appErrors.expect("was changed elsewhere while you were editing")
+  appErrors.expect("Save conflict on note.md")
+  const note = await project(page)
+  await open(page, note)
+  await isLive(note)
+  const other = await join(browser, note)
+  await caretAfter(page, "First paragraph.")
+  await caretAfter(other.page, "Second paragraph.")
+  await page.keyboard.type(" Mine.")
+  await other.page.keyboard.type(" Theirs.")
+  await expect.poll(() => shared(note)).toBe(NOTE.replace("First paragraph.", "First paragraph. Mine.").replace("Second paragraph.", "Second paragraph. Theirs."))
+  note.fake.live.enabled = false
+  await page.keyboard.type(" Mine after.")
+  await other.page.keyboard.type(" Theirs after.")
+  for (const at of [page, other.page]) await expect(at.getByText("Live editing is off for now. Save as usual.")).toBeVisible({ timeout: 30_000 })
+  await save(other.page)
+  await expect.poll(() => file(note), { timeout: 20_000 }).toContain("Theirs after.")
+  note.fake.signal(note.id, note.fake.server.projects.get(note.id)!.revision)
+  const asked = page.getByRole("alert").filter({ hasText: "note.md" })
+  await expect(asked).toContainText("was changed elsewhere while you were editing", { timeout: 20_000 })
+  // The refused save has the choice, so its message takes the place of the other one.
+  await save(page)
+  await expect(asked.filter({ hasText: "Save conflict on note.md" })).toBeVisible({ timeout: 20_000 })
+  await expect(asked).toHaveCount(1)
+  await page.waitForTimeout(1500)
+  await expect(asked).toHaveCount(1)
+  await asked.getByRole("button", { name: "Keep editing", exact: true }).click()
+  await expect(asked).toHaveCount(0)
+  await caretAfter(page, "Third paragraph.")
+  await page.keyboard.type(" Mine too.")
+  await page.waitForTimeout(1500)
+  await expect(asked).toHaveCount(0)
+  await save(page)
+  await expect(asked).toHaveCount(1)
+  await expect(asked).toContainText("Save conflict on note.md")
+  await asked.getByRole("button", { name: "Overwrite with my version" }).click()
+  await expect.poll(() => file(note), { timeout: 20_000 }).toBe(NOTE.replace("First paragraph.", "First paragraph. Mine. Mine after.").replace("Second paragraph.", "Second paragraph. Theirs.").replace("Third paragraph.", "Third paragraph. Mine too."))
+  await expect(asked).toHaveCount(0)
+  await other.close()
+})
+
 test("a role that is lost makes the note read only with what was typed, and a role given back sends it", async ({ page }) => {
   const note = await project(page, { role: "editor" })
   await open(page, note)
@@ -456,6 +498,132 @@ test("a note deleted elsewhere stays on screen, read only, to copy or export", a
   expect(note.fake.server.paths(note.id)).toEqual([])
   await expect(source(page)).toContainText("Kept.")
 })
+
+test("an edit on its way from the rendered view when the note is deleted stays in the text, and only the deletion is told", async ({ page, appErrors }) => {
+  appErrors.expect("This note was deleted")
+  await recordFrameMessages(page)
+  const note = await project(page)
+  await open(page, note, "Rendered")
+  await isLive(note)
+  await caretAfter(page, "First paragraph.")
+  await page.evaluate(() => {
+    window.transactionGate.enabled = true
+  })
+  await page.keyboard.type(" On its way.")
+  await page.waitForFunction(() => window.transactionGate.held.length > 0)
+  await changeFile(note, ({ base_version }) => ({ op: "delete", path: "note.md", base_version }))
+  await expect(page.getByText("This note was deleted, or you no longer have access to it.").first()).toBeVisible({ timeout: 20_000 })
+  await releaseTransactions(page)
+  // The rest of the words were waiting in the view for the answer to the first.
+  await expect.poll(() => page.evaluate(() => window.frameMessages.filter(({ kind }) => kind === "fluid-pending").at(-1)?.pending)).toBe(false)
+  await expect(rendered(page)).toContainText("First paragraph. On its way.")
+  await expect(page.getByText("Edit not applied")).toHaveCount(0)
+  await showView(page, "Source")
+  await expect(source(page)).toContainText("First paragraph. On its way.")
+})
+
+/** The field of a rendered note that has the words, and what stands in it as the person types. */
+async function typeIn(page: Page, words: string) {
+  await rendered(page).getByText(words, { exact: true }).click()
+  await rendered(page).evaluate(() => addEventListener("input", ({ target }) => Object.assign(window, { field: (target as HTMLTextAreaElement).value ?? (target as HTMLElement).textContent }), true))
+  return () => rendered(page).evaluate(() => (window as unknown as { field: string }).field)
+}
+
+for (const [where, block] of [["a table's cell", "| Who |\n| --- |\n| Words |\n"], ["a code block", "```js\nWords\n```\n"]] as const) {
+  const typesOn = async (page: Page, gate: boolean) => {
+    if (gate) await recordFrameMessages(page)
+    const note = await project(page, { content: `${NOTE}\n${block}` })
+    await open(page, note, "Rendered")
+    await isLive(note)
+    return note
+  }
+  const allThere = async (page: Page, typed: string) => {
+    await expect(rendered(page)).toContainText(typed)
+    await expect(frame(page).getByText("An edit was interrupted")).toHaveCount(0)
+    await expect(page.getByText("Edit not applied")).toHaveCount(0)
+    await showView(page, "Source")
+    await expect(source(page)).toContainText(typed)
+  }
+
+  test(`what is typed in ${where} up to the moment the note is deleted is in its text`, async ({ page, appErrors }) => {
+    appErrors.expect("This note was deleted")
+    const note = await typesOn(page, false)
+    const typed = await typeIn(page, "Words")
+    const deleted = page.getByText("This note was deleted, or you no longer have access to it.").first()
+    const deleting = changeFile(note, ({ base_version }) => ({ op: "delete", path: "note.md", base_version }))
+    // It is sent when the typing pauses, and here it does not.
+    for (let letter = 0; !(await deleted.isVisible()); letter++) await page.keyboard.type(String.fromCharCode(97 + (letter % 26)))
+    await deleting
+    expect(await typed()).toContain("a")
+    await allThere(page, await typed())
+  })
+
+  test(`what is typed in ${where} while the edit before is on its way is in the text of a note that is deleted`, async ({ page, appErrors }) => {
+    appErrors.expect("This note was deleted")
+    const note = await typesOn(page, true)
+    const typed = await typeIn(page, "Words")
+    await page.evaluate(() => {
+      window.transactionGate = { enabled: true, everything: true, held: [] }
+    })
+    await page.keyboard.type("one")
+    await page.waitForFunction(() => window.transactionGate.held.some(({ data }) => ["prose-edit", "fluid-transaction"].includes((data as { kind: string }).kind)))
+    await page.keyboard.type("two")
+    await expect.poll(typed).toContain("onetwo")
+    // It arrives as soon as the note is read only.
+    const arrives = page.evaluate(async () => {
+      while (!document.querySelector('[data-live-state="no-access"]')) await new Promise(requestAnimationFrame)
+      window.transactionGate.enabled = false
+      for (const { port, data } of window.transactionGate.held.splice(0)) port.dispatchEvent(new MessageEvent("message", { data }))
+    })
+    await changeFile(note, ({ base_version }) => ({ op: "delete", path: "note.md", base_version }))
+    await arrives
+    await allThere(page, await typed())
+  })
+}
+
+for (const view of ["Source", "Rendered"])
+  test(`a deleted note that is recovered is live again in place in ${view}, and words that were not sent are its person's to save`, { tag: "@mobile-parity" }, async ({ page, browser, appErrors }) => {
+    appErrors.expect("This note was deleted")
+    const note = await project(page)
+    await open(page, note, view)
+    await isLive(note)
+    const other = await join(browser, note, view)
+    const text = (at: Page) => (view === "Source" ? source(at) : rendered(at))
+    await caretAfter(page, "First paragraph.")
+    await page.keyboard.type(" Kept.")
+    await expect(text(other.page)).toContainText("Kept.")
+    await expect.poll(() => file(note), { timeout: 30_000 }).toContain("Kept.")
+    const recovered = file(note)!
+    const release = await hold(other.page, "functions/v1/live-notes")
+    await caretAfter(other.page, "Second paragraph.")
+    await other.page.keyboard.type(" Not sent.")
+    await expect(text(other.page)).toContainText("Not sent.")
+    await changeFile(note, ({ base_version }) => ({ op: "delete", path: "note.md", base_version }))
+    release()
+    const deleted = (at: Page) => at.getByText("This note was deleted, or you no longer have access to it.")
+    for (const at of [page, other.page]) await expect(deleted(at).first()).toBeVisible({ timeout: 30_000 })
+    await expect(text(other.page)).toContainText("Not sent.")
+    // As from the history: the same text under the same path, and another file.
+    await changeFile(note, () => ({ op: "put", path: "note.md", content: recovered }))
+    for (const at of [page, other.page]) await expect(deleted(at)).toHaveCount(0, { timeout: 30_000 })
+    await isLive(note)
+    await isLive(note, somebodyElse.id)
+    await caretAfter(page, "Third paragraph.")
+    await page.keyboard.type(" Again.")
+    await expect(text(other.page)).toContainText("Third paragraph. Again.", { timeout: 15_000 })
+    // Nobody shares it for them: they may have typed it as an answer to what is gone.
+    await expect(text(other.page)).toContainText("Second paragraph. Not sent.")
+    await expect(stateWord(other.page)).toHaveText("Private draft")
+    await expect(other.page.getByText("You have changes from before that nobody else has seen.")).toBeVisible()
+    expect(shared(note)).not.toContain("Not sent.")
+    await caretAfter(other.page, "Second paragraph.")
+    await save(other.page)
+    await expect(text(page)).toContainText("Second paragraph. Not sent.", { timeout: 15_000 })
+    await expect(stateWord(other.page)).toHaveText("Live", { timeout: 15_000 })
+    const all = NOTE.replace("First paragraph.", "First paragraph. Kept.").replace("Second paragraph.", "Second paragraph. Not sent.").replace("Third paragraph.", "Third paragraph. Again.")
+    await expect.poll(() => file(note), { timeout: 30_000 }).toBe(all)
+    await other.close()
+  })
 
 test("a note that could not go live is tried again, and is in the ordinary editor until then", async ({ page }) => {
   const note = await project(page)

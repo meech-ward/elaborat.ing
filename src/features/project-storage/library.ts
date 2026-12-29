@@ -1,7 +1,7 @@
 import { personName } from "@/features/auth/accountName"
 import type { ProjectDatabase } from "./database"
 import { isDirty, type LocalFile, type LocalProject, type Role } from "./model"
-import { forgetLiveText, letTextArrive, newestOf, wholeTexts } from "./openText"
+import { deletedNotes, forgetLiveText, letTextArrive, newestOf, wholeTexts } from "./openText"
 import { unsentHere } from "../suggestions/unsentHere"
 import { RemoteError, type MemberRole, type ProjectRemote, type RemoteInvitation, type RemoteProject } from "./remote"
 import { ProjectSync, type SyncOutcome } from "./sync"
@@ -212,7 +212,7 @@ export class ProjectLibrary {
         },
       })
       if (project.syncError === "deleted") {
-        deleted.push({ id: project.id, title: project.pendingTitle ?? project.title, unsaved: (await this.unsent(project.id, files)).length })
+        deleted.push({ id: project.id, title: project.pendingTitle ?? project.title, unsaved: (await this.unsent(project, files)).length })
         continue
       }
       const assets = project.partial ? new Set(cached.filter(asset => asset.preview).map(asset => asset.id)) : null
@@ -265,7 +265,7 @@ export class ProjectLibrary {
         const files = current && await tx.listFiles(current.id)
         return files && waiting(files).length === 0 ? { ...current, files } : null
       })
-      if (!project || (await this.unsent(project.id, project.files)).length) continue
+      if (!project || (await this.unsent(project, project.files)).length) continue
       this.removed.set(project.id, { id: project.id, title: project.pendingTitle ?? project.title, unsaved: 0 })
       await this.forget(project.id)
     }
@@ -273,18 +273,23 @@ export class ProjectLibrary {
 
   /** The files of a deleted project with changes the server never got, as they are on this device, for a download. */
   async unsavedChanges(projectId: string): Promise<Array<{ path: string; content: string }>> {
-    const files = await this.db.transaction(this.partition, "readonly", (tx) => tx.listFiles(projectId))
-    return (await this.unsent(projectId, files)).flatMap(({ path, content }) => content === null ? [] : [{ path, content }])
+    return (await this.unsentIn(projectId)).flatMap(({ path, content }) => content === null ? [] : [{ path, content }])
   }
 
-  /** The files with something only this device has, with their text here: changes not sent, and what was typed in a live note. */
-  private async unsent(projectId: string, files: LocalFile[]): Promise<Array<{ path: string; content: string | null }>> {
-    const texts = await wholeTexts(JSON.stringify([this.partition, projectId])), changed = new Set(waiting(files))
-    return files.flatMap((file) => {
+  private async unsentIn(projectId: string) {
+    const [project, files] = await this.db.transaction(this.partition, "readonly", async (tx) => [await tx.getProject(projectId), await tx.listFiles(projectId)] as const)
+    return project ? this.unsent(project, files) : []
+  }
+
+  /** The files with something only this device has, with their text here: changes not sent, and what was typed in a live note, also in one that was deleted since. */
+  private async unsent(project: LocalProject, files: LocalFile[]): Promise<Array<{ path: string; content: string | null }>> {
+    const texts = await wholeTexts(JSON.stringify([this.partition, project.id])), changed = new Set(waiting(files))
+    const here = files.flatMap((file) => {
       const live = texts && newestOf(file, texts)
       if (live?.unsaved) return [{ path: file.path, content: live.text }]
       return changed.has(file) ? [{ path: file.path, content: file.draft?.content ?? file.content }] : []
     })
+    return [...here, ...await deletedNotes(project, files)]
   }
 
   /** Take a project from this device, with what its live notes keep here. */
@@ -490,7 +495,7 @@ export class ProjectLibrary {
     await letTextArrive(JSON.stringify([this.partition, projectId]))
     const [project, files] = await this.db.transaction(this.partition, "readonly", async (tx) => [await tx.getProject(projectId), await tx.listFiles(projectId)] as const)
     if (!project) return null
-    const paths = (await this.unsent(projectId, files)).map((file) => file.path)
+    const paths = (await this.unsent(project, files)).map((file) => file.path)
     const title = project.pendingTitle ?? project.title
     if (paths.length === 0 && project.pendingTitle === null) {
       const suggested = files.flatMap((file) => (file.base && unsentHere(JSON.stringify([this.partition, projectId]), file.base.id) ? [file.path] : []))
@@ -628,7 +633,7 @@ export class ProjectLibrary {
   /** How many of the project's files on this device have changes the server does not have. */
   async unsyncedFiles(projectId: string): Promise<number> {
     await letTextArrive(JSON.stringify([this.partition, projectId]))
-    return (await this.unsent(projectId, await this.db.transaction(this.partition, "readonly", (tx) => tx.listFiles(projectId)))).length
+    return (await this.unsentIn(projectId)).length
   }
 
   /**

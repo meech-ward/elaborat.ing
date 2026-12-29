@@ -459,6 +459,48 @@ test.describe("typed while someone else writes", () => {
     await allShown(page)
   })
 
+  test("code typed in a block just made is in the note before its colors are made", async ({ page }) => {
+    test.slow()
+    type Colors = { colors: { slow: boolean; held: (() => void)[] | null } }
+    // As on a busy computer: the colors come just after the code was typed, and take long to make.
+    await page.addInitScript(() => {
+      const { colors } = Object.assign(window as unknown as Colors, { colors: { slow: true, held: [] } } as Colors)
+      const post = MessagePort.prototype.postMessage
+      MessagePort.prototype.postMessage = function (this: MessagePort, message: { kind?: string; code?: string }, ...rest: []) {
+        const go = () => post.call(this, message, ...rest)
+        if (message?.kind !== "module") return go()
+        message.code += `;{ const make = module.exports.highlightCode; module.exports = { highlightCode: (...code) => {
+          for (const until = performance.now() + 15_000; colors.slow && performance.now() < until;);
+          return make(...code)
+        } } }`
+        if (colors.held) colors.held.push(go)
+        else go()
+      }
+    })
+    await openHarness(page)
+    await open(page, "Top\n")
+    await clickAt(page, "Top", 1)
+    await press(page, "End")
+    await press(page, "Enter")
+    await page.keyboard.type("```js")
+    await press(page, "Enter")
+    await expect(frameOf(page).locator(".document-code textarea")).toBeFocused()
+    await page.waitForFunction(() => (window as unknown as Colors).colors.held?.length)
+    await page.keyboard.type("let a = 1")
+    await page.evaluate(() => {
+      const { colors } = window as unknown as Colors
+      for (const go of colors.held ?? []) go()
+      colors.held = null
+    })
+    await expect.poll(() => source(page)).toBe("Top\n\n```js\nlet a = 1\n```\n")
+    await page.frames().at(-1)!.evaluate(() => { (window as unknown as Colors).colors.slow = false })
+    await press(page, "ControlOrMeta+Enter")
+    await expect(frameOf(page).locator(".document-code-highlight")).toHaveText("let a = 1")
+    await page.keyboard.type("Below.")
+    await expect.poll(() => source(page)).toBe("Top\n\n```js\nlet a = 1\n```\n\nBelow.\n")
+    await allShown(page)
+  })
+
   test("a new line and a line break held for text go on in the newer text", async ({ page }) => {
     await openHarness(page)
     await open(page, "FIRST.\n\nTHE LINE.\n")

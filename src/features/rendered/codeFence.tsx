@@ -8,11 +8,13 @@ import { CodeCopyButton } from './CodeCopyButton';
 /**
  * A code block's highlighted HTML (codeHighlight.ts), or null: plain text, or
  * until the highlighter has loaded. It loads in the preview frame the first
- * time a code block with a language shows.
+ * time a code block with a language shows. While the block's editor is `open`
+ * nothing is highlighted: the editor shows the code plain, and what is typed
+ * in it would wait for that on its way to the note.
  */
-function useHighlightedCode(code: string, language: string): string | null {
+function useHighlightedCode(code: string, language: string, open = false): string | null {
   const { module } = useModule(frameModules.highlighter, language !== '');
-  return module && language ? module.highlightCode(code, language) : null;
+  return module && language && !open ? module.highlightCode(code, language) : null;
 }
 
 /**
@@ -148,7 +150,7 @@ export function EditableCodeFence({ value, language, onCommit, onHistory, onLeav
   useLayoutEffect(() => {
     if (shown && editor.current) opened(editor.current);
   }, [shown]);
-  const highlighted = useHighlightedCode(value, language);
+  const highlighted = useHighlightedCode(value, language, shown);
   const markup = useMarkup(highlighted);
   return (
     <div className="not-prose document-code" data-code-language={language || 'text'}>

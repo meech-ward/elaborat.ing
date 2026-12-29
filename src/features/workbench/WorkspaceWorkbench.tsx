@@ -1403,7 +1403,8 @@ export function WorkspaceWorkbench({
       <p>File saves use revision checks. This panel does not execute commands.</p>
     </div>
   );
-  const fileStatusContext = useMemo(() => ({ files, sync, local: Boolean(local) }), [files, sync, local]);
+  const told = Boolean(sync?.accessNotice) && !focus && (narrow || sidebar);
+  const fileStatusContext = useMemo(() => ({ files, sync, local: Boolean(local), told }), [files, sync, local, told]);
   const focusKey = commandShortcut(".", isApplePlatform());
   const filesScreen = narrow && (sidebar || (!state.tabs.length && !hideSessions));
   return (
@@ -1501,10 +1502,10 @@ export function WorkspaceWorkbench({
               />
               {!narrow && <div className="contents" ref={setTablineSlot} />}
               {!narrow && state.active && !hideSessions && <CommentsToggle />}
-              {!narrow && state.active && !hideSessions && onShareFile && supportsFileSharing(state.active) && <IconButton label="Share file" onClick={() => { if (state.active) void requestShareFile(state.active); }}><Share2 /></IconButton>}
+              {!narrow && state.active && !hideSessions && onShareFile && supportsFileSharing(state.active) && <IconButton data-in-commands="" label="Share file" onClick={() => { if (state.active) void requestShareFile(state.active); }}><Share2 /></IconButton>}
               {import.meta.env.VITE_CHATGPT_PLAN && assistantHost && !narrow && !hideSessions && <AssistantToggle />}
               {!narrow && (
-                <IconButton label={focus ? "Exit full screen" : "Focus"} shortcut={focusKey.label} keyShortcuts={focusKey.aria} onClick={() => setFocus((v) => !v)}>
+                <IconButton data-in-commands="" label={focus ? "Exit full screen" : "Focus"} shortcut={focusKey.label} keyShortcuts={focusKey.aria} onClick={() => setFocus((v) => !v)}>
                   {focus ? <Minimize2 /> : <Maximize2 />}
                 </IconButton>
               )}

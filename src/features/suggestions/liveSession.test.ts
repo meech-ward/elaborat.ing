@@ -5,6 +5,7 @@ import { FakeLiveNotes } from "../../../supabase/functions/_shared/fakeLiveNotes
 import { liveFailure, liveRequest } from "../../../supabase/functions/_shared/liveNotes"
 import { liveDecision } from "../../../supabase/functions/_shared/liveReviews"
 import { LiveRemoteError } from "../collaboration/session"
+import { carryUnsent } from "./carryUnsent"
 import { SupabaseLiveReviewRemote } from "./liveRemote"
 import { items, type Decided, type ReviewRow } from "./liveReview"
 import { LiveReviewError, LiveReviewSession, type LiveReviewRemote, type LiveReviewSource } from "./liveSession"
@@ -767,6 +768,23 @@ test("what someone types is stored when they pause, and not each time the projec
   await bob.session.look()
   expect(cat.session.snapshot().kept).toBe(true)
   expect(bob.session.snapshot().suggestions.map(({ insert }) => insert)).toEqual([expect.stringContaining("a lot."), expect.stringContaining("he says")])
+})
+
+test("what was not sent of the suggestions on a deleted note goes on in the note that is recovered", async () => {
+  const browser = new Browser(),
+    entry = (insert: string): Unsent => ({ item: { id: insert, expected: "", insert, before: "", after: "" } }),
+    open = (file: string) => new UnsentSuggestions("scope", file, browser.storage, browser.locks)
+  const old = open("file"),
+    beside = open("another")
+  old.put({ suggestions: [entry("mine")], choices: [] })
+  beside.put({ suggestions: [entry("elsewhere")], choices: [] })
+  old.dispose()
+  carryUnsent("scope", "file", "recovered", browser.storage)
+  expect(unsentHere("scope", "file", browser.storage)).toBe(false)
+  expect((await open("recovered").take()).suggestions.map(({ item }) => item.insert)).toEqual(["mine"])
+  // Another note's stay with it.
+  beside.dispose()
+  expect((await open("another").take()).suggestions.map(({ item }) => item.insert)).toEqual(["elsewhere"])
 })
 test("words typed in a suggestion while the review loads are a change of the accepted words when it was accepted", async () => {
   const w = world(),

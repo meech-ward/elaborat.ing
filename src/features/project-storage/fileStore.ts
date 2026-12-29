@@ -1,6 +1,6 @@
 import { editedBatch } from "./conflictCopies"
 import type { ProjectDatabase, StorageTransaction } from "./database"
-import { newestOf, newestTexts, wholeTexts } from "./openText"
+import { keepDeletedText, newestOf, newestTexts, wholeTexts } from "./openText"
 import {
   byteLength,
   canEdit,
@@ -230,15 +230,22 @@ export class ProjectFileStore {
     return JSON.stringify([this.partition, this.projectId])
   }
 
+  private async entries() {
+    const read = () => this.db.transaction(this.partition, "readonly", async (tx) => {
+      const [project, files, folders] = await Promise.all([this.project(tx), tx.listFiles(this.projectId), tx.listFolders(this.projectId)])
+      return { project, files, folders }
+    })
+    const found = await read()
+    // When that cannot be known now it is done the next time.
+    return await keepDeletedText(this.db, found.project, found.files).catch(() => false) ? read() : found
+  }
+
   /**
    * The files, and every folder: `directories` holds the explicit folders and
    * those implied by file and folder paths; `folders` holds only the explicit ones.
    */
   async listEntries(): Promise<{ files: FileRef[]; directories: string[]; folders: string[] }> {
-    const { files, folders } = await this.db.transaction(this.partition, "readonly", async (tx) => {
-      const [, files, folders] = await Promise.all([this.project(tx), tx.listFiles(this.projectId), tx.listFolders(this.projectId)])
-      return { files, folders }
-    })
+    const { files, folders } = await this.entries()
     const refs: FileRef[] = [], texts = await newestTexts(this.scope)
     for (const file of files) {
       const stored = await this.ref(file)
@@ -265,6 +272,8 @@ export class ProjectFileStore {
    * draft) and its unsaved edits (null without any).
    */
   async snapshot(): Promise<{ files: Array<{ path: string; saved: string | null; draft: string | null; kind?: "image"; asset?: ImageAsset | null; savedBytes?: Uint8Array; draftBytes?: Uint8Array }>; folders: string[] }> {
+    // What was typed in a note that was deleted elsewhere is in the copy too.
+    await this.entries()
     const snapshot = await this.db.transaction(this.partition, "readonly", async (tx) => {
       const project = await this.project(tx)
       if (project.partial) throw new FileStoreError("This project has not downloaded completely. Connect and sync before downloading it.")

@@ -517,7 +517,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     onEditResource,
     onOpenLink,
     sandboxOrigin = SANDBOX_ORIGIN,
-    readOnly = false,
+    readOnly: noMoreEdits = false,
     comments = null,
     writeIn = null,
     onShown,
@@ -526,6 +526,13 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     onPlaceShown,
     apiRef,
   } = props;
+  const live = onIncoming !== undefined;
+  // A live note that becomes read only has what is typed until then first: its
+  // view does once an open cell or code block has handed over all it has (below).
+  const [writes, setWrites] = useState(!noMoreEdits);
+  if (!noMoreEdits && !writes) setWrites(true);
+  const readOnly = noMoreEdits && !(live && writes);
+  const handedOver = useRef<(() => void) | null>(null);
   // Newer text the frame took came with its environment, which is the
   // document's until the app has another one: it is not checked again.
   const [offered, setOffered] = useState<{ environment: ComponentEnvironment; given: ComponentEnvironment | undefined } | null>(null);
@@ -546,6 +553,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   const setPending = useCallback((owner: 'fluid' | 'draft', pending: boolean) => {
     const owners = pendingOwners.current, was = owners.fluid || owners.draft;
     owners[owner] = pending;
+    if (!owners.draft) handedOver.current?.();
     const now = owners.fluid || owners.draft;
     if (was && !now && hidden.current) setLanded((count) => count + 1);
     onPendingChangeProp?.(now);
@@ -673,6 +681,9 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   // An edit came while the note's components were prepared again: the frame
   // sends it again then, unless the note has changed by that time.
   const leftUnanswered = useRef(false);
+  // An edit of a field that came just then. The page hears it once the same
+  // note shows again: only for a newer one does the frame see to it itself.
+  const leftField = useRef<{ port: MessagePort; edit: Extract<ChildMessage, { draftId?: number }> } | null>(null);
   const [readyTick, setReadyTick] = useState(0);
   // Frame modules sent to the frame since it last said ready: it asks for
   // each once, and again only after a failed load.
@@ -1122,7 +1133,6 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   // now. A text whose first view is still being made stays, or edits coming
   // faster than a view is made would leave the note blank.
   const nothingToType = compileError?.text === document.text || componentFailure !== undefined;
-  const live = onIncoming !== undefined;
   // What was typed just before the view was hidden can still be on its way
   // here, unannounced: the frame answers after it.
   const [hiddenIsIdle, setHiddenIsIdle] = useState(false);
@@ -1138,6 +1148,23 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   useEffect(() => {
     if (incoming && (nothingToType || hiddenIsIdle && !renderingNeeded && !pendingOwners.current.fluid && !pendingOwners.current.draft)) onIncoming?.(incoming);
   }, [incoming, nothingToType, hiddenIsIdle, renderingNeeded, landed, onIncoming]);
+  useEffect(() => {
+    if (!live || !noMoreEdits || !writes) return;
+    let waiting = true;
+    const done = () => {
+      if (waiting) setWrites(false);
+    };
+    const late = window.setTimeout(done, FINISH_WAIT_MS);
+    void finishEdits().then(() => {
+      // What was typed while the edit before it was on its way goes after the answer to that one.
+      handedOver.current = done;
+      if (!pendingOwners.current.draft) done();
+    });
+    return () => {
+      waiting = false;
+      window.clearTimeout(late);
+    };
+  }, [live, noMoreEdits, writes, finishEdits]);
   // One offer is projected at a time, and only the newest waits its turn.
   const projecting = useRef<{ next: (() => Promise<void>) | null } | null>(null);
   // Since when newer text waits, or since the last that was taken.
@@ -1319,6 +1346,16 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
       frameHas.current = { port, readyTick, epoch: exposed.epoch, runtimeKey: exposed.runtimeKey, components: exposed.components, exposed };
     });
   }, [exposed, readOnly, componentPending, componentFailure, approvedEnvironmentKey, readyTick, renderRequests, session, retainedSavedBuiltinPresentation, presentationScope, approvedPreparingPresentation, currentProjectionReady, displayReadOnly, preparing]);
+
+  // After the frame was given the note with its components made again, or when
+  // they cannot be made, where the edit is refused as any other.
+  useEffect(() => {
+    const left = leftField.current, shown = authority.current;
+    if (!left || !(shown || componentFailure)) return;
+    leftField.current = null;
+    if (left.port === portRef.current && (!shown || shown.revision === left.edit.revision))
+      left.port.dispatchEvent(new MessageEvent("message", { data: left.edit }));
+  }, [exposed, componentFailure]);
 
   // The paths the note may embed, once the frame has a render (it takes
   // them only after one), and again only when they change.
@@ -1791,7 +1828,12 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         }
         const parsed = childMessageSchema.safeParse(event.data);
         const stale = checked.error.startsWith("Rejected stale frame message");
-        if (stale && parsed.success && parsed.data.session === session && comesAgain(parsed.data)) return;
+        if (stale && parsed.success && parsed.data.session === session && "draftId" in parsed.data) {
+          const edit = parsed.data, again = comesAgain(edit);
+          const waits = !authority.current && (again || currentPresentationRevision === edit.revision);
+          if (waits) leftField.current = { port, edit };
+          if (waits || again) return;
+        }
         // A rejected rendered transaction resets the frame to the current document.
         const resetFrame = (answersPaste?: boolean) => {
           const current = authority.current;

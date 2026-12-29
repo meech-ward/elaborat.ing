@@ -22,6 +22,8 @@ export type LiveHeaderNote = {
   /** Puts a passage that was left out into the note. False when its place cannot be told any more. */
   onUse: (passage: Kept) => boolean
   onNotice: (message: string) => void
+  /** Asks the project what became of the note, and settles when it knows. */
+  onGone: () => Promise<void>
 }
 /** Which of them is open. */
 export type LiveOpen = "menu" | "people" | "changes" | null

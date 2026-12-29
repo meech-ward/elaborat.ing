@@ -43,6 +43,8 @@ async function openChanges(page: Page) {
   await expect(panel(page)).toBeVisible()
 }
 const say = (page: Page, change: () => void) => (change(), page.evaluate(() => window.dispatchEvent(new Event("focus"))))
+/** What the project says to someone who is out of it. */
+const OUT = "You can no longer change this project. Your work stays on this device."
 /** The person's role, as someone else changes it. */
 const share = ({ fake, id }: LiveNote, role: "viewer" | "editor") => fake.server.share(id, person.id, role)
 
@@ -230,6 +232,48 @@ test("in a narrow window the name of the file, the state and Save are beside eac
   // The keyboard goes to a control of the header, not to nowhere.
   await expect(page.locator("[data-live-changes]:focus, [data-live-state]:focus")).toHaveCount(1)
 })
+
+/** What lies over something else in the header, or beyond its edge. */
+const wrongInLine = (page: Page) =>
+  page.locator('[data-slot="editor-header"]').evaluate((header) => {
+    const end = header.getBoundingClientRect().right
+    const line = [...header.querySelectorAll<HTMLElement>("button, [role=tab]")]
+      .filter((one) => one.checkVisibility() && !one.matches("[data-clipped], [data-tab-actions]"))
+      .map((one) => ({ name: one.getAttribute("aria-label") ?? one.innerText, box: one.getBoundingClientRect() }))
+      .sort((a, b) => a.box.left - b.box.left)
+    return line.flatMap(({ name, box }, index) => (box.right > (line[index + 1]?.box.left ?? end) + 0.5 ? [`${name} over ${line[index + 1]?.name ?? "the edge"}`] : []))
+  })
+for (const hasTouch of [false, true])
+  test.describe(`beside an open panel in a small window${hasTouch ? " with a touch screen" : ""}`, () => {
+    test.use({ viewport: { width: 900, height: 700 }, hasTouch })
+
+    for (const beside of ["What changed", "Comments"] as const)
+      test(`nothing in the header lies over anything else, with ${beside}`, async ({ page }) => {
+        const note = await liveProject(page, { live: "manual" })
+        await note.fake.server.remote(person.id).saveFiles(note.id, crypto.randomUUID(), [{ op: "put", path: "another-note.md", content: "# Another\n" }])
+        await openNote(page, note)
+        await isHere(note)
+        await page.getByRole("navigation", { name: "Workspace files" }).getByRole("button", { name: "another-note.md", exact: true }).click()
+        await expect(source(page)).toContainText("Another")
+        await page.getByRole("tab", { name: /^note\.md/ }).click()
+        await caretAfter(page, "First paragraph.")
+        await page.keyboard.type(" Mine.")
+        await expect(word(page)).toHaveText("Private draft")
+        await theyType(note, "Third", "Theirs. ")
+        if (beside === "What changed") await openChanges(page)
+        else await page.getByRole("button", { name: /^Comments/ }).first().click()
+        await expect(page.getByRole("complementary", { name: beside })).toBeVisible()
+        const others = page.getByRole("button", { name: "2 more open files" })
+        await expect(others).toBeVisible()
+        expect(await wrongInLine(page)).toEqual([])
+        await page.getByRole("button", { name: /^Save(, unsaved changes)?$/ }).click()
+        await expect(word(page)).toHaveText("Saved")
+        expect(await wrongInLine(page)).toEqual([])
+        await others.click()
+        await page.getByRole("menuitem", { name: /another-note\.md/ }).click()
+        await expect(source(page)).toContainText("Another")
+      })
+  })
 
 test("steady typing changes the word twice, not at every key", async ({ page }) => {
   const note = await liveProject(page)
@@ -542,6 +586,55 @@ test("a passage of the person's that is not in the note stays until they choose,
   await expect(word(page)).toHaveText("Live")
 })
 
+test("a passage that waits when live editing is switched off waits on after a reload, and goes in or out as they choose", { tag: "@mobile-parity" }, async ({ page }) => {
+  const note = await liveProject(page)
+  await openNote(page, note)
+  await isHere(note)
+  note.fake.offline = true
+  await caretAfter(page, "First paragraph.")
+  await page.keyboard.press("Shift+Home")
+  await page.keyboard.type("One, by me.")
+  await caretAfter(page, "Third paragraph.")
+  await page.keyboard.press("Shift+Home")
+  await page.keyboard.type("Three, by me.")
+  await expect(word(page)).toHaveText("Offline", { timeout: 20_000 })
+  for (;;) {
+    const { content, version } = note.fake.server.projects.get(note.id)!.files.get(note.path)!
+    const theirs = content.replace("First paragraph.", "One, by someone else.").replace("Third paragraph.", "Three, by someone else.")
+    const saved = await note.fake.server.remote(somebodyElse.id).saveFiles(note.id, crypto.randomUUID(), [{ op: "put", path: note.path, content: theirs, base_version: version }])
+    if (saved.status !== "conflict") break
+  }
+  note.fake.live.enabled = false
+  note.fake.offline = false
+  await page.evaluate(() => window.dispatchEvent(new Event("online")))
+  await expect(page.locator('[data-live-notice="off"]')).toBeVisible({ timeout: 30_000 })
+  await expect(source(page)).toContainText("One, by someone else.")
+  await expect(changes(page)).toHaveAccessibleName("2 passages of yours are not in the note")
+  await page.reload()
+  await expect(source(page)).toContainText("One, by someone else.", { timeout: 30_000 })
+  await expect(changes(page)).toHaveAccessibleName("2 passages of yours are not in the note", { timeout: 30_000 })
+  if (phone(page)) await expect(page.locator('[data-slot="phone-header"]:visible')).toContainText("note.md")
+  await openChanges(page)
+  const kept = panel(page).locator("[data-live-kept]")
+  await expect(kept).toHaveCount(2)
+  await noViolations(page, phone(page) ? '[role="dialog"]' : "aside")
+  await kept.filter({ hasText: "One, by me" }).getByRole("button", { name: "Use mine" }).click()
+  await expect(kept).toHaveCount(1)
+  await kept.getByRole("button", { name: "Leave it out" }).click()
+  await expect(kept).toHaveCount(0)
+  if (phone(page)) await page.keyboard.press("Escape")
+  await expect(source(page)).toContainText("One, by me")
+  await expect(source(page)).not.toContainText("One, by someone else")
+  await expect(source(page)).toContainText("Three, by someone else.")
+  // An ordinary note now: their choice is an edit like any other, until they save it.
+  expect(savedText(note)).toContain("One, by someone else.")
+  await page.getByRole("button", { name: /^Save(, unsaved changes)?$/ }).click()
+  await expect.poll(() => savedText(note), { timeout: 15_000 }).toContain("One, by me")
+  await page.reload()
+  await expect(source(page)).toContainText("One, by me", { timeout: 30_000 })
+  await expect(changes(page)).toHaveCount(0)
+})
+
 test("what stops the person is said once, over the note, and no line of it moves", async ({ page }) => {
   const note = await liveProject(page, { role: "editor" })
   await openNote(page, note)
@@ -578,7 +671,7 @@ test("a role that is lost in a note nobody has typed in is said too", async ({ p
 
 for (const [what, happens, says, copies] of [
   ["the project is archived", ({ fake, id }: LiveNote) => fake.server.remote(person.id).archiveProject(id), "This project is archived. Unarchive it to make changes.", false],
-  ["the person is taken out of the project", ({ fake, id }: LiveNote) => fake.server.remote(person.id).leaveProject(id), "This note was deleted, or you no longer have access to it. Its text is still here.", true],
+  ["the person is taken out of the project", ({ fake, id }: LiveNote) => fake.server.remote(person.id).leaveProject(id), null, false],
   [
     "the note is deleted",
     ({ fake, id, path }: LiveNote) => fake.server.remote(somebodyElse.id).saveFiles(id, crypto.randomUUID(), [{ op: "delete", path, base_version: fake.server.projects.get(id)!.files.get(path)!.version }]),
@@ -586,7 +679,7 @@ for (const [what, happens, says, copies] of [
     true,
   ],
 ] as const)
-  test(`when ${what} the note says so, stays on screen, and takes no more`, async ({ page, appErrors }) => {
+  test(`when ${what} the person hears it, and the note stays on screen and takes no more`, async ({ page, appErrors }) => {
     appErrors.expect("This note was deleted")
     // The project says it too, and that it is not kept up to date any more.
     appErrors.expect("You can no longer change this project.")
@@ -605,7 +698,10 @@ for (const [what, happens, says, copies] of [
     await happens(note)
     await say(page, () => {})
     const notice = page.locator("[data-live-notice]")
-    await expect(notice.locator("p")).toContainText(says, { timeout: 20_000 })
+    if (says) await expect(notice.locator("p")).toContainText(says, { timeout: 20_000 })
+    // The project says this one.
+    else await expect(page.getByText(OUT)).toBeVisible({ timeout: 20_000 })
+    await expect(notice).toHaveCount(says ? 1 : 0)
     await expect(notice.getByRole("button", { name: "Export a copy" })).toHaveCount(copies ? 1 : 0)
     await expect(word(page)).toHaveText("View only")
     await expect(source(page)).toContainText("Theirs. Third")
@@ -613,6 +709,52 @@ for (const [what, happens, says, copies] of [
     await page.keyboard.type("Not taken")
     await expect(source(page)).not.toContainText("Not taken")
   })
+
+for (const [where, width] of [["on a desktop", 1280], ["on a phone", 390]] as const)
+  test(`someone who is taken out of the project while they type is told once ${where}`, async ({ page, appErrors }) => {
+    appErrors.expect(OUT)
+    appErrors.expect("You no longer have access")
+    await page.setViewportSize({ width, height: 844 })
+    const note = await liveProject(page, { role: "editor" })
+    await openNote(page, note)
+    await isHere(note)
+    // Not for a moment either.
+    await page.evaluate(() =>
+      new MutationObserver(() => document.querySelector("[data-live-notice]") && Object.assign(window, { said: true })).observe(document.body, { childList: true, subtree: true }))
+    await caretAfter(page, "First paragraph.")
+    await note.fake.server.remote(person.id).leaveProject(note.id)
+    // The note hears it first, as what is typed cannot be sent.
+    await page.keyboard.type(" Mine.")
+    await expect(page.getByText(OUT)).toBeVisible({ timeout: 20_000 })
+    await expect(word(page)).toHaveText("View only")
+    await expect(source(page)).toContainText("First paragraph. Mine.")
+    expect(await page.evaluate(() => "said" in window)).toBe(false)
+    await state(page).click()
+    await expect(menu(page).getByRole("menuitem", { name: "Export a copy" })).toBeVisible()
+  })
+
+test("where the project cannot be seen the note says that the person is out of it, until the project does", async ({ page, appErrors }) => {
+  appErrors.expect(OUT)
+  appErrors.expect("You no longer have access")
+  appErrors.expect("This note was deleted")
+  const note = await liveProject(page, { role: "editor" })
+  await openNote(page, note)
+  await isHere(note)
+  await caretAfter(page, "First paragraph.")
+  await page.keyboard.press("ControlOrMeta+b")
+  await expect(page.getByRole("navigation", { name: "Workspace files" })).toHaveCount(0)
+  await note.fake.server.remote(person.id).leaveProject(note.id)
+  await page.keyboard.type(" Mine.")
+  const notice = page.locator("[data-live-notice]")
+  await expect(notice.locator("p")).toContainText("This note was deleted, or you no longer have access to it. Its text is still here.", { timeout: 20_000 })
+  await expect(page.getByText(OUT)).toHaveCount(0)
+  // Once the project has said it, it is no news any more.
+  for (const told of [true, false]) {
+    await page.keyboard.press("ControlOrMeta+b")
+    await expect(page.getByText(OUT)).toHaveCount(told ? 1 : 0)
+    await expect(notice).toHaveCount(0)
+  }
+})
 
 test("text that cannot be kept on this device, and a note that is full, say what to do", async ({ page, appErrors }) => {
   appErrors.expect("This note is full")

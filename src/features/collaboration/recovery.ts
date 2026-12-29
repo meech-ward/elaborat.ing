@@ -1,7 +1,7 @@
 import { holdsText, journalKey, journalName, LiveJournal, type JournalName, type LiveDatabase, type Stored, type SyncMode } from "./journal"
 import { applyChanges } from "../../../shared/text-merge"
 import type { NewestText } from "@/features/project-storage/openText"
-import { placeKept } from "./kept"
+import { placeKept, type Kept } from "./kept"
 import { LiveRemoteError, LiveSession, storedIn, storedShared, storedText, type LiveRemote } from "./session"
 
 export { journalKey, journalName, type JournalName } from "./journal"
@@ -111,6 +111,27 @@ export function takeDraft(
 }
 
 /**
+ * What a tab left in its journal when it was closed and nothing sends by itself,
+ * a private draft and passages that wait for a choice, goes on in the note that
+ * is open here, once. True when there was some.
+ */
+export async function takeLeft(db: LiveDatabase, note: Omit<JournalName, "writer">, session: LiveSession, own: string, locks: LockManager = navigator.locks): Promise<boolean> {
+  let taken = false
+  for (const { writer } of await journals(db, note)) {
+    const key = journalKey({ ...note, writer })
+    if (key === own) continue
+    await withJournal(locks, key, 0, async (free) => {
+      const journal = new LiveJournal(db, key),
+        stored = free ? await journal.load() : null
+      if (!stored || !holdsText(stored) || (typedIn(stored) && !isPrivate(stored)) || !(await session.takeLeft(writer, stored))) return
+      await journal.remove()
+      taken = true
+    })
+  }
+  return taken
+}
+
+/**
  * A project's notes with text that is only on this device, also in other tabs,
  * for what works with files that are not open: a move, the list of unsaved
  * files. `textIn` puts what was typed in the saved file as it is now.
@@ -122,13 +143,21 @@ export async function textLeft(db: LiveDatabase, scope: string): Promise<(Journa
   return found.flatMap(({ name: { fileId, writer }, stored }) => {
     if (!stored || !typedIn(stored)) return []
     const { mode } = stored
-    return [{ scope, fileId, writer, mode, text: storedText(stored), private: mode !== "live" && stored.approved === null, textIn: (content: string) => allIn({ ...stored, kept: [] }, content) }]
+    return [{ scope, fileId, writer, mode, text: storedText(stored), private: isPrivate(stored), textIn: (content: string) => allIn({ ...stored, kept: [] }, content) }]
   })
 }
 
 const typedIn = ({ edits, batch }: Stored) => edits.length > 0 || batch !== null
+/** What was typed waits for the person's Save. */
+const isPrivate = ({ mode, approved }: Stored) => mode !== "live" && approved === null
 /** A passage of this person's that the note does not have. Words they took out are nothing to lose. */
-const keptIn = ({ kept }: Stored) => kept.filter(({ mine }) => mine.trim())
+const keptIn = ({ kept }: { kept: readonly Kept[] }) => kept.filter(({ mine }) => mine.trim())
+/** The text with these passages in it, each beside the words that took its place. */
+const withKept = (content: string, kept: readonly Kept[]) =>
+  kept.reduce((text, passage) => {
+    const changes = placeKept(text, passage, "both")
+    return changes ? applyChanges(text, changes) : `${text.trimEnd()}\n\n${passage.mine.trim()}\n`
+  }, content)
 /**
  * Everything of this person's that a journal holds, put in other text. Where
  * someone else changed the same words both are there, and a passage whose
@@ -137,10 +166,7 @@ const keptIn = ({ kept }: Stored) => kept.filter(({ mine }) => mine.trim())
 function allIn(stored: Stored, content: string): string {
   const { changes, clashes } = typedIn(stored) ? storedIn(stored, content) : { changes: [], clashes: [] }
   const both = [...changes, ...clashes.filter(({ mine }) => mine).map(({ to, mine, theirs }) => ({ from: to, to, insert: `${/\n/.test(mine + theirs) ? "\n" : " "}${mine}` }))]
-  return keptIn(stored).reduce((text, kept) => {
-    const changes = placeKept(text, kept, "both")
-    return changes ? applyChanges(text, changes) : `${text.trimEnd()}\n\n${kept.mine.trim()}\n`
-  }, applyChanges(content, both.sort((a, b) => a.from - b.from || a.to - b.to)))
+  return withKept(applyChanges(content, both.sort((a, b) => a.from - b.from || a.to - b.to)), keptIn(stored))
 }
 
 /** `shown`: what this page's open note says of itself, and `own` the journal it writes. */
@@ -150,12 +176,13 @@ export type WholeText = (saved: string, version: number | undefined, shown: Newe
  * tab has it open: what others wrote and no version has yet, and everything
  * typed here that did not reach the server, for whoever copies the project or
  * takes it from this device. It reads every journal, so not for lists.
+ * `passages` are those of notes that are not live any more (`passages.ts`).
  */
-export async function wholeTexts(db: LiveDatabase, scope: string, only?: string): Promise<Map<string, WholeText>> {
+export async function wholeTexts(db: LiveDatabase, scope: string, only?: string, passages: ReadonlyMap<string, readonly Kept[]> = new Map()): Promise<Map<string, WholeText>> {
   const found = await Promise.all((await journals(db, { scope, fileId: only })).map(async (name) => ({ key: journalKey(name), fileId: name.fileId, stored: await new LiveJournal(db, journalKey(name)).load() })))
   const notes = new Map<string, { key: string; stored: Stored }[]>()
   for (const { key, fileId, stored } of found) if (stored) notes.set(fileId, [...(notes.get(fileId) ?? []), { key, stored }])
-  return new Map([...notes].map(([fileId, tabs]): [string, WholeText] => {
+  const whole = new Map([...notes].map(([fileId, tabs]): [string, WholeText] => {
     const newest = tabs.map(({ stored }) => stored).sort((a, b) => b.room.saved_version - a.room.saved_version || b.room.sequence - a.room.sequence)[0]
     return [fileId, (saved, version, shown, own) => {
       const { room } = newest,
@@ -167,13 +194,23 @@ export async function wholeTexts(db: LiveDatabase, scope: string, only?: string)
         const typed = typedIn(stored),
           mine = key === own ? { ...stored, edits: [], batch: null } : stored,
           next = allIn(mine, text)
-        const isPrivate = keptIn(stored).length > 0 || (typed && stored.mode !== "live" && stored.approved === null)
-        if (next !== text || (typed && key === own && stored.mode === "live")) unsaved = isPrivate || unsaved === "private" ? "private" : "waiting"
+        const waits = keptIn(stored).length > 0 || (typed && isPrivate(stored))
+        if (next !== text || (typed && key === own && stored.mode === "live")) unsaved = waits || unsaved === "private" ? "private" : "waiting"
         text = next
       }
       return unsaved || text !== saved ? { text, unsaved, ...(!shown && from !== saved ? { shared: from } : {}) } : null
     }]
   }))
+  for (const [fileId, kept] of passages) {
+    if (only !== undefined && fileId !== only) continue
+    const others = whole.get(fileId)
+    whole.set(fileId, (saved, version, shown, own) => {
+      const under = others ? others(saved, version, shown, own) : shown,
+        text = withKept(under?.text ?? saved, keptIn({ kept }))
+      return text === (under?.text ?? saved) ? under : { ...under, text, unsaved: "private" }
+    })
+  }
+  return whole
 }
 
 /** The project's files as the ordinary editor keeps them (`ProjectFileStore`, `WorkspaceStore`). */
@@ -205,6 +242,39 @@ export async function handOver(db: LiveDatabase, scope: string, files: OrdinaryF
       }
       await journal.remove()
     })
+}
+
+/** A note that the project does not have any more, with everything typed in it here. Null when that says nothing new. */
+function deletedNote(stored: Stored): { path: string; content: string } | null {
+  const shared = storedShared(stored),
+    content = allIn(stored, shared)
+  return content === shared ? null : { path: stored.path ?? "Deleted note.md", content }
+}
+/** For whoever counts what is only on this device, open in a tab or not. */
+export async function deletedNotes(db: LiveDatabase, gone: readonly string[]) {
+  const found = await Promise.all(gone.map((key) => new LiveJournal(db, key).load()))
+  return found.flatMap((stored) => (stored && deletedNote(stored)) ?? [])
+}
+/**
+ * Someone deleted these notes elsewhere: the project has no file any more that
+ * shows what was typed in them here. `keep` gives it one, and is asked again
+ * with the same text when the page closes halfway. False when nothing changed:
+ * an open tab still shows its own.
+ */
+export async function keepDeleted(db: LiveDatabase, gone: readonly string[], keep: (note: { path: string; content: string }) => Promise<void>, locks: LockManager = navigator.locks): Promise<boolean> {
+  const held = new Set((await locks.query()).held?.map(({ name }) => name))
+  let changed = false
+  for (const key of gone)
+    await withJournal(locks, key, held.has(sendingName(key)) ? 1_000 : 0, async (free) => {
+      if (!free) return
+      const journal = new LiveJournal(db, key),
+        stored = await journal.load()
+      changed = true
+      const note = stored && deletedNote(stored)
+      if (note) await keep(note)
+      if (stored) await journal.remove()
+    })
+  return changed
 }
 
 /** `waiting` is sent at the next chance, `off` says that live editing is off now; the others need the person. */

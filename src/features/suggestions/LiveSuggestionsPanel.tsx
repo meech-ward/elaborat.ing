@@ -43,7 +43,9 @@ const AFTER_CLICKS = 500
 
 /** The open suggestions on a live note: all of them while this person suggests, and a line with their number while they write. */
 export function LiveSuggestionsPanel({ shown, canDecide, readOnly, chosen, onAccept, onDecline, onRestore, onReveal, onStop, onDismiss, onCopy }: LiveSuggestionsPanelProps) {
-  const { suggestions, displaced, inOthers, suggesting, waiting, deciding, record, kept, safe, busy, message, declined, offline } = shown
+  const { suggestions, displaced, inOthers, suggesting, waiting, deciding, record, kept, safe, busy, declined, offline } = shown
+  // Why nothing can be done is the note's to say: a deleted note is told of once.
+  const message = readOnly === null ? shown.message : null
   const [open, setOpen] = useState<boolean | null>(null)
   const [copied, setCopied] = useState<string | null>(null)
   const [turn, setTurn] = useState(chosen?.turn ?? 0)

@@ -22,6 +22,7 @@ type Edit = { id: string; room: string; order: number; update: Uint8Array }
  * `approved`: the last edit of a private draft that a Save covered and that has not arrived.
  * `kept`: passages changed here and elsewhere at once, until the person settles them.
  * `drafts`: unsaved drafts of the ordinary editor that are in the note already.
+ * `path`: where the note was last known to be. It names the text once the project has no such file any more.
  */
 export type Stored = {
   room: KnownRoom
@@ -30,10 +31,11 @@ export type Stored = {
   approved: number | null
   kept: Kept[]
   drafts: string[]
+  path?: string
   edits: Edit[]
   batch: Batch | null
 }
-type Document = Pick<Stored, "room" | "shown" | "mode" | "approved" | "kept" | "drafts">
+type Document = Omit<Stored, "edits" | "batch">
 /** Whether a journal holds something the server may not have. */
 export const holdsText = ({ edits, batch, kept }: Stored) => edits.length > 0 || batch !== null || kept.length > 0
 

@@ -83,7 +83,7 @@ export function FileHeader({
     ...actions,
     ...(showHistory ? [{ label: "Version history", onSelect: () => showHistory(path) }] : []),
     // The phone app draws this header itself, and has no place in it for the state.
-    ...(liveProps && LiveUi && nativeChrome() ? [{ id: LIVE_ACTION, label: "Saving and updates", onSelect: () => setLiveOpen("menu") }] : []),
+    ...(live && LiveUi && nativeChrome() ? [{ id: LIVE_ACTION, label: "Saving and updates", onSelect: () => setLiveOpen(live.live.shown ? "menu" : "changes") }] : []),
   ];
   useFileActions(path, fileActions);
   const comments = useRef<HTMLDivElement>(null);
@@ -124,7 +124,7 @@ export function FileHeader({
   return (
     <PhoneHeader
       back={navigation}
-      title={LiveUi && liveProps ? <LiveUi.PhoneTitle {...liveProps} /> : !fillsScreen && (
+      title={LiveUi && liveProps?.note.live.shown ? <LiveUi.PhoneTitle {...liveProps} /> : !fillsScreen && (
         <div className="min-w-0 flex-1 text-center">
           <p className="truncate text-xs leading-tight font-medium" title={path}>{path.split("/").at(-1)}</p>
           <p role="status" className="truncate text-[11px] leading-tight text-muted-foreground">{ownStatus ?? (save ? "Unsaved" : storedStatus)}</p>

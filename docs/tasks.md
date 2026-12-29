@@ -749,10 +749,6 @@ See the scope for exact evidence and remaining host-specific checks.
   job waits behind the import's (`docs/architecture.md`, Automatic embeddings).
   Edits could have a lane of their own: a mark in the queued message, which
   `process_file_passages` reads first (`pgmq.read` takes a condition).
-- Two tabs with the same live note: a private draft that one of them left when it
-  was closed is marked in the file list, but the other tab, with the note open or
-  reloaded, goes on with its own journal and does not show it. Opening the note in
-  a new tab does.
 - The random edits in `liveStore.test.ts` fail with `LIVE_SEED=812236864`: a kept
   place ends beside another character than the one it was put at. No text is lost
   or doubled. Find out whether the place or the test's rule is wrong when a
@@ -764,17 +760,13 @@ See the scope for exact evidence and remaining host-specific checks.
 - File history and image downloads still use the browser's shared client
   (`loadedClient`), not the one bound to an account (`accountClient`). They only
   read, so no text goes out with them. Use the bound one there too.
-- A note that is deleted elsewhere while it is closed here takes its file from the
-  list, and a private draft typed in it on live text stays in this browser with no
-  place that shows it (`leftText.ts`). An ordinary draft of a deleted file is
-  offered as a file of its own; do the same with this one.
 - The code of a component that a note imports comes from that file's last saved
   version, up to about a minute and a half behind what someone types in it live.
   Show it sooner only where the text is one that renders.
-- With a panel open beside the editor in a window of 900 px, the tab line has no
-  room left: with unsaved text, "+1" for the open files lies over the view switch. It
-  was so with the comments, and the panel of a live note does the same. Some of the buttons after
-  the view switch could go into the "..." menu there.
+- With the comments open in a window of 900 px, the tab line of a file that is not
+  live has no room left: "+1" for the open files lies over the view switch, and the
+  last button is cut off. A live note leaves out Share file and Focus there
+  (`live.css`), which the commands have too.
 - "What changed" in a live note cannot always say who took words out while the
   note was closed. After 16 changes the server puts them into one document
   (`append_live_note` clears `update_data`), and a Yjs document does not name who
@@ -786,17 +778,9 @@ See the scope for exact evidence and remaining host-specific checks.
   has it as the transaction's delete set), and return it for each person with
   `writers`. The app then has to keep the ids of the text it last showed. That
   needs a migration.
-- In Firefox on a busy computer, code typed at once in a block that a typed fence
-  just made is sometimes not written to the note, although its field has the
-  keyboard. "undo in a block just made from a typed fence" in
-  `live-rendered.spec.ts` shows it now and then; Chromium has not.
 - Two saves made outside a live note, one after the other, are taken in as one
   change of whoever saved last (`take_in_version`). "What changed" and the live
   text name only that person for both.
-- When live editing is switched off while a passage of the person's waits for a
-  choice, the passage is on screen until the page is loaded again, and not after.
-- When someone is taken out of a project, the project and the open live note each
-  say so. One of them would do.
 - Suggestions in a live note: words a suggestion takes out are struck through in
   the panel only, not in the text, and Rendered has no marker beside a line with a
   suggestion. An agent has no tool to suggest, and `suggestion_authors` cannot

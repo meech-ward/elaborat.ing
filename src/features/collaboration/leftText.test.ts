@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test"
 import { FakeLiveNotes } from "../../../supabase/functions/_shared/fakeLiveNotes"
+import { MemoryProjectDatabase } from "@/features/project-storage/database"
+import type { LocalFile, LocalProject } from "@/features/project-storage/model"
 import type { NewestText } from "@/features/project-storage/openText"
-import { everyText, forgetLiveNotes, leftTexts, letArrive } from "./leftText"
+import { deletedNotes, everyText, forgetLiveNotes, keepDeleted, leftTexts, letArrive } from "./leftText"
 import { journalKey, LiveJournal, type SyncMode } from "./journal"
 import { acquireJournal, handOver, lockName } from "./recovery"
 import { LiveSession } from "./session"
@@ -13,14 +15,14 @@ async function world() {
   const disk = testDatabase(),
     held: string[] = []
   const locks = {
-    request: (_: string, options: unknown, work: (lock: unknown) => unknown) => Promise.resolve(work(options)),
+    request: async (name: string, ...rest: unknown[]) => (rest.at(-1) as (lock: unknown) => unknown)(held.includes(name) ? null : { name }),
     query: async () => ({ held: held.map((name) => ({ name })) }),
   } as unknown as LockManager
   const note = { scope: JSON.stringify(["account", crypto.randomUUID()]), fileId: db.fileId }
   const type = async (word: string, mode: SyncMode, after = "One.") => {
     const tab = new Map<string, string>()
     const { journal } = await acquireJournal(disk, note, { getItem: (key) => tab.get(key) ?? null, setItem: (key, value) => void tab.set(key, value) }, { request: async (name: string, __: unknown, work: (lock: unknown) => unknown) => work(held.includes(name) ? null : note), query: async () => ({ held: [] }) } as unknown as LockManager)
-    const session = await LiveSession.open(testRemote(db, "ada", { lost: () => null }), journal, { version: db.version, content: db.content! }, mode)
+    const session = await LiveSession.open(testRemote(db, "ada", { lost: () => null }), journal, { version: db.version, content: db.content!, path: "notes/plan.md" }, mode)
     const at = session.text().indexOf(after) + after.length
     session.change([{ from: at, to: at, insert: word }])
     await session.persist()
@@ -90,6 +92,95 @@ test("words that someone else changed too are both in the draft", async () => {
   const files = ordinary(note.fileId, "# Plan\n\nOne.\n\nTwice.\n")
   await handOver(disk, note.scope, files, locks)
   expect(files.drafts[0].content).toBe("# Plan\n\nOne. Mine.\n\nTwice Second.\n")
+})
+/** A project on this device with these files: each its text, with the id it has on the server, or without one a draft that was never saved. */
+async function projectWith(scope: string, files: { path: string; text: string; id?: string }[] = []) {
+  const [partition, id] = JSON.parse(scope) as string[],
+    device = new MemoryProjectDatabase()
+  const project: LocalProject = { partition, id, title: "Notes", pendingTitle: null, role: "owner", revision: 3, created: true, archivedAt: null, syncError: null, pending: null }
+  const rows = files.map(({ path, text, id: server }): LocalFile => ({
+    partition, projectId: id, localId: crypto.randomUUID(), path, batch: null, conflict: null,
+    ...(server ? { base: { id: server, path, version: 1, content: text }, content: text, draft: null } : { base: null, content: null, draft: { content: text, token: null } }),
+  }))
+  await device.transaction(partition, "readwrite", async (tx) => {
+    await tx.putProject(project)
+    for (const row of rows) await tx.putFile(row)
+  })
+  const now = async () => (await device.transaction(partition, "readonly", (tx) => tx.listFiles(id))).map(({ path, content, draft }) => ({ path, content, draft: draft?.content ?? null }))
+  return { device, project, rows, now }
+}
+const mine = "# Plan\n\nOne. Mine.\n\nTwo.\n"
+test("what was typed in a note that someone deleted elsewhere becomes a file of its own, once", async () => {
+  const { disk, locks, note, type } = await world()
+  await type(" Mine.", "manual-live")
+  const { device, project, rows, now } = await projectWith(note.scope, [{ path: "notes/plan.md", text: saved, id: note.fileId }])
+  expect(await keepDeleted(device, project, rows, disk, locks)).toBe(false)
+  expect(await deletedNotes(project, rows, disk)).toEqual([])
+  // The files that are listed so far are not all of them.
+  expect(await keepDeleted(device, { ...project, partial: { revision: 4, metadata: false } }, [], disk, locks)).toBe(false)
+  await device.transaction(project.partition, "readwrite", (tx) => tx.deleteFile(project.id, "notes/plan.md"))
+  expect(await deletedNotes(project, [], disk)).toEqual([{ path: "notes/plan.md", content: mine }])
+  expect(await keepDeleted(device, project, [], disk, locks)).toBe(true)
+  expect(await now()).toEqual([{ path: "notes/plan.md", content: null, draft: mine }])
+  expect(await deletedNotes(project, [], disk)).toEqual([])
+  expect(await keepDeleted(device, project, [], disk, locks)).toBe(false)
+})
+test("a page that closes halfway leaves the words of a deleted note in one file", async () => {
+  const { disk, locks, note, type } = await world()
+  await type(" Mine.", "live")
+  const { device, project, rows, now } = await projectWith(note.scope, [{ path: "notes/plan.md", text: mine }])
+  expect(await keepDeleted(device, project, rows, disk, locks)).toBe(true)
+  expect(await now()).toEqual([{ path: "notes/plan.md", content: null, draft: mine }])
+  expect((await disk.journals()).all).toEqual([])
+})
+test("where the deleted note was recovered, or something else has its name, the words are in a file beside that", async () => {
+  const { disk, locks, note, type } = await world()
+  await type(" Mine.", "manual")
+  const { device, project, rows, now } = await projectWith(note.scope, [{ path: "notes/plan.md", text: saved, id: crypto.randomUUID() }])
+  expect(await keepDeleted(device, project, rows, disk, locks)).toBe(true)
+  expect(await now()).toEqual([
+    { path: "notes/plan (my copy).md", content: null, draft: mine },
+    { path: "notes/plan.md", content: saved, draft: null },
+  ])
+})
+test("a deleted note that a tab still has open keeps its words there, and they count", async () => {
+  const { disk, held, locks, note, type } = await world(),
+    { key } = await type(" Mine.", "live")
+  held.push(lockName(key))
+  const { device, project, now } = await projectWith(note.scope)
+  expect(await keepDeleted(device, project, [], disk, locks)).toBe(false)
+  expect(await now()).toEqual([])
+  expect(await deletedNotes(project, [], disk)).toEqual([{ path: "notes/plan.md", content: mine }])
+})
+test("a deleted note without anything of this person's is forgotten, and a passage that waited for their choice is kept", async () => {
+  const { disk, locks, note, type } = await world(),
+    { session } = await type(" Mine.", "manual-live")
+  await session.discard()
+  const { device, project, now } = await projectWith(note.scope)
+  expect(await deletedNotes(project, [], disk)).toEqual([])
+  await keepDeleted(device, project, [], disk, locks)
+  expect(await now()).toEqual([])
+  expect((await disk.journals()).all).toEqual([])
+  const { session: other } = await type("", "live")
+  other.kept = [{ from: 13, to: 17, base: "Two.", mine: "My second.", theirs: "Two.", before: "One.\n\n", after: "\n" }]
+  await other.setMode("live")
+  await keepDeleted(device, project, [], disk, locks)
+  expect(await now()).toEqual([{ path: "notes/plan.md", content: null, draft: "# Plan\n\nOne.\n\nTwo.\n\nMy second.\n" }])
+})
+test("a journal knows where its note was last, and one from before it did still gives its words a name", async () => {
+  const { db, disk, locks, note, type } = await world(),
+    { session, key } = await type(" Mine.", "manual-live")
+  db.saveFile("ada", null, { op: "move", path: db.path, base: db.version, to: "plans/moved.md" })
+  await session.pull()
+  const { project } = await projectWith(note.scope)
+  expect(await deletedNotes(project, [], disk)).toEqual([{ path: "plans/moved.md", content: mine }])
+  const journal = new LiveJournal(disk, key),
+    { edits, batch, path: _, ...document } = (await journal.load())!
+  void _
+  await journal.replace(document, edits, batch)
+  const { device, now } = await projectWith(note.scope)
+  await keepDeleted(device, project, [], disk, locks)
+  expect(await now()).toEqual([{ path: "Deleted note.md", content: null, draft: mine }])
 })
 test("for a copy, leaving and deleting, text that did not arrive counts whichever tab has it, and nothing is counted twice", async () => {
   const { disk, held, note, type } = await world()

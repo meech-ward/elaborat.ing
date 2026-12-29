@@ -3,22 +3,29 @@
  * project's files (`openText.ts`): private drafts, and text that did not reach
  * the server. Yjs loads only when there is some.
  */
-import { accountOf } from "@/features/project-storage/model"
+import { copyPath } from "@/features/project-storage/conflictCopies"
+import type { ProjectDatabase } from "@/features/project-storage/database"
+import { accountOf, type LocalFile, type LocalProject } from "@/features/project-storage/model"
 import { keepsNoText, type NewestText } from "@/features/project-storage/openText"
 import { liveKnown, rememberLive } from "./enabled"
 import { journalKey, journalName, liveDatabase, type LiveDatabase } from "./journal"
 import { openNotes } from "./openNotes"
+import { notesWithPassages } from "./passages"
 import type { OrdinaryFiles, WholeText } from "./recovery"
 
 type Left = Map<string, (saved: string) => NewestText>
 const known = new Map<string, { edits: string; left: Left }>()
+/** No live note here has text of the project. Passages that wait for a choice since live editing was switched off still count. */
+const hasNoJournal = (scope: string) => {
+  if (!notesWithPassages(scope).size) keepsNoText(scope)
+}
 
 export async function leftTexts(scope: string, db: LiveDatabase = liveDatabase(), locks: LockManager = navigator.locks): Promise<Left> {
   const { all, typed, edits } = await db.journals()
   const mine = (key: string) => journalName(key)?.scope === scope
   if (!typed.some(mine)) {
     known.delete(scope)
-    if (!all.some(mine)) keepsNoText(scope)
+    if (!all.some(mine)) hasNoJournal(scope)
     return new Map()
   }
   const held = new Set((await locks.query()).held?.map(({ name }) => name))
@@ -48,8 +55,45 @@ export async function leftTexts(scope: string, db: LiveDatabase = liveDatabase()
 
 /** The newest text of every note this device knows something of, for copying, leaving and deleting (`recovery.ts`). */
 export async function everyText(scope: string, fileId?: string, db: LiveDatabase = liveDatabase()): Promise<ReadonlyMap<string, WholeText>> {
-  if (!(await db.journals()).all.some((key) => journalName(key)?.scope === scope)) return new Map()
-  return (await import("./recovery")).wholeTexts(db, scope, fileId)
+  const passages = notesWithPassages(scope)
+  if (!passages.size && !(await db.journals()).all.some((key) => journalName(key)?.scope === scope)) return new Map()
+  return (await import("./recovery")).wholeTexts(db, scope, fileId, passages)
+}
+
+/** The journals of notes that the project does not have any more. */
+async function deleted(db: LiveDatabase, { partition, id, partial }: LocalProject, files: readonly LocalFile[]): Promise<string[]> {
+  // While not every file is listed here yet, one that is missing is not deleted.
+  if (partial && !partial.metadata) return []
+  const scope = JSON.stringify([partition, id]),
+    known = new Set(files.map(({ base }) => base?.id))
+  return (await db.journals()).all.filter((key) => {
+    const name = journalName(key)
+    return name?.scope === scope && !known.has(name.fileId)
+  })
+}
+/**
+ * What was typed in a live note that someone deleted elsewhere goes on as a
+ * file of its own that is not saved yet, as an unsaved draft of the ordinary
+ * editor does. True when the project's files may be others now.
+ */
+export async function keepDeleted(files: ProjectDatabase, project: LocalProject, listed: readonly LocalFile[], db: LiveDatabase = liveDatabase(), locks: LockManager = navigator.locks): Promise<boolean> {
+  const gone = await deleted(db, project, listed)
+  if (!gone.length) return false
+  const { keepDeleted } = await import("./recovery")
+  const keep = ({ path, content }: { path: string; content: string }) =>
+    files.transaction(project.partition, "readwrite", async (tx) => {
+      const there = await tx.getFile(project.id, path)
+      if (there && [there.content, there.draft?.content].includes(content)) return
+      const to = there ? await copyPath(tx, project.id, path, "my copy") : path
+      await tx.putFile({ partition: project.partition, projectId: project.id, localId: crypto.randomUUID(), path: to, base: null, content: null, batch: null, draft: { content, token: null }, conflict: null })
+    })
+  // Another tab may be at it: its files are listed then too.
+  return locks.request(`live-deleted:${project.id}`, () => keepDeleted(db, gone, keep, locks))
+}
+/** The same notes, which a tab can still have open, for whoever counts what is only on this device. */
+export async function deletedNotes(project: LocalProject, listed: readonly LocalFile[], db: LiveDatabase = liveDatabase()): Promise<{ path: string; content: string }[]> {
+  const gone = await deleted(db, project, listed)
+  return gone.length ? (await import("./recovery")).deletedNotes(db, gone) : []
 }
 
 /** How long an action that counts unsent text waits for what is on its way. */
@@ -90,7 +134,7 @@ export async function sendLeft(account: string, scopes: readonly string[], files
   const projectOf = (scope: string) => (JSON.parse(scope) as string[])[1]
   const { all, typed } = await db.journals()
   const held = (keys: string[], scope: string) => keys.some((key) => journalName(key)?.scope === scope)
-  for (const scope of scopes) if (!held(all, scope)) keepsNoText(scope)
+  for (const scope of scopes) if (!held(all, scope)) hasNoJournal(scope)
   const some = scopes.filter((scope) => held(typed, scope))
   if (!some.length) return []
   const [{ handOver, sendWaiting }, { SupabaseLiveRemote }, { accountClient, loadClient }] = await Promise.all([import("./recovery"), import("./remote"), import("@/lib/supabase/client")])

@@ -59,7 +59,8 @@ export function ChangesButton({ note, saves, open, setOpen, round = false }: Liv
                 <span className="hidden max-w-[260px] truncate @[900px]/header:inline">{long}</span>
               </>
             ) : (
-              <span className="font-mono tabular-nums">{kept.length}</span>
+              // Without live text there is no state beside it that says so.
+              <span className="font-mono tabular-nums">{kept.length}{!binding && " left out"}</span>
             )}
           </Button>
         ))}
