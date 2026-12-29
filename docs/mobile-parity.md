@@ -5,6 +5,12 @@ saved file on a phone and a desktop should see the same source, permissions,
 revision and available operations. The layout and input method can differ.
 Local projects and unsynced drafts belong to the device that holds them.
 
+## iOS review after build 5
+
+Use the [C6.3 implementation record](apple-c6.md) for the Swift development
+branch, including screen identifiers, acceptance evidence and outstanding
+device and service checks. Build 5 remains the distributed baseline.
+
 ## Why the iPhone app shares the workbench
 
 **Decision.** Build the iPhone and iPad shell in Swift. Continue supporting

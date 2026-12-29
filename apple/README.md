@@ -204,6 +204,14 @@ disposable guest project. The test creates a uniquely named note, selects
 text by touch, checks bold, undo and redo, rotates with the keyboard open
 and verifies the saved Markdown after a fresh launch.
 
+The [C6.3 implementation record](../docs/apple-c6.md) maps the development
+screens to their native and shared owners. On a disposable guest, include
+`testContinuousLibrary`, `testRenderedHistory`, `testEmbeddedDiagramDraft`,
+`testSavedVersions` and `testDrawingControls`. The history fixture supplies
+two synthetic revisions. The selected identifier must reach Compare and no
+restore action should appear in the list. Use a fresh guest for drawing
+tests so a draft from a previous failed test cannot change the initial scene.
+
 Run `testSourceKeyboardShortcuts` separately with a hardware keyboard on
 an iPad simulator. In a fresh disposable guest, the test creates a note,
 types one word and selects it with Command-A. It checks Command-B twice,
@@ -425,6 +433,10 @@ also terminate the app with a share in progress and verify cleanup on
 relaunch. Neither test chooses a recipient or sends data.
 
 ### Interrupted Source edits on upgrade
+
+Stop the other QA guest on this Mac before running the recovery script.
+Simulators share the host’s loopback interface. A second guest listening
+on port 48475 prevents the new one from starting.
 
 After building the simulator guest above, run `bun QA/test-legacy-draft.ts`
 from `apple`. Set `RECOVERY_DEVICE` and `RECOVERY_RUNTIME` to a compatible

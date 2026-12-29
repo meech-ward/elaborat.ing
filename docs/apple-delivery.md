@@ -5,6 +5,9 @@ It shares the web editors, account, permissions, document history and sync.
 The existing mobile client remains available for Android, older iOS builds
 and upgrade comparisons. Swift Lab is an isolated guest experiment.
 
+The [C6.3 implementation record](apple-c6.md) tracks the next iOS design
+pass separately from the delivered build below.
+
 ## Acceptance record
 
 The [mobile preview](https://mobile-preview.elaborat.ing) runs the editor
