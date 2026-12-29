@@ -161,26 +161,6 @@ export function AgentChangeRow({
           )}
         </p>
       )}
-      {children !== undefined && (
-        <Collapsible open={expanded} onOpenChange={(open) => onExpandedChange?.(open)} className="flex min-w-0 flex-col gap-2">
-          <CollapsibleTrigger
-            render={
-              <Button
-                variant="ghost"
-                size={touch ? "touch" : "xs"}
-                className={cn(
-                  "justify-start self-start px-1 text-muted-foreground hover:text-foreground [&[data-panel-open]>svg]:rotate-90 [&>svg]:transition-transform motion-reduce:[&>svg]:transition-none",
-                  touch ? "-ml-1 px-1.5" : "pointer-coarse:h-10",
-                )}
-              />
-            }
-          >
-            <ChevronRight aria-hidden="true" />
-            {expanded ? "Hide changes" : "Show changes"}
-          </CollapsibleTrigger>
-          <CollapsibleContent className="flex min-w-0 flex-col gap-2">{children}</CollapsibleContent>
-        </Collapsible>
-      )}
       {(onOpen || onRevert) && (
         <div className="flex flex-wrap items-center gap-2">
           {onOpen && (
@@ -213,6 +193,27 @@ export function AgentChangeRow({
           {status && <FilePen aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />}
           {status}
         </p>
+      )}
+      {/* The comparison may load mid-click. Keep the actions above it. */}
+      {children !== undefined && (
+        <Collapsible open={expanded} onOpenChange={(open) => onExpandedChange?.(open)} className="flex min-w-0 flex-col gap-2">
+          <CollapsibleTrigger
+            render={
+              <Button
+                variant="ghost"
+                size={touch ? "touch" : "xs"}
+                className={cn(
+                  "justify-start self-start px-1 text-muted-foreground hover:text-foreground [&[data-panel-open]>svg]:rotate-90 [&>svg]:transition-transform motion-reduce:[&>svg]:transition-none",
+                  touch ? "-ml-1 px-1.5" : "pointer-coarse:h-10",
+                )}
+              />
+            }
+          >
+            <ChevronRight aria-hidden="true" />
+            {expanded ? "Hide changes" : "Show changes"}
+          </CollapsibleTrigger>
+          <CollapsibleContent className="flex min-w-0 flex-col gap-2">{children}</CollapsibleContent>
+        </Collapsible>
       )}
     </article>
   )

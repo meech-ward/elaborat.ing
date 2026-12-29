@@ -506,7 +506,9 @@ export class LiveSession {
    * call sends just that.
    */
   send(save = false): Promise<boolean> {
-    if (!save || this.mode === "live") return this.inTurn(() => this.deliver())
+    // A background send can wait behind Save in the queue. Recheck here:
+    // counting an empty send as another delivery schedules a second version.
+    if (!save || this.mode === "live") return this.inTurn(() => !save && !this.sending ? Promise.resolve(false) : this.deliver())
     this.approve()
     return this.inTurn(async () => {
       await this.written()
@@ -534,6 +536,7 @@ export class LiveSession {
     }
     // What was wrong with this device's own edits is not answered by reading.
     if (!this.unfit) this.stopped = null
+    const previousPath = this.path
     this.canEdit = read.can_edit
     this.path = read.path
     // Without a room, a version saved elsewhere starts one: that is how it gets here.
@@ -550,6 +553,12 @@ export class LiveSession {
       this.incoming = this.mode === "manual"
       return
     }
+    // A focus refresh can finish in the middle of a private edit. It still
+    // updates access above, but an unchanged room needs no new journal entry.
+    if (!accept && this.stored && !this.whole && !this.ahead && !this.holding && !this.incoming &&
+      previousPath === this.path && session === room.session_id && sequence === room.sequence &&
+      this.known.saved_version === room.saved_version && this.known.saved_sequence === room.saved_sequence &&
+      !room.snapshot && !room.operations.length) return
     if (room.snapshot) {
       Y.applyUpdate(this.server, decodeBytes(room.snapshot), LIVE_REMOTE)
       const operations = room.operations.filter((operation) => !operation.update && operation.sequence > sequence)

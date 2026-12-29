@@ -148,10 +148,16 @@ test("the list comes without contents: a change's diff loads when it is shown", 
   await expect(newest.locator(".editor.modified")).toContainText("by Thursday")
   expect(fetched()).toEqual([3])
 
+  const openOffset = () => older.evaluate(article => {
+    const open = [...article.querySelectorAll("button")].find(button => button.textContent.trim() === "Open")!
+    return open.getBoundingClientRect().top - article.getBoundingClientRect().top
+  })
+  const before = await openOffset()
   await older.getByRole("button", { name: "Show changes" }).click()
   await expect(older.locator(".editor.original")).toContainText("Ship the comments panel first.")
   await expect(older.locator(".editor.modified")).toContainText("by Friday")
   expect(fetched()).toEqual([3, 2])
+  expect(await openOffset()).toBe(before)
 })
 
 test("a comment's version link opens the change, and Open shows the file", async ({ page }) => {

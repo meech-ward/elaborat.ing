@@ -1000,6 +1000,14 @@ test("a narrow private draft keeps its save menu and regains its tab after chang
   await expect(menu(page).getByRole("menuitemradio", { name: "Save by hand", exact: true })).toBeVisible()
   await page.keyboard.press("Escape")
   await expect(menu(page)).toHaveCount(0)
+  // Holding the press while the panel closes moves the button out from
+  // under the mouse. Releasing at the same spot must leave the menu open.
+  await openChanges(page)
+  await expect(panel(page)).toBeVisible()
+  await state(page).click({ delay: 250 })
+  await expect(menu(page).getByRole("menuitemradio", { name: "Save by hand", exact: true })).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(menu(page)).toHaveCount(0)
   // Opening another live control closes the panel. Reopen and close
   // the panel itself to cover the change in available tab width.
   await expect(panel(page)).toHaveCount(0)
