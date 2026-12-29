@@ -1,5 +1,5 @@
 import { CircleAlert } from "lucide-react"
-import { useId, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from "react"
+import { useId, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { useAskBeforeLeaving } from "@/lib/useAskBeforeLeaving"
@@ -8,6 +8,11 @@ import { ButtonShortcut } from "./ButtonShortcut"
 import { useCommentsSize, type CommentsSize } from "./commentTypes"
 import { COMMENT_MAX_LENGTH, commentLength } from "./commentText"
 import { isApplePlatform } from "./shortcuts"
+
+export type DraftPosition = {
+  initial?: [number, number, HTMLTextAreaElement["selectionDirection"]]
+  remember: (input: HTMLTextAreaElement) => void
+}
 
 const numbers = new Intl.NumberFormat("en")
 
@@ -38,6 +43,7 @@ export function CommentComposer({
   value: controlled,
   onValueChange,
   defaultValue = "",
+  position,
   onSubmit,
   onCancel,
   disabledReason,
@@ -58,6 +64,7 @@ export function CommentComposer({
   value?: string
   onValueChange?: (value: string) => void
   defaultValue?: string
+  position?: DraftPosition
   onSubmit: (body: string) => void | Promise<unknown>
   /** Shows Cancel, and Escape in the field calls it. */
   onCancel?: () => void
@@ -92,6 +99,11 @@ export function CommentComposer({
   const shortcut = sendShortcut(isApplePlatform())
   // The first focus of a composer that opens focused puts the caret after
   // any text it starts with (an edit), not before it.
+  const input = useRef<HTMLTextAreaElement>(null)
+  const [initialSelection] = useState(position?.initial)
+  useLayoutEffect(() => {
+    if (initialSelection) input.current?.setSelectionRange(...initialSelection)
+  }, [initialSelection])
   const placed = useRef(false)
   const onFocus = (event: FocusEvent<HTMLTextAreaElement>) => {
     if (!autoFocus || placed.current) return
@@ -110,7 +122,7 @@ export function CommentComposer({
     setFailed(null)
     try {
       await onSubmit(value.trim())
-      setValue("")
+      if (input.current) setValue("")
     } catch (failure) {
       setFailed(failure instanceof Error && failure.message ? failure.message : "Could not send. Try again.")
     } finally {
@@ -137,7 +149,13 @@ export function CommentComposer({
         aria-label={label}
         placeholder={placeholder}
         value={value}
-        onChange={(event) => setValue(event.target.value)}
+        ref={input}
+        onChange={(event) => {
+          setValue(event.target.value)
+          position?.remember(event.currentTarget)
+        }}
+        onSelect={(event) => position?.remember(event.currentTarget)}
+        onBlur={(event) => position?.remember(event.currentTarget)}
         readOnly={pending}
         onKeyDown={onKeyDown}
         onFocus={onFocus}

@@ -17,7 +17,24 @@ export class CommentSubmissions {
   formKey(request: CommentRequest): string { return this.slot(request).key }
 
   readDraft(target: Target): string { return this.slot(target).draft }
-  writeDraft(target: Target, text: string): void { this.slot(target).draft = text }
+  writeDraft(target: Target, text: string): void {
+    const slot = this.slot(target)
+    if (slot.pending && slot.pending.body !== text.trim()) slot.pending = null
+    slot.draft = text
+    if (!text) slot.selection = undefined
+  }
+
+  position(target: Target) {
+    const slot = this.slot(target)
+    return {
+      initial: slot.selection,
+      remember(input: HTMLTextAreaElement) {
+        if (slot.draft && slot.draft === input.value) {
+          slot.selection = [input.selectionStart, input.selectionEnd, input.selectionDirection]
+        }
+      },
+    }
+  }
 
   begin(target: Target, body: string, askAgent = false): Submission {
     const slot = this.slot(target)
@@ -33,10 +50,11 @@ export class CommentSubmissions {
     if (!slot.pending && expected) return false
     slot.pending = null
     slot.draft = ""
+    slot.selection = undefined
     return true
   }
 }
 
 type Target = CommentRequest | string
-type Slot = { key: string; pending: Submission | null; draft: string }
+type Slot = { key: string; pending: Submission | null; draft: string; selection?: [number, number, HTMLTextAreaElement["selectionDirection"]] }
 export type Submission = { id: string; body: string; askAgent: boolean }

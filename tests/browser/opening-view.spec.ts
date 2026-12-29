@@ -283,6 +283,30 @@ test("a tall drawing opened from a note shows all of it, and Fit width fills the
   await expect.poll(inside).toBe(true)
 })
 
+test.describe("canvas save state", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
+
+  test("File actions shows the canvas save state, including unsaved edits", async ({ page }) => {
+    await openFile(page, { "plan.excalidraw": drawing(1000, 800) }, "plan.excalidraw")
+    await expect.poll(() => wholeDrawingShows(page), { timeout: 30_000 }).toBe(true)
+    const actions = page.getByRole("button", { name: "File actions" })
+    const menu = page.getByRole("menu", { name: "File actions" })
+    await actions.click()
+    await expect(menu.getByRole("status")).toHaveText("Synced")
+    await page.keyboard.press("Escape")
+    await expect(menu).toBeHidden()
+    await page.mouse.click(195, 420)
+    await page.keyboard.press("2")
+    await page.mouse.move(130, 330)
+    await page.mouse.down()
+    await page.mouse.move(210, 430, { steps: 8 })
+    await page.mouse.up()
+    await expect(page.getByRole("button", { name: "Save, unsaved changes", exact: true })).toBeVisible()
+    await actions.click()
+    await expect(menu.getByRole("status")).toHaveText("Unsaved")
+  })
+})
+
 test.describe("on a phone", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
 
