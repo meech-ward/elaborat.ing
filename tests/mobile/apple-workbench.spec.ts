@@ -10,7 +10,9 @@ import { phoneBackend, phoneOrigin } from "./httpsWorkbench.ts"
 
 const bridge = readFileSync(new URL("../../apple/App/Workspace.js", import.meta.url), "utf8")
 
-async function install(page: Page, origin = phoneOrigin) {
+async function install(page: Page, origin = phoneOrigin, nativeCanvas = true) {
+  // Older clients still rely on the web tool palette.
+  const script = nativeCanvas ? bridge : bridge.replace('nativeCanvas: "1", ', '')
   await page.addInitScript({ content: `
     if (window === top) {
       window.appleReports = {}
@@ -18,7 +20,7 @@ async function install(page: Page, origin = phoneOrigin) {
         window.appleReports[event] = data
         if (event === "route") window.appleReports.visit = {path, from}
       } }
-      ;(function(webkit) { ${bridge.replace("__WORKSPACE_ORIGIN__", origin)} })({ messageHandlers: { workspace: receiver, linkPreview: window.linkPreview } })
+      ;(function(webkit) { ${script.replace("__WORKSPACE_ORIGIN__", origin)} })({ messageHandlers: { workspace: receiver, linkPreview: window.linkPreview } })
     }
   ` })
 }
@@ -149,7 +151,7 @@ test("only an in-note link asks Swift to retain the previous editor", async ({ p
   expect(await captured()).toEqual([start.pathname, start.pathname])
 })
 
-test("returning from an email link keeps the open guest draft local until Save", async ({ page }) => {
+test("a Swift email link waits for explicit guest transfer and keeps the draft local until Save", async ({ page }) => {
   const fake = await fakeSupabase(page, { origin: phoneBackend })
   await install(page)
   const guest = "6c0ca1a0-0000-4000-8000-000000000001"
@@ -175,6 +177,12 @@ test("returning from an email link keeps the open guest draft local until Save",
   link.hash = new URLSearchParams({ token_hash: emailTokenHash, type: "email" }).toString()
   await send(page, "navigate", { action: "open", url: link.href })
 
+  const library = () => report(page, "library-state")
+  await expect.poll(library).toMatchObject({ kind: "account", profile: person.id, rows: [] })
+  await quiet(fake)
+  expect(fake.server.projects.size).toBe(0)
+  const { scope } = await library() as { scope: string }
+  expect(await send(page, "library", { scope, id: crypto.randomUUID(), action: "import-local" })).toMatchObject({ ok: true })
   await expect(page).toHaveURL(url => url.pathname.startsWith("/projects/") && !url.pathname.includes(guest))
   const id = new URL(page.url()).pathname.split("/")[2]
   await expect.poll(() => fake.server.projects.get(id)?.title).toBe("Local project")
@@ -255,7 +263,7 @@ test("the Swift Projects counts follow recovery of local changes and an accepted
 })
 
 test("signing out clears the Swift Projects list and rejects an old project selection", async ({ page }) => {
-  const fake = await fakeSupabase(page, { origin: phoneBackend })
+  const fake = await fakeSupabase(page, { origin: phoneBackend, providers: { github: true } })
   const id = crypto.randomUUID()
   await fake.server.remote(person.id).createProject(id, "Field notes")
   await install(page)
@@ -270,7 +278,8 @@ test("signing out clears the Swift Projects list and rejects an old project sele
   const { scope } = await library() as { scope: string }
   await account.tap()
   await page.getByRole("menuitem", { name: "Sign out" }).tap()
-  const guest = { kind: "guest", rows: [], invitations: 0, deleted: 0 }
+  // Wait for the provider lookup as well as guest state before reloading.
+  const guest = { kind: "guest", rows: [], invitations: 0, deleted: 0, methods: { providers: ["github"] } }
   await expect.poll(library).toMatchObject(guest)
   const stale = { scope, id: crypto.randomUUID(), action: "open", projectId: id }
   expect(await send(page, "library", stale)).toMatchObject({ ok: false })
@@ -616,7 +625,11 @@ test("document controls leave text clear in a narrow window and use side gutters
   await send(page, "editor", { scope: (await header() as { scope: string }).scope, id: "view:source" })
   const source = page.locator(".touch-source .cm-scroller:visible")
   await expect(source).toBeVisible()
-  await expect.poll(() => source.evaluate(el => el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(486)
+  // Code scrolls behind the native dock. Only the end of the document
+  // reserves space for it, so there is no opaque strip under the scroller.
+  await expect.poll(() => source.evaluate(el => el.getBoundingClientRect().bottom)).toBeGreaterThan(530)
+  await source.evaluate(el => { el.scrollTop = el.scrollHeight })
+  await expect.poll(() => source.locator(".cm-line").last().evaluate(el => el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(480)
   await page.setViewportSize({ width: 956, height: 440 })
   await layout(956, 440, false)
   await expect.poll(() => source.evaluate(el => el.getBoundingClientRect().bottom)).toBeGreaterThan(420)
@@ -782,8 +795,8 @@ test("a short Source note keeps its line numbers aligned across insets and Dynam
 const poses = [
   { width: 951, height: 669, pane: { x: 0, y: 0, width: 475, height: 669 }, division: { x: 475, y: 0, width: 16, height: 669 } },
   { width: 951, height: 669, pane: { x: 476, y: 0, width: 475, height: 669 }, division: { x: 460, y: 0, width: 16, height: 669 } },
-  { width: 669, height: 951, gutter: 64, pane: { x: 0, y: 0, width: 669, height: 475 }, division: { x: 0, y: 475, width: 669, height: 16 } },
-  { width: 669, height: 951, gutter: 64, pane: { x: 0, y: 476, width: 669, height: 475 }, division: { x: 0, y: 460, width: 669, height: 16 } },
+  { width: 669, height: 951, gutter: 72, pane: { x: 0, y: 0, width: 669, height: 475 }, division: { x: 0, y: 475, width: 669, height: 16 } },
+  { width: 669, height: 951, gutter: 72, pane: { x: 0, y: 476, width: 669, height: 475 }, division: { x: 0, y: 460, width: 669, height: 16 } },
   { width: 669, height: 951, pane: { x: 0, y: 0, width: 669, height: 951 } },
   { width: 951, height: 669, pane: { x: 0, y: 0, width: 951, height: 669 } },
 ]
@@ -795,9 +808,31 @@ async function setPose(page: Page, { width, height, division }: typeof poses[num
     regions: division ? [{ kind: "division", ...division }] : [] })
 }
 
-test("Swift layout keeps drawing tools on the same side of a fold as their trigger", async ({ page }) => {
+test("Swift owns the palette and only the active drawing accepts its tool commands", async ({ page }) => {
   await fakeSupabase(page, { origin: phoneBackend })
   await install(page)
+  const path = "/projects/6c0ca1a0-0000-4000-8000-000000000001/sketch.excalidraw"
+  await page.goto(phoneOrigin + path)
+  const palette = () => report(page, "canvas-tools")
+  await expect.poll(palette, { timeout: 35_000 }).toMatchObject({ editable: true, tool: "hand" })
+  await expect(page.getByRole("button", { name: "More tools", exact: true })).toHaveCount(0)
+  const { scope } = await palette() as { scope: string }
+  await send(page, "canvas-tool", { scope, path, id: "rectangle" })
+  await expect.poll(palette).toMatchObject({ scope, tool: "rectangle" })
+  await send(page, "canvas-tool", { scope: crypto.randomUUID(), path, id: "ellipse" })
+  await send(page, "canvas-tool", { scope, path: "/other", id: "ellipse" })
+  for (const pose of poses) {
+    await setPose(page, pose)
+    await expect.poll(() => page.locator("[data-canvas-stage]").boundingBox()).toEqual(pose.pane)
+    expect(await palette()).toMatchObject({ scope, tool: "rectangle" })
+  }
+  await send(page, "canvas-tool", { scope, path, id: "hand" })
+  await expect.poll(palette).toMatchObject({ scope, tool: "hand" })
+})
+
+test("the fallback palette keeps drawing tools on the same side of a fold as their trigger", async ({ page }) => {
+  await fakeSupabase(page, { origin: phoneBackend })
+  await install(page, phoneOrigin, false)
   await page.goto(phoneOrigin + "/projects/6c0ca1a0-0000-4000-8000-000000000001/sketch.excalidraw")
   const tools = page.getByRole("button", { name: "More tools", exact: true })
   const menu = page.getByRole("menu")
@@ -882,7 +917,7 @@ test("the drawing tools menu clears the native bar in both orientations", async 
   const content = JSON.stringify({ type: "excalidraw", version: 2, elements: [], files: {}, appState: {} })
   await remote.saveFiles(id, crypto.randomUUID(), [{ op: "put", path: "sketch.excalidraw", content }])
   await signedIn(page)
-  await install(page)
+  await install(page, phoneOrigin, false)
   await page.goto(phoneOrigin + "/projects/" + id + "/sketch.excalidraw")
   const tools = page.getByRole("button", { name: "More tools", exact: true })
   await expect(tools).toBeVisible({ timeout: 35_000 })

@@ -377,11 +377,6 @@ html[data-native-surface="1"] .wb-app[data-compact="true"] { padding: 0; }
 /* In phone landscape the WebKit accessory can occupy another row above
    the keyboard. Leave a complete line visible between the two bars. */
 @media (orientation: landscape) and (max-height: 500px) {
-  /* The keyboard actions have moved to the navigation bar. Keep the
-     entire remaining height available to the current line. */
-  html[data-native-library="1"] .wb-app[data-rendered-keyboard] {
-    --keyboard-controls: 0px !important;
-  }
   html[data-native-library="1"] .touch-source[data-editing="true"] {
     --source-top-inset: calc(var(--native-top, 0px) + 4px) !important;
   }
@@ -443,8 +438,9 @@ html[data-native-edge-controls="1"] .wb-app[data-compact="true"][data-rendered-k
   padding-bottom: var(--keyboard-controls, 0px);
 }
 
-/* Match WorkspaceEdgeControls. Each 48-point target starts at the
-   safe inset or 16 points from the pane edge, whichever is larger. */
+/* Use the native pane dimensions. A keyboard can make the remaining
+   web viewport wider than it is tall even on a portrait phone.
+   The older host uses a 48-point target and a 16-point margin. */
 html[data-native-edge-controls="1"] .wb-app[data-compact="true"][data-side-controls]:not([data-focus="true"]) {
   --control-margin: 16px;
   --control-gutter: 48px;
