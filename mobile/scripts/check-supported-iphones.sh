@@ -34,6 +34,10 @@ while IFS= read -r revision; do
     git -C "$release_dir" apply --unidiff-zero "$root/mobile/compat/0.2-canvas-fit-menu.patch"
     # A full reload can abort mocked responses after first paint. Wait for the list and search.
     git -C "$release_dir" apply --unidiff-zero "$root/mobile/compat/0.2-projects-ready.patch"
+  elif [[ "$revision" == 7f515ccbf6ff3a4e7614ea80d0f8fd94c007fc30 ]]; then
+    # Build 6 shipped with explicit guest transfer and the native palette.
+    # Use the matching journeys from its preview release. Keep the archived bridge.
+    git diff "$revision" 9521eb031130376cb1fe6741afaaa331a60cc330 -- tests/mobile/apple-workbench.spec.ts | git -C "$release_dir" apply
   fi
   cp -R dist "$release_dir/dist"
   if [[ -d dist-sandbox ]]; then cp -R dist-sandbox "$release_dir/dist-sandbox"; fi

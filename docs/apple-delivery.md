@@ -5,13 +5,63 @@ It shares the web editors, account, permissions, document history and sync.
 The existing mobile client remains available for Android, older iOS builds
 and upgrade comparisons. Swift Lab is an isolated guest experiment.
 
-The [C6.3 implementation record](apple-c6.md) tracks the next iOS design
-pass separately from the delivered build below.
+See the [C6.3 implementation record](apple-c6.md) for the screen-by-screen
+review and the [web handoff](web-handoff.md) for integration with main.
 
-## Acceptance record
+## Swift build 6 for internal testing
 
-The [mobile preview](https://mobile-preview.elaborat.ing) runs the editor
-from `81075c9e`. The [Swift candidate](#returning-from-a-filtered-folder)
+On 29 December 2026 UTC, Xcode uploaded 0.3.0 (6) for **internal TestFlight
+only**. App Store Connect confirmed **Testing** for the existing internal
+group. The build's What to Test instructions were saved. That confirms
+availability. The checks below used a simulator for the installed upgrade.
+
+| Component | Released source or result |
+| --- | --- |
+| Swift host and bundled bridge | `7f515ccbf6ff3a4e7614ea80d0f8fd94c007fc30`, Xcode 27.3, `ing.elaborat.mobile` |
+| [Mobile preview](https://mobile-preview.elaborat.ing) | `8ac31916b07445f685bf37f22a8ae387a0ca8d4b`, worker version `fa4e5d5d-47cd-4ea4-bcf0-0711e079720e` |
+| Previous preview | `81075c9e`, worker version `b5b33c20-d904-496d-b78a-d66de104538b` |
+| Archive, exported IPA and symbols | Matching arm64 UUID `5A0E7E11-1D5A-3778-9C9B-D4F336374405`. Signatures, provisioning, entitlements, origin, version and bridge verified. |
+
+Only the mobile preview changed. Production web, the database and external
+distribution were untouched. Older clients also use this origin. Recheck
+the supported builds before changing it again. Rolling the editor back
+would leave build 6 using older capabilities.
+
+### What passed
+
+- After propagation, 239 of 239 hosted checks matched the staged release.
+  Both origins and Apple's CDN served the expected association files.
+  A previous-cache upgrade preserved a local edit through save and offline
+  reload in two browser runs.
+- All 216 mobile browser tests passed across Chromium and WebKit. WebKit
+  compatibility runs passed for builds 1, 3, 4, 5 and 6 (22, 41, 41, 74
+  and 77 checks respectively). Build 6 uses the shipped controller with
+  the test updates through `9521eb03`. The updates exercise explicit transfer,
+  the native drawing palette and the last wrapped line of a long note.
+  The targeted Chromium and Firefox desktop run passed 80 checks.
+- Seven native checks passed on an iOS 27.3 iPhone 18 Pro Max simulator.
+  The [upgrade procedure](../apple/README.md) installed Release build 6
+  over Release build 5 without erasing storage, across the preview change.
+  The unsaved Markdown survived termination, reopened with Save available
+  and rendered the expected link after saving and relaunching. The clean
+  welcome screen offered passkey and email entry. Tests also covered
+  drawing tools and recovery after a refused sign-in link. One attempt
+  opened Safari during association setup. The interrupted-edit and routing
+  checks both passed on the same installation after the association loaded.
+
+### Still to verify on devices
+
+Use the [remaining release checks](#remaining-release-checks) with build 5
+as the starting installation for the 5 to 6 path. Keep the separate 4 to
+Swift path where a build 4 installation still exists. Verify an actual
+TestFlight update with pending local and account edits, a real passkey,
+a fresh email link and OAuth, two-account sync and access revocation.
+Retest physical keyboard shortcuts on iPad, assistive input and real Duo
+postures. [C6.3](apple-c6.md) records the exact screen and service limits.
+
+## Build 5 acceptance history
+
+Build 5 was tested with the editor from `81075c9e`. The [Swift candidate](#returning-from-a-filtered-folder)
 includes [clearing project search](#clearing-project-search),
 [long comments on iPhone](#rendering-a-long-comment-on-iphone),
 [comment draft recovery](#comment-drafts-when-posting-is-unavailable),
@@ -36,7 +86,7 @@ support, the [Source tap fix](#source-taps-during-menu-changes) and
 The [guest update check](#updating-a-guest-workspace-and-reopening-it-offline)
 covers the web cache.
 [Swift 0.3.0 (5)](#swift-build-5-for-internal-testing) from `66b01716`
-is available in internal TestFlight. The upgrade starts on React Native 0.2.0 (4).
+was released to internal TestFlight. The upgrade starts on React Native 0.2.0 (4).
 Build 5 includes [named actions on short toolbars](#named-actions-on-short-toolbars).
 The [remaining checks](#remaining-release-checks) distinguish a simulator
 upgrade from the distributed app.

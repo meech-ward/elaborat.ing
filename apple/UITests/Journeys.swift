@@ -76,6 +76,24 @@ final class Journeys: XCTestCase {
       XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30), "Check the app identity and site association.")
     }
 
+    // The hosted preview enables passkeys. Check the Swift welcome page
+    // after its asynchronous settings lookup, without starting a login.
+    func testHostedWelcome() {
+      continueAfterFailure = false
+      XCUIDevice.shared.orientation = .portrait
+      app.terminate()
+      app.launch()
+      XCTAssertTrue(target("Work on this device only").waitForExistence(timeout: 35))
+      XCTAssertTrue(app.buttons["Sign in with a passkey"].waitForExistence(timeout: 30))
+      capture("hosted-welcome")
+      app.buttons["Continue with email"].tap()
+      XCTAssertTrue(app.textFields["Email address"].waitForExistence(timeout: 10))
+      XCTAssertFalse(app.buttons["Send link"].isEnabled)
+      capture("hosted-email")
+      app.buttons["Back"].tap()
+      XCTAssertTrue(app.buttons["Sign in with a passkey"].waitForExistence(timeout: 10))
+    }
+
     func testUniversalLinks() throws {
       continueAfterFailure = false
       let error = "#error=access_denied&error_code=otp_expired&error_description=Example+expired+link"
@@ -156,6 +174,56 @@ final class Journeys: XCTestCase {
       XCTAssertTrue(target("Itinerary").waitForExistence(timeout: 12))
       XCTAssertFalse(save.exists)
       capture("saved-after-sign-in")
+    }
+  #endif
+
+  #if targetEnvironment(simulator) && !GUEST_FIXTURE && BUILD_5_UPGRADE
+    // Run the two halves on one disposable simulator. Install the new binary
+    // over the old one between tests, retaining WebKit's local data store.
+    private var upgradeDraft: String { "Seaside" }
+
+    func testPrepareBuildFiveDraft() {
+      continueAfterFailure = false
+      XCUIDevice.shared.orientation = .portrait
+      app.launch()
+      let guest = target("Start writing")
+      XCTAssertTrue(guest.waitForExistence(timeout: 35))
+      guest.tap()
+      let add = app.buttons["Add to project"]
+      XCTAssertTrue(add.wait(for: \.isEnabled, toEqual: true, timeout: 25))
+      add.tap()
+      app.buttons["New note"].tap()
+      app.alerts.textFields.firstMatch.typeText(upgradeDraft)
+      app.alerts.buttons["Create"].tap()
+      XCTAssertTrue(app.buttons["File actions"].waitForExistence(timeout: 15))
+      choose("Source")
+      XCTAssertTrue(target("Source text").waitForExistence(timeout: 12))
+      app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.26)).tap()
+      _ = softwareKeyboard()
+      app.typeText("[Itinerary](welcome.mdx)")
+      XCTAssertTrue(documentStatus("Unsaved").waitForExistence(timeout: 10))
+      capture("five-unsaved")
+      app.terminate()
+    }
+
+    func testRecoverBuildFiveDraft() {
+      enter()
+      let name = upgradeDraft + ".mdx"
+      open(name)
+      XCTAssertTrue(documentStatus("Unsaved").waitForExistence(timeout: 15))
+      choose("Source")
+      let line = target("Source text").staticTexts["[Itinerary](welcome.mdx)"].firstMatch
+      XCTAssertTrue(line.waitForExistence(timeout: 12))
+      capture("six-unsaved")
+      app.buttons["Save"].tap()
+      XCTAssertTrue(documentStatus("Saved locally").waitForExistence(timeout: 12))
+      app.terminate()
+      enter()
+      open(name)
+      choose("Rendered")
+      XCTAssertTrue(target("Itinerary").waitForExistence(timeout: 12))
+      XCTAssertFalse(app.buttons["Save"].exists)
+      capture("six-saved")
     }
   #endif
 

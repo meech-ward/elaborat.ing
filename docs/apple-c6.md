@@ -1,7 +1,8 @@
 # C6.3 on iPhone and iPad
 
-This is the implementation record for the Swift host after TestFlight 0.3.0 (5).
-The distributed build and its editor have not been updated by this work.
+This record covers Swift 0.3.0 (6) and its hosted editor. See the
+[internal TestFlight upload and checks](apple-delivery.md#swift-build-6-for-internal-testing)
+for the source revisions and the scope of the upgrade test.
 The development branch is `codex/c6-ios`. Read this together with
 [Apple delivery](apple-delivery.md) and [shared behaviour](mobile-parity.md).
 
@@ -75,7 +76,7 @@ lifetime. Use the repository QA scripts and journeys in
   but no Command-A or Command-B reaching the editor in a failed run.
   Verify select, bold twice, italic, undo, redo and save on a physical
   keyboard. Software keyboard and touch formatting checks passed.
-- Before release, run the account matrix, check older-client compatibility,
-  then coordinate the mobile preview and the signed candidate. Verify an
-  upgrade over the distributed build with unsynced drafts before wider rollout.
-  Keep production hosting and TestFlight distribution as separate decisions.
+- The release run subsequently checked the updated preview against all
+  five supported iPhone bridges and preserved a build 5 simulator draft
+  across the build 6 install. Before wider rollout, repeat the upgrade
+  through TestFlight and finish the account and hardware checks above.

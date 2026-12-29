@@ -5,11 +5,12 @@ saved file on a phone and a desktop should see the same source, permissions,
 revision and available operations. The layout and input method can differ.
 Local projects and unsynced drafts belong to the device that holds them.
 
-## iOS review after build 5
+## iOS review for build 6
 
 Use the [C6.3 implementation record](apple-c6.md) for the Swift development
 branch, including screen identifiers, acceptance evidence and outstanding
-device and service checks. Build 5 remains the distributed baseline.
+device and service checks. See the [build 6 upload](apple-delivery.md#swift-build-6-for-internal-testing)
+and the [web integration handoff](web-handoff.md).
 
 ## Why the iPhone app shares the workbench
 
@@ -277,7 +278,9 @@ configuration and a registration and sign-in on a supported Android device.
    The two 0.2.0 TestFlight releases were build 3 at `6551049` and
    build 4 at `323a657`. Build 2 was a direct development installation.
    [Swift 0.3.0 (5)](apple-delivery.md#swift-build-5-for-internal-testing)
-   shipped to internal testers from `66b01716`. Its WebKit suite loads the
+   shipped to internal testers from `66b01716`. Build 6 was uploaded from
+   `7f515ccb`. Its compatibility run uses the test changes through
+   `9521eb03` with the original bridge. Each Swift WebKit suite loads the
    shipped `apple/App/Workspace.js` with a simulated native receiver. Test
    the signed app separately for the upgrade, system gestures and sign-in.
    The build 3 and 4 test copies open More tools to reach Fit after leaving

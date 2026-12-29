@@ -84,6 +84,21 @@ the note by link and verifies the exact unsaved Markdown. After Save and
 another restart it checks the rendered link and the absence of a pending
 save. Never put a real sign-in link in a test or its logs.
 
+On a fresh install, run `testHostedWelcome` with the same settings to
+check that the native passkey action appears after the hosted options load.
+It opens email entry and goes back without sending anything. An existing
+window can resume a document instead of presenting the welcome screen.
+
+For the build 5 upgrade, use one disposable simulator for both halves.
+Build the app at `66b01716` and the candidate separately in Release.
+Install build 5 with the normal application ID. Use the candidate UI test
+project and the command above with `DEBUG BUILD_5_UPGRADE` as its active
+conditions. Select only `testPrepareBuildFiveDraft` first. After the
+unsaved draft is captured, install the candidate directly over build 5.
+Keep the simulator, data container and workspace origin. Select only
+`testRecoverBuildFiveDraft` and verify that it saves and reopens the same
+Markdown. Run these tests before other journeys create sample notes.
+
 If Safari opens immediately after installation, allow iOS to fetch the
 site association and rerun just the test command. If Safari still opens,
 check the simulator's application identifier, its Associated Domains
