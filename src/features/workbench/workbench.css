@@ -391,9 +391,12 @@ html[data-native-chrome="1"] .wb-app[data-compact="true"][data-focus="true"],
   order: 1;
   overflow-x: auto;
 }
+/* The canvas reads its visible rectangle from this element. Keep it
+   measurable so entering Focus cannot move the scene or trigger Fit. */
+.wb-app[data-phone][data-focus="true"] [data-slot="canvas-controls"] { visibility: hidden; }
 .wb-app[data-reading-down] :is([data-slot="phone-header"], .wb-phone-focus),
 .wb-app[data-phone][data-focus="true"] :is(
-  [data-slot="canvas-controls"], [data-slot="canvas-comments"],
+  [data-slot="canvas-comments"],
   .layer-ui__wrapper, [aria-label="Source tools"], .rendered-comment-rail,
   input[type="file"], [data-slot="comment-marker"], [data-slot="selected-element-comment"]
 ) { display: none; }
