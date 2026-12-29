@@ -161,3 +161,23 @@ test.describe("small phone with unsaved text", () => {
     expect(focus.x + focus.width).toBeLessThanOrEqual(320)
   })
 })
+
+test.describe("compact keyboard navigation", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
+
+  test("Escape reveals the reading controls without moving the page or taking focus", async ({ page }) => {
+    await open(page)
+    const heading = preview(page).getByRole("heading", { name: "Reading" })
+    await expect(heading).toBeVisible()
+    await page.locator('iframe[title="Isolated document preview"]').hover()
+    await page.mouse.wheel(0, 1100)
+    const actions = button(page, "File actions")
+    await expect(actions).toBeHidden()
+    const top = await heading.evaluate(el => el.ownerDocument.defaultView!.scrollY)
+    expect(top).toBeGreaterThan(300)
+    await page.keyboard.press("Escape")
+    await expect(actions).toBeVisible()
+    await expect(actions).not.toBeFocused()
+    expect(await heading.evaluate(el => el.ownerDocument.defaultView!.scrollY)).toBe(top)
+  })
+})

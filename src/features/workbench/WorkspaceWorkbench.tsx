@@ -314,21 +314,24 @@ export function WorkspaceWorkbench({
     setReadingDown(!focus && action === "down");
   };
   useLayoutEffect(() => {
-    if (!phone || !focus) return;
+    if (!phone || (!focus && !readingDown)) return;
     const leave = (event: Event) => {
       event.preventDefault();
       setFocus(false);
     };
     const key = (event: KeyboardEvent) => {
-      if (event.key === "Escape") leave(event);
+      // A keyboard user can reach the view switch without scrolling away
+      // from a passage. Tab still moves focus by the normal browser order.
+      if (event.key === "Escape" && focus) leave(event);
+      else if (event.key === "Escape" || event.key === "Tab") setReadingDown(false);
     };
-    window.addEventListener("elaborating:back-from-focus", leave);
+    if (focus) window.addEventListener("elaborating:back-from-focus", leave);
     window.addEventListener("keydown", key);
     return () => {
       window.removeEventListener("elaborating:back-from-focus", leave);
       window.removeEventListener("keydown", key);
     };
-  }, [phone, focus]);
+  }, [phone, focus, readingDown]);
   useEffect(() => {
     const toggle = () => setFocus(value => !value);
     window.addEventListener("elaborating:toggle-focus:v1", toggle);
