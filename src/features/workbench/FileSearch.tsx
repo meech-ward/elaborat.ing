@@ -15,7 +15,9 @@ type Result = { query: string; hits: FileSearchHit[] } | { query: string; error:
  * with a snippet, take the place of the tree; choosing one opens it, and
  * Escape clears the field.
  */
-export function FileSearch({ search, unavailable = "Search needs a connection.", size = "default", onOpen, actions, children }: {
+export function FileSearch({ query, setQuery, search, unavailable = "Search needs a connection.", size = "default", onOpen, actions, children }: {
+  query: string;
+  setQuery: (value: string) => void;
   /** Finds files in this project by their text; null when there is no connection or no account. */
   search: ((query: string) => Promise<FileSearchHit[]>) | null;
   /** What the results say when there is no `search`. */
@@ -28,7 +30,6 @@ export function FileSearch({ search, unavailable = "Search needs a connection.",
   /** The tree, which the results replace while the field has text. */
   children: ReactNode;
 }) {
-  const [query, setQuery] = useState("");
   const [result, setResult] = useState<Result | null>(null);
   const trimmed = query.trim();
 
