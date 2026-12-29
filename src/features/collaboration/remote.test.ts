@@ -135,3 +135,19 @@ test("the versions in between come with everyone who wrote them, by the name the
   expect(await remote.texts([3, 4])).toEqual(new Map([[3, "Three"]]))
   expect(asked.at(-1)!.searchParams.get("version")).toBe("in.(3,4)")
 })
+
+test("only the project directory can fill in the names of unnamed peers", async () => {
+  const first = crypto.randomUUID(), other = crypto.randomUUID()
+  const peers = [first, other].map(actor_id => ({
+    actor_id, name: "Member", peer_id: crypto.randomUUID(), via_agent: false, agent_name: null,
+    editing: false, editing_until: "", expires_at: "",
+  }))
+  const client = createClient("http://127.0.0.1:54321", "key", {
+    global: { fetch: (async (input: RequestInfo | URL) => Response.json(String(input).endsWith("/list_members")
+      ? [{ user_id: first, name: "invited@example.test", email: "invited@example.test" }]
+      : peers)) as typeof globalThis.fetch },
+    auth: { persistSession: false, autoRefreshToken: false },
+  })
+  const remote = new SupabaseLiveRemote(client, "project", "file")
+  expect((await remote.presence("here")).map(({ name }) => name)).toEqual(["invited@example.test", "Member"])
+})

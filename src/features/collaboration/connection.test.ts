@@ -383,3 +383,30 @@ test("leaving sends and saves at once, and then nothing runs; offline the journa
   await pass(100)
   expect(db.room!.source).toContain("On a train.")
 })
+
+for (const mode of ["live", "manual"] as const) test(`a stalled ${mode} save reports the delay and finishes once`, async () => {
+  const { open, clock, pass } = await world()
+  const ada = await open("ada", "a", mode)
+  const send = ada.session.send.bind(ada.session)
+  const gate = Promise.withResolvers<void>()
+  let calls = 0
+  ada.session.send = async (chosen) => {
+    calls++
+    await gate.promise
+    return send(chosen)
+  }
+  await ada.type("Kept.")
+  const saving = mode === "manual" ? ada.connection.save() : null
+  try {
+    await clock.pass(4_000, async () => {})
+    expect(ada.status().connection).toBe("online")
+    await clock.pass(10_000, async () => {})
+    expect(ada.status()).toMatchObject({ connection: "waiting", pending: true, stored: true })
+  } finally {
+    gate.resolve()
+  }
+  await saving
+  await pass(30_000)
+  expect(calls).toBe(1)
+  expect(ada.status()).toMatchObject({ connection: "online", pending: false })
+})

@@ -94,6 +94,8 @@ function databaseCode(code: string, status: number): LiveCode | "network" {
 export class SupabaseLiveRemote implements LiveRemote, LiveServer, Versions<Writer> {
   private readonly changes = new Set<(signal: LiveSignal) => void>()
   private readonly peers = new Set<() => void>()
+  private namesUntil = 0
+  private names = new Map<string, string>()
   private channel: ReturnType<SupabaseClient["channel"]> | null = null
   constructor(
     private readonly client: SupabaseClient,
@@ -188,7 +190,17 @@ export class SupabaseLiveRemote implements LiveRemote, LiveServer, Versions<Writ
   }
   /** Who is here, and with `activity`, that this copy of the note is. */
   async presence(peer: string, activity?: "viewing" | "editing" | "left"): Promise<LivePeer[]> {
-    return Peers.parse(await (activity ? this.call("touch_live_note_presence", { peer_id: peer, activity }) : this.call("read_live_note_presence")))
+    const peers = Peers.parse(await (activity ? this.call("touch_live_note_presence", { peer_id: peer, activity }) : this.call("read_live_note_presence")))
+    if (activity === "left" || !peers.some((person) => person.name === "Member")) return peers
+    // Presence carries no addresses. Resolve only people in this project's
+    // own directory, and keep the generic label when that is unavailable.
+    if (Date.now() >= this.namesUntil) {
+      const { data } = await this.client.rpc("list_members", { project_id: this.projectId })
+      const members = Members.safeParse(data)
+      this.names = new Map(members.success ? members.data.map((m) => [m.user_id, m.name || "Member"]) : [])
+      this.namesUntil = Date.now() + 30_000
+    }
+    return peers.map((person) => person.name !== "Member" ? person : { ...person, name: this.names.get(person.actor_id) ?? person.name })
   }
   /** Signals arrive now. Without them, others' typing is seen only by asking. */
   get joined(): boolean {

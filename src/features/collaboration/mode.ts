@@ -66,6 +66,8 @@ export function rememberDefault(scope: string, fileId: string, mode: SyncMode | 
   } catch {
     // Said above.
   }
-  rememberMode(scope, fileId, now, storage)
+  // Promoting this note's choice to the default must not erase the
+  // choice itself. Another note may later turn off the default.
+  if (mode === null) rememberMode(scope, fileId, now, storage)
   for (const listener of [...listeners]) listener()
 }

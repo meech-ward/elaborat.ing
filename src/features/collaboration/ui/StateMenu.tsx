@@ -143,7 +143,7 @@ function StateMenu({ note, open, setOpen, trigger, align }: LiveControlProps & {
       }}>
         <DropdownMenuTrigger render={trigger} />
         <DropdownMenuContent align={align} aria-label="Saving and updates" className="w-[330px]">
-          <MenuBody note={note} binding={binding} shown={shown} mode={mode} choose={choose} change={change} discard={() => setAsking("discard")} show={() => { after.current = "changes" }} />
+          <MenuBody note={note} binding={binding} shown={shown} mode={mode} choose={choose} discard={() => setAsking("discard")} show={() => { after.current = "changes" }} />
         </DropdownMenuContent>
       </DropdownMenu>
       <Question
@@ -182,7 +182,6 @@ function MenuBody({
   shown,
   mode,
   choose,
-  change,
   discard,
   show,
 }: {
@@ -191,7 +190,6 @@ function MenuBody({
   shown: LiveShown
   mode: SyncMode
   choose: (mode: SyncMode) => void
-  change: (mode: SyncMode) => void
   discard: () => void
   show: () => void
 }) {
@@ -246,7 +244,6 @@ function MenuBody({
             onCheckedChange={(on) => {
               rememberDefault(scope, binding.fileId, on ? mode : null, mode)
               setUsual(on ? mode : "live")
-              if (on) change(mode)
             }}
           >
             Use for all notes

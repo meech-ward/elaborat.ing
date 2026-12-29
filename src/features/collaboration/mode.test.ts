@@ -77,3 +77,13 @@ test("a browser that keeps nothing, or has something else there, means Live", ()
   expect(rememberedMode(one, "note", broken)).toBe("live")
   expect(rememberedMode(one, "note", { getItem: () => "sometimes" })).toBe("live")
 })
+
+test("clearing the default in another note keeps this one's private mode", () => {
+  const kept = storage()
+  rememberMode(one, "first", "manual-live", kept)
+  rememberDefault(one, "first", "manual-live", "manual-live", kept)
+  rememberDefault(two, "second", null, "manual-live", kept)
+  expect(rememberedMode(one, "first", kept)).toBe("manual-live")
+  expect(rememberedMode(two, "second", kept)).toBe("manual-live")
+  expect(rememberedMode(one, "third", kept)).toBe("live")
+})

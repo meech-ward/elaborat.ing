@@ -83,6 +83,14 @@ export class LiveConnection {
   private failures = 0
   private running: Promise<void> | null = null
   private closed = false
+  /** A slow response must not start a second copy of the same write. */
+  private watchResponse() {
+    return this.clock.after(8_000, () => {
+      if (this.closed || this.connection === "offline") return
+      this.connection = "waiting"
+      this.publish()
+    })
+  }
 
   constructor(
     readonly session: LiveSession,
@@ -195,6 +203,7 @@ export class LiveConnection {
       const { news, wants } = this
       this.news = []
       this.wants = { send: false, version: false }
+      const answered = this.watchResponse()
       try {
         const refused = this.session.stopped
         // A signal can be the echo of what was sent meanwhile.
@@ -220,6 +229,8 @@ export class LiveConnection {
         this.publish()
         this.at("retry", code === "account-limit" ? RETRY_MAX : wait * (0.75 + this.clock.random() / 2), () => void this.run())
         return
+      } finally {
+        answered()
       }
     }
   }
@@ -248,6 +259,7 @@ export class LiveConnection {
    */
   async save(): Promise<number> {
     const sent = this.session.send(true)
+    const answered = this.watchResponse()
     this.publish()
     try {
       if (!(await sent)) throw new LiveRemoteError(this.session.stopped ?? "busy")
@@ -260,6 +272,7 @@ export class LiveConnection {
       this.ask({ send: true, version: true })
       throw error
     } finally {
+      answered()
       this.publish()
     }
   }
