@@ -167,3 +167,26 @@ test.describe("phone file list", () => {
     await expect.poll(async () => Math.abs((await entry.boundingBox())!.y - top)).toBeLessThan(3)
   })
 })
+
+test.describe("long project search", () => {
+  test.use({ viewport: { width: 390, height: 660 }, hasTouch: true })
+
+  test("a late project result reopens at the same scroll position after the search completes", async ({ page }) => {
+    const { notes } = await openSearch(page)
+    await page.goto(new URL(`projects/${notes}/note-01.md`, APP_URL).href)
+    const back = page.getByRole("button", { name: "Back to files and projects" })
+    await back.click()
+    const search = page.getByRole("searchbox", { name: "Search notes, drawings and diagrams" })
+    await search.fill("Entry")
+    const result = page.getByRole("region", { name: "Search results" }).getByRole("button", { name: /note-31.md/ })
+    await result.evaluate(el => el.scrollIntoView({ block: "center" }))
+    const top = (await result.boundingBox())!.y
+    expect(top).toBeLessThan(600)
+    await result.click()
+    await expect(page).toHaveURL(/note-31.md$/)
+    await back.click()
+    await expect(search).toHaveValue("Entry")
+    await expect(result).toBeAttached()
+    await expect.poll(async () => Math.abs((await result.boundingBox())!.y - top)).toBeLessThan(3)
+  })
+})

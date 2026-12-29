@@ -255,8 +255,26 @@ export function WorkspaceWorkbench({
   const filesTop = useRef(0);
   const rememberFiles = useCallback((node: HTMLElement | null) => {
     if (!node) return;
-    node.scrollTop = filesTop.current;
-    return () => { filesTop.current = node.scrollTop; };
+    const top = filesTop.current;
+    node.scrollTop = top;
+    // A reopened search has only its loading message until the results arrive.
+    // Try again when the list grows, unless the reader has already moved.
+    const observer = new ResizeObserver(() => {
+      node.scrollTop = top;
+      if (node.scrollTop >= top) observer.disconnect();
+    });
+    if (node.scrollTop < top && node.firstElementChild) observer.observe(node.firstElementChild);
+    const stop = () => observer.disconnect();
+    node.addEventListener("pointerdown", stop);
+    node.addEventListener("wheel", stop);
+    node.addEventListener("keydown", stop);
+    return () => {
+      stop();
+      node.removeEventListener("pointerdown", stop);
+      node.removeEventListener("wheel", stop);
+      node.removeEventListener("keydown", stop);
+      filesTop.current = node.scrollTop;
+    };
   }, []);
   const sidebar = narrow ? compactFiles : expandedSidebar;
   const setSidebar = narrow ? setCompactFiles : setExpandedSidebar;
