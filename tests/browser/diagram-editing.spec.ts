@@ -245,8 +245,10 @@ test("a mistake in D2 code is underlined where it is", async ({ page, appErrors 
   const code = page.locator(".view-line").filter({ hasText: /^two\s->/ })
   await expect(code).toBeVisible()
   await expect(page.locator(".squiggly-error").first()).toBeVisible()
-  const { line, mark } = await code.evaluate(element => {
-    const underline = element.closest(".monaco-editor")!.querySelector(".squiggly-error")!
+  const { line, mark } = await page.evaluate(() => {
+    const element = [...document.querySelectorAll(".view-line")].find(node => /^two\s->/.test(node.textContent ?? ""))
+    const underline = element?.closest(".monaco-editor")?.querySelector(".squiggly-error")
+    if (!element || !underline) throw new Error("Expected the D2 error on the line with the unfinished connection")
     return { line: element.getBoundingClientRect().toJSON(), mark: underline.getBoundingClientRect().toJSON() }
   })
   expect(line.height).toBeGreaterThan(0)
