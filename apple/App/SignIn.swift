@@ -119,9 +119,9 @@ struct SignIn: View {
       .frame(height: 122).accessibilityHidden(true)
     }
     VStack(spacing: 8) {
-      (Text("elaborat") + Text(".ing").foregroundColor(.teal))
-        .font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-      Text("Notes, drawings and diagrams in one workspace.").foregroundStyle(.secondary)
+      (Text("elaborat") + Text(".ing").foregroundColor(.accentColor))
+        .font(.largeTitle.bold()).accessibilityLabel("Elaborating").accessibilityAddTraits(.isHeader)
+      Text("Notes, drawings and diagrams in one workspace.").foregroundStyle(.primary.opacity(0.75))
     }
     .padding(.bottom, 8)
     let passkey = methods?.passkeys == true
@@ -143,23 +143,30 @@ struct SignIn: View {
         ViewThatFits(in: .horizontal) {
           HStack { providers(methods.providers) }.fixedSize(horizontal: true, vertical: false)
           VStack { providers(methods.providers) }
-        }.buttonStyle(.bordered).buttonBorderShape(.capsule)
+        }.buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large)
       }
-      Button("Use a password") { start(.password) }.font(.callout)
     }
     else {
       primary("Sign in", symbol: "person") { start(.password) }
     }
-    Button("Create an account") { start(.register) }
+    VStack(spacing: 0) {
+      if methods != nil { textAction("Use a password") { start(.password) }.font(.callout) }
+      textAction("Create an account") { start(.register) }
+    }
     Divider()
     VStack(spacing: 4) {
-      Button("Work on this device only") { start(.local) }
-        .frame(minHeight: 44)
+      textAction("Work on this device only") { start(.local) }
         .accessibilityIdentifier("Start writing")
       Text(
         methods == nil
           ? "Local work moves to your account when you sign in." : "No account. Your work stays on this device."
-      ).font(.footnote).foregroundStyle(.secondary)
+      ).font(.footnote).foregroundStyle(.primary.opacity(0.75))
+    }
+  }
+
+  private func textAction(_ title: LocalizedStringKey, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      Text(title).frame(minHeight: 44).contentShape(Rectangle())
     }
   }
 
@@ -203,13 +210,15 @@ struct SignIn: View {
       checking
         ? "Open the link sent to \(address) on this device, or enter the code."
         : "We’ll send a one-time link to your inbox."
-    ).foregroundStyle(.secondary)
+    ).foregroundStyle(.primary.opacity(0.75))
     if checking {
       TextField("Email code", text: $code).textContentType(.oneTimeCode).keyboardType(.numberPad)
         .textFieldStyle(.roundedBorder).focused($activeField)
       primary("Verify code", symbol: "checkmark") { start(.code) }.disabled(code.isEmpty)
-      Button("Send another link") { start(.email) }
-      Button("Use another address", action: showEmail)
+      VStack(spacing: 0) {
+        textAction("Send another link") { start(.email) }
+        textAction("Use another address", action: showEmail)
+      }
     }
     else {
       TextField("Email address", text: $email).keyboardType(.emailAddress).textContentType(.emailAddress)
