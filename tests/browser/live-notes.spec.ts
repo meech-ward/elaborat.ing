@@ -63,6 +63,15 @@ test("a note opens, saves and closes with one question about live editing while 
   expect(fake.live.note(id, "note.md").room).toBeNull()
 })
 
+test("a page opened before Live was enabled still saves without joining a room", async ({ page }) => {
+  const { fake, id } = await openNote(page, true)
+  await addAndSave(page, "Added here.")
+  await expect.poll(() => fake.server.content(id, "note.md")).toBe(`${NOTE}Added here.`)
+  await expect(page.getByRole("status").filter({ hasText: "Synced" })).toBeVisible()
+  expect(liveCalls(fake)).toEqual([])
+  expect(fake.live.note(id, "note.md").room).toBeNull()
+})
+
 test("a save beside someone who types live keeps both, in the file and in the editor", { tag: "@mobile-parity" }, async ({ page }) => {
   const { fake, id } = await openNote(page, true)
   await typeLive(fake, id, "First", "Typed live. ")
