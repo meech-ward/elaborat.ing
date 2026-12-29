@@ -114,7 +114,11 @@ export function TabLine({
     const list = listRef.current
     if (!list) return
     const all = boxes()
-    const next = clippedTabs(all, list.scrollLeft, list.clientWidth)
+    // The overflow button takes some of the available width itself.
+    // When a side panel closes, first check if we can give it all back.
+    const full = list.parentElement?.clientWidth ?? list.clientWidth
+    const fits = all.length > 0 && all.every((tab) => tab.left + tab.width <= full + 1)
+    const next = clippedTabs(all, fits ? 0 : list.scrollLeft, fits ? full : list.clientWidth)
     const active = all.find((box) => box.value === activeRef.current)
     const end =
       active && active.width > 0 && !next.clipped.includes(active.value)
@@ -159,6 +163,7 @@ export function TabLine({
             frame = requestAnimationFrame(() => reveal(activeRef.current))
           })
     observer?.observe(list)
+    if (list.parentElement) observer?.observe(list.parentElement)
     for (const node of list.querySelectorAll("[data-tab-value]")) observer?.observe(node)
     list.addEventListener("scroll", measure, { passive: true })
     return () => {

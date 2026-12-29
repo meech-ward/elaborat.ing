@@ -5,14 +5,17 @@
 /* Beside an open panel in a small window the tab line has no room for its tabs. "+2" keeps its place there,
    and what Cmd+K or Ctrl+K has too makes room for it. */
 .wb-tabline:has([data-live-state]) > :has(> [role="tablist"]) { min-width: 46px; }
-@container header (max-width: 480px) {
+@container header (max-width: 520px) {
   .wb-tabline:has([data-live-state]) [data-in-commands] { display: none; }
 }
 @container header (max-width: 400px) {
   .wb-tabline:has([data-live-state]) [data-assistant-toggle] { display: none; }
 }
 @media (pointer: coarse) {
-  @container header (max-width: 560px) {
+  /* The switch takes three touch targets. Keep both file tabs available
+     by returning the commands' space to the tab list first. */
+  .wb-tabline:has([data-live-state]) { gap: 2px; padding-inline: 3px; }
+  @container header (max-width: 680px) {
     .wb-tabline:has([data-live-state]) [data-in-commands] { display: none; }
   }
 }

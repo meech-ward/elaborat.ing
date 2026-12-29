@@ -928,3 +928,67 @@ test("files that are not notes show none of it", async ({ page }) => {
   await page.waitForTimeout(1500)
   for (const mark of [state(page), changes(page), people(page)]) await expect(mark).toHaveCount(0)
 })
+
+for (const control of ["state", "people", "changes", "seen"] as const)
+  test(`continue typing after closing the ${control} control`, async ({ page, browser }) => {
+    const note = await liveProject(page)
+    await openNote(page, note)
+    await isHere(note)
+    const other = control === "people" ? await joinNote(browser, note) : null
+    try {
+      if (control === "changes" || control === "seen") {
+        await theyType(note, "Third", "Theirs. ")
+        await expect(source(page)).toContainText("Theirs. Third")
+      }
+      await caretAfter(page, "First paragraph.")
+      await page.keyboard.type(" One")
+      if (control === "state") {
+        await state(page).click()
+        await expect(menu(page)).toBeVisible()
+        await page.keyboard.press("Escape")
+        await expect(menu(page)).toHaveCount(0)
+      } else if (control === "people") {
+        await people(page).click()
+        await expect(page.getByRole("dialog", { name: "Also in this note" })).toBeVisible()
+        await page.keyboard.press("Escape")
+        await expect(page.getByRole("dialog", { name: "Also in this note" })).toHaveCount(0)
+      } else {
+        await changes(page).click()
+        await panel(page).getByRole("button", { name: control === "seen" ? "Mark as seen" : "Close", exact: true }).click()
+        await expect(panel(page)).toHaveCount(0)
+      }
+      await page.keyboard.type(" and two.")
+      await expect.poll(() => sharedText(note), { timeout: 15_000 }).toContain("First paragraph. One and two.")
+      await expect(word(page)).toHaveText("Live")
+    } finally {
+      await other?.close()
+    }
+  })
+
+test("a narrow private draft keeps its save menu and regains its tab after changes close", async ({ page }) => {
+  await page.setViewportSize({ width: 960, height: 760 })
+  const note = await liveProject(page, { live: "manual" })
+  await openNote(page, note)
+  await isHere(note)
+  await caretAfter(page, "First paragraph.")
+  await page.keyboard.type(" Mine.")
+  await theyType(note, "Third", "Theirs. ")
+  await openChanges(page)
+  await expect(panel(page)).toBeVisible()
+  await expect(state(page)).toBeVisible()
+  await expect(state(page)).toHaveAccessibleName(/Private/)
+  await state(page).click()
+  await expect(menu(page).getByRole("menuitemradio", { name: "Save by hand", exact: true })).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(menu(page)).toHaveCount(0)
+  // Opening another live control closes the panel. Reopen and close
+  // the panel itself to cover the change in available tab width.
+  await expect(panel(page)).toHaveCount(0)
+  await openChanges(page)
+  await panel(page).getByRole("button", { name: "Close", exact: true }).click()
+  await expect(panel(page)).toHaveCount(0)
+  await expect(page.getByRole("tab", { name: /^note\.md/ })).toBeVisible()
+  await expect(page.getByRole("button", { name: "1 more open file" })).toHaveCount(0)
+  expect(await wrongInLine(page)).toEqual([])
+  expect(sharedText(note)).not.toContain("Mine.")
+})

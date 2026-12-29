@@ -48,7 +48,7 @@ type Asking = "share" | "discard" | null
 
 /** The state on the tab line, which opens what it means and how the note is saved. */
 export function StateButton(props: LiveControlProps) {
-  const { note, note: { live }, saves } = props
+  const { note, note: { live } } = props
   if (!live.shown) return null
   const { word, tone } = headerWords(live.shown, live.kept.length, note)
   return (
@@ -62,12 +62,12 @@ export function StateButton(props: LiveControlProps) {
           data-live-state={live.shown.state}
           className={cn(
             "relative min-w-[98px] justify-start gap-1.5 px-2 font-medium text-foreground @max-[620px]/header:min-w-0 pointer-coarse:after:absolute pointer-coarse:after:-inset-y-0.5 pointer-coarse:after:inset-x-0",
-            // Beside an open panel in a small window there is only room for Save, which says that there is a draft.
-            saves ? "@max-[400px]/header:hidden" : "@max-[400px]/header:shrink",
+            // Leave the state menu reachable beside an open panel.
+            "@max-[400px]/header:w-8 @max-[400px]/header:justify-center @max-[400px]/header:px-0",
           )}
         >
-          <StateDot tone={tone} className="@max-[400px]/header:hidden" />
-          <Word word={word} short="@max-[620px]/header:hidden" className="truncate" />
+          <StateDot tone={tone} />
+          <Word word={word} short="@max-[620px]/header:hidden" className="truncate @max-[400px]/header:sr-only" />
           <span className="sr-only">, saving and updates</span>
           <ChevronDown aria-hidden="true" className="ml-auto size-3.5! text-muted-foreground @max-[620px]/header:hidden" />
         </Button>

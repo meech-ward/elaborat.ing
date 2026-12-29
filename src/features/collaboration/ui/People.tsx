@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover"
 import { initialFor, relativeTime } from "@/features/design-system"
+import { typedIn } from "@/lib/typedIn"
 import { cn } from "@/lib/utils"
 import type { LiveBinding, LivePerson } from "../binding"
 import { personLabel } from "../people"
@@ -28,6 +29,7 @@ function Mark({ person, className }: { person: LivePerson; className?: string })
 
 /** Who else is in the note. Nothing while there is nobody, or while that cannot be told. */
 export function PeopleButton({ binding, round = false, tight = false, open, setOpen }: { binding: LiveBinding; round?: boolean; /** Save is beside it. */ tight?: boolean; open: LiveOpen; setOpen: (open: LiveOpen) => void }) {
+  const from = useRef<HTMLElement | null>(null)
   const known = useSyncExternalStore(binding.people.subscribe, binding.people.snapshot),
     people = known ?? []
   // Whoever writes is among the marks. Otherwise their order never changes.
@@ -38,6 +40,10 @@ export function PeopleButton({ binding, round = false, tight = false, open, setO
       {people.length > 0 && (
         <Popover open={open === "people"} onOpenChange={(next) => setOpen(next ? "people" : null)}>
           <PopoverTrigger
+            onPointerDownCapture={(event) => {
+              if (open !== "people") from.current = event.pointerType === "touch" ? null : typedIn()
+            }}
+            onKeyDownCapture={() => { from.current = null }}
             render={
               round ? (
                 <Button
@@ -70,7 +76,7 @@ export function PeopleButton({ binding, round = false, tight = false, open, setO
               </>
             )}
           </PopoverTrigger>
-          <PopoverContent align="end" className="gap-1">
+          <PopoverContent align="end" className="gap-1" finalFocus={() => from.current?.isConnected ? from.current : true}>
             <PopoverTitle className="px-1">Also in this note</PopoverTitle>
             <PeopleList people={people} />
           </PopoverContent>

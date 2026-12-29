@@ -1,6 +1,7 @@
 import { History, X } from "lucide-react"
 import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react"
 import { createPortal } from "react-dom"
+import { typedIn } from "@/lib/typedIn"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
 import { absoluteTime, confirmAction, EmptyState, FloatingPanel, IconButton, relativeTime } from "@/features/design-system"
@@ -26,14 +27,22 @@ export function ChangesButton({ note, saves, open, setOpen, round = false }: Liv
   const { binding, kept } = note.live
   const changes = useChanges(binding)
   const button = useRef<HTMLButtonElement>(null)
+  const from = useRef<HTMLElement | null>(null)
   const { short, long, name } = changesWords(changes)
   const number = changes.waiting ? changes.passages.filter(({ waiting }) => waiting).length : changes.passages.length
   const shown = open === "changes"
   const press = {
     ref: button,
     "aria-pressed": shown,
-    "aria-label": number > 0 ? name : kept.length > 0 ? keptWords(kept.length) : "No changes",
+    // The next update can arrive while this button is being read. Keep
+    // the writer's unresolved passage first until they decide about it.
+    "aria-label": kept.length > 0 ? keptWords(kept.length) : number > 0 ? name : "No changes",
+    "aria-description": kept.length > 0 && number > 0 ? name : undefined,
     "data-live-changes": "",
+    onPointerDownCapture: (event: React.PointerEvent) => {
+      if (!shown) from.current = event.pointerType === "touch" ? null : typedIn()
+    },
+    onKeyDownCapture: () => { from.current = null },
     onClick: () => setOpen(shown ? null : "changes"),
   }
   return (
@@ -52,7 +61,7 @@ export function ChangesButton({ note, saves, open, setOpen, round = false }: Liv
         ) : (
           <Button {...press} variant="ghost" size="sm" className={cn("gap-1.5 px-2 text-foreground aria-pressed:bg-accent-soft aria-pressed:text-accent-soft-text", saves ? "@max-[570px]/header:hidden" : "@max-[480px]/header:hidden")}>
             <History aria-hidden="true" className="text-muted-foreground" />
-            {number > 0 ? (
+            {number > 0 && !kept.length ? (
               <>
                 <span className="font-mono tabular-nums @[700px]/header:hidden">{number}</span>
                 <span className="hidden @[700px]/header:inline @[900px]/header:hidden">{short}</span>
@@ -60,11 +69,11 @@ export function ChangesButton({ note, saves, open, setOpen, round = false }: Liv
               </>
             ) : (
               // Without live text there is no state beside it that says so.
-              <span className="font-mono tabular-nums">{kept.length}{!binding && " left out"}</span>
+              <span className="font-mono tabular-nums">{kept.length}{(!binding || number > 0) && " left out"}</span>
             )}
           </Button>
         ))}
-      {shown && <ChangesSurface note={note} changes={changes} phone={round} button={button} onClose={() => setOpen(null)} />}
+      {shown && <ChangesSurface note={note} changes={changes} phone={round} button={button} from={from} onClose={() => setOpen(null)} />}
     </>
   )
 }
@@ -75,12 +84,14 @@ export function ChangesSurface({
   changes,
   phone,
   button,
+  from,
   onClose,
 }: {
   note: LiveHeaderNote
   changes: LiveChanges
   phone: boolean
   button?: RefObject<HTMLButtonElement | null>
+  from?: RefObject<HTMLElement | null>
   onClose: () => void
 }) {
   const slot = useSidePanelSlot()
@@ -100,8 +111,16 @@ export function ChangesSurface({
   useEffect(() => {
     panel.current?.focus({ preventScroll: true })
   }, [])
-  const close = () => {
+  const close = (resume = true) => {
     onClose()
+    const editor = from?.current
+    if (from) from.current = null
+    // Closing or marking changes seen with the mouse resumes the edit.
+    // Escape continues keyboard navigation in the header.
+    if (resume && editor?.isConnected && editor.checkVisibility()) {
+      editor.focus({ preventScroll: true })
+      return
+    }
     // Where there is no room for the button, the panel was opened from the state's menu. In a small window both
     // come back only once the header is as wide as it was.
     const giveBack = (frames: number) => {
@@ -127,11 +146,11 @@ export function ChangesSurface({
       onKeyDown={(event) => {
         if (event.key !== "Escape" || event.defaultPrevented) return
         event.preventDefault()
-        close()
+        close(false)
       }}
       className="flex h-full w-[320px] max-w-full shrink-0 max-[1000px]:w-[270px] flex-col overflow-hidden outline-none"
     >
-      <Body note={note} changes={changes} phone={false} title={<h2 className="text-[13px] font-semibold">What changed</h2>} onClose={close} />
+      <Body note={note} changes={changes} phone={false} title={<h2 className="text-[13px] font-semibold">What changed</h2>} onClose={() => close()} />
     </FloatingPanel>,
     slot,
   )

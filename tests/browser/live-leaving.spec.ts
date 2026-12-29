@@ -235,7 +235,10 @@ test("a passage of this person's that is not in the note counts, when they leave
   expect(asked).toEqual([])
   // Left out for good, nothing is in the way any more.
   await page.goto(address(project, PLAN))
-  await page.getByRole("button", { name: "1 passage of yours is not in the note" }).click()
+  await expect(word(page)).toHaveText("1 left out", { timeout: 20_000 })
+  const resolve = page.getByRole("button", { name: "1 passage of yours is not in the note" })
+  await expect(resolve).toBeVisible()
+  await resolve.click()
   await page.getByRole("button", { name: "Leave it out" }).click()
   await expect(word(page)).not.toHaveText("1 left out")
   await page.waitForTimeout(700)
