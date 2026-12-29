@@ -381,13 +381,34 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
   // (or went to an element from the comments). The view follows arriving
   // elements only when the canvas has been left alone (followArrivals).
   const heldRef = useRef(new Set<number>());
+  // The hand samples moves once per frame. A short drag can end after
+  // the last sample, leaving the canvas a few pixels from its start.
+  const hand = useRef<{ id: number; x: number; y: number; view: CanvasViewport } | null>(null);
   const usedAtRef = useRef(-Infinity);
   useEffect(() => {
     const release = (event: PointerEvent) => {
-      if (heldRef.current.delete(event.pointerId)) usedAtRef.current = performance.now();
+      if (!heldRef.current.delete(event.pointerId)) return;
+      const released = usedAtRef.current = performance.now();
+      const start = hand.current;
+      hand.current = null;
+      if (!start || start.id !== event.pointerId || event.type !== "pointerup") return;
+      const dx = event.clientX - start.x, dy = event.clientY - start.y;
+      if (!dx && !dy) return;
+      // Let the canvas flush its last queued move before correcting it.
+      requestAnimationFrame(() => {
+        const api = apiRef.current;
+        if (!api || usedAtRef.current !== released || !wrapperRef.current?.isConnected) return;
+        const state = api.getAppState();
+        const { zoom, scrollX, scrollY } = start.view;
+        if (state.zoom.value !== zoom || state.activeTool.type !== "hand") return;
+        const x = scrollX + dx / zoom, y = scrollY + dy / zoom;
+        if (Math.hypot(state.scrollX - x, state.scrollY - y) * zoom > 1)
+          setViewport(api, { zoom, scrollX: x, scrollY: y });
+      });
     };
     // Safari sends a pinch on a trackpad as gesture events of its own.
     const pinch = () => {
+      hand.current = null;
       usedAtRef.current = performance.now();
     };
     const wrapper = wrapperRef.current;
@@ -431,6 +452,7 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
   /** The person used the canvas. On the canvas itself, not its controls, a sketch still going shows the rest at once. */
   const onUse = (event: SyntheticEvent) => {
     usedAtRef.current = performance.now();
+    if (event.type === 'wheel') hand.current = null;
     if (event.target instanceof Element && event.target.closest('.excalidraw')) drawingInRef.current?.sketch.finish();
   };
 
@@ -513,6 +535,11 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
   };
   const onUseDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     heldRef.current.add(event.pointerId);
+    const state = apiRef.current?.getAppState();
+    hand.current = heldRef.current.size === 1 && event.button === 0 && state?.activeTool.type === "hand" &&
+      event.target instanceof HTMLCanvasElement && event.target.matches(".excalidraw canvas.interactive")
+      ? { id: event.pointerId, x: event.clientX, y: event.clientY, view: { zoom: state.zoom.value, scrollX: state.scrollX, scrollY: state.scrollY } }
+      : null;
     onUse(event);
     if (pickToComment) onPickDown(event);
   };
