@@ -452,6 +452,13 @@ html[data-native-edge-controls="1"] .wb-app[data-compact="true"][data-side-contr
   --keyboard-controls: 0px;
 }
 
+/* C6 has 52-point actions. Reserve a gap beyond both side controls,
+   including the upper pane of a half-open display. */
+html[data-native-library="1"] .wb-app[data-compact="true"][data-side-controls]:not([data-focus="true"]) {
+  --control-margin: 14px;
+  --control-gutter: 58px;
+}
+
 .canvas-save-failure { position: absolute !important; z-index: 40 !important; top: max(80px, var(--native-top, 0px)); inset-inline: 16px; max-height: 35%; overflow: auto; }
 
 /* UIKit owns the installed app's navigation material and device-edge controls. */
