@@ -700,6 +700,13 @@ one change. `useLiveNote.ts` attaches it.
   person's own edits, in the steps the editor makes: a word in the code editor, a
   second's pause on a phone. The caret goes back to where it was, held by the
   text beside it, so others' edits in between do not move it to other words.
+  For each run that Undo or Redo brings back, the editor marks its new
+  writer, clock and length on the source root. The Yjs right origin identifies
+  the deleted run. Other tabs can then follow a place inside it. If two people
+  undo overlapping deletions while apart, the room keeps the first restoration
+  of each letter and takes only the remaining letters from the second. Two
+  people typing the same words still add both copies. An older editor can read
+  these notes but its own unmarked insertions are always kept.
   When the note was started again, Undo starts new. What was typed in the moment
   before a note went live is one step, and what was undone then cannot be redone.
 - Others' changes wait while text is being composed or a suggestion is being

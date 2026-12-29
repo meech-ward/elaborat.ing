@@ -1,4 +1,5 @@
 import * as Y from 'yjs'
+import { applyRoomUpdate } from '../../../shared/live-undo.ts'
 import { z } from 'zod/mini'
 import {
   applyLiveEdits,
@@ -283,7 +284,7 @@ export async function liveRequest(raw: unknown, deps: LiveDeps): Promise<unknown
         throw new LiveError('changed', 'This note was started again since these edits were made.')
       }
       const change = changed(doc, () => {
-        if (incoming) checked(() => Y.applyUpdate(doc, incoming))
+        if (incoming) checked(() => applyRoomUpdate(doc, incoming))
         else if (input.action === 'edit') {
           try {
             applyLiveEdits(doc, findLiveEdits(doc.getText('source').toString(), input.edits))

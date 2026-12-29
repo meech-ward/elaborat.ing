@@ -28,7 +28,7 @@ class Clock implements LiveClock {
     this.now = end
   }
 }
-async function world() {
+async function world(beforeVersion?: () => void) {
   const db = new FakeLiveNotes("# Plan\n\nOne.\n")
   db.roles.set("ada", "owner").set("bob", "editor").set("eve", "viewer")
   const disk = testDatabase(),
@@ -57,7 +57,10 @@ async function world() {
     const connection = new LiveConnection(
       session,
       {
-        save: remote.save,
+        save: (chosen) => {
+          beforeVersion?.()
+          return remote.save(chosen)
+        },
         subscribe: (changed) => {
           heard.add(changed)
           return () => void heard.delete(changed)
@@ -203,6 +206,18 @@ test("Save in Live covers what was typed before it, also while typing goes on", 
   const version = await ada.connection.save()
   expect(db.version).toBe(version)
   expect(db.content).toContain("Before.")
+})
+test("the editor hears that a draft arrived before waiting for its file version", async () => {
+  let atVersion: LiveStatus | undefined
+  const { db, open } = await world(() => {
+    atVersion = ada.status()
+  })
+  db.signal = () => {}
+  const ada = await open("ada", "a", "manual-live")
+  await ada.type("Earlier draft.")
+  await ada.connection.save()
+  expect(atVersion).toMatchObject({ pending: false, sending: false })
+  expect(db.content).toContain("Earlier draft.")
 })
 test("Save of a private draft: nothing goes before it, a failed one goes later with exactly its text", async () => {
   const { db, open, pass } = await world(),
