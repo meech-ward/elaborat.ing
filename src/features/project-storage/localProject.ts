@@ -73,11 +73,11 @@ async function onlyStarter(files: LocalFile[], starter: Starter): Promise<boolea
  * Move the local project into an account's partition as a new project named
  * "Local project", not yet on the server, so the next sync creates it and
  * saves its files. Returns its id, or null when there was nothing to move (no
- * local project, or one without files or with only the `starter` files as
- * they were made, which is just removed). Serialized across tabs, so it
+ * local project, or no folders and only untouched starter files). Only an
+ * automatic handoff clears an unused starter project. Serialized across tabs, so it
  * moves once.
  */
-export function moveLocalProject(db: ProjectDatabase, partition: string, lock: Lock = defaultLock(), starter: Starter = noStarter, prepareReviews?: PrepareReviewTransfer): Promise<string | null> {
+export function moveLocalProject(db: ProjectDatabase, partition: string, lock: Lock = defaultLock(), starter: Starter = noStarter, prepareReviews?: PrepareReviewTransfer, transfer: "automatic" | "manual" = "automatic"): Promise<string | null> {
   return lock(LOCAL_PROJECT_LOCK, async () => {
     const found = await db.transaction(LOCAL_PARTITION, "readonly", async (tx) => ({
       project: await tx.getProject(LOCAL_PROJECT_ID),
@@ -89,7 +89,8 @@ export function moveLocalProject(db: ProjectDatabase, partition: string, lock: L
     const files = found.files.filter((file) => file.content !== null || file.draft !== null)
     const reviews = files.length ? await prepareReviews?.(files, partition) : null
     let id: string | null = null
-    if (files.length > 0 && (reviews || !(await onlyStarter(files, starter)))) {
+    const hasFolders = found.folders.some(folder => folder.local)
+    if (hasFolders || files.length > 0 && (reviews || !(await onlyStarter(files, starter)))) {
       const moved: LocalProject = {
         ...found.project,
         partition,
@@ -117,6 +118,8 @@ export function moveLocalProject(db: ProjectDatabase, partition: string, lock: L
         }
       })
     }
+    // Inspecting a local project from Account must not delete it on a no-op.
+    if (!id && transfer === "manual") return null
     reviews?.copied()
     await db.transaction(LOCAL_PARTITION, "readwrite", (tx) => tx.deleteProject(LOCAL_PROJECT_ID))
     reviews?.finished()

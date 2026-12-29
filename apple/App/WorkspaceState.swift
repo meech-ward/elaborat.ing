@@ -8,6 +8,7 @@ struct LibraryPage: Decodable {
     let archived: Bool
     let status: String
     let available: Bool
+    let blocked: Bool?
     let categories: [String]?
     let categoryIds: [UUID]?
     let updatedAt: String?
@@ -43,6 +44,7 @@ struct LibraryPage: Decodable {
     let projectId: UUID
     let title, role: String
   }
+  let email: String?
   let invites: [Invitation]?
   let invitations: Int
   let deleted: Int
@@ -88,7 +90,7 @@ struct DocumentState: Decodable, Equatable {
   let path, title: String
   let status, surface: String?
   let dirty, saveEnabled: Bool
-  let canInsert, sourceInput, loading: Bool?
+  let canInsert, sourceInput, loading, editingHistory: Bool?
   let actions: [Action]
 }
 

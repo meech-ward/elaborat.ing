@@ -46,6 +46,20 @@ test("an empty local project is not uploaded, only cleared", async () => {
   expect(await db.listProjects(LOCAL_PARTITION)).toEqual([])
 })
 
+test("manual transfer keeps an unused project and moves even an empty folder", async () => {
+  const db = new MemoryProjectDatabase()
+  const account = device(new FakeProjectServer(), undefined, db)
+  await ensureLocalProject(db, async () => {})
+  const transfer = () => moveLocalProject(db, account.partition, undefined, undefined, undefined, "manual")
+  expect(await transfer()).toBeNull()
+  expect(await db.listProjects(LOCAL_PARTITION)).toHaveLength(1)
+  await local(db).createDirectory("Research")
+  const id = await transfer()
+  expect(id).not.toBeNull()
+  expect((await new ProjectFileStore(db, account.partition, id!).listEntries()).folders).toEqual(["Research"])
+  expect(await db.listProjects(LOCAL_PARTITION)).toEqual([])
+})
+
 const welcome = [
   { path: "welcome.mdx", content: '# Welcome\n\n<Diagram src="flow.d2" />\n' },
   { path: "flow.d2", content: "a -> b\n" },

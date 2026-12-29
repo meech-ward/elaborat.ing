@@ -80,7 +80,7 @@
   listen("forget-account", () => { searchEntry = undefined })
   listen("comment-supported", detail => { if (compatible) detail.accept() })
   listen("comment-state", state => { if (compatible) send("comment", state) })
-  for (const name of ["chrome-state", "chrome-scroll", "chrome-focus", "canvas-overlay", "project-status",
+  for (const name of ["file-saved", "chrome-state", "chrome-scroll", "chrome-focus", "canvas-overlay", "project-status",
                       "library-state", "display-state", "forget-account", "export-invalidated"]) listen(name, value => { if (compatible || name === "forget-account") send(name, value) })
 
   // Do not forward keystrokes to Swift. Only announce a change of the active document.

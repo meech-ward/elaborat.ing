@@ -894,7 +894,7 @@ export class FluidEditor {
     return next;
   }
 
-  private history(direction: "undo" | "redo") {
+  history(direction: "undo" | "redo") {
     // Undo takes a held line break out. One typed with Shift+Enter is all it
     // takes back, as the parent never had it; one the edit just sent left on
     // screen goes with that edit, which the note's history takes back.

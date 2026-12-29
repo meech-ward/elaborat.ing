@@ -585,6 +585,7 @@ export const parentMessageSchema = z.union([
     immersive: z.optional(z.boolean()),
     textScale: z.optional(z.number().check(z.minimum(0.5), z.maximum(4))),
   }),
+  z.object({ kind: z.literal("editing-history"), session: z.string().check(z.minLength(8)), direction: z.enum(["undo", "redo"]) }),
   z.object({ kind: z.literal("insert-menu"), session: z.string().check(z.minLength(8)), request: z.optional(z.uuid()) }),
   z.object({
     kind: z.literal("authoring-paths"),

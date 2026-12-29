@@ -1339,6 +1339,10 @@ function onParentMessage(event: MessageEvent): void {
     receiveFrameModule(message);
     return;
   }
+  if (message.kind === "editing-history") {
+    fluidEditor?.history(message.direction);
+    return;
+  }
   if (message.kind === "insert-menu") {
     // An in-flight edit has no source boundary yet. Never substitute the
     // last block in the note for the user's current line.

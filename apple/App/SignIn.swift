@@ -2,16 +2,37 @@ import SwiftUI
 
 struct SignIn: View {
   var methods: LibraryPage.Methods?
-  let submit: ([String: Any]) async throws -> Void
+  let submit: (Request) async throws -> Void
   private enum Step { case welcome, email, check }
-  private enum Action: String {
+  enum Action: String {
     case email, code, passkey, google, github
     case local, password = "sign-in", register = "sign-up"
   }
   @State private var step = Step.welcome
   @State private var email = ""
   @State private var code = ""
-  @State private var pending: Action?
+  struct Request: Equatable {
+    let id = UUID()
+    let action: Action
+    let email: String
+    let code: String
+
+    var command: [String: Any] {
+      switch action {
+      case .local, .password, .register: ["action": action.rawValue]
+      case .email: ["action": "authenticate", "method": action.rawValue, "email": email]
+      case .code: ["action": "authenticate", "method": action.rawValue, "email": email, "code": code]
+      default: ["action": "authenticate", "method": action.rawValue]
+      }
+    }
+  }
+
+  @State private var pending: Request?
+
+  private func start(_ action: Action) {
+    guard pending == nil else { return }
+    pending = Request(action: action, email: address, code: code.trimmingCharacters(in: .whitespacesAndNewlines))
+  }
   @State private var problem: String?
   @FocusState private var activeField: Bool
   @Environment(\.verticalSizeClass) private var height
@@ -41,21 +62,15 @@ struct SignIn: View {
       .scrollDismissesKeyboard(.interactively)
     }
     .disabled(pending != nil)
-    .task(id: pending) {
-      guard let action = pending else { return }
-      defer { if !Task.isCancelled { pending = nil } }
+    .onDisappear { pending = nil }
+    .task(id: pending?.id) {
+      guard let request = pending else { return }
+      defer { if pending == request { pending = nil } }
       problem = nil
-      var command: [String: Any] = ["action": "authenticate", "method": action.rawValue]
-      switch action {
-      case .local, .password, .register: command = ["action": action.rawValue]
-      case .email, .code:
-        command["email"] = address
-        if action == .code { command["code"] = code.trimmingCharacters(in: .whitespacesAndNewlines) }
-      default: break
-      }
       do {
-        try await submit(command)
-        if action == .email, !Task.isCancelled {
+        try Task.checkCancellation()
+        try await submit(request)
+        if request.action == .email, !Task.isCancelled {
           step = .check
           code = ""
           activeField = false
@@ -95,7 +110,7 @@ struct SignIn: View {
     .padding(.bottom, 8)
     let passkey = methods?.passkeys == true
     if passkey {
-      primary("Sign in with a passkey", symbol: "person.badge.key") { pending = .passkey }
+      primary("Sign in with a passkey", symbol: "person.badge.key") { start(.passkey) }
     }
     if methods != nil {
       if passkey {
@@ -110,13 +125,13 @@ struct SignIn: View {
           VStack { providers(methods.providers) }
         }.buttonStyle(.bordered).buttonBorderShape(.capsule)
       }
-      Button("Use a password") { pending = .password }.font(.callout)
+      Button("Use a password") { start(.password) }.font(.callout)
     }
-    else { primary("Sign in", symbol: "person") { pending = .password } }
-    Button("Create an account") { pending = .register }
+    else { primary("Sign in", symbol: "person") { start(.password) } }
+    Button("Create an account") { start(.register) }
     Divider()
     VStack(spacing: 4) {
-      Button("Work on this device only") { pending = .local }
+      Button("Work on this device only") { start(.local) }
         .frame(minHeight: 44)
         .accessibilityIdentifier("Start writing")
       Text("No account. Your work stays on this device.").font(.footnote).foregroundStyle(.secondary)
@@ -132,10 +147,10 @@ struct SignIn: View {
 
   @ViewBuilder private func providers(_ names: [String]) -> some View {
     if names.contains("google") {
-      Button("Google") { pending = .google }.accessibilityLabel("Continue with Google")
+      Button("Google") { start(.google) }.accessibilityLabel("Continue with Google")
     }
     if names.contains("github") {
-      Button("GitHub") { pending = .github }.accessibilityLabel("Continue with GitHub")
+      Button("GitHub") { start(.github) }.accessibilityLabel("Continue with GitHub")
     }
   }
 
@@ -158,15 +173,15 @@ struct SignIn: View {
     if checking {
       TextField("Email code", text: $code).textContentType(.oneTimeCode).keyboardType(.numberPad)
         .textFieldStyle(.roundedBorder).focused($activeField)
-      primary("Verify code", symbol: "checkmark") { pending = .code }.disabled(code.isEmpty)
-      Button("Send another link") { pending = .email }
+      primary("Verify code", symbol: "checkmark") { start(.code) }.disabled(code.isEmpty)
+      Button("Send another link") { start(.email) }
       Button("Use another address", action: showEmail)
     }
     else {
       TextField("Email address", text: $email).keyboardType(.emailAddress).textContentType(.emailAddress)
         .textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.roundedBorder).focused($activeField)
-        .submitLabel(.send).onSubmit { if address.contains("@") { pending = .email } }
-      primary("Send link", symbol: "arrow.right") { pending = .email }.disabled(!address.contains("@"))
+        .submitLabel(.send).onSubmit { if address.contains("@") { start(.email) } }
+      primary("Send link", symbol: "arrow.right") { start(.email) }.disabled(!address.contains("@"))
     }
   }
 }

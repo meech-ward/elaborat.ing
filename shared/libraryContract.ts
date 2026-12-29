@@ -10,6 +10,7 @@ export type LibraryRow = {
   archived: boolean
   status: string
   available: boolean
+  blocked?: boolean
   categoryIds?: string[]
   categories?: string[]
 }
@@ -23,6 +24,7 @@ export type LibraryPage = {
   kind: "account" | "guest"
   offline: boolean
   loaded: boolean
+  email?: string
   invites?: { projectId: string; title: string; role: string }[]
   invitations: number
   deleted: number
@@ -37,7 +39,8 @@ export type LibraryPage = {
 export type LibraryFile = { projectId: string; path: string }
 export type LibraryCommand =
   | { scope: string; id: string; action: "import-local" | "cancel-find" }
-  | { scope: string; id: string; action: "accept" | "check-access"; projectId: string }
+  | { scope: string; id: string; action: "accept"; projectId: string; role: "viewer" | "commenter" | "editor" }
+  | { scope: string; id: string; action: "check-access"; projectId: string }
   | { scope: string; id: string; action: "read"; offset: number; snapshot: string }
   | { scope: string; id: string; action: "find"; query: string }
   | { scope: string; id: string; action: "authenticate"; method: "passkey" | "google" | "github" | "email" | "code"; email?: string; code?: string }

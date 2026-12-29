@@ -727,7 +727,7 @@ final class Journeys: XCTestCase {
     XCTAssertTrue(rendered.wait(for: \.isHittable, toEqual: true, timeout: 6), app.debugDescription)
     capture("source-collapsed-menu")
     rendered.tap()
-    XCTAssertTrue(app.buttons["Insert block"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["Share"].waitForExistence(timeout: 10))
   }
 
   // With highlighted Markdown, WebKit reports only the first run as the text view's value.
@@ -852,7 +852,7 @@ final class Journeys: XCTestCase {
       XCTAssertTrue(save.waitForNonExistence(timeout: 10))
     }
     choose("Rendered")
-    XCTAssertTrue(app.buttons["Insert block"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.buttons["Share"].waitForExistence(timeout: 8))
     XCTAssertTrue(target("Pineapple").waitForExistence(timeout: 12), app.debugDescription)
     capture("format-rendered")
     backFromEditor()
@@ -1011,9 +1011,10 @@ final class Journeys: XCTestCase {
   private func shareWelcome() {
     enter()
     open("welcome.mdx")
-    let share = app.buttons["Share a copy"]
+    let share = app.buttons["Share"]
     XCTAssertTrue(share.wait(for: \.isHittable, toEqual: true, timeout: 20), app.debugDescription)
     share.tap()
+    app.buttons["Share a copy"].tap()
     let sheet = app.otherElements["ActivityListView"].firstMatch
     let files = target("Save to Files")
     XCTAssertTrue(sheet.waitForExistence(timeout: 6) || files.waitForExistence(timeout: 8))
@@ -1031,7 +1032,7 @@ final class Journeys: XCTestCase {
 
   func testShareCancellation() {
     shareWelcome()
-    let share = app.buttons["Share a copy"]
+    let share = app.buttons["Share"]
     let sheet = app.otherElements["ActivityListView"].firstMatch
     let files = target("Save to Files")
     // Do not capture the device's share contacts or activate a destination.
@@ -1056,7 +1057,7 @@ final class Journeys: XCTestCase {
     XCTAssertTrue(sheet.waitForNonExistence(timeout: 8))
     XCTAssertTrue(files.waitForNonExistence(timeout: 8))
     XCTAssertTrue(share.isHittable)
-    XCTAssertTrue(app.buttons["Insert block"].exists)
+    XCTAssertTrue(app.buttons["Document view"].exists)
     XCTAssertFalse(target("Downloaded welcome.mdx.").exists)
   }
 
@@ -1478,7 +1479,7 @@ final class Journeys: XCTestCase {
     XCUIDevice.shared.orientation = .landscapeLeft
     open("welcome.mdx")
     choose("Rendered")
-    XCTAssertTrue(app.buttons["Insert block"].waitForExistence(timeout: 12))
+    XCTAssertTrue(app.buttons["Share"].waitForExistence(timeout: 12))
     let files = app.tables["Project files and folders"].firstMatch
     if usesAccessibilityText {
       XCTAssertTrue(files.waitForNonExistence(timeout: 8))
@@ -1516,7 +1517,7 @@ final class Journeys: XCTestCase {
     XCTAssertEqual(XCTWaiter.wait(for: [portrait], timeout: 6), .completed)
     capture("tablet-focus-portrait")
     exit.tap()
-    XCTAssertTrue(app.buttons["Insert block"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["Share"].waitForExistence(timeout: 10))
     capture("tablet-portrait")
   }
 
@@ -1886,9 +1887,16 @@ final class Journeys: XCTestCase {
     let mode = app.buttons["Document view"]
     XCTAssertTrue(mode.wait(for: \.isHittable, toEqual: true, timeout: 15))
     XCTAssertEqual(mode.label, "Show Source")
+    let focus = app.buttons["Full screen"]
+    let share = app.buttons["Share"]
+    let before = [mode.frame, share.frame, focus.frame]
+    XCTAssertTrue(share.isHittable)
+    capture("document-reading")
     mode.tap()
     XCTAssertTrue(target("Source text").waitForExistence(timeout: 12))
     XCTAssertEqual(mode.label, "Show Rendered")
+    XCTAssertEqual(before, [mode.frame, share.frame, focus.frame])
+    capture("document-source")
     mode.tap()
     XCTAssertTrue(target("Source text").waitForNonExistence(timeout: 12))
     backFromEditor()
@@ -2065,7 +2073,7 @@ final class Journeys: XCTestCase {
         NSPredicate(format: "label BEGINSWITH %@", name)
       ).firstMatch
       XCTAssertTrue(title.waitForExistence(timeout: 25), app.debugDescription)
-      XCTAssertTrue(app.buttons["Insert block"].waitForExistence(timeout: 15), app.debugDescription)
+      XCTAssertTrue(app.buttons["Share"].waitForExistence(timeout: 15), app.debugDescription)
       capture("link-\(launch)")
       backFromEditor()
       XCTAssertTrue(file(name).waitForExistence(timeout: 10), app.debugDescription)
@@ -2101,7 +2109,7 @@ final class Journeys: XCTestCase {
 
     open("welcome.mdx")
     choose("Rendered")
-    XCTAssertTrue(app.buttons["Insert block"].waitForExistence(timeout: 12))
+    XCTAssertTrue(app.buttons["Share"].waitForExistence(timeout: 12))
     capture("rendered-audit")
     try app.performAccessibilityAudit()
 
@@ -2123,7 +2131,7 @@ final class Journeys: XCTestCase {
     }
     capture("source")
     choose("Rendered")
-    XCTAssertTrue(app.buttons["Insert block"].waitForExistence(timeout: 12), app.debugDescription)
+    XCTAssertTrue(app.buttons["Share"].waitForExistence(timeout: 12), app.debugDescription)
     capture("rendered")
     backFromEditor()
     XCTAssertTrue(file("welcome.mdx").waitForExistence(timeout: 10), app.debugDescription)
@@ -2147,9 +2155,9 @@ final class Journeys: XCTestCase {
     open("welcome.mdx")
     choose("Rendered")
     let insert = app.buttons["Insert block"]
-    XCTAssertTrue(insert.waitForExistence(timeout: 10))
-    let original = insert.frame
-    let buttons = [insert, app.buttons["Document view"], app.buttons["Full screen"]]
+    XCTAssertTrue(app.buttons["Share"].waitForExistence(timeout: 10))
+    let original = app.buttons["Share"].frame
+    let buttons = [insert, app.buttons["Undo"], app.buttons["Redo"]]
     let accessory = app.toolbars.containing(.button, identifier: "Done").firstMatch
     let heading = target(title)
     XCTAssertTrue(heading.waitForExistence(timeout: 12), app.debugDescription)
@@ -2196,8 +2204,9 @@ final class Journeys: XCTestCase {
     dismiss.tap()
     XCTAssertTrue(keyboard.waitForNonExistence(timeout: 8))
     XCTAssertTrue(dismiss.waitForNonExistence(timeout: 5))
-    XCTAssertEqual(original.midY, insert.frame.midY, accuracy: 2)
-    XCTAssertTrue(app.buttons["Share a copy"].isHittable)
+    XCTAssertTrue(app.buttons["Share"].waitForExistence(timeout: 5))
+    XCTAssertEqual(original.midY, app.buttons["Share"].frame.midY, accuracy: 2)
+    XCTAssertTrue(app.buttons["Share"].isHittable)
   }
 
   private func editWelcomeHeading() -> XCUIElement {
@@ -2263,6 +2272,7 @@ final class Journeys: XCTestCase {
     createItem("New note", name: name)
     XCTAssertTrue(app.buttons["File actions"].waitForExistence(timeout: 15))
     choose("Rendered")
+    app.buttons["File actions"].tap()
     let insert = app.buttons["Insert block"]
     XCTAssertTrue(insert.wait(for: \.isHittable, toEqual: true, timeout: 12), app.debugDescription)
     insert.tap()
@@ -2306,6 +2316,7 @@ final class Journeys: XCTestCase {
     createItem("New note", name: name)
     XCTAssertTrue(app.buttons["File actions"].waitForExistence(timeout: 15))
     choose("Rendered")
+    app.buttons["File actions"].tap()
     let insert = app.buttons["Insert block"]
     XCTAssertTrue(insert.wait(for: \.isHittable, toEqual: true, timeout: 12))
     insert.tap()
@@ -2350,7 +2361,7 @@ final class Journeys: XCTestCase {
     for mode in ["Rendered", "Source"] {
       choose(mode)
       let rendered = mode == "Rendered"
-      let surface = rendered ? app.buttons["Insert block"] : target("Source text")
+      let surface = rendered ? app.buttons["Share"] : target("Source text")
       XCTAssertTrue(surface.waitForExistence(timeout: 15))
       if app.keyboards.firstMatch.exists {
         if rendered && UIDevice.current.userInterfaceIdiom == .phone {
@@ -2360,7 +2371,7 @@ final class Journeys: XCTestCase {
           app.buttons["Hide keyboard"].firstMatch.tap()
         }
       }
-      let buttons = ["Document view", "Full screen"] + (rendered ? ["Insert block"] : [])
+      let buttons = ["Document view", "Full screen", "Share"]
       let frames = buttons.map { app.buttons[$0].frame }
       let actions = app.buttons["File actions"]
       for forward in [true, false, true, false] {
@@ -2383,7 +2394,7 @@ final class Journeys: XCTestCase {
       }
     }
     choose("Rendered")
-    XCTAssertTrue(app.buttons["Insert block"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["Share"].waitForExistence(timeout: 10))
   }
 
   private func rotateWindow(to orientation: UIDeviceOrientation, line: UInt = #line) {
@@ -2665,7 +2676,7 @@ final class Journeys: XCTestCase {
         open(name)
         if name == "welcome.mdx" {
           choose("Rendered")
-          XCTAssertTrue(app.buttons["Insert block"].waitForExistence(timeout: 12))
+          XCTAssertTrue(app.buttons["Share"].waitForExistence(timeout: 12))
         }
         else {
           XCTAssertTrue(target("More tools").waitForExistence(timeout: 20))
@@ -2736,7 +2747,7 @@ final class Journeys: XCTestCase {
       XCTAssertTrue(zoom.isHittable)
       try performEscape()
       XCTAssertTrue(zoom.waitForNonExistence(timeout: 10))
-      XCTAssertTrue(app.buttons["Insert block"].waitForExistence(timeout: 10))
+      XCTAssertTrue(app.buttons["Share"].waitForExistence(timeout: 10))
       XCTAssertTrue(drawing.isHittable)
       capture("viewer-escaped")
     }
@@ -2746,7 +2757,7 @@ final class Journeys: XCTestCase {
     enter()
     open("welcome.mdx")
     choose("Rendered")
-    XCTAssertTrue(app.buttons["Insert block"].waitForExistence(timeout: 12))
+    XCTAssertTrue(app.buttons["Share"].waitForExistence(timeout: 12))
     cycleFocus(name: "document")
   }
 
@@ -2826,7 +2837,7 @@ final class Journeys: XCTestCase {
     capture("embedded-fit")
     target("Close").tap()
     XCTAssertTrue(zoom.waitForNonExistence(timeout: 10))
-    XCTAssertTrue(app.buttons["Insert block"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["Share"].waitForExistence(timeout: 10))
     XCTAssertTrue(drawing.isHittable)
     capture("embedded-return")
   }

@@ -273,7 +273,13 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
 
   func catalogChanged(_ catalog: Catalog?) {
     split?.reflow()
-    for folder in folders where catalog == nil || folder.project == catalog?.projectId { folder.refresh() }
+    for folder in folders {
+      if let panel = folder.projectPanel, folder.panelKey != catalog?.key {
+        folder.projectPanel = nil
+        panel.dismiss(animated: false)
+      }
+      if catalog == nil || folder.project == catalog?.projectId { folder.refresh() }
+    }
   }
 
   func sourceChanged(_ source: Source?) {

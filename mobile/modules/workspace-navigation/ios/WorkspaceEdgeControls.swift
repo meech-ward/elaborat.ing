@@ -3,6 +3,15 @@ import UIKit
 /// Device controls are siblings of the editor, never children of its scroll view.
 final class WorkspaceEdgeControls: UIView {
   var action: ((String) -> Void)?
+  var documentDock: UIView? {
+    didSet {
+      oldValue?.removeFromSuperview()
+      if let documentDock {
+        addSubview(documentDock)
+        for button in [focus, back, more, save, mode] { button.tintColor = .label }
+      }
+    }
+  }
   var pane: CGRect?
   var clearObstructions: ((CGRect, CGRect, UIRectEdge) -> CGRect)?
   private let focus = UIButton(type: .system)
@@ -90,7 +99,8 @@ final class WorkspaceEdgeControls: UIView {
     more.isHidden = fullScreen || !canvas
     save.isHidden = fullScreen || !canvas || !showSave
     save.isEnabled = saveEnabled
-    mode.isHidden = fullScreen || views.count < 2
+    mode.isHidden = fullScreen || views.count < 2 || (!canvas && documentDock != nil)
+    documentDock?.isHidden = fullScreen || canvas
     let identifier = canvas ? "Drawing view" : "Document view"
     mode.accessibilityIdentifier = identifier
     mode.accessibilityValue = views.first(where: \.selected)?.label
@@ -129,7 +139,10 @@ final class WorkspaceEdgeControls: UIView {
     return detail.isEmpty ? area : detail
   }
   private var buttonBottom: CGFloat {
-    min(controlArea.maxY - 16, bounds.maxY - safeAreaInsets.bottom)
+    if documentDock != nil {
+      return min(controlArea.maxY - 14, bounds.maxY - max(14, safeAreaInsets.bottom - 20))
+    }
+    return min(controlArea.maxY - 16, bounds.maxY - safeAreaInsets.bottom)
   }
 
   // A docked keyboard shortens the controls without changing the reading column.
@@ -174,6 +187,16 @@ final class WorkspaceEdgeControls: UIView {
     }
     else {
       focus.frame = place(x: lowerRight - 48, y: bottom - 48, edge: .bottom)
+    }
+    if let documentDock {
+      let rightEdge = min(area.maxX - 14, bounds.maxX - safe.right)
+      let leftEdge = max(area.minX + 14, safe.left)
+      var exit = CGRect(x: rightEdge - 52, y: bottom - 52, width: 52, height: 52)
+      if let focusEntry, focusEntry.area == area { exit = focusEntry.frame }
+      focus.frame = clearObstructions?(exit, area, .bottom) ?? exit
+      let width = min(documentDock.intrinsicContentSize.width, max(0, rightEdge - leftEdge - 60))
+      let frame = CGRect(x: leftEdge, y: bottom - 52, width: width, height: 52)
+      documentDock.frame = clearObstructions?(frame, area, .bottom) ?? frame
     }
     mode.frame = place(x: lowerLeft, y: bottom - 48, edge: .bottom)
     // In landscape the reading column is centered. Group the two editing

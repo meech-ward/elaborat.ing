@@ -3,6 +3,15 @@ import UIKit
 /// VoiceOver reads the save status with the filename, even when only one
 /// line fits in a compact navigation bar.
 final class DocumentTitle: UIStackView {
+  var showDetails: (() -> Void)?
+
+  override func accessibilityActivate() -> Bool {
+    showDetails?()
+    return showDetails != nil
+  }
+
+  @objc private func pressed() { showDetails?() }
+
   private var title = ""
   private let name = UILabel()
   private let status = UILabel()
@@ -12,7 +21,9 @@ final class DocumentTitle: UIStackView {
     axis = .vertical
     alignment = .center
     isAccessibilityElement = true
-    accessibilityTraits = .header
+    accessibilityTraits = [.header, .button]
+    accessibilityHint = "Show save status"
+    addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(pressed)))
     for label in [name, status] {
       label.adjustsFontForContentSizeCategory = true
       label.lineBreakMode = .byTruncatingMiddle

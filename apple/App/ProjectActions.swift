@@ -58,12 +58,16 @@ extension Folder {
       let response = try await workspace.request("files", [
         "key": current.key.wire, "action": "project", "command": input,
       ], as: ProjectPanel.Response.self)
+      try Task.checkCancellation()
+      guard self.catalog?.key == current.key else { throw WorkspaceFailure.unavailable }
       if let error = response.error { throw WorkspaceFailure.message(error) }
       return response
     }
     let host = UIHostingController(rootView: panel)
     host.modalPresentationStyle = .formSheet
     if mode == .offline || mode == .rename { host.sheetPresentationController?.detents = [.medium(), .large()] }
+    projectPanel = host
+    panelKey = catalog.key
     present(host, animated: true)
   }
 }
@@ -93,6 +97,8 @@ private struct ProjectPanel: View {
     let files: [Deletion]?
     let more: Bool?
     let error: String?
+    let warning: String?
+    let prepared: Bool?
   }
 
   let mode: Mode
@@ -110,6 +116,13 @@ private struct ProjectPanel: View {
   @State private var more = false
   @State private var selected: Response.Deletion?
   @State private var destination = ""
+  private struct Submission {
+    let id = UUID()
+    let command: [String: Any]
+    let close: Bool
+  }
+  @State private var submission: Submission?
+  @State private var downloaded = false
   @State private var busy = false
   @State private var notice: String?
   @State private var problem: String?
@@ -137,10 +150,14 @@ private struct ProjectPanel: View {
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .confirmationAction) {
-          Button("Done") { dismiss() }.disabled(busy)
+          Button("Done") { dismiss() }
         }
       }
-      .interactiveDismissDisabled(busy)
+      .task(id: submission?.id) {
+        guard let submission else { return }
+        defer { self.submission = nil }
+        await submit(submission.command, close: submission.close)
+      }
       .task {
         title = name
         if mode == .access || mode == .deleted { await submit(["kind": mode == .access ? "access" : "deleted"]) }
@@ -163,7 +180,7 @@ private struct ProjectPanel: View {
 
   @ViewBuilder private var offline: some View {
     if let count = access.count { LabeledContent("Files", value: "\(count)") }
-    if access.prepared {
+    if access.prepared || downloaded {
       Label("Available on this device", systemImage: "checkmark.icloud")
       Text("Your changes stay on this device and sync when you reconnect.")
     }
@@ -203,7 +220,8 @@ private struct ProjectPanel: View {
   }
 
   private func run(_ command: [String: Any], close: Bool = false) {
-    Task { await submit(command, close: close) }
+    guard submission == nil, !busy else { return }
+    submission = Submission(command: command, close: close)
   }
 
   private func submit(_ command: [String: Any], close: Bool = false) async {
@@ -227,9 +245,10 @@ private struct ProjectPanel: View {
       case "invite":
         email = ""
         notice = "Invitation sent."
-      case "offline": notice = "Available offline."
+      case "offline": downloaded = result.prepared == true
       default: break
       }
+      if let warning = result.warning { notice = warning }
       if close { dismiss() }
     }
     catch { if !Task.isCancelled { problem = error.localizedDescription } }

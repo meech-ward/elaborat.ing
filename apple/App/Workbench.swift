@@ -351,6 +351,10 @@ final class Workbench: NSObject, WKScriptMessageHandler {
       case "source" where route == path:
         source = try read(Source?.self)
         navigation?.sourceChanged(source)
+      case "file-saved" where route == path:
+        if case .project(let id, let file?) = WorkspaceRoute(path: path), value as? String == file {
+          browsing.visit(id, file: file, saved: true)
+        }
       case "chrome-state" where route == path:
         state = try read(DocumentState?.self)
         presentationChanged?()

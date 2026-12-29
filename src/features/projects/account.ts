@@ -141,25 +141,28 @@ function writeFlag(key: string): void {
 }
 
 const moves = new Map<string, Promise<string | null>>()
+const transfers = new Map<string, Promise<string | null>>()
 
 /**
  * After signing in: move the local project, if it has files of the person's
  * own, into the account's library, where sync uploads it. Its id, or null.
  * Once per page.
  */
-export function moveLocalProjectTo(library: ProjectLibrary, welcome: WelcomeLoader): Promise<string | null> {
+export function moveLocalProjectTo(library: ProjectLibrary, welcome: WelcomeLoader, transfer: "automatic" | "manual" = "automatic"): Promise<string | null> {
   database ??= new IndexedProjectDatabase()
   const db = database
-  let moving = moves.get(library.partition)
+  const pending = transfer === "automatic" ? moves : transfers
+  let moving = pending.get(library.partition)
   if (!moving) {
     // A local project with only the welcome, as it was made, holds nothing of the person's to keep.
     moving = moveLocalProject(db, library.partition, undefined, async () => (await welcome()).WELCOME_FILES,
-      async (files, partition) => (await import("../suggestions/transfer")).prepareReviewTransfer(files, partition)).then(async (id) => {
+      async (files, partition) => (await import("../suggestions/transfer")).prepareReviewTransfer(files, partition), transfer).then(async (id) => {
       if (id) await library.load()
       return id
     })
-    void moving.catch(() => { if (moves.get(library.partition) === moving) moves.delete(library.partition) })
-    moves.set(library.partition, moving)
+    const release = () => { if (pending.get(library.partition) === moving) pending.delete(library.partition) }
+    void moving.then(transfer === "manual" ? release : undefined, release)
+    pending.set(library.partition, moving)
   }
   return moving
 }

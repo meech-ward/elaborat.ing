@@ -417,7 +417,10 @@ html[data-native-edge-controls="1"] .wb-app[data-compact="true"]:not([data-focus
   --source-controls: calc(max(16px, var(--native-bottom, 0px)) + 54px);
   --keyboard-controls: clamp(0px, 100dvh - var(--native-top, 0px) - 72px, 70px);
 }
-html[data-native-edge-controls="1"] .touch-source[data-editing="false"] {
+/* The new host overlays the scroll view. CodeMirror already leaves 140px
+   after the last line inside .cm-content. Reserving another inset outside
+   the scroller would clip every line above an opaque bottom strip. */
+html[data-native-edge-controls="1"]:not([data-native-library="1"]) .touch-source[data-editing="false"] {
   padding-bottom: var(--source-controls, 0px);
 }
 html[data-native-edge-controls="1"] .wb-app[data-compact="true"][data-rendered-keyboard]:not([data-focus="true"]) {

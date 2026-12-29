@@ -8,6 +8,8 @@ final class Editor: UIViewController {
   private let opening: UUID?
   private let surface = EditorView()
   private let controls = WorkspaceEdgeControls()
+  private let dock = EditorDock()
+  private var visited: WorkspaceRoute?
   private var keyboardLimit: NSLayoutConstraint?
   private let documentTitle = DocumentTitle()
   private let fileActions = UIBarButtonItem(
@@ -95,6 +97,8 @@ final class Editor: UIViewController {
     view.addSubview(material)
     view.addSubview(controls)
     controls.isHidden = true
+    controls.documentDock = dock
+    documentTitle.showDetails = { [weak self] in self?.showStatus() }
     controls.clearObstructions = { [weak surface] target, area, edge in
       surface?.regions.clearOcclusions(target, within: area, fromTop: edge == .top) ?? target
     }
@@ -507,10 +511,10 @@ final class Editor: UIViewController {
     guard opened else { return }
     // A linked file can reuse this controller. Only the original document
     // can confirm its save and complete the pending Back action.
-    if let state, let project = session.catalog?.projectId,
-      previous?.path != state.path || (previous?.dirty == true && !state.dirty)
-    {
-      session.browsing.visit(project, file: state.path, saved: previous?.path == state.path)
+    let route = WorkspaceRoute(path: session.path)
+    if let state, route != visited, case .project(let project, let file?) = route, file == state.path {
+      visited = route
+      session.browsing.visit(project, file: file)
     }
     if previous?.scope != state?.scope { cancelClose() }
     if savingToLeave != nil, let state, !state.dirty {
@@ -540,7 +544,7 @@ final class Editor: UIViewController {
     keyboardLimit?.isActive = keyboard && state?.sourceInput != true
     let keyboardChanged = keyboard != previousKeyboard
     previousKeyboard = keyboard
-    if state != previous || (keyboardChanged && state?.sourceInput != true) {
+    if state != previous || keyboardChanged {
       previous = state
       // When a web panel owns dismissal, its own close action must be
       // the only way out. Do not leave an inert chevron behind the panel.
@@ -568,16 +572,44 @@ final class Editor: UIViewController {
     update()
   }
 
+  private func showStatus() {
+    guard let state, presentedViewController == nil else { return }
+    var message = [state.status ?? ""]
+    if state.dirty { message.append("This draft has changes that haven’t been saved yet.") }
+    if session.catalog?.access?.online == false {
+      message.append("Offline. Changes saved on this device will sync when you reconnect.")
+    }
+    let detail = UIAlertController(title: state.title, message: message.filter { !$0.isEmpty }.joined(separator: "\n"), preferredStyle: .actionSheet)
+    if state.saveEnabled {
+      detail.addAction(UIAlertAction(title: "Save", style: .default) { [weak self] _ in
+        self?.session.send("save", scope: state.scope)
+      })
+    }
+    detail.addAction(UIAlertAction(title: "Close", style: .cancel))
+    detail.popoverPresentationController?.sourceView = documentTitle
+    detail.popoverPresentationController?.sourceRect = documentTitle.bounds
+    present(detail, animated: true)
+  }
+
   private func configure(_ state: DocumentState) {
     title = state.title
     documentTitle.apply(state)
     navigationItem.titleView = documentTitle
     let choices = state.actions.filter { $0.id.hasPrefix("view:") }
     controls.views = choices.map { .init(id: $0.id, label: $0.label, selected: $0.checked == true) }
-    controls.canInsert = state.canInsert == true && !insertInBar
+    controls.canInsert = false
+    dock.send = { [weak self] id in self?.session.send(id, scope: state.scope) }
     controls.showSave = state.dirty
     controls.saveEnabled = state.saveEnabled
-    var commands: [UIMenuElement] = state.actions.map { item in
+    var sharing: [UIMenuElement] = []
+    var commands: [UIMenuElement] = state.actions.compactMap { item in
+      guard item.id != "files" else { return nil }
+      if item.role == "export-document" {
+        sharing.append(UIAction(title: "Share a copy", image: UIImage(systemName: "doc.on.doc"),
+          attributes: item.disabled == true ? .disabled : []) { [weak self] _ in
+          self?.session.send(item.id, scope: state.scope)
+        })
+      }
       var attributes: UIMenuElement.Attributes = []
       if item.disabled == true { attributes.insert(.disabled) }
       if item.destructive == true { attributes.insert(.destructive) }
@@ -587,21 +619,24 @@ final class Editor: UIViewController {
       }
     }
     if let url = session.web.url.flatMap(session.site.shareable) {
-      commands.append(
-        UIAction(title: "Share link", image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
-          guard let self, self.state?.scope == state.scope else { return }
-          let share = UIActivityViewController(activityItems: [url], applicationActivities: nil)
-          share.popoverPresentationController?.sourceView = view
-          share.popoverPresentationController?.sourceRect = CGRect(
-            x: view.bounds.maxX - 60,
-            y: view.safeAreaInsets.top,
-            width: 1,
-            height: 1
-          )
-          present(share, animated: true)
-        }
-      )
+      let shareLink = UIAction(title: "Share link", subtitle: "For people with access", image: UIImage(systemName: "link")) { [weak self] _ in
+        guard let self, self.state?.scope == state.scope, session.web.url.flatMap(session.site.shareable) == url else { return }
+        let share = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        share.popoverPresentationController?.sourceView = view
+        share.popoverPresentationController?.sourceRect = controls.canvas
+          ? CGRect(x: view.bounds.maxX - 52, y: 52, width: 1, height: 1)
+          : dock.share.convert(dock.share.bounds, to: view)
+        present(share, animated: true)
+      }
+      sharing.insert(shareLink, at: 0)
+      if controls.canvas { commands.append(shareLink) }
     }
+    if state.canInsert == true {
+      commands.insert(UIAction(title: "Insert block", image: UIImage(systemName: "plus")) { [weak self] _ in
+        self?.session.send("insert", scope: state.scope)
+      }, at: 0)
+    }
+    dock.apply(state, shareMenu: sharing.isEmpty ? nil : UIMenu(children: sharing), editing: keyboard, insertInBar: insertInBar)
     if let newWindow = (navigationController as? Navigation)?.newWindowAction { commands.append(newWindow) }
     let menu = UIMenu(title: state.status ?? "", children: commands)
     controls.fileMenu = menu
@@ -617,18 +652,12 @@ final class Editor: UIViewController {
       items.append(insert)
     }
     let editingRendered = keyboard && state.sourceInput != true
-    if !editingRendered, !state.dirty, state.surface == "document",
-      let export = state.actions.first(where: { $0.role == "export-document" })
-    {
-      let share = UIBarButtonItem(
-        label: "Share a copy",
-        symbol: "square.and.arrow.up",
-        enabled: export.disabled != true
-      ) {
-        [weak self] _ in
-        self?.session.send(export.id, scope: state.scope)
+    if insertInBar && state.editingHistory == true {
+      for (command, image) in [("undo", "arrow.uturn.backward"), ("redo", "arrow.uturn.forward")] {
+        items.append(UIBarButtonItem(label: command.capitalized, symbol: image) { [weak self] _ in
+          self?.session.send(command, scope: state.scope)
+        })
       }
-      items.insert(share, at: 0)
     }
     if state.dirty {
       let save = UIBarButtonItem(label: "Save", symbol: "checkmark", enabled: state.saveEnabled) { [weak self] _ in

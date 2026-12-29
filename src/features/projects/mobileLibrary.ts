@@ -13,7 +13,8 @@ export type LibraryHome =
       create: (title: string, current: () => boolean) => Promise<void> }
 const fields = { scope: z.uuid(), id: z.uuid() }
 const commandSchema: z.ZodMiniType<LibraryCommand> = z.union([
-  z.object({ ...fields, action: z.enum(["accept", "check-access"]), projectId: z.uuid() }),
+  z.object({ ...fields, action: z.literal("check-access"), projectId: z.uuid() }),
+  z.object({ ...fields, action: z.literal("accept"), projectId: z.uuid(), role: z.enum(["viewer", "commenter", "editor"]) }),
   z.object({ ...fields, action: z.enum(["import-local", "cancel-find"]) }),
   z.object({ ...fields, action: z.literal("read"), offset: z.int().check(z.nonnegative()), snapshot: z.uuid() }),
   z.object({ ...fields, action: z.literal("find"), query: z.string().check(z.maxLength(200)) }),
@@ -26,7 +27,13 @@ const commandSchema: z.ZodMiniType<LibraryCommand> = z.union([
 ])
 const excerpt = (text: string) => text.length > 600 ? text.slice(0, 599) + "…" : text
 
-function page(home: LibraryHome, scope: string, query: string, requestedOffset: number, category: string | null): LibraryPage {
+const titleOrder = new Intl.Collator(undefined, { numeric: true })
+type Project = LibraryState["entries"][number]
+function compareTitles(a: Project, b: Project) {
+  return Number(a.archived) - Number(b.archived) || titleOrder.compare(a.title, b.title) || a.id.localeCompare(b.id)
+}
+
+function page(home: LibraryHome, scope: string, query: string, requestedOffset: number, category: string | null, ordered?: LibraryState["entries"]): LibraryPage {
   if (home.kind === "guest") return {
     scope, kind: "guest", offline: false, loaded: true, error: null, query: "", offset: 0,
     total: 0, invitations: 0, deleted: 0, rows: [],
@@ -36,8 +43,8 @@ function page(home: LibraryHome, scope: string, query: string, requestedOffset: 
   const needle = query.trim().toLowerCase()
   const categories = home.categories ?? []
   const selected = categories.find(value => value.id === category)
-  const matches = state.entries.filter(entry => entry.title.toLowerCase().includes(needle) && (!selected || selected.project_ids.includes(entry.id)))
-    .sort((a, b) => Number(a.archived) - Number(b.archived) || a.title.localeCompare(b.title, undefined, { numeric: true }) || a.id.localeCompare(b.id))
+  const matches = ordered ?? state.entries.filter(entry => entry.title.toLowerCase().includes(needle) && (!selected || selected.project_ids.includes(entry.id)))
+    .sort(compareTitles)
   const offset = Math.min(requestedOffset, Math.max(0, Math.floor((matches.length - 1) / LIBRARY_PAGE_SIZE) * LIBRARY_PAGE_SIZE))
   return {
     scope, kind: "account", offline, loaded: state.loaded, query, offset, total: matches.length,
@@ -47,6 +54,7 @@ function page(home: LibraryHome, scope: string, query: string, requestedOffset: 
       id: entry.id, title: excerpt(entry.title), role: entry.role, archived: entry.archived,
       ...(entry.updatedAt && { updatedAt: entry.updatedAt }), ...(entry.fileCount != null && { fileCount: entry.fileCount }),
       status: excerpt(statusLabel(entry, state.syncing.includes(entry.id))),
+      ...(entry.stopped === "access-lost" && { blocked: true }),
       available: !offline || entry.status !== "not-downloaded",
       categories: categories.filter(value => value.project_ids.includes(entry.id)).map(value => excerpt(value.name)),
       categoryIds: categories.filter(value => value.project_ids.includes(entry.id)).map(value => value.id),
@@ -66,6 +74,7 @@ export function installLibraryHome(host: EventTarget, currentHome: () => Library
   let methods: SignInOptions | undefined
   let snapshot: string | undefined
   let inventory: string | undefined
+  let ordered: LibraryState["entries"] | undefined
   let finding: AbortController | undefined
   let creating: { id: string; title: string; result: Promise<LibraryResult>; pending: boolean } | undefined
 
@@ -76,10 +85,12 @@ export function installLibraryHome(host: EventTarget, currentHome: () => Library
       const currentInventory = JSON.stringify([home.state.entries, home.state.syncing, home.categories, next.offline])
       if (inventory !== currentInventory) {
         inventory = currentInventory
+        ordered = [...home.state.entries].sort(compareTitles)
         snapshot = crypto.randomUUID()
       }
       next.invites = home.state.invitations.slice(0, 100)
       next.profile = home.account.userId
+      next.email = home.account.email ?? undefined
       next.snapshot = snapshot
     }
     if (native && next?.kind === "guest" && methods) next.methods = methods
@@ -117,18 +128,21 @@ export function installLibraryHome(host: EventTarget, currentHome: () => Library
       if (!current()) return { ok: false, error: "The library changed." }
       const library = libraryFor(home.account)
       if (data.action === "accept") {
-        if (!library.getState().invitations.some(row => row.projectId === data.projectId)) return { ok: false, error: "This invitation has expired." }
+        await library.refreshInvitations()
+        if (!current() || library.getState().offline || !library.getState().invitations.some(row => row.projectId === data.projectId && row.role === data.role)) {
+          return { ok: false, error: "This invitation changed. Review the latest permissions before accepting." }
+        }
         await library.accept(data.projectId)
         if (current()) await home.open(data.projectId)
       } else {
-        const id = await moveLocalProjectTo(library, () => import("./welcomeNote"))
+        const id = await moveLocalProjectTo(library, () => import("./welcomeNote"), "manual")
         if (!id) return { ok: false, error: "There’s no local work to move." }
         if (current()) await home.open(id)
       }
       return { ok: true }
     }
     if (data.action === "read" && snapshot === data.snapshot) {
-      return { ok: true, rows: page(home, scope, "", data.offset, null).rows }
+      return { ok: true, rows: page(home, scope, "", data.offset, null, ordered).rows }
     }
     if (native && home.account && data.action === "find") {
       finding?.abort()

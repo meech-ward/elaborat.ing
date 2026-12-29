@@ -1309,6 +1309,9 @@ export function WorkspaceSession({
     const target = saveTarget(openFile);
     const ownSaved = !store.snapshot().dirty && openFile.baseRevision !== null ? true
       : target ? await doWrite(target, openFile.baseRevision, openFile.path ? "Saved" : "Created") : false;
+    if (ownSaved && !failures.length && store.snapshot().docId === identity && window.document.documentElement.dataset.nativeLibrary === "1") {
+      window.dispatchEvent(new CustomEvent("elaborating:file-saved:v1", { detail: initial.path }));
+    }
     if (failures.length) setNotice(failures.join(" "));
     return ownSaved && failures.length === 0;
   }, [commenter, documentEmbeds, initial.path, keepReview, localReview, openFile, doWrite, readOnly, store]);

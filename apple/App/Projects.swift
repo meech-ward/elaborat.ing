@@ -219,11 +219,11 @@ final class Projects: UIViewController, UISearchBarDelegate {
     title = nil
     table.isHidden = true
     refreshActions()
-    let content = SignIn(methods: page.methods) { [weak self, workspace] command in
+    let content = SignIn(methods: page.methods) { [weak self, workspace] request in
       guard self?.page?.scope == page.scope else { throw WorkspaceFailure.unavailable }
-      if command["action"] as? String == "local", let id = UUID(uuidString: WorkspaceSite.localProject),
+      if request.action == .local, let id = UUID(uuidString: WorkspaceSite.localProject),
         self?.navigation?.showOpenProject(id) == true { return }
-      _ = try await workspace.command("library", scope: page.scope, command)
+      _ = try await workspace.command("library", scope: page.scope, request.command)
     }
     if let welcome { welcome.rootView = content; return }
     let host = UIHostingController(rootView: content)
@@ -266,8 +266,7 @@ final class Projects: UIViewController, UISearchBarDelegate {
 
   private func endSearch() {
     search.resignFirstResponder()
-    finding?.cancel()
-    if let page, page.snapshot != nil { workspace.run("library", ["action": "cancel-find", "scope": page.scope.wire, "id": UUID().wire]) }
+    cancelSearch()
     results = nil
     searching = false
     search.text = ""
@@ -282,8 +281,17 @@ final class Projects: UIViewController, UISearchBarDelegate {
   func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) { queryChanged() }
   func searchBarSearchButtonClicked(_ searchBar: UISearchBar) { searchBar.resignFirstResponder() }
 
+  private func cancelSearch() {
+    guard let finding else { return }
+    finding.cancel()
+    self.finding = nil
+    if let page, page.snapshot != nil {
+      workspace.run("library", ["action": "cancel-find", "scope": page.scope.wire, "id": UUID().wire])
+    }
+  }
+
   private func queryChanged(keepingPosition: Bool = false) {
-    finding?.cancel()
+    cancelSearch()
     if !keepingPosition { results = nil }
     let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
     search.placeholder = inFiles ? "Search all files" : "Search projects"
@@ -354,7 +362,7 @@ final class Projects: UIViewController, UISearchBarDelegate {
             let dialog = UIAlertController(title: invite.title, message: "You’ve been invited to join as " + invite.role + ".", preferredStyle: .alert)
             dialog.addAction(UIAlertAction(title: "Cancel", style: .cancel))
             dialog.addAction(UIAlertAction(title: "Accept invitation", style: .default) { [weak self] _ in
-              if self?.page?.scope == page.scope { self?.perform(["action": "accept", "projectId": invite.projectId.wire]) }
+              if self?.page?.scope == page.scope { self?.perform(["action": "accept", "projectId": invite.projectId.wire, "role": invite.role]) }
             })
             present(dialog, animated: true)
           }
@@ -388,7 +396,7 @@ final class Projects: UIViewController, UISearchBarDelegate {
       self?.workspace.run("navigate", ["action": "reload"])
     })
     let guest = page.kind == .guest
-    let button = UIBarButtonItem(label: guest ? "Project actions" : "Account", symbol: guest ? "ellipsis" : "person.crop.circle", menu: UIMenu(children: actions))
+    let button = UIBarButtonItem(label: guest ? "Project actions" : "Account", symbol: guest ? "ellipsis" : "person.crop.circle", menu: UIMenu(title: page.email ?? "", children: actions))
     navigationItem.leftBarButtonItem = guest ? nil : button
     navigationItem.rightBarButtonItem = guest ? button : nil
   }
@@ -451,7 +459,7 @@ final class Projects: UIViewController, UISearchBarDelegate {
     corners?.isHidden = searching || rows.isEmpty
     var groups: [Section] = []
     let settings = history.preferences
-    let allowed = Dictionary(rows.filter { $0.role != nil && $0.available }.map { ($0.id, $0) }, uniquingKeysWith: { _, newer in newer })
+    let allowed = Dictionary(rows.filter { $0.role != nil && $0.available && $0.blocked != true }.map { ($0.id, $0) }, uniquingKeysWith: { _, newer in newer })
     if let problem = failure ?? page.error { groups.append(Section(name: "", items: [.message(problem), .retry])) }
     if let notice = searchLimitNotice(for: query) {
       groups.append(Section(name: "", items: [.message(notice)]))
@@ -465,7 +473,7 @@ final class Projects: UIViewController, UISearchBarDelegate {
       if let notice = results?.warning ?? results?.error { items.append(.message(notice)) }
       if items.isEmpty {
         let prompt = query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        items = [.message(prompt ? "Enter a file name or phrase" : results == nil ? "Searching…" : "No matching files")]
+        items = [.message(prompt ? (page.offline ? "Search downloaded files by name" : "Enter a file name or phrase") : results == nil ? "Searching…" : "No matching files")]
       }
       groups.append(Section(name: "", items: items))
     }

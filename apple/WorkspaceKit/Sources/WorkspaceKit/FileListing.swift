@@ -22,6 +22,9 @@ public struct FileListing: Sendable {
 
   public init() {}
 
+  /// Keep the loaded depth while invalidating the previous order.
+  public mutating func invalidateOrder() { version = nil }
+
   public func isCurrent(_ version: UUID?) -> Bool {
     version != nil && self.version == version
   }

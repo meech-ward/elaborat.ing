@@ -32,6 +32,7 @@ export function useNativeFileHeader(header: Header) {
       filesDestination: value.filesDestination && !native || undefined,
       sourceInput: !value.view || value.view.value === "source",
       canInsert: Boolean(value.canInsert && value.view?.value === "rendered"),
+      editingHistory: document.documentElement.dataset.nativeLibrary === "1" && value.canInsert && value.view?.value === "rendered" || undefined,
       surface: value.view?.names === "canvas" && value.view.value !== "source" ? "canvas" : "document",
       actions: [
         ...(value.view?.views.map(mode => ({ id: `view:${mode}`, label: viewLabel(mode, value.view!.names), checked: mode === value.view!.value })) ?? []),
@@ -61,6 +62,9 @@ export function useNativeFileHeader(header: Header) {
       const { header: value, revision } = current.current
       if (id === "save") { if (value.save && !value.save.disabled) value.save.onSave() }
       else if (id === "insert" && value.canInsert) window.dispatchEvent(new CustomEvent("elaborating:insert-block:v1", { detail: event.detail.pickBlock }))
+      else if ((id === "undo" || id === "redo") && value.canInsert && value.view?.value === "rendered") {
+        window.dispatchEvent(new CustomEvent("elaborating:editing-history:v1", { detail: id }))
+      }
       else if (id === "comments") value.comments?.()
       else if (id === "files") window.dispatchEvent(new Event("elaborating:show-files:v1"))
       else if (id === "focus") window.dispatchEvent(new Event("elaborating:toggle-focus:v1"))

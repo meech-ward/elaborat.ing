@@ -38,6 +38,17 @@ struct FileListingTests {
     #expect(list.rows.isEmpty)
   }
 
+  @Test func changingSortPreservesTheLoadedDepthWithTheSameInventory() async throws {
+    let id = UUID()
+    var list = try await FileListing().refreshed(version: id, more: false) { page(from: $0) }
+    list = try await list.refreshed(version: id, more: true) { page(from: $0) }
+    list.invalidateOrder()
+    #expect(!list.isCurrent(id))
+    list = try await list.refreshed(version: id, more: false) { page(from: $0, prefix: "sorted-") }
+    #expect(list.rows.count == 128)
+    #expect(list.rows.last?.path == "sorted-note-127.mdx")
+  }
+
   @Test func partialOrInconsistentPagesAreNeverPublished() async throws {
     let id = UUID()
     let list = try await FileListing().refreshed(version: id, more: false) { page(from: $0) }

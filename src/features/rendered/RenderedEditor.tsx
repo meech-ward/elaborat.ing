@@ -909,9 +909,15 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
       blockRequest.current = typeof pick === "function" ? { port, pick, request: crypto.randomUUID() } : null;
       port.postMessage({ kind: "insert-menu", session, request: blockRequest.current?.request });
     };
+    const historyCommand = (event: Event) => {
+      if (!(event instanceof CustomEvent) || (event.detail !== "undo" && event.detail !== "redo")) return;
+      portRef.current?.postMessage({ kind: "editing-history", session, direction: event.detail });
+    };
+    window.addEventListener("elaborating:editing-history:v1", historyCommand);
     window.addEventListener("elaborating:insert-block:v1", insert);
     return () => {
       blockRequest.current = null;
+      window.removeEventListener("elaborating:editing-history:v1", historyCommand);
       window.removeEventListener("elaborating:insert-block:v1", insert);
     };
   }, [active, externalFrame, displayReadOnly, session]);

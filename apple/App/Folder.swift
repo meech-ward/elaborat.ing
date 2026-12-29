@@ -28,6 +28,8 @@ final class Folder: UIViewController, UISearchBarDelegate {
   private var loading: Task<Void, Never>?
   private var creating = false
   var importKey: UUID?
+  weak var projectPanel: UIViewController?
+  var panelKey: UUID?
   var organizing = false { didSet { render() } }
   private var problem: String?
   var catalog: Catalog? { workspace.catalog.flatMap { $0.projectId == project ? $0 : nil } }
@@ -219,8 +221,8 @@ final class Folder: UIViewController, UISearchBarDelegate {
       cancelLoading()
       configuredOrder = order
       ranking = priority
-      beforeSearch = nil
-      listing = FileListing()
+      beforeSearch?.invalidateOrder()
+      listing.invalidateOrder()
       loadingMore = false
     }
     if !force && activeKey == catalog.key { return }

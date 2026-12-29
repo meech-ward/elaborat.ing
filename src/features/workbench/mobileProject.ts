@@ -39,15 +39,24 @@ export async function runProjectCommand(id: string, context: ProjectContext, inp
   if (data.kind === "offline") {
     if (!await library.openComplete(id)) throw new Error("Could not download all project files.")
     await library.load()
-    return {}
+    const local = library.getState().entries.find(row => row.id === id)
+    if (!local?.role || local.stopped === "access-lost" || local.preparation || local.status === "not-downloaded") {
+      throw new Error("This project isn’t fully downloaded. Reopen it and check its offline status.")
+    }
+    return { prepared: true }
   }
   if (data.kind === "access" || data.kind === "invite") {
     if (data.kind === "invite") {
       if (entry.role !== "owner" || entry.archived) throw new Error("Only the owner can invite people to an active project.")
       await library.invite(id, data.email, data.role)
     }
-    const members = await library.members(id)
-    return { members: members.map(({ name, email, role, invited }) => ({ name: name || email || "Member", role, invited })) }
+    try {
+      const members = await library.members(id)
+      return { members: members.map(({ name, email, role, invited }) => ({ name: name || email || "Member", role, invited })) }
+    } catch (error) {
+      if (data.kind === "invite") return { warning: "Invitation sent. Reopen Project access to refresh the list." }
+      throw error
+    }
   }
   const { SupabaseFileHistoryRemote } = await import("../file-history/remote")
   const service = new SupabaseFileHistoryRemote(await loadClient())
@@ -61,6 +70,7 @@ export async function runProjectCommand(id: string, context: ProjectContext, inp
   const { recoverDeletedVersion } = await import("../file-history/restore")
   await recoverDeletedVersion({ workspace: client, projectId: id, isDirty: dirty, readOnly,
     deleted: { ...item, deleted: true }, version, destination: data.destination })
-  await refresh()
+  try { await refresh() }
+  catch { return { warning: "Restored the file. Reopen this project to refresh the list." } }
   return {}
 }
