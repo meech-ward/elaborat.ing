@@ -818,3 +818,32 @@ test("opening a rendered note after a close never sends the old file over recove
   await expect.poll(() => file(note), { timeout: 15_000 }).toBe(all)
   expect(shared(note)).toBe(all)
 })
+
+for (const during of [false, true]) test(`typing stays in the code that was clicked while its colours were loading, ${during ? "during" : "after"} the press`, async ({ page }) => {
+  const colours = Promise.withResolvers<void>()
+  await page.route("**/assets/highlighter-*.js", async route => {
+    await colours.promise
+    await route.continue()
+  })
+  const note = await project(page, { content: NOTE + "\n```js\nWords\n```\n\n```js\nOther\n```\n" })
+  await open(page, note, "Rendered")
+  await isLive(note)
+  const blocks = rendered(page).locator(".document-code")
+  const first = blocks.first().locator("pre")
+  if (during) {
+    await first.hover()
+    await page.mouse.down()
+  } else {
+    await first.click()
+    await expect(first).toBeFocused()
+  }
+  colours.resolve()
+  await expect(blocks.last().locator(".document-code-highlight")).toHaveText("Other")
+  if (during) await page.mouse.up()
+  await expect(first).toBeFocused()
+  await page.keyboard.press("End")
+  await page.keyboard.type(" here")
+  await expect.poll(() => shared(note), { timeout: 10_000 }).toContain("Words here")
+  await page.keyboard.press("Escape")
+  await expect(blocks.first().locator(".document-code-highlight")).toHaveText("Words here")
+})
