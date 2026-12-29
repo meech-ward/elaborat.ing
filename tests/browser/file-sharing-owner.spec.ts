@@ -335,3 +335,27 @@ test("an archived project's owner can still enable and disable its file link", a
   await expect(dialog.getByText("Link sharing is off.", { exact: true })).toBeVisible()
   expect(sharing.row?.revoked_at).not.toBeNull()
 })
+
+test.describe("compact file actions", () => {
+  test.use({ viewport: { width: 320, height: 640 }, hasTouch: true })
+
+  test("an owner can share the active file and identify each view in a narrow menu", { tag: "@mobile-parity" }, async ({ page }) => {
+    const path = "long-project-document-".repeat(5) + ".md"
+    const { sharing } = await ownerFixture(page, { path })
+    const actions = page.getByRole("button", { name: "File actions", exact: true })
+    await actions.tap()
+    for (const [name, icon] of [["Source", "code"], ["Rendered", "eye"]]) {
+      const view = page.getByRole("menuitemradio", { name, exact: true })
+      await expect(view.locator(`svg.lucide-${icon}`)).toBeVisible()
+      await expect(view).toHaveAttribute("aria-checked", String(name === "Rendered"))
+    }
+    await page.getByRole("menuitem", { name: "Share file", exact: true }).tap()
+    const dialog = page.getByRole("dialog", { name: "Share file" })
+    await expect(dialog).toContainText(path)
+    await expect(dialog.getByText("Link sharing is off.")).toBeVisible()
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await page.keyboard.press("Escape")
+    await expect(dialog).toBeHidden()
+    expect(sharing.calls.map(c => c.name)).toEqual(["get_file_share"])
+  })
+})

@@ -34,7 +34,7 @@ export type { MenuEntry } from "./menuRows"
 export interface MenuChoice {
   label: string
   value: string
-  options: readonly { value: string; label: string; keyShortcuts?: string }[]
+  options: readonly { value: string; label: string; icon?: ReactNode; keyShortcuts?: string }[]
   onValueChange: (value: string) => void
 }
 
@@ -82,7 +82,7 @@ export function ActionMenu({
             <DropdownMenuRadioGroup value={choice.value} onValueChange={(value: string) => choice.onValueChange(value)}>
               {choice.options.map((option) => (
                 <DropdownMenuRadioItem key={option.value} value={option.value} closeOnClick aria-keyshortcuts={option.keyShortcuts}>
-                  {option.label}
+                  {option.icon}{option.label}
                 </DropdownMenuRadioItem>
               ))}
             </DropdownMenuRadioGroup>

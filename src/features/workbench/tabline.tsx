@@ -40,11 +40,19 @@ type FileActions = ReturnType<typeof createFileActions>;
 const TablineSlot = createContext<HTMLElement | null>(null);
 const TablineFileActions = createContext<FileActions | null>(null);
 
-export function TablineProvider({ slot, children }: { slot: HTMLElement | null; children: ReactNode }) {
+const CompactShare = createContext<(() => void) | undefined>(undefined);
+
+export function useCompactShare() {
+  return useContext(CompactShare);
+}
+
+export function TablineProvider({ slot, share, children }: { slot: HTMLElement | null; share?: () => void; children: ReactNode }) {
   const [actions] = useState(createFileActions);
   return (
     <TablineFileActions.Provider value={actions}>
-      <TablineSlot.Provider value={slot}>{children}</TablineSlot.Provider>
+      <CompactShare value={share}>
+        <TablineSlot.Provider value={slot}>{children}</TablineSlot.Provider>
+      </CompactShare>
     </TablineFileActions.Provider>
   );
 }
