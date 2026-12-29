@@ -620,7 +620,17 @@ test("a passage that waits when live editing is switched off waits on after a re
   await noViolations(page, phone(page) ? '[role="dialog"]' : "aside")
   await kept.filter({ hasText: "One, by me" }).getByRole("button", { name: "Use mine" }).click()
   await expect(kept).toHaveCount(1)
+  // A dismissed browser confirmation must leave the passage recoverable.
+  const questions: string[] = []
+  page.once("dialog", dialog => { questions.push(dialog.message()); void dialog.dismiss() })
   await kept.getByRole("button", { name: "Leave it out" }).click()
+  const question = "Leave your words out of the note? They are kept nowhere else."
+  await expect.poll(() => questions).toEqual([question])
+  await expect(kept).toHaveCount(1)
+  await expect(kept).toContainText("Three, by me")
+  page.once("dialog", dialog => { questions.push(dialog.message()); void dialog.accept() })
+  await kept.getByRole("button", { name: "Leave it out" }).click()
+  await expect.poll(() => questions).toEqual([question, question])
   await expect(kept).toHaveCount(0)
   if (phone(page)) await page.keyboard.press("Escape")
   await expect(source(page)).toContainText("One, by me")
