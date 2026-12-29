@@ -211,7 +211,7 @@ class Binding implements LiveBinding {
       projectFull: state === "refused" && status.refusal === "limit",
       dirty: pending && (mode !== "live" || state !== "saving" || late),
       draft,
-      fromBefore: this.fromBefore && draft,
+      fromBefore: this.fromBefore && pending,
       thenLive: this.fromBefore && draft && this.chosen === "live",
       waiting: incoming,
       kept,
