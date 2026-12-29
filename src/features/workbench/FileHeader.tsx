@@ -1,6 +1,6 @@
 import { useRef, type ReactNode } from "react";
 import { useNativeFileHeader } from "./nativeChrome";
-import { MoreHorizontal, Save } from "lucide-react";
+import { Code, Eye, MoreHorizontal, Save } from "lucide-react";
 import {
   ActionMenu,
   PhoneHeader,
@@ -18,7 +18,7 @@ import {
 } from "@/features/design-system";
 import { CommentsToggle } from "@/features/comments";
 import { AssistantToggle } from "@/features/assistant";
-import { TablineActions, useDesktopFrame, useFileActions } from "./tabline";
+import { TablineActions, useCompactShare, useDesktopFrame, useFileActions } from "./tabline";
 import { useFileStatus } from "./fileStatus";
 import { useFileHistory } from "../file-history/context";
 
@@ -76,6 +76,7 @@ export function FileHeader({
   const native = useNativeFileHeader({ path, active, view, save, actions: fileActions,
     comments: () => comments.current?.querySelector<HTMLButtonElement>("[data-comments-toggle]")?.click() });
   const desktop = useDesktopFrame();
+  const share = useCompactShare();
   if (native) return <div hidden ref={comments}><CommentsToggle size="touch" /></div>;
   if (desktop)
     return (
@@ -96,6 +97,7 @@ export function FileHeader({
     options: EDITOR_VIEWS.filter((entry) => view.views.includes(entry.value)).map((entry) => ({
       value: entry.value,
       label: viewLabel(entry.value, view.names),
+      icon: entry.value === "source" ? <Code aria-hidden /> : <Eye aria-hidden />,
       keyShortcuts: viewShortcut(entry.digit, apple).aria,
     })),
     onValueChange: (next) => view.onChange(next as EditorView),
@@ -113,7 +115,7 @@ export function FileHeader({
       <CommentsToggle size="touch" />
       {import.meta.env.VITE_CHATGPT_PLAN && <AssistantToggle size="touch" />}
       <ActionMenu
-        entries={[...fileActions, { label: "Full screen", onSelect: () => window.dispatchEvent(new Event("elaborating:toggle-focus:v1")) }]}
+        entries={[...fileActions, ...(share ? [{ label: "Share file", onSelect: share }] : []), { label: "Full screen", onSelect: () => window.dispatchEvent(new Event("elaborating:toggle-focus:v1")) }]}
         choice={choice}
         contentProps={{ align: "end", "aria-label": "File actions" }}
         trigger={
