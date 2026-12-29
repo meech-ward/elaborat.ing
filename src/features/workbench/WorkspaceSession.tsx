@@ -136,6 +136,8 @@ export function WorkspaceSession({
   onDuplicate,
   readOnly = null,
   onActivity,
+  phone,
+  onReading,
   documentEmbeds,
   embeddedViews = [],
   replacementEpoch = 0,
@@ -172,6 +174,8 @@ export function WorkspaceSession({
   readOnly?: string | null;
   /** The person used the rendered note's frame (a key, a press, the wheel), which the page cannot see itself. */
   onActivity?: () => void;
+  phone?: "reading" | "focus";
+  onReading?: (action: "down" | "up" | "edit") => void;
   documentEmbeds?: DocumentEmbedSessions;
   embeddedViews?: readonly EmbeddedDocumentView[];
   /** Intentional source replacement, independent of which views are open. */
@@ -1779,7 +1783,7 @@ export function WorkspaceSession({
         if (file) void importSuggestions(file);
       }}
     />}
-    <div className="wb-session">
+    <div className="wb-session" data-reading={phone && inRendered ? true : undefined}>
       {componentHash && <LazyComponentTargetNotice key={componentHash + ':' + openFile.baseRevision} hash={componentHash} revision={openFile.baseRevision ?? ''} api={renderedApi} />}
       <FileHeader
         path={initial.path}
@@ -1967,6 +1971,8 @@ export function WorkspaceSession({
               <LazyRenderedEditor
                 document={viewDocument}
                 active={active && inRendered}
+                phone={phone}
+                onReading={active && inRendered ? onReading : undefined}
                 documentId={viewDocument.docId}
                 documentPath={initial.path}
                 componentFileId={server?.id}

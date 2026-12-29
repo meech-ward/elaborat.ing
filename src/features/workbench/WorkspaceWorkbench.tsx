@@ -1,3 +1,4 @@
+import { nativeChrome } from "./nativeChrome";
 import { FileStatusContext } from "./fileStatus";
 import { documentConflict, nowAtWords, NO_ROOM, TYPING_STOPPED } from "./conflictWords";
 import {
@@ -297,8 +298,37 @@ export function WorkspaceWorkbench({
   const explorerPanel = usePanelRef();
   const bottomPanel = usePanelRef();
   const [explorerWidth, setExplorerWidth] = useState(264);
-  // Focus mode (desktop): only the file and its controls; not kept across reloads.
+  // A phone keeps its exit button at the same coordinate as entry.
   const [focus, setFocus] = useState(false);
+  const phone = narrow && !nativeChrome();
+  const [readingDown, setReadingDown] = useState(false);
+  const [readingFile, setReadingFile] = useState(state.active);
+  if (readingFile !== state.active) {
+    setReadingFile(state.active);
+    setReadingDown(false);
+    if (phone) setFocus(false);
+  }
+  const reading = (action: "up" | "down" | "edit") => {
+    if (!phone) return;
+    if (action === "edit") setFocus(false);
+    setReadingDown(!focus && action === "down");
+  };
+  useLayoutEffect(() => {
+    if (!phone || !focus) return;
+    const leave = (event: Event) => {
+      event.preventDefault();
+      setFocus(false);
+    };
+    const key = (event: KeyboardEvent) => {
+      if (event.key === "Escape") leave(event);
+    };
+    window.addEventListener("elaborating:back-from-focus", leave);
+    window.addEventListener("keydown", key);
+    return () => {
+      window.removeEventListener("elaborating:back-from-focus", leave);
+      window.removeEventListener("keydown", key);
+    };
+  }, [phone, focus]);
   useEffect(() => {
     const toggle = () => setFocus(value => !value);
     window.addEventListener("elaborating:toggle-focus:v1", toggle);
@@ -1405,6 +1435,20 @@ export function WorkspaceWorkbench({
       className="wb-app"
       data-compact={narrow}
       data-focus={focus}
+      data-phone={phone || undefined}
+      data-reading-down={(phone && readingDown && !focus) || undefined}
+      onScrollCapture={event => {
+        const target = event.target;
+        if (!phone || !(target instanceof HTMLElement) || !target.matches(".cm-scroller,.monaco-scrollable-element")) return;
+        const top = target.scrollTop;
+        const previous = Number(target.dataset.readingTop ?? 0);
+        if (top > 0 && Math.abs(top - previous) < 8) return;
+        target.dataset.readingTop = String(top);
+        reading(top > 64 && top > previous ? "down" : "up");
+      }}
+      onFocusCapture={event => {
+        if (phone && event.target.matches(".cm-content[contenteditable=true],.monaco-editor textarea")) reading("edit");
+      }}
       data-comment-draft={(narrow && commentsUi.panelOpen && commentsUi.request !== null) || undefined}
       data-comment-attach={(narrow && commentsUi.panelOpen && commentsUi.attaching !== null) || undefined}
       ref={shell}
@@ -1587,6 +1631,8 @@ export function WorkspaceWorkbench({
                             onDuplicate={readOnly ? undefined : () => void duplicateFile(tab.path)}
                             readOnly={readOnly}
                             onActivity={follow ? markUsed : undefined}
+                            phone={phone ? (focus ? "focus" : "reading") : undefined}
+                            onReading={reading}
                             documentEmbeds={documentEmbeds}
                             embeddedViews={embedSnapshot.views.filter(view => view.path === tab.path)}
                           />
@@ -1651,7 +1697,14 @@ export function WorkspaceWorkbench({
         )}
       </div>
       {narrow && !hideSessions && state.active && <CommentsSurface compact />}
-      {narrow && focus && <div className="wb-exit-focus"><RoundIconButton label="Exit full screen" onClick={() => setFocus(false)}><Minimize2 /></RoundIconButton></div>}
+      {phone && state.active && !hideSessions && !filesScreen && (
+        <div className="wb-phone-focus">
+          <RoundIconButton label={focus ? "Exit full screen" : "Full screen"} onClick={() => setFocus(value => !value)}>
+            {focus ? <Minimize2 /> : <Maximize2 />}
+          </RoundIconButton>
+        </div>
+      )}
+      {narrow && !phone && focus && <div className="wb-exit-focus"><RoundIconButton label="Exit full screen" onClick={() => setFocus(false)}><Minimize2 /></RoundIconButton></div>}
       {import.meta.env.VITE_CHATGPT_PLAN && assistantHost && narrow && (
         <LazyAssistant host={assistantHost} compact open={assistantOpen && !hideSessions} onOpenChange={openAssistant} onBusyChange={setAssistantBusy} />
       )}

@@ -2,8 +2,26 @@
    the chat card shares): the body at the reader's text size, 16px on a
    phone, and the controls the frame adds to a note. */
 body {
-  font-size: var(--reading-font-size);
+  font-size: calc(0.96875rem * var(--reading-scale));
   line-height: 1.6;
+}
+/* The frame follows the browser default as well as the Reading preference. */
+.reading-document h1 { font-size: calc(2rem * var(--reading-scale)); }
+.reading-document h2 { font-size: calc(1.3125rem * var(--reading-scale)); }
+@media (max-width: 500px) {
+  .reading-document h1 { font-size: calc(1.875rem * var(--reading-mobile-scale)); }
+  .reading-document h2 { font-size: calc(1.3125rem * var(--reading-mobile-scale)); }
+}
+:root[data-phone] {
+  scroll-padding-top: 68px;
+}
+:root[data-phone] body {
+  padding-top: 68px;
+  padding-bottom: 84px;
+}
+:root[data-phone="focus"] :is(.authoring-insert, .authoring-block-menu, .document-link-actions,
+  .document-code-actions, .custom-component-controls, .project-image-actions, .callout-controls, .authoring-prop-control) {
+  display: none;
 }
 #root {
   max-width: none;
@@ -634,7 +652,7 @@ figure[data-resource][data-pixels="false"] > figcaption {
 
 @media (max-width: 500px) {
   body {
-    font-size: var(--reading-mobile-font-size);
+    font-size: calc(1rem * var(--reading-mobile-scale));
   }
   figure[data-resource] {
     min-height: 130px;
