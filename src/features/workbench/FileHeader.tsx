@@ -90,6 +90,7 @@ export function FileHeader({
     );
   if (!navigation) return null;
   const apple = isApplePlatform();
+  const status = ownStatus ?? (storedStatus === "Conflict" ? storedStatus : save ? "Unsaved" : storedStatus);
   const choice: MenuChoice | undefined = view && {
     label: "View",
     value: view.value,
@@ -106,7 +107,7 @@ export function FileHeader({
       title={!fillsScreen && (
         <div className="min-w-0 flex-1 text-center">
           <p className="truncate text-xs leading-tight font-medium" title={path}>{path.split("/").at(-1)}</p>
-          <p role="status" className="truncate text-[11px] leading-tight text-muted-foreground">{ownStatus ?? (save ? "Unsaved" : storedStatus)}</p>
+          <p role="status" className="truncate text-[11px] leading-tight text-muted-foreground">{status}</p>
         </div>
       )}
     >
@@ -115,6 +116,7 @@ export function FileHeader({
       <ActionMenu
         entries={[...fileActions, { label: "Full screen", onSelect: () => window.dispatchEvent(new Event("elaborating:toggle-focus:v1")) }]}
         choice={choice}
+        status={fillsScreen ? status : undefined}
         contentProps={{ align: "end", "aria-label": "File actions" }}
         trigger={
           <RoundIconButton label="File actions">

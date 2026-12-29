@@ -426,6 +426,10 @@ export function CommentsSheet({
         // No blur: the commented text above the sheet stays readable.
         overlayClassName={cn("supports-backdrop-filter:backdrop-blur-none", overlayClassName)}
         className={cn(
+          // In short landscape keep the anchor and the active composer together.
+          "[@media(max-height:500px)]:data-[side=bottom]:h-dvh",
+          "[@media(max-height:500px)]:[&_[data-slot=comment-thread]:has(>_[data-slot=comment-composer]:focus-within)>ol]:hidden",
+          "[@media(max-height:500px)]:[&_textarea]:max-h-20",
           "gap-0 overflow-hidden rounded-t-panel border-x border-border p-0 shadow-panel",
           draft ? "data-[side=bottom]:h-[50svh]" : "data-[side=bottom]:h-[75svh]",
           className,

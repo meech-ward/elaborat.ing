@@ -60,6 +60,7 @@ type DropdownContentProps = Omit<ComponentProps<typeof DropdownMenuContent>, "ch
 export function ActionMenu({
   entries,
   choice,
+  status,
   trigger,
   contentProps,
   ...root
@@ -67,6 +68,7 @@ export function ActionMenu({
   entries: readonly MenuEntry[]
   /** A choice shown first, as radio items under its label; choosing closes the menu. */
   choice?: MenuChoice
+  status?: string
   /** The element that opens the menu; Base UI renders it as the trigger. */
   trigger: ReactElement
   /** Placement and extra props for the popup (align, side, className, aria-label, finalFocus ...). */
@@ -76,6 +78,7 @@ export function ActionMenu({
     <DropdownMenu {...root}>
       <DropdownMenuTrigger render={trigger} />
       <DropdownMenuContent {...contentProps}>
+        {status && <p role="status" className="px-2 py-1.5 text-xs text-muted-foreground">{status}</p>}
         {choice && (
           <DropdownMenuGroup>
             <DropdownMenuLabel>{choice.label}</DropdownMenuLabel>
