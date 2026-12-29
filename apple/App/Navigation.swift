@@ -272,6 +272,7 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
   }
 
   func catalogChanged(_ catalog: Catalog?) {
+    (topViewController as? Editor)?.checkVersions()
     split?.reflow()
     for folder in folders {
       if let panel = folder.projectPanel, folder.panelKey != catalog?.lifetime {

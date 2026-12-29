@@ -19,6 +19,7 @@ const command = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("storage") }),
   z.object({ kind: z.literal("rename"), title: z.string().check(z.trim(), z.minLength(1), z.maxLength(160)) }),
   z.object({ kind: z.literal("invite"), email: z.email(), role: z.enum(["viewer", "commenter", "editor"]) }),
+  z.object({ kind: z.literal("versions"), path: z.string().check(z.minLength(1), z.maxLength(1024)), before: z.optional(z.string().check(z.regex(/^\d{4}-\d{2}-\d{2}$/))) }),
   z.object({ kind: z.literal("deleted"), before: z.optional(z.object(file)) }),
   z.object({ kind: z.literal("restore"), ...file, destination: z.string().check(z.minLength(1), z.maxLength(1024)) }),
 ])
@@ -62,6 +63,20 @@ export async function runProjectCommand(id: string, context: ProjectContext, inp
   }
   const { SupabaseFileHistoryRemote } = await import("../file-history/remote")
   const service = new SupabaseFileHistoryRemote(await loadClient())
+  if (data.kind === "versions") {
+    const fileId = (await client.listEntries()).files.find(file => file.path === data.path)?.server?.id
+    if (!fileId) return { versions: [] }
+    const { historyDay, historyAuthorName } = await import("../file-history/grouping")
+    const [page, authors] = await Promise.all([service.list(id, fileId, data.before), service.authors(id).catch(() => [])])
+    const last = page.versions.at(-1)
+    return {
+      versions: page.versions.map(v => ({
+        fileId, number: v.version, path: v.path, deleted: v.deleted,
+        author: historyAuthorName(v.author_id, authors), timestamp: new Date(v.created_at).getTime() / 1000,
+      })),
+      before: page.more && last ? historyDay(last.created_at) : null,
+    }
+  }
   if (data.kind === "deleted") return service.deleted(id, data.before)
   if (readOnly || entry.archived || !["owner", "editor"].includes(entry.role)) throw new Error("You can’t restore files in this project.")
   const item = await service.content(id, data.file_id, data.version)

@@ -57,7 +57,7 @@ function Comparison({ remote, projectId, fileId, first, after, contents }: {
   </div>
 }
 
-export function FileHistoryView({ workspace, projectId, path, compact, readOnly, isDirty, onClose, deleted, onBack }: FileHistoryViewProps & { deleted?: DeletedFile; onBack?: () => void }) {
+export function FileHistoryView({ workspace, projectId, path, compact, readOnly, isDirty, onClose, deleted, onBack, selected }: FileHistoryViewProps & { deleted?: DeletedFile; onBack?: () => void }) {
   const [remote, setRemote] = useState<FileHistoryRemote | null>(null)
   const [page, setPage] = useState<FileHistoryPage | null>(null)
   const [baseline, setBaseline] = useState<WorkspaceFileRef | null>(null)
@@ -67,6 +67,8 @@ export function FileHistoryView({ workspace, projectId, path, compact, readOnly,
   const [problem, setProblem] = useState<string | null>(null)
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading")
   const [attempt, setAttempt] = useState(0)
+  const [latestKnown, setLatestKnown] = useState(0)
+  const [chosenContent, setChosenContent] = useState<FileVersionContent | null>(null)
   const [expandedDays, setExpandedDays] = useState<ReadonlySet<string>>(new Set())
   const [expandedSaves, setExpandedSaves] = useState<ReadonlySet<number>>(new Set())
   const [loadingMore, setLoadingMore] = useState(false)
@@ -77,6 +79,7 @@ export function FileHistoryView({ workspace, projectId, path, compact, readOnly,
   const fileId = deleted?.file_id ?? baseline?.server?.id
   const contents = useMemo<Contents>(() => {
     const cache = new Map<number, Promise<FileVersionContent>>()
+    if (chosenContent && chosenContent.file_id === fileId) cache.set(chosenContent.version, Promise.resolve(chosenContent))
     return version => {
       if (!remote || version.file_id !== fileId) return Promise.reject(new Error("History is not ready for this file."))
       let pending = cache.get(version.version)
@@ -86,7 +89,7 @@ export function FileHistoryView({ workspace, projectId, path, compact, readOnly,
       }
       return pending
     }
-  }, [remote, projectId, fileId])
+  }, [remote, projectId, fileId, chosenContent])
 
   useEffect(() => {
     let active = true
@@ -98,13 +101,24 @@ export function FileHistoryView({ workspace, projectId, path, compact, readOnly,
         const identity = deleted?.file_id ?? file?.server?.id
         if (!active) return
         setBaseline(file ?? null); setCurrent(file)
+        if (selected && selected.fileId !== identity) throw new Error("The selected file has changed.")
         if (!identity) { setStatus("ready"); return }
         const service = new SupabaseFileHistoryRemote(client)
         setRemote(service)
         // Authors never hold up the requested history.
         void service.authors(projectId).then(value => { if (active) { setAuthors(value); setAuthorsFailed(false) } }, () => { if (active) setAuthorsFailed(true) })
-        const listing = await service.list(projectId, identity)
+        // An iOS list selection names a snapshot, never a restore command.
+        // Re-read the latest version too, so a newer save still blocks restore.
+        const [latest, chosen] = await Promise.all([
+          service.list(projectId, identity),
+          selected ? service.content(projectId, identity, selected.version) : null,
+        ])
         if (!active) return
+        if (chosen && (chosen.file_id !== identity || chosen.version !== selected?.version)) throw new Error("Invalid snapshot.")
+        const listing = chosen ? { versions: [chosen], previous: null, more: false } : latest
+        setLatestKnown(latest.versions.reduce((max, version) => Math.max(version.version, max), 0))
+        setChosenContent(chosen)
+        if (chosen) setExpandedSaves(new Set([chosen.version]))
         setPage(listing)
         setExpandedDays(new Set(groupVersions(listing.versions, listing.previous).slice(0, 1).map(day => day.day)))
         setStatus("ready")
@@ -112,7 +126,7 @@ export function FileHistoryView({ workspace, projectId, path, compact, readOnly,
     }
     void load()
     return () => { active = false }
-  }, [workspace, projectId, path, attempt, deleted])
+  }, [workspace, projectId, path, attempt, deleted, selected])
 
   useEffect(() => {
     if (!baseline?.server) return
@@ -129,7 +143,7 @@ export function FileHistoryView({ workspace, projectId, path, compact, readOnly,
   }, [workspace, baseline])
 
   const days = page ? groupVersions(page.versions, page.previous) : []
-  const latest = page?.versions.reduce((version, row) => Math.max(version, row.version), 0)
+  const latest = page?.versions.reduce((version, row) => Math.max(version, row.version), latestKnown)
   const baselineVersion = page?.versions.find(version => version.version === baseline?.server?.version) ?? page?.versions[0]
   let blocked = baselineVersion ? restoreBlocked(current, baselineVersion, readOnly, isDirty(current?.path ?? path)) : "This file has not synced yet."
   if (!blocked && baseline && (baseline.revision !== current?.revision || baseline.server?.version !== current?.server?.version || baseline.path !== current?.path)) blocked = "This file changed since history loaded. Close and reopen history before restoring."
@@ -190,7 +204,7 @@ export function FileHistoryView({ workspace, projectId, path, compact, readOnly,
         <div className="flex flex-col gap-3">
           {remote && fileId && days.map(day => {
             // On phones a late comparison can push a save out from under a tap.
-            const combined = <>
+            const combined = !selected && <>
               <h3 className="m-0 text-xs font-semibold text-muted-foreground">Combined changes for this day</h3>
               <Comparison remote={remote} projectId={projectId} fileId={fileId} first={day.versions.at(-1)!} after={day.after} contents={contents} />
             </>

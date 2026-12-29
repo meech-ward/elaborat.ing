@@ -57,7 +57,7 @@ final class Journeys: XCTestCase {
     continueAfterFailure = false
     XCUIDevice.shared.orientation = .portrait
     app.terminate()
-    let fixtureName = name == "c6-library" ? name : "c5-" + name
+    let fixtureName = name.hasPrefix("c6-") ? name : "c5-" + name
     let url = try XCTUnwrap(URL(string: "\(scheme)://s/\(fixtureName).html"))
     app.open(url)
   }
@@ -764,6 +764,26 @@ final class Journeys: XCTestCase {
     if predicate.evaluate(with: nil) { return }
     let match = XCTNSPredicateExpectation(predicate: predicate, object: nil)
     XCTAssertEqual(XCTWaiter.wait(for: [match], timeout: 8), .completed, "Expected \(expected) in Source", line: line)
+  }
+
+  /// The hardware shortcut diagnostic uses a UIKit field, independent of
+  /// WebKit and of the app's editor key map. Never create the test note.
+  func testHardwareSelectAll() {
+    enter()
+    let add = app.buttons["New file or folder"]
+    XCTAssertTrue(add.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+    add.tap()
+    app.buttons["New note"].tap()
+    let input = app.alerts.textFields.firstMatch
+    XCTAssertTrue(input.waitForExistence(timeout: 8))
+    defer { app.alerts.buttons["Cancel"].tap() }
+    input.typeText("Starting")
+    for word in ["One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight"] {
+      input.typeKey("a", modifierFlags: [.command])
+      input.typeText(word)
+      XCTAssertEqual(input.value as? String, word, "The system text field did not receive Select All.")
+      if input.value as? String != word { break }
+    }
   }
 
   func testSourceKeyboardShortcuts() {
@@ -2222,7 +2242,8 @@ final class Journeys: XCTestCase {
     dismiss.tap()
     XCTAssertTrue(keyboard.waitForNonExistence(timeout: 8))
     XCTAssertTrue(dismiss.waitForNonExistence(timeout: 5))
-    XCTAssertTrue(app.buttons["Share"].waitForExistence(timeout: 5))
+    capture("\(name)-restored")
+    XCTAssertTrue(app.buttons["Share"].waitForExistence(timeout: 5), app.debugDescription)
     XCTAssertEqual(original.midY, app.buttons["Share"].frame.midY, accuracy: 2)
     XCTAssertTrue(app.buttons["Share"].isHittable)
   }
@@ -2235,6 +2256,25 @@ final class Journeys: XCTestCase {
     XCTAssertTrue(heading.waitForExistence(timeout: 12))
     heading.tap()
     return heading
+  }
+
+  func testSavedVersions() throws {
+    try fixture("c6-history")
+    let menu = app.buttons["File actions"]
+    XCTAssertTrue(menu.waitForExistence(timeout: 15), app.debugDescription)
+    menu.tap()
+    let history = app.buttons["Version history"]
+    XCTAssertTrue(history.waitForExistence(timeout: 5), app.debugDescription)
+    history.tap()
+    let earlier = app.buttons["Show earlier versions"]
+    XCTAssertTrue(earlier.waitForExistence(timeout: 10), app.debugDescription)
+    earlier.tap()
+    let version = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Version 1'")).firstMatch
+    XCTAssertTrue(version.waitForExistence(timeout: 7), app.debugDescription)
+    XCTAssertFalse(app.buttons["Restore"].exists)
+    capture("version-list")
+    version.tap()
+    XCTAssertTrue(target("Compare requested for version 1").waitForExistence(timeout: 7), app.debugDescription)
   }
 
   func testRenderedHistory() {
@@ -2660,6 +2700,13 @@ final class Journeys: XCTestCase {
       XCTAssertTrue(enter.waitForExistence(timeout: 12))
       XCTAssertTrue(enter.isHittable)
       let original = enter.frame
+      if name == "document", orientation.isLandscape, UIDevice.current.userInterfaceIdiom == .phone {
+        let mode = app.buttons["Document view"]
+        let share = app.buttons["Share"]
+        XCTAssertEqual(mode.frame.midX, share.frame.midX, accuracy: 2)
+        XCTAssertFalse(mode.frame.intersects(share.frame))
+        XCTAssertLessThanOrEqual(share.frame.maxX, target("Welcome to elaborat.ing").frame.minX)
+      }
       capture("\(name)-\(orientation.rawValue)")
       enter.tap()
       if app.buttons["Got it"].exists { app.buttons["Got it"].tap() }

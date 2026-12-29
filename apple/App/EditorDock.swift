@@ -31,7 +31,6 @@ final class EditorDock: UIVisualEffectView {
       style.contentInsets = .zero
       button.configuration = style
       button.showsLargeContentViewer = true
-      stack.addArrangedSubview(button)
     }
     mode.accessibilityIdentifier = "Document view"
     mode.addAction(
@@ -82,25 +81,36 @@ final class EditorDock: UIVisualEffectView {
         }
       ) : nil
     mode.showsMenuAsPrimaryAction = mode.menu != nil
-    mode.isHidden = editing || next == nil
-    comments.isHidden = editing || !state.actions.contains { $0.id == "comments" && $0.disabled != true }
     share.menu = shareMenu
-    share.isHidden = editing || shareMenu == nil
-    undo.isHidden = !editing || state.editingHistory != true || insertInBar
-    redo.isHidden = undo.isHidden
-    insert.isHidden = !editing || state.canInsert != true || insertInBar
+    // A short landscape viewport moves the entire editing group into the
+    // bar. Rebuild from the state, not animated isHidden values mid-rotation.
+    var visible: [UIButton] = []
+    if !editing {
+      if next != nil { visible.append(mode) }
+      if state.actions.contains(where: { $0.id == "comments" && $0.disabled != true }) { visible.append(comments) }
+      if shareMenu != nil { visible.append(share) }
+    }
+    else if !insertInBar {
+      if state.editingHistory == true { visible += [undo, redo] }
+      if state.canInsert == true { visible.append(insert) }
+    }
+    guard stack.arrangedSubviews != visible else { return }
+    for previous in stack.arrangedSubviews { previous.removeFromSuperview() }
+    for button in visible { stack.addArrangedSubview(button) }
     invalidateIntrinsicContentSize()
     setNeedsLayout()
   }
 
   override var intrinsicContentSize: CGSize {
-    let count = stack.arrangedSubviews.filter { !$0.isHidden }.count
+    let count = stack.arrangedSubviews.count
     return CGSize(width: count == 0 ? 0 : 8 + 48 * count, height: 52)
   }
 
   override func layoutSubviews() {
     super.layoutSubviews()
-    layer.cornerRadius = bounds.height / 2
-    stack.frame = bounds.insetBy(dx: 4, dy: 0)
+    let vertical = bounds.height > bounds.width && bounds.width > 0
+    layer.cornerRadius = min(bounds.width, bounds.height) / 2
+    stack.axis = vertical ? .vertical : .horizontal
+    stack.frame = vertical ? bounds.insetBy(dx: 0, dy: 4) : bounds.insetBy(dx: 4, dy: 0)
   }
 }

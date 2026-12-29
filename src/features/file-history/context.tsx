@@ -1,10 +1,11 @@
-import { createContext, useContext, useState, type ReactNode } from "react"
+import { createContext, useCallback, useContext, useState, type ReactNode } from "react"
 import { X } from "lucide-react"
 import { Banner, BannerAction, FloatingPanel, IconButton, LoadingLine } from "@/features/design-system"
 import { moduleLoader, useModule } from "@/lib/moduleLoader"
 import type { WorkspaceStore } from "../workbench/workspaceStore"
 
-const HistoryContext = createContext<((path: string) => void) | null>(null)
+export type HistorySelection = { fileId: string; version: number }
+const HistoryContext = createContext<((path: string, selected?: HistorySelection) => void) | null>(null)
 const historyView = moduleLoader(() => import("./FileHistoryView"))
 
 export const useFileHistory = () => useContext(HistoryContext)
@@ -13,6 +14,7 @@ export type FileHistoryViewProps = {
   workspace: WorkspaceStore
   projectId: string
   path: string
+  selected?: HistorySelection
   compact: boolean
   readOnly: string | null
   isDirty: (path: string) => boolean
@@ -35,9 +37,11 @@ function HistorySurface({ path, ...props }: Omit<FileHistoryViewProps, "path"> &
 
 /** The entry stays small. History data and comparisons load only when opened. */
 export function FileHistoryProvider({ children, workspace, enabled, deletedOpen, onCloseDeleted, ...props }: Omit<FileHistoryViewProps, "path" | "onClose" | "projectId"> & { children: ReactNode; enabled: boolean; deletedOpen: boolean; onCloseDeleted: () => void }) {
-  const [path, setPath] = useState<string | null>(null)
-  return <HistoryContext value={enabled && workspace.projectId ? setPath : null}>
+  const [opened, setOpened] = useState<{ path: string; selected?: HistorySelection } | null>(null)
+  const open = useCallback((path: string, selected?: HistorySelection) => setOpened({ path, selected }), [])
+  const path = opened?.path ?? null
+  return <HistoryContext value={enabled && workspace.projectId ? open : null}>
     {children}
-    {enabled && workspace.projectId && (deletedOpen || path !== null) && <HistorySurface key={`${workspace.persistenceKey}:${deletedOpen ? "deleted-files" : "file/" + path}`} {...props} workspace={workspace} projectId={workspace.projectId} path={deletedOpen ? null : path} onClose={deletedOpen ? onCloseDeleted : () => setPath(null)} />}
+    {enabled && workspace.projectId && (deletedOpen || path !== null) && <HistorySurface key={`${workspace.persistenceKey}:${deletedOpen ? "deleted-files" : "file/" + path}`} {...props} workspace={workspace} projectId={workspace.projectId} path={deletedOpen ? null : path} selected={deletedOpen ? undefined : opened?.selected} onClose={deletedOpen ? onCloseDeleted : () => setOpened(null)} />}
   </HistoryContext>
 }

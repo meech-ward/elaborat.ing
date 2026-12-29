@@ -53,7 +53,7 @@ if [[ "${1:-}" == --large-simulator ]]; then
   bun build apple/QA/large-guest.ts --target browser --outfile "${starter[0]}"
 fi
 cp mobile/.maestro/fixtures/c5-{comments,library,library-change,slow-library}.html "$guest/s/"
-cp apple/QA/c5-provider.html apple/QA/c6-library.html "$guest/s/"
+cp apple/QA/c5-provider.html apple/QA/c6-library.html apple/QA/c6-history.html "$guest/s/"
 cp apple/QA/c5-opening.js "$guest/s/"
 sed 's|<head>|<head><script src="/s/c5-opening.js"></script>|' "$guest/index.html" > "$guest/s/c5-opening.html"
 cp "$guest/s/c5-library.html" "$guest/s/c5-startup.html"

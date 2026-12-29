@@ -198,7 +198,11 @@ final class WorkspaceEdgeControls: UIView {
       if let focusEntry, focusEntry.area == area { exit = focusEntry.frame }
       focus.frame = clearObstructions?(exit, area, .bottom) ?? exit
       let width = min(documentDock.intrinsicContentSize.width, max(0, rightEdge - leftEdge - 60))
-      let frame = CGRect(x: leftEdge, y: bottom - 52, width: width, height: 52)
+      // A horizontal group extends into the centred text column in a wide
+      // reading pane. Stack vertically when the side gutter has enough room.
+      let vertical = wideColumn && !typing && width > 52 && bottom - width >= max(safe.top, area.minY) + 16
+      let size = vertical ? CGSize(width: 52, height: width) : CGSize(width: width, height: 52)
+      let frame = CGRect(origin: CGPoint(x: leftEdge, y: bottom - size.height), size: size)
       documentDock.frame = clearObstructions?(frame, area, .bottom) ?? frame
     }
     mode.frame = place(x: lowerLeft, y: bottom - 48, edge: .bottom)

@@ -13,7 +13,7 @@ export function recordFileSave(path: string) {
   }
 }
 
-type Header = { path: string; active: boolean; view?: FileHeaderView; save: { disabled: boolean; onSave(): void } | null; actions: readonly MenuEntry[]; status: string; statusDetail?: string; retrySync?(): void; manageAccess?(): void; canInsert?: boolean; loading?: boolean; filesDestination: boolean; comments?(): void }
+type Header = { showHistory?(path: string, selected?: { fileId: string; version: number }): void; path: string; active: boolean; view?: FileHeaderView; save: { disabled: boolean; onSave(): void } | null; actions: readonly MenuEntry[]; status: string; statusDetail?: string; retrySync?(): void; manageAccess?(): void; canInsert?: boolean; loading?: boolean; filesDestination: boolean; comments?(): void }
 export function useNativeFileHeader(header: Header) {
   const native = nativeChrome()
   const bridge = typeof document !== "undefined" && window === window.top && (native || document.documentElement.dataset.nativeSurface === "1")
@@ -48,7 +48,7 @@ export function useNativeFileHeader(header: Header) {
         ...(document.documentElement.dataset.nativeLibrary === "1" && value.manageAccess ? [{ id: "access", label: "Manage access" }] : []),
         { id: "files", label: "Manage files" },
         { id: "focus", label: "Full screen" },
-        ...value.actions.map((a, i) => ({ id: `action:${revision}:${i}`, label: a.label, role: a.id === "export-document" ? "export-document" as const : undefined, disabled: a.disabled, destructive: a.destructive, checked: a.checked })),
+        ...value.actions.map((a, i) => ({ id: a.id === "versions" && document.documentElement.dataset.nativeLibrary === "1" ? "versions" : `action:${revision}:${i}`, label: a.label, role: a.id === "export-document" ? "export-document" as const : undefined, disabled: a.disabled, destructive: a.destructive, checked: a.checked })),
       ],
     } : null
     const serialized = JSON.stringify(state)
@@ -76,6 +76,11 @@ export function useNativeFileHeader(header: Header) {
       }
       else if (id === "sync") value.retrySync?.()
       else if (id === "access") value.manageAccess?.()
+      else if (id === "versions" && value.showHistory) {
+        const { fileId, version } = event.detail
+        if (fileId === undefined && version === undefined) value.showHistory(value.path)
+        else if (typeof fileId === "string" && Number.isSafeInteger(version) && version > 0) value.showHistory(value.path, { fileId, version })
+      }
       else if (id === "comments") value.comments?.()
       else if (id === "files") window.dispatchEvent(new Event("elaborating:show-files:v1"))
       else if (id === "focus") window.dispatchEvent(new Event("elaborating:toggle-focus:v1"))

@@ -74,11 +74,12 @@ export function FileHeader({
   const { storedStatus, accessNotice, retrySync, manageAccess, syncDetail } = useFileStatus(path);
   const status = loading ? "Loading…" : suppliedStatus ?? (save ? "Unsaved" : storedStatus);
   const showHistory = useFileHistory();
-  const fileActions = showHistory ? [...actions, { label: "Version history", onSelect: () => showHistory(path) }] : actions;
+  const fileActions = showHistory ? [...actions, { id: "versions", label: "Version history", onSelect: () => showHistory(path) }] : actions;
   useFileActions(path, fileActions);
   const comments = useRef<HTMLDivElement>(null);
   const viewChanged = useRef(false);
   const native = useNativeFileHeader({ path, active, view, save, status, statusDetail: statusDetail ?? accessNotice ?? syncDetail,
+    showHistory: showHistory ?? undefined,
     canInsert, loading, filesDestination: Boolean(navigation), actions: fileActions,
     retrySync, manageAccess: manageAccess && supportsFileSharing(path) ? () => manageAccess(path) : undefined,
     comments: accessNotice ? undefined : () => comments.current?.querySelector<HTMLButtonElement>("[data-comments-toggle]")?.click() });

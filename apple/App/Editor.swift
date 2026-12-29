@@ -9,6 +9,9 @@ final class Editor: UIViewController {
   private let surface = EditorView()
   private let controls = WorkspaceEdgeControls()
   private let dock = EditorDock()
+  private weak var versionsPanel: UIViewController?
+  private var versionsScope: UUID?
+  private var versionsLifetime: UUID?
   private let palette = CanvasPalette()
   private var visited: WorkspaceRoute?
   private var keyboardLimit: NSLayoutConstraint?
@@ -549,7 +552,19 @@ final class Editor: UIViewController {
     }
   }
 
+  func checkVersions() {
+    guard let panel = versionsPanel else { return }
+    guard state?.scope == versionsScope, session.catalog?.lifetime == versionsLifetime,
+      session.catalog?.access != nil, state?.actions.contains(where: { $0.id == "versions" }) == true
+    else {
+      versionsPanel = nil
+      panel.dismiss(animated: false)
+      return
+    }
+  }
+
   private func update() {
+    checkVersions()
     guard navigationController?.topViewController === self, session.web.superview === surface else { return }
     // The destination can announce its chrome before its route commits.
     // Never apply another note's title or actions to the return destination.
@@ -682,6 +697,19 @@ final class Editor: UIViewController {
             self?.session.send("access", scope: state.scope)
           }
         )
+      }
+      if item.id == "versions", let catalog = session.catalog, catalog.access != nil {
+        return UIAction(title: item.label, image: UIImage(systemName: "clock.arrow.circlepath")) { [weak self] _ in
+          guard let self, self.state?.scope == state.scope, presentedViewController == nil,
+            let active = session.catalog, active.lifetime == catalog.lifetime, active.projectId == catalog.projectId,
+            active.access != nil
+          else { return }
+          let panel = SavedVersions(workspace: session, document: state, catalog: active).controller()
+          versionsPanel = panel
+          versionsScope = state.scope
+          versionsLifetime = active.lifetime
+          present(panel, animated: true)
+        }
       }
       if item.role == "export-document" {
         sharing.append(
