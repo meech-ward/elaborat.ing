@@ -80,8 +80,10 @@ async function caretInRendered(page: Page, n: number, right: number) {
   const deep = paragraph(page, n)
   await deep.scrollIntoViewIfNeeded()
   await deep.click({ position: { x: 2, y: 4 } })
-  await page.keyboard.press("Home")
+  // On a Mac, Home scrolls the document away from the caret.
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowLeft" : "Home")
   for (let step = 0; step < right; step++) await page.keyboard.press("ArrowRight")
+  await expect.poll(() => inFrameView(deep)).toBe(true)
 }
 
 /**
@@ -128,6 +130,10 @@ function journeys() {
     await expect.poll(() => firstParagraphInFrame(page)).toBeGreaterThan(30)
     const visible = await firstParagraphInFrame(page)
     await showView(page, "Source")
+    await expect.poll(() => sourceShows(page, `Paragraph ${visible} of`)).toBe(true)
+    // The source view positions wrapped lines on the next frame. Wait for the
+    // scroll event to reach the phone header before using its view switch.
+    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
     await expect.poll(() => sourceShows(page, `Paragraph ${visible} of`)).toBe(true)
     await showView(page, "Rendered")
     await expect.poll(() => inFrameView(paragraph(page, visible))).toBe(true)
