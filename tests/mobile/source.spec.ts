@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "../browser/fixtures.ts"
-import { fakeSupabase, person, signedIn } from "../browser/fake-supabase.ts"
+import { fakeSupabase, liveEverywhere, person, signedIn } from "../browser/fake-supabase.ts"
 import { APP_URL } from "../browser/urls.ts"
 import type { SourceCommand, SourceMeta, SourceResult } from "../../shared/sourceContract.ts"
 
@@ -61,6 +61,11 @@ test("native source edits survive an offline draft, share the rendered note's un
   expect(undo.text).toBe(source)
   const redo = await request(page,{action:"redo", scope:meta.scope, revision:undo.revision,id:crypto.randomUUID()})
   expect(redo.text).toBe(source + addition)
+  // Live tries to send the edit itself. Observe that attempt fail offline
+  // before reloading, so the reload really does need the local journal.
+  if (liveEverywhere === true) {
+    await expect.poll(() => fake.refused.some(r => r.url().endsWith("/functions/v1/live-notes"))).toBe(true)
+  }
   expect(fake.server.content(id,path)).toBe(source)
   fake.offline = false
   await page.reload()
@@ -71,6 +76,37 @@ test("native source edits survive an offline draft, share the rendered note's un
   await request(page,{action:"save",scope:recovered.meta.scope,revision:recovered.data.revision,id:crypto.randomUUID()})
   await expect.poll(() => fake.server.content(id,path)).toBe(source + addition)
   await expect(page.frameLocator('iframe[title="Isolated document preview"]').getByText("Next café stop.")).toBeVisible()
+})
+
+test("a shared note chooses its history before the phone can edit source", async ({ page }) => {
+  const fake = await fakeSupabase(page, { live: true })
+  const id = crypto.randomUUID()
+  const project = fake.server.remote(person.id)
+  const path = "timing.md", source = "# Opening\n"
+  await project.createProject(id, "Notes")
+  await project.saveFiles(id, crypto.randomUUID(), [{ op: "put", path, content: source }])
+  await signedIn(page)
+  let answer!: () => void, asked = false
+  const waiting = new Promise<void>(resolve => { answer = resolve })
+  await page.route("**/rpc/read_live_note", async route => {
+    asked = true
+    await waiting
+    await route.fallback()
+  })
+  await page.goto(new URL(`projects/${id}/${path}`, APP_URL).href)
+  await expect.poll(() => asked).toBe(true)
+  try {
+    await expect.poll(() => metadata(page)).toMatchObject({ path })
+    expect((await metadata(page))!.editable).toBe(false)
+  } finally {
+    answer()
+  }
+  const { meta } = await open(page, path)
+  const changed = await request(page, append(meta, source, "Here"))
+  const undo = await request(page, { action: "undo", scope: meta.scope, revision: changed.revision, id: crypto.randomUUID() })
+  expect(undo.text).toBe(source)
+  const redo = await request(page, { action: "redo", scope: meta.scope, revision: undo.revision, id: crypto.randomUUID() })
+  expect(redo.text).toBe(source + "Here")
 })
 
 test("native D2 source uses the diagram's completions, draft and generated-file save", async ({page}) => {

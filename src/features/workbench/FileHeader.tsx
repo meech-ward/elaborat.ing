@@ -107,7 +107,7 @@ export function FileHeader({
           </span>
         )}
         {/* It goes once everything is saved, so the keyboard stays where the person is writing. */}
-        {save && <SaveButton disabled={save.disabled} onMouseDown={(event) => event.preventDefault()} onClick={save.onSave} className={LiveUi ? "@max-[620px]/header:[&>span]:hidden" : undefined} />}
+        {save && <SaveButton disabled={save.disabled} onMouseDown={(event) => event.preventDefault()} onClick={save.onSave} className={LiveUi ? "@max-[740px]/header:[&>span]:hidden" : undefined} />}
       </TablineActions>
     );
   if (!navigation) return null;

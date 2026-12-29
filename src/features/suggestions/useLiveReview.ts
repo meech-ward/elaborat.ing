@@ -27,7 +27,7 @@ const never = () => () => {}
 const NO_MARKS: readonly CommentMark[] = []
 
 /** The suggestions on a note whose text is live, or null while there are none to speak of: an ordinary note, or code still on its way. */
-export function useLiveReview({ active, binding, client, fileId, format, canDecide, canPropose, resume }: {
+export function useLiveReview({ active, binding, client, fileId, format, canDecide, canPropose, showUnsent, resume }: {
   /** The note is on screen. One behind another tab asks for its suggestions when it is shown. */
   active: boolean
   binding: LiveBinding | null
@@ -38,6 +38,8 @@ export function useLiveReview({ active, binding, client, fileId, format, canDeci
   canDecide: boolean
   /** They may suggest now. Whoever may not any more sees the note as it is, and goes on suggesting when they may again. */
   canPropose: boolean
+  /** A deleted note still shows this person's unsent proposal, read only. */
+  showUnsent: boolean
   /** They were suggesting in the ordinary review when the note went live, and go on with it. */
   resume: boolean
 }) {
@@ -125,7 +127,7 @@ export function useLiveReview({ active, binding, client, fileId, format, canDeci
     open.refresh()
   }, [active, open])
   const now = useSyncExternalStore(open?.subscribe ?? never, () => open?.snapshot() ?? null)
-  const suggesting = Boolean(now?.suggesting && canPropose)
+  const suggesting = Boolean(now?.suggesting && (canPropose || (showUnsent && !now.kept)))
   const shown = useMemo(() => now && (now.suggesting === suggesting ? now : { ...now, suggesting }), [now, suggesting])
   const proposal = suggesting && open ? open.text : null
 

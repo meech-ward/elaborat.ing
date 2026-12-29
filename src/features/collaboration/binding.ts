@@ -177,7 +177,7 @@ export type LiveBinding = {
   /** The ordinary editor has the text now: this device forgets the live note's copy of it. */
   abandon(): Promise<void>;
   /** The window has focus, the network is back, or the person's role changed. */
-  refresh(): void;
+  refresh(checkTabs?: boolean): void;
   /** The page is hidden: nothing waits for a pause any more. */
   flush(): void;
   /** Sends what is left and stops. What could not go stays on this device. */

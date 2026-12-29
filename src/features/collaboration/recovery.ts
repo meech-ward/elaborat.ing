@@ -61,10 +61,11 @@ export async function acquireJournal(
   note: Omit<JournalName, "writer">,
   tab: Pick<Storage, "getItem" | "setItem"> = sessionStorage,
   locks: LockManager = navigator.locks,
-): Promise<{ journal: LiveJournal; release: () => void }> {
+): Promise<{ journal: LiveJournal; release: () => void; otherWriters: boolean }> {
   const own = new Set((tab.getItem(OWN) ?? "").split(" "))
   const rank = ({ writer, stored }: { writer: string; stored: Stored | null }) => (own.has(writer) ? 0 : stored && holdsText(stored) ? 1 : 2)
   const writers = (await loadAll(db, note)).sort((a, b) => rank(a) - rank(b)).map(({ writer }) => writer)
+  const existing = new Set(writers)
   for (;;) {
     const writer = writers.shift() ?? crypto.randomUUID(),
       key = journalKey({ ...note, writer })
@@ -78,7 +79,8 @@ export async function acquireJournal(
     own.delete(writer)
     if (!release) continue
     tab.setItem(OWN, [writer, ...own].slice(0, 200).join(" ").trim())
-    return { journal: new LiveJournal(db, key), release }
+    existing.delete(writer)
+    return { journal: new LiveJournal(db, key), release, otherWriters: existing.size > 0 }
   }
 }
 
@@ -136,9 +138,15 @@ export async function takeLeft(db: LiveDatabase, note: Omit<JournalName, "writer
  * for what works with files that are not open: a move, the list of unsaved
  * files. `textIn` puts what was typed in the saved file as it is now.
  */
-export async function textLeft(db: LiveDatabase, scope: string): Promise<(JournalName & { mode: SyncMode; text: string; private: boolean; textIn: (content: string) => string })[]> {
+export async function textLeft(db: LiveDatabase, scope: string, keys?: readonly string[]): Promise<(JournalName & { mode: SyncMode; text: string; private: boolean; textIn: (content: string) => string })[]> {
+  // A file listing already has the journal keys. Use that same snapshot
+  // when deciding which drafts belong beside the saved files.
+  const names = keys ? keys.flatMap(key => {
+    const name = journalName(key)
+    return name?.scope === scope ? [name] : []
+  }) : await journals(db, { scope })
   const found = await Promise.all(
-    (await journals(db, { scope })).map(async (name) => ({ name, stored: await new LiveJournal(db, journalKey(name)).load() })),
+    names.map(async (name) => ({ name, stored: await new LiveJournal(db, journalKey(name)).load() })),
   )
   return found.flatMap(({ name: { fileId, writer }, stored }) => {
     if (!stored || !typedIn(stored)) return []

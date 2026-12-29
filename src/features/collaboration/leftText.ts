@@ -35,7 +35,7 @@ export async function leftTexts(scope: string, db: LiveDatabase = liveDatabase()
   if (before?.edits === now) return before.left
   const { lockName, textLeft } = await import("./recovery")
   const left: Left = new Map()
-  for (const note of await textLeft(db, scope)) {
+  for (const note of await textLeft(db, scope, typed)) {
     const others = left.get(note.fileId)
     // An open tab sends what is typed in Live by itself, mostly within seconds: no mark for that in a list.
     if (!note.private && held.has(lockName(journalKey(note)))) {

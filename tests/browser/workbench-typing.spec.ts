@@ -99,10 +99,10 @@ async function countTyping(page: Page) {
 
 const projectUrl = (id: string, path: string) => new URL(`projects/${id}/${path}`, APP_URL).href
 
-async function openProject(page: Page, files: Record<string, string>, path: string, view: "Rendered" | "Source" = "Rendered") {
+async function openProject(page: Page, files: Record<string, string>, path: string, view: "Rendered" | "Source" = "Rendered", live?: boolean | "manual") {
   await countTyping(page)
   await recordFrameMessages(page)
-  const fake = await fakeSupabase(page)
+  const fake = await fakeSupabase(page, { live })
   const remote = fake.server.remote(person.id)
   const id = crypto.randomUUID()
   await remote.createProject(id, "Notes")
@@ -147,36 +147,38 @@ async function typed(page: Page, text: string): Promise<Typing> {
   })
 }
 
-test("typing in the rendered note renders its session only, and lists, reads and announces nothing", async ({ page }) => {
-  await openProject(page, {
-    "a.md": "# Title\n\nFirst paragraph.\n\nSecond paragraph.\n",
-    "b.md": "# Other\n",
-    "sketch.excalidraw": '{"type":"excalidraw","version":2,"elements":[]}',
-  }, "a.md")
-  await expect(frameOf(page).getByText("First paragraph.", { exact: true })).toBeVisible()
-  // Another note open behind it.
-  await page.getByRole("button", { name: "b.md", exact: true }).click()
-  await expect(page.getByRole("tab", { name: "b.md" })).toHaveAttribute("aria-selected", "true")
-  await page.getByRole("tab", { name: "a.md" }).click()
-  await expect(frameOf(page).getByText("First paragraph.", { exact: true })).toBeVisible()
-  await startTyping(page, "First paragraph.")
-  const counts = await typed(page, "abcdefghij")
-  await expect(frameOf(page).getByText("First paragraph. abcdefghij", { exact: true })).toBeVisible()
-  // About nine commits a keystroke before; two now: the edit's, and the rendered view's own.
-  expect(counts.commits).toBeLessThanOrEqual(25)
-  // A draft write a keystroke, and nothing read back: no list, no image.
-  expect(counts.transactions.readonly).toBe(0)
-  // Live text is kept again when the server has it, which is every second or two.
-  expect(counts.transactions.readwrite).toBeLessThanOrEqual(liveEverywhere === true ? 14 : 10)
-  expect(counts.getAll).toBe(0)
-  // The status said "Unsaved changes" before, and still does; no notice came. Live, it may say "Saving" once.
-  expect(counts.status.length).toBeLessThanOrEqual(liveEverywhere === true ? 2 : 0)
-  expect(counts.notices).toEqual([])
-  await expect(page.locator(".wb-session > [aria-live]").first()).toHaveText(liveEverywhere === true ? "Saved" : "Unsaved changes")
-  // The paths the note may embed reach the frame at most once a keystroke, not once a render.
-  expect(counts.posts["authoring-paths"] ?? 0).toBeLessThanOrEqual(10)
-  expect(counts.posts.images ?? 0).toBeLessThanOrEqual(10)
-})
+for (const mode of [undefined, "manual"] as const)
+  test(`typing in the rendered note renders its session only, and lists, reads and announces nothing${mode ? " with a private live draft" : ""}`, async ({ page }) => {
+    const live = mode ?? liveEverywhere
+    await openProject(page, {
+      "a.md": "# Title\n\nFirst paragraph.\n\nSecond paragraph.\n",
+      "b.md": "# Other\n",
+      "sketch.excalidraw": '{"type":"excalidraw","version":2,"elements":[]}',
+    }, "a.md", "Rendered", mode)
+    await expect(frameOf(page).getByText("First paragraph.", { exact: true })).toBeVisible()
+    // Another note open behind it.
+    await page.getByRole("button", { name: "b.md", exact: true }).click()
+    await expect(page.getByRole("tab", { name: "b.md" })).toHaveAttribute("aria-selected", "true")
+    await page.getByRole("tab", { name: "a.md" }).click()
+    await expect(frameOf(page).getByText("First paragraph.", { exact: true })).toBeVisible()
+    await startTyping(page, "First paragraph.", live === true)
+    const counts = await typed(page, "abcdefghij")
+    await expect(frameOf(page).getByText("First paragraph. abcdefghij", { exact: true })).toBeVisible()
+    // About nine commits a keystroke before; two now: the edit's, and the rendered view's own.
+    expect(counts.commits).toBeLessThanOrEqual(25)
+    // A draft write a keystroke, and nothing read back: no list, no image.
+    expect(counts.transactions.readonly).toBe(0)
+    // Live text is kept again when the server has it, which is every second or two.
+    expect(counts.transactions.readwrite).toBeLessThanOrEqual(live === true ? 14 : 10)
+    expect(counts.getAll).toBe(0)
+    // The status said "Unsaved changes" before, and still does; no notice came. Live, it may say "Saving" once.
+    expect(counts.status.length).toBeLessThanOrEqual(live === true ? 2 : 0)
+    expect(counts.notices).toEqual([])
+    await expect(page.locator(".wb-session > [aria-live]").first()).toHaveText(live === true ? "Saved" : "Unsaved changes")
+    // The paths the note may embed reach the frame at most once a keystroke, not once a render.
+    expect(counts.posts["authoring-paths"] ?? 0).toBeLessThanOrEqual(10)
+    expect(counts.posts.images ?? 0).toBeLessThanOrEqual(10)
+  })
 
 test("typing prose into an MDX note without code compiles no component environment", async ({ page }) => {
   await openProject(page, { "notes/plain.mdx": "# Plain\n\nFirst paragraph.\n\n<Callout type=\"info\">A note with a built-in component.</Callout>\n" }, "notes/plain.mdx")
@@ -357,22 +359,24 @@ test("a note's Source check is there as soon as its tab comes back, without movi
   expect(frames.filter((frame) => frame.source && !frame.banner)).toEqual([])
 })
 
-test("the first keystroke of a saved note, which starts its draft, refreshes the list once and reads no image again", async ({ page }) => {
-  await openProject(page, { "notes/pictures.md": "# Pictures\n\n![One](one.png)\n\n![Two](two.png)\n\n![Three](three.png)\n\nFirst paragraph.\n" }, "notes/pictures.md")
-  await expect(frameOf(page).getByText("First paragraph.", { exact: true })).toBeVisible()
-  await caretAfter(page, "First paragraph.")
-  // The note's images were looked for when it opened.
-  await page.waitForTimeout(800)
-  const counts = await typed(page, "X")
-  await expect(frameOf(page).getByText("First paragraph.X", { exact: true })).toBeVisible()
-  if (liveEverywhere !== true) await expect(page.getByRole("tab", { name: /, unsaved changes$/ })).toBeVisible()
-  // One list read for the file's unsaved marker; no image read again. For a
-  // private draft in a live note, the list also asks once what live notes keep
-  // on this device, which takes three reads. Sent as typed, nothing is unsaved.
-  const [lists, indexes] = liveEverywhere === "manual" ? [4, 3] : liveEverywhere ? [0, 0] : [1, 2]
-  expect(counts.transactions.readonly).toBe(lists)
-  expect(counts.getAll).toBe(indexes)
-})
+for (const mode of [undefined, "manual"] as const)
+  test(`the first keystroke of a saved note, which starts its draft, refreshes the list once and reads no image again${mode ? " with a private live draft" : ""}`, async ({ page }) => {
+    const live = mode ?? liveEverywhere
+    await openProject(page, { "notes/pictures.md": "# Pictures\n\n![One](one.png)\n\n![Two](two.png)\n\n![Three](three.png)\n\nFirst paragraph.\n" }, "notes/pictures.md", "Rendered", mode)
+    await expect(frameOf(page).getByText("First paragraph.", { exact: true })).toBeVisible()
+    await caretAfter(page, "First paragraph.")
+    // The note's images were looked for when it opened.
+    await page.waitForTimeout(800)
+    const counts = await typed(page, "X")
+    await expect(frameOf(page).getByText("First paragraph.X", { exact: true })).toBeVisible()
+    if (live !== true) await expect(page.getByRole("tab", { name: /, unsaved changes$/ })).toBeVisible()
+    // One list read for the file's unsaved marker; no image read again. For a
+    // private draft in a live note, the list also asks once what live notes keep
+    // on this device, which takes three reads. Sent as typed, nothing is unsaved.
+    const [lists, indexes] = live === "manual" ? [4, 3] : live ? [0, 0] : [1, 2]
+    expect(counts.transactions.readonly).toBe(lists)
+    expect(counts.getAll).toBe(indexes)
+  })
 
 test("typing beside an image reads it once, and gives the note frame the same pixels", async ({ page }) => {
   // A new project, a note and an upload before the typing.

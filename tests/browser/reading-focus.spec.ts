@@ -7,8 +7,8 @@ test.describe.configure({ timeout: 60_000 })
 const preview = (page: Page) => page.frameLocator('iframe[title="Isolated document preview"]')
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true })
 
-async function open(page: Page, path = "read.md") {
-  const fake = await fakeSupabase(page)
+async function open(page: Page, path = "read.md", live?: boolean | "manual") {
+  const fake = await fakeSupabase(page, { live })
   const id = crypto.randomUUID()
   const remote = fake.server.remote(person.id)
   const content = path.endsWith(".md")
@@ -146,7 +146,7 @@ test.describe("selected text in compact full screen", () => {
 test.describe("small phone with unsaved text", () => {
   test.use({ viewport: { width: 320, height: 660 }, hasTouch: true })
 
-  test("the save status fits beside the full screen control", async ({ page }) => {
+  test("the save status fits beside the full screen control", { tag: "@ordinary-editor" }, async ({ page }) => {
     await open(page)
     await preview(page).getByRole("heading", { name: "Reading" }).tap()
     await page.keyboard.type("Draft")
@@ -160,6 +160,29 @@ test.describe("small phone with unsaved text", () => {
     expect(save.x + save.width).toBeLessThan(focus.x)
     expect(focus.x + focus.width).toBeLessThanOrEqual(320)
   })
+
+  for (const mode of ["manual", true] as const)
+    test(`the ${mode === true ? "live" : "private"} status also fits beside full screen`, async ({ page }) => {
+      await open(page, "read.md", mode)
+      const header = page.locator('[data-slot="phone-header"]:visible')
+      const status = header.locator("[data-live-word]")
+      await expect(status).toBeVisible()
+      await preview(page).getByRole("heading", { name: "Reading" }).tap()
+      await page.keyboard.type("Draft")
+      await expect(status).toHaveText(mode === true ? "Live" : "Private draft")
+      expect(await status.evaluate(el => el.scrollWidth <= el.clientWidth && el.clientWidth > 0)).toBe(true)
+      const focus = (await button(page, "Full screen").boundingBox())!
+      const save = button(page, "Save, unsaved changes")
+      if (mode === "manual") {
+        await expect(save).toBeVisible()
+        const box = (await save.boundingBox())!
+        expect(box.x + box.width).toBeLessThan(focus.x)
+      } else await expect(save).toHaveCount(0)
+      expect(focus.x + focus.width).toBeLessThanOrEqual(320)
+      await button(page, "Full screen").tap()
+      await expect(button(page, "Exit full screen")).toBeVisible()
+      await expect(header).toHaveCount(0)
+    })
 })
 
 test.describe("compact keyboard navigation", () => {

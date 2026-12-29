@@ -282,7 +282,7 @@ test('removing an embed retains the child file and its unsaved draft', { tag: "@
   await expect.poll(() => fake.server.content(id,CHILD)).toBe(CHILD_TEXT.replace('Editable child paragraph.','Editable child paragraph. RETAINED'))
 })
 
-test('closing a parent with an embedded edit in flight keeps the child draft after reload', async ({page}) => {
+test('closing a parent with an embedded edit in flight keeps the child draft after reload', { tag: "@private-draft" }, async ({page}) => {
   await recordFrameMessages(page)
   const {fake, id} = await open(page, `# Parent\n\n<Document src="${CHILD}" />\n`)
   const inner = child(root(page))

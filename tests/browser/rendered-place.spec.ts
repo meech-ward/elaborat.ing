@@ -324,7 +324,7 @@ test.describe("on a phone", () => {
 test.describe("direct source editing on the mobile web", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: false })
 
-  test("a single tap starts writing at the tapped character and Done dismisses the keyboard", async ({ page }) => {
+  test("a single tap starts writing at the tapped character and Done dismisses the keyboard", { tag: "@private-draft" }, async ({ page }) => {
     const { fake, id } = await openNote(page)
     await showView(page, "Source")
     const source = sourceEditor(page).locator(".cm-content")

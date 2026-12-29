@@ -328,7 +328,9 @@ export function useLiveNote({ client, path, server, wanted, reads, store, openin
   }, [binding])
   // The person's role changed, or the file is not in the project any more: the server says what that means for this note.
   useEffect(() => {
-    binding?.refresh()
+    // Opening already checked for journals left in another tab. A role
+    // change needs fresh permissions, without another scan while typing.
+    binding?.refresh(false)
   }, [binding, fileId, reads])
 
   const view = useMemo(() => code && ((document: DocumentSnapshot) => code.module.viewOf(store.text(), document)), [code, store])
