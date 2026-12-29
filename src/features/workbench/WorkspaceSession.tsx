@@ -2111,10 +2111,14 @@ export function WorkspaceSession({
   useMobileSource(active, () => {
     if (review || proposal || !client.projectId || !localFileId || !editorApi.current || openFile.baseRevision === ARRIVING_REVISION) return null;
     const current = store.snapshot();
+    // The phone sends separate edit, undo and redo commands. Do not let
+    // those first commands straddle the handoff to a different history.
+    // A failed or offline lookup leaves this note with its local history.
+    const choosingHistory = hosted && server && openFile.baseRevision !== null && !holdBack && !binding && !stays;
     return {
       ...current, live: binding !== null, projectId: client.projectId, path: initial.path, identity: current.docId,
       recoveryKey: JSON.stringify([client.persistenceKey, localFileId]),
-      editable: !frozen.current && !renderedPendingRef.current && !savingRef.current && !conflict && !conflicted && !changedElsewhere,
+      editable: !choosingHistory && !frozen.current && !renderedPendingRef.current && !savingRef.current && !conflict && !conflicted && !changedElsewhere,
       place: () => editorApi.current?.place() ?? null,
       apply: edit => handlePatch(edit.revision, [{
         from: edit.from, to: edit.to, insert: edit.insert, expected: current.text.slice(edit.from, edit.to),
