@@ -113,6 +113,9 @@ export function EditableCodeFence({ value, language, onCommit, onHistory, onLeav
   onEditorMount?: (element: HTMLTextAreaElement) => void;
 }): ReactNode {
   const [editing, setEditing] = useState(!!draft);
+  // A late highlight replaces the plain <pre>. Keep it while it owns
+  // the keyboard so the first key still opens the editor at the click.
+  const [plainFocused, setPlainFocused] = useState(false);
   // What the editor starts with. The note gets the code while it is typed,
   // and `value` with it: the editor holds what the person typed.
   const [first, setFirst] = useState(draft?.value ?? value);
@@ -125,6 +128,7 @@ export function EditableCodeFence({ value, language, onCommit, onHistory, onLeav
   // Where the code was clicked, for an editor that a key opened.
   const place = useRef<{ start: number; end: number } | null>(null);
   const open = () => {
+    setPlainFocused(false);
     setFirst(value);
     setEditing(true);
   };
@@ -150,7 +154,7 @@ export function EditableCodeFence({ value, language, onCommit, onHistory, onLeav
   useLayoutEffect(() => {
     if (shown && editor.current) opened(editor.current);
   }, [shown]);
-  const highlighted = useHighlightedCode(value, language, shown);
+  const highlighted = useHighlightedCode(value, language, shown || plainFocused);
   const markup = useMarkup(highlighted);
   return (
     <div className="not-prose document-code" data-code-language={language || 'text'}>
@@ -257,7 +261,12 @@ export function EditableCodeFence({ value, language, onCommit, onHistory, onLeav
           }}
         >
           {highlighted === null
-            ? <pre tabIndex={0} aria-label={`${language || 'Plain text'} code`}><code>{value}</code></pre>
+            ? <pre tabIndex={0} aria-label={`${language || 'Plain text'} code`}
+                // Firefox can wait until after mouseup to focus the pressed block.
+                onMouseDown={event => {
+                  if (event.button === 0) event.currentTarget.focus({ preventScroll: true });
+                }}
+                onFocus={() => setPlainFocused(true)} onBlur={() => setPlainFocused(false)}><code>{value}</code></pre>
             : <div role="group" aria-label={`${language} code`} className="document-code-highlight" dangerouslySetInnerHTML={markup} />}
         </div>
       )}
