@@ -59,16 +59,20 @@ extension Folder: UIDocumentPickerDelegate {
 
   private func rename(_ target: FileTarget) {
     let title = target.isFolder ? "Rename folder" : "Rename file"
-    let dialog = UIAlertController(title: title, message: nil, preferredStyle: .alert)
+    let suffix = target.isFolder ? "" : target.name.range(of: #"(?:\.excalidraw\.md|\.[^/.]+)$"#, options: [.regularExpression, .caseInsensitive]).map { String(target.name[$0]) } ?? ""
+    let base = String(target.name.dropLast(suffix.count))
+    let dialog = UIAlertController(title: title, message: suffix.isEmpty ? nil : "File type " + suffix, preferredStyle: .alert)
     dialog.addTextField {
-      $0.text = target.name
+      $0.text = base
       $0.autocapitalizationType = .none
       $0.autocorrectionType = .no
       $0.accessibilityLabel = "Name"
     }
     dialog.addAction(UIAlertAction(title: "Cancel", style: .cancel))
     let accept = UIAlertAction(title: "Rename", style: .default) { [weak self, weak dialog] _ in
-      guard let name = dialog?.textFields?.first?.text, name != target.name else { return }
+      guard var name = dialog?.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return }
+      if !name.hasSuffix(suffix) { name += suffix }
+      guard name != target.name else { return }
       self?.perform(.rename, on: target, extra: ["name": name])
     }
     dialog.addAction(accept)
@@ -95,6 +99,7 @@ extension Folder: UIDocumentPickerDelegate {
     var detail = "\(files) \(files == 1 ? "file" : "files")"
     if folders > 0 { detail += " and \(folders) \(folders == 1 ? "folder" : "folders")" }
     detail += " will be deleted from this project."
+    if catalog?.access != nil && !target.isFolder { detail += " Synced versions can be restored from Recently Deleted." }
     if references > 0 {
       detail += "\n\nLinks in \(references) other \(references == 1 ? "file" : "files") will stop working."
     }
@@ -129,6 +134,9 @@ extension Folder: UIDocumentPickerDelegate {
           confirmDeletion(target, result: result)
         }
         else {
+          if action == .rename || action == .move || action == .confirmDeletion {
+            workspace.browsing.invalidate(project: project, path: target.path)
+          }
           refresh(force: true)
         }
       }

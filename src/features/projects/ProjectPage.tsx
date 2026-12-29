@@ -393,6 +393,10 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
           client={workspace}
           projectId={projectId}
           projectName={projectName}
+          projectServices={!account.local && entry && !accessNotice && !embedded ? { library, access: {
+            owner: entry.role === "owner", online: !offline, prepared: !entry.preparation && entry.status !== "not-downloaded",
+            count: entry.fileCount,
+          } } : undefined}
           projectMenu={projectMenu}
           onShare={entry?.role === "owner" && account.online && !embedded ? () => setSharing(true) : undefined}
           onShareFile={entry?.role === "owner" && !offline && !account.local && !embedded ? file => {

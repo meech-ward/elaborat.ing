@@ -30,6 +30,8 @@ export type ProjectEntry = {
   role: LocalProject["role"]
   status: ProjectStatus
   stopped: LocalProject["syncError"]
+  updatedAt?: string
+  fileCount?: number
   stoppedDetail?: string | null
   archived: boolean
   preparation?: { initial: boolean; metadata: boolean; images: number; total: number; error?: string }
@@ -169,6 +171,7 @@ export class ProjectLibrary {
   }
 
   private async read(): Promise<void> {
+    const modified = new Map(this.catalog.map(project => [project.id, project.updated_at]))
     const local = await this.db.listProjects(this.partition)
     const entries: ProjectEntry[] = []
     const deleted: DeletedProject[] = []
@@ -210,6 +213,8 @@ export class ProjectLibrary {
       entries.push({
         id: project.id,
         title: project.pendingTitle ?? project.title,
+        updatedAt: modified.get(project.id),
+        fileCount: project.partial ? undefined : files.filter(file => file.content !== null).length,
         role: project.role,
         status: project.syncError ? "stopped" : conflict ? "conflict" : unsynced ? "unsynced" : project.partial ? "preparing" : "synced",
         stopped: project.syncError,
@@ -222,7 +227,7 @@ export class ProjectLibrary {
     const known = new Set([...entries, ...deleted].map((entry) => entry.id))
     for (const remote of this.catalog) {
       if (known.has(remote.id)) continue
-      entries.push({ id: remote.id, title: remote.title, role: remote.role, status: "not-downloaded", stopped: null, archived: remote.archived_at !== null })
+      entries.push({ id: remote.id, title: remote.title, updatedAt: remote.updated_at, role: remote.role, status: "not-downloaded", stopped: null, archived: remote.archived_at !== null })
     }
     entries.sort((a, b) => a.title.localeCompare(b.title) || (a.id < b.id ? -1 : 1))
     this.set({ entries, deleted, loaded: true })

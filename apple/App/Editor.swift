@@ -507,6 +507,11 @@ final class Editor: UIViewController {
     guard opened else { return }
     // A linked file can reuse this controller. Only the original document
     // can confirm its save and complete the pending Back action.
+    if let state, let project = session.catalog?.projectId,
+      previous?.path != state.path || (previous?.dirty == true && !state.dirty)
+    {
+      session.browsing.visit(project, file: state.path, saved: previous?.path == state.path)
+    }
     if previous?.scope != state?.scope { cancelClose() }
     if savingToLeave != nil, let state, !state.dirty {
       cancelClose()

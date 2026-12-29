@@ -5,18 +5,25 @@ export type LibraryRow = {
   id: string
   title: string
   role: "owner" | "editor" | "commenter" | "viewer" | null
+  updatedAt?: string
+  fileCount?: number
   archived: boolean
   status: string
   available: boolean
+  categoryIds?: string[]
   categories?: string[]
 }
 export type LibraryPage = {
   scope: string
+  profile?: string
+  snapshot?: string
+  methods?: { passkeys: boolean; providers: string[] }
   /** Opaque presentation identity; scopes still expire on every departure. */
   identity?: string
   kind: "account" | "guest"
   offline: boolean
   loaded: boolean
+  invites?: { projectId: string; title: string; role: string }[]
   invitations: number
   deleted: number
   query: string
@@ -27,9 +34,15 @@ export type LibraryPage = {
   categories?: { id: string; name: string }[]
   category?: string | null
 }
+export type LibraryFile = { projectId: string; path: string }
 export type LibraryCommand =
+  | { scope: string; id: string; action: "import-local" | "cancel-find" }
+  | { scope: string; id: string; action: "accept" | "check-access"; projectId: string }
+  | { scope: string; id: string; action: "read"; offset: number; snapshot: string }
+  | { scope: string; id: string; action: "find"; query: string }
+  | { scope: string; id: string; action: "authenticate"; method: "passkey" | "google" | "github" | "email" | "code"; email?: string; code?: string }
   | { scope: string; id: string; action: "search"; query: string; offset: number; category?: string | null }
   | { scope: string; id: string; action: "open"; projectId: string }
   | { scope: string; id: string; action: "create"; title: string }
   | { scope: string; id: string; action: "local" | "sign-in" | "sign-up" }
-export type LibraryResult = { ok: true } | { ok: false; error: string }
+export type LibraryResult = { ok: true; rows?: LibraryRow[]; files?: LibraryFile[]; warning?: string | null } | { ok: false; error: string }

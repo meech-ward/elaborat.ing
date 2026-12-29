@@ -101,7 +101,9 @@ export function ProjectList({ account, categorySelection }: { account: ProjectAc
 
   // Just signed in with work in the local project: it joins the account's projects and opens (the project page uploads it).
   useEffect(() => {
-    if (!account.online) return
+    // The native welcome screen promises device-only storage. Only the explicit
+    // transfer command in Account can move those files to a signed-in project.
+    if (!account.online || document.documentElement.dataset.nativeLibrary === "1") return
     let active = true
     moveLocalProjectTo(library, () => import("./welcomeNote"))
       .then((id) => (id && active ? navigate({ href: projectHref(id) }) : undefined))
@@ -178,6 +180,7 @@ export function ProjectList({ account, categorySelection }: { account: ProjectAc
     void library.syncProject(id)
   }
   useMobileLibrary({ kind: "account", state, online: account.online, error,
+    account,
     categories: categories.state.categories.filter(category => category.archived_at === null),
     open: id => navigate({ href: projectHref(id) }), create: createAndOpen,
   }, !categorySelection && !embedded ? library.partition + (account.online ? "/online" : "/offline") : null, library.partition)

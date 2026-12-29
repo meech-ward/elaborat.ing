@@ -143,6 +143,7 @@ export function WorkspaceWorkbench({
   onLeaveGuard,
   projectId,
   projectName = "Project",
+  projectServices,
   projectMenu = [],
   onShare,
   onShareFile,
@@ -161,6 +162,7 @@ export function WorkspaceWorkbench({
   projectId: string;
   /** The project's name, at the top of the side panels. */
   projectName?: string;
+  projectServices?: import("./mobileProject").ProjectServices;
   /** The other projects and the way home: the start of the project menu, before its actions. */
   projectMenu?: readonly MenuEntry[];
   /** Opens sharing; without it (a viewer, or offline) there is no share button. */
@@ -1181,6 +1183,13 @@ export function WorkspaceWorkbench({
     enabled: listed && !listError && !invalidLink,
     projectId, href, title: projectName, directories,
     visible: visiblePaths, drafts: draftPaths, problem: listError ?? invalidLink,
+    project: projectServices && { ...projectServices, client, readOnly,
+      dirty: path => {
+        const edit = leaveSessions.current.get(path)?.state();
+        return Boolean(edit?.dirty || edit?.pending || edit?.saving || stateRef.current.tabs.some(tab => tab.path === path && tab.dirty));
+      },
+      refresh: refreshList,
+    },
     open: openFromNavigation,
     trackedOpen: {
       start: async (path, request) => {

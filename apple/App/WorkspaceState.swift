@@ -9,17 +9,41 @@ struct LibraryPage: Decodable {
     let status: String
     let available: Bool
     let categories: [String]?
+    let categoryIds: [UUID]?
+    let updatedAt: String?
+    let fileCount: Int?
   }
   struct Category: Decodable {
     let id: UUID
     let name: String
   }
+  struct Methods: Decodable, Equatable {
+    let passkeys: Bool
+    let providers: [String]
+  }
+  struct File: Decodable {
+    let projectId: UUID
+    let path: String
+  }
+  struct Results: Decodable {
+    let ok: Bool
+    let error, warning: String?
+    let rows: [Row]?
+    let files: [File]?
+  }
   enum Kind: String, Decodable { case guest, account }
+  let profile, snapshot: UUID?
+  let methods: Methods?
   let scope: UUID
   let identity: UUID?
   let kind: Kind
   let offline: Bool
   let loaded: Bool
+  struct Invitation: Decodable {
+    let projectId: UUID
+    let title, role: String
+  }
+  let invites: [Invitation]?
   let invitations: Int
   let deleted: Int
   let error: String?
@@ -39,6 +63,11 @@ struct ProjectStatus: Decodable {
 }
 
 struct Catalog: Decodable, Equatable {
+  struct Access: Decodable, Equatable {
+    let owner, online, prepared: Bool
+    let count: Int?
+  }
+  let access: Access?
   let projectId: UUID
   let key: UUID
   let route: String

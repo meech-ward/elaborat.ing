@@ -31,7 +31,7 @@ final class Journeys: XCTestCase {
     continueAfterFailure = false
     XCUIDevice.shared.orientation = .portrait
     app.launch()
-    let guest = target("Start writing")
+    let guest = target("Work on this device only")
     XCTAssertTrue(guest.waitForExistence(timeout: 35), app.debugDescription)
     capture("projects")
     guest.tap()
@@ -182,7 +182,7 @@ final class Journeys: XCTestCase {
     XCTAssertTrue(app.navigationBars["Projects"].exists)
     XCTAssertFalse(app.alerts.firstMatch.exists)
     capture("projects-waiting")
-    XCTAssertTrue(target("Start writing").waitForExistence(timeout: 20), app.debugDescription)
+    XCTAssertTrue(target("Work on this device only").waitForExistence(timeout: 20), app.debugDescription)
     XCTAssertTrue(app.navigationBars["Projects"].exists)
     XCTAssertFalse(retry.exists)
     XCTAssertFalse(app.navigationBars["Manage projects"].exists)
@@ -241,12 +241,11 @@ final class Journeys: XCTestCase {
     }
     resetSearch()
     XCTAssertTrue(other.waitForExistence(timeout: 6))
-    app.buttons["Filter projects"].tap()
+    app.buttons["All projects"].tap()
     app.buttons["Work"].tap()
     XCTAssertTrue(other.waitForNonExistence(timeout: 6))
     XCTAssertGreaterThanOrEqual(first.frame.minY, app.navigationBars.firstMatch.frame.maxY - 1)
     capture("account-category")
-    app.buttons["Project actions"].tap()
     app.buttons["New project"].tap()
     XCTAssertTrue(app.alerts["New project"].waitForExistence(timeout: 5))
     app.alerts.buttons["Cancel"].tap()
@@ -640,7 +639,7 @@ final class Journeys: XCTestCase {
 
   private func openPreferences() {
     app.launch()
-    XCTAssertTrue(target("Start writing").waitForExistence(timeout: 30))
+    XCTAssertTrue(target("Work on this device only").waitForExistence(timeout: 30))
     app.buttons["Project actions"].tap()
     let preferences = app.buttons["Display & Reading"]
     XCTAssertTrue(preferences.waitForExistence(timeout: 6), app.debugDescription)
@@ -668,7 +667,7 @@ final class Journeys: XCTestCase {
   }
 
   private func createItem(_ kind: String, name: String, submitWithReturn: Bool = false) {
-    let add = app.buttons["Add to project"]
+    let add = app.buttons["New file or folder"]
     let input = app.alerts.textFields.firstMatch
     XCTAssertTrue(add.wait(for: \.isEnabled, toEqual: true, timeout: 10))
     add.tap()
@@ -968,7 +967,7 @@ final class Journeys: XCTestCase {
     continueAfterFailure = false
     XCUIDevice.shared.orientation = .portrait
     app.launch()
-    let signIn = target("Sign in")
+    let signIn = target("Use a password")
     XCTAssertTrue(signIn.waitForExistence(timeout: 25))
     signIn.tap()
     let bar = app.navigationBars["Sign in"]
@@ -977,14 +976,14 @@ final class Journeys: XCTestCase {
     XCTAssertFalse(app.webViews.staticTexts["Sign in"].exists)
     capture("sign-in")
     back(in: bar)
-    XCTAssertTrue(target("Start writing").waitForExistence(timeout: 10))
+    XCTAssertTrue(target("Work on this device only").waitForExistence(timeout: 10))
   }
 
   func testSearchAllFiles() {
     // A new guest's sample project is created on first open.
     enter()
     back(in: app.navigationBars.firstMatch)
-    XCTAssertTrue(target("Start writing").waitForExistence(timeout: 25))
+    XCTAssertTrue(target("Work on this device only").waitForExistence(timeout: 25))
     app.buttons["Project actions"].tap()
     app.buttons["Search all files"].tap()
     let field = target("Search projects and documents")
@@ -1005,7 +1004,7 @@ final class Journeys: XCTestCase {
     XCTAssertTrue(result.waitForExistence(timeout: 12))
     capture("search-restored")
     back(in: app.navigationBars["Search"])
-    XCTAssertTrue(target("Start writing").waitForExistence(timeout: 10))
+    XCTAssertTrue(target("Work on this device only").waitForExistence(timeout: 10))
     XCTAssertFalse(app.keyboards.firstMatch.exists)
   }
 
@@ -1086,7 +1085,7 @@ final class Journeys: XCTestCase {
     capture("window-pending")
     let originalWidth = source.frame.width
     choose("New Window")
-    let guest = target("Start writing")
+    let guest = target("Work on this device only")
     XCTAssertTrue(guest.wait(for: \.isHittable, toEqual: true, timeout: 30), app.debugDescription)
     // A full-screen window can leave the prior scene in the accessibility
     // tree. Only treat the windows as a pair if both accept input.
@@ -1155,7 +1154,7 @@ final class Journeys: XCTestCase {
       let save = app.buttons["Save"]
       XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 10))
       choose("New Window")
-      let guest = target("Start writing")
+      let guest = target("Work on this device only")
       XCTAssertTrue(guest.waitForExistence(timeout: 20))
       XCTAssertTrue(note.exists, "Run in iPad Split View with both windows visible.")
       XCTAssertFalse(app.navigationBars["Projects"].buttons["Back"].exists)
@@ -1218,7 +1217,7 @@ final class Journeys: XCTestCase {
       continueAfterFailure = false
       XCUIDevice.shared.orientation = .landscapeLeft
       app.launch()
-      let guest = target("Start writing")
+      let guest = target("Work on this device only")
       XCTAssertTrue(guest.waitForExistence(timeout: 45))
       let window = app.windows.firstMatch
       let files = app.tables["Project files and folders"].firstMatch
@@ -1464,10 +1463,10 @@ final class Journeys: XCTestCase {
     XCTAssertTrue(row.waitForExistence(timeout: 8))
     XCTAssertFalse(row.isSelected)
     back(in: app.navigationBars.firstMatch)
-    XCTAssertTrue(target("Start writing").waitForExistence(timeout: 10))
+    XCTAssertTrue(target("Work on this device only").waitForExistence(timeout: 10))
     rotateWindow(to: .landscapeLeft)
     XCTAssertTrue(app.staticTexts["Select a project"].waitForExistence(timeout: 8))
-    target("Start writing").tap()
+    target("Work on this device only").tap()
     XCTAssertTrue(app.staticTexts["Select a file"].waitForExistence(timeout: 10))
     open(name + ".mdx")
     XCTAssertTrue(text.waitForExistence(timeout: 10))
@@ -1730,7 +1729,7 @@ final class Journeys: XCTestCase {
       target("Copy unfinished comment").tap()
       capture("comment-copied")
       target("Open Projects").tap()
-      XCTAssertTrue(target("Start writing").waitForExistence(timeout: 30), app.debugDescription)
+      XCTAssertTrue(target("Work on this device only").waitForExistence(timeout: 30), app.debugDescription)
       XCTAssertTrue(app.navigationBars["Projects"].exists)
       XCTAssertFalse(target("Copy unfinished comment").exists)
       capture("projects-reopened")
@@ -1776,7 +1775,7 @@ final class Journeys: XCTestCase {
     func testSwipeWhileOpening() throws {
       try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
       try fixture("opening")
-      let guest = target("Start writing")
+      let guest = target("Work on this device only")
       XCTAssertTrue(guest.waitForExistence(timeout: 30), app.debugDescription)
       guest.tap()
       let row = file("sketch.excalidraw")
@@ -2080,14 +2079,14 @@ final class Journeys: XCTestCase {
     open("welcome.mdx")
     followLink("warm")
     back(in: app.navigationBars.firstMatch)
-    XCTAssertTrue(target("Start writing").waitForExistence(timeout: 10))
+    XCTAssertTrue(target("Work on this device only").waitForExistence(timeout: 10))
   }
 
   func testWorkspaceAccessibility() throws {
     continueAfterFailure = false
     XCUIDevice.shared.orientation = .portrait
     app.launch()
-    let guest = target("Start writing")
+    let guest = target("Work on this device only")
     XCTAssertTrue(guest.waitForExistence(timeout: 35))
     capture("projects-audit")
     try app.performAccessibilityAudit()
@@ -2129,7 +2128,7 @@ final class Journeys: XCTestCase {
     backFromEditor()
     XCTAssertTrue(file("welcome.mdx").waitForExistence(timeout: 10), app.debugDescription)
     back(in: app.navigationBars.firstMatch)
-    XCTAssertTrue(target("Start writing").waitForExistence(timeout: 10), app.debugDescription)
+    XCTAssertTrue(target("Work on this device only").waitForExistence(timeout: 10), app.debugDescription)
     app.buttons["Project actions"].tap()
     XCTAssertTrue(app.buttons["Open workspace link"].waitForExistence(timeout: 5))
     capture("project-menu")

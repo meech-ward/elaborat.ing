@@ -1,16 +1,24 @@
 import * as z from "zod/mini"
 import { LIBRARY_PAGE_SIZE, type LibraryCommand, type LibraryPage, type LibraryResult } from "../../../shared/libraryContract"
 import type { LibraryState } from "../project-storage/library"
+import type { ProjectAccount } from "./account"
+import type { SignInOptions } from "../auth/providers"
 import { statusLabel } from "./statusLabel"
 
 export type LibraryHome =
   | { kind: "guest"; open: (action: "local" | "sign-in" | "sign-up") => Promise<void> }
-  | { kind: "account"; state: LibraryState; online: boolean; error: string | null
+  | { kind: "account"; account?: ProjectAccount; state: LibraryState; online: boolean; error: string | null
       categories?: { id: string; name: string; project_ids: string[] }[]
       open: (id: string) => Promise<void>
       create: (title: string, current: () => boolean) => Promise<void> }
 const fields = { scope: z.uuid(), id: z.uuid() }
 const commandSchema: z.ZodMiniType<LibraryCommand> = z.union([
+  z.object({ ...fields, action: z.enum(["accept", "check-access"]), projectId: z.uuid() }),
+  z.object({ ...fields, action: z.enum(["import-local", "cancel-find"]) }),
+  z.object({ ...fields, action: z.literal("read"), offset: z.int().check(z.nonnegative()), snapshot: z.uuid() }),
+  z.object({ ...fields, action: z.literal("find"), query: z.string().check(z.maxLength(200)) }),
+  z.object({ ...fields, action: z.literal("authenticate"), method: z.enum(["passkey", "google", "github", "email", "code"]),
+    email: z.optional(z.email().check(z.maxLength(320))), code: z.optional(z.string().check(z.maxLength(12))) }),
   z.object({ ...fields, action: z.literal("search"), query: z.string().check(z.maxLength(200)), offset: z.int().check(z.nonnegative()), category: z.optional(z.nullable(z.uuid())) }),
   z.object({ ...fields, action: z.literal("open"), projectId: z.uuid() }),
   z.object({ ...fields, action: z.literal("create"), title: z.string().check(z.maxLength(320)) }),
@@ -37,9 +45,11 @@ function page(home: LibraryHome, scope: string, query: string, requestedOffset: 
     categories: categories.map(value => ({ id: value.id, name: excerpt(value.name) })), category: selected?.id ?? null,
     rows: matches.slice(offset, offset + LIBRARY_PAGE_SIZE).map(entry => ({
       id: entry.id, title: excerpt(entry.title), role: entry.role, archived: entry.archived,
+      ...(entry.updatedAt && { updatedAt: entry.updatedAt }), ...(entry.fileCount != null && { fileCount: entry.fileCount }),
       status: excerpt(statusLabel(entry, state.syncing.includes(entry.id))),
       available: !offline || entry.status !== "not-downloaded",
       categories: categories.filter(value => value.project_ids.includes(entry.id)).map(value => excerpt(value.name)),
+      categoryIds: categories.filter(value => value.project_ids.includes(entry.id)).map(value => value.id),
     })),
   }
 }
@@ -52,10 +62,27 @@ export function installLibraryHome(host: EventTarget, currentHome: () => Library
   let active = true
   const current = () => active && atHome()
   let previous: string | undefined
+  const native = typeof document !== "undefined" && document.documentElement.dataset.nativeLibrary === "1"
+  let methods: SignInOptions | undefined
+  let snapshot: string | undefined
+  let inventory: string | undefined
+  let finding: AbortController | undefined
   let creating: { id: string; title: string; result: Promise<LibraryResult>; pending: boolean } | undefined
 
   function publish(force = false) {
-    const next = current() ? { ...page(currentHome(), scope, state.query, state.offset, state.category), identity: state.identity } : null
+    const home = current() ? currentHome() : null
+    const next = home ? { ...page(home, scope, state.query, state.offset, state.category), identity: state.identity } : null
+    if (native && next && home?.kind === "account" && home.account) {
+      const currentInventory = JSON.stringify([home.state.entries, home.state.syncing, home.categories, next.offline])
+      if (inventory !== currentInventory) {
+        inventory = currentInventory
+        snapshot = crypto.randomUUID()
+      }
+      next.invites = home.state.invitations.slice(0, 100)
+      next.profile = home.account.userId
+      next.snapshot = snapshot
+    }
+    if (native && next?.kind === "guest" && methods) next.methods = methods
     const serialized = JSON.stringify(next)
     if (force || serialized !== previous) {
       previous = serialized
@@ -66,9 +93,51 @@ export function installLibraryHome(host: EventTarget, currentHome: () => Library
   async function execute(data: LibraryCommand): Promise<LibraryResult> {
     const home = currentHome()
     if (home.kind === "guest") {
+      if (data.action === "authenticate" && methods) {
+        const { authenticate } = await import("./appleLibrary")
+        if (!current()) return { ok: false, error: "The sign-in screen changed." }
+        return authenticate(data, methods)
+      }
       if (data.action !== "local" && data.action !== "sign-in" && data.action !== "sign-up") return { ok: false, error: "Sign in to see your projects." }
       await home.open(data.action)
       return { ok: true }
+    }
+    if (native && data.action === "cancel-find") {
+      finding?.abort()
+      return { ok: true }
+    }
+    if (native && data.action === "check-access") {
+      const entry = home.state.entries.find(row => row.id === data.projectId)
+      return entry?.role && entry.stopped !== "access-lost" && (!home.state.offline && home.online || entry.status !== "not-downloaded")
+        ? { ok: true } : { ok: false, error: "This file is no longer available." }
+    }
+    if (native && home.account && (data.action === "import-local" || data.action === "accept")) {
+      if (!home.online || home.state.offline) return { ok: false, error: "Connect to the internet first." }
+      const { libraryFor, moveLocalProjectTo } = await import("./account")
+      if (!current()) return { ok: false, error: "The library changed." }
+      const library = libraryFor(home.account)
+      if (data.action === "accept") {
+        if (!library.getState().invitations.some(row => row.projectId === data.projectId)) return { ok: false, error: "This invitation has expired." }
+        await library.accept(data.projectId)
+        if (current()) await home.open(data.projectId)
+      } else {
+        const id = await moveLocalProjectTo(library, () => import("./welcomeNote"))
+        if (!id) return { ok: false, error: "There’s no local work to move." }
+        if (current()) await home.open(id)
+      }
+      return { ok: true }
+    }
+    if (data.action === "read" && snapshot === data.snapshot) {
+      return { ok: true, rows: page(home, scope, "", data.offset, null).rows }
+    }
+    if (native && home.account && data.action === "find") {
+      finding?.abort()
+      const search = new AbortController()
+      finding = search
+      const { findFiles } = await import("./appleLibrary")
+      const found = await findFiles(home.account, home.state.entries, data.query, search.signal)
+      if (!current() || search.signal.aborted) return { ok: false, error: "The search changed." }
+      return found
     }
     if (data.action === "search") {
       state.query = data.query
@@ -101,6 +170,10 @@ export function installLibraryHome(host: EventTarget, currentHome: () => Library
   const handle = (event: Event) => {
     if (!(event instanceof CustomEvent) || typeof event.detail?.reply !== "function") return
     const parsed = commandSchema.safeParse(event.detail.command)
+    if (current() && !parsed.success && event.detail.command?.action === "authenticate") {
+      event.detail.reply({ ok: false, error: "Check your email address and code." })
+      return
+    }
     if (!current() || !parsed.success || parsed.data.scope !== scope) {
       event.detail.reply({ ok: false, error: "The project library changed. Open it again." })
       return
@@ -112,10 +185,20 @@ export function installLibraryHome(host: EventTarget, currentHome: () => Library
   host.addEventListener("elaborating:library-probe:v1", probe)
   host.addEventListener("elaborating:library-command:v1", handle)
   publish()
+  if (native && current() && currentHome().kind === "guest") {
+    methods = { passkeys: false, providers: [] }
+    publish()
+    void import("./appleLibrary").then(module => module.availableMethods()).then(enabled => {
+      if (!current()) return
+      methods = enabled
+      publish()
+    }).catch(() => { /* Email and the local workspace remain available offline. */ })
+  }
   return {
     publish,
     dispose() {
       active = false
+      finding?.abort()
       host.removeEventListener("elaborating:library-probe:v1", probe)
       host.removeEventListener("elaborating:library-command:v1", handle)
       publish()

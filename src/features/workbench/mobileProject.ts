@@ -1,0 +1,66 @@
+import * as z from "zod/mini"
+import type { ProjectAccess } from "../../../shared/projectBrowser"
+import type { ProjectLibrary } from "../project-storage/library"
+import type { WorkspaceStore } from "./workspaceStore"
+import { loadClient } from "@/lib/supabase/client"
+
+export type ProjectServices = { library: ProjectLibrary; access: ProjectAccess }
+export type ProjectContext = ProjectServices & {
+  client: WorkspaceStore
+  readOnly: string | null
+  dirty(path: string): boolean
+  refresh(): Promise<unknown> | void
+}
+
+const file = { file_id: z.uuid(), version: z.int().check(z.positive()) }
+const command = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("access") }),
+  z.object({ kind: z.literal("offline") }),
+  z.object({ kind: z.literal("rename"), title: z.string().check(z.trim(), z.minLength(1), z.maxLength(160)) }),
+  z.object({ kind: z.literal("invite"), email: z.email(), role: z.enum(["viewer", "commenter", "editor"]) }),
+  z.object({ kind: z.literal("deleted"), before: z.optional(z.object(file)) }),
+  z.object({ kind: z.literal("restore"), ...file, destination: z.string().check(z.minLength(1), z.maxLength(1024)) }),
+])
+
+export async function runProjectCommand(id: string, context: ProjectContext, input: unknown) {
+  const { library, client, dirty, readOnly, refresh } = context
+  const state = library.getState()
+  const entry = state.entries.find(row => row.id === id)
+  if (!entry || entry.stopped === "access-lost" || !entry.role || client.projectId !== id) throw new Error("Reopen this project to check access.")
+  const data = command.parse(input)
+  if (data.kind === "rename") {
+    if (readOnly || entry.role !== "owner") throw new Error("Only the owner can rename this project.")
+    await library.sync.rename(id, data.title)
+    await library.load()
+    if (context.access.online) void library.syncProject(id)
+    return {}
+  }
+  if (!context.access.online || state.offline) throw new Error("Connect to the internet and try again.")
+  if (data.kind === "offline") {
+    if (!await library.openComplete(id)) throw new Error("Could not download all project files.")
+    await library.load()
+    return {}
+  }
+  if (data.kind === "access" || data.kind === "invite") {
+    if (data.kind === "invite") {
+      if (entry.role !== "owner" || entry.archived) throw new Error("Only the owner can invite people to an active project.")
+      await library.invite(id, data.email, data.role)
+    }
+    const members = await library.members(id)
+    return { members: members.map(({ name, email, role, invited }) => ({ name: name || email || "Member", role, invited })) }
+  }
+  const { SupabaseFileHistoryRemote } = await import("../file-history/remote")
+  const service = new SupabaseFileHistoryRemote(await loadClient())
+  if (data.kind === "deleted") return service.deleted(id, data.before)
+  if (readOnly || entry.archived || !["owner", "editor"].includes(entry.role)) throw new Error("You can’t restore files in this project.")
+  const item = await service.content(id, data.file_id, data.version)
+  if (!item.deleted || item.file_id !== data.file_id || item.version !== data.version) throw new Error("The selected version is not a deleted file.")
+  const previous = await service.predecessor(id, item.file_id, item.version)
+  if (!previous || previous.deleted) throw new Error("No previous version is available.")
+  const version = await service.content(id, item.file_id, previous.version)
+  const { recoverDeletedVersion } = await import("../file-history/restore")
+  await recoverDeletedVersion({ workspace: client, projectId: id, isDirty: dirty, readOnly,
+    deleted: { ...item, deleted: true }, version, destination: data.destination })
+  await refresh()
+  return {}
+}

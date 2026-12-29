@@ -23,6 +23,7 @@ final class Workbench: NSObject, WKScriptMessageHandler {
   let web: WKWebView
   let journal = RecoveryJournal(database: URL.documentsDirectory.appending(path: "SQLite/ExpoSQLiteStorage"))
   weak var navigation: Navigation?
+  let browsing = BrowsingHistory()
   var presentationChanged: (() -> Void)?
   private(set) var state: DocumentState?
   private(set) var catalog: Catalog?
@@ -370,6 +371,7 @@ final class Workbench: NSObject, WKScriptMessageHandler {
       let values = try? JSONDecoder().decode([String].self, from: Data(partition.utf8)),
       values.count == 2, values[0] == "https://" + authHost, UUID(uuidString: values[1]) != nil
     else { return }
+    browsing.forget(origin: site.origin, user: values[1])
     Task {
       do {
         try await journal.forget(origin: site.origin, partition: partition)

@@ -1,37 +1,52 @@
+import SwiftUI
 import UIKit
 import WorkspaceKit
 
-/// The library is a real destination. A temporary command scope expires on departure,
-/// while the presentation identity preserves the visible project across a round trip.
-final class Projects: UITableViewController, UISearchResultsUpdating, UISearchControllerDelegate {
+/// The library owns its category, query and scroll position across pushes. Web commands expire on departure.
+final class Projects: UIViewController, UISearchBarDelegate {
   private enum Item {
-    case local, signIn, register, create, previous, next, retry
-    case message(String)
-    case review(invitations: Int, deleted: Int)
-    case openProjects
-    case copyComment(String)
     case project(LibraryPage.Row)
+    case file(LibraryPage.Row, String)
+    case message(String)
+    case more, create, retry, openProjects
+    case copyComment(String)
+  }
+
+  private struct Section {
+    let name: String
+    let items: [Item]
+    var folds = false
+    var sortable = false
   }
 
   private let workspace: Workbench
-  private let search = UISearchController(searchResultsController: nil)
-  private let transfer = SearchTransfer()
-  private var page: LibraryPage?
-  private var items: [Item] = []
-  private var request: Task<Void, Never>?
-  private var filtering: Task<Void, Never>?
-  // Clearing or cancelling can happen before WebKit returns the first results.
-  // Compare edits with the last request, even when its query is empty.
-  private var pendingQuery: String?
-  private var currentQuery: String { pendingQuery ?? page?.query ?? "" }
-  private var loading = UIActivityIndicatorView(style: .medium)
+  private var history: BrowsingHistory { workspace.browsing }
   private var navigation: Navigation? { workspace.navigation }
+  private let table = UITableView(frame: .zero, style: .insetGrouped)
+  private let search = UISearchBar()
+  private let scopes = UISegmentedControl(items: ["Projects", "All files"])
+  private let loading = UIActivityIndicatorView(style: .medium)
+  private var corners: BrowserControls?
+  private var welcome: UIHostingController<SignIn>?
+  private var page: LibraryPage?
+  private var sections: [Section] = []
+  private var rows: [LibraryPage.Row] = []
+  private var request: Task<Void, Never>?
+  private var reading: Task<Void, Never>?
+  private var finding: Task<Void, Never>?
+  private var results: LibraryPage.Results?
+  private var failure: String?
+  private var category: UUID?
+  private var searching = false
+  private var query: String { searching ? search.text ?? "" : "" }
+  private var inFiles: Bool { searching && scopes.selectedSegmentIndex == 1 }
+  private var pendingOffset: Int?
+  private var unfilteredPosition: CGFloat?
 
   init(_ workspace: Workbench) {
     self.workspace = workspace
-    super.init(style: .insetGrouped)
+    super.init(nibName: nil, bundle: nil)
     title = "Projects"
-    // A collapsed split view can otherwise offer Back to its empty primary.
     navigationItem.hidesBackButton = true
     navigationItem.backButtonDisplayMode = .minimal
   }
@@ -41,245 +56,349 @@ final class Projects: UITableViewController, UISearchResultsUpdating, UISearchCo
 
   override func viewDidLoad() {
     super.viewDidLoad()
-    tableView.accessibilityLabel = "Projects"
-    tableView.keyboardDismissMode = .onDrag
-    tableView.backgroundView = loading
+    view.backgroundColor = .systemBackground
+    table.frame = view.bounds
+    table.autoresizingMask = [.flexibleHeight, .flexibleWidth]
+    table.dataSource = self
+    table.delegate = self
+    table.accessibilityLabel = "Projects"
+    table.keyboardDismissMode = .onDrag
+    table.backgroundView = loading
+    table.sectionHeaderTopPadding = 0
+    view.addSubview(table)
     loading.startAnimating()
-    search.searchResultsUpdater = self
+    let controls = BrowserControls(in: view, table: table, searchLabel: "Search projects", createLabel: "New project")
+    controls.isHidden = true
+    controls.create.addAction(UIAction { [weak self] _ in self?.prompt(create: true) }, for: .touchUpInside)
+    controls.search.addAction(UIAction { [weak self] _ in self?.startSearch() }, for: .touchUpInside)
+    corners = controls
+    scopes.selectedSegmentIndex = 0
+    scopes.addAction(UIAction { [weak self] _ in self?.queryChanged() }, for: .valueChanged)
     search.delegate = self
-    search.obscuresBackgroundDuringPresentation = false
-    search.searchBar.placeholder = "Search projects"
-    navigationItem.hidesSearchBarWhenScrolling = true
-    definesPresentationContext = true
-    if #available(iOS 26, *) { navigationItem.preferredSearchBarPlacement = .integratedButton }
+    search.searchBarStyle = .minimal
+    search.autocorrectionType = .no
+    search.autocapitalizationType = .none
+    setContentScrollView(table, for: .top)
   }
 
-  func prepareForColumnChange() {
-    transfer.capture(search)
+  override func viewWillAppear(_ animated: Bool) {
+    super.viewWillAppear(animated)
+    if page?.kind == .account { render() }
   }
 
-  override func viewDidAppear(_ animated: Bool) {
-    super.viewDidAppear(animated)
-    transfer.restoreIfReady(search)
-  }
+  func prepareForColumnChange() { search.resignFirstResponder() }
 
   func reset() {
-    transfer.reset()
-    title = "Projects"
     request?.cancel()
+    reading?.cancel()
+    finding?.cancel()
     request = nil
-    filtering?.cancel()
-    filtering = nil
-    pendingQuery = nil
+    reading = nil
+    finding = nil
+    results = nil
+    category = nil
+    failure = nil
+    pendingOffset = nil
     page = nil
-    items = []
-    search.isActive = false
-    search.searchBar.text = ""
-    navigationItem.searchController = nil
+    sections = []
+    rows = []
+    searching = false
+    search.text = ""
+    scopes.selectedSegmentIndex = 0
+    unfilteredPosition = nil
+    title = "Projects"
+    navigationItem.titleView = nil
+    navigationItem.leftBarButtonItem = nil
     navigationItem.rightBarButtonItems = []
     navigationItem.prompt = nil
-    tableView.reloadData()
+    corners?.isHidden = true
+    removeWelcome()
+    table.tableHeaderView = nil
+    table.reloadData()
     loading.startAnimating()
   }
 
-  /// A late page can replace the notice without dismissing a modal.
   func showLoadingProblem(_ message: String, comment: String? = nil) {
     guard page == nil else { return }
     loading.stopAnimating()
-    items = [.message(message)]
+    var items: [Item] = [.message(message)]
     if let comment { items.append(.copyComment(comment)) }
     items.append(.retry)
     if workspace.canReturnToProjects { items.append(.openProjects) }
-    tableView.reloadData()
+    sections = [Section(name: "", items: items)]
+    table.reloadData()
   }
 
   func apply(_ next: LibraryPage) {
     loadViewIfNeeded()
-    let old = page
-    if old?.identity != next.identity || old?.kind != next.kind {
+    if page?.identity != next.identity || page?.kind != next.kind || page?.profile != next.profile {
       reset()
     }
-    else if old?.scope != next.scope {
+    let old = page
+    page = next
+    if old?.scope != next.scope {
       request?.cancel()
       request = nil
-      filtering?.cancel()
-      filtering = nil
-      pendingQuery = nil
+      pendingOffset = nil
     }
-    page = next
-    if pendingQuery == next.query { pendingQuery = nil }
-    if !search.isActive && pendingQuery == nil && search.searchBar.text != next.query {
-      search.searchBar.text = next.query
-    }
-    updateButtons(next)
-    navigationItem.prompt = next.offline ? "Offline" : nil
-    if showSearchLimitIfNeeded() { return }
-    items = []
-    if let error = next.error {
-      items += [.message(error), .retry]
+    if old?.profile != next.profile || old?.identity != next.identity || old == nil {
+      history.select(origin: workspace.site.origin, account: next.profile)
     }
     if next.kind == .guest {
-      items += [.local, .signIn, .register]
-    }
-    else {
-      if next.offset == 0, next.query.isEmpty, next.category == nil, next.invitations > 0 || next.deleted > 0 {
-        items.append(.review(invitations: next.invitations, deleted: next.deleted))
-      }
-      if next.offset > 0 { items.append(.previous) }
-      items += next.rows.map(Item.project)
-      if next.offset + next.rows.count < next.total { items.append(.next) }
-      if next.rows.isEmpty && next.loaded && next.error == nil {
-        items.append(next.query.isEmpty && next.category == nil ? .create : .message("No matching projects"))
-      }
-    }
-    if next.loaded || !items.isEmpty {
       loading.stopAnimating()
+      showWelcome(next)
+      return
+    }
+    if let category, next.categories?.contains(where: { $0.id == category }) != true { self.category = nil }
+    navigationItem.prompt = next.offline ? "Offline" : nil
+    refreshActions()
+    if !next.loaded && next.error == nil && next.rows.isEmpty { return }
+    loading.stopAnimating()
+    if next.snapshot != nil {
+      if old?.snapshot != next.snapshot || old?.scope != next.scope || old?.categories?.map(\.name) != next.categories?.map(\.name) {
+        readProjects(next)
+      }
     }
     else {
-      loading.startAnimating()
+      // Earlier workbenches only offer one page per command.
+      if next.offset == 0 { rows = next.rows }
+      else if rows.count >= next.offset { rows = Array(rows.prefix(next.offset)) + next.rows }
+      else { fetchLegacyPage(next, offset: 0) }
+      pendingOffset = nil
     }
-    tableView.reloadData()
-    if old?.offset != next.offset || old?.query != next.query || old?.category != next.category,
-      !items.isEmpty, view.window != nil
-    {
-      tableView.scrollToRow(at: IndexPath(row: 0, section: 0), at: .top, animated: false)
+    render()
+  }
+
+  private func readProjects(_ next: LibraryPage) {
+    guard let snapshot = next.snapshot else { return }
+    reading?.cancel()
+    failure = nil
+    if (rows.isEmpty || next.total <= next.rows.count) && (next.error == nil || !next.rows.isEmpty) { rows = next.rows }
+    if inFiles { queryChanged(keepingPosition: true) }
+    guard next.rows.count < next.total else { return }
+    reading = Task { [weak self, workspace] in
+      var index = next.rows
+      do {
+        while index.count < next.total {
+          let result = try await workspace.request("library", [
+            "id": UUID().wire, "scope": next.scope.wire, "action": "read",
+            "snapshot": snapshot.wire, "offset": index.count,
+          ], as: LibraryPage.Results.self)
+          guard let batch = result.rows, result.ok, !batch.isEmpty else { throw WorkspaceFailure.unavailable }
+          index += batch
+        }
+        guard !Task.isCancelled, self?.page?.snapshot == snapshot else { return }
+        self?.rows = index
+      }
+      catch {
+        guard !Task.isCancelled, self?.page?.snapshot == snapshot else { return }
+        self?.failure = "Some projects couldn’t load. Try again."
+      }
+      self?.reading = nil
+      self?.render()
+    }
+  }
+
+  private func fetchLegacyPage(_ page: LibraryPage, offset: Int) {
+    guard pendingOffset == nil, page.snapshot == nil else { return }
+    pendingOffset = offset
+    reading = Task { [weak self, workspace] in
+      do {
+        _ = try await workspace.command("library", scope: page.scope, ["action": "search", "query": "", "offset": offset])
+      }
+      catch {
+        guard !Task.isCancelled, self?.page?.scope == page.scope else { return }
+        self?.pendingOffset = nil
+        self?.failure = error.localizedDescription
+        self?.render()
+      }
+    }
+  }
+
+  private func showWelcome(_ page: LibraryPage) {
+    title = nil
+    table.isHidden = true
+    refreshActions()
+    let content = SignIn(methods: page.methods) { [weak self, workspace] command in
+      guard self?.page?.scope == page.scope else { throw WorkspaceFailure.unavailable }
+      if command["action"] as? String == "local", let id = UUID(uuidString: WorkspaceSite.localProject),
+        self?.navigation?.showOpenProject(id) == true { return }
+      _ = try await workspace.command("library", scope: page.scope, command)
+    }
+    if let welcome { welcome.rootView = content; return }
+    let host = UIHostingController(rootView: content)
+    addChild(host)
+    host.view.frame = view.bounds
+    host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    view.addSubview(host.view)
+    host.didMove(toParent: self)
+    welcome = host
+  }
+
+  private func removeWelcome() {
+    welcome?.willMove(toParent: nil)
+    welcome?.view.removeFromSuperview()
+    welcome?.removeFromParent()
+    welcome = nil
+    table.isHidden = false
+  }
+
+  private func startSearch() {
+    guard !searching else { return }
+    unfilteredPosition = table.contentOffset.y
+    searching = true
+    navigationItem.titleView = search
+    navigationItem.leftBarButtonItem = nil
+    navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak self] _ in
+      self?.endSearch()
+    })
+    if page?.snapshot != nil {
+      let frame = UIView(frame: CGRect(x: 0, y: 0, width: table.bounds.width, height: 50))
+      scopes.frame = frame.bounds.insetBy(dx: 18, dy: 8)
+      scopes.autoresizingMask = .flexibleWidth
+      frame.addSubview(scopes)
+      table.tableHeaderView = frame
+    }
+    queryChanged()
+    navigationController?.navigationBar.layoutIfNeeded()
+    search.becomeFirstResponder()
+  }
+
+  private func endSearch() {
+    search.resignFirstResponder()
+    finding?.cancel()
+    if let page, page.snapshot != nil { workspace.run("library", ["action": "cancel-find", "scope": page.scope.wire, "id": UUID().wire]) }
+    results = nil
+    searching = false
+    search.text = ""
+    table.tableHeaderView = nil
+    scopes.selectedSegmentIndex = 0
+    refreshActions()
+    render()
+    if let unfilteredPosition { table.contentOffset.y = unfilteredPosition }
+    unfilteredPosition = nil
+  }
+
+  func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) { queryChanged() }
+  func searchBarSearchButtonClicked(_ searchBar: UISearchBar) { searchBar.resignFirstResponder() }
+
+  private func queryChanged(keepingPosition: Bool = false) {
+    finding?.cancel()
+    if !keepingPosition { results = nil }
+    let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    search.placeholder = inFiles ? "Search all files" : "Search projects"
+    render()
+    if !keepingPosition { table.setContentOffset(CGPoint(x: 0, y: -table.adjustedContentInset.top), animated: false) }
+    guard let page, inFiles, !text.isEmpty, searchLimitNotice(for: text) == nil else { return }
+    finding = Task { [weak self, workspace] in
+      do {
+        try await Task.sleep(for: .milliseconds(250))
+        let result = try await workspace.request("library", [
+          "id": UUID().wire, "scope": page.scope.wire, "action": "find", "query": text,
+        ], as: LibraryPage.Results.self)
+        guard !Task.isCancelled, self?.page?.scope == page.scope else { return }
+        self?.results = result
+        self?.render()
+      }
+      catch {
+        guard !Task.isCancelled, self?.page?.scope == page.scope else { return }
+        self?.sections = [Section(name: "", items: [.message(error.localizedDescription)])]
+        self?.table.reloadData()
+      }
     }
   }
 
   func refreshActions() {
-    if let page { updateButtons(page) }
-  }
-
-  private func updateButtons(_ page: LibraryPage) {
-    let account = page.kind == .account
+    guard let page, !searching else { return }
     var actions: [UIMenuElement] = []
-    var buttons: [UIBarButtonItem] = []
-    if account {
-      actions.append(
-        UIAction(title: "New project", image: UIImage(systemName: "plus")) { [weak self] _ in
-          self?.prompt(create: true)
-        }
-      )
-      actions.append(
-        UIAction(title: "Connected agents", image: UIImage(systemName: "link.badge.plus")) { [weak self] _ in
-          guard let self else { return }
-          workspace.navigate(to: workspace.site.home.appending(path: "agents"))
-        }
-      )
-      actions.append(
-        UIAction(title: "Manage projects", image: UIImage(systemName: "folder.badge.gearshape")) { [weak self] _ in
-          self?.navigation?.manage()
-        }
-      )
-      if #available(iOS 26, *) {
-        navigationItem.searchController = search
+    if page.kind == .account {
+      let categories = page.categories ?? []
+      let name = categories.first { $0.id == category }?.name ?? "All projects"
+      title = name
+      var titleStyle = UIButton.Configuration.plain()
+      titleStyle.title = name
+      titleStyle.image = UIImage(systemName: "chevron.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .bold))
+      titleStyle.imagePlacement = .trailing
+      titleStyle.imagePadding = 5
+      titleStyle.titleLineBreakMode = .byTruncatingTail
+      titleStyle.titleTextAttributesTransformer = .init { input in
+        var output = input
+        output.font = .preferredFont(forTextStyle: .headline)
+        return output
       }
-      else if navigationItem.searchController == nil {
-        let item = UIBarButtonItem(label: "Search projects", symbol: "magnifyingglass") { [weak self] _ in
-          guard let self else { return }
-          navigationItem.hidesSearchBarWhenScrolling = false
-          navigationItem.searchController = search
-          refreshActions()
-          navigationController?.navigationBar.layoutIfNeeded()
-          search.searchBar.becomeFirstResponder()
-        }
-        buttons.append(item)
+      let heading = UIButton(configuration: titleStyle)
+      heading.tintColor = .label
+      heading.accessibilityLabel = name
+      heading.accessibilityHint = "Filter projects by category"
+      heading.showsMenuAsPrimaryAction = true
+      let all = UIAction(title: "All projects", state: category == nil ? .on : .off) { [weak self] _ in self?.select(nil) }
+      heading.menu = UIMenu(children: [all] + categories.map { item in
+        UIAction(title: item.name, state: item.id == category ? .on : .off) { [weak self] _ in self?.select(item.id) }
+      })
+      navigationItem.titleView = heading
+      if page.snapshot != nil, !page.offline {
+        actions.append(UIAction(title: "Move local work to account", image: UIImage(systemName: "icloud.and.arrow.up")) { [weak self] _ in
+          guard let self, self.page?.scope == page.scope else { return }
+          let alert = UIAlertController(title: "Move local work to this account?", message: "Your local project will move to this account and sync to its other devices.", preferredStyle: .alert)
+          alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+          alert.addAction(UIAlertAction(title: "Move to account", style: .default) { [weak self] _ in
+            if self?.page?.scope == page.scope { self?.perform(["action": "import-local"]) }
+          })
+          present(alert, animated: true)
+        })
       }
-      if let categories = page.categories, !categories.isEmpty {
-        var choices = [
-          UIAction(title: "All projects", state: page.category == nil ? .on : .off) { [weak self] _ in
-            self?.filter(category: nil)
-          }
-        ]
-        choices += categories.map { category in
-          UIAction(title: category.name, state: category.id == page.category ? .on : .off) { [weak self] _ in
-            self?.filter(category: category.id)
+      if let invites = page.invites, !invites.isEmpty {
+        let choices = invites.map { invite in
+          UIAction(title: invite.title, subtitle: invite.role.capitalized) { [weak self] _ in
+            guard let self, self.page?.scope == page.scope else { return }
+            let dialog = UIAlertController(title: invite.title, message: "You’ve been invited to join as " + invite.role + ".", preferredStyle: .alert)
+            dialog.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+            dialog.addAction(UIAlertAction(title: "Accept invitation", style: .default) { [weak self] _ in
+              if self?.page?.scope == page.scope { self?.perform(["action": "accept", "projectId": invite.projectId.wire]) }
+            })
+            present(dialog, animated: true)
           }
         }
-        let item = UIBarButtonItem(
-          label: "Filter projects",
-          symbol: page.category == nil ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill",
-          menu: UIMenu(title: "Categories", children: choices)
-        )
-        item.accessibilityValue = categories.first(where: { $0.id == page.category })?.name
-        buttons.append(item)
+        actions.append(UIMenu(title: "Invitations", image: UIImage(systemName: "envelope"), children: choices))
+      }
+      else if page.invitations > 0 {
+        actions.append(UIAction(title: "Invitations (\(page.invitations))", image: UIImage(systemName: "envelope")) { [weak self] _ in self?.navigation?.manage() })
+      }
+      actions.append(UIAction(title: "Manage projects", image: UIImage(systemName: "folder.badge.gearshape")) { [weak self] _ in self?.navigation?.manage() })
+      actions.append(UIAction(title: "Connected agents", image: UIImage(systemName: "link.badge.plus")) { [weak self] _ in
+        guard let self else { return }
+        workspace.navigate(to: workspace.site.home.appending(path: "agents"))
+      })
+      if page.snapshot == nil {
+        actions.append(UIAction(title: "Search all files", image: UIImage(systemName: "doc.text.magnifyingglass")) { [weak self] _ in
+          guard let self else { return }
+          workspace.navigate(to: workspace.site.home.appending(path: "search"))
+        })
       }
     }
-    actions.append(
-      UIAction(title: "Search all files", image: UIImage(systemName: "doc.text.magnifyingglass")) { [weak self] _ in
-        guard let self else { return }
-        workspace.navigate(to: workspace.site.home.appending(path: "search"))
-      }
-    )
     if let newWindow = navigation?.newWindowAction { actions.append(newWindow) }
     if workspace.display != nil {
-      actions.append(
-        UIAction(title: "Display & Reading", image: UIImage(systemName: "textformat.size")) { [weak self] _ in
-          guard let self, let display = workspace.display else { return }
-          present(display.sheet(workspace: workspace), animated: true)
-        }
-      )
+      actions.append(UIAction(title: "Display & Reading", image: UIImage(systemName: "textformat.size")) { [weak self] _ in
+        guard let self, let display = workspace.display else { return }
+        present(display.sheet(workspace: workspace), animated: true)
+      })
     }
-    actions.append(
-      UIAction(title: "Open workspace link", image: UIImage(systemName: "link")) { [weak self] _ in
-        self?.prompt(create: false)
-      }
-    )
-    actions.append(
-      UIAction(title: "Reload", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in
-        self?.workspace.run("navigate", ["action": "reload"])
-      }
-    )
-    buttons.append(UIBarButtonItem(label: "Project actions", symbol: "ellipsis", menu: UIMenu(children: actions)))
-    navigationItem.rightBarButtonItems = buttons
+    actions.append(UIAction(title: "Open workspace link", image: UIImage(systemName: "link")) { [weak self] _ in self?.prompt(create: false) })
+    actions.append(UIAction(title: "Reload", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in
+      self?.workspace.run("navigate", ["action": "reload"])
+    })
+    let guest = page.kind == .guest
+    let button = UIBarButtonItem(label: guest ? "Project actions" : "Account", symbol: guest ? "ellipsis" : "person.crop.circle", menu: UIMenu(children: actions))
+    navigationItem.leftBarButtonItem = guest ? nil : button
+    navigationItem.rightBarButtonItem = guest ? button : nil
   }
 
-  func updateSearchResults(for searchController: UISearchController) {
-    guard !transfer.pending else { return }
-    guard searchController.isActive, let page, currentQuery != (searchController.searchBar.text ?? "") else { return }
-    filter(category: page.category)
+  private func select(_ id: UUID?) {
+    category = id
+    refreshActions()
+    render()
+    table.setContentOffset(CGPoint(x: 0, y: -table.adjustedContentInset.top), animated: false)
   }
-
-  func didDismissSearchController(_ searchController: UISearchController) {
-    if transfer.pending {
-      if viewIfLoaded?.window != nil { transfer.restoreIfReady(search) }
-      return
-    }
-    if #unavailable(iOS 26) {
-      navigationItem.searchController = nil
-      refreshActions()
-    }
-    if let page, navigationController?.topViewController === self, !currentQuery.isEmpty {
-      filter(category: page.category, query: "")
-    }
-  }
-
-  private func showSearchLimitIfNeeded() -> Bool {
-    guard let notice = searchLimitNotice(for: currentQuery) else { return false }
-    loading.stopAnimating()
-    items = [.message(notice)]
-    tableView.reloadData()
-    return true
-  }
-
-  private func filter(category: UUID?, query: String? = nil, offset: Int = 0) {
-    guard let page else { return }
-    let text = query ?? search.searchBar.text ?? ""
-    filtering?.cancel()
-    pendingQuery = text
-    if showSearchLimitIfNeeded() { return }
-    var input: [String: Any] = ["action": "search", "query": text, "offset": offset]
-    input["category"] = category?.wire ?? NSNull() as Any
-    filtering = Task { [weak self, workspace] in
-      do { _ = try await workspace.command("library", scope: page.scope, input) }
-      catch {
-        guard let self, !Task.isCancelled, self.page?.scope == page.scope else { return }
-        pendingQuery = nil
-        navigation?.showProblem(error.localizedDescription)
-      }
-    }
-  }
-
   private func prompt(create: Bool) {
     let scope = page?.scope
     let alert = UIAlertController(
@@ -295,11 +414,12 @@ final class Projects: UITableViewController, UISearchResultsUpdating, UISearchCo
     }
     alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
     alert.addAction(
-      UIAlertAction(title: create ? "Create" : "Open", style: .default) { [weak self, weak alert] _ in
+      UIAlertAction(title: create ? "Create project" : "Open", style: .default) { [weak self, weak alert] _ in
         guard let self, let input = alert?.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines),
           page?.scope == scope
         else { return }
         if create {
+          guard !input.isEmpty else { navigation?.showProblem("Enter a project title."); return }
           perform(["action": "create", "title": input])
         }
         else if let url = URL(string: input), workspace.site.incoming(url) != nil {
@@ -325,114 +445,240 @@ final class Projects: UITableViewController, UISearchResultsUpdating, UISearchCo
     }
   }
 
-  override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { items.count }
 
-  override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-    let cell =
-      tableView.dequeueReusableCell(withIdentifier: "project")
-      ?? UITableViewCell(style: .subtitle, reuseIdentifier: "project")
-    let title: String
-    let image: String?
-    var detail: String?
-    var enabled = true
-    cell.accessoryType = .none
-    switch items[indexPath.row] {
-    case .local:
-      title = "Start writing"
-      detail = UIDevice.current.userInterfaceIdiom == .pad ? "On this iPad" : "On this iPhone"
-      image = "square.and.pencil"
-      cell.accessoryType = .disclosureIndicator
-    case .signIn:
-      title = "Sign in"
-      image = "person.crop.circle"
-    case .register:
-      title = "Create account"
-      image = "person.badge.plus"
-    case .previous:
-      title = "Previous projects"
-      image = "chevron.up"
-    case .next:
-      title = "More projects"
-      image = "chevron.down"
-    case .create:
-      title = "New project"
-      image = "plus"
-    case .retry:
-      title = "Try again"
-      image = "arrow.clockwise"
-    case .openProjects:
-      title = "Open Projects"
-      image = "folder"
-    case .copyComment:
-      title = "Copy unfinished comment"
-      detail = "Copy it before reopening to keep the text."
-      image = "doc.on.doc"
-    case .message(let message):
-      title = message
-      image = nil
-      enabled = false
-    case .review(let invitations, let deleted):
-      let changes = deleted == 1 ? "1 deleted project" : "\(deleted) deleted projects"
-      if invitations > 0 {
-        title = invitations == 1 ? "1 project invitation" : "\(invitations) project invitations"
-        if deleted > 0 { detail = changes }
-      }
-      else {
-        title = changes
-        detail = "Check for unsaved changes on this device."
-      }
-      image = "tray.full"
-      cell.accessoryType = .disclosureIndicator
-    case .project(let project):
-      title = project.title
-      image = project.archived ? "archivebox" : "folder"
-      detail = [project.role?.capitalized, project.status].compactMap(\.self).filter { !$0.isEmpty }.joined(
-        separator: " · "
-      )
-      enabled = project.available
-      cell.accessoryType = .disclosureIndicator
+  private func render() {
+    guard let page, page.kind == .account else { return }
+    corners?.isHidden = searching || rows.isEmpty
+    var groups: [Section] = []
+    let settings = history.preferences
+    let allowed = Dictionary(rows.filter { $0.role != nil && $0.available }.map { ($0.id, $0) }, uniquingKeysWith: { _, newer in newer })
+    if let problem = failure ?? page.error { groups.append(Section(name: "", items: [.message(problem), .retry])) }
+    if let notice = searchLimitNotice(for: query) {
+      groups.append(Section(name: "", items: [.message(notice)]))
     }
-    var config = cell.defaultContentConfiguration()
-    config.text = title
-    config.textProperties.numberOfLines = 0
-    config.secondaryText = detail
-    config.secondaryTextProperties.numberOfLines = 0
-    config.image = image.flatMap(UIImage.init(systemName:))
-    cell.contentConfiguration = config
+    else if inFiles {
+      let hits: [Item] = (results?.files ?? []).compactMap { file in
+        guard let row = allowed[file.projectId], row.available else { return nil }
+        return .file(row, file.path)
+      }
+      var items = hits
+      if let notice = results?.warning ?? results?.error { items.append(.message(notice)) }
+      if items.isEmpty {
+        let prompt = query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        items = [.message(prompt ? "Enter a file name or phrase" : results == nil ? "Searching…" : "No matching files")]
+      }
+      groups.append(Section(name: "", items: items))
+    }
+    else {
+      let categoryName = page.categories?.first { $0.id == category }?.name
+      let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+      let projects = rows.filter { row in
+        if let category, let ids = row.categoryIds { return ids.contains(category) && (needle.isEmpty || row.title.localizedCaseInsensitiveContains(needle)) }
+        if let categoryName, row.categories?.contains(categoryName) != true { return false }
+        return needle.isEmpty || row.title.localizedCaseInsensitiveContains(needle)
+      }
+      if !searching && category == nil {
+        let recent: [Item] = settings.visits.compactMap { visit in
+          guard let row = allowed[visit.project], row.available, !row.archived else { return nil }
+          return .file(row, visit.path)
+        }
+        func shortcuts(_ name: String, _ values: [Item]) {
+          if !values.isEmpty {
+            groups.append(Section(name: name, items: settings.folded.contains(name) ? [] : values, folds: true))
+          }
+        }
+        shortcuts("Continue where you left off", Array(recent.prefix(1)))
+        shortcuts("Favourites", settings.favourites.compactMap { allowed[$0].map(Item.project) })
+        shortcuts("Recents", Array(recent.dropFirst().prefix(5)))
+      }
+      var dates: [UUID: Date] = [:]
+      switch settings.projectOrder {
+      case .name: break
+      case .viewed: dates = settings.opened
+      case .edited:
+        let format = ISO8601DateFormatter()
+        format.formatOptions.insert(.withFractionalSeconds)
+        let simple = ISO8601DateFormatter()
+        for row in projects {
+          if let value = row.updatedAt { dates[row.id] = format.date(from: value) ?? simple.date(from: value) }
+        }
+        for edit in settings.edits { dates[edit.project] = max(dates[edit.project] ?? .distantPast, edit.date) }
+      }
+      let sorted = projects.sorted { a, b in
+        if a.archived != b.archived { return !a.archived }
+        if dates[a.id] != dates[b.id] { return (dates[a.id] ?? .distantPast) > (dates[b.id] ?? .distantPast) }
+        let order = a.title.localizedStandardCompare(b.title)
+        return order == .orderedSame ? a.id.wire < b.id.wire : order == .orderedAscending
+      }
+      var items = sorted.map(Item.project)
+      if page.snapshot == nil, failure == nil, rows.count < page.total { items.append(.more) }
+      if items.isEmpty, page.loaded, page.error == nil {
+        items.append(rows.isEmpty && !searching && category == nil ? .create : .message("No matching projects"))
+      }
+      let count = category == nil ? page.total : projects.count
+      let name = category == nil ? "Projects  \(count)" : "\(count) \(count == 1 ? "project" : "projects")"
+      if !items.isEmpty { groups.append(Section(name: searching || rows.isEmpty ? "" : name, items: items, sortable: !searching && !rows.isEmpty)) }
+    }
+    sections = groups
+    table.reloadData()
+  }
+
+  private func favourite(_ project: LibraryPage.Row) -> UIAction {
+    let saved = history.preferences.favourites.contains(project.id)
+    let identity = page?.identity
+    return UIAction(title: saved ? "Remove from Favourites" : "Add to Favourites", image: UIImage(systemName: saved ? "bookmark.slash" : "bookmark")) { [weak self] _ in
+      guard let self, page?.identity == identity, rows.contains(where: { $0.id == project.id }) else { return }
+      history.toggleFavourite(project.id)
+      render()
+    }
+  }
+}
+
+extension Projects: UITableViewDataSource, UITableViewDelegate {
+  func numberOfSections(in tableView: UITableView) -> Int { sections.count }
+
+  func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { sections[section].items.count }
+
+  func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat {
+    sections[section].name.isEmpty ? .leastNormalMagnitude : UITableView.automaticDimension
+  }
+
+  func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
+    let group = sections[section]
+    guard !group.name.isEmpty else { return nil }
+    let heading = BrowserHeading(group.name)
+    heading.directionalLayoutMargins = .init(top: 2, leading: 20, bottom: 0, trailing: 12)
+    if group.folds {
+      let folded = history.preferences.folded.contains(group.name)
+      let toggle = heading.addButton(folded ? "Expand" : "Collapse", image: folded ? "chevron.forward" : "chevron.down")
+      toggle.accessibilityLabel = (folded ? "Expand " : "Collapse ") + group.name
+      toggle.addAction(UIAction { [weak self] _ in
+        guard let self else { return }
+        if folded { history.preferences.folded.remove(group.name) }
+        else { history.preferences.folded.insert(group.name) }
+        render()
+      }, for: .touchUpInside)
+      let disclosure = UIButton(type: .system)
+      disclosure.frame = heading.bounds
+      disclosure.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+      disclosure.isAccessibilityElement = false
+      disclosure.addAction(UIAction { [weak toggle] _ in toggle?.sendActions(for: .touchUpInside) }, for: .touchUpInside)
+      heading.addSubview(disclosure)
+    }
+    if group.sortable {
+      let sort = heading.addButton("Sort projects", image: "arrow.up.arrow.down")
+      sort.showsMenuAsPrimaryAction = true
+      sort.menu = history.preferences.projectOrder.menu { [weak self] order in
+        self?.history.preferences.projectOrder = order
+        self?.render()
+      }
+    }
+    return heading
+  }
+
+  func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+    let cell = tableView.dequeueReusableCell(withIdentifier: "project") ?? UITableViewCell(style: .subtitle, reuseIdentifier: "project")
+    let group = sections[indexPath.section]
+    var detail: String?
+    var image: String?
+    var label: String
+    var enabled = true
+    cell.accessoryView = nil
+    cell.accessoryType = .none
+    switch group.items[indexPath.row] {
+    case .message(let text): label = text; enabled = false
+    case .more: label = "Loading projects…"; enabled = false
+    case .create:
+      label = "New project"
+      image = "square.and.pencil"
+      detail = "Group notes, diagrams and drawings in a project."
+    case .retry: label = "Try again"; image = "arrow.clockwise"
+    case .openProjects: label = "Open Projects"; image = "folder"
+    case .copyComment: label = "Copy unfinished comment"; image = "doc.on.doc"
+    case .project(let row):
+      label = row.title
+      enabled = row.available
+      image = row.archived ? "archivebox" : "folder"
+      let count = row.fileCount.map { "\($0) \($0 == 1 ? "file" : "files")" }
+      detail = [count, row.status].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+      cell.accessoryType = .disclosureIndicator
+      if !group.folds && history.preferences.favourites.contains(row.id) {
+        let mark = UIButton(type: .system)
+        mark.frame.size = CGSize(width: 44, height: 44)
+        mark.setImage(UIImage(systemName: "bookmark.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 14)), for: .normal)
+        mark.tintColor = .secondaryLabel
+        mark.accessibilityLabel = "Manage favourite " + row.title
+        mark.menu = UIMenu(children: [favourite(row)])
+        mark.showsMenuAsPrimaryAction = true
+        cell.accessoryView = mark
+      }
+    case .file(let project, let path):
+      label = path.components(separatedBy: "/").last ?? path
+      image = path.hasSuffix(".d2") ? "point.3.connected.trianglepath.dotted" : path.contains(".excalidraw") ? "pencil.tip.crop.circle" : "doc.text"
+      detail = ([project.title] + path.split(separator: "/").dropLast().map(String.init)).joined(separator: " · ")
+    }
+    var style = cell.defaultContentConfiguration()
+    style.text = label
+    style.textProperties.numberOfLines = 0
+    style.secondaryText = detail
+    style.secondaryTextProperties.color = .secondaryLabel
+    style.image = image.flatMap(UIImage.init(systemName:))
+    style.imageProperties.tintColor = .secondaryLabel
+    if case .file = group.items[indexPath.row], indexPath.section == 0 && !searching {
+      style.textProperties.font = .preferredFont(forTextStyle: .title3)
+      style.directionalLayoutMargins.top = 20
+      style.directionalLayoutMargins.bottom = 20
+    }
+    cell.contentConfiguration = style
     cell.accessibilityTraits = enabled ? .button : .staticText
-    cell.accessibilityLabel = title
+    cell.accessibilityLabel = label
     cell.accessibilityValue = detail
     cell.selectionStyle = enabled ? .default : .none
     return cell
   }
 
-  override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+  func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+    guard let page, sections.indices.contains(indexPath.section), sections[indexPath.section].items.indices.contains(indexPath.row),
+      case .more = sections[indexPath.section].items[indexPath.row] else { return }
+    fetchLegacyPage(page, offset: rows.count)
+  }
+
+  func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath, point: CGPoint) -> UIContextMenuConfiguration? {
+    guard case .project(let row) = sections[indexPath.section].items[indexPath.row] else { return nil }
+    let action = favourite(row)
+    return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in UIMenu(children: [action]) }
+  }
+
+  func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
     tableView.deselectRow(at: indexPath, animated: true)
-    guard items.indices.contains(indexPath.row) else { return }
-    let item = items[indexPath.row]
-    switch item {
+    search.resignFirstResponder()
+    switch sections[indexPath.section].items[indexPath.row] {
+    case .project(let row):
+      guard row.available, navigation?.showOpenProject(row.id) != true else { return }
+      perform(["action": "open", "projectId": row.id.wire])
+    case .file(let row, let path):
+      guard row.available else { return }
+      guard let page, request == nil, page.snapshot != nil else { return }
+      request = Task { [weak self, workspace] in
+        defer { if !Task.isCancelled { self?.request = nil } }
+        do {
+          _ = try await workspace.command("library", scope: page.scope, ["action": "check-access", "projectId": row.id.wire])
+          guard !Task.isCancelled, self?.page?.scope == page.scope else { return }
+          self?.navigation?.openShortcut(row.id, file: path)
+        }
+        catch {
+          if !Task.isCancelled { self?.navigation?.showProblem(error.localizedDescription) }
+        }
+      }
     case .retry where page == nil: navigation?.retryStart()
+    case .retry: workspace.run("navigate", ["action": "reload"])
     case .openProjects: navigation?.retryStart(fromHome: true)
     case .copyComment(let text):
       UIPasteboard.general.string = text
       tableView.cellForRow(at: indexPath)?.accessoryType = .checkmark
       UIAccessibility.post(notification: .announcement, argument: "Comment copied")
-    case .local:
-      if let id = UUID(uuidString: WorkspaceSite.localProject), navigation?.showOpenProject(id) == true { return }
-      perform(["action": "local"])
-    case .signIn: perform(["action": "sign-in"])
-    case .register: perform(["action": "sign-up"])
     case .create: prompt(create: true)
-    case .review: navigation?.manage()
-    case .previous:
-      if let page { filter(category: page.category, offset: max(0, page.offset - 24)) }
-    case .next:
-      if let page { filter(category: page.category, offset: page.offset + page.rows.count) }
-    case .retry: workspace.run("navigate", ["action": "reload"])
-    case .message: break
-    case .project(let row):
-      guard row.available, navigation?.showOpenProject(row.id) != true else { return }
-      perform(["action": "open", "projectId": row.id.wire])
+    case .message, .more: break
     }
   }
 }

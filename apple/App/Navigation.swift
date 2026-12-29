@@ -101,6 +101,17 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
     }
   }
 
+  private var shortcut: WorkspaceRoute?
+
+  func openShortcut(_ project: UUID, file: String) {
+    guard current === projects else { return }
+    let url = workspace.site.home.appending(path: "projects/" + project.wire + "/" + file)
+    let destination = WorkspaceRoute(path: url.path(percentEncoded: true))
+    guard destination == .project(project, file: file), workspace.site.owns(url) else { return }
+    shortcut = destination
+    workspace.navigate(to: url)
+  }
+
   func openFile(_ file: String, project: UUID) {
     guard let catalog = workspace.catalog, project == catalog.projectId, transitionCoordinator == nil else { return }
     if let current = topViewController as? Editor {
@@ -138,6 +149,8 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
     let last = route
     if last != next { (topViewController as? Editor)?.cancelClose() }
     route = next
+    let direct = shortcut == next && last == .projects
+    shortcut = nil
     fallback?.cancel()
     switch next {
     case .projects:
@@ -152,6 +165,11 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
       }
       install([projects], detail: [WebPage(workspace, path: path)], animated: animated)
     case .project(let id, let file):
+      if last == .projects { workspace.browsing.visit(id) }
+      if direct, let file {
+        install([projects], detail: [Editor(workspace, path: file)], animated: animated)
+        return
+      }
       if last == .page("/search"), let search = topViewController as? WebPage {
         let destination: UIViewController
         if let file {

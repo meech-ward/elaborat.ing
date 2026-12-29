@@ -3,7 +3,14 @@ import WorkspaceKit
 
 /// Every level owns its list and its query. A new command key does not invalidate
 /// pages unless the inventory version also changes.
-final class Folder: UIViewController {
+final class Folder: UIViewController, UISearchBarDelegate {
+  private var controls: BrowserControls?
+  private let search = UISearchBar()
+  private var searching = false
+  private var configuredOrder: BrowserOrder?
+  private var ranking: [String] = []
+  private var header: BrowserHeading?
+  private var order: BrowserOrder { workspace.browsing.preferences.fileOrder }
   private struct Created: Decodable { let error: String? }
 
   let project: UUID
@@ -35,6 +42,11 @@ final class Folder: UIViewController {
     files.navigationItem.backButtonDisplayMode = .minimal
     files.action = { [weak self] event in self?.handle(event) }
     files.itemMenu = { [weak self] path, isFolder in self?.menu(for: path, isFolder: isFolder) }
+    files.presentCreation = { [weak self] menu, enabled in
+      self?.controls?.create.menu = menu
+      self?.controls?.create.isHidden = menu == nil
+      self?.controls?.create.isEnabled = enabled
+    }
     files.importDocument = { [weak self] in self?.chooseImport() }
   }
 
@@ -51,6 +63,17 @@ final class Folder: UIViewController {
     view.addSubview(files.view)
     files.didMove(toParent: self)
     setContentScrollView(files.tableView, for: .top)
+    let dock = BrowserControls(in: view, table: files.tableView, searchLabel: "Search", createLabel: "New file or folder")
+    dock.create.isHidden = true
+    dock.create.showsMenuAsPrimaryAction = true
+    dock.search.addAction(UIAction { [weak self] _ in self?.beginSearch() }, for: .touchUpInside)
+    controls = dock
+    search.delegate = self
+    search.searchBarStyle = .minimal
+    search.autocapitalizationType = .none
+    search.autocorrectionType = .no
+    search.placeholder = "Search project files"
+    configureHeading()
     definesPresentationContext = true
   }
 
@@ -63,6 +86,59 @@ final class Folder: UIViewController {
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
     refresh()
+  }
+
+  private func beginSearch() {
+    searching = true
+    controls?.isHidden = true
+    navigationItem.titleView = search
+    navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak self] _ in
+      guard let self else { return }
+      search.resignFirstResponder()
+      searching = false
+      search.text = ""
+      controls?.isHidden = false
+      navigationItem.titleView = nil
+      filter("")
+      configureHeading()
+    })
+    configureHeading()
+    navigationController?.navigationBar.layoutIfNeeded()
+    search.becomeFirstResponder()
+  }
+
+  func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) { filter(searchText) }
+
+  func searchBarSearchButtonClicked(_ searchBar: UISearchBar) { searchBar.resignFirstResponder() }
+
+  private func configureHeading() {
+    guard !searching else {
+      files.tableView.tableHeaderView = nil
+      header = nil
+      return
+    }
+    let heading = BrowserHeading("")
+    heading.frame = CGRect(x: 0, y: 0, width: files.tableView.bounds.width, height: 48)
+    heading.directionalLayoutMargins = .init(top: 0, leading: 18, bottom: 0, trailing: 10)
+    heading.label.font = .preferredFont(forTextStyle: .subheadline)
+    heading.label.textColor = .secondaryLabel
+    heading.label.text = catalog == nil ? nil : String.localizedStringWithFormat(
+      listing.total == 1 ? "%d item" : "%d items", listing.total)
+    if let access = catalog?.access {
+      let offline = heading.addButton(access.prepared ? "Manage offline copy" : "Keep offline",
+        image: access.prepared ? "checkmark.icloud" : "icloud.and.arrow.down")
+      offline.addAction(UIAction { [weak self] _ in self?.offlineCopy(access) }, for: .touchUpInside)
+    }
+    let sort = heading.addButton("Sort files", image: "arrow.up.arrow.down")
+    sort.showsMenuAsPrimaryAction = true
+    sort.menu = order.menu { [weak self] choice in
+      guard let self, choice != order else { return }
+      workspace.browsing.preferences.fileOrder = choice
+      refresh(force: true)
+    }
+    header = heading
+    files.tableView.tableHeaderView = heading
+    navigationItem.rightBarButtonItem = UIBarButtonItem(label: "Project actions", symbol: "ellipsis", menu: projectActions(title: projectTitle))
   }
 
   func indicateOpenFile(_ path: String?, inSidebar: Bool = true) {
@@ -82,6 +158,7 @@ final class Folder: UIViewController {
   }
 
   private func render() {
+    if isViewLoaded { configureHeading() }
     // Refreshing this list only clears errors from the list itself.
     let notice = searchLimitNotice(for: query)
     let message = notice == nil ? problem ?? status?.error : nil
@@ -135,6 +212,17 @@ final class Folder: UIViewController {
       return
     }
     guard navigationController?.topViewController === self else { return }
+    let visits = workspace.browsing.preferences
+    let dates = order == .viewed ? visits.visits : order == .edited ? visits.edits : []
+    let priority = dates.filter { $0.project == project }.map(\.path)
+    if configuredOrder != order || priority != ranking {
+      cancelLoading()
+      configuredOrder = order
+      ranking = priority
+      beforeSearch = nil
+      listing = FileListing()
+      loadingMore = false
+    }
     if !force && activeKey == catalog.key { return }
     let nextPage = more || loadingMore
     if !force && !nextPage && listing.isCurrent(catalog.version) {
@@ -154,7 +242,7 @@ final class Folder: UIViewController {
           try await workspace.request(
             "files",
             [
-              "key": catalog.key.wire, "action": "browse", "folder": path, "query": query, "offset": offset,
+              "key": catalog.key.wire, "action": "browse", "folder": query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? path : "", "query": query, "offset": offset, "priority": priority,
             ],
             as: FileListing.Page.self
           )
@@ -182,6 +270,7 @@ final class Folder: UIViewController {
     guard navigationController?.topViewController === self else { return }
     switch action {
     case .open(let id):
+      search.resignFirstResponder()
       guard let catalog, listing.isCurrent(catalog.version) || catalog.version == nil,
         let row = listing.rows.first(where: { $0.path == id })
       else { return }

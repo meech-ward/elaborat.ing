@@ -58,6 +58,8 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
   var action: ((Action) -> Void)?
   var itemMenu: ((String, Bool) -> UIMenu?)?
   var importDocument: (() -> Void)?
+  // The Swift host presents the creation menu outside of the scrolling table.
+  var presentCreation: ((UIMenu?, Bool) -> Void)?
   private var canManage = false
   private var rows: [Row] = []
   private var openPath: String?
@@ -127,8 +129,10 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
     search.delegate = self
     navigationItem.hidesSearchBarWhenScrolling = true
     if #available(iOS 26.0, *) {
-      navigationItem.searchController = search
-      navigationItem.preferredSearchBarPlacement = .integratedButton
+      if presentCreation == nil {
+        navigationItem.searchController = search
+        navigationItem.preferredSearchBarPlacement = .integratedButton
+      }
       tableView.topEdgeEffect.style = .soft
     }
     navigationItem.backButtonDisplayMode = .minimal
@@ -151,6 +155,10 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
   }()
 
   private func updateButtons() {
+    if let presentCreation {
+      presentCreation(createKey.isEmpty ? nil : addButton.menu, !busy)
+      return
+    }
     var items = createKey.isEmpty ? [] : [addButton]
     if #unavailable(iOS 26.0), navigationItem.searchController == nil { items.append(searchButton) }
     navigationItem.rightBarButtonItems = items
@@ -370,6 +378,12 @@ final class WorkspaceProjectController: UITableViewController, UISearchResultsUp
   }
 
   override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+    if presentCreation != nil, !busy, error == nil, hasMore, indexPath.row == rows.count {
+      DispatchQueue.main.async { [weak self] in
+        guard let self, visible, !busy, hasMore, error == nil, rows.count == indexPath.row else { return }
+        action?(.more)
+      }
+    }
     guard rows.indices.contains(indexPath.row), cell.bounds.height > 0
     else { return }
     measuredHeights[rows[indexPath.row].path] = cell.bounds.height

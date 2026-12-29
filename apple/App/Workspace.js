@@ -15,7 +15,7 @@
     compatible = document.querySelector('meta[name="elaborating-apple-workbench"]')?.content === "1"
     if (compatible) {
       Object.assign(root.dataset, {
-        nativeChrome: "1", nativeSurface: "1", nativeEdgeControls: "1",
+        nativeLibrary: "1", nativeChrome: "1", nativeSurface: "1", nativeEdgeControls: "1",
         nativeProjectBrowser: "1", nativeEditorLayout: "1", nativeExport: "1", nativePreferences: "1",
       })
       route()
