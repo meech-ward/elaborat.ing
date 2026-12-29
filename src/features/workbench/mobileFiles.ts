@@ -126,6 +126,11 @@ export function useMobileFiles({ enabled, project, projectId, href, visible, dra
   // A list update refreshes the native destination without replacing its route.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const version = useMemo(() => crypto.randomUUID(), [inventoryKey])
+  // An inventory refresh changes the command key, but does not revoke the
+  // project sheet. A different account or permission set does.
+  const accessKey = JSON.stringify([projectId, project?.library.partition, project?.access.owner, project?.readOnly, !!manage, !!create])
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const lifetime = useMemo(() => crypto.randomUUID(), [accessKey])
   const canCreate = !!create
   const canManage = !!manage
   const canKeepDraft = !!keepDraft
@@ -141,7 +146,7 @@ export function useMobileFiles({ enabled, project, projectId, href, visible, dra
     function update(checkNow = false) {
       const available = input.allows(checkNow)
       if (available === Boolean(scope)) return
-      scope = available ? { key: crypto.randomUUID(), route, projectId, title, version, canCreate, canManage, canKeepDraft, access: names.current.project?.access } : null
+      scope = available ? { key: crypto.randomUUID(), lifetime, route, projectId, title, version, canCreate, canManage, canKeepDraft, access: names.current.project?.access } : null
       window.dispatchEvent(new Event("elaborating:file-availability:v1"))
     }
     const handle = (event: Event) => {
@@ -154,7 +159,8 @@ export function useMobileFiles({ enabled, project, projectId, href, visible, dra
     return () => {
       input.dispose()
       window.removeEventListener("elaborating:file-request:v1", handle)
-      window.dispatchEvent(new Event("elaborating:file-availability:v1"))
+      // Let the replacement listener answer the probe on same-turn refreshes.
+      queueMicrotask(() => window.dispatchEvent(new Event("elaborating:file-availability:v1")))
     }
-  }, [enabled, projectId, href, title, version, problem, canCreate, canManage, canKeepDraft])
+  }, [enabled, projectId, href, title, version, lifetime, problem, canCreate, canManage, canKeepDraft])
 }

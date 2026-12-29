@@ -84,7 +84,7 @@ extension Folder: UIDocumentPickerDelegate {
   }
 
   private func move(_ target: FileTarget) {
-    let picker = MoveLocation(workspace: workspace, key: target.key, source: target.path) { [weak self] folder in
+    let picker = MoveLocation(workspace: workspace, key: target.key, source: target.path, project: catalog?.title ?? "Project") { [weak self] folder in
       self?.perform(.move, on: target, extra: ["into": folder])
     }
     let host = UIHostingController(rootView: picker)

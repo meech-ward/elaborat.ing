@@ -38,7 +38,8 @@ export type LibraryPage = {
 }
 export type LibraryFile = { projectId: string; path: string }
 export type LibraryCommand =
-  | { scope: string; id: string; action: "import-local" | "cancel-find" }
+  | { scope: string; id: string; action: "import-local" | "cancel-find" | "sign-out" }
+  | { scope: string; id: string; action: "import-files"; files: { path: string; content: string }[] }
   | { scope: string; id: string; action: "accept"; projectId: string; role: "viewer" | "commenter" | "editor" }
   | { scope: string; id: string; action: "check-access"; projectId: string }
   | { scope: string; id: string; action: "read"; offset: number; snapshot: string }

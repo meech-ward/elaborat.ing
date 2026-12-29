@@ -61,6 +61,7 @@ import { ensureGeneratedNativeFont } from './nativeFontReady.ts';
 import { initialCanvasAppState } from './initialCanvasAppState.ts';
 import { arrivingElements, withOpacities } from './drawIn.ts';
 import { createSketchSoundStore, sketchIn, type Sketch } from './sketchIn.ts';
+import { useAppleCanvas } from './appleCanvas';
 import { CanvasControls, type CanvasCommands } from './CanvasControls.tsx';
 import {
   CanvasPins,
@@ -320,6 +321,7 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
   // The canvas controls' layer, which covers the part of the canvas a person can see.
   const areaRef = useRef<HTMLDivElement | null>(null);
   const [ui] = useState(createCanvasUiStore);
+  const [toolsReady, setToolsReady] = useState(false);
   // Raw authored authority: the only state ever forwarded or saved.
   const rawRef = useRef<DrawingScene>(scene);
   // Last library report per load identity; null until the first event
@@ -633,6 +635,7 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
   // panned or zoomed it (Excalidraw reports each one back as a scroll change,
   // perhaps after the next was set); empty once someone has.
   const fittedRef = useRef<CanvasViewport[]>([]);
+  const appleCanvas = !embedded && typeof document !== "undefined" && window === window.top && document.documentElement.dataset.nativeCanvas === "1";
   const placeScene = () => {
     const api = apiRef.current;
     if (!api || !loadedRef.current || !boundsNative) return;
@@ -643,12 +646,20 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
     if (openWantedRef.current) {
       openWantedRef.current = false;
       const elements = api.getSceneElements();
-      const view = elements.length > 0 ? openingViewport(boundsNative(elements), area, OPENING_MARGIN[compact ? 'touch' : 'default']) : null;
+      const view = elements.length > 0 ? (appleCanvas ? fitViewport : openingViewport)(boundsNative(elements), area, OPENING_MARGIN[compact ? 'touch' : 'default']) : null;
       fittedRef.current = view ? [...fittedRef.current.slice(-3), view] : [];
       if (view) setViewport(api, view);
       return;
     }
     if (!placed || (placed.left === area.left && placed.top === area.top && placed.width === area.width && placed.height === area.height)) return;
+    if (appleCanvas && fittedRef.current.length && api.getSceneElements().length) {
+      const view = fitViewport(boundsNative(api.getSceneElements()), area, OPENING_MARGIN.touch)
+      if (view) {
+        fittedRef.current = [...fittedRef.current.slice(-3), view]
+        setViewport(api, view)
+        return
+      }
+    }
     const state = api.getAppState();
     setViewport(api, followArea({ zoom: state.zoom.value, scrollX: state.scrollX, scrollY: state.scrollY }, placed, area));
   };
@@ -710,6 +721,8 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
       baselineRef.current = current;
       if (!loadedRef.current) {
         loadedRef.current = true;
+        if (appleCanvas) setToolsReady(true);
+        if (appleCanvas && !viewOnly && !props.generated) apiRef.current?.setActiveTool({ type: "hand" });
         placeScene();
         watchArea();
         onShownRef.current?.();
@@ -767,10 +780,18 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
       const api = apiRef.current, area = visibleArea();
       if (!api || !area || !boundsNative || !api.getSceneElements().length) return;
       const view = fitViewport(boundsNative(api.getSceneElements()), area, OPENING_MARGIN[compact ? 'touch' : 'default']);
-      if (view) setViewport(api, view);
+      if (view) {
+        if (appleCanvas) fittedRef.current = [view]
+        setViewport(api, view)
+      }
     },
     canvas: canvasElement,
   };
+
+  useAppleCanvas({
+    active: appleCanvas && toolsReady && shownNow, generated: Boolean(props.generated), editable: !viewOnly && !props.generated,
+    immersive: Boolean(props.immersive), api: () => apiRef.current, commands, ui,
+  });
 
   // The page's handle: show an element (the comments panel's Go to).
   useEffect(() => {
@@ -825,6 +846,7 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
   return (
     <div
       ref={wrapperRef}
+      data-apple-tools={appleCanvas || undefined}
       data-testid="drawing-canvas"
       data-slot="drawing-canvas"
       className="relative"
@@ -887,7 +909,7 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
             theme={theme ?? 'light'}
             handleKeyboardGlobally={false}
             detectScroll={props.active !== false}
-            viewModeEnabled={viewOnly ?? false}
+            viewModeEnabled={Boolean(viewOnly || appleCanvas && props.generated)}
             zenModeEnabled={embedded ?? false}
             autoFocus={autoFocus ?? false}
             excalidrawAPI={(api: NativeAPI) => {
@@ -923,7 +945,7 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
             />
           )}
           <CanvasControls
-            immersive={props.immersive}
+            immersive={props.immersive || appleCanvas}
             generated={props.generated}
             store={ui}
             commands={commands}

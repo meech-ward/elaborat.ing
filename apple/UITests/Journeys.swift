@@ -1574,11 +1574,8 @@ final class Journeys: XCTestCase {
     try XCTSkipUnless(research.exists, "The large guest fixture adds 150 notes in Research.")
     research.staticTexts["Research"].tap()
     let table = app.tables["Project files and folders"].firstMatch
-    let more = file("Load more files")
     XCTAssertTrue(file("note-000.mdx").waitForExistence(timeout: 8))
-    for _ in 0..<12 where !more.isHittable { table.swipeUp(velocity: .slow) }
-    XCTAssertTrue(more.isHittable)
-    more.staticTexts["Load more files"].tap()
+    for _ in 0..<16 where !file("note-100.mdx").exists { table.swipeUp(velocity: .fast) }
     let target = file("note-100.mdx")
     XCTAssertTrue(target.waitForExistence(timeout: 12))
     for _ in 0..<18 where !target.isHittable {
@@ -2262,7 +2259,15 @@ final class Journeys: XCTestCase {
     cancel.tap()
     XCTAssertTrue(cancel.waitForNonExistence(timeout: 8))
     XCTAssertTrue(heading.waitForExistence(timeout: 8))
-    XCTAssertTrue(insert.waitForExistence(timeout: 8))
+    if keyboard.exists {
+      XCTAssertTrue(insert.waitForExistence(timeout: 8))
+    }
+    else {
+      XCTAssertTrue(app.buttons["Share"].waitForExistence(timeout: 8))
+      app.buttons["File actions"].tap()
+      XCTAssertTrue(insert.waitForExistence(timeout: 8))
+      app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.48)).tap()
+    }
     capture("insert-cancelled")
   }
 
@@ -2591,11 +2596,10 @@ final class Journeys: XCTestCase {
       XCTAssertTrue(tools.waitForExistence(timeout: 20))
       if app.buttons["Got it"].exists { app.buttons["Got it"].tap() }
       let cover = app.windows.firstMatch.frame.size
-      tools.tap()
       let fit = target("Fit drawing")
       XCTAssertTrue(fit.waitForExistence(timeout: 10))
       hinge.angle = .pi
-      waitForPane(fit) { window, item in window.width > cover.height && item.midX > window.midX }
+      waitForPane(fit) { window, item in window.width > cover.height && item.maxX <= window.width }
       capture("menu-inner")
       hinge.angle = .pi / 2
       waitForPane(fit) { window, item in window.width > cover.height && item.maxX <= window.midX }
@@ -2603,31 +2607,8 @@ final class Journeys: XCTestCase {
       device.orientation = .landscapeLeft
       waitForPane(fit) { window, item in window.height > cover.height && item.maxY <= window.midY }
       capture("menu-top")
-      // Keep the swipe inside the menu. Redo is disabled in a fresh
-      // drawing, so check that its row scrolls fully into the pane.
-      let window = app.windows.firstMatch
-      let origin = window.coordinate(withNormalizedOffset: .zero)
-      let row = fit.frame
-      let upper = origin.withOffset(CGVector(dx: row.midX, dy: row.midY))
-      let lower = origin.withOffset(CGVector(dx: row.midX, dy: row.midY + 4 * row.height))
-      let last = target("Redo")
-      let menuBottom = tools.frame.minY
-      for _ in 0..<6 {
-        lower.press(forDuration: 0.05, thenDragTo: upper, withVelocity: .slow, thenHoldForDuration: 0.3)
-        if last.exists && last.frame.maxY <= menuBottom { break }
-      }
-      waitForPane(last) { _, item in
-        item.minY >= row.minY - 1 && item.maxY <= menuBottom
-      }
-      capture("menu-end")
-      for _ in 0..<6 {
-        upper.press(forDuration: 0.05, thenDragTo: lower, withVelocity: .slow, thenHoldForDuration: 0.3)
-        if fit.exists && fit.frame.minY >= row.minY - 1 { break }
-      }
-      waitForPane(fit) { _, item in abs(item.minY - row.minY) <= 1 }
       XCTAssertTrue(fit.isHittable)
       fit.tap()
-      XCTAssertTrue(fit.waitForNonExistence(timeout: 10))
       XCTAssertTrue(tools.isHittable)
       XCTAssertFalse(tools.frame.intersects(app.buttons["Full screen"].frame))
       capture("fitted-top")
@@ -2650,7 +2631,7 @@ final class Journeys: XCTestCase {
       XCTAssertEqual(exit.frame.midX, original.midX, accuracy: 2)
       XCTAssertEqual(exit.frame.midY, original.midY, accuracy: 2)
       for hidden in [
-        "Back", "File actions", "More tools", "Fit drawing", "Document view", "Drawing view", "Insert block",
+        "Back", "File actions", "More tools", "Fit drawing", "Document view", "Drawing view", "Insert block", "Undo", "Redo", "Shape", "Share",
       ] {
         XCTAssertFalse(target(hidden).exists, "\(hidden) should be hidden in full screen")
       }
@@ -2768,7 +2749,9 @@ final class Journeys: XCTestCase {
     XCTAssertTrue(target("Source text").waitForExistence(timeout: 15), app.debugDescription)
     capture("diagram-code")
     choose("Canvas")
-    XCTAssertTrue(target("More tools").waitForExistence(timeout: 25), app.debugDescription)
+    XCTAssertTrue(target("Fit drawing").waitForExistence(timeout: 25), app.debugDescription)
+    XCTAssertFalse(app.buttons["Shape"].exists)
+    XCTAssertFalse(app.buttons["More tools"].exists)
     if app.buttons["Got it"].exists { app.buttons["Got it"].tap() }
     capture("diagram-canvas")
     choose("Regenerate")
@@ -2796,7 +2779,6 @@ final class Journeys: XCTestCase {
       rotateWindow(to: orientation)
       XCTAssertTrue(actions.waitForExistence(timeout: 12), app.debugDescription)
       let headerBottom = actions.frame.maxY
-      tools.tap()
       let fit = target("Fit drawing")
       XCTAssertTrue(fit.waitForExistence(timeout: 12), app.debugDescription)
       capture("fit-menu-\(orientation.rawValue)")
@@ -2804,10 +2786,36 @@ final class Journeys: XCTestCase {
       XCTAssertFalse(app.navigationBars.firstMatch.exists)
       XCTAssertGreaterThanOrEqual(fit.frame.minY, headerBottom)
       fit.tap()
-      XCTAssertTrue(fit.waitForNonExistence(timeout: 8))
+      XCTAssertTrue(fit.isHittable)
       XCTAssertTrue(tools.isHittable)
       capture("drawing-fit-\(orientation.rawValue)")
     }
+  }
+
+  func testEmbeddedDiagramDraft() {
+    enter()
+    open("welcome.mdx")
+    choose("Rendered")
+    let diagram = target("View diagram flow.d2")
+    XCTAssertTrue(diagram.waitForExistence(timeout: 15), app.debugDescription)
+    if !diagram.isHittable { app.webViews.firstMatch.swipeUp() }
+    diagram.tap()
+    let edit = target("Edit diagram")
+    XCTAssertTrue(edit.waitForExistence(timeout: 10), app.debugDescription)
+    edit.tap()
+    let input = target("Diagram source")
+    XCTAssertTrue(input.waitForExistence(timeout: 10), app.debugDescription)
+    input.tap()
+    input.typeText("# Preview\n")
+    capture("embedded-editor")
+    target("Keep diagram draft").tap()
+    XCTAssertTrue(edit.wait(for: \.isHittable, toEqual: true, timeout: 18), app.debugDescription)
+    edit.tap()
+    XCTAssertTrue(input.waitForExistence(timeout: 10))
+    XCTAssertTrue((input.value as? String)?.contains("# Preview") == true)
+    target("Cancel").tap()
+    target("Close").tap()
+    XCTAssertTrue(diagram.wait(for: \.isHittable, toEqual: true, timeout: 8))
   }
 
   func testEmbeddedDrawing() {
@@ -2849,14 +2857,39 @@ final class Journeys: XCTestCase {
     let focus = app.buttons["Full screen"]
     XCTAssertTrue(tools.waitForExistence(timeout: 20))
     if app.buttons["Got it"].exists { app.buttons["Got it"].tap() }
+    let hand = app.buttons["Hand"]
+    XCTAssertTrue(hand.wait(for: \.isSelected, toEqual: true, timeout: 10), app.debugDescription)
+    XCTAssertFalse(app.buttons["Save"].exists)
     capture("drawing-tools")
-    XCTAssertFalse(focus.frame.intersects(tools.frame), "Full screen \(focus.frame) covers More tools \(tools.frame)")
+    let fit = app.buttons["Fit drawing"]
+    XCTAssertTrue(fit.isHittable)
+    XCTAssertFalse(focus.frame.intersects(fit.frame))
     XCTAssertTrue(tools.isHittable)
-    tools.tap()
-    let fit = target("Fit drawing")
-    XCTAssertTrue(fit.waitForExistence(timeout: 10))
     fit.tap()
-    XCTAssertTrue(fit.waitForNonExistence(timeout: 10))
+    let shape = app.buttons["Shape"]
+    shape.press(forDuration: 0.75)
+    let ellipse = app.buttons["Ellipse"]
+    XCTAssertTrue(ellipse.waitForExistence(timeout: 5), app.debugDescription)
+    capture("shape-chooser")
+    ellipse.tap()
+    XCTAssertTrue(shape.wait(for: \.isSelected, toEqual: true, timeout: 5))
+    hand.tap()
+    shape.tap()
+    XCTAssertEqual(shape.value as? String, "Ellipse")
+    let surface = app.windows.firstMatch
+    let top = surface.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.31))
+    let bottom = surface.coordinate(withNormalizedOffset: CGVector(dx: 0.64, dy: 0.42))
+    top.press(forDuration: 0.1, thenDragTo: bottom)
+    let undo = app.buttons["Undo"]
+    XCTAssertTrue(undo.wait(for: \.isEnabled, toEqual: true, timeout: 7), app.debugDescription)
+    XCTAssertTrue(app.buttons["Save"].exists)
+    capture("selected-shape")
+    undo.tap()
+    let redo = app.buttons["Redo"]
+    XCTAssertTrue(redo.wait(for: \.isEnabled, toEqual: true, timeout: 7))
+    redo.tap()
+    XCTAssertTrue(undo.wait(for: \.isEnabled, toEqual: true, timeout: 7))
+    undo.tap()
     let start = focus.frame
     focus.tap()
     let exit = app.buttons["Exit full screen"]

@@ -3,5 +3,5 @@ export type ProjectRow = { path: string; kind: "folder" | "note" | "diagram" | "
 export type ProjectPage = { rows: ProjectRow[]; total: number }
 export type ProjectEntryKind = "mdx" | "drawing" | "diagram" | "folder"
 export type ProjectAccess = { owner: boolean; online: boolean; prepared: boolean; count?: number }
-export type ProjectScope = { access?: ProjectAccess; key: string; projectId: string; route: string; title?: string; version?: string; canCreate?: boolean; canManage?: boolean; canKeepDraft?: boolean }
+export type ProjectScope = { lifetime?: string; access?: ProjectAccess; key: string; projectId: string; route: string; title?: string; version?: string; canCreate?: boolean; canManage?: boolean; canKeepDraft?: boolean }
 export const PROJECT_PAGE_SIZE = 64

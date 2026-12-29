@@ -21,6 +21,7 @@ import { AssistantToggle } from "@/features/assistant";
 import { TablineActions, useDesktopFrame, useFileActions } from "./tabline";
 import { useFileHistory } from "../file-history/context";
 import { useWorkbenchPresentation } from "./WorkbenchPresentation";
+import { supportsFileSharing } from "../file-sharing/ownerEligibility";
 import { useFileStatus } from "./fileStatus";
 
 export type FileHeaderView = {
@@ -52,6 +53,7 @@ export function FileHeader({
   save,
   actions,
   status: suppliedStatus,
+  statusDetail,
   canInsert = false,
   loading = false,
 }: {
@@ -64,18 +66,21 @@ export function FileHeader({
   save: { disabled: boolean; onSave: () => void } | null;
   actions: readonly MenuEntry[];
   status?: string;
+  statusDetail?: string | null;
   canInsert?: boolean;
   /** The placeholder keeps Back available while the editor loads its actions. */
   loading?: boolean;
 }) {
-  const { storedStatus, accessNotice } = useFileStatus(path);
+  const { storedStatus, accessNotice, retrySync, manageAccess, syncDetail } = useFileStatus(path);
   const status = loading ? "Loading…" : suppliedStatus ?? (save ? "Unsaved" : storedStatus);
   const showHistory = useFileHistory();
   const fileActions = showHistory ? [...actions, { label: "Version history", onSelect: () => showHistory(path) }] : actions;
   useFileActions(path, fileActions);
   const comments = useRef<HTMLDivElement>(null);
   const viewChanged = useRef(false);
-  const native = useNativeFileHeader({ path, active, view, save, status, canInsert, loading, filesDestination: Boolean(navigation), actions: fileActions,
+  const native = useNativeFileHeader({ path, active, view, save, status, statusDetail: statusDetail ?? accessNotice ?? syncDetail,
+    canInsert, loading, filesDestination: Boolean(navigation), actions: fileActions,
+    retrySync, manageAccess: manageAccess && supportsFileSharing(path) ? () => manageAccess(path) : undefined,
     comments: accessNotice ? undefined : () => comments.current?.querySelector<HTMLButtonElement>("[data-comments-toggle]")?.click() });
   const desktop = useDesktopFrame();
   const headerElement = useRef<HTMLDivElement>(null);

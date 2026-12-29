@@ -111,6 +111,7 @@ export function WorkspaceSession({
   componentHash,
   active,
   workspacePaths,
+  hasOpenFile,
   onOpen,
   refreshList,
   onState,
@@ -134,6 +135,7 @@ export function WorkspaceSession({
   componentHash?: string;
   active: boolean;
   workspacePaths: readonly string[];
+  hasOpenFile?: (path: string) => boolean;
   onOpen: (path: string) => void;
   refreshList: () => Promise<void>;
   onState: (path: string, dirty: boolean, notice: string | null) => void;
@@ -857,6 +859,24 @@ export function WorkspaceSession({
   const handleRenderError = useCallback((message: string | null) => {
     setRenderError(message === null ? null : { text: localReview?.snapshot().document?.text ?? store.snapshot().text, message });
   }, [localReview, store]);
+
+  const editDiagram = !active || locked || review || !hasOpenFile || !client.keepDiagramDraft ||
+    window.document.documentElement.dataset.nativeCanvas !== "1" ? undefined : async (path: string) => {
+    if (!path.endsWith(".d2") || !workspacePaths.includes(path) || hasOpenFile(path)) {
+      throw new Error("Open this diagram separately to continue an existing session.")
+    }
+    const file = await client.read(path)
+    if (file.conflict || !file.revision || !file.localId || file.savedContent === null) {
+      throw new Error("Open the diagram separately to review its source.")
+    }
+    const before = { ...file, revision: file.revision }
+    return { text: before.content, finish: async (content: string) => {
+      const preview = await diagramSvgForWorkspace(content, path, client, presentDiagram)
+      if (hasOpenFile(path) || !client.keepDiagramDraft) throw new Error("This diagram is already open.")
+      await client.keepDiagramDraft(before, content)
+      return preview
+    } }
+  }
 
   const handleEditResource = useCallback(
     (path: string) => {
@@ -1677,6 +1697,7 @@ export function WorkspaceSession({
         view={isNote ? { value: view, views, names: "note", label: "Editor mode", onChange: switchMode, preload: preloadViews } : undefined}
         save={!readOnly && !review && overallDirty ? { disabled: headerSaveDisabled, onSave: save } : null}
         actions={fileActions}
+        statusDetail={draftFailure ?? saveFailure}
         status={readOnly ? "View only" : draftFailure || saveFailure ? "Not saved" : conflicted || conflict || openFile.serverChanged ? "Conflict" :
           openFile.save.stage === "saving" ? "Saving locally" : pendingShown ? "Finishing edit" : undefined}
       />
@@ -1883,6 +1904,7 @@ export function WorkspaceSession({
                 resources={resourcePixels}
                 allowedResourcePaths={allowedResourcePaths}
                 availableResourcePaths={review ? [] : availableResourcePaths}
+                editDiagram={editDiagram}
                 onEditResource={handleEditResource}
                 onOpenLink={handleOpenLink}
                 readOnly={Boolean(editorReadOnly)}

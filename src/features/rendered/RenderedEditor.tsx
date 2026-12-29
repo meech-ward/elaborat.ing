@@ -96,7 +96,7 @@ import {
   type ResourcesMessage,
   type ImagesMessage,
 } from "./protocol";
-import { ResourceViewer } from "./ResourceViewer.tsx";
+import { ResourceViewer, type DiagramEdit } from "./ResourceViewer.tsx";
 import {getComponentDefinition} from '../document/componentCatalog';
 import type { DocumentSnapshot, SourcePatch } from "./types";
 import { useAppearance } from "../appearance";
@@ -184,6 +184,7 @@ export type RenderedEditorProps = {
   allowedResourcePaths?: readonly string[];
   /** Listing metadata for insertion, not authority to open/edit a resource. */
   availableResourcePaths?: readonly string[];
+  editDiagram?: (path: string) => Promise<DiagramEdit>;
   onEditResource?: (path: string) => void;
   /** A link in the note was clicked (its href as written), while the click is still active. */
   onOpenLink?: (href: string) => void;
@@ -378,6 +379,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     allowedResourcePaths,
     availableResourcePaths: availableResourcePathsProp,
     onEditResource,
+    editDiagram,
     onOpenLink,
     sandboxOrigin = SANDBOX_ORIGIN,
     readOnly = false,
@@ -1735,6 +1737,9 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
             };
           }
         } catch (error) {
+          const reset = { ...before, epoch: ++epoch.current, operation: 0, reset: true };
+          authority.current = reset;
+          setExposed(reset);
           onError?.(error instanceof Error ? error.message : String(error));
         }
         return;
@@ -2274,7 +2279,8 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
       >
           <DialogContent className="rv-dialog translate-x-0 translate-y-0" finalFocus={false} showCloseButton={false}>
             {viewer ? (
-              <ResourceViewer key={viewer.path} path={viewer.path} svg={viewer.svg} onClose={() => closeViewer(viewer.path)} />
+              <ResourceViewer editDiagram={!displayReadOnly && editDiagram && viewer.path.endsWith(".d2") && checkEditResource(allowedResourcePaths ?? [], viewer.path)
+                ? () => editDiagram(viewer.path) : undefined} key={viewer.path} path={viewer.path} svg={viewer.svg} onClose={() => closeViewer(viewer.path)} />
             ) : null}
           </DialogContent>
       </Dialog>

@@ -9,6 +9,7 @@ final class Editor: UIViewController {
   private let surface = EditorView()
   private let controls = WorkspaceEdgeControls()
   private let dock = EditorDock()
+  private let palette = CanvasPalette()
   private var visited: WorkspaceRoute?
   private var keyboardLimit: NSLayoutConstraint?
   private let documentTitle = DocumentTitle()
@@ -98,6 +99,22 @@ final class Editor: UIViewController {
     view.addSubview(controls)
     controls.isHidden = true
     controls.documentDock = dock
+    palette.isHidden = true
+    palette.frame = controls.bounds
+    palette.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    controls.addSubview(palette)
+    controls.canvasLayout = { [weak palette, weak controls] area, back, exit, safe in
+      palette?.place(in: area, back: back, exit: exit, safe: safe, hasMode: (controls?.views.count ?? 0) > 1)
+    }
+    palette.presentStyle = { [weak self] sheet in self?.present(sheet, animated: true) }
+    palette.send = { [weak self] canvas, command, value in
+      guard let self, !palette.isHidden, session.canvasTools?.scope == canvas.scope,
+        session.canvasTools?.selection == canvas.selection, state?.surface == "canvas" else { return }
+      var input = ["scope": canvas.scope.wire, "id": command, "path": session.path]
+      input["selection"] = canvas.selection?.wire
+      input["value"] = value
+      session.run("canvas-tool", input)
+    }
     documentTitle.showDetails = { [weak self] in self?.showStatus() }
     controls.clearObstructions = { [weak surface] target, area, edge in
       surface?.regions.clearOcclusions(target, within: area, fromTop: edge == .top) ?? target
@@ -538,6 +555,8 @@ final class Editor: UIViewController {
     (navigationController as? Navigation)?.applyGesturePolicy()
     if #available(iOS 26, *) { session.web.scrollView.topEdgeEffect.isHidden = immersive }
     controls.fullScreen = session.focused || session.overlay
+    palette.isHidden = !controls.canvas || controls.fullScreen || session.canvasTools == nil
+    palette.apply(session.canvasTools)
     controls.available = state != nil && !session.overlay
     // Opening File actions can dismiss the iPad shortcut bar. Source has
     // its own keyboard controls, so keep the menu's presenting item in place.
@@ -574,14 +593,20 @@ final class Editor: UIViewController {
 
   private func showStatus() {
     guard let state, presentedViewController == nil else { return }
-    var message = [state.status ?? ""]
+    var message = [state.status ?? "", state.statusDetail ?? ""]
     if state.dirty { message.append("This draft has changes that haven’t been saved yet.") }
     if session.catalog?.access?.online == false {
       message.append("Offline. Changes saved on this device will sync when you reconnect.")
     }
     let detail = UIAlertController(title: state.title, message: message.filter { !$0.isEmpty }.joined(separator: "\n"), preferredStyle: .actionSheet)
+    if state.actions.contains(where: { $0.id == "sync" }) {
+      let retry = state.status == "Not synced"
+      detail.addAction(UIAlertAction(title: retry ? "Retry sync" : "Sync now", style: .default) { [weak self] _ in
+        self?.session.send("sync", scope: state.scope)
+      })
+    }
     if state.saveEnabled {
-      detail.addAction(UIAlertAction(title: "Save", style: .default) { [weak self] _ in
+      detail.addAction(UIAlertAction(title: state.status == "Not saved" ? "Retry save" : "Save", style: .default) { [weak self] _ in
         self?.session.send("save", scope: state.scope)
       })
     }
@@ -598,12 +623,18 @@ final class Editor: UIViewController {
     let choices = state.actions.filter { $0.id.hasPrefix("view:") }
     controls.views = choices.map { .init(id: $0.id, label: $0.label, selected: $0.checked == true) }
     controls.canInsert = false
+    controls.typing = keyboard
     dock.send = { [weak self] id in self?.session.send(id, scope: state.scope) }
     controls.showSave = state.dirty
     controls.saveEnabled = state.saveEnabled
     var sharing: [UIMenuElement] = []
     var commands: [UIMenuElement] = state.actions.compactMap { item in
       guard item.id != "files" else { return nil }
+      if item.id == "access" {
+        sharing.append(UIAction(title: item.label, image: UIImage(systemName: "person.2")) { [weak self] _ in
+          self?.session.send("access", scope: state.scope)
+        })
+      }
       if item.role == "export-document" {
         sharing.append(UIAction(title: "Share a copy", image: UIImage(systemName: "doc.on.doc"),
           attributes: item.disabled == true ? .disabled : []) { [weak self] _ in

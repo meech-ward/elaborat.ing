@@ -7,7 +7,7 @@ import { observeMobileWorkspaceInput } from "./mobileWorkspaceInput"
 
 export const nativeChrome = () => typeof document !== "undefined" && window === window.top && document.documentElement.dataset.nativeChrome === "1"
 
-type Header = { path: string; active: boolean; view?: FileHeaderView; save: { disabled: boolean; onSave(): void } | null; actions: readonly MenuEntry[]; status: string; canInsert?: boolean; loading?: boolean; filesDestination: boolean; comments?(): void }
+type Header = { path: string; active: boolean; view?: FileHeaderView; save: { disabled: boolean; onSave(): void } | null; actions: readonly MenuEntry[]; status: string; statusDetail?: string; retrySync?(): void; manageAccess?(): void; canInsert?: boolean; loading?: boolean; filesDestination: boolean; comments?(): void }
 export function useNativeFileHeader(header: Header) {
   const native = nativeChrome()
   const bridge = typeof document !== "undefined" && window === window.top && (native || document.documentElement.dataset.nativeSurface === "1")
@@ -27,6 +27,7 @@ export function useNativeFileHeader(header: Header) {
     const state: ChromeState | null = input.current?.allows() ? { scope, path: value.path, title: value.path.split("/").at(-1) ?? value.path,
       dirty: Boolean(value.save), saveEnabled: Boolean(value.save && !value.save.disabled),
       status: value.status,
+      statusDetail: value.statusDetail?.slice(0, 500),
       loading: value.loading || undefined,
       // Back may open a separate Files screen, never a permanent sidebar.
       filesDestination: value.filesDestination && !native || undefined,
@@ -37,6 +38,8 @@ export function useNativeFileHeader(header: Header) {
       actions: [
         ...(value.view?.views.map(mode => ({ id: `view:${mode}`, label: viewLabel(mode, value.view!.names), checked: mode === value.view!.value })) ?? []),
         ...(value.comments ? [{ id: "comments", label: "Comments" }] : []),
+        ...(document.documentElement.dataset.nativeLibrary === "1" && value.retrySync ? [{ id: "sync", label: "Sync now" }] : []),
+        ...(document.documentElement.dataset.nativeLibrary === "1" && value.manageAccess ? [{ id: "access", label: "Manage access" }] : []),
         { id: "files", label: "Manage files" },
         { id: "focus", label: "Full screen" },
         ...value.actions.map((a, i) => ({ id: `action:${revision}:${i}`, label: a.label, role: a.id === "export-document" ? "export-document" as const : undefined, disabled: a.disabled, destructive: a.destructive, checked: a.checked })),
@@ -65,6 +68,8 @@ export function useNativeFileHeader(header: Header) {
       else if ((id === "undo" || id === "redo") && value.canInsert && value.view?.value === "rendered") {
         window.dispatchEvent(new CustomEvent("elaborating:editing-history:v1", { detail: id }))
       }
+      else if (id === "sync") value.retrySync?.()
+      else if (id === "access") value.manageAccess?.()
       else if (id === "comments") value.comments?.()
       else if (id === "files") window.dispatchEvent(new Event("elaborating:show-files:v1"))
       else if (id === "focus") window.dispatchEvent(new Event("elaborating:toggle-focus:v1"))

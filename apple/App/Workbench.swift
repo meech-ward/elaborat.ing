@@ -26,6 +26,7 @@ final class Workbench: NSObject, WKScriptMessageHandler {
   let browsing = BrowsingHistory()
   var presentationChanged: (() -> Void)?
   private(set) var state: DocumentState?
+  private(set) var canvasTools: CanvasTools?
   private(set) var catalog: Catalog?
   private(set) var projectStatus: ProjectStatus?
   private(set) var display: DisplayState?
@@ -314,6 +315,7 @@ final class Workbench: NSObject, WKScriptMessageHandler {
           if WorkspaceRoute(path: route).projectId != projectStatus?.projectId { projectStatus = nil }
           catalog = nil
           source = nil
+          canvasTools = nil
           state = nil
           scrolled = false
           focused = false
@@ -355,6 +357,9 @@ final class Workbench: NSObject, WKScriptMessageHandler {
         if case .project(let id, let file?) = WorkspaceRoute(path: path), value as? String == file {
           browsing.visit(id, file: file, saved: true)
         }
+      case "canvas-tools" where route == path:
+        canvasTools = try read(CanvasTools?.self)
+        presentationChanged?()
       case "chrome-state" where route == path:
         state = try read(DocumentState?.self)
         presentationChanged?()
@@ -470,6 +475,7 @@ extension Workbench: WKNavigationDelegate {
     projectStatus = nil
     catalog = nil
     source = nil
+    canvasTools = nil
     state = nil
     exports.invalidate()
     lastGeometry = NSDictionary()

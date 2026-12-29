@@ -12,11 +12,13 @@ final class WorkspaceEdgeControls: UIView {
       }
     }
   }
+  var canvasLayout: ((CGRect, CGRect, CGRect, UIEdgeInsets) -> Void)?
   var pane: CGRect?
   var clearObstructions: ((CGRect, CGRect, UIRectEdge) -> CGRect)?
   private let focus = UIButton(type: .system)
   private let insert = UIButton(type: .system)
   var canInsert = false
+  var typing = false
   private let mode = UIButton(type: .system)
   private let back = UIButton(type: .system)
   private let more = UIButton(type: .system)
@@ -94,6 +96,7 @@ final class WorkspaceEdgeControls: UIView {
         ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
     )
     focus.accessibilityLabel = fullScreen ? "Exit full screen" : "Full screen"
+    focus.isHidden = typing && !fullScreen && !canvas
     insert.isHidden = fullScreen || !canInsert
     back.isHidden = fullScreen || !canvas
     more.isHidden = fullScreen || !canvas
@@ -180,7 +183,7 @@ final class WorkspaceEdgeControls: UIView {
     let bottom = buttonBottom
     // The canvas reserves each lower corner beside its centered tool strip.
     // Applying the side bar's inset here would put Full screen over More tools.
-    let lowerLeft = canvas ? area.minX + 16 : left
+    let lowerLeft = canvas && documentDock == nil ? area.minX + 16 : left
     let lowerRight = canvas ? area.maxX - 16 : right
     if let focusEntry, focusEntry.area == area {
       focus.frame = place(x: focusEntry.frame.minX, y: focusEntry.frame.minY, edge: .bottom)
@@ -213,8 +216,9 @@ final class WorkspaceEdgeControls: UIView {
     back.frame = place(x: max(area.minX + 20 + windowControlsWidth, left), y: top, edge: .top)
     more.frame = place(x: min(area.maxX - 20, right) - 48, y: top, edge: .top)
     save.frame = place(x: more.frame.minX - 56, y: top, edge: .top)
+    if canvas { canvasLayout?(area, back.frame, focus.frame, safe) }
   }
   override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-    subviews.contains { !$0.isHidden && $0.frame.contains(point) }
+    subviews.contains { !$0.isHidden && $0.point(inside: $0.convert(point, from: self), with: event) }
   }
 }

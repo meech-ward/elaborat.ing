@@ -15,7 +15,7 @@
     compatible = document.querySelector('meta[name="elaborating-apple-workbench"]')?.content === "1"
     if (compatible) {
       Object.assign(root.dataset, {
-        nativeLibrary: "1", nativeChrome: "1", nativeSurface: "1", nativeEdgeControls: "1",
+        nativeCanvas: "1", nativeLibrary: "1", nativeChrome: "1", nativeSurface: "1", nativeEdgeControls: "1",
         nativeProjectBrowser: "1", nativeEditorLayout: "1", nativeExport: "1", nativePreferences: "1",
       })
       route()
@@ -80,7 +80,7 @@
   listen("forget-account", () => { searchEntry = undefined })
   listen("comment-supported", detail => { if (compatible) detail.accept() })
   listen("comment-state", state => { if (compatible) send("comment", state) })
-  for (const name of ["file-saved", "chrome-state", "chrome-scroll", "chrome-focus", "canvas-overlay", "project-status",
+  for (const name of ["canvas-tools", "file-saved", "chrome-state", "chrome-scroll", "chrome-focus", "canvas-overlay", "project-status",
                       "library-state", "display-state", "forget-account", "export-invalidated"]) listen(name, value => { if (compatible || name === "forget-account") send(name, value) })
 
   // Do not forward keystrokes to Swift. Only announce a change of the active document.
@@ -125,6 +125,9 @@
           }
           return result
         }
+        case "canvas-tool":
+          if (compatible && location.pathname === input.path) dispatch(operation, input)
+          break
         case "editor": {
           const picker = webkit.messageHandlers.blockPicker
           if (compatible && input.id === "insert" && input.request && picker) {

@@ -38,6 +38,29 @@ export async function authenticate(
   return { ok: false, error: "Choose another sign-in method." }
 }
 
+export async function importTextFiles(account: ProjectAccount, files: { path: string; content: string }[]) {
+  const { importPrototype, planImport, SAVE_BYTES } = await import("./prototypeImport")
+  const { libraryFor, fileStoreFor } = await import("./account")
+  const library = libraryFor(account)
+  const title = files[0].path.replace(/\.[^.]+$/, "").trim().slice(0, 160) || "Imported files"
+  const encoder = new TextEncoder()
+  let total = 0
+  for (const file of files) {
+    const bytes = encoder.encode(file.content).length
+    total += bytes
+    if (file.path.includes("/") || file.content.includes("\0") || bytes > 2 * 1024 * 1024 || total > SAVE_BYTES) {
+      throw new Error("Choose text files up to 2 MiB each and 8 MiB in total.")
+    }
+  }
+  const plan = planImport({ title, files, directories: [] })
+  if (plan.skipped.length || plan.saves.flat().length !== files.length) {
+    throw new Error("Some file names are invalid or duplicated. Rename them and try again.")
+  }
+  const id = await importPrototype(library, key => fileStoreFor(library, key), plan)
+  if (account.online) void library.syncProject(id)
+  return id
+}
+
 export async function findFiles(
   account: ProjectAccount, entries: ProjectEntry[], query: string, signal: AbortSignal,
 ): Promise<LibraryResult> {

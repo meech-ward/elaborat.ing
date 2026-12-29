@@ -313,7 +313,8 @@ export class FluidEditor {
   private queue: Operation[] = [];
   private group = 0;
   private lastInput = 0;
-  private historyPending: "undo" | "redo" | null = null;
+  private historyPending: ("undo" | "redo")[] = [];
+  private awaitingHistory = false;
   private keysSinceFocus = false;
   /** Until when Tab and Shift+Tab leave the text, after Escape (see `indenting`). */
   private tabLeaves = 0;
@@ -514,6 +515,13 @@ export class FluidEditor {
         return false;
       },
       handleDOMEvents: {
+        beforeinput: (view, event) => {
+          if (event.target !== view.dom || !event.cancelable || !view.editable) return false;
+          if (event.inputType !== "historyUndo" && event.inputType !== "historyRedo") return false;
+          event.preventDefault();
+          this.history(event.inputType === "historyUndo" ? "undo" : "redo");
+          return true;
+        },
         focus: (view) => {
           this.keysSinceFocus = false;
           beforeFocusCheck(() => {
@@ -904,7 +912,7 @@ export class FluidEditor {
       if (direction === "undo" && !held.sent) return;
     }
     this.group++;
-    this.historyPending = direction;
+    this.historyPending.push(direction);
     this.flush();
   }
 
@@ -985,9 +993,9 @@ export class FluidEditor {
       this.fence.sent = true;
       this.post({ kind: "fluid-pending", pending: false });
       this.post({ kind: "fluid-code-fence", epoch: this.epoch, pos: this.fence.pos });
-    } else if (this.historyPending) {
-      const direction = this.historyPending;
-      this.historyPending = null;
+    } else if (this.historyPending.length && !this.awaitingHistory) {
+      const direction = this.historyPending.shift()!;
+      this.awaitingHistory = true;
       this.post({ kind: "fluid-pending", pending: false });
       this.post({ kind: "fluid-history", epoch: this.epoch, direction });
     } else {
@@ -1016,7 +1024,8 @@ export class FluidEditor {
       this.inFlight = false;
       this.sent = null;
       this.queue = [];
-      this.historyPending = null;
+      if (!preserveSelection || !this.awaitingHistory) this.historyPending = [];
+      this.awaitingHistory = false;
       this.group++;
       const doc = fluidSchema.nodeFromJSON(fluid.doc);
       const previous = this.view.state;
@@ -1042,6 +1051,7 @@ export class FluidEditor {
       }
       this.view.updateState(state);
       if (fluid.selection) this.view.focus();
+      if (this.historyPending.length) this.flush();
     } else if (fluid.operation === this.operation && fluid.epoch === this.epoch) {
       // The optimistic document and selection are already ahead during a
       // burst. An ack only advances authority; it never overwrites that view,

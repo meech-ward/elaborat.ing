@@ -274,7 +274,7 @@ final class Navigation: UINavigationController, UINavigationControllerDelegate {
   func catalogChanged(_ catalog: Catalog?) {
     split?.reflow()
     for folder in folders {
-      if let panel = folder.projectPanel, folder.panelKey != catalog?.key {
+      if let panel = folder.projectPanel, folder.panelKey != catalog?.lifetime {
         folder.projectPanel = nil
         panel.dismiss(animated: false)
       }

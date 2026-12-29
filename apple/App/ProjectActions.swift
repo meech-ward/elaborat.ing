@@ -49,17 +49,17 @@ extension Folder {
   }
 
   private func showPanel(_ mode: ProjectPanel.Mode, catalog: Catalog) {
-    guard let access = catalog.access, self.catalog?.key == catalog.key else { return }
+    guard let access = catalog.access, let lifetime = catalog.lifetime, self.catalog?.key == catalog.key else { return }
     let panel = ProjectPanel(mode: mode, name: catalog.title ?? "Project", access: access, writable: catalog.canManage == true) {
       [weak self] input in
-      guard let self, let current = self.catalog, current.projectId == catalog.projectId, current.key == catalog.key else {
+      guard let self, let current = self.catalog, current.projectId == catalog.projectId, current.lifetime == lifetime else {
         throw WorkspaceFailure.unavailable
       }
       let response = try await workspace.request("files", [
         "key": current.key.wire, "action": "project", "command": input,
       ], as: ProjectPanel.Response.self)
       try Task.checkCancellation()
-      guard self.catalog?.key == current.key else { throw WorkspaceFailure.unavailable }
+      guard self.catalog?.lifetime == lifetime else { throw WorkspaceFailure.unavailable }
       if let error = response.error { throw WorkspaceFailure.message(error) }
       return response
     }
@@ -67,7 +67,7 @@ extension Folder {
     host.modalPresentationStyle = .formSheet
     if mode == .offline || mode == .rename { host.sheetPresentationController?.detents = [.medium(), .large()] }
     projectPanel = host
-    panelKey = catalog.key
+    panelKey = lifetime
     present(host, animated: true)
   }
 }

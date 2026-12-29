@@ -32,6 +32,9 @@
   display: none;
 }
 
+/* The Swift palette owns both the tool row and contextual selection. */
+[data-apple-tools="true"] .excalidraw :is(.App-bottom-bar, .App-menu__left) { display: none !important; }
+
 /* Keep the measurable area mounted: hiding chrome must not refit the scene. */
 [data-slot="canvas-controls"][data-immersive="true"] > * { display: none !important; }
 [data-slot="drawing-canvas"][data-immersive="true"] .excalidraw :is(.layer-ui__wrapper, .App-menu, .footer-center, .excalidraw-contextMenuContainer) { display: none !important; }

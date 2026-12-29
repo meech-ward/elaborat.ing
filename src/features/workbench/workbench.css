@@ -374,6 +374,17 @@ html[data-native-surface="1"] .wb-app[data-compact="true"] { padding: 0; }
   background: var(--panel); border: 1px solid var(--panel-border); border-radius: 16px;
   box-shadow: 0 4px 18px var(--shadow);
 }
+/* In phone landscape the WebKit accessory can occupy another row above
+   the keyboard. Leave a complete line visible between the two bars. */
+@media (orientation: landscape) and (max-height: 500px) {
+  html[data-native-library="1"] .touch-source[data-editing="true"] {
+    --source-top-inset: calc(var(--native-top, 0px) + 4px) !important;
+  }
+  html[data-native-library="1"] .touch-source-tools {
+    bottom: calc(var(--visual-viewport-bottom, 0px) + 2px);
+  }
+  html[data-native-library="1"] .touch-source-tools button { min-height: 44px; }
+}
 .touch-source-tools button { display: grid; place-items: center; flex: 0 0 48px; min-height: 48px; }
 .touch-source-tools svg { width: 20px; height: 20px; }
 .touch-source-formats { display: flex; flex: 1 1 auto; min-width: 0; overflow-x: auto; overscroll-behavior: contain; }

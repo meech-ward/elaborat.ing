@@ -72,6 +72,7 @@ struct Catalog: Decodable, Equatable {
   let access: Access?
   let projectId: UUID
   let key: UUID
+  let lifetime: UUID?
   let route: String
   let version: UUID?
   let title: String?
@@ -88,7 +89,7 @@ struct DocumentState: Decodable, Equatable {
   }
   let scope: UUID
   let path, title: String
-  let status, surface: String?
+  let status, surface, statusDetail: String?
   let dirty, saveEnabled: Bool
   let canInsert, sourceInput, loading, editingHistory: Bool?
   let actions: [Action]

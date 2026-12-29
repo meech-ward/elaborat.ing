@@ -371,7 +371,7 @@ export function WorkspaceWorkbench({
   const presentation = useMemo(() => ({ focus, exitFocus, folds,
     textScale: Math.max(0.5, Math.min(4, geometry?.textScale ?? 1)),
     topInset: hasBanner ? 12 : documentTopInset(geometry, narrow, focus, nativeChrome()
-      ? (geometry?.restingTop ?? restingTop) + (geometry?.height && geometry.height <= 500 ? 30 : 16)
+      ? (geometry?.restingTop ?? restingTop) + (geometry?.height && geometry.height <= 500 ? (geometry.renderedKeyboard ? 26 : 30) : 16)
       : headerSize?.path === state.active ? headerSize.height : undefined),
     bottomInset: focus ? 0 : Math.max(geometry?.bottom ?? 0, narrow ? 76 : 0),
   }), [focus, exitFocus, folds, geometry, restingTop, narrow, headerSize, state.active, hasBanner]);
@@ -1492,7 +1492,13 @@ export function WorkspaceWorkbench({
       <p>File saves use revision checks. This panel does not execute commands.</p>
     </div>
   );
-  const fileStatusContext = useMemo(() => ({ files, sync, local: Boolean(local) }), [files, sync, local]);
+  const accessHandler = useRef(requestShareFile)
+  useLayoutEffect(() => { accessHandler.current = requestShareFile })
+  const hasSharing = Boolean(onShareFile)
+  const fileStatusContext = useMemo(() => ({
+    files, sync, local: Boolean(local), retrySync: syncNowDisabled ? undefined : onSyncNow,
+    manageAccess: hasSharing ? (path: string) => void accessHandler.current(path) : undefined,
+  }), [files, sync, local, onSyncNow, syncNowDisabled, hasSharing]);
   const focusKey = commandShortcut(".", isApplePlatform());
   const filesScreen = narrow && (sidebar || (!state.active && !hideSessions));
   const focusControl = state.active && !hideSessions && !filesScreen && (
@@ -1694,6 +1700,7 @@ export function WorkspaceWorkbench({
                             replacementEpoch={documentEmbeds.replacementEpoch(tab.path)}
                             workspacePaths={workspacePaths}
                             active={!hideSessions && state.active === tab.path}
+                            hasOpenFile={path => stateRef.current.tabs.some(tab => tab.path === path)}
                             onOpen={path => void openPath(path, false, false, true)}
                             refreshList={refreshFiles}
                             onState={onState}

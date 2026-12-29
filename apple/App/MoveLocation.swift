@@ -5,6 +5,7 @@ struct MoveLocation: View {
   let workspace: Workbench
   let key: UUID
   let source: String
+  let project: String
   let move: (String) -> Void
   @Environment(\.dismiss) private var dismiss
   @State private var path = [String]()
@@ -18,8 +19,8 @@ struct MoveLocation: View {
 
   private func folder(_ path: String) -> some View {
     let parent = source.split(separator: "/").dropLast().joined(separator: "/")
-    return Destinations(workspace: workspace, key: key, source: source, path: path)
-      .navigationTitle(path.components(separatedBy: "/").last(where: { !$0.isEmpty }) ?? "Project")
+    return Destinations(workspace: workspace, key: key, source: source, path: path, project: project)
+      .navigationTitle(path.components(separatedBy: "/").last(where: { !$0.isEmpty }) ?? project)
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         if path.isEmpty {
@@ -43,13 +44,18 @@ private struct Destinations: View {
   let key: UUID
   let source: String
   let path: String
+  let project: String
   @State private var folders = [String]()
   @State private var error: String?
   @State private var loading = true
 
   var body: some View {
     List {
-      Section("Move \(source.components(separatedBy: "/").last ?? source)") {
+      Section {
+        LabeledContent("Project", value: project)
+        LabeledContent("Move", value: source)
+      }
+      Section("Destination") {
         ForEach(folders, id: \.self) { child in
           NavigationLink(value: child) {
             Label(child.components(separatedBy: "/").last ?? child, systemImage: "folder")

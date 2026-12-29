@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 import WorkspaceKit
 
 /// The library owns its category, query and scroll position across pushes. Web commands expire on departure.
@@ -8,7 +9,7 @@ final class Projects: UIViewController, UISearchBarDelegate {
     case project(LibraryPage.Row)
     case file(LibraryPage.Row, String)
     case message(String)
-    case more, create, retry, openProjects
+    case more, create, retry, openProjects, importFiles
     case copyComment(String)
   }
 
@@ -40,6 +41,7 @@ final class Projects: UIViewController, UISearchBarDelegate {
   private var searching = false
   private var query: String { searching ? search.text ?? "" : "" }
   private var inFiles: Bool { searching && scopes.selectedSegmentIndex == 1 }
+  var importScope: UUID?
   private var pendingOffset: Int?
   private var unfilteredPosition: CGFloat?
 
@@ -384,6 +386,26 @@ final class Projects: UIViewController, UISearchBarDelegate {
         })
       }
     }
+    if page.snapshot != nil && page.kind == .account {
+      actions.append(UIAction(title: "Import files", image: UIImage(systemName: "square.and.arrow.down")) { [weak self] _ in
+        self?.chooseFiles()
+      })
+      if page.deleted > 0 {
+        actions.append(UIAction(title: "Deleted projects (\(page.deleted))", image: UIImage(systemName: "trash")) { [weak self] _ in
+          self?.navigation?.manage()
+        })
+      }
+      actions.append(UIAction(title: "Sign out", image: UIImage(systemName: "rectangle.portrait.and.arrow.right"),
+        attributes: .destructive) { [weak self] _ in
+        guard let self, self.page?.scope == page.scope else { return }
+        let alert = UIAlertController(title: "Sign out?", message: page.email, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Sign out", style: .destructive) { [weak self] _ in
+          if self?.page?.scope == page.scope { self?.perform(["action": "sign-out"]) }
+        })
+        present(alert, animated: true)
+      })
+    }
     if let newWindow = navigation?.newWindowAction { actions.append(newWindow) }
     if workspace.display != nil {
       actions.append(UIAction(title: "Display & Reading", image: UIImage(systemName: "textformat.size")) { [weak self] _ in
@@ -439,6 +461,32 @@ final class Projects: UIViewController, UISearchBarDelegate {
       }
     )
     (presentedViewController ?? self).present(alert, animated: true)
+  }
+
+  func startImport(_ urls: [URL], scope: UUID) {
+    guard page?.scope == scope, request == nil else { return }
+    request = Task { [weak self, workspace] in
+      defer { if !Task.isCancelled { self?.request = nil } }
+      do {
+        let files = try await ProjectImport.read(urls)
+        guard self?.page?.scope == scope, !Task.isCancelled else { return }
+        _ = try await workspace.command("library", scope: scope, ["action": "import-files", "files": files])
+      }
+      catch {
+        if !Task.isCancelled && self?.page?.scope == scope {
+          self?.navigation?.showProblem(error.localizedDescription, title: "Import stopped")
+        }
+      }
+    }
+  }
+
+  private func chooseFiles() {
+    guard let page, request == nil else { return }
+    importScope = page.scope
+    let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.data], asCopy: true)
+    picker.allowsMultipleSelection = true
+    picker.delegate = self
+    present(picker, animated: true)
   }
 
   private func perform(_ input: [String: Any]) {
@@ -521,7 +569,10 @@ final class Projects: UIViewController, UISearchBarDelegate {
       var items = sorted.map(Item.project)
       if page.snapshot == nil, failure == nil, rows.count < page.total { items.append(.more) }
       if items.isEmpty, page.loaded, page.error == nil {
-        items.append(rows.isEmpty && !searching && category == nil ? .create : .message("No matching projects"))
+        if rows.isEmpty && !searching && category == nil {
+          items = page.snapshot == nil ? [.create] : [.create, .importFiles]
+        }
+        else { items.append(.message("No matching projects")) }
       }
       let count = category == nil ? page.total : projects.count
       let name = category == nil ? "Projects  \(count)" : "\(count) \(count == 1 ? "project" : "projects")"
@@ -600,6 +651,7 @@ extension Projects: UITableViewDataSource, UITableViewDelegate {
       label = "New project"
       image = "square.and.pencil"
       detail = "Group notes, diagrams and drawings in a project."
+    case .importFiles: label = "Import files"; image = "square.and.arrow.down"; detail = "Start a project from text files, notes or drawings."
     case .retry: label = "Try again"; image = "arrow.clockwise"
     case .openProjects: label = "Open Projects"; image = "folder"
     case .copyComment: label = "Copy unfinished comment"; image = "doc.on.doc"
@@ -686,6 +738,7 @@ extension Projects: UITableViewDataSource, UITableViewDelegate {
       tableView.cellForRow(at: indexPath)?.accessoryType = .checkmark
       UIAccessibility.post(notification: .announcement, argument: "Comment copied")
     case .create: prompt(create: true)
+    case .importFiles: chooseFiles()
     case .message, .more: break
     }
   }

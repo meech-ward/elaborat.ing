@@ -11,6 +11,23 @@ async function setup() {
   return { a, id: project.id, store: a.files(project.id) }
 }
 
+test("an embedded diagram keeps its draft and refuses stale edits from another window", async () => {
+  const { store } = await setup()
+  await store.write("flow.d2", "a -> b", null)
+  const original = await store.read("flow.d2")
+  await store.keepDiagramDraft(original, "b -> c")
+  const changed = await store.read("flow.d2")
+  expect(changed.content).toBe("b -> c")
+  expect(changed.savedContent).toBe(original.content)
+  await expect(store.keepDiagramDraft(original, "stale")).rejects.toThrow("changed")
+  expect((await store.read("flow.d2")).content).toBe("b -> c")
+  await store.keepDiagramDraft(changed, original.content)
+  expect((await store.read("flow.d2")).draft).toBe(false)
+  await store.write("flow.d2", "new", original.revision)
+  await expect(store.keepDiagramDraft(original, "stale")).rejects.toThrow("changed")
+  expect((await store.read("flow.d2")).content).toBe("new")
+})
+
 test("a save is checked against the revision it was based on", async () => {
   const { a, id, store } = await setup()
   const first = await store.write("a.md", "one", null)

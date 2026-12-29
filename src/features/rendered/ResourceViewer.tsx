@@ -1,9 +1,9 @@
 /**
- * Reading-only resource viewer content (parent side).
+ * Resource viewer content (parent side).
  *
  * Rendered inside the parent's Base UI Dialog popup, so the overlay fills
- * the workbench instead of the isolated preview frame. Props are path plus
- * the parent-generated SVG only: no API, editor, or save access, and the
+ * the workbench instead of the isolated preview frame. A scoped callback can
+ * keep a D2 draft on a writable project. No source enters the preview. The
  * SVG is shown through a Blob-backed `img`, never inserted as parent DOM.
  */
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
@@ -13,7 +13,7 @@ import { darkPicture } from "@/features/drawings/presentation.ts";
 import { useAppearance } from "../appearance";
 import { DialogClose, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { Maximize, Maximize2, Minimize2, MoreHorizontal, Minus, Plus, MoveHorizontal, X } from "lucide-react";
+import { Pencil, Check, Maximize, Maximize2, Minimize2, MoreHorizontal, Minus, Plus, MoveHorizontal, X } from "lucide-react";
 import {
   fitView,
   fitWidthView,
@@ -28,12 +28,38 @@ function kindForPath(path: string): "Drawing" | "Diagram" {
   return path.endsWith(".d2") ? "Diagram" : "Drawing";
 }
 
-export function ResourceViewer(props: { path: string; svg: string; onClose: () => void }): React.ReactNode {
-  const { path, svg, onClose } = props;
+export type DiagramEdit = { text: string; finish(content: string): Promise<string> }
+
+export function ResourceViewer(props: { path: string; svg: string; onClose: () => void; editDiagram?: () => Promise<DiagramEdit> }): React.ReactNode {
+  const { path, onClose, editDiagram } = props;
+  const [draft, setDraft] = useState<DiagramEdit | null>(null)
+  const [source, setSource] = useState("")
+  const [preview, setPreview] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [problem, setProblem] = useState("")
+  const svg = preview ?? props.svg
+  async function edit() {
+    if (busy || !editDiagram) return
+    setBusy(true)
+    setProblem("")
+    try {
+      if (draft) {
+        if (source !== draft.text) setPreview(await draft.finish(source))
+        setDraft(null)
+      } else {
+        const current = await editDiagram()
+        setDraft(current)
+        setSource(current.text)
+      }
+    } catch (error) {
+      setProblem(error instanceof Error ? error.message : String(error))
+    } finally { setBusy(false) }
+  }
   const [focus, setFocus] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const { style: geometryStyle } = useWorkbenchGeometry();
   const back = useEffectEvent(() => {
+    if (draft) { if (!busy) void edit(); return }
     if (menuOpen) setMenuOpen(false);
     else if (focus) setFocus(false);
     else onClose();
@@ -53,7 +79,8 @@ export function ResourceViewer(props: { path: string; svg: string; onClose: () =
   const widthView = fitWidthView(size.width, size.height, size.aspect);
   // Bound zoom relative to reading width, not a tiny whole-drawing fit.
   const maximumScale = widthView.scale * MAX_VIEW_SCALE;
-  const view = manualView ?? widthView;
+  const opening = document.documentElement.dataset.nativeCanvas === "1" ? fitView() : widthView
+  const view = manualView ?? opening;
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const imageRef = useRef<HTMLImageElement | null>(null);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
@@ -102,7 +129,7 @@ export function ResourceViewer(props: { path: string; svg: string; onClose: () =
       const deltaUnit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.clientHeight : 1;
       if (!event.ctrlKey && !event.metaKey) {
         setManualView((current) => {
-          const base = current ?? widthView;
+          const base = current ?? opening;
           return { ...base, x: base.x - event.deltaX * deltaUnit, y: base.y - event.deltaY * deltaUnit };
         });
         return;
@@ -110,7 +137,7 @@ export function ResourceViewer(props: { path: string; svg: string; onClose: () =
       const box = viewport.getBoundingClientRect();
       const anchor = { x: event.clientX - box.x - box.width / 2, y: event.clientY - box.y - box.height / 2 };
       setManualView((current) => {
-        const base = current ?? widthView;
+        const base = current ?? opening;
         return scaleViewAt(base, base.scale * Math.exp(-event.deltaY * deltaUnit * 0.01), anchor, anchor, maximumScale);
       });
     };
@@ -118,11 +145,11 @@ export function ResourceViewer(props: { path: string; svg: string; onClose: () =
     // canvas panning and modifier-wheel zoom, not document scrolling/zoom.
     viewport.addEventListener("wheel", onWheel, { passive: false });
     return () => viewport.removeEventListener("wheel", onWheel);
-  }, [widthView, maximumScale]);
+  }, [opening, maximumScale]);
 
   const zoom = (direction: "in" | "out") =>
     setManualView((current) => {
-      const base = current ?? widthView;
+      const base = current ?? opening;
       return scaleViewAt(base, stepViewScale(base.scale, direction, maximumScale), { x: 0, y: 0 }, { x: 0, y: 0 }, maximumScale);
     });
   const fit = () => {
@@ -163,7 +190,7 @@ export function ResourceViewer(props: { path: string; svg: string; onClose: () =
         const from = { x: before.x - cx, y: before.y - cy };
         const to = { x: mid.x - cx, y: mid.y - cy };
         setManualView((current) => {
-          const base = current ?? widthView;
+          const base = current ?? opening;
           return scaleViewAt(base, base.scale * (distance / before.distance), from, to, maximumScale);
         });
       }
@@ -172,7 +199,7 @@ export function ResourceViewer(props: { path: string; svg: string; onClose: () =
     pinch.current = null;
     // Single-pointer drag pans the zoomed image.
     setManualView((current) => {
-      const base = current ?? widthView;
+      const base = current ?? opening;
       return { ...base, x: base.x + next.x - prev.x, y: base.y + next.y - prev.y };
     });
   };
@@ -189,9 +216,9 @@ export function ResourceViewer(props: { path: string; svg: string; onClose: () =
     if (key === '+' || key === '=') zoom('in');
     else if (key === '-') zoom('out');
     else if (key === '0' || key === 'f') fit();
-    else if (key === 'w') setManualView(null);
+    else if (key === 'w') setManualView(widthView);
     else setManualView(current => {
-      const base = current ?? widthView;
+      const base = current ?? opening;
       return { ...base, x: base.x + (key === 'ArrowLeft' ? 80 : key === 'ArrowRight' ? -80 : 0), y: base.y + (key === 'ArrowUp' ? 80 : key === 'ArrowDown' ? -80 : 0) };
     });
   };
@@ -201,17 +228,30 @@ export function ResourceViewer(props: { path: string; svg: string; onClose: () =
   return (
     <div className="rv-surface" data-focus={focus} style={geometryStyle}
       onKeyDownCapture={event => { if (event.key === "Escape" && focus) { event.preventDefault(); event.stopPropagation(); setFocus(false); } }}>
-      <header className="rv-header">
+      {draft && <div className="rv-editor" onKeyDown={event => {
+        if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); void edit() }
+      }}>
+        <div className="rv-edit-heading">
+          <Button variant="ghost" disabled={busy} onClick={() => { setDraft(null); setProblem("") }}>Cancel</Button>
+          <strong>{path}</strong>
+          <Button size="icon" variant="ghost" aria-label="Keep diagram draft" disabled={busy || !editDiagram} onClick={edit}><Check /></Button>
+        </div>
+        <textarea aria-label="Diagram source" value={source} readOnly={busy} autoCorrect="off" autoCapitalize="off" spellCheck={false}
+          onChange={event => setSource(event.target.value)} />
+        <p role="status">{problem || (busy ? "Rendering…" : "Done keeps a draft on this device.")}</p>
+      </div>}
+      {!draft && !focus && problem && <div className="rv-problem" role="alert">{problem}</div>}
+      <header className="rv-header" inert={Boolean(draft) || undefined}>
       <DialogTitle className="sr-only" title={path}>
         {kind}: {path}
       </DialogTitle>
       <DialogDescription className="sr-only">
-        Read-only drawing. Drag or scroll to pan; pinch or Ctrl/Command-scroll to zoom.
+        Drag or scroll to pan; pinch or Ctrl/Command-scroll to zoom.
         Use plus/minus, arrow keys, 0 to fit, or W to fit width when the canvas is focused. Escape closes.
       </DialogDescription>
       <ActionMenu open={menuOpen} onOpenChange={setMenuOpen}
-        heading={<div>{path}<div className="font-normal">Read only</div></div>}
-        entries={[{ label: "Fit entire drawing", onSelect: fit }, { label: "Fit width", onSelect: () => setManualView(null) }]}
+        heading={<div>{path}<div className="font-normal">{editDiagram ? preview ? "Local draft" : "Diagram" : "Read only"}</div></div>}
+        entries={[{ label: "Fit entire drawing", onSelect: fit }, { label: "Fit width", onSelect: () => setManualView(widthView) }]}
         trigger={<RoundIconButton label="Viewer actions"><MoreHorizontal /></RoundIconButton>} />
       <DialogClose render={<Button variant="ghost" className="rv-control" size="icon" aria-label="Close" title="Close (Esc)" />}><X /></DialogClose>
       </header>
@@ -239,14 +279,15 @@ export function ResourceViewer(props: { path: string; svg: string; onClose: () =
           }}
         />
       </div>
-      <div className="rv-footer">
+      <div className="rv-footer" inert={Boolean(draft) || undefined}>
         <div className="rv-controls" role="group" aria-label={`${kind} viewer controls`}>
+          {editDiagram && <Button variant="ghost" size="icon" className="rv-control" disabled={busy} aria-label="Edit diagram" onClick={edit}><Pencil /></Button>}
           <Button variant="ghost" size="icon" className="rv-control" onClick={() => zoom('out')} aria-label="Zoom out" title="Zoom out (−)"><Minus /></Button>
           <span className="rv-scale" role="status" aria-label={`Zoom ${percent} percent`} title="Zoom relative to Fit">{percent}%</span>
           <Button variant="ghost" size="icon" className="rv-control" onClick={() => zoom('in')} aria-label="Zoom in" title="Zoom in (+)"><Plus /></Button>
           <span className="rv-divider" aria-hidden="true" />
           <Button variant="ghost" size="icon" className="rv-control" onClick={fit} aria-label="Fit" title="Fit entire drawing (0)"><Maximize /></Button>
-          <Button variant="ghost" size="icon" className="rv-control" onClick={() => setManualView(null)} aria-label="Fit width" title="Fit width (W)"><MoveHorizontal /></Button>
+          <Button variant="ghost" size="icon" className="rv-control" onClick={() => setManualView(widthView)} aria-label="Fit width" title="Fit width (W)"><MoveHorizontal /></Button>
         </div>
         <RoundIconButton className="rv-focus" label={focus ? "Exit full screen" : "Full screen"} onClick={() => setFocus(value => !value)}>
           {focus ? <Minimize2 /> : <Maximize2 />}

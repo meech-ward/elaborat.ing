@@ -15,7 +15,10 @@ const fields = { scope: z.uuid(), id: z.uuid() }
 const commandSchema: z.ZodMiniType<LibraryCommand> = z.union([
   z.object({ ...fields, action: z.literal("check-access"), projectId: z.uuid() }),
   z.object({ ...fields, action: z.literal("accept"), projectId: z.uuid(), role: z.enum(["viewer", "commenter", "editor"]) }),
-  z.object({ ...fields, action: z.enum(["import-local", "cancel-find"]) }),
+  z.object({ ...fields, action: z.enum(["import-local", "cancel-find", "sign-out"]) }),
+  z.object({ ...fields, action: z.literal("import-files"), files: z.array(z.object({
+    path: z.string().check(z.minLength(1), z.maxLength(255)), content: z.string().check(z.maxLength(2 * 1024 * 1024)),
+  })).check(z.minLength(1), z.maxLength(500)) }),
   z.object({ ...fields, action: z.literal("read"), offset: z.int().check(z.nonnegative()), snapshot: z.uuid() }),
   z.object({ ...fields, action: z.literal("find"), query: z.string().check(z.maxLength(200)) }),
   z.object({ ...fields, action: z.literal("authenticate"), method: z.enum(["passkey", "google", "github", "email", "code"]),
@@ -115,6 +118,19 @@ export function installLibraryHome(host: EventTarget, currentHome: () => Library
     }
     if (native && data.action === "cancel-find") {
       finding?.abort()
+      return { ok: true }
+    }
+    if (native && home.account && data.action === "sign-out") {
+      const { signOut } = await import("../auth/useAuth")
+      if (!current()) return { ok: false, error: "This account changed." }
+      await signOut()
+      return { ok: true }
+    }
+    if (native && home.account && data.action === "import-files") {
+      const { importTextFiles } = await import("./appleLibrary")
+      if (!current()) return { ok: false, error: "This account changed." }
+      const id = await importTextFiles(home.account, data.files)
+      if (current()) await home.open(id)
       return { ok: true }
     }
     if (native && data.action === "check-access") {
