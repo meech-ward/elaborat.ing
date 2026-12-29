@@ -601,6 +601,7 @@ export const parentMessageSchema = z.union([
     session: z.string().check(z.minLength(8)),
     preferences: readingPreferencesSchema,
     bottomInset: z.optional(whole.check(z.maximum(256))),
+    phone: z.optional(z.enum(["reading", "focus"])),
   }),
   z.object({
     kind: z.literal("authoring-paths"),
@@ -905,6 +906,7 @@ export const childMessageSchema = z.discriminatedUnion("kind", [
     kind: z.literal("activity"),
     session: z.string().check(z.minLength(1)),
     press: z.optional(z.literal(true)),
+    reading: z.optional(z.enum(["down", "up", "edit"])),
   }),
   // The note needs a part of the frame's own code that loads on first use
   // (src/preview/frameModules.ts): charts, or code highlighting.

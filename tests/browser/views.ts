@@ -8,6 +8,11 @@ import { expect, type Page } from "@playwright/test"
 export async function showView(page: Page, name: string) {
   const more = page.locator('[data-slot="phone-header"]:visible').getByRole("button", { name: "File actions" })
   const button = page.getByRole("button", { name, exact: true })
+  // Reveal compact navigation at the current passage, without a scroll.
+  if (await page.locator(".wb-app[data-reading-down]").count()) {
+    await page.keyboard.press("Escape")
+    await expect(more).toBeVisible()
+  }
   // Wait for either header before choosing: isVisible() does not wait.
   await expect(more.or(button).first()).toBeVisible()
   if (await more.isVisible()) {

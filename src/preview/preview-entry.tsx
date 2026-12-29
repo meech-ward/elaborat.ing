@@ -333,6 +333,23 @@ window.addEventListener("keydown", (event) => {
 // The person's use of the note (a key, a press, the wheel) is passed up, at
 // most twice a second: the page around the frame cannot see input in it,
 // and in a chat's panel it does not open the agent's next file meanwhile.
+let previousTop = 0;
+function readingActivity(reading: "down" | "up" | "edit") {
+  if (activeSession && document.documentElement.dataset.phone)
+    postToParent({ kind: "activity", session: activeSession, reading });
+}
+window.addEventListener("scroll", () => {
+  const top = Math.max(0, window.scrollY);
+  if (top > 0 && Math.abs(top - previousTop) < 8) return;
+  readingActivity(top > 64 && top > previousTop ? "down" : "up");
+  previousTop = top;
+}, { passive: true });
+document.addEventListener("beforeinput", () => readingActivity("edit"), true);
+document.addEventListener("focusin", event => {
+  if (event.target instanceof HTMLElement && (event.target.isContentEditable || event.target.matches("input,textarea")))
+    readingActivity("edit");
+});
+
 const ACTIVITY_MS = 500;
 let reportedActivity = -Infinity;
 for (const type of ["keydown", "pointerdown", "wheel", "touchstart"]) {
@@ -1388,6 +1405,8 @@ function onParentMessage(event: MessageEvent): void {
       readingStyle(message.preferences),
     ))
       document.documentElement.style.setProperty(property, value);
+    if (message.phone) document.documentElement.dataset.phone = message.phone;
+    else delete document.documentElement.dataset.phone;
     const { wideMedia, wideTables, wideCode = false, fullHeightDrawings = false } = message.preferences;
     for (const [name, on] of Object.entries({ wideMedia, wideTables, wideCode, fullHeightDrawings }))
       document.documentElement.dataset[name] = String(on);

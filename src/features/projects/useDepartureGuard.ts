@@ -55,6 +55,8 @@ export function useDepartureGuard(projectId: string, opened: boolean) {
       router.history.block({
         enableBeforeUnload: false,
         blockerFn: async ({ nextLocation, action }) => {
+          // Consume Back in compact Focus without pushing a synthetic entry.
+          if (action === "BACK" && !window.dispatchEvent(new Event("elaborating:back-from-focus", { cancelable: true }))) return true
           const request = ++routeRequest.current
           const next = parseProjectLocation(nextLocation.href)
           if (next.kind === "project" && next.projectId === projectId) return false
