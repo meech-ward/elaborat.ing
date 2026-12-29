@@ -177,15 +177,20 @@ function carried(at: number, before: string, now: string): number {
   return at <= same ? at : Math.max(same, now.length - (before.length - at));
 }
 
-/** Give the keyboard to what is at `place` in `scope` now, if it is there, with the caret at the text's `end`, or where it was. */
-function focusPlace(place: Place, scope: Element, end: boolean): boolean {
+/** What is at `place` in `scope` now, if it is there: a field that was open is opened again. */
+function elementAt(place: Place, scope: Element): HTMLElement | null {
   const there = () => {
     const same = all(scope, place.kind), element = same[Math.min(place.index, same.length - 1)] as HTMLElement | undefined;
-    return element && (place.kind === TEXT || place.kind === CODE || nameOf(element) === place.name) ? element : undefined;
+    return element && (place.kind === TEXT || place.kind === CODE || nameOf(element) === place.name) ? element : null;
   };
-  const closed = place.kind === FIELD && place.open ? there() : undefined;
+  const closed = place.kind === FIELD && place.open ? there() : null;
   if (closed instanceof HTMLButtonElement) flushSync(() => closed.click());
-  const element = there();
+  return there();
+}
+
+/** Give the keyboard to what is at `place` in `scope` now, if it is there, with the caret at the text's `end`, or where it was. */
+function focusPlace(place: Place, scope: Element, end: boolean): boolean {
+  const element = elementAt(place, scope);
   if (!element) return false;
   element.focus({ preventScroll: true });
   if (element instanceof HTMLButtonElement || place.kind === CONTROL) return true;
@@ -237,5 +242,17 @@ export function holdKeyboard(): () => void {
   return () => {
     const scope = place && (!document.activeElement || document.activeElement === document.body) ? scopeOf(place) : null;
     if (place && scope) focusPlace(place, scope, false);
+  };
+}
+
+/** Finds `element`, a text or a control in one of the note's objects, on the page as it is then: once the object is made anew, another is in its place. */
+export function samePlace(element: HTMLElement): () => HTMLElement | null {
+  const place = placeOf(element);
+  const controls = () => (place && scopeOf(place)?.querySelectorAll(CONTROL).length) ?? 0, before = controls();
+  return () => {
+    if (element.isConnected) return element;
+    const scope = place && scopeOf(place);
+    // Among more or fewer controls than there were, it cannot be told which one it is.
+    return scope && (place.kind !== CONTROL || controls() === before) ? elementAt(place, scope) : null;
   };
 }

@@ -244,3 +244,9 @@ export const COMPONENT_CATALOG: readonly ComponentDefinition[] = [
 export function getComponentDefinition(name: string, catalog = COMPONENT_CATALOG): ComponentDefinition | undefined {
   return catalog.find((entry) => entry.name === name);
 }
+
+/** Whether a block of a note runs code that is not the app's: an expression, a handler, or a component that the note makes or brings in. Code that is only shown does not count. */
+export function runsOwnCode(source: string): boolean {
+  const run = source.replace(/(`+)[^]*?\1/g, '');
+  return run.startsWith('{') || /\son[A-Z]\w*=/.test(run) || [...run.matchAll(/<([A-Z]\w*)/g)].some(([, name]) => !getComponentDefinition(name));
+}

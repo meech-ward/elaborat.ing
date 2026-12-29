@@ -25,7 +25,8 @@ export const LOCAL_ACCOUNT: ProjectAccount = { userId: LOCAL_PARTITION, email: n
 export type AccountResult =
   | { kind: "loading" }
   | { kind: "unconfigured" }
-  | { kind: "signed-out" }
+  /** `problem`: why it cannot be told whether someone is signed in. */
+  | { kind: "signed-out"; problem?: string }
   | { kind: "account"; account: ProjectAccount }
 
 export function useProjectAccount(): AccountResult {
@@ -37,10 +38,11 @@ export function useProjectAccount(): AccountResult {
   // that too: the connection can be there while the service is not.
   useEffect(() => {
     if (auth.status !== "error") return
-    window.addEventListener("online", retryAuth)
-    const enough = clientLoaded() ? keepAsking(retryAuth, 60_000) : null
+    const again = () => retryAuth()
+    window.addEventListener("online", again)
+    const enough = clientLoaded() ? keepAsking(again, 60_000) : null
     return () => {
-      window.removeEventListener("online", retryAuth)
+      window.removeEventListener("online", again)
       enough?.()
     }
   }, [auth.status])
@@ -55,7 +57,7 @@ export function useProjectAccount(): AccountResult {
       return { kind: "account", account: { userId: remembered.userId, email: remembered.email, online: false } }
     }
   }
-  return { kind: "signed-out" }
+  return { kind: "signed-out", problem: auth.status === "error" ? auth.message : undefined }
 }
 
 let database: IndexedProjectDatabase | null = null

@@ -942,6 +942,13 @@ matters.
   bold writes the space as a reference (`*&#32;two*`), which holds it exactly;
   `*two*` would read better, but the editor would then take a document
   without the space.
+- In a note's Rendered view, a word typed with a space first over the first
+  word of a line leaves spaces at the start of that line in Source, and more
+  each time (`  Plan beta`). Markdown drops them, so only Source shows them.
+  Take them out with the edit.
+- In a note's Rendered view, letters typed where undo left a line without its
+  first word run into the word after it (`Planbeta`): the frame remembers the
+  space between them (`Dropped`) only until the note comes whole again.
 - In a note's Rendered view, a request to view or edit a drawing or diagram
   that the app refuses (made as the note changes, or for a path the note does
   not hold) still reaches the error banner in the check's own words, such as
@@ -983,9 +990,35 @@ matters.
 - In a note's Rendered view a table cannot be dragged by the words in its cells,
   which take the press for their own text, selected or not. Select it from the text
   beside it with an arrow key, and drag it by the space in a cell, or cut and paste it.
+- In a note's Rendered view, a click on the name before a component's field, such
+  as `initial`, selects the component in Chromium, and what is typed next goes on a
+  line after it. In Firefox the field gets the keyboard, as it should in both.
+- In Firefox, a click right above or left of a component in a list item or a quote
+  puts the caret in the component, where no text can go, and what is typed next is
+  lost. Beside one that is a block of the note it opens a line or selects it
+  (`blankClick.ts`).
+- In Firefox, a click on the words of a cell or a component that is selected, as the
+  first block of a note is when the note opens, puts the caret at the start of those
+  words. The browser places none inside something that can be dragged, which a
+  selected object can (`draggable`).
+- A callout's list of tones that is opened right after typing in the callout's
+  title closes again at once in Chromium, as the callout is made anew with the
+  title. A second click opens it. A page in a frame may not open the list itself.
 - Code, and text in a component, that is changed in the Rendered view of a note
   with Windows line ends gets plain ones, so the note has both kinds. The frame
   compares that text with the source letter by letter (`sourceDrafts.ts`).
+- In a note's Rendered view, all the words of a paragraph beside another one in a
+  quote, or under a list item's first line, cannot be dragged away: the empty line
+  they would leave has no Markdown there. A picture alone in such a paragraph can
+  (`drop` in `src/preview/fluidEditor.ts`).
+- Something to pull in a component that a note makes, such as a knob, works until
+  the component is selected, and a click on it selects it. Then the whole component
+  is dragged.
+- In a note's Rendered view, the press that sends a number just typed in a
+  component's field does not drag the component too, as it is made anew under the
+  pointer. Nor does one on an object right under a line break that waits for text
+  (Shift+Enter), in Chromium: the line goes, and the object moves up. The next
+  press drags it.
 - Tab on an item of a quoted list rewrites the marker of quote lines it does not
   change when they are not written as `> `: `> ` alone becomes `>`, and `>- one`
   becomes `> - one`. In a note's Rendered view (`fluidProjection.ts`).

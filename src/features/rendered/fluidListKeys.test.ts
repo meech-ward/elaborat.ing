@@ -13,9 +13,12 @@ import {
   hardBreak,
   leftBreak,
   liftItem,
+  lineBreakEnter,
   listItemBackspace,
   listItemDelete,
   listsJoined,
+  nestedStartEnter,
+  quoteStartEnter,
   removeEmptyLine,
   toggleTask,
   trailingBreak,
@@ -528,6 +531,27 @@ for (const format of ["md", "mdx"] satisfies DocumentFormat[])
       expect(made.caret.parentOffset).toBe(offset);
     }
   });
+
+test("Enter after spaces typed first on a line is Enter at the line's start", async () => {
+  const split = chainCommands(splitListItem(fluidSchema.nodes.list_item), baseKeymap.Enter);
+  const enter = enterOver(chainCommands(quoteStartEnter, nestedStartEnter, lineBreakEnter(split), split));
+  const pressed = (state: EditorState) => {
+    let made: Transaction | undefined;
+    expect(enter(state, (tr) => (made = tr))).toBe(true);
+    return made!;
+  };
+  for (const note of ["Alpha beta\n", "One\nAlpha beta\n", "- top\n\n  Alpha beta\n- other\n", "- Alpha beta\n", "> Alpha beta\n", "> One\n>\n> Alpha beta\n"])
+    for (const spaces of [" ", "   "]) {
+      const { state } = await at(note, "Alpha", 0);
+      const start = pressed(state), made = pressed(state.apply(state.tr.insertText(spaces)));
+      expect(made.doc.eq(start.doc), note).toBe(true);
+      expect(made.selection.head).toBe(start.selection.head);
+      expect(made.steps.length).toBe(1);
+    }
+  // Code has the spaces it starts with.
+  const { state } = await at("`Alpha` beta\n", "Alpha", 0);
+  expect(pressed(state.apply(state.tr.insert(1, fluidSchema.text(" ", [fluidSchema.marks.code.create()])))).doc.firstChild!.textContent).toBe(" ");
+});
 
 test("Backspace at a quote in an item takes its text out as a paragraph of its own", async () => {
   for (const format of ["md", "mdx"] satisfies DocumentFormat[]) {
