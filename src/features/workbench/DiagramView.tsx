@@ -906,6 +906,7 @@ export function DiagramView({
       </div>
       <div hidden={view === "source"} className="wb-native-stage" data-canvas-stage="" ref={stageRef}>
         <DrawingCanvas
+          diagram
           scene={scene}
           onChange={changeCanvas}
           theme={theme}

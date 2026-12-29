@@ -77,6 +77,7 @@ export function CanvasControls({
   areaRef,
   size,
   viewOnly,
+  diagram,
   comment = null,
   sound = null,
 }: {
@@ -86,6 +87,7 @@ export function CanvasControls({
   areaRef: RefObject<HTMLDivElement | null>;
   size: IslandSize;
   viewOnly: boolean;
+  diagram?: boolean;
   /** Comment on the one selected element, first in More tools; null where comments cannot be written. */
   comment?: { shortcut: { label: string; aria: string }; onComment: () => void } | null;
   /** The pencil sound of elements being sketched in, and turning it on or off. */
@@ -106,7 +108,8 @@ export function CanvasControls({
     observer.observe(area);
     return () => observer.disconnect();
   }, [areaRef, size, viewOnly]);
-  const shown = size === "default" && fit !== null ? islandTools.default.slice(0, fit) : islandTools[size];
+  const shown = diagram ? [canvasTools.hand, canvasTools.select]
+    : size === "default" && fit !== null ? islandTools.default.slice(0, fit) : islandTools[size];
   // Read here, not when this module loads: the design system's style guide
   // imports this feature, so its exports can still be loading then.
   const more = (Object.values(canvasTools) as CanvasTool[]).filter((tool) => !shown.includes(tool));
@@ -164,7 +167,11 @@ export function CanvasControls({
       },
     },
     // A desktop has it in the zoom island.
-    ...(size === "touch" ? [{ label: "Fit drawing", group: "fit", onSelect: commands.fit }] : []),
+    ...(size === "touch" ? [
+      { label: "Fit drawing", group: "fit", onSelect: commands.fit },
+      { label: "Zoom in", group: "fit", disabled: ui.zoom >= MAX_ZOOM, onSelect: () => commands.zoomTo(ui.zoom + ZOOM_STEP) },
+      { label: "Zoom out", group: "fit", disabled: ui.zoom <= MIN_ZOOM, onSelect: () => commands.zoomTo(ui.zoom - ZOOM_STEP) },
+    ] : []),
     {
       label: "Library",
       group: "library",
@@ -177,7 +184,10 @@ export function CanvasControls({
     { label: "Redo", shortcut: redoKey.label, keyShortcuts: redoKey.aria, group: "history", disabled: !history.redo, onSelect: commands.redo },
   ];
   // Phones have no keys to show.
-  const menu = size === "touch" ? entries.map((entry) => ({ ...entry, shortcut: undefined })) : entries;
+  const available = diagram ? entries.filter(entry =>
+    entry.group === "comment" || entry.group === "fit" || entry.group === "history"
+  ) : entries;
+  const menu = size === "touch" ? available.map((entry) => ({ ...entry, shortcut: undefined })) : available;
   const finalFocus = () => (after === "canvas" ? (commands.canvas() ?? true) : after !== "stay");
   const inMore = more.some((tool) => tool.id === current) || extraTools.some((tool) => tool.id === current);
   return (
@@ -196,7 +206,7 @@ export function CanvasControls({
               : "pointer-events-auto absolute top-4 left-1/2 -translate-x-1/2"
           }
         >
-          <ToolGroup value={current} onValueChange={pick} aria-label="Drawing tools">
+          <ToolGroup value={current} onValueChange={pick} aria-label={diagram ? "Diagram navigation" : "Drawing tools"}>
             {shown.map((tool) => (
               <ToolButton key={tool.id} tool={tool} />
             ))}

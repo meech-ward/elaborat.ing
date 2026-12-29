@@ -773,6 +773,9 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
       baselineRef.current = current;
       if (!loadedRef.current) {
         loadedRef.current = true;
+        // A first drag over a shape on a touch screen should pan. Never reset
+        // the chosen tool on a resize, focus change or incoming scene.
+        if (!viewOnly && matchMedia("(pointer: coarse)").matches) apiRef.current?.setActiveTool({ type: "hand" });
         placeScene();
         watchArea();
         onShownRef.current?.();
@@ -996,6 +999,7 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
             commands={commands}
             areaRef={areaRef}
             size={compact ? 'touch' : 'default'}
+            diagram={props.diagram}
             viewOnly={viewOnly ?? false}
             comment={canComment && comments ? { shortcut: comments.shortcut, onComment: commentOnSelected } : null}
             sound={{ store: sketchSound, onToggle: toggleSound }}
