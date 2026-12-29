@@ -143,7 +143,7 @@ export function FileHeader({
         status={fillsScreen ? status : undefined}
         // The phone header stays above the scrolling note. Keep viewport
         // resizing, but avoid a WebKit resize loop as menu items arrive.
-        contentProps={{ align: "end", "aria-label": "File actions", disableAnchorTracking: true }}
+        contentProps={{ align: "end", "aria-label": "File actions", positionMethod: "fixed", disableAnchorTracking: true }}
         trigger={
           <RoundIconButton label="File actions">
             <MoreHorizontal />
