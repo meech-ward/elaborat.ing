@@ -80,7 +80,7 @@ test("the note is deleted while two people type, and recovered", async ({ browse
   await sleep(3_000)
   const at = Date.now()
   say("Deleted, tries", await outside(note, (path, base_version) => ({ op: "delete", path, base_version })))
-  const deleted = await told([a, b], /This note was deleted/, at)
+  const deleted = await told([a, b], /This note was deleted, or you no longer have access to it/, at)
   say("9. Ann and Ben are told, after it was deleted", deleted)
   await typing
   await sleep(2_000)
@@ -139,6 +139,21 @@ test("the note is deleted while two people type, and recovered", async ({ browse
       break
     }
     await device.live(recovered)
+  }
+  // Anything that missed the deletion stays private until its author
+  // shares it. Verify that boundary before resuming the live typing check.
+  for (const device of [a, b]) {
+    const draft = device.page.locator('[data-live-notice="before"]')
+    if (!(await draft.isVisible())) continue
+    await expect(device.page.locator("[data-live-word]")).toHaveText("Private draft")
+    const mine = device === a ? anns : bens
+    const visible = await device.text()
+    const unsent = mine.words().filter(word => visible.includes(word) && !newest.content!.includes(word))
+    const shared = (await sharedText(recovered))!
+    for (const word of unsent) expect(shared).not.toContain(word)
+    await draft.getByRole("button", { name: "Save", exact: true }).click()
+    await expect(device.page.locator("[data-live-word]")).toHaveText("Live", { timeout: 30_000 })
+    await expect.poll(async () => wrong((await sharedText(recovered))!, unsent)).toEqual([])
   }
   await a.caretBehind("First paragraph.")
   await b.caretBehind("Second paragraph.")

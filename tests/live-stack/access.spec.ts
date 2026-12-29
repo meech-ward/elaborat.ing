@@ -175,7 +175,9 @@ test("a stranger who knows the ids gets nothing", async ({ browser }) => {
 
 for (const [what, role, notice] of [
   ["made a viewer", "viewer", /You cannot change this note any more/],
-  ["taken out of the project", null, /This note was deleted, or you no longer have access to it/],
+  // Removal is reported once by the project. A read-only source editor
+  // tooltip about a deleted file is not evidence of a project notification.
+  ["taken out of the project", null, /^You can no longer change this project\. Your work stays on this device\.$/],
 ] as const) {
   for (const view of ["Source", "Rendered"] as const) {
     test(`an editor who is ${what} while typing in ${view}`, async ({ browser }) => {
@@ -219,6 +221,8 @@ for (const [what, role, notice] of [
       expect(arrived).toEqual([])
       expect(wrong(text, anns.words())).toEqual([])
       expect(await told).not.toBe("never")
+      await expect(b.page.locator("[data-live-word]")).toHaveText("View only")
+      if (!role) await expect(b.page.locator("[data-live-notice]")).toHaveCount(0)
       expect((await versions(note)).at(-1)!.content).not.toContain(after.at(-1) ?? "no such word")
       expect([...a.errors, ...b.errors]).toEqual([])
       await Promise.all([a.close(), b.close()])

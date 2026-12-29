@@ -475,7 +475,19 @@ export function WorkspaceSession({
   // The suggestions on live text. While this person suggests, `proposal` is the
   // text in their editors, and the note goes on in `store` with everyone's writing.
   const liveReview = useLiveReview({ active, binding, client, fileId: binding?.fileId, format: snapshot.format, canDecide: !projectReadOnly, resume,
+    showUnsent: liveShown?.state === "no-access",
     canPropose: canPropose && liveShown?.state !== "no-access" && liveShown?.state !== "archived" });
+  // A role change can arrive mid-word. End the edit before the next keys
+  // would be published as a suggestion. A new press in the note starts one.
+  const sessionElement = useRef<HTMLDivElement>(null);
+  const wasCommenter = useRef(commenter);
+  useLayoutEffect(() => {
+    const focused = document.activeElement;
+    if (binding && active && commenter && !wasCommenter.current && focused instanceof HTMLElement && sessionElement.current?.contains(focused)) {
+      focused.blur();
+    }
+    wasCommenter.current = commenter;
+  }, [active, binding, commenter]);
   const proposal = liveReview?.proposal ?? null;
   const liveReviewOpen = liveReview?.open;
   if (resume && proposal) setResume(false);
@@ -2222,7 +2234,7 @@ export function WorkspaceSession({
         if (file) void importSuggestions(file);
       }}
     />}
-    <div className="wb-session">
+    <div ref={sessionElement} className="wb-session">
       {componentHash && <LazyComponentTargetNotice key={componentHash + ':' + openFile.baseRevision} hash={componentHash} revision={openFile.baseRevision ?? ''} api={renderedApi} />}
       <FileHeader
         path={initial.path}
