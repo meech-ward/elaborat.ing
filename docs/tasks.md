@@ -749,12 +749,73 @@ See the scope for exact evidence and remaining host-specific checks.
   job waits behind the import's (`docs/architecture.md`, Automatic embeddings).
   Edits could have a lane of their own: a mark in the queued message, which
   `process_file_passages` reads first (`pgmq.read` takes a condition).
+- The random edits in `liveStore.test.ts` fail with `LIVE_SEED=812236864`: a kept
+  place ends beside another character than the one it was put at. No text is lost
+  or doubled. Find out whether the place or the test's rule is wrong when a
+  character is taken out and brought back.
+- When two people take out the same letters of a live note before either hears of
+  the other, and both undo it, the letters come back twice: each Undo puts back its
+  own copy. Nothing is lost. The same test finds it with `LIVE_SEED=915364208`.
+  Decide whether the second Undo should see that they are back, or the test allow it.
+- File history and image downloads still use the browser's shared client
+  (`loadedClient`), not the one bound to an account (`accountClient`). They only
+  read, so no text goes out with them. Use the bound one there too.
+- The code of a component that a note imports comes from that file's last saved
+  version, up to about a minute and a half behind what someone types in it live.
+  Show it sooner only where the text is one that renders.
+- With the comments open in a window of 900 px, the tab line of a file that is not
+  live has no room left: "+1" for the open files lies over the view switch, and the
+  last button is cut off. A live note leaves out Share file and Focus there
+  (`live.css`), which the commands have too.
+- "What changed" in a live note cannot always say who took words out while the
+  note was closed. After 16 changes the server puts them into one document
+  (`append_live_note` clears `update_data`), and a Yjs document does not name who
+  deleted. The app then asks the versions, but people who wrote within the same ten
+  minutes share one. The list says "You or Ana", so a deletion of the person's own,
+  made on another device a moment before someone else typed, is still an entry. To
+  know it for certain, keep in `private.live_note_updates` which text each change
+  took out, as `[client id, clock, length]` (`changed()` in `_shared/liveNotes.ts`
+  has it as the transaction's delete set), and return it for each person with
+  `writers`. The app then has to keep the ids of the text it last showed. That
+  needs a migration.
+- Two saves made outside a live note, one after the other, are taken in as one
+  change of whoever saved last (`take_in_version`). "What changed" and the live
+  text name only that person for both.
+- Suggestions in a live note: words a suggestion takes out are struck through in
+  the panel only, not in the text, and Rendered has no marker beside a line with a
+  suggestion. An agent has no tool to suggest, and `suggestion_authors` cannot
+  name an agent, so a person's agent would show as that person.
+  In the ordinary review `decide_note_review` still lets an agent of an editor
+  accept, on purpose since that review was built; in a live note it refuses.
+  The person's name is on a mark's hover only, and in the panel for the keyboard
+  and screen readers.
+- The bar of a note's suggestions stands above the text, so the first suggestion
+  moves the text down by 88 px, and by 50 px for whoever only reads. The ordinary
+  review does the same. Room for it could be kept, or the page scrolled by as much.
+- A commenter in a note that nobody has written in lately gets the ordinary review
+  instead of the live one, and has to choose **Suggest changes** there.
+- A comment on a short word (a TODO, a table's "open") whose word was changed can
+  be on the same word in another line for whoever opens the note later: they have
+  only its stored quote. While the note is open it stays where it was. Have the app
+  store the comment's new place once someone's screen has followed it, or ask more
+  of the text around a short quote (`anchoring.ts` and its copy for the functions).
+- `select * from note_review_decisions` by suggestion id has no index: the app asks
+  it once for each suggestion it has no time for, at most 30 at a time, and after
+  each Accept and Decline. Measure it on a project with a long history.
 - The version history says that an agent made an edit only in a note that was
   edited live, and not which agent: readers cannot select `agent_client_id`, and
   `list_file_authors` names the agent of the current version only.
 - "Accepted suggestions" in the version history names who accepted them, not who
   wrote the words. `note_review_decisions` has the suggestions, and the review
   their authors, so a version could name both.
+- The version history shows the versions there were when it was opened, and the
+  newest ones after a Restore. While people type, versions they make meanwhile are
+  not in it until it is opened again. It could say that there are newer ones.
+- When the version history is closed while a version is still being restored in a
+  live note, and that is then refused, nothing says so.
+- "Agent changes" does not know that a change in a live note was undone already:
+  opened again, it offers Revert, which answers that the note does not have the
+  change any more.
 - On a phone the full UTC time in the version history puts what made a version on
   a second line. A shorter time in the list, with the full one inside, would fit.
 - "Wide drawings and diagrams" does not widen a project image on a line of its
@@ -1109,6 +1170,17 @@ matters.
   `supabase/functions/mcp-server/tools/componentSources.ts`); where those fit
   in the chat card, its preview says the next file is missing, not that the
   files pass 2 MiB.
+- Four browser tests fail now and then, for reasons of their own. In
+  `tests/browser/document-embeds.spec.ts`, "renaming an expanded child" can end
+  with `renamed.md.md`: the name is filled in while the dialog still adds the
+  extension. In `tests/mobile/source.spec.ts`, "native actions respect the
+  visible file" can ask what is open just before an opened dialog has closed the
+  file switcher and the native source editor (about 1 run in 50). In
+  `tests/browser/typing-errors.spec.ts`, "pressing Canvas" and "pressing Save"
+  can read what the click showed before the timer that notes it has run (about
+  1 run in 3). In `tests/browser/rendered-undo.spec.ts`, "undo and redo show the
+  place they changed" can find the page scrolled away again right after Undo
+  brought the place into view (about 1 run in 50). That one may be the app's.
 
 ## Done
 

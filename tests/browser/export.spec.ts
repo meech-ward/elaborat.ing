@@ -101,7 +101,24 @@ test("the projects home downloads a project from its card, even one not on this 
   expect(Object.keys(await unzipped(download))).toEqual(["a.md"])
 })
 
-test("unsaved changes are left out of a download unless they are included", async ({ page }) => {
+test("a download whose code did not load says so, and works when it is asked for again", async ({ page, appErrors }) => {
+  const problem = "Not downloaded: part of the app could not load. Check your connection and try again."
+  appErrors.expect(problem)
+  const server = new FakeProjectServer()
+  const id = await serverProject(server, "Notes", { "a.md": "# A\n" })
+  await fakeSupabase(page, { server })
+  await signedIn(page)
+  await openProject(page, id)
+  const code = (url: URL) => url.pathname.includes("/assets/DownloadProject-")
+  await page.route(code, (route) => route.abort())
+  await page.getByRole("button", { name: "Notes, project menu" }).click()
+  await page.getByRole("menu").getByRole("menuitem", { name: "Download project" }).click()
+  await expect(page.getByRole("alert").filter({ hasText: problem })).toBeVisible()
+  await page.unroute(code)
+  expect(Object.keys(await unzipped(await downloadFromProjectMenu(page, "Notes")))).toEqual(["a.md"])
+})
+
+test("unsaved changes are left out of a download unless they are included", { tag: "@ordinary-editor" }, async ({ page }) => {
   const server = new FakeProjectServer()
   const id = await serverProject(server, "Notes", { "a.md": "saved text" })
   await fakeSupabase(page, { server })

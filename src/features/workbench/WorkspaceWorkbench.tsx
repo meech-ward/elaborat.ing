@@ -1,5 +1,5 @@
 import { nativeChrome } from "./nativeChrome";
-import { FileStatusContext } from "./fileStatus";
+import { FileStatusContext, hasUnsaved } from "./fileStatus";
 import { documentConflict, nowAtWords, NO_ROOM, TYPING_STOPPED } from "./conflictWords";
 import {
   useCallback,
@@ -71,7 +71,8 @@ import { nativePathFor, readDiagramCompanion } from "./diagramFiles";
 import { RenameDialog } from "./RenameDialog";
 import { prepareProjectLeave, type PrepareProjectLeave } from "./projectLeave";
 import type { OperationSession } from "./operationSession";
-import type { WorkspaceFileRef, WorkspaceStore } from "./workspaceStore";
+import { openedFile } from "@/features/collaboration/openAgain";
+import { newestWorkspace, type WorkspaceFileRef, type WorkspaceStore } from "./workspaceStore";
 import {
   ancestorsOf,
   buildFolderTree,
@@ -91,7 +92,7 @@ import {
 } from "./folderPreferences";
 import { fileToOpen, type TabFile } from "./tabs";
 import { LazyMoveDialog } from "./LazyMoveDialog";
-import { DeleteDialog } from "./DeleteDialog";
+import { LazyDeleteDialog } from "./LazyDeleteDialog";
 import { LazyDiagramView as DiagramView, LazyDrawingView as DrawingView } from "./LazyCanvasViews";
 import { FLOW_D2_EXAMPLE } from "@/features/structured/examples";
 import { useFileMoves } from "./useFileMoves";
@@ -213,7 +214,7 @@ export function WorkspaceWorkbench({
   const leaveSessions = useRef(new Map<string, OperationSession>());
   const savedSessions = useRef(new Set<string>());
   const documentEmbeds = useMemo(() => new DocumentEmbedSessions(
-    async path => fileToOpen(path, await client.read(path)),
+    async path => openedFile(client, path, await client.read(path)),
   ), [client]);
   const embedSnapshot = useSyncExternalStore(documentEmbeds.subscribe, documentEmbeds.snapshot);
   const preferenceStorage = useMemo(() => ({
@@ -372,6 +373,7 @@ export function WorkspaceWorkbench({
   }, [focus]);
   // Where the active file's controls go in the editor's top line (desktop).
   const [tablineSlot, setTablineSlot] = useState<HTMLElement | null>(null);
+  const [sideSlot, setSideSlot] = useState<HTMLElement | null>(null);
   const [bottomHeight, setBottomHeight] = useState(190);
   const [palette, setPalette] = useState(false);
   // Cmd+P finds a file; Cmd+K (and the project menu's Command palette) runs a command.
@@ -577,6 +579,7 @@ export function WorkspaceWorkbench({
       setNotice(`Opening ${path}…`);
       try {
         const read = await client.read(path, controller.signal);
+        const opened = arriving ? fileToOpen(path, read) : await openedFile(client, path, read);
         if (sequence.current !== request) return false;
         if (fromLocation && read.savedContent === null) throw new Error("This file exists only as an unsaved local draft. Save it before using a file link.");
         unresolvedRestore.current = unresolvedRestore.current.filter(
@@ -588,7 +591,7 @@ export function WorkspaceWorkbench({
           fromLocation,
           replaceFile,
           file: {
-            ...fileToOpen(path, read),
+            ...opened,
             ...(arriving && read.revision !== null && read.content === read.savedContent ? { arriving } : {}),
           },
         });
@@ -705,8 +708,10 @@ export function WorkspaceWorkbench({
     appliedCommand.current = command.version;
     const tab = state.tabs.find(tab => tab.path === command.path);
     const saved = tab && (savedSessions.current.has(tab.path) || Boolean(tab.revision) && tab.savedContent !== null);
-    void navigate(projectId, saved ? tab.path : null, command.replace);
-  }, [state.locationCommand, state.tabs, navigate, projectId]);
+    // The file a component's link is to, under its new name.
+    const hash = saved && tab.path === canonicalComponentPath ? componentHash : undefined;
+    void navigate(projectId, saved ? tab.path : null, command.replace, false, hash);
+  }, [state.locationCommand, state.tabs, navigate, projectId, canonicalComponentPath, componentHash]);
 
   useEffect(() => {
     let cancelled = false;
@@ -717,8 +722,13 @@ export function WorkspaceWorkbench({
         ?? entries?.files.find(file => kindForPath(file.path) === "note");
       const paths = stored?.openPaths ?? (initialTarget.kind === "workspace" && initialTarget.path === null
         ? defaultFile ? [defaultFile.path] : [] : []);
+      const shownFirst = (initialTarget.kind === "workspace" && initialTarget.path) || (stored?.activePath ?? defaultFile?.path);
       const results = await Promise.all(paths.map(async path => {
-        try { return { ...fileToOpen(path, await client.read(path)), ok: true as const }; }
+        try {
+          const read = await client.read(path);
+          // The others go live once they are on screen.
+          return { ...(path === shownFirst ? await openedFile(client, path, read) : fileToOpen(path, read)), ok: true as const };
+        }
         catch (error) { return { path, ok: false as const, error }; }
       }));
       if (cancelled) return;
@@ -908,7 +918,8 @@ export function WorkspaceWorkbench({
         await client.flushLocalDrafts();
         const taken = takenNames();
         const to = duplicatePath(path, [...taken.files, ...taken.dirs]);
-        const { content } = await client.read(path);
+        // A live note is copied as it is on screen.
+        const content = leaveSessions.current.get(path)?.text?.() ?? (await newestWorkspace(client).read(path)).content;
         const generated = kindForPath(path) === "diagram" ? companionPaths(path) : [];
         const copies = await Promise.all(generated.map(async (from, index) => ({ path: companionPaths(to)[index], file: await readDiagramCompanion(client, from) })));
         const saved = await client.save([
@@ -1002,7 +1013,8 @@ export function WorkspaceWorkbench({
       if (!tab) return;
       const retained = documentEmbeds.isEmbedded(path);
       const ownState = leaveSessions.current.get(path)?.state();
-      if (!retained && (ownState ? ownState.dirty || ownState.pending : tab.dirty) &&
+      // Live text is kept on this device and sent, whether its tab is open or not.
+      if (!retained && !ownState?.live && (ownState ? ownState.dirty || ownState.pending : tab.dirty) &&
           !await confirmAction(
             `Close ${path} and discard unsaved changes? Cancel to keep editing or save first.`,
             { confirmLabel: "Discard" },
@@ -1025,7 +1037,7 @@ export function WorkspaceWorkbench({
       }
       await client.flushLocalDrafts();
       if (!retained) {
-        await client.discardLocalDraft(path);
+        if (!ownState?.live) await client.discardLocalDraft(path);
         discarded = true;
         documentEmbeds.forget(path);
         if (stateRef.current.active === path) dispatch({ type: "request", sequence: ++sequence.current });
@@ -1033,6 +1045,7 @@ export function WorkspaceWorkbench({
       }
       interacted.current = true;
       dispatch({ type: "close", path, discard: true });
+      if (ownState?.draft && !retained) setNotice("Your draft is kept on this device.");
       if (restoreDone.current) setPersistReady(true);
     } catch (error) {
       setNotice(`Close stopped: ${error instanceof Error ? error.message : String(error)}`);
@@ -1191,7 +1204,10 @@ export function WorkspaceWorkbench({
   useMobileFiles(listed && !listError && !invalidLink, projectId, href, visiblePaths, draftPaths, openFromNavigation);
   // A file with no saved copy: renaming it only changes the name it will be saved under.
   const neverSaved = (path: string) => draftPaths.includes(path) || files.some((file) => file.path === path && file.revision === null);
-  const unsaved = new Set(files.filter((file) => file.draft).map((file) => file.path));
+  const unsaved = new Set(files.filter(hasUnsaved).map((file) => file.path));
+  // A live note's private draft shows on its tab before the note is on screen too.
+  const drafted = new Set(files.filter((file) => file.unsent === "private").map((file) => file.path));
+  const shownTabs = drafted.size ? state.tabs.map((tab) => (drafted.has(tab.path) && !tab.dirty ? { ...tab, dirty: true } : tab)) : state.tabs;
   const treeIsEmpty =
     tree.folders.length === 0 && tree.rootFiles.length === 0;
   const requestShareFile = async (path: string) => {
@@ -1199,7 +1215,8 @@ export function WorkspaceWorkbench({
     try {
       const entries = await client.listEntries();
       const file = entries.files.find(candidate => candidate.path === path);
-      const dirty = leaveSessions.current.get(path)?.state().dirty || stateRef.current.tabs.some(tab => tab.path === path && tab.dirty);
+      const session = leaveSessions.current.get(path)?.state();
+      const dirty = !session?.live && (session?.dirty || stateRef.current.tabs.some(tab => tab.path === path && tab.dirty));
       const problem = fileSharingProblem(file, dirty);
       if (problem) { setNotice(problem); return; }
       if (file) onShareFile(file);
@@ -1227,7 +1244,7 @@ export function WorkspaceWorkbench({
           expanded={folderPrefs.expanded}
           selectedFolder={folderPrefs.selectedFolder}
           activeFile={state.active}
-          tabs={state.tabs}
+          tabs={shownTabs}
           onCloseFile={narrow ? closeTab : undefined}
           onToggleFolder={toggleFolder}
           onSelectFolder={selectFolder}
@@ -1238,6 +1255,7 @@ export function WorkspaceWorkbench({
           onRenameFile={readOnly ? undefined : (path, name) => (neverSaved(path) ? renameNewFile(path, name) : moves.rename(path, name))}
           isNeverSaved={neverSaved}
           isUnsaved={(path) => unsaved.has(path)}
+          isLive={(path) => Boolean(leaveSessions.current.get(path)?.state().live) || files.some((file) => file.path === path && file.unsent)}
           onMoveFile={readOnly ? undefined : moves.open}
           onDropFile={readOnly ? undefined : (path, folder) => {
             void moves.moveFile(path, folder).then((moved) => {
@@ -1447,14 +1465,16 @@ export function WorkspaceWorkbench({
       <p>File saves use revision checks. This panel does not execute commands.</p>
     </div>
   );
-  const fileStatusContext = useMemo(() => ({ files, sync, local: Boolean(local) }), [files, sync, local]);
+  const told = Boolean(sync?.accessNotice) && !focus && (narrow || sidebar);
+  const fileStatusContext = useMemo(() => ({ files, sync, local: Boolean(local), told }), [files, sync, local, told]);
   const focusKey = commandShortcut(".", isApplePlatform());
   const filesScreen = narrow && (sidebar || (!state.tabs.length && !hideSessions));
   return (
     <FileHistoryProvider workspace={client} enabled={!local} compact={narrow} readOnly={readOnly} deletedOpen={deletedHistory} onCloseDeleted={() => setDeletedHistory(false)}
       isDirty={path => {
         const session = leaveSessions.current.get(path)?.state();
-        return Boolean(session?.dirty || session?.pending || session?.saving || stateRef.current.tabs.some(tab => tab.path === path && tab.dirty));
+        // A version restored over live text comes in as an edit.
+        return !session?.live && Boolean(session?.dirty || session?.pending || session?.saving || stateRef.current.tabs.some(tab => tab.path === path && tab.dirty));
       }}>
     <CommentsGuestProvider
       value={
@@ -1533,7 +1553,7 @@ export function WorkspaceWorkbench({
               {narrow && navigationOutsideSession && <PhoneHeader back={navigation} className="relative" />}
               {/* One Tabs root for the tab line and the files' panels; sessions
               stay mounted in keepMounted panels. */}
-              <TablineProvider slot={narrow ? null : tablineSlot}
+              <TablineProvider slot={narrow ? null : tablineSlot} panel={sideSlot}
                 share={narrow && onShareFile && state.active && supportsFileSharing(state.active)
                   ? () => { if (state.active) void requestShareFile(state.active); } : undefined}>
               <Tabs
@@ -1549,10 +1569,10 @@ export function WorkspaceWorkbench({
               rules float it as a panel of its own.) */}
               <EditorHeader
                 variant={focus && !narrow ? "floating" : "line"}
-                className={narrow ? "hidden" : focus ? "fixed top-4 right-4 z-30" : "wb-tabline"}
+                className={narrow ? "hidden" : focus ? "fixed top-4 right-4 z-30" : "wb-tabline @container/header"}
               >
               <TabStrip
-                tabs={state.tabs}
+                tabs={shownTabs}
                 active={state.active}
                 tabId={tabId}
                 reorder={tabReorder}
@@ -1562,10 +1582,10 @@ export function WorkspaceWorkbench({
               />
               {!narrow && <div className="contents" ref={setTablineSlot} />}
               {!narrow && state.active && !hideSessions && <CommentsToggle />}
-              {!narrow && state.active && !hideSessions && onShareFile && supportsFileSharing(state.active) && <IconButton label="Share file" onClick={() => { if (state.active) void requestShareFile(state.active); }}><Share2 /></IconButton>}
+              {!narrow && state.active && !hideSessions && onShareFile && supportsFileSharing(state.active) && <IconButton data-in-commands="" label="Share file" onClick={() => { if (state.active) void requestShareFile(state.active); }}><Share2 /></IconButton>}
               {import.meta.env.VITE_CHATGPT_PLAN && assistantHost && !narrow && !hideSessions && <AssistantToggle />}
               {!narrow && (
-                <IconButton label={focus ? "Exit full screen" : "Focus"} shortcut={focusKey.label} keyShortcuts={focusKey.aria} onClick={() => setFocus((v) => !v)}>
+                <IconButton data-in-commands="" label={focus ? "Exit full screen" : "Focus"} shortcut={focusKey.label} keyShortcuts={focusKey.aria} onClick={() => setFocus((v) => !v)}>
                   {focus ? <Minimize2 /> : <Maximize2 />}
                 </IconButton>
               )}
@@ -1729,6 +1749,8 @@ export function WorkspaceWorkbench({
             </main>
           </ResizablePanel>
         </ResizablePanelGroup>
+        {/* A panel of the open file, such as what others changed in it. */}
+        {!narrow && !hideSessions && <div ref={setSideSlot} className={cn("relative z-[1] ml-4 empty:hidden", focus && "mt-[60px] h-[calc(100%-60px)]")} />}
         {/* The comments float beside the editor, 16 from it; in focus mode below its floating controls. */}
         {!narrow && !hideSessions && state.active && (
           <CommentsSurface compact={false} className={cn("relative z-[1] ml-4", focus && "mt-[60px] h-[calc(100%-60px)]")} />
@@ -1810,7 +1832,7 @@ export function WorkspaceWorkbench({
         plan={moves.plan} pending={moves.pending} error={moves.error} stale={moves.stale}
         onFolder={moves.changeFolder} onPreview={() => void moves.preview()}
         onCommit={() => void moves.commit()} onClose={moves.close} />}
-      {deletes.request && <DeleteDialog request={deletes.request} plan={deletes.plan} pending={deletes.pending} deleting={deletes.deleting}
+      {deletes.request && <LazyDeleteDialog request={deletes.request} plan={deletes.plan} pending={deletes.pending} deleting={deletes.deleting}
         error={deletes.error} stale={deletes.stale} onCommit={deletes.commit} onClose={deletes.close} />}
 
     </div>

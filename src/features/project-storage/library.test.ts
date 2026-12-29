@@ -4,6 +4,7 @@ import { ProjectLibrary, offlineRemote } from "./library"
 import { partitionKey } from "./model"
 import { FakeProjectServer, OTHER, OWNER, put } from "./testing"
 import { ProjectFileStore } from "./fileStore"
+import { unsentKey } from "../suggestions/unsentHere"
 import { MissingFileError, projectWorkspace, type WorkspaceChange } from "../workbench/workspaceStore"
 
 const partition = partitionKey("https://example.supabase.co", OWNER)
@@ -473,6 +474,29 @@ test("leaving is refused, naming the files, while this device has changes the se
   await expect(here.leave(id)).rejects.toThrow(problem)
   expect((await server.remote(OWNER).listProjects()).map((project) => project.id)).toEqual([id])
   expect((await store.read("notes/a.md")).content).toBe("edited here")
+})
+
+test("leaving is refused while suggestions on a live note were not sent, naming the note", async () => {
+  const server = new FakeProjectServer()
+  const id = await othersProject(server, "Their notes")
+  await server.remote(OTHER).saveFiles(id, crypto.randomUUID(), [{ op: "put", path: "notes/a.md", content: "a" }])
+  server.share(id, OWNER, "commenter")
+  const { library: here } = library(server)
+  await here.refresh()
+  await here.open(id)
+  const file = server.projects.get(id)!.files.get("notes/a.md")!,
+    items = new Map([[unsentKey(JSON.stringify([partition, id]), file.id, "tab"), "{}"]]),
+    before = globalThis.localStorage
+  Object.defineProperty(globalThis, "localStorage", { value: { get length() { return items.size }, key: (n: number) => [...items.keys()][n] ?? null }, configurable: true, writable: true })
+  try {
+    const problem = "Not left: Their notes has suggestions on this device that were not sent (notes/a.md). Open that note while you are online first, so nothing is lost."
+    expect(await here.leaveProblem(id)).toBe(problem)
+    await expect(here.leave(id)).rejects.toThrow(problem)
+    items.clear()
+    expect(await here.leaveProblem(id)).toBeNull()
+  } finally {
+    Object.defineProperty(globalThis, "localStorage", { value: before, configurable: true, writable: true })
+  }
 })
 
 test("leaving needs a connection", async () => {

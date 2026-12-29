@@ -29,3 +29,17 @@ test("new words for a stored suggestion take its place, and one taken away is go
   const both = { ...first, to: 13, expected: "two three", insert: "2 and 3" }
   expect(storedReview(seen, { base: BASE, suggestions: [both], displaced: [] }, row([first, second]))).toEqual({ suggestions: [both], waiting: [], changed: true })
 })
+
+test("an addition beside words that are not saved yet waits for them, on either side", () => {
+  const none = items({ suggestions: [], displaced: [] }),
+    local = "one two private three four",
+    add = (from: number) => ({ id: `at-${from}`, from, to: from, expected: "", insert: " new" }),
+    [behind, before] = [add("one two private".length), add("one two ".length)]
+  for (const item of [behind, before]) expect(storedReview(none, { base: local, suggestions: [item], displaced: [] }, row([]))).toEqual({ suggestions: [], waiting: [item], changed: false })
+  // Anything else is stored as before: away from them, beside words taken out, and one that is stored already.
+  expect(storedReview(none, { base: local, suggestions: [add(3)], displaced: [] }, row([])).suggestions).toEqual([add(3)])
+  expect(storedReview(none, { base: "one three four", suggestions: [add(3)], displaced: [] }, row([])).waiting).toEqual([])
+  const old = { ...add(7), id: "old" },
+    more = { ...old, insert: " newer" }
+  expect(storedReview(items({ suggestions: [old], displaced: [] }), { base: "one two private three four", suggestions: [more], displaced: [] }, row([old])).waiting).toEqual([])
+})

@@ -99,6 +99,9 @@ export type RemoteErrorKind =
   | "invalid" // 22023 and other refusals of the request itself
   | "unavailable" // create_project only: the id already belongs to someone else
 
+/** The `detail` of a "network" error where the server was reached and could not do it now. */
+export const BUSY = "busy"
+
 export class RemoteError extends Error {
   constructor(readonly kind: RemoteErrorKind, message: string, readonly detail: string | null = null) {
     super(message)
@@ -281,7 +284,12 @@ export class SupabaseProjectRemote implements ProjectRemote {
     } catch (error) {
       throw new RemoteError("network", error instanceof Error ? error.message : String(error))
     }
-    if (response.error) throw await classifyFunctionError(response.error)
+    if (response.error) {
+      // The gateway, or the function itself when it could not reach the storage: the same request can work in a moment.
+      const status = "context" in response.error && response.error.context instanceof Response ? response.error.context.status : 0
+      if (status >= 502 && status <= 504) throw new RemoteError("network", "The image service did not answer.", BUSY)
+      throw await classifyFunctionError(response.error)
+    }
     const verified = z.object({ asset: ImageAssetSchema }).parse(response.data).asset
     if (verified.id !== asset.id || verified.sha256 !== asset.sha256 || verified.byte_length !== bytes.size || verified.media_type !== asset.media_type || verified.width !== asset.width || verified.height !== asset.height) throw new RemoteError("invalid", "The uploaded image does not match the local image.")
     return verified

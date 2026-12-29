@@ -43,7 +43,7 @@ test("changing the active note while the picker is open refuses the stale insert
   await page.getByRole("button", { name: "Source", exact: true }).click()
   await expect(source).toContainText("Anchor paragraph.")
   await expect(source).not.toContainText("![")
-  await expect(page.getByRole("button", { name: "Actions for images/stale.png", exact: true })).toHaveCount(0)
+  await expect(page.getByRole("button", { name: /^Actions for images\/stale/ })).toHaveCount(0)
 })
 
 const FRAME = 'iframe[title="Isolated document preview"]:visible'
@@ -71,7 +71,7 @@ const note =
   'import { TestImageCard } from "workspace:card.mdx"\n\nAnchor paragraph.\n\n![Keep this picture](original.png)\n\n<TestImageCard />\n'
 
 for (const action of ["insert", "replace"] as const) {
-  test(`a pending image ${action} preserves the note and rolls back staging when its component ${action === "insert" ? "rebuilds" : "loses approval"}`, async ({
+  test(`a pending image ${action} preserves the note and rolls back staging when its component ${action === "insert" ? "rebuilds" : "loses approval"}`, { tag: action === "replace" ? "@ordinary-editor" : [] }, async ({
     page,
     appErrors,
   }) => {
@@ -115,7 +115,7 @@ for (const action of ["insert", "replace"] as const) {
     await picker.getByRole("button", { name: "Insert image", exact: true }).click()
     await expect(picker.getByRole("alert")).toContainText("The document changed while choosing images")
     await picker.getByRole("button", { name: "Cancel", exact: true }).click()
-    await expect(page.getByRole("button", { name: "Actions for images/uncommitted.png", exact: true })).toHaveCount(0)
+    await expect(page.getByRole("button", { name: /^Actions for images\/uncommitted/ })).toHaveCount(0)
     await expect(page.getByRole("tab", { name: "note.mdx, unsaved changes", exact: true })).toHaveCount(0)
     await showView(page, "Source")
     const source = page.locator(".monaco-editor:visible .view-lines").first()

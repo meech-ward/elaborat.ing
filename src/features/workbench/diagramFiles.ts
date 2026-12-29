@@ -1,4 +1,7 @@
-import { MissingFileError, type WorkspaceFile, type WorkspaceStore } from "./workspaceStore";
+// The chat card uses this path helper too. Its diagram renderer must
+// not load the workspace, which opens a network connection for live files.
+import type { WorkspaceFile, WorkspaceStore } from "./workspaceStore";
+import { MissingFileError } from "./missingFileError";
 
 // Where a diagram's generated files live, apart from the code that makes
 // them (diagramArtifact.ts), which loads with the diagram view.

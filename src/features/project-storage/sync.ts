@@ -15,7 +15,7 @@ import {
   type PendingSave,
   type SaveChange,
 } from "./model"
-import { RemoteError, type ProjectRemote, type RemoteProject, type SaveResult } from "./remote"
+import { BUSY, RemoteError, type ProjectRemote, type RemoteProject, type SaveResult } from "./remote"
 import { firstSave, type Item } from "./saveOrder"
 
 /**
@@ -38,7 +38,8 @@ export type SyncOutcome =
   /** `notice`: a kept copy found no room in the project (`waiting`: it is still on this device, for when there is). Everything else is synced. */
   | { status: "synced"; projectId: string; notice?: string; waiting?: true }
   | { status: "offline"; projectId: string; message: string }
-  | { status: "incomplete"; projectId: string; message: string }
+  /** `again`: nobody has to do anything, only to wait. */
+  | { status: "incomplete"; projectId: string; message: string; again?: true }
   | { status: "stopped"; projectId: string; reason: NonNullable<LocalProject["syncError"]>; message: string }
 
 export type SyncEvent = { type: "changed"; projectId: string } | { type: "rekeyed"; projectId: string; newId: string }
@@ -435,6 +436,7 @@ export class ProjectSync {
 
   private async handleError(projectId: string, pending: PendingSave | null, error: RemoteError): Promise<SyncOutcome | null> {
     if (error.kind === "image-expired") return null
+    if (error.kind === "network" && error.detail === BUSY) return { status: "incomplete", projectId, message: error.message, again: true }
     if (error.kind === "network") return { status: "offline", projectId, message: error.message }
     // A per-account limit resets with time: keep the batch, with its mutation id, for the next sync.
     if (error.kind === "account-limit") return { status: "incomplete", projectId, message: error.message }

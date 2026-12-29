@@ -44,9 +44,11 @@ export type AgentChangeRowProps = {
   onOpen?: () => void
   /** Save the file's previous version as a new one; without it there is no Revert (a viewer). */
   onRevert?: () => void
-  /** Why Revert is off, said beside it: "Changed again since". */
-  revertBlocked?: string | null
+  /** Why Revert is off, said beside it: "Changed again since". True while nobody knows yet whether it can run: off, and nothing is said. */
+  revertBlocked?: string | true | null
   reverting?: boolean
+  /** Revert goes off and comes back while somebody is on it, as in a live note: it keeps the keyboard's focus, and a finger's 44px. */
+  revertStays?: boolean
   /** A line under the actions, such as what Revert did. */
   status?: ReactNode
   /** The change a link opened: a 1px accent-line border. */
@@ -97,6 +99,7 @@ export function AgentChangeRow({
   onRevert,
   revertBlocked,
   reverting = false,
+  revertStays = false,
   status,
   active = false,
   size = "default",
@@ -187,17 +190,27 @@ export function AgentChangeRow({
             </Button>
           )}
           {onRevert && (
-            <Button variant="outline" size={button} disabled={Boolean(revertBlocked) || reverting} onClick={onRevert}>
+            <Button
+              variant="outline"
+              size={button}
+              disabled={Boolean(revertBlocked) || reverting}
+              focusableWhenDisabled={revertStays}
+              className={cn(
+                revertStays && "relative pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-[3px] data-disabled:pointer-events-none data-disabled:opacity-45",
+              )}
+              onClick={onRevert}
+            >
               <RotateCcw data-icon="inline-start" aria-hidden="true" />
               {reverting ? "Reverting…" : "Revert"}
             </Button>
           )}
-          {onRevert && revertBlocked && <span className={cn("text-dim", touch ? "text-[13px]" : "text-xs")}>{revertBlocked}</span>}
+          {onRevert && typeof revertBlocked === "string" && revertBlocked && <span className={cn("text-dim", touch ? "text-[13px]" : "text-xs")}>{revertBlocked}</span>}
         </div>
       )}
-      {status && (
-        <p role="status" className={cn("m-0 flex items-start gap-1.5 text-muted-foreground", touch ? "text-[14px]" : "text-xs")}>
-          <FilePen aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+      {(status || revertStays) && (
+        // There before it says something, so a screen reader hears that.
+        <p role="status" className={cn("m-0 flex scroll-mb-3 items-start gap-1.5 text-muted-foreground", touch ? "text-[14px]" : "text-xs", !status && "sr-only")}>
+          {status && <FilePen aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />}
           {status}
         </p>
       )}

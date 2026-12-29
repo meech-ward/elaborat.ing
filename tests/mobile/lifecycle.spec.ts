@@ -48,6 +48,8 @@ test("returning to the phone detects lost membership without a signal and leaves
   expect(fake.left).not.toContain(topic)
   appErrors.expect("You can no longer change this project. Your work stays on this device.")
   appErrors.expect("Not synced")
+  // With live editing on, the open note says it too.
+  appErrors.expect("This note was deleted, or you no longer have access to it.")
   await page.evaluate(lifecycleScript(phoneOrigin, true))
   await expect.poll(() => fake.left).toContain(topic)
   await expect(preview.getByRole("heading", { name: title })).toBeVisible()

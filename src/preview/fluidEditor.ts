@@ -77,6 +77,7 @@ import type {
 import { blockShape, isStructuralHistoryBoundary } from "../features/source/renderedHistory";
 import { isReadOnly, isShownOnly } from "./readOnly";
 import { mapReadingAnchor, readingAnchor } from "./readingPosition";
+import { OUTSIDE_CHANGE, OUTSIDE_CHANGE_MS } from "@/features/design-system/ui/commentHighlightClass";
 
 /** The editable DOM already contains Markdown's soft breaks as literal newlines. */
 class EditorDOMParser extends DOMParser {
@@ -393,7 +394,27 @@ function beforeFocusCheck(first: () => boolean) {
 }
 
 /** Commented text to mark, as document ranges; `active` is the thread open in the panel. */
-export type CommentMarkRange = { id: string; from: number; to: number; active: boolean };
+export type CommentMarkRange = { id: string; from: number; to: number; active: boolean; suggestion?: string };
+
+/** Marks words that someone else just wrote, for a moment. The marks move with edits. */
+const outsideKey = new PluginKey<DecorationSet>("outside-changes");
+type OutsideMeta = { batch: object; add?: { from: number; to: number }[] };
+function outsideChangesPlugin() {
+  return new Plugin<DecorationSet>({
+    key: outsideKey,
+    state: {
+      init: () => DecorationSet.empty,
+      apply(tr, value) {
+        const meta = tr.getMeta(outsideKey) as OutsideMeta | undefined;
+        const set = tr.docChanged ? value.map(tr.mapping, tr.doc) : value;
+        if (!meta) return set;
+        if (meta.add) return set.add(tr.doc, meta.add.map(({ from, to }) => Decoration.inline(from, to, { class: OUTSIDE_CHANGE }, { batch: meta.batch })));
+        return set.remove(set.find(undefined, undefined, (spec) => spec.batch === meta.batch));
+      },
+    },
+    props: { decorations: (state) => outsideKey.getState(state) },
+  });
+}
 
 type Flash = { from: number; to: number };
 type CommentMarksState = { marks: CommentMarkRange[]; flash: Flash | null; set: DecorationSet };
@@ -416,6 +437,7 @@ function commentMarksPlugin() {
         const to = clamp(doc, mark.to);
         if (from >= to) return [];
         const classes = mark.active ? "comment-highlight comment-highlight-active" : "comment-highlight";
+        if (mark.suggestion) return [Decoration.inline(from, to, { class: "suggestion-highlight", title: mark.suggestion, "data-comment-thread": mark.id })];
         return [Decoration.inline(from, to, { class: classes, "data-comment-thread": mark.id })];
       }),
       ...(flash && clamp(doc, flash.from) < clamp(doc, flash.to)
@@ -556,8 +578,122 @@ function keepsObjects(tr: Transaction, { doc, selection }: EditorState): boolean
   return before.every(({ id, pos }) => left.has(id) || (pos >= selection.from && pos < selection.to));
 }
 
+/**
+ * Where `position` is in the document that takes this one's place, when
+ * someone else changed the paragraph it is in: as far from the change beside
+ * it as it was. Null when nothing changed there, and the paragraph is found
+ * by what it says. `moved`: each change's range before and after (offer.ts).
+ */
+export function besideChange(before: PMNode, after: PMNode, moved: readonly (readonly [number, number, number, number])[], position: number): number | null {
+  const $at = before.resolve(Math.max(0, Math.min(position, before.content.size)));
+  if (!$at.parent.isTextblock) return null;
+  let next: number | null = null;
+  for (const [from, to, newFrom, newTo] of moved) {
+    if (to < $at.start() || from > $at.end()) continue;
+    if (to < position || (to === position && from < to)) next = newTo + position - to;
+    else {
+      next ??= from >= position ? newFrom - (from - position) : newFrom;
+      break;
+    }
+  }
+  if (next === null || next < 0 || next > after.content.size || !after.resolve(next).parent.isTextblock) return null;
+  return next;
+}
+
+/** The same text, wherever its lines break. */
+export const sameWords = (a: string, b: string) => a.length === b.length && a.replace(/\s/g, " ") === b.replace(/\s/g, " ");
+
+/** Whether something of the paragraph `position` is in that no change touched is in the one `at` is in, where it should be. Null when nothing was left as it was. */
+function keepsWords(before: PMNode, after: PMNode, moved: readonly (readonly [number, number, number, number])[], position: number, at: number): boolean | null {
+  const $was = before.resolve(position), $now = after.resolve(at);
+  const was = textOf($was.parent), now = textOf($now.parent);
+  let from = $was.start(), shift: number | null = null, left = false;
+  const kept = (to: number, by: number) => {
+    const words = was.slice(from - $was.start(), to - $was.start());
+    if (!words.trim()) return false;
+    left = true;
+    const start = from + by - $now.start();
+    return start >= 0 && sameWords(now.slice(start, start + words.length), words);
+  };
+  for (const [changed, to, newFrom, newTo] of moved) {
+    if (to < $was.start() || changed > $was.end()) continue;
+    if (changed > from && kept(changed, shift ?? newFrom - changed)) return true;
+    from = Math.max(from, to);
+    shift = newTo - to;
+  }
+  if (from < $was.end() && kept($was.end(), shift ?? 0)) return true;
+  return left ? false : null;
+}
+
+/**
+ * The paragraph of `after` that says `text`, unless each one that does was
+ * there `before`, where `gone` of them were the one looked for. The one
+ * nearest `near`, of several.
+ */
+function paragraphOf(text: string, before: PMNode, after: PMNode, near: number, gone = 0): number | null {
+  if (!text.trim()) return null;
+  const places = (doc: PMNode) => {
+    const found: number[] = [];
+    doc.descendants((node, pos) => {
+      if (node.isTextblock && sameWords(textOf(node), text)) found.push(pos + 1);
+      return !node.isTextblock;
+    });
+    return found;
+  };
+  const found = places(after);
+  return found.length > places(before).length - gone ? found.reduce((best, at) => (Math.abs(at - near) < Math.abs(best - near) ? at : best)) : null;
+}
+
+/**
+ * Where `position` is in the document that takes this one's place by someone
+ * else's changes: with the words it was in, wherever they went. Null when
+ * the document has them no more.
+ */
+export function followWords(before: PMNode, after: PMNode, moved: readonly (readonly [number, number, number, number])[], position: number): number | null {
+  const beside = besideChange(before, after, moved, position);
+  const $at = before.resolve(Math.max(0, Math.min(position, before.content.size)));
+  const read = () => mapReadingAnchor(readingAnchor(before, position), after);
+  if (!$at.parent.isTextblock || !$at.parent.content.size) return beside ?? read();
+  const kept = beside === null ? null : keepsWords(before, after, moved, position, beside);
+  if (kept) return beside;
+  const text = textOf($at.parent);
+  const near = beside ?? read();
+  const $near = after.resolve(near);
+  if (beside === null && $near.parent.isTextblock && (sameWords(textOf($near.parent), text) || !moved.some(([from, to]) => to >= $at.start() && from <= $at.end()))) return near;
+  const start = paragraphOf(text, before, after, near, 1);
+  if (start !== null) return start + $at.parentOffset;
+  // Written anew, all of it: where that is.
+  return kept === null && moved.some(([from, to, newFrom, newTo]) => from <= position && to >= position && from < to && newFrom < newTo) ? beside : null;
+}
+
+/** The place between two of the top blocks of `after` that is where `at`, one between those of `before`, was. */
+function betweenBlocks(before: PMNode, after: PMNode, at: number): number {
+  const index = before.resolve(at).index(0);
+  /** Where the top block `block` of `before` is in `after`. */
+  const now = (block: number) => {
+    const node = before.child(block);
+    const alike = (doc: PMNode) => {
+      const found: { index: number; pos: number }[] = [];
+      doc.forEach((child, pos, index) => { if (child.eq(node)) found.push({ index, pos }); });
+      return found;
+    };
+    const were = alike(before), are = alike(after);
+    return were.length === are.length ? are[were.findIndex((one) => one.index === block)].pos : null;
+  };
+  for (let away = 0; away < before.childCount; away++) {
+    const below = index + away < before.childCount ? now(index + away) : null;
+    if (below !== null) return below;
+    const above = index - 1 - away >= 0 ? now(index - 1 - away) : null;
+    if (above !== null) return above + after.nodeAt(above)!.nodeSize;
+  }
+  return after.content.size;
+}
+
 /** What in the note takes a press itself, and the keys typed after it, rather than the text around it. */
 const OWN_PRESS = "button,input,select,textarea,[data-authoring-from],.task-list-box,.document-code pre";
+
+/** Words the document has no more: the caret was `start` letters into them, or in a field of the block that ends at `at` in `doc`. */
+export type LostWords = { text: string; start: number; doc: PMNode; at: number };
 
 /**
  * What is pulled inside an object is the object, wherever on it the press was.
@@ -620,6 +756,10 @@ export class FluidEditor {
   private sent: (Operation & { on: PMNode }) | null = null;
   private queue: Operation[] = [];
   private group = 0;
+  /** The epoch the groups are counted in: someone else's change does not end a step of undo. */
+  private groupEpoch = -1;
+  /** The last thing done here was undo or redo: the caret goes where that puts it. */
+  private stepping = false;
   private lastInput = 0;
   private keysSinceFocus = false;
   /** A key was pressed last, not the pointer. */
@@ -646,6 +786,7 @@ export class FluidEditor {
   /** The pointer was last pressed in the text, to put the caret there or to select some, and not on a drawing, a table or a component. */
   private pressedText = false;
   private flashTimer = 0;
+  private readonly outsideTimers = new Set<number>();
   private asked: Asked | null = null;
   /** How many steps in the note's history were asked for: an answer says which it has. */
   private historySteps = 0;
@@ -663,6 +804,8 @@ export class FluidEditor {
   private keptPreparing = false;
   /** While a version of the note is taken in which only text inside its objects changed: each object's new id by the one on screen. */
   private renamed: ReadonlyMap<string, string> | undefined;
+  /** The words the caret was in, that the document taken last has no more, and the place after them in the one before (`takeLost`). */
+  private lost: LostWords | null = null;
   private notifyIslands: () => void;
   private send: (message: object) => void;
   private busy: () => boolean;
@@ -752,6 +895,7 @@ export class FluidEditor {
         schema: fluidSchema,
         plugins: [
           commentMarksPlugin(),
+          outsideChangesPlugin(),
           dropCursor({ color: false, width: 2, class: "document-drop-cursor" }),
           ...plugins,
           keymap({
@@ -1451,6 +1595,7 @@ export class FluidEditor {
   }
 
   private dispatch(tr: Transaction) {
+    if (tr.docChanged || tr.selectionSet) this.stepping = false;
     if (!tr.docChanged) {
       if (tr.selectionSet) {
         this.group++;
@@ -1630,7 +1775,7 @@ export class FluidEditor {
     const after = beside ? { anchor: beside.anchor, head: beside.head } : left && holds ? atBreak(left.hold) : selectionOf(this.view.state);
     if (rest) this.holdLine(rest, after, false, true);
     if (left && holds) this.held = { step: left.hold, base: left.base, doc: this.view.state.doc, before: after, sent: true };
-    const group = `${this.epoch}:${this.group}`;
+    const group = `${this.groupEpoch}:${this.group}`;
     const syntax: FluidSyntaxHint | undefined = tr.getMeta("fluidSyntax");
     // Typing while an earlier edit is being checked waits as one edit, so
     // the parent checks a burst once, not once a key. An edit already sent
@@ -1739,6 +1884,46 @@ export class FluidEditor {
     }
     const at = beside(0);
     open(at, new Slice(Fragment.from(fluidSchema.nodes.paragraph.create()), 0, 0), at);
+  }
+
+  /** What the document just taken has no more of the words the caret was in: said once. */
+  takeLost(): LostWords | null {
+    const { lost } = this;
+    this.lost = null;
+    return lost;
+  }
+
+  /** What `element`'s field is in, before a newer document takes this one's place. */
+  fieldPlace(element: Element | null): Pick<LostWords, "doc" | "at"> | null {
+    const holder = element?.closest("[data-fluid-object]");
+    if (!holder || !this.view.dom.contains(holder)) return null;
+    const { doc } = this.view.state;
+    const found = objects(doc).find(({ id }) => id === (holder as HTMLElement).dataset.fluidObject);
+    return found ? { doc, at: doc.resolve(found.pos).depth ? doc.resolve(found.pos).after(1) : found.pos + doc.nodeAt(found.pos)!.nodeSize } : null;
+  }
+
+  /**
+   * Typing goes on where someone else's change of the note took its place:
+   * in the paragraph that says what the field did (its component was taken
+   * away around it), with `typed` in place of `text` there, or else on a
+   * line of its own where it was. Whether `typed` went along.
+   */
+  typeOn({ text, start, doc, at }: LostWords, typed = text): boolean {
+    const { state } = this.view;
+    const place = betweenBlocks(doc, state.doc, at);
+    const paragraph = this.view.editable && !this.asked ? paragraphOf(text, doc, state.doc, place) : null;
+    if (paragraph === null) {
+      this.openLine(place);
+      return false;
+    }
+    let head = 0, tail = 0;
+    while (head < text.length && text[head] === typed[head]) head++;
+    while (tail < text.length - head && tail < typed.length - head && text.at(-1 - tail) === typed.at(-1 - tail)) tail++;
+    const tr = state.tr;
+    if (typed !== text) tr.insertText(typed.slice(head, typed.length - tail), paragraph + head, paragraph + text.length - tail);
+    this.view.dispatch(tr.setSelection(TextSelection.create(tr.doc, paragraph + Math.min(start, typed.length))));
+    this.view.focus();
+    return true;
   }
 
   /** Take a line the note does not have out of the document on screen. */
@@ -1904,6 +2089,18 @@ export class FluidEditor {
     this.view.updateState(state.apply(state.tr.step(held.step.invert(held.base))));
   }
 
+  /** A held line break, at the end of the paragraph the caret is in now; gone when the caret is no longer at one. */
+  private holdBreakAgain(held: HeldBreak) {
+    const { state } = this.view;
+    const { $from, empty } = state.selection;
+    if (!empty || !$from.parent.isTextblock || $from.parentOffset !== $from.parent.content.size) return;
+    const step = new ReplaceStep($from.pos, $from.pos, held.step.slice);
+    const shown = step.apply(state.doc).doc;
+    if (!shown || !trailingBreak([step], shown, state.doc)) return;
+    this.view.updateState(state.apply(state.tr.step(step)));
+    this.held = { ...held, step, base: state.doc, doc: this.view.state.doc, before: selectionOf(state) };
+  }
+
   /**
    * Take out of the document on screen the line break an edit left at the
    * end of its paragraph (`leftBreak`) with the caret away from it, where no
@@ -1933,6 +2130,7 @@ export class FluidEditor {
   }
 
   private history(step: HistoryStep) {
+    this.stepping = true;
     const { asked } = this;
     if (asked) {
       // A key held down asks faster than a long note can show each one.
@@ -2292,22 +2490,40 @@ export class FluidEditor {
         this.later.unshift({ then: made.paste.clip, typed: made.typed });
         made = null;
       }
+      const carried = fluid.over && this.queue.length ? this.carry(fluid) : null;
       this.epoch = fluid.epoch;
       this.operation = fluid.operation;
       this.inFlight = false;
       this.sent = null;
       this.queue = [];
       this.base = null;
-      this.group++;
-      const doc = fluidSchema.nodeFromJSON(fluid.doc);
+      const { over } = fluid;
+      if (!over) {
+        this.group++;
+        this.groupEpoch = fluid.epoch;
+      }
+      const now = fluidSchema.nodeFromJSON(fluid.doc);
+      if (carried) {
+        this.queue = [carried.edit];
+        this.base = now;
+      }
+      const doc = carried?.shown ?? now;
       const line = fluid.selection ? null : this.heldLine();
+      // A line break held at a paragraph's end goes on in someone else's version of it.
+      const held = over && !fluid.selection ? this.heldBreak() : null;
+      if (over) this.dropBreak();
       this.closeLine();
       const previous = this.view.state;
       let state = EditorState.create({ doc, plugins: this.view.state.plugins });
       // An unchanged selected paragraph can sit between separate edits.
       // Mapping the whole changed stretch would collapse that selection to
       // one end even though its text still exists unchanged.
-      const map = (position: number) => mapReadingAnchor(readingAnchor(previous.doc, position), doc);
+      const map = carried?.place ?? ((position: number) =>
+        (over && followWords(previous.doc, doc, over.moved, position)) ?? mapReadingAnchor(readingAnchor(previous.doc, position), doc));
+      const { $from } = previous.selection;
+      this.lost = over && !carried && !line && !held && !fluid.selection && previous.selection.empty && $from.parent.isTextblock && $from.parent.content.size > 0 &&
+        this.view.hasFocus() && followWords(previous.doc, doc, over.moved, $from.pos) === null
+        ? { text: textOf($from.parent), start: $from.parentOffset, doc: previous.doc, at: $from.after(1) } : null;
       const selection = fluid.selection ?? (preserveSelection ? {
         anchor: map(previous.selection.anchor), head: map(previous.selection.head),
       } : undefined);
@@ -2331,7 +2547,10 @@ export class FluidEditor {
           ),
         );
       }
+      // Bold chosen for what is typed next stays chosen.
+      if (over && previous.storedMarks && state.selection.empty) state = state.apply(state.tr.setStoredMarks(previous.storedMarks));
       this.view.updateState(state);
+      if (held && !isReadOnly()) this.holdBreakAgain(held);
       if (line && !isReadOnly()) this.reopen(line);
       // Text came into an empty note while the person was about to write in it: theirs goes after it.
       else if (!isReadOnly() && !fluid.selection && preserveSelection && (this.keptPreparing || this.view.hasFocus()) && blank(previous.doc) && !blank(doc)) this.openLine(doc.content.size);
@@ -2408,6 +2627,59 @@ export class FluidEditor {
     this.view.updateState(this.view.state.apply(this.view.state.tr.scrollIntoView()));
   }
 
+  /**
+   * Whether a document offered for this one, after `operation` in `epoch`,
+   * can take its place now, or `never`: an edit made since is about the text
+   * before the offer. Nothing of the editor's own is under way then but a
+   * line or a line break it holds, which go on in the new document. While an
+   * undo is asked for, only what it did (`undone`) answers it.
+   */
+  takesOffer(fluid: NonNullable<RenderMessage["fluid"]>): "now" | "later" | "never" {
+    const { epoch, operation, undone, answers } = fluid.over!;
+    if (this.epoch !== epoch || this.operation !== operation) return this.epoch === epoch && this.operation < operation ? "later" : "never";
+    const { asked } = this;
+    const waits = asked ? !(undone && asked.sent && asked.history) : this.kept !== null || this.codeTyped !== null;
+    if (waits || this.pressed || this.view.composing) return "later";
+    if (!this.inFlight && !this.queue.length) return "now";
+    // Typed without a pause: the offer answers the edit in flight, and the edits since go on in it.
+    return answers && !this.heldLine() && !this.heldBreak() && (!this.queue.length || this.carry(fluid)) ? "now" : "later";
+  }
+
+  /**
+   * The edits waiting here, made in the document offered instead: one change,
+   * as typing is, at the same place in its text. Null when that place changed.
+   */
+  private carry(fluid: NonNullable<RenderMessage["fluid"]>): { shown: PMNode; place: (position: number) => number; edit: Operation } | null {
+    const { base, queue } = this;
+    const first = queue[0], last = queue.at(-1);
+    if (!base || !fluid.over || !first || !last || queue.some((edit) => edit.syntax) || !this.view.state.doc.eq(last.doc)) return null;
+    const { moved } = fluid.over;
+    const doc = fluidSchema.nodeFromJSON(fluid.doc);
+    const [step, ...more] = changeTo(base, last.doc).steps;
+    if (!(step instanceof ReplaceStep) || more.length) return null;
+    // Words that went elsewhere, or are gone: the edits go first.
+    if (followWords(base, doc, moved, step.from) === null || followWords(base, doc, moved, step.to) === null) return null;
+    const inDoc = (position: number) => followWords(base, doc, moved, position) ?? mapReadingAnchor(readingAnchor(base, position), doc);
+    const from = inDoc(step.from), to = step.to === step.from ? from : inDoc(step.to);
+    const $was = base.resolve(step.from), $now = doc.resolve(from);
+    if (to < from || $was.depth !== $now.depth || $was.parent.type !== $now.parent.type || !base.slice(step.from, step.to).eq(doc.slice(from, to))) return null;
+    const made = new ReplaceStep(from, to, step.slice);
+    const shown = made.apply(doc).doc;
+    if (!shown) return null;
+    const place = (position: number) => position >= step.from && position <= step.from + step.slice.size
+      ? from + position - step.from : made.getMap().map(inDoc(step.getMap().invert().map(position)));
+    return { shown, place, edit: {
+      steps: [made.toJSON()], group: last.group, doc: shown,
+      before: { anchor: inDoc(first.before.anchor), head: inDoc(first.before.head) },
+      after: { anchor: place(last.after.anchor), head: place(last.after.head) },
+    } };
+  }
+
+  /** The caret goes where an undo asked for here put it: nothing else was done since. */
+  get takesUndoSelection(): boolean {
+    return this.stepping;
+  }
+
   /** The note revision the document on screen was rendered from. */
   get shownRevision(): number {
     return this.revision;
@@ -2466,8 +2738,24 @@ export class FluidEditor {
     }, 1500);
   }
 
+  /** Someone else just wrote these words (document ranges). Nothing scrolls, and the caret stays. */
+  markOutside(ranges: readonly { from: number; to: number }[]) {
+    if (this.view.composing) return;
+    const { size } = this.view.state.doc.content;
+    const add = ranges.map(({ from, to }) => ({ from: Math.min(from, size), to: Math.min(to, size) })).filter(({ from, to }) => to > from);
+    if (!add.length) return;
+    const batch = {};
+    this.view.dispatch(this.view.state.tr.setMeta(outsideKey, { batch, add } satisfies OutsideMeta));
+    const timer = window.setTimeout(() => {
+      this.outsideTimers.delete(timer);
+      this.view.dispatch(this.view.state.tr.setMeta(outsideKey, { batch } satisfies OutsideMeta));
+    }, OUTSIDE_CHANGE_MS);
+    this.outsideTimers.add(timer);
+  }
+
   destroy() {
     window.clearTimeout(this.flashTimer);
+    for (const timer of this.outsideTimers) window.clearTimeout(timer);
     window.removeEventListener("keydown", this.keepKey, true);
     this.queue = [];
     this.held = null;

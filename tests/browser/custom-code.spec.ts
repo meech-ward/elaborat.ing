@@ -26,7 +26,7 @@ const notice = (page: Page) => page.getByRole("heading", { name: "This note runs
 const shownCard = (page: Page) => page.frameLocator(PREVIEW).locator("section.card")
 
 /** A project with the card component and a note using it, owned by `owner` and shared with the person unless they own it. */
-async function openProject(page: Page, path: string, owner = SOMEONE_ELSE, role: Exclude<Role, "owner"> = "editor") {
+async function openProject(page: Page, path: string, owner = SOMEONE_ELSE, role: Exclude<Role, "owner"> = "editor", live?: boolean) {
   const server = new FakeProjectServer()
   server.names.set(SOMEONE_ELSE, "Ana")
   const id = crypto.randomUUID()
@@ -38,7 +38,7 @@ async function openProject(page: Page, path: string, owner = SOMEONE_ELSE, role:
     { op: "put", path: "notes/expression.mdx", content: EXPRESSION },
   ])
   if (owner !== person.id) server.share(id, person.id, role)
-  const fake = await fakeSupabase(page, { server })
+  const fake = await fakeSupabase(page, { server, live })
   await signedIn(page)
   await page.goto(projectUrl(id, path))
   await expect(page.getByRole("tab", { name: path })).toBeVisible({ timeout: 15_000 })
@@ -116,4 +116,56 @@ test("built-in components in a shared project, and the person's own projects, ne
   await openProject(own, "notes/plan.mdx", person.id)
   await expect(shownCard(own).locator("h3")).toHaveText("Launch", { timeout: 15_000 })
   await expect(notice(own)).toHaveCount(0)
+})
+
+test("in a live note, own code runs, an agent's code asks although the person has been typing, and typing on does not run it", async ({ page }) => {
+  const { fake, id } = await openProject(page, "notes/plain.mdx", SOMEONE_ELSE, "editor", true)
+  const live = fake.live.note(id, "notes/plain.mdx")
+  const note = page.frameLocator(PREVIEW)
+  await expect(note.locator('[data-component="Counter"]')).toBeVisible({ timeout: 15_000 })
+  await showView(page, "Split")
+  await page.locator(".monaco-editor:visible .view-lines").first().click()
+  await page.keyboard.press("ControlOrMeta+End")
+  const type = async (words: string) => {
+    // Key by key: Playwright's Firefox puts inserted text in the code editor twice. The closing brackets go over the ones the editor adds.
+    await page.keyboard.type(words)
+  }
+  await type("\nProse.\n\n{(() => ['mine', 'ran', String(6 * 7)].join('-'))()}\n")
+  await expect.poll(() => live.source(), { timeout: 20_000 }).toContain("join('-'))()}")
+  await expect(note.getByText("mine-ran-42", { exact: true })).toBeVisible({ timeout: 15_000 })
+  await expect(notice(page)).toHaveCount(0)
+
+  await live.agent("['mine', 'ran'", "['theirs', 'ran'", SOMEONE_ELSE)
+  await expect(page.locator(".monaco-editor:visible .view-lines").first()).toContainText("'theirs'", { timeout: 15_000 })
+  await expect(notice(page)).toBeVisible({ timeout: 15_000 })
+  await expect(note.getByText("theirs-ran-42", { exact: true })).toHaveCount(0)
+  // Prose typed after it is this person's, and the code is not.
+  await type("\nMore prose.\n")
+  await expect.poll(() => live.source(), { timeout: 15_000 }).toContain("More prose.")
+  await page.waitForTimeout(1500)
+  await expect(notice(page)).toBeVisible()
+  await expect(note.getByText("theirs-ran-42", { exact: true })).toHaveCount(0)
+
+  await page.getByRole("button", { name: "Run code" }).click()
+  await expect(note.getByText("theirs-ran-42", { exact: true })).toBeVisible({ timeout: 15_000 })
+  await expect(note.getByText("More prose.")).toBeVisible()
+  await expect(notice(page)).toHaveCount(0)
+})
+
+test("a live note stays editable while someone else's code waits for an answer", async ({ page }) => {
+  const { fake, id } = await openProject(page, "notes/plain.mdx", SOMEONE_ELSE, "editor", true)
+  const live = fake.live.note(id, "notes/plain.mdx")
+  const note = page.frameLocator(PREVIEW)
+  await expect(note.locator('[data-component="Counter"]')).toBeVisible({ timeout: 15_000 })
+  await expect.poll(() => fake.requests.some((request) => request.url().endsWith("touch_live_note_presence")), { timeout: 20_000 }).toBe(true)
+  await live.agent("<Counter initial={2} />", "<Counter initial={2} />\n\n{(() => ['theirs', 'ran'].join('-'))()}", SOMEONE_ELSE)
+  await expect(notice(page)).toBeVisible({ timeout: 15_000 })
+  await note.getByRole("heading", { name: "Plain" }).click()
+  await page.keyboard.press("End")
+  await page.keyboard.type(" words")
+  await expect(note.getByRole("heading", { name: "Plain words" })).toBeVisible()
+  await expect.poll(() => live.source(), { timeout: 15_000 }).toContain("# Plain words\n")
+  await expect(note.getByText("theirs-ran", { exact: true })).toHaveCount(0)
+  await page.getByRole("button", { name: "Run code" }).click()
+  await expect(note.getByText("theirs-ran", { exact: true })).toBeVisible({ timeout: 15_000 })
 })

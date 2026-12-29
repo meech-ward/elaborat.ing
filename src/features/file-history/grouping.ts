@@ -1,5 +1,5 @@
 import { personName } from "../auth/accountName"
-import type { FileHistoryAuthor, FileVersion } from "./remote"
+import type { FileHistoryAuthor, FileHistoryPage, FileVersion } from "./remote"
 
 /** Grouping and every displayed time use the same explicit timezone. */
 export const HISTORY_TIME_ZONE = "UTC"
@@ -31,6 +31,21 @@ export function groupVersions(versions: readonly FileVersion[], previous: FileVe
     } else groups.set(day, { day, versions: [version], before, after: version })
   }
   return [...groups.values()].sort((a, b) => b.day.localeCompare(a.day))
+}
+
+/** What a version is known by while it takes newer text, and a newer number with it. */
+export const versionKey = ({ version, first_version }: Pick<FileVersion, "version" | "first_version">): number => first_version ?? version
+
+/** The list with its newest days loaded again. Earlier days that are loaded already stay. */
+export function withNewest(loaded: FileHistoryPage, newest: FileHistoryPage): FileHistoryPage {
+  // A number always has the same text, so what is on the screen stays what it is.
+  const known = new Map(loaded.versions.map(row => [row.version, row]))
+  const versions = newest.versions.map(row => known.get(row.version) ?? row)
+  if (!newest.more) return { ...newest, versions }
+  const again = new Set(versions.map(versionKey))
+  const oldest = historyDay(versions.at(-1)!.created_at)
+  const earlier = loaded.versions.filter(row => historyDay(row.created_at) < oldest && !again.has(versionKey(row)))
+  return earlier.length ? { ...loaded, versions: [...versions, ...earlier] } : { ...newest, versions }
 }
 
 export function formatHistoryDay(day: string): string {

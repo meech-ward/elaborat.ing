@@ -263,6 +263,7 @@ export const documentEmbedStateSchema = z.strictObject({
   error: z.optional(z.nullable(z.string().check(z.maxLength(2000)))),
   height: z.optional(z.int().check(z.positive(), z.maximum(MAX_DOCUMENT_EMBED_HEIGHT))),
   needsCodeConsent: z.optional(z.boolean()), readOnly: z.optional(z.boolean()),
+  live: z.optional(z.string().check(z.maxLength(40))), savesItself: z.optional(z.boolean()),
 });
 export const documentEmbedReadySchema = z.strictObject({
   kind: z.literal('document-embed-ready'),
@@ -322,6 +323,8 @@ export const fluidSyntaxHintSchema = z.union([
   z.strictObject({ marker: z.enum(["-", "*", "+", ")"]) }),
 ]);
 export type FluidSyntaxHint = z.infer<typeof fluidSyntaxHintSchema>;
+/** The most changes an offer lists: closer ones are joined first (offer.ts). */
+export const MAX_OFFER_CHANGES = 256;
 export const fluidRenderSchema = z.object({
   epoch: whole,
   operation: whole,
@@ -368,6 +371,24 @@ export const fluidRenderSchema = z.object({
    * reduced motion. Display only.
    */
   writeIn: z.optional(whole),
+  /**
+   * An offer (offer.ts): newer text for the document of `epoch` after exactly
+   * `operation`. The frame takes it once nothing of its own is under way, and
+   * says so with `rendered` and this render's epoch. Until then what the
+   * person does is about the document on screen, and an edit makes the offer
+   * out of date. `moved`: each change's range in the document on screen and in
+   * this one, for the caret. `undone`: it holds what the frame's undo or redo
+   * did, and `selection` is for a frame that asked for one. `answers`: the
+   * edit `operation` is accepted with it, and the frame puts the edits it has
+   * waiting on top. Its `render-ack` follows, for a frame that cannot.
+   */
+  over: z.optional(z.strictObject({
+    epoch: whole,
+    operation: whole,
+    moved: z.array(z.tuple([whole, whole, whole, whole])).check(z.maxLength(MAX_OFFER_CHANGES)),
+    undone: z.optional(z.boolean()),
+    answers: z.optional(z.boolean()),
+  })),
 });
 
 /**
@@ -411,7 +432,9 @@ const authoringFields = {
       insertLength: whole,
       /** How much of what was inserted stands before and after the text itself: the lines a component's first text takes. */
       around: z.optional(z.tuple([whole, whole])),
-    })).check(z.maxLength(256)),
+    })).check(z.maxLength(MAX_OFFER_CHANGES)),
+    /** Someone else's changes, not the person's own: text typed in a field they are in is kept beside them. */
+    others: z.optional(z.boolean()),
   })),
 };
 
@@ -562,10 +585,12 @@ export const commentMarksMessageSchema = z.strictObject({
   revision: whole,
   canComment: z.boolean(),
   marks: z.array(z.strictObject({
-    id: z.string().check(z.minLength(1), z.maxLength(64)),
+    id: z.string().check(z.minLength(1), z.maxLength(300)),
     from: whole,
     to: whole,
     active: z.boolean(),
+    /** Suggested words instead of commented ones, and who suggests them. */
+    suggestion: z.optional(z.string().check(z.maxLength(400))),
   })).check(z.maxLength(1000)),
 });
 export type CommentMarksMessage = z.infer<typeof commentMarksMessageSchema>;
@@ -660,6 +685,13 @@ export const parentMessageSchema = z.union([
     from: whole,
     to: whole,
     focus: z.boolean(),
+  }),
+  // Words someone else just wrote (document ranges), to be marked for a moment.
+  z.strictObject({
+    kind: z.literal("outside-changes"),
+    session: z.string().check(z.minLength(8)),
+    revision: whole,
+    ranges: z.array(z.strictObject({ from: whole, to: whole })).check(z.maxLength(200)),
   }),
   // The view is switching to Source: say where the person is (`place`).
   z.strictObject({
@@ -968,7 +1000,7 @@ export const childMessageSchema = z.discriminatedUnion("kind", [
     kind: z.literal("comment-open"),
     session: z.string().check(z.minLength(1)),
     revision: whole,
-    id: z.string().check(z.minLength(1), z.maxLength(64)),
+    id: z.string().check(z.minLength(1), z.maxLength(300)),
   }),
   // The comment key in the frame: comment on the selection, or on the heading holding the caret (from = to).
   z.strictObject({

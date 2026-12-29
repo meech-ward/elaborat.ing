@@ -12,6 +12,6 @@ export function fileSharingProblem(file: WorkspaceFileRef | null | undefined, di
   if (!file.server || !file.revision) return "Save and sync this file before sharing it."
   if (file.conflict) return "Resolve this file's sync conflict before sharing it."
   if (file.unsynced) return "Sync this file before sharing it."
-  if (file.draft || dirty) return "Save or discard this file's unsaved changes before sharing it."
+  if (file.draft || file.unsent === "private" || dirty) return "Save or discard this file's unsaved changes before sharing it."
   return null
 }

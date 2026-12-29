@@ -1,5 +1,6 @@
 import { editedBatch } from "./conflictCopies"
 import type { ProjectDatabase, StorageTransaction } from "./database"
+import { keepDeletedText, newestOf, newestTexts, wholeTexts } from "./openText"
 import {
   byteLength,
   canEdit,
@@ -36,6 +37,10 @@ export type FileRef = {
   size: number
   /** Has unsaved edits kept on this device. */
   draft: boolean
+  /** A live note with text typed here that is on this device only: until Save, or until it can be sent. */
+  unsent?: "private" | "waiting"
+  /** Another tab has it open, and text typed there in Live is on its way. */
+  typing?: boolean
   /** Saved on this device but not yet on the server. */
   unsynced: boolean
   /** A save of this file was refused because the server copy changed; see the sync layer to resolve. */
@@ -165,7 +170,7 @@ export class ProjectFileStore {
   private listeners = new Set<(change: FileStoreChange) => void>()
   private draftQueue: Promise<void> = Promise.resolve()
   /** Drafts waiting for the next write, by path (the latest text wins). */
-  private queuedDrafts = new Map<string, { path: string; content: string; baseRevision: string | null }>()
+  private queuedDrafts = new Map<string, { path: string; content: string | null; baseRevision: string | null }>()
   /** The write that will take `queuedDrafts`, until it starts. */
   private nextDraftWrite: Promise<void> | null = null
   private draftFailure: unknown = null
@@ -220,20 +225,35 @@ export class ProjectFileStore {
     }
   }
 
+  /** The project's key where live notes are named (`openText.ts`). */
+  private get scope() {
+    return JSON.stringify([this.partition, this.projectId])
+  }
+
+  private async entries() {
+    const read = () => this.db.transaction(this.partition, "readonly", async (tx) => {
+      const [project, files, folders] = await Promise.all([this.project(tx), tx.listFiles(this.projectId), tx.listFolders(this.projectId)])
+      return { project, files, folders }
+    })
+    const found = await read()
+    // When that cannot be known now it is done the next time.
+    return await keepDeletedText(this.db, found.project, found.files).catch(() => false) ? read() : found
+  }
+
   /**
    * The files, and every folder: `directories` holds the explicit folders and
    * those implied by file and folder paths; `folders` holds only the explicit ones.
    */
   async listEntries(): Promise<{ files: FileRef[]; directories: string[]; folders: string[] }> {
-    const { files, folders } = await this.db.transaction(this.partition, "readonly", async (tx) => {
-      const [, files, folders] = await Promise.all([this.project(tx), tx.listFiles(this.projectId), tx.listFolders(this.projectId)])
-      return { files, folders }
-    })
-    const refs: FileRef[] = []
+    const { files, folders } = await this.entries()
+    const refs: FileRef[] = [], texts = await newestTexts(this.scope)
     for (const file of files) {
       const stored = await this.ref(file)
       if (!stored) continue
       const { content: _content, savedContent: _saved, draftRevision: _from, ...ref } = stored
+      const live = texts && newestOf(file, texts)
+      if (live?.unsaved) ref.unsent = live.unsaved
+      if (live?.typing) ref.typing = true
       void _content
       void _saved
       void _from
@@ -252,6 +272,8 @@ export class ProjectFileStore {
    * draft) and its unsaved edits (null without any).
    */
   async snapshot(): Promise<{ files: Array<{ path: string; saved: string | null; draft: string | null; kind?: "image"; asset?: ImageAsset | null; savedBytes?: Uint8Array; draftBytes?: Uint8Array }>; folders: string[] }> {
+    // What was typed in a note that was deleted elsewhere is in the copy too.
+    await this.entries()
     const snapshot = await this.db.transaction(this.partition, "readonly", async (tx) => {
       const project = await this.project(tx)
       if (project.partial) throw new FileStoreError("This project has not downloaded completely. Connect and sync before downloading it.")
@@ -260,8 +282,12 @@ export class ProjectFileStore {
       const folders = (await tx.listFolders(this.projectId)).filter((folder) => folder.local).map((folder) => folder.path)
       return { files, assets, folders }
     })
+    const texts = await wholeTexts(this.scope)
     const files = await Promise.all(snapshot.files.map(async (file) => {
       const text = { path: file.path, saved: file.content, draft: file.draft?.content ?? null }
+      const live = texts && newestOf(file, texts)
+      // What everyone has by now is the note's text, whether or not it is a version yet.
+      if (live) return live.unsaved === "private" ? { ...text, saved: live.shared ?? file.content, draft: live.text } : { ...text, saved: live.text }
       if (file.kind !== "image") return text
       const original = file.asset && snapshot.assets.get(file.asset.id)?.bytes
       const draft = file.draft?.asset && snapshot.assets.get(file.draft.asset.id)?.bytes
@@ -384,6 +410,16 @@ export class ProjectFileStore {
     const stored = file ? await this.ref(file) : null
     if (!stored) throw new FileStoreError(`${path} is not in this project.`)
     return stored
+  }
+
+  /** A file with the text its note shows, also when that is live or was typed here and not sent. For what copies or shows a file, never for what saves one. */
+  async readNewest(path: string): Promise<StoredFile> {
+    checkPath(path)
+    const file = await this.db.transaction(this.partition, "readonly", (tx) => tx.getFile(this.projectId, path))
+    const texts = file?.base ? await wholeTexts(this.scope, file.base.id) : null
+    const stored = await this.read(path)
+    const live = file && texts && newestOf(file, texts)
+    return live ? { ...stored, content: live.text, size: byteLength(live.text), ...(live.unsaved ? { unsent: live.unsaved } : {}) } : stored
   }
 
   /** A saved file's stable identity on this device, independent of its content or server acknowledgement. */
@@ -661,7 +697,7 @@ export class ProjectFileStore {
    * and it carries the latest text of every file. The promise settles once
    * this call's text (or a newer one) is written.
    */
-  persistDrafts(entries: Array<{ path: string; content: string; baseRevision: string | null }>): Promise<void> {
+  persistDrafts(entries: Array<{ path: string; content: string | null; baseRevision: string | null }>): Promise<void> {
     for (const entry of entries) this.queuedDrafts.set(entry.path, entry)
     if (!this.nextDraftWrite) {
       const write = this.draftQueue.then(() => {
@@ -790,10 +826,10 @@ export class ProjectFileStore {
     throw new FileStoreError("This project changed while discarding its draft. Try again.")
   }
 
-  private async writeDrafts(entries: Array<{ path: string; content: string; baseRevision: string | null }>) {
+  private async writeDrafts(entries: Array<{ path: string; content: string | null; baseRevision: string | null }>) {
     for (const entry of entries) {
       checkPath(entry.path)
-      checkSize(entry.path, entry.content)
+      if (entry.content !== null) checkSize(entry.path, entry.content)
     }
     // Typing replaces a draft's text many times; only a draft that starts or
     // ends, or a new file, changes what a file list shows.
@@ -803,8 +839,8 @@ export class ProjectFileStore {
       for (const entry of entries) {
         const file = await tx.getFile(this.projectId, entry.path)
         if (file?.kind === "image") throw new FileStoreError(`${entry.path} is an image and cannot be edited as text.`)
-        if (file && file.content === entry.content) {
-          if (file.draft) {
+        if (entry.content === null || (file && file.content === entry.content)) {
+          if (file?.draft) {
             await tx.putFile({ ...file, draft: null })
             textOnly = false
           }

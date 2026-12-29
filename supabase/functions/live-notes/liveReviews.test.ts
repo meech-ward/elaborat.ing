@@ -167,6 +167,19 @@ Deno.test('restoring keeps what was typed in a version of its own and leaves eve
   await refused(w.decide('cat', { action: 'restore', version: 2 }), 'access')
   await refused(w.decide('bob', { action: 'restore', version: 99 }), 'invalid')
 })
+Deno.test('restoring and undoing say whether the person may only read or the project is archived, also for a note without a room', async () => {
+  const typed = world(),
+    quiet = world()
+  await typed.type('ada', 'The first', 'My first')
+  for (const [w, versions] of [[typed, 2], [quiet, 1]] as const) {
+    await refused(w.decide('cat', { action: 'restore', version: 1 }), 'access')
+    w.db.archive()
+    await refused(w.decide('bob', { action: 'restore', version: 1 }), 'archived')
+    await refused(w.decide('eve', { action: 'restore', version: 1 }), 'access')
+    assertEquals(w.db.versions.length, versions)
+  }
+  assertEquals(quiet.db.room, null)
+})
 Deno.test('a version that took newer typing since it was shown is not restored by its old number', async () => {
   const w = world()
   await w.type('ada', 'The first', 'My first')

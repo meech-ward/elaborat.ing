@@ -7,7 +7,7 @@ const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
 test.use({ viewport: { width: 1280, height: 900 } })
 test.describe.configure({ timeout: 60_000 })
 
-test("Sync now retries a stopped image upload while automatic reopen preserves the stop and local pixels", async ({ page, appErrors }) => {
+test("Sync now retries a stopped image upload while automatic reopen preserves the stop and local pixels", { tag: "@ordinary-editor" }, async ({ page, appErrors }) => {
   appErrors.expect("The server refused these changes")
   appErrors.expect("Not synced")
   const fake = await fakeSupabase(page)

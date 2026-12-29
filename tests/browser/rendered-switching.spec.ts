@@ -57,6 +57,8 @@ test("typing in Rendered and Source in turn shows no render error, and saves exa
     await page.keyboard.press("ControlOrMeta+End")
     await page.keyboard.type(` s${round}abcdefgh`)
     await page.getByRole("button", { name: "Rendered" }).click()
+    // Three clicks on one spot, each within half a second, select the paragraph.
+    await page.waitForTimeout(500)
     await first.click()
     await page.keyboard.press("End")
     await page.keyboard.type(` r${round}`)

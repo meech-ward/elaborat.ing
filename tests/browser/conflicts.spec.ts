@@ -53,7 +53,8 @@ function serverScene(): string {
 }
 
 async function openProject(page: Page, files: Record<string, string>, file: string, phone = false) {
-  const fake = await fakeSupabase(page)
+  // A live note takes both changes in, and never asks which version to keep (live-editor.spec.ts).
+  const fake = await fakeSupabase(page, { live: false })
   const remote = fake.server.remote(person.id)
   const id = crypto.randomUUID()
   await remote.createProject(id, "Conflicts")

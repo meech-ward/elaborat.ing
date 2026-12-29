@@ -29,7 +29,7 @@ test("global search finds project names, file names and contents across permitte
   await expect(page.frameLocator('iframe[title="Isolated document preview"]').getByText("Seagrass grows here.")).toBeVisible()
 })
 
-test("touch source requires deliberate editing, dismisses input and saves through the shared document", async ({ page }) => {
+test("touch source requires deliberate editing, dismisses input and saves through the shared document", { tag: "@private-draft" }, async ({ page }) => {
   const fake = await fakeSupabase(page)
   const id = crypto.randomUUID()
   const remote = fake.server.remote(person.id)
@@ -56,7 +56,7 @@ test("touch source requires deliberate editing, dismisses input and saves throug
   await expect.poll(() => fake.server.content(id, "note.md")).toBe(source + "Next café stop.\n")
 })
 
-test("a component picker stays reachable in a long note and full screen restores its controls", async ({ page }) => {
+test("a component picker stays reachable in a long note and full screen restores its controls", { tag: "@private-draft" }, async ({ page }) => {
   const fake = await fakeSupabase(page)
   const id = crypto.randomUUID()
   const remote = fake.server.remote(person.id)

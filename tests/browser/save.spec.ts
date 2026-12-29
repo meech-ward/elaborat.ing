@@ -7,7 +7,7 @@ import { showView } from "./views.ts"
 
 test.describe.configure({ timeout: 60_000 })
 
-test("an edit shows Save and the tree row's dot, and saving hides them and writes the file", async ({ page }) => {
+test("an edit shows Save and the tree row's dot, and saving hides them and writes the file", { tag: "@private-draft" }, async ({ page }) => {
   const fake = await fakeSupabase(page)
   const id = crypto.randomUUID()
   const remote = fake.server.remote(person.id)
@@ -31,7 +31,7 @@ test("an edit shows Save and the tree row's dot, and saving hides them and write
   await expect.poll(() => fake.server.content(id, "a.md")).toContain("More.")
 })
 
-test("a save whose request gets no answer is sent again within seconds, without anyone's help", async ({ page }) => {
+test("a save whose request gets no answer is sent again within seconds, without anyone's help", { tag: "@ordinary-editor" }, async ({ page }) => {
   const fake = await fakeSupabase(page)
   const id = crypto.randomUUID()
   const remote = fake.server.remote(person.id)
@@ -51,7 +51,7 @@ test("a save whose request gets no answer is sent again within seconds, without 
   await expect(status.filter({ hasText: "Synced" })).toBeVisible()
 })
 
-test("a page loaded while the server does not answer says that a save waits here, and sends it once the server answers", async ({ page }) => {
+test("a page loaded while the server does not answer says that a save waits here, and sends it once the server answers", { tag: "@ordinary-editor" }, async ({ page }) => {
   const fake = await fakeSupabase(page)
   const id = crypto.randomUUID()
   const remote = fake.server.remote(person.id)
@@ -81,7 +81,7 @@ test("a page loaded while the server does not answer says that a save waits here
 // Full storage, or a browser that refuses it, must not look like a saved edit:
 // the message stays until the edits are on the device.
 for (const path of ["a.md", "sketch.excalidraw"]) {
-  test(`edits to ${path} that cannot be saved on this device say so until a retry saves them`, async ({ page, appErrors }) => {
+  test(`edits to ${path} that cannot be saved on this device say so until a retry saves them`, { tag: "@ordinary-editor" }, async ({ page, appErrors }) => {
     appErrors.expect("could not be saved on this device")
     appErrors.expect("Your edits are still open.")
     appErrors.expect("Save failed")
@@ -136,7 +136,7 @@ for (const path of ["a.md", "sketch.excalidraw"]) {
 test.describe("on a phone", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
 
-  test("the header says which file is open, and whether its edits are saved and synced", { tag: "@mobile-parity" }, async ({ page }) => {
+  test("the header says which file is open, and whether its edits are saved and synced", { tag: ["@mobile-parity", "@ordinary-editor"] }, async ({ page }) => {
     const fake = await fakeSupabase(page)
     const id = crypto.randomUUID()
     const remote = fake.server.remote(person.id)
@@ -174,7 +174,7 @@ test.describe("on a phone", () => {
 // Backticks type as themselves in Markdown and MDX: inline code and a fence
 // save exactly as typed, with no stray closing backtick.
 for (const path of ["a.md", "a.mdx"]) {
-  test(`typing inline code and a fence in ${path} saves exactly what was typed`, async ({ page }) => {
+  test(`typing inline code and a fence in ${path} saves exactly what was typed`, { tag: "@private-draft" }, async ({ page }) => {
     const fake = await fakeSupabase(page)
     const id = crypto.randomUUID()
     const remote = fake.server.remote(person.id)

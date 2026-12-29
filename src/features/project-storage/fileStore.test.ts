@@ -258,6 +258,22 @@ test("moves refuse to lose unsaved edits or overwrite a file", async () => {
   await expect(store.read("a.md")).rejects.toBeInstanceOf(FileStoreError)
 })
 
+test("a draft that something else keeps now goes, also when the saved copy is a newer one", async () => {
+  const { store } = await setup()
+  const first = await store.write("a.md", "a", null)
+  await store.persistDrafts([{ path: "a.md", content: "a, typed", baseRevision: first.revision }])
+  await store.persistDrafts([{ path: "a.md", content: null, baseRevision: first.revision }])
+  expect(await store.read("a.md")).toMatchObject({ content: "a", draft: false })
+  // Nothing to take away makes no draft either, of the file as it was or of one that is not there.
+  await store.write("a.md", "b", first.revision)
+  await store.persistDrafts([
+    { path: "a.md", content: null, baseRevision: first.revision },
+    { path: "none.md", content: null, baseRevision: null },
+  ])
+  expect(await store.read("a.md")).toMatchObject({ content: "b", draft: false })
+  await expect(store.read("none.md")).rejects.toBeInstanceOf(FileStoreError)
+})
+
 test("deleting refuses to lose unsaved edits, and changes nothing", async () => {
   const { store } = await setup()
   const a = await store.write("a.md", "a", null)

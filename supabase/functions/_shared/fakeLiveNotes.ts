@@ -101,8 +101,8 @@ export class FakeLiveNotes {
   between: () => Promise<void> = async () => {}
   /** What everyone with the note open is told. */
   signal: (payload: Record<string, unknown>) => void = () => {}
-  /** The project has a new revision. `quiet`: nothing but typing is new. */
-  revised: (quiet: boolean) => void = () => {}
+  /** The project has a new revision. `quiet`: nothing but typing is new, or nothing but suggestions. */
+  revised: (quiet: boolean | 'suggestions') => void = () => {}
   /** An agent changed the note, so people who have it open see it there. */
   agentActive: (user: string, agent: string) => void = () => {}
   /** Names as the people in a project see them. The database looks an agent's name up by its client id. */
@@ -123,7 +123,7 @@ export class FakeLiveNotes {
       role: (user) => this.roles.get(user) ?? null,
       file: (id) => (id === this.fileId && this.content !== null ? file() : null),
       room: (id) => (id === this.fileId ? this : null),
-      revise: () => this.revised(false),
+      revise: (only) => this.revised(only ?? false),
       put: (user, mutation, path, base, content) => this.saveFile(user, null, { op: 'put', path, base, content, mutation }).status === 'saved',
     }
   }

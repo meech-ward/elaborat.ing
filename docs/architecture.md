@@ -336,9 +336,16 @@ update, the database checks current access and accepts changes one after another
 and private Broadcast signals cause authorized reads. This needs no server
 besides Supabase. Live editing is behind one row in the database and is off
 without it. The database, the function, the agent tools, the project sync and the
-client library, with suggestions that follow the text, are built. The app's note
-editor does not use live text or live suggestions yet: it keeps drafts on the
-device until Save. See [Live notes](live-notes.md).
+note editor on live text are built, and so are suggestions that follow the text,
+which the editor does not use yet. Where live editing is off the editor keeps
+drafts on the device until Save. See [Live notes](live-notes.md).
+
+**Decision: a note goes live under the editors that show it.** It opens in the
+ordinary editor and can be typed in at once. The live text then takes the draft's
+place inside the note's one store object (`noteStore.ts`), and gives the text back
+the same way when live editing is switched off. Rejected: a separate live editor
+(two editors to keep alike, and a frame, caret and Undo lost when it changes), and
+waiting for the connection before a note can be typed in.
 
 Rejected:
 
@@ -479,7 +486,9 @@ the local transaction rechecks that copies are clean before writing. Identical
 content is already current and creates no misleading restore. Images reuse
 their immutable asset after caching verified bytes. A D2 source restore
 regenerates its canvas with the current layout and freehand additions, and
-saves source, canvas and sidecar atomically.
+saves source, canvas and sidecar atomically. In a project with live editing a
+note is restored by the server instead, in the text as it is by then
+([Bringing back older text](live-notes.md#bringing-back-older-text)).
 
 The project menu's Deleted files view pages deletion records under the same
 project read policy. Each record opens the history of that specific file ID,
@@ -756,7 +765,9 @@ a file the agent moved back to its previous path (a move, with the old text
 when the agent changed that too), only over
 the agent's version: it waits until this device has that version, stops once
 the file changed again, and a change on the server not yet on the device
-stops at the usual conflict. The view is
+stops at the usual conflict. In a project with live editing the server undoes a
+change of a note's text, also after others typed
+([Bringing back older text](live-notes.md#bringing-back-older-text)). The view is
 a chunk of its own; the button and its count are not.
 
 **Decision:** agents archive, people delete. Archive and unarchive are available
@@ -780,7 +791,9 @@ approach. Postgres Changes is not used: it delivers DELETE events to every
 subscriber regardless of RLS. When a project's revision goes up, a trigger
 sends `{ "revision": n }` as the event `changed` on `project:<id>`. Anyone who
 can read the project may receive it, and no client may send. Devices then
-fetch the changes through reads that check access every time.
+fetch the changes through reads that check access every time. `quiet` is added
+when nothing is new but typing in live notes, or suggestions on a note, so that
+nobody fetches the whole project for those ([Live notes](live-notes.md)).
 
 **Decision: background saves preserve the reader's place.** An incoming saved
 copy updates an open note in place. Rendered and Source views anchor the visible
@@ -2154,14 +2167,18 @@ label and source remain unchanged. Grammar data ships inside the lazy
 highlighter and is registered together on first use, so optional embedded
 languages inside Markdown/MDX are available before output is cached. This
 follows Shiki's [fine-grained bundle guidance](https://shiki.style/guide/best-performance),
-without document-time imports, network access or WebAssembly. The per-line
-tokenization budget is two seconds because Shiki's 500 ms default can cut
-cold C++ and embedded-language lines short in Firefox. TextMate reports when
-that budget expires, but Shiki's HTML renderer otherwise consumes partial
-tokens. The shared renderer retries one interrupted line per fence with the
-warmed grammar and its original parser state. It caches only completed HTML.
-A further timeout, an unknown or missing language, or code over 32,000
-characters uses the original escaped text.
+without document-time imports, network access or WebAssembly. Each language is
+made once. Left to itself Shiki makes one again as each language it can hold
+is registered, and in Firefox the whole tab waited seconds for that. While a
+code block's editor is open nothing is highlighted, so what is typed there
+does not wait for it on its way to the note. The per-line tokenization budget
+is two seconds because Shiki's 500 ms default can cut cold C++ and
+embedded-language lines short in Firefox. TextMate reports when that budget
+expires, but Shiki's HTML renderer otherwise consumes partial tokens. The
+shared renderer retries one interrupted line per fence with the warmed grammar
+and its original parser state. It caches only completed HTML. A further
+timeout, an unknown or missing language, or code over 32,000 characters uses
+the original escaped text.
 
 Code blocks also offer **Copy code**, including plain/unknown languages,
 read-only notes, live chat cards and nested component previews. Copy takes
@@ -2798,11 +2815,12 @@ component or a code block is on its way, the frame holds the edits of the note's
 own text (`busy` in `src/preview/fluidEditor.ts`), and maps them onto the note
 that comes back. After an edit in a field, a note that holds code prepares its
 components again, and the page takes no edit until it has. One sent just then is
-left unanswered, and the frame sends it again if the note is still the same
-(`again` in `protocol.ts`); a task ticked then is ticked after. A save alone
-prepares nothing. A component's text on more than one line is written only as the
-note still parses, with the tags on their own lines when it takes that, and a
-line break left at its end is dropped.
+left unanswered. If the note is still the same after that, the frame sends an
+edit of the note's own text again (`again` in `protocol.ts`), and the page takes
+up one of a field itself (`leftField` in `RenderedEditor.tsx`); a task ticked
+then is ticked after. A save alone prepares nothing. A component's text on more
+than one line is written only as the note still parses, with the tags on their
+own lines when it takes that, and a line break left at its end is dropped.
 
 **Decision: a code block's editor opens at the first key and has a way out.** A
 letter or paste after a click in the code shown opens the editor at the click;
@@ -2824,6 +2842,67 @@ a block is one step to undo from outside it. When the version was made by
 another change and the object is made anew, the keyboard goes back to the same
 place in it. Save pressed while a save is on its way saves again after it, in a
 drawing and a diagram too.
+
+**Decision: the rendered view takes newer text in one step, and only while
+nothing of the person's is under way.** This is for live notes; the app gives
+the view no such text yet, and without it nothing below runs. An edit from the
+frame is of the exact document it was typed in, so newer text is not a new
+revision. The page projects it and sends it to the frame as an offer
+(`fluid.over` in `protocol.ts`): a whole render that takes the place of one
+epoch and operation. The frame draws it only while it still shows that
+document, all at once, so no key comes between looking and showing, and its
+`rendered` answer moves the page's authority to it. An edit sent first makes
+the offer out of date, and the page makes another. Nothing is refused, because
+no edit ever meets a document it was not made in.
+
+What the person has not sent goes along: a line or line break held for text,
+the caret and selection, the undo group, the component list with its row, and
+text in a cell, code, a component's text, its title or a field, which is merged
+letter by letter with what others put in the same text (`besideOthers.ts`,
+`sourceDrafts.ts`). A number both changed keeps the person's. Only this waits:
+
+| Waits | At most |
+| --- | --- |
+| An edit being checked, and those typed behind it | About 2 seconds and the time to project the note twice. The answer to an edit is then held and goes with the offer, and what was typed since goes on in the newer document (`carry` in `fluidEditor.ts`). A held line, or others changing the very same place, waits for the next pause |
+| Text typed in a field someone else changed: it is sent first | 2 seconds |
+| A paste, undo or insert being answered | Until the answer |
+| Composed text, a pressed pointer, an open menu or dialog, a component export | Until it ends |
+
+Others see text in a component when it is saved, as before. Newer text that
+does not compile, or whose changed code is not checked yet, leaves the last one
+on screen to be edited, and after 3 seconds the view says so and offers Source.
+Undo still works there: what it did is offered alone (`undone` in
+`incoming.ts`). A hidden view takes newer text without its frame, once
+the frame has said that everything typed before was sent (`finish-edits`). `tests/browser/live-rendered.spec.ts` counts every letter of
+both sides.
+
+The caret stays with its words, not with their place, because a move is a
+deletion and an insertion:
+
+| Someone else | The caret and what is typed next |
+| --- | --- |
+| Moves the paragraph, list item or row, or puts a component around it | Go along with it (`followWords` in `fluidEditor.ts`, `placeByTyping` in `sourceDrafts.ts`) |
+| Formats or links a part of a field's text, or adds to it | Stay in the field, after the same letters |
+| Takes a component's tags or a code block's fences away and leaves the text | Go on in that text as the note's own |
+| Deletes the paragraph or item | Go on a line of their own where it was, never in the words next to it (`inBlockGone` in `liveView.ts`) |
+| Deletes the row, table, component, code or property | The keyboard goes to a line of its own there. What the field had not sent is in the recovery notice, never in a tag (`fieldGone`) |
+
+Undo in a field is ours once someone else has changed the note, by steps its
+draft keeps, because the browser forgets them each time the field is made anew.
+In WebKit it always is, in every note: its own undo is one list for the whole page, and one
+Undo in a cell took back words typed elsewhere before it.
+
+Rejected:
+
+- **Merging newer text into the answer to each edit.** That projects the note
+  twice for each key, and keys already waiting in the frame are of a document
+  that is gone, so some could not be placed.
+- **A Yjs copy of the text for each view.** It needs the same arithmetic to place
+  an edit of a document that is behind, and would load Yjs with the editor.
+- **Refusing an edit where the same passage changed.** In a live note that is the
+  ordinary case, and it is a letter lost.
+- **Waiting until a field is left.** Someone who writes code for ten minutes
+  would see nobody else's words.
 
 **Decision: undo goes to what it changed.** The caret goes back to where the
 edit was made. When that was a drawing, a table or another block that holds no
@@ -2874,7 +2953,9 @@ Split; pointing at the view switch starts both. Until Monaco loads, the note's
 text and undo history live in `src/features/source/sourceBuffer.ts`, grouped
 as Monaco groups rendered edits, and Monaco replays them when it mounts, so
 Ctrl+Z in Source still undoes an edit made earlier in Rendered. Both stay
-precached for offline use.
+precached for offline use. The source editors can also show text whose history
+is kept elsewhere, for [live notes](live-notes.md#live-text-in-the-source-editors);
+no note does yet.
 
 **Decision: canvases load when a drawing or diagram first opens.** The drawing
 and diagram views, with Excalidraw's styles, load with the first file of their
@@ -2969,10 +3050,11 @@ and if the code takes longer than 100 ms the router's pending component
 after the first paint too: the session check starts it (`loadClient` in
 `src/lib/supabase/client.ts`), and code that runs only once someone is signed
 in uses `loadedClient`. Settings' sections,
-the command palette's list, the comments panel, the members and move dialogs,
-the zip code, the home page's picture of the app and the style guide's
-component sections each load in chunks of their own, behind a loading line or
-a placeholder of their size. The app validates with `zod/mini`, which bundles
+the command palette's list, the comments panel, the members, move and delete
+dialogs, a project's download with the zip code, what stands in for a deleted
+project, the home page's picture of the app and the style guide's component
+sections each load in chunks of their own, behind a loading line or a
+placeholder of their size. The app validates with `zod/mini`, which bundles
 only the parts of Zod it uses. Code that loads later uses it too: full Zod
 anywhere in the app shares Zod's core with the first paint, which then carries
 the parts only full Zod uses. Where people see Zod's messages, the code passes

@@ -231,6 +231,11 @@ export function companionPaths(path: string): string[] {
 export function partitionKey(backendUrl: string, userId: string): string {
   return JSON.stringify([new URL(backendUrl).origin, z.uuid().parse(userId)])
 }
+/** The account of a partition key, or of a project's key in it (`workspacePersistenceKey`). */
+export function accountOf(key: string): string {
+  const parts = JSON.parse(key) as string[]
+  return parts[0].startsWith("[") ? accountOf(parts[0]) : parts[1]
+}
 
 /**
  * The editor's revision token for a saved copy: the SHA-256 hex digest of its

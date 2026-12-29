@@ -2,9 +2,10 @@
 -- the new revision on the project's private Realtime channel,
 -- `project:<id>`. Devices with the project open then pull what changed. The
 -- message says only which revision is now current, never which files changed
--- or what is in them. `quiet` is there when that revision holds nothing but what
--- people typed in live notes (live_notes.sql): no comment, suggestion or agent
--- change is new. There is still newer text to pull.
+-- or what is in them. `quiet` is there when that revision holds nothing but one
+-- thing. True is what people typed in live notes (live_notes.sql): no comment,
+-- suggestion or agent change is new, but there is newer text to pull.
+-- "suggestions" is suggestions on a note (note_reviews.sql): no file is new.
 --
 -- Supabase's guides: Broadcast from the database
 -- (https://supabase.com/docs/guides/realtime/broadcast) and Realtime
@@ -21,7 +22,8 @@ as $$
 begin
   perform realtime.send(
     jsonb_build_object('revision', new.revision)
-      || case when current_setting('app.quiet_save', true) = 'on' then '{"quiet": true}'::jsonb else '{}'::jsonb end,
+      || case current_setting('app.quiet_save', true)
+        when 'on' then '{"quiet": true}'::jsonb when 'suggestions' then '{"quiet": "suggestions"}'::jsonb else '{}'::jsonb end,
     'changed',
     'project:' || new.id::text,
     true

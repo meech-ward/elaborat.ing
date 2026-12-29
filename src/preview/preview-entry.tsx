@@ -35,9 +35,9 @@ import {
 } from "react";
 import { createRoot } from "react-dom/client";
 import { createPortal, flushSync } from "react-dom";
-import { captureSourceDrafts, finishSourceDraftRender, queueComponentValueEdit, queueRangeEdit, sendOpenField, setSourceDraftContext, settleSourceDraft, sourceDraftsBusy, takeTurnsWith, takenText, type DraftRegion } from './sourceDrafts';
+import { captureSourceDrafts, finishSourceDraftRender, placeIn, queueComponentValueEdit, queueRangeEdit, sendOpenField, sendTouchedField, setSourceDraftContext, settleSourceDraft, sourceDraftsBusy, takeTurnsWith, takenText, type DraftRegion } from './sourceDrafts';
 import { historyKey, holdKeyboard, leaveForHistory, returnFromHistory, samePlace } from './fieldHistory';
-import { FluidEditor } from "./fluidEditor";
+import { FluidEditor, sameWords, type LostWords } from "./fluidEditor";
 import { linkClicks, linkFromKeyboard, opensAtOnce, showLinkActions } from "./linkActions";
 import { headingFor, linkedId } from "../features/workspace/headingNames";
 import { clickToWrite } from "./blankClick";
@@ -52,12 +52,12 @@ import { LiteralField } from './LiteralField';
 import { islandKeys, type IslandKey } from './islandKeys';
 import { isReadOnly, isShownOnly, setReadOnly, subscribeReadOnly, useReadOnly } from './readOnly';
 import {SavedFocusLease} from './savedFocusHandoff';
-import { captureReadingPosition, holdReadingPlace, restoreReadingPosition } from './readingPosition';
+import { captureReadingPosition, holdPlace, holdReadingPlace, restoreReadingPosition, mapReadingAnchor, readingAnchor } from './readingPosition';
 import { CodeFence } from '../features/rendered/codeFence';
 import { LAZY_CHART_COMPONENTS } from './lazyCharts';
 import {withExportSignal} from './withExportSignal';
 import { frameModules, loadModuleFiles, receiveFrameModule, setFrameModuleRequest } from './frameModules';
-import { connectToParent, embeddedDocument, postCodeCopyToParent, postLinkToParent, postToParent } from './parentPort';
+import { changeAskedAt, connectToParent, embeddedDocument, postCodeCopyToParent, postLinkToParent, postToParent } from './parentPort';
 import { DocumentEmbed, receiveDocumentEmbed, setDocumentEmbedContext } from './DocumentEmbed';
 import { MAX_DOCUMENT_EMBED_HEIGHT } from '../features/rendered/documentEmbeds';
 import { CodeClipboard } from './codeClipboard';
@@ -126,6 +126,8 @@ type PendingRender = {
   preparing?: boolean;
   focusHandoff?: RenderMessage['focusHandoff'];
   imageSizes?: RenderMessage["imageSizes"];
+  /** The note's code, when it ran already (an offer's). */
+  content?: NoteContent;
 };
 
 let activeSession: string | null = null;
@@ -807,6 +809,22 @@ function shownBlockAt(event: globalThis.MouseEvent | ClipboardEvent | DragEvent)
   return position.depth ? position.before(1) : position.pos;
 }
 /** For Insert block's Paragraph: an empty line after the block at `position` of the note, or above the note for -1. */
+/**
+ * Follows the top-level block at `position` while others change the note
+ * around it, for a menu or a dialog that puts something after it: where it is
+ * now, or the block at its place when it went. Null when the note has none.
+ */
+function followBlock(position: number): () => number | null {
+  if (position < 0 || !fluidEditor) return () => position;
+  let anchor = readingAnchor(fluidEditor.view.state.doc, fluidEditor.onScreen(position));
+  return () => {
+    const { doc } = fluidEditor!.view.state;
+    if (doc !== anchor.doc) anchor = readingAnchor(doc, mapReadingAnchor(anchor, doc));
+    const at = doc.resolve(anchor.position);
+    const block = at.depth ? at.before(1) : at.nodeAfter ? at.pos : at.nodeBefore ? at.pos - at.nodeBefore.nodeSize : null;
+    return block === null ? null : fluidEditor!.blockInNote(block);
+  };
+}
 function openLineAfter(position: number): boolean {
   if (!fluidEditor) return false;
   fluidEditor.closeLine();
@@ -847,6 +865,8 @@ let runtimeKey: string | null = null;
 let commentMarks: CommentMarksMessage | null = null;
 type Content = Awaited<ReturnType<typeof run>>["default"];
 type WorkspaceModules = Record<string, Awaited<ReturnType<typeof run>>>;
+/** The note's code as run, and the workspace modules it runs with. */
+type NoteContent = { content: Content; workspace: { key: string; modules: WorkspaceModules } };
 let fluidContent: Content | null = null;
 /** The note's code outside its islands, for the content on screen (fluidProjection.ts). */
 let bodyScope = "";
@@ -888,6 +908,21 @@ const withIslandKeys = (jsx: typeof jsxRuntime.jsx): typeof jsxRuntime.jsx => (t
 /** Runs a note's compiled code in the frame, with what the frame gives it. */
 const runCode = (code: string, workspaceModules: WorkspaceModules) =>
   run(code, { ...jsxRuntime, jsx: withIslandKeys(jsxRuntime.jsx), jsxs: withIslandKeys(jsxRuntime.jsxs), workspaceModules, trustedReact: bodyReact, projectImage: ProjectImage } as Parameters<typeof run>[1]);
+
+/** Run a note's code and what it imports. Null once nobody wants it (`wanted`). */
+async function runNote({ code, modules = [] }: Pick<RenderMessage, "code" | "modules">, wanted: () => boolean): Promise<NoteContent | null> {
+  const key = JSON.stringify(modules.map(({ path, code }) => [path, code]));
+  let workspace = workspaceRun?.key === key ? workspaceRun : null;
+  if (!workspace) {
+    workspace = { key, modules: Object.create(null) as WorkspaceModules };
+    for (const module of modules) {
+      workspace.modules[module.path] = await runCode(module.code, workspace.modules);
+      if (!wanted()) return null;
+    }
+  }
+  const result = await runCode(code, workspace.modules);
+  return wanted() ? { content: result.default, workspace } : null;
+}
 
 /** The note's body, noting whether its own text called a hook. */
 function renderBody(content: Content): ReactNode {
@@ -1023,6 +1058,7 @@ const appOwnedComponents = {
 
 async function renderDocument(pending: PendingRender): Promise<void> {
   const seq = ++renderSeq;
+  answeredAt = performance.now();
   snapshotRender = null;
   // Publish the newest metadata synchronously so edits made while the new
   // code still compiles attribute to the latest revision; the slow
@@ -1074,6 +1110,7 @@ async function renderDocument(pending: PendingRender): Promise<void> {
                 paths: getPaths,
                 loading: arePathsLoading,
                 insert: (pos, element, path) => fluidEditor?.insertComponent(pos, element, path),
+                keepsChoice: () => takingOffer,
               }),
             ],
           },
@@ -1090,21 +1127,11 @@ async function renderDocument(pending: PendingRender): Promise<void> {
         takeTurnsWith(editor);
       }
       if (!fluidContent || runtimeKey !== pending.fluid.runtimeKey) {
-        const modules = pending.modules ?? [];
-        const modulesKey = JSON.stringify(modules.map(({ path, code }) => [path, code]));
-        let workspaceModules = workspaceRun?.key === modulesKey ? workspaceRun.modules : null;
-        if (!workspaceModules) {
-          workspaceModules = Object.create(null) as WorkspaceModules;
-          for (const module of modules) {
-            workspaceModules[module.path] = await runCode(module.code, workspaceModules);
-            if (seq !== renderSeq) return;
-          }
-          workspaceRun = { key: modulesKey, modules: workspaceModules };
-        }
-        const result = await runCode(pending.code, workspaceModules);
-        if (seq !== renderSeq) return;
+        const ran = pending.content ?? await runNote(pending, () => seq === renderSeq);
+        if (!ran) return;
+        workspaceRun = ran.workspace;
         if (bodyCalledHooks) bodyGeneration++;
-        fluidContent = result.default;
+        fluidContent = ran.content;
         runtimeKey = pending.fluid.runtimeKey;
         bodyScope = pending.fluid.scopeKey ?? pending.fluid.runtimeKey;
         originalIslandOffsets = new Map(
@@ -1124,9 +1151,11 @@ async function renderDocument(pending: PendingRender): Promise<void> {
       // External updates keep the text being read at its current viewport
       // position. A caret left elsewhere in the note does not own scrolling.
       const reading =
-        whole && shownEpoch !== -1 && (whole.reset || whole.epoch !== shownEpoch) && !whole.selection
+        whole && !whole.over && shownEpoch !== -1 && (whole.reset || whole.epoch !== shownEpoch) && !whole.selection
           ? captureReadingPosition(editor.view)
           : null;
+      const field = whole?.over ? editor.fieldPlace(document.activeElement) : null;
+      const releasePlace = whole?.over && !whole.selection ? holdPlace(editor.view) : null;
       // What a newer saved version added, the first time this frame shows
       // it, writes in (typeIn.ts), from where the one before is still
       // writing, if it is. It comes into view if the reader is following
@@ -1143,7 +1172,8 @@ async function renderDocument(pending: PendingRender): Promise<void> {
       const giveKeyboardBack = holdKeyboard();
       flushSync(() => {
       captureSourceDrafts();
-      const own = setSourceDraftContext(pending.session, pending.revision, takes, pending.authoring?.editAck, pending.slots);
+      const ack = pending.authoring?.editAck;
+      const own = setSourceDraftContext(pending.session, pending.revision, takes, ack && whole?.over && whole.selection ? { ...ack, undone: true } : ack, pending.slots);
       const ids = projection.islands.map(({ id }) => id);
       // Text typed in one of the note's objects: the others, and its own field, stay as they are.
       const typedIn = own === "text" && ids.length === shownIslands.length;
@@ -1162,7 +1192,7 @@ async function renderDocument(pending: PendingRender): Promise<void> {
       root.render(
         <StrictMode>
           <DocumentBody key={`${bodyScope}:${bodyGeneration}`} content={Content} />
-          <BlockPicker blockPositionAt={blockPositionAt} insertionPosition={insertionPosition} openLine={openLineAfter} />
+          <BlockPicker blockPositionAt={blockPositionAt} follow={followBlock} insertionPosition={insertionPosition} openLine={openLineAfter} />
         </StrictMode>,
       );
       });
@@ -1171,12 +1201,16 @@ async function renderDocument(pending: PendingRender): Promise<void> {
         if (restoreFocus && document.hasFocus() && (document.activeElement === document.body || document.activeElement === document.documentElement))
           editor.view.focus();
       } else if (!pending.focusHandoff?.capture) savedFocusLease.cancel();
-      finishSourceDraftRender(props);
-      const returned = (whole?.selection || editor.answersHistory) && returnFromHistory(!editor.view.state.doc.eq(shown.doc));
+      finishSourceDraftRender(props, ({ value, baseline, start }) => field !== null && editor.typeOn({ ...field, text: baseline, start }, value));
+      const lost = editor.takeLost();
+      if (lost && !focusFieldOf(lost)) editor.typeOn(lost);
+      // Someone else's change is no answer to undo; what undo did in a live note comes with a selection.
+      const returned = (whole?.selection || editor.answersHistory) && returnFromHistory(!editor.view.state.doc.eq(shown.doc), whole?.over !== undefined);
       // What undo, a paste or a new component did is seen: the page scrolls to the caret it left.
       if (whole?.selection && !returned) editor.showCaret();
       giveKeyboardBack();
       restoreReadingPosition(editor.view, reading);
+      releasePlace?.();
       // Writing in stops with the document it was writing into.
       if (editor.view.state.doc !== shown.doc) {
         typing?.finish();
@@ -1258,6 +1292,115 @@ async function renderDocument(pending: PendingRender): Promise<void> {
       epoch: pending.fluid?.epoch,
       message: error instanceof Error ? error.message : String(error),
     });
+  }
+}
+
+/**
+ * Newer text offered for the document on screen (`fluid.over`): the newest
+ * one, until the frame takes it. `content`: its code, once that ran, or null
+ * when the document on screen runs the same.
+ */
+let offer: { render: RenderMessage & { fluid: NonNullable<RenderMessage["fluid"]> }; ready: boolean; content: NoteContent | null } | null = null;
+/** Since when newer text waits: the first offer after the last one taken. */
+let offeredSince: number | null = null;
+let offerTimer: number | undefined;
+/** The offer is being shown. */
+let takingOffer = false;
+/** The epoch the last one taken was offered for. */
+let offeredFor = -1;
+/** How often a frame that has something of its own under way looks again: what ends it does not always say so. */
+const OFFER_POLL_MS = 60;
+/** The longest a text typed in a field someone else changed goes to the note first, and a change the app was asked for is waited for. */
+const OFFER_WAITS_MS = 2000;
+/** The last answer to a change the app was asked for: a render, or that it changed nothing. */
+let answeredAt = -Infinity;
+
+/** A text is being composed anywhere in the frame, and until the keys that end it are dealt with. */
+let composedUntil = -Infinity;
+const COMPOSED_MS = 60;
+window.addEventListener("compositionstart", () => { composedUntil = Infinity; }, true);
+window.addEventListener("compositionend", () => { composedUntil = performance.now() + COMPOSED_MS; }, true);
+// One the browser gives up without a word: its field went, or the window.
+for (const kind of ["blur", "focusout"] as const)
+  window.addEventListener(kind, () => { if (composedUntil === Infinity) composedUntil = performance.now() + COMPOSED_MS; }, true);
+/** A press or a drag anywhere in the frame: what is under it stays until it ends. */
+let pressing = false;
+window.addEventListener("pointerdown", (event) => { pressing = event.button === 0; }, true);
+// After the click that follows the release.
+for (const kind of ["pointerup", "pointercancel", "blur"] as const)
+  window.addEventListener(kind, (event) => { if (kind !== "blur" || event.target === window) window.setTimeout(() => { pressing = false; }); }, true);
+
+function receiveOffer(render: NonNullable<typeof offer>["render"]): void {
+  const same = fluidContent !== null && runtimeKey === render.fluid.runtimeKey;
+  const next: NonNullable<typeof offer> = { render, ready: same, content: null };
+  offer = next;
+  offeredSince ??= performance.now();
+  if (same) return takeOffer();
+  runNote(render, () => offer === next).then((content) => {
+    if (!content) return;
+    next.content = content;
+    next.ready = true;
+    takeOffer();
+  }, (error: unknown) => {
+    if (offer !== next) return;
+    offer = null;
+    postToParent({ kind: "render-error", session: render.session, revision: activeRevision, epoch: render.fluid.epoch, message: error instanceof Error ? error.message : String(error) });
+  });
+}
+
+/** The words the caret was in are a field's now, in a component someone put around them, or a table: the caret goes on in it. */
+function focusFieldOf({ text, start }: LostWords): boolean {
+  const [field, ...more] = [...document.querySelectorAll<HTMLElement>("[data-authoring-from][contenteditable]")].filter((element) => sameWords(element.dataset.authoringValue ?? "", text));
+  if (!field || more.length) return false;
+  field.focus();
+  document.getSelection()?.collapse(...placeIn(field, start));
+  return true;
+}
+
+/** Whether something is under way in the frame that a new document would break off, besides what the editor knows of (`takesOffer`). */
+function busyWithNote(now: number): boolean {
+  return now < composedUntil || pressing || sourceDraftsBusy() || snapshotJob !== null ||
+    (changeAskedAt() > answeredAt && now - changeAskedAt() < OFFER_WAITS_MS) ||
+    document.querySelector("dialog[open], [popover][role=menu]:popover-open") !== null;
+}
+
+/**
+ * Take the offer if nothing is under way here, all at once: no key can come
+ * between looking and showing it. Else look again soon.
+ */
+function takeOffer(): void {
+  window.clearTimeout(offerTimer);
+  const editor = fluidEditor;
+  if (!offer?.ready || !editor) return;
+  const { render, content } = offer;
+  const over = render.fluid.over!;
+  const takes = editor.takesOffer(render.fluid);
+  if (render.session !== activeSession || takes === "never") {
+    // The page has the edit that made it out of date, and offers again.
+    offer = null;
+    return;
+  }
+  const now = performance.now();
+  const ack = render.authoring?.editAck;
+  if (takes === "later" || busyWithNote(now) || (ack && now - (offeredSince ?? now) < OFFER_WAITS_MS && sendTouchedField(ack.patches))) {
+    offerTimer = window.setTimeout(takeOffer, OFFER_POLL_MS);
+    return;
+  }
+  offer = offeredSince = null;
+  const writing = document.hasFocus() && now - typedAt < TYPING_MS;
+  const { selection, writeIn, ...fluid } = render.fluid;
+  takingOffer = true;
+  offeredFor = over.epoch;
+  try {
+    showRender({ ...render, fluid: {
+      ...fluid,
+      // Someone else's words write in while the person does not.
+      ...(writing || writeIn === undefined ? {} : { writeIn }),
+      // Only the view undo was asked for in goes to what it did.
+      ...(selection && editor.takesUndoSelection ? { selection } : {}),
+    } }, content ?? undefined);
+  } finally {
+    takingOffer = false;
   }
 }
 
@@ -1493,6 +1636,10 @@ function onParentMessage(event: MessageEvent): void {
     if (fluidEditor?.shownRevision === message.revision) fluidEditor.revealCommentRange(message.from, message.to, message.focus);
     return;
   }
+  if (message.kind === "outside-changes") {
+    if (fluidEditor?.shownRevision === message.revision) fluidEditor.markOutside(message.ranges);
+    return;
+  }
   if (message.kind === "place-request") {
     answerPlace();
     return;
@@ -1566,9 +1713,14 @@ function onParentMessage(event: MessageEvent): void {
     return;
   }
   if (message.kind === "edit-settled") {
+    answeredAt = performance.now();
     settleDirectEdit(message);
     return;
   }
+  // What was sent for the document an offer took the place of, such as the
+  // answer to an edit the offer answered (`over.answers`).
+  if ((message.kind === "render" || message.kind === "render-ack") && message.fluid && message.session === activeSession &&
+    message.fluid.epoch === offeredFor && offeredFor !== shownEpoch) return;
   if (message.kind === "render-ack") {
     // An ack moves on the render this frame has: from the same session, in
     // the epoch on screen, with the same code. Anything else (the frame was
@@ -1592,7 +1744,15 @@ function onParentMessage(event: MessageEvent): void {
     });
     return;
   }
-  const render: RenderMessage = message;
+  if (message.fluid?.over) {
+    receiveOffer({ ...message, fluid: message.fluid });
+    return;
+  }
+  showRender(message);
+}
+
+/** Show a whole render. With its code run, all of it happens at once. */
+function showRender(render: RenderMessage, content?: NoteContent): void {
   lastRender = render.fluid
     ? { session: render.session, code: render.code, modules: render.modules, components: render.authoring?.components,
         fluid: { epoch: render.fluid.epoch, runtimeKey: render.fluid.runtimeKey, scopeKey: render.fluid.scopeKey } }
@@ -1611,6 +1771,7 @@ function onParentMessage(event: MessageEvent): void {
     preparing: render.preparing,
     focusHandoff: render.focusHandoff,
     imageSizes: render.imageSizes,
+    content,
   });
 }
 
@@ -1873,7 +2034,7 @@ function reportMarkers(): void {
   if (!activeSession || !fluidEditor || !commentMarks || fluidEditor.shownRevision !== commentMarks.revision) return;
   const lines: { ids: string[]; middle: number; active: boolean }[] = [];
   for (const mark of commentMarks.marks) {
-    if (mark.id === "draft") continue;
+    if (mark.id === "draft" || mark.suggestion) continue;
     const box = fluidEditor.view.dom.querySelector(`[data-comment-thread="${CSS.escape(mark.id)}"]`)?.getClientRects()[0];
     if (!box) continue;
     const middle = (box.top + box.bottom) / 2;

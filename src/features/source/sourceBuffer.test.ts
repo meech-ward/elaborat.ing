@@ -137,6 +137,7 @@ describe("createSourceHandoff", () => {
       formatSource: async () => (calls.push("format"), true),
       applyExternalPatches: () => void calls.push("patch"),
       history: (direction) => (calls.push(direction), { text: "", selection: { anchor: 0, head: 0 } }),
+      applyOutside: (_changes, before, text) => void calls.push(`${before} to ${text}`),
       focus: () => void calls.push("focus"),
       revealRange: (from, to, focus) => void calls.push(`reveal ${from}-${to} ${focus}`),
       place: () => ({ top: 1 }),
@@ -151,8 +152,9 @@ describe("createSourceHandoff", () => {
     expect(h.api.place()).toEqual({ top: 1 })
     h.api.applyExternalPatches([insert(1, "c")])
     h.api.history("redo")
+    h.api.applyOutside([insert(1, "c")], "a", "ac")
     h.api.focus()
-    expect(calls).toEqual(['place {"selection":{"anchor":0,"head":1}}', "reveal 0-1 true", "patch", "redo", "focus"])
+    expect(calls).toEqual(['place {"selection":{"anchor":0,"head":1}}', "reveal 0-1 true", "patch", "redo", "a to ac", "focus"])
     expect(h.buffer.getValue()).toBe("a")
     h.detach()
     expect(h.attached()).toBe(false)
@@ -170,6 +172,74 @@ describe("createSourceHandoff", () => {
     expect(h.documentSync.receive(h.buffer, { text: "saved", docId: 2 })).toBe(true)
     expect(heard.at(-1)).toBe("saved")
     expect(h.buffer.steps()).toEqual([])
+  })
+
+  it("asks the owner of the history first, and goes back its own steps when that has no answer", () => {
+    const asked: string[] = []
+    let owns = true
+    const h = createSourceHandoff("a", 1)
+    const historyOwner = (direction: string) => {
+      asked.push(direction)
+      return owns ? { text: "shared", selection: { anchor: 2, head: 2 } } : null
+    }
+    h.connect({ onChange: () => {}, readOnly: false, historyOwner })
+    h.api.applyExternalPatches([insert(1, "b")])
+    expect(h.api.history("undo")).toEqual({ text: "shared", selection: { anchor: 2, head: 2 } })
+    expect(h.buffer.getValue()).toBe("ab")
+    owns = false
+    expect(h.api.history("undo").text).toBe("a")
+    expect(h.api.history("redo").text).toBe("ab")
+    expect(asked).toEqual(["undo", "undo", "redo"])
+    // Nothing can be undone in a file that cannot be changed, whoever owns the history.
+    owns = true
+    h.connect({ onChange: () => {}, readOnly: true, historyOwner })
+    expect(h.api.history("undo").text).toBe("ab")
+    expect(asked).toHaveLength(3)
+  })
+
+  it("takes a change from outside in place, without a step of its own, and shows it on the touch editor", () => {
+    const { h, heard } = handoff("one\r\ntwo\r\n")
+    const shown: unknown[] = []
+    h.attachSurface({
+      focus: () => {},
+      revealRange: () => {},
+      place: () => null,
+      showPlace: () => {},
+      applyOutside: (...change) => void shown.push(change),
+    })
+    h.api.applyExternalPatches([insert(8, "2")], { after: { anchor: 9, head: 9 } })
+    h.api.applyOutside([insert(0, "zero\r\n")], "one\r\ntwo2\r\n", "zero\r\none\r\ntwo2\r\n")
+    expect(h.buffer.getValue()).toBe("zero\r\none\r\ntwo2\r\n")
+    expect(shown).toEqual([[[insert(0, "zero\r\n")].map(({ from, to, insert }) => expect.objectContaining({ from, to, insert })), "one\r\ntwo2\r\n", "zero\r\none\r\ntwo2\r\n", undefined]])
+    // Its history is kept elsewhere: nothing to undo here, and the caret went along.
+    expect(h.buffer.steps()).toEqual([])
+    expect(h.buffer.base()).toBe(h.buffer.getValue())
+    expect(h.api.history("undo")).toEqual({ text: "zero\r\none\r\ntwo2\r\n", selection: { anchor: 15, head: 15 } })
+    // The parent's echo is no replacement.
+    expect(h.documentSync.receive(h.buffer, { text: heard.at(-1)!, docId: 1 })).toBe(false)
+    // Undo kept elsewhere says where the caret goes.
+    h.api.applyOutside([{ from: 14, to: 15, insert: "" }], h.buffer.getValue(), "zero\r\none\r\ntwo\r\n", { anchor: 11, head: 14 })
+    expect(h.buffer.history("undo", false).selection).toEqual({ anchor: 11, head: 14 })
+  })
+
+  it("finds what changed itself when it showed another text until just now", () => {
+    const { h } = handoff("a proposal\nend\n")
+    h.api.applyExternalPatches([insert(14, "!")], { after: { anchor: 15, head: 15 } })
+    h.api.applyOutside([insert(0, "new ")], "the note\nend!\n", "new the note\nend!\n")
+    expect(h.api.history("undo")).toEqual({ text: "new the note\nend!\n", selection: { anchor: 17, head: 17 } })
+  })
+
+  it("says what was typed only to who keeps the history", () => {
+    const heard: unknown[] = []
+    const h = createSourceHandoff("a", 1)
+    const onChange = (...change: unknown[]) => void heard.push(change)
+    const typed = { group: "g", before: { anchor: 1, head: 1 }, after: { anchor: 2, head: 2 } }
+    h.connect({ onChange, readOnly: false })
+    h.api.applyExternalPatches([insert(1, "b")], typed)
+    h.connect({ onChange, readOnly: false, historyOwner: () => null })
+    h.api.applyExternalPatches([insert(2, "c")], typed)
+    h.api.applyOutside([insert(0, "-")], "abc", "-abc")
+    expect(heard).toEqual([["ab"], ["abc", [insert(2, "c")], typed], ["-abc"]])
   })
 
   it("formats in the buffer as one undoable step", async () => {
@@ -194,4 +264,14 @@ it("adjacent deletions restore in the original order", () => {
   const b = createSourceBuffer("abc", () => {})
   b.applyPatches([replace("abc",0,1,""),replace("abc",1,2,"")])
   expect(b.history("undo",false).text).toBe("abc")
+})
+
+it("Format goes in beside what was typed while it worked, where others write too", async () => {
+  let text = ""
+  const handoff = createSourceHandoff("# A\n\n\n\n*  one\n*  two\n", 1)
+  handoff.connect({ onChange: (next) => (text = next), readOnly: false, historyOwner: () => null })
+  const formatting = handoff.api.formatSource()
+  handoff.buffer.applyOutside([{ from: 3, to: 3, insert: " title" }], "# A title\n\n\n\n*  one\n*  two\n")
+  expect(await formatting).toBe(true)
+  expect(text).toBe("# A title\n\n- one\n- two\n")
 })

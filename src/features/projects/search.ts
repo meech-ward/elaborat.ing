@@ -1,5 +1,5 @@
 import * as z from "zod/mini"
-import { loadClient } from "@/lib/supabase/client"
+import { accountClient, loadClient } from "@/lib/supabase/client"
 import { isValidProjectPath } from "@/features/project-storage/model"
 export type ProjectSearchHit = { projectId: string; path: string; text: string }
 const namesSchema = z.array(z.object({ project_id: z.uuid(), path: z.string() }))
@@ -16,8 +16,9 @@ export function uniqueSearchHits(hits: ProjectSearchHit[]): ProjectSearchHit[] {
   return [...matches.values()]
 }
 /** Both the existing file view and search function apply the caller's access rules. */
-export async function searchAllProjects(query: string, signal: AbortSignal, onPartial?: (hits: ProjectSearchHit[]) => void): Promise<{ hits: ProjectSearchHit[]; warning: string | null }> {
-  const client = await loadClient()
+export async function searchAllProjects(userId: string, query: string, signal: AbortSignal, onPartial?: (hits: ProjectSearchHit[]) => void): Promise<{ hits: ProjectSearchHit[]; warning: string | null }> {
+  await loadClient()
+  const client = accountClient(userId)
   const ready: ProjectSearchHit[] = []
   const publish = (hits: ProjectSearchHit[]) => {
     if (signal.aborted) return

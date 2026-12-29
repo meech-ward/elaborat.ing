@@ -290,7 +290,7 @@ for (const role of ["editor", "commenter", "viewer"] as const) {
   })
 }
 
-test("unsaved edits refuse sharing until they are saved and synchronized", async ({ page }) => {
+test("unsaved edits refuse sharing until they are saved and synchronized", { tag: "@private-draft" }, async ({ page }) => {
   const { sharing, server, id } = await ownerFixture(page)
   await page.getByRole("button", { name: "Source", exact: true }).click()
   await page.locator(".monaco-editor:visible .view-lines").first().click()

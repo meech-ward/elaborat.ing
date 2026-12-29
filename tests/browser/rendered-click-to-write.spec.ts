@@ -639,7 +639,7 @@ test.describe("in the app", () => {
   test.describe("on a touch screen", () => {
     test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
 
-    test("a tap under a drawing opens a line, and a tap at the screen's edge does not", { tag: "@mobile-parity" }, async ({ page }) => {
+    test("a tap under a drawing opens a line, and a tap at the screen's edge does not", { tag: ["@mobile-parity", "@private-draft"] }, async ({ page }) => {
       const note = `Intro words.\n\n${DRAWING}\n`
       const { fake, id } = await open(page, false, note)
       const editor = frameOf(page).locator(".ProseMirror")
@@ -659,7 +659,7 @@ test.describe("in the app", () => {
     })
   })
 
-  test("a click under the note leaves it saved, and one undo takes back the line with its text", async ({ page }) => {
+  test("a click under the note leaves it saved, and one undo takes back the line with its text", { tag: "@private-draft" }, async ({ page }) => {
     const { fake, id } = await open(page)
     const saved = saves(fake)
     await clickUnder(page)

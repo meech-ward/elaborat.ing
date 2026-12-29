@@ -1,6 +1,9 @@
 import type { ProjectDatabase } from "./database"
 import { assetToken, type ImageAsset, type LocalImageAsset, type PendingSave } from "./model"
-import { RemoteError, type ProjectRemote } from "./remote"
+import { BUSY, RemoteError, type ProjectRemote } from "./remote"
+
+/** How long a picture waits for a server that could not take it, before it is left for the next sync. */
+const AGAIN_AFTER = [1_000, 3_000]
 
 /** Upload recovery is needed only by an explicit save containing image bytes. */
 export class ImageUploads {
@@ -39,7 +42,7 @@ export class ImageUploads {
         await this.db.transaction(this.partition, "readwrite", async (tx) => {
           if (await tx.getProject(projectId)) await tx.putAsset(local)
         })
-        asset = await this.remote.uploadImage(projectId, local.asset, local.bytes)
+        asset = await this.upload(projectId, local, change.op === "move" ? change.to : change.path)
       }
       if (asset.id !== local.id || asset.sha256 !== local.asset.sha256 || asset.byte_length !== local.bytes.size || asset.media_type !== local.asset.media_type || asset.width !== local.asset.width || asset.height !== local.asset.height) throw new RemoteError("invalid", "The uploaded image does not match the local image.")
       // New uploads use trusted preview bytes even when the browser happened
@@ -55,6 +58,22 @@ export class ImageUploads {
       })
     }
     return pending
+  }
+
+  /** Others can have the link to it already, so a moment's failure is not left for later. */
+  private async upload(projectId: string, { asset, bytes }: LocalImageAsset, path: string): Promise<ImageAsset> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.remote.uploadImage(projectId, asset, bytes)
+      } catch (error) {
+        if (!(error instanceof RemoteError) || error.detail !== BUSY) throw error
+        if (attempt === AGAIN_AFTER.length) throw new RemoteError("network", `${path} is not uploaded yet, because the server did not answer. It is kept on this device and tried again by itself.`, BUSY)
+        await new Promise((resolve) => setTimeout(resolve, AGAIN_AFTER[attempt]))
+        // The answer can be all that was lost.
+        const status = await this.remote.imageUploadStatus(projectId, asset.id)
+        if (status.status === "available") return status.asset
+      }
+    }
   }
 
   private async rotatePendingImage(projectId: string, pending: PendingSave, previous: LocalImageAsset): Promise<{ pending: PendingSave; local: LocalImageAsset }> {
