@@ -451,6 +451,38 @@ test.describe("in a project", () => {
     return { fake, id }
   }
 
+  for (const phone of [false, true]) test.describe(phone ? "phone link return" : "desktop link return", () => {
+    test.use({ viewport: { width: phone ? 390 : 1280, height: 844 }, hasTouch: phone })
+    test("Back after opening another file resumes typing in the edited link", async ({ page }) => {
+      const { fake, id } = await openNote(page)
+      const link = frameOf(page).locator("p").first().getByRole("link").first()
+      const clickLabel = async (offset: number) => {
+        const at = await pointIn(page, link, offset, `${FRAME}:visible`)
+        if (phone) await page.touchscreen.tap(at.x, at.y)
+        else await page.mouse.click(at.x, at.y)
+      }
+      await clickLabel(1)
+      await page.keyboard.type("X")
+      await expect(link).toHaveText("mXy")
+      // A second tap in the same spot can select the word. Start a new
+      // gesture elsewhere, then return to the exact character in the link.
+      if (phone) await frameOf(page).getByText("Paragraph 0.").tap()
+      await clickLabel(2)
+      const open = actions(page).getByRole("button", { name: "Open link" })
+      await expect(open).toBeVisible()
+      await (phone ? open.tap() : open.click())
+      await expect(page).toHaveURL(/other\.md$/)
+      await page.goBack()
+      await expect(page).toHaveURL(/note\.md$/)
+      await expect(link).toHaveText("mXy")
+      await expect(frameOf(page).getByRole("textbox", { name: "Rendered document" })).toBeFocused()
+      await page.keyboard.type("Y")
+      await expect(link).toHaveText("mXYy")
+      await page.keyboard.press("ControlOrMeta+s")
+      await expect.poll(() => fake.server.content(id, "note.md")).toBe(NOTE.replace("[my ", "[mXYy "))
+    })
+  })
+
   test("a click on a link offers Open link and Edit link, which leave on Escape, on typing and out of sight", async ({ page }) => {
     await openNote(page)
     const link = frameOf(page).getByRole("link", { name: "my", exact: true })

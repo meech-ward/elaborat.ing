@@ -1795,7 +1795,10 @@ function answerPlace(): void {
   const box = view.dom.getBoundingClientRect();
   const top = box.height > 0 ? (view.posAtCoords({ left: box.left + box.width / 2, top: Math.max(box.top, 0) + 1 })?.pos ?? null) : null;
   const { anchor, head } = view.state.selection;
-  postToParent({ kind: "place", session: activeSession, revision: editor.shownRevision, selection: placed ? { anchor, head } : null, top });
+  // A caret left behind while reading should not pull the other view back to it.
+  const caret = placed ? view.coordsAtPos(head) : null;
+  const visible = caret && caret.bottom > 0 && caret.top < document.documentElement.clientHeight;
+  postToParent({ kind: "place", session: activeSession, revision: editor.shownRevision, selection: visible ? { anchor, head } : null, top });
 }
 
 function showPlace(): void {

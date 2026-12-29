@@ -126,3 +126,19 @@ test.describe("with service workers allowed", () => {
     expect(errors).toEqual([])
   })
 })
+
+test("separate clicks with typing in between never select and replace a paragraph", async ({ page }) => {
+  const { fake, id } = await openNote(page)
+  await page.getByRole("button", { name: "Rendered" }).click()
+  const first = page.frameLocator(FRAME).locator("p").first()
+  await expect(first).toHaveText("First paragraph here.")
+  const box = (await first.boundingBox())!
+  for (const letter of "ABC") {
+    await page.mouse.click(box.x + 2, box.y + 6)
+    expect(await first.evaluate(node => node.ownerDocument.getSelection()?.isCollapsed)).toBe(true)
+    await page.keyboard.type(letter)
+  }
+  await expect(first).toHaveText("CBAFirst paragraph here.")
+  await page.keyboard.press("ControlOrMeta+s")
+  await expect.poll(() => fake.server.content(id, PATH)).toBe(NOTE.replace("First", "CBAFirst"))
+})

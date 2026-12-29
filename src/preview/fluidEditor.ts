@@ -879,6 +879,15 @@ export class FluidEditor {
         return this.clicked || (atStart && selection instanceof NodeSelection) ? selection : null;
       },
       // Runs before the keymap, so every key command sees the real caret.
+      // ProseMirror counts only time and position. A keypress or a trip
+      // to Source between presses can make its third click a single one
+      // for the browser. Never replace a whole paragraph on that click.
+      handleTripleClick: (view, pos, event) => {
+        if (event.detail !== 1 || event.shiftKey || !view.state.doc.resolve(pos).parent.inlineContent) return false;
+        view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, pos)));
+        view.focus();
+        return true;
+      },
       handleKeyDown: (view, event) => {
         this.shift = event.shiftKey && event.key !== "Insert";
         if (this.asked) {
