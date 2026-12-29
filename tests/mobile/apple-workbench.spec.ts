@@ -628,7 +628,14 @@ test("document controls leave text clear in a narrow window and use side gutters
   // Code scrolls behind the native dock. Only the end of the document
   // reserves space for it, so there is no opaque strip under the scroller.
   await expect.poll(() => source.evaluate(el => el.getBoundingClientRect().bottom)).toBeGreaterThan(530)
-  await source.evaluate(el => { el.scrollTop = el.scrollHeight })
+  // CodeMirror refines its wrapped height after the first scroll. Wait for
+  // the real end, then measure the last row without scrolling it into view.
+  await expect.poll(() => source.evaluate(async el => {
+    el.scrollTop = el.scrollHeight
+    await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+    return Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop)
+  })).toBeLessThanOrEqual(1)
+  await expect(source.locator(".cm-line").filter({ hasText: "Your work here is saved" })).toBeInViewport()
   await expect.poll(() => source.locator(".cm-line").last().evaluate(el => el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(480)
   await page.setViewportSize({ width: 956, height: 440 })
   await layout(956, 440, false)
