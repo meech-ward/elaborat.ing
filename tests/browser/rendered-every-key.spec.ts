@@ -136,6 +136,57 @@ test.describe("in a note", () => {
     await expect.poll(() => rows(page)).toEqual([["My new one **red**", "two"]])
   })
 
+  test("a pipe in inline code inside a component leaves the second cell in place", async ({ page }) => {
+    await show(page, `<Card>\n\n${TABLE}\n\n</Card>\n`)
+    await inCell(page, 0)
+    await page.keyboard.type(" `x|y`")
+    await inCell(page, 1)
+    await expect.poll(() => source(page)).toContain("one `x\\|y` | two")
+    await expect(cells(page)).toHaveText(["one x|y", "two"])
+  })
+
+  for (const edit of ["restore the final star", "insert before bold", "change both cells", "type a variable"]) {
+    test(`correcting a pending cell shortcut: ${edit}`, async ({ page }) => {
+      await show(page, `Top\n\n${TABLE}\n\nEnd\n`)
+      await inCell(page, 0)
+      await page.evaluate(() => { window.transactionGate = { enabled: true, everything: true, held: [] } })
+      await page.keyboard.type(" **red**")
+      await pause(page)
+      const first = cells(page).first()
+      if (edit === "restore the final star") {
+        await page.keyboard.press("Backspace")
+        await releaseTransactions(page)
+        await expect(first).toHaveText("one **red*")
+        await page.keyboard.type("*")
+        await pause(page)
+        await page.keyboard.type(" later")
+        await page.keyboard.press("Enter")
+        await expect.poll(() => rows(page)).toEqual([["one **red** later", "two"]])
+        return
+      }
+      await first.locator("[contenteditable]").first().evaluate((el, offset) => {
+        window.getSelection()?.collapse(el.firstChild!, offset)
+      }, edit === "insert before bold" ? 4 : 0)
+      await page.keyboard.type(edit === "type a variable" ? "test_value " : "new ")
+      if (edit === "change both cells") {
+        await inCell(page, 1)
+        await page.keyboard.type(" later")
+        await page.keyboard.press("Enter")
+      }
+      await releaseTransactions(page)
+      if (edit === "change both cells") {
+        await expect.poll(() => rows(page)).toEqual([["new one **red**", "two later"]])
+      } else if (edit === "insert before bold") {
+        await expect.poll(() => rows(page)).toEqual([["one new **red**", "two"]])
+        await page.keyboard.type("again ")
+        await expect.poll(() => rows(page)).toEqual([["one new again **red**", "two"]])
+      } else {
+        await expect(first).toHaveText("test_value one red")
+        await expect(first.locator("strong")).toHaveText("red")
+      }
+    })
+  }
+
   test("Escape in a table's cell keeps what was typed and selects the table", async ({ page }) => {
     await show(page, `Top\n\n${TABLE}\n\nEnd\n`)
     await inCell(page, 0)

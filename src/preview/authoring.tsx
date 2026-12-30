@@ -11,7 +11,7 @@ import { COMPONENT_CATALOG } from "../features/document/componentCatalog";
 import { blockFiles, ordinary } from "../features/rendered/blockOptions";
 import type { ParentMessage, RenderMessage } from "../features/rendered/protocol";
 import { EditableCodeFence } from '../features/rendered/codeFence';
-import { hasFormatting } from '../features/document/formattingMarks';
+import { formattingAt, hasFormatting } from '../features/document/formattingMarks';
 import { addCodeRegion, captureSourceDraft, cellCorrection, drawingSourceDrafts, getSourceDraft, goingSourceDraft, onSendField, placeIn, queueRangeEdit, restoreSourceDraft, selectionOf, sendField, sendOpenField, startSourceDraft, writtenText } from './sourceDrafts';
 import { useReadOnly } from './readOnly';
 import { postToParent as post } from './parentPort';
@@ -260,6 +260,19 @@ export function SourceCode(props: { from: number; to: number; expected: string; 
       editor.current = null;
     }} />;
 }
+/** Compare actual formatting, ignoring literal punctuation in names and URLs. */
+function typedMarks(value: string) {
+  const marks: string[] = [];
+  for (let at = 0; at < value.length;) {
+    const formatting = formattingAt(value, at);
+    if (formatting) {
+      marks.push(formatting.mark);
+      at = formatting.end + formatting.mark.length;
+    } else at += value[at] === "\\" ? 2 : 1;
+  }
+  return marks.join(" ");
+}
+
 function EditableText(props: {
   value: string;
   from: number;
@@ -326,7 +339,8 @@ function EditableText(props: {
     const caret = caretOffset(element);
     waiting.current = true;
     steps.sent();
-    sent.current = { revision, target: props.block ? { block: props.block } : { from: props.from, to: props.leaf?.to ?? props.from }, value };
+    const from = corrected?.from ?? props.from, to = corrected?.to ?? props.leaf?.to ?? from;
+    sent.current = { revision, target: props.block ? { block: props.block } : { from, to }, value };
     pendingDraft = { element, value, revision };
     if (props.block)
       post({
@@ -342,11 +356,11 @@ function EditableText(props: {
       const message = {
         session,
         revision,
-        from: corrected?.from ?? props.from,
-        to: corrected?.to ?? props.leaf.to,
+        from,
+        to,
         expected: corrected?.expected ?? props.leaf.expected,
         value: written,
-        shortcut: corrected ? corrected.baseline.replace(/[^*_`~]/g, "") === written.replace(/[^*_`~]/g, "") : action === "shortcut",
+        shortcut: corrected ? typedMarks(corrected.baseline) === typedMarks(written) : action === "shortcut",
         caret,
       };
       queueRangeEdit({ kind: 'prose-edit', ...message }, value, true);

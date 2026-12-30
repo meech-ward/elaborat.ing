@@ -68,3 +68,8 @@ test('a second edit after emphasis in a table cell keeps the leading character e
     expect(encodeTextLeaf(leaf, 'blue', 'mdx')).toBe('&#98;lue');
   }
 });
+
+test('typing a shortcut in a table cannot consume the previous word or a path separator', () => {
+  expect(encodeTextLeaf({expected: '', tight: true}, 'blue **new**', 'mdx', 'table')).toBe('&#98;lue **new**');
+  expect(encodeTextLeaf({expected: ''}, 'C:\\work\\folder **red**', 'mdx', 'table')).toBe('C:\\\\work\\\\folder **red**');
+});

@@ -183,6 +183,9 @@ export class SourceDraftStore {
     const component = message.kind === 'component-value-edit' ? this.slots.find(slot => slot.index === message.slot && slot.supported) : undefined;
     const entry = { message: { ...message, draftId: ++this.nextDraftId }, submittedValue: value, componentElement: component?.element, region: sourceRegion, cell };
     if (existing >= 0) this.pending[existing] = entry;
+    // A cell correction restored while drawing can only use this revision's
+    // accepted range. The other cells can follow its patch normally.
+    else if (cell && this.rendering) this.pending.unshift(entry);
     else this.pending.push(entry);
     this.flush();
   }
@@ -456,7 +459,7 @@ function restoreSplit({ from, to, sent, caret, value, start, focused, baseline, 
       const found = sent.indexOf(texts[i], offset);
       if (found < 0) break;
       offset = found + texts[i].length;
-      if (found <= caret && caret < offset) {
+      if (found <= caret && caret <= offset) {
         index = i;
         at = caret - found;
         break;
@@ -510,6 +513,7 @@ function restoreCellCorrection(draft: AcceptedDraft, regions: FieldRegion[]): bo
     window.getSelection()?.setBaseAndExtent(...placeIn(field, start), ...placeIn(field, end));
   }
   field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertReplacementText' }));
+  if (!focused || store.busy) sendField(field);
   return true;
 }
 

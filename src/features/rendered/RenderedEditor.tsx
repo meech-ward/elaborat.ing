@@ -106,7 +106,6 @@ import type { DocumentSnapshot, SourcePatch } from "./types";
 import { useAppearance } from "../appearance";
 import {
   editBlock,
-  encodeInlineInput,
   splitRichLeaf,
 } from "../document/structural";
 import { componentMarkup, insertBlock, insertImages } from "./insertBlock";
@@ -2151,9 +2150,8 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         const inTable = exposed.instrumentation.tables.some(table => leaf.from >= table.from && leaf.to <= table.to);
         if ((!leaf.literal || inTable) && !leaf.code && /[\r\n]/.test(message.value) && !/[\r\n]/.test(leaf.expected))
           throw new Error('Rejected a line break in text that is one line of the source.');
-        const insert = message.shortcut && !leaf.code
-          ? encodeInlineInput(message.value, document.format)
-          : encodeTextLeaf(leaf, message.value, document.format);
+        const insert = encodeTextLeaf(leaf, message.value, document.format,
+          message.shortcut ? (inTable ? 'table' : 'prose') : undefined);
         if (insert === leaf.expected) { settle(message, 'noop'); return; }
         const { from, to, expected } = message;
         // The lines a component's first text takes are the note's, not the text's.

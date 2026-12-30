@@ -135,6 +135,10 @@ describe("rendered structural source edits", () => {
       }).patch.insert,
     ).toBe("\\<Evil />");
   });
+  test("a pipe in typed inline code separates no table cells", () => {
+    expect(encodeInlineInput("`x|y`", "mdx", true)).toBe("`x\\|y`");
+    expect(encodeInlineInput("`x|y`", "mdx")).toBe("`x|y`");
+  });
   test("encodes only bounded inline pairs, shielding code and escaped markers", () => {
     expect(
       encodeInlineInput("**strong** *em* ~~gone~~ `*literal*`", "mdx"),
