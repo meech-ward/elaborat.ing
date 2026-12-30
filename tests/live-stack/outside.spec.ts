@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import { expect, test, type Browser } from "@playwright/test"
 import type { SaveChange } from "../../src/features/project-storage/model.ts"
 import { Device, history, refused, same, say, Typist, wrong } from "./app.ts"
-import { file, fileAt, here, person, project, sharedText, sleep, switchLive, versions, type Note } from "./stack.ts"
+import { file, fileAt, here, person, project, room, sharedText, sleep, switchLive, versions, type Note } from "./stack.ts"
 
 // Point 9: what happens to an open note from outside, while two people type in it.
 
@@ -149,8 +149,19 @@ test("the note is deleted while two people type, and recovered", async ({ browse
     const mine = device === a ? anns : bens
     const visible = await device.text()
     const unsent = mine.words().filter(word => visible.includes(word) && !newest.content!.includes(word))
-    const shared = (await sharedText(recovered))!
-    for (const word of unsent) expect(shared).not.toContain(word)
+    // Presence alone doesn't start a room. Until the first shared edit
+    // the recovered file is what everyone reads. Check both copies after
+    // a room starts, since either can be ahead of the other.
+    const saved = await file(recovered)
+    expect(saved).not.toBeNull()
+    const live = await room(recovered)
+    if (!live) expect(saved!.content).toBe(newest.content)
+    const shared = live ? live.source : saved!.content
+    expect(shared).toEqual(expect.any(String))
+    for (const word of unsent) {
+      expect(saved!.content).not.toContain(word)
+      expect(shared).not.toContain(word)
+    }
     await draft.getByRole("button", { name: "Save", exact: true }).click()
     await expect(device.page.locator("[data-live-word]")).toHaveText("Live", { timeout: 30_000 })
     await expect.poll(async () => wrong((await sharedText(recovered))!, unsent)).toEqual([])

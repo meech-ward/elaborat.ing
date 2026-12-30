@@ -124,8 +124,13 @@ for (const path of ["a.md", "sketch.excalidraw"]) {
     await expect(page.getByRole("button", { name: "Save", exact: true })).toBeVisible()
     expect(fake.server.content(id, path)).toBe(first)
 
-    await page.evaluate(() => (window as unknown as { allowStorage(): void }).allowStorage())
-    await failure.getByRole("button", { name: "Retry local save" }).click()
+    // Keep storage full until the click. Otherwise a write queued by the
+    // last keystroke can succeed and remove Retry before the pointer lands.
+    const retry = failure.getByRole("button", { name: "Retry local save" })
+    await retry.evaluate((button) => {
+      button.addEventListener("click", () => (window as unknown as { allowStorage(): void }).allowStorage(), { capture: true, once: true })
+    })
+    await retry.click()
     await expect(failure).toHaveCount(0)
     await page.getByRole("button", { name: "Save", exact: true }).click()
     if (path === "a.md") await expect.poll(() => fake.server.content(id, path)).toBe("# A\nKeep this.")
