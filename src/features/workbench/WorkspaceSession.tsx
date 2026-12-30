@@ -2205,9 +2205,9 @@ export function WorkspaceSession({
   const savesItself = !descendantsDirty && liveShown !== null && (liveShown.mode === "live" ? !liveShown.fromBefore : liveShown.state === "offline" && !liveShown.draft);
   const fileActions: MenuEntry[] = [
     ...(editorReadOnly ? [] : [{ label: proposal ? "Save suggestions" : review ? (client.sharedReviews ? "Save suggestions" : "Keep review locally") : "Save", disabled: saveDisabled || reviewSnapshot.busy, onSelect: save }]),
-    ...(retrySuggestions ? [{ label: "Retry loading suggestions", disabled: reviewSnapshot.loading, onSelect: () => void localReview?.refresh() }] : []),
-    ...(loadedReview && isNote && canPropose && !review && !retrySuggestions ? [{ label: !reviewSnapshot.ready && reviewSnapshot.loading ? "Loading suggestions…" : client.sharedReviews ? "Suggest changes" : "Suggest changes locally", disabled: !reviewSnapshot.ready || reviewSnapshot.loading || pendingShown || !hasFile, onSelect: () => void startReview() }] : []),
-    ...(liveReview && isNote && canPropose && !proposal ? [{ label: "Suggest changes", onSelect: () => void startReview() }] : []),
+    ...(retrySuggestions ? [{ id: "suggest", label: "Retry loading suggestions", disabled: reviewSnapshot.loading, onSelect: () => void localReview?.refresh() }] : []),
+    ...(loadedReview && isNote && canPropose && !review && !retrySuggestions ? [{ id: "suggest", label: !reviewSnapshot.ready && reviewSnapshot.loading ? "Loading suggestions…" : client.sharedReviews ? "Suggest changes" : "Suggest changes locally", disabled: !reviewSnapshot.ready || reviewSnapshot.loading || pendingShown || !hasFile, onSelect: () => void startReview() }] : []),
+    ...(liveReview && isNote && canPropose && !proposal ? [{ id: "suggest", label: "Suggest changes", onSelect: () => void startReview() }] : []),
     ...(liveReview && isNote && !readOnly ? [{ label: "Import suggestions", disabled: pendingShown, onSelect: () => reviewImportInput.current?.click() }] : []),
     ...(localReview && isNote && !readOnly && !review ? [{ label: "Import suggestions", disabled: !reviewSnapshot.ready || reviewSnapshot.loading || pendingShown || !hasFile || dirty || conflicted || blocked, onSelect: () => reviewImportInput.current?.click() }] : []),
     ...(!review && completedReview ? [{ label: "Previous review", onSelect: () => setShowCompletedReview(true) }, { label: "Export previous review", onSelect: () => void exportPreviousReview() }] : []),

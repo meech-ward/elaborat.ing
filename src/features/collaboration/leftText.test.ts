@@ -5,7 +5,9 @@ import type { LocalFile, LocalProject } from "@/features/project-storage/model"
 import type { NewestText } from "@/features/project-storage/openText"
 import { deletedNotes, everyText, forgetLiveNotes, keepDeleted, leftTexts, letArrive } from "./leftText"
 import { journalKey, LiveJournal, type SyncMode } from "./journal"
-import { acquireJournal, handOver, lockName } from "./recovery"
+import { keptPassages } from "./kept"
+import { leavePassages, passagesLeft } from "./passages"
+import { acquireJournal, handOver, lockName, wholeTexts } from "./recovery"
 import { LiveSession } from "./session"
 import { testDatabase, testRemote } from "./testing"
 
@@ -92,6 +94,25 @@ test("words that someone else changed too are both in the draft", async () => {
   const files = ordinary(note.fileId, "# Plan\n\nOne.\n\nTwice.\n")
   await handOver(disk, note.scope, files, locks)
   expect(files.drafts[0].content).toBe("# Plan\n\nOne. Mine.\n\nTwice Second.\n")
+})
+test("a closed journal cannot put passages already kept for a decision into a draft or copy them twice", async () => {
+  const { disk, locks, note, type } = await world()
+  const { session } = await type(" Mine.", "manual-live")
+  const at = session.text().indexOf("Two.")
+  session.change([{ from: at, to: at + 4, insert: "Second." }])
+  await session.persist()
+  const theirs = "# Plan\n\nOne.\n\nTwice.\n"
+  const waits = keptPassages(session.placedIn(theirs))
+  expect(waits).toHaveLength(1)
+  leavePassages(note.scope, note.fileId, waits)
+  // The page closed between keeping the passages and deleting the journal.
+  const copy = (await wholeTexts(disk, note.scope, note.fileId, new Map([[note.fileId, waits]]))).get(note.fileId)!
+  const files = ordinary(note.fileId, theirs)
+  await handOver(disk, note.scope, files, locks)
+  expect(files.drafts).toEqual([{ path: "notes/plan.md", content: "# Plan\n\nOne. Mine.\n\nTwice.\n", baseRevision: "3" }])
+  expect(passagesLeft(note.scope, note.fileId)).toEqual(waits)
+  expect(copy(theirs, 3, null, undefined)?.text.match(/Second/g)).toHaveLength(1)
+  expect((await disk.journals()).typed).toHaveLength(0)
 })
 /** A project on this device with these files: each its text, with the id it has on the server, or without one a draft that was never saved. */
 async function projectWith(scope: string, files: { path: string; text: string; id?: string }[] = []) {

@@ -171,7 +171,8 @@ export class Changes {
       if (newest.waiting && !this.first && this.unseen.text !== this.session.serverText()) this.hold(this.unseen.text)
       if (!this.bringBack()) return
       this.state = state
-      if (this.first) {
+      const firstAnswer = this.first
+      if (firstAnswer) {
         this.first = false
         this.unseen = new Unseen(this.session.sharedText())
         this.lookedAt = this.clock.now()
@@ -187,6 +188,9 @@ export class Changes {
         }
       }
       this.touched()
+      // There was no list to store until this answer. Keep it now, even
+      // if another note is already open, without leaving a timer there.
+      if (firstAnswer) void this.remember()
     }
     this.where = { version, session, sequence }
     this.between = null
@@ -377,7 +381,7 @@ export class Changes {
   }
   private remember(): Promise<void> {
     this.stop("keep")
-    if (this.closed) return this.memorised
+    if (this.closed || this.first) return this.memorised
     // Without the browser's storage it is known until the note closes.
     return (this.memorised = this.memorised.then(() => this.memory.keep(this.beside).catch(() => {})))
   }

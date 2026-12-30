@@ -43,12 +43,21 @@ async function open({ db, disk, clock, asked }: Pick<World, "db" | "disk" | "clo
     remote = testRemote(db, user),
     versions = { between: remote.between, texts: (all: readonly number[]) => (asked.push(...all), remote.texts(all)) },
     session = await LiveSession.open(remote, journal, { version: db.version, content: db.content! }, mode)
-  const memory = { recall: () => disk.recall(user, "note"), keep: (beside: Beside) => journal.keep(user, "note", beside), accompany: (beside: Beside) => journal.accompany(user, "note", beside) }
+  let writes = 0
+  const memory = {
+    recall: () => disk.recall(user, "note"),
+    keep: (beside: Beside) => {
+      writes++
+      return journal.keep(user, "note", beside)
+    },
+    accompany: (beside: Beside) => journal.accompany(user, "note", beside),
+  }
   const changes = new Changes(session, user, memory, versions, clock)
   await settle()
   return {
     session,
     changes,
+    writes: () => writes,
     async write(before: string, insert: string) {
       const from = session.text().indexOf(before)
       if (from < 0) throw new Error(`no ${before}`)
@@ -67,6 +76,21 @@ async function open({ db, disk, clock, asked }: Pick<World, "db" | "disk" | "clo
       }),
   }
 }
+
+test("a background note keeps its first answer once, without a delayed write amid typing in another note", async () => {
+  const all = world()
+  const ada = await open(all, "ada", "ada", "manual")
+  ada.changes.looking("here")
+  ada.changes.looking("left")
+  await settle()
+  expect(await all.disk.recall("ada", "note")).toBeNull()
+  await ada.pull()
+  await settle()
+  expect(await all.disk.recall("ada", "note")).toMatchObject({ text: NOTE, hunks: [] })
+  expect(ada.writes()).toBe(1)
+  await all.pass(3_000)
+  expect(ada.writes()).toBe(1)
+})
 
 test("the first visit starts from now, and what comes after it is listed until the person has looked and left", async () => {
   const all = world(),

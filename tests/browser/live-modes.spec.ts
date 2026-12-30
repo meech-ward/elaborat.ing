@@ -595,7 +595,7 @@ test("a passage of the person's that is not in the note stays until they choose,
   await expect(word(page)).toHaveText("Live")
 })
 
-test("a passage that waits when live editing is switched off waits on after a reload, and goes in or out as they choose", { tag: "@mobile-parity" }, async ({ page }) => {
+async function switchOffWithConflicts(page: Page, interrupt = false) {
   const note = await liveProject(page)
   await openNote(page, note)
   await isHere(note)
@@ -613,12 +613,52 @@ test("a passage that waits when live editing is switched off waits on after a re
     const saved = await note.fake.server.remote(somebodyElse.id).saveFiles(note.id, crypto.randomUUID(), [{ op: "put", path: note.path, content: theirs, base_version: version }])
     if (saved.status !== "conflict") break
   }
+  // Interrupt the final transaction, after the passages were kept but
+  // before the journal could be removed. A reload restores the browser's
+  // own delete method, so the next attempt can finish.
+  if (interrupt) await page.evaluate(() => {
+    const remove = IDBObjectStore.prototype.delete
+    IDBObjectStore.prototype.delete = function (key) {
+      const request = remove.call(this, key)
+      if (this.transaction.db.name === "elaborating-live-notes" && this.name === "rooms") {
+        this.transaction.abort()
+        document.documentElement.dataset.interrupted = "yes"
+      }
+      return request
+    }
+  })
   note.fake.live.enabled = false
   note.fake.offline = false
   await page.evaluate(() => window.dispatchEvent(new Event("online")))
   await expect(page.locator('[data-live-notice="off"]')).toBeVisible({ timeout: 30_000 })
   await expect(source(page)).toContainText("One, by someone else.")
   await expect(changes(page)).toHaveAccessibleName("2 passages of yours are not in the note")
+  return note
+}
+
+test("a reload before journal cleanup keeps each conflicting passage exactly once", { tag: "@mobile-parity" }, async ({ page }) => {
+  const note = await switchOffWithConflicts(page, true)
+  await expect.poll(() => page.evaluate(() => document.documentElement.dataset.interrupted)).toBe("yes")
+  await quiet(note.fake)
+  await page.reload()
+  await expect(source(page)).toContainText("One, by someone else.", { timeout: 30_000 })
+  // Wait until both steps have finished, past the first paint of the old list.
+  await expect.poll(() => page.evaluate(() => Object.keys(localStorage).some((key) => key.startsWith("live-on:"))), { timeout: 15_000 }).toBe(false)
+  await expect(changes(page)).toHaveAccessibleName("2 passages of yours are not in the note")
+  await openChanges(page)
+  const kept = panel(page).locator("[data-live-kept]")
+  await expect(kept).toHaveCount(2)
+  await expect(kept.filter({ hasText: "One, by me" })).toHaveCount(1)
+  await expect(kept.filter({ hasText: "Three, by me" })).toHaveCount(1)
+  expect((await kept.allInnerTexts()).join(" ").match(/by me/g)).toHaveLength(2)
+  expect(savedText(note)).not.toContain("by me")
+})
+
+test("a passage that waits when live editing is switched off waits on after a reload, and goes in or out as they choose", { tag: "@mobile-parity" }, async ({ page }) => {
+  const note = await switchOffWithConflicts(page)
+  // Finish the project and presence requests from the switch before reloading.
+  // WebKit reports an interrupted response as a failed cross-origin read.
+  await quiet(note.fake)
   await page.reload()
   await expect(source(page)).toContainText("One, by someone else.", { timeout: 30_000 })
   await expect(changes(page)).toHaveAccessibleName("2 passages of yours are not in the note", { timeout: 30_000 })
@@ -680,6 +720,9 @@ test("a role that is lost in a note nobody has typed in is said too", async ({ p
   const note = await liveProject(page, { role: "editor" })
   await openNote(page, note)
   await isHere(note)
+  // Presence starts before the controls load. First verify that the person
+  // actually sees an editable live note, then take that role away.
+  await expect(word(page)).toHaveText("Live")
   await say(page, () => share(note, "viewer"))
   await expect(page.locator("[data-live-notice]")).toHaveText("You cannot change this note any more.", { timeout: 20_000 })
   await expect(page.getByRole("button", { name: /^Save(, unsaved changes)?$/ })).toHaveCount(0)
@@ -951,11 +994,18 @@ test("files that are not notes show none of it", async ({ page }) => {
 for (const control of ["state", "people", "changes", "seen"] as const)
   test(`continue typing after closing the ${control} control`, async ({ page, browser }) => {
     const note = await liveProject(page)
+    const needsChange = control === "changes" || control === "seen"
+    // Presence can arrive before the first shared text. That text is
+    // the starting point for changes, so make it distinguishable from
+    // the saved file and wait for it before the other person types again.
+    if (needsChange) await theyType(note, "Second", "Earlier. ")
     await openNote(page, note)
     await isHere(note)
     const other = control === "people" ? await joinNote(browser, note) : null
     try {
-      if (control === "changes" || control === "seen") {
+      if (needsChange) {
+        await expect(source(page)).toContainText("Earlier. Second")
+        await expect(changes(page)).toHaveCount(0)
         await theyType(note, "Third", "Theirs. ")
         await expect(source(page)).toContainText("Theirs. Third")
       }
@@ -1023,4 +1073,47 @@ test("a narrow private draft keeps its save menu and regains its tab after chang
   await expect(page.getByRole("button", { name: "1 more open file" })).toHaveCount(0)
   expect(await wrongInLine(page)).toEqual([])
   expect(sharedText(note)).not.toContain("Mine.")
+})
+
+test.describe("phone file actions", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
+
+  test("Version history stays under the same finger when a live note finishes opening", { tag: "@mobile-parity" }, async ({ page }) => {
+    const note = await liveProject(page, { live: "manual" })
+    let release!: () => void
+    const ready = new Promise<void>((resolve) => { release = resolve })
+    await page.route("**/rest/v1/rpc/read_live_note", async (route) => {
+      await ready
+      await route.fallback()
+    })
+    try {
+      await page.goto(new URL(`projects/${note.id}/${note.path}`, APP_URL).href)
+      const actions = page.getByRole("button", { name: "File actions", exact: true })
+      await actions.click()
+      const history = page.getByRole("menuitem", { name: "Version history", exact: true })
+      await expect(history).toBeInViewport()
+      const reload = page.getByRole("menuitem", { name: "Reload", exact: true })
+      await expect(reload).toBeVisible()
+      const before = (await history.boundingBox())!
+      release()
+      await isHere(note)
+      await expect(page.locator("[data-live-word]").first()).toBeVisible()
+      await quiet(note.fake)
+      await expect(reload).toBeDisabled()
+      await expect(page.getByRole("menuitem", { name: "Suggest changes", exact: true })).toBeEnabled()
+      const after = (await history.boundingBox())!
+      expect(Math.abs(after.y - before.y)).toBeLessThan(2)
+      await page.touchscreen.tap(before.x + before.width / 2, before.y + before.height / 2)
+      const dialog = page.getByRole("dialog", { name: "Version history", exact: true })
+      await expect(dialog).toBeVisible()
+      await expect(dialog.locator("summary").first()).toBeVisible()
+      await page.keyboard.press("Escape")
+      await expect(dialog).toBeHidden()
+      await actions.click()
+      await expect(history).toBeVisible()
+      await expect(reload).toHaveCount(0)
+    } finally {
+      release()
+    }
+  })
 })

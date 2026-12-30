@@ -10,6 +10,23 @@ const keyOf = (scope: string, fileId: string) => START + JSON.stringify([scope, 
 const known = new Map<string, { stored: string | null; passages: readonly Kept[] }>()
 const listeners = new Set<() => void>()
 
+// Switching back to the ordinary editor keeps the passages before removing
+// the live journal. A reload between the two can replay the very same merge.
+// Include the location and surrounding text: identical wording elsewhere is
+// a separate decision. Also repair lists saved by an interrupted older visit.
+export const passageKey = ({ from, to, base, mine, theirs, before, after }: Kept) => JSON.stringify([from, to, base, mine, theirs, before, after])
+
+function distinct(passages: readonly Kept[]): readonly Kept[] {
+  if (passages.length < 2) return passages
+  const seen = new Set<string>()
+  return passages.filter((passage) => {
+    const key = passageKey(passage)
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
 function stored(key: string): string | null {
   try {
     return localStorage.getItem(key)
@@ -29,15 +46,16 @@ export function passagesLeft(scope: string, fileId: string): readonly Kept[] {
   if (before?.stored === now) return before.passages
   let passages = NONE
   try {
-    if (now !== null) passages = Passages.parse(JSON.parse(now))
+    if (now !== null) passages = distinct(Passages.parse(JSON.parse(now)))
   } catch {
     // Nothing this app wrote.
   }
   known.set(key, { stored: now, passages })
   return passages
 }
-export function leavePassages(scope: string, fileId: string, passages: readonly Kept[]): void {
+export function leavePassages(scope: string, fileId: string, waiting: readonly Kept[]): void {
   const key = keyOf(scope, fileId)
+  const passages = distinct(waiting)
   try {
     if (passages.length) localStorage.setItem(key, JSON.stringify(passages))
     else localStorage.removeItem(key)

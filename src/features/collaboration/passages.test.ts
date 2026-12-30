@@ -79,3 +79,21 @@ test("a passage that waits is text that is only on this device, beside the words
   leavePassages(project, "note", [passage("", "Theirs.")])
   expect((await everyText(project, undefined, disk)).get("note")!(saved, 3, null, undefined)).toBeNull()
 })
+
+test("replaying a switch keeps each exact passage once, even if an earlier visit already stored duplicates", () => {
+  const project = scope()
+  const first = passage("Mine.", "Theirs.")
+  const next = { ...first, from: 55, to: 58 }
+  const revised = { ...first, theirs: "Another edit." }
+  const list = [first, next, revised]
+  leavePassages(project, "note", [...list, { ...first }, { ...next }])
+  expect(passagesLeft(project, "note")).toEqual(list)
+  const [key] = items.keys()
+  expect(JSON.parse(items.get(key)!)).toEqual(list)
+
+  // A reload of a list that was written twice before the fix.
+  items.set(key, JSON.stringify([...list, ...list]))
+  expect(passagesLeft(project, "note")).toEqual(list)
+  leavePassages(project, "note", passagesLeft(project, "note").slice(1))
+  expect(passagesLeft(project, "note")).toEqual([next, revised])
+})
