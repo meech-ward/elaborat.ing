@@ -847,3 +847,42 @@ for (const during of [false, true]) test(`typing stays in the code that was clic
   await page.keyboard.press("Escape")
   await expect(blocks.first().locator(".document-code-highlight")).toHaveText("Words here")
 })
+
+test("a late file list cannot reload the saved version over typing as live editing switches off", async ({ page }) => {
+  const note = await project(page)
+  await open(page, note)
+  await isLive(note)
+  await caretAfter(page, "First paragraph.")
+  await page.keyboard.type(" Shared.")
+  const sharedVersion = NOTE.replace("First paragraph.", "First paragraph. Shared.")
+  await expect.poll(() => shared(note), { timeout: 20_000 }).toBe(sharedVersion)
+  await page.evaluate(() => {
+    // The project file list checks which live journals are open. Keep
+    // that listing behind the file the editor reads during the switch.
+    const query = navigator.locks.query.bind(navigator.locks)
+    const held = new Promise<void>((resolve) => {
+      window.addEventListener("release-list", () => resolve(), { once: true })
+    })
+    navigator.locks.query = async () => {
+      const info = await query()
+      document.documentElement.dataset.listWaiting = "yes"
+      await held
+      return info
+    }
+  })
+  try {
+    note.fake.live.enabled = false
+    await page.keyboard.type(" Draft.")
+    await expect(page.getByText("Live editing is off for now. Save as usual.")).toBeVisible({ timeout: 30_000 })
+    await expect.poll(() => page.evaluate(() => document.documentElement.dataset.listWaiting)).toBe("yes")
+    // Wait for the handover, including the journal removal, before checking the text.
+    await expect.poll(() => page.evaluate(() => Object.keys(localStorage).some((key) => key.startsWith("live-on:")))).toBe(false)
+    expect(file(note)).toBe(sharedVersion)
+    await expect(source(page)).toContainText("First paragraph. Shared. Draft.")
+    await expect(page.getByRole("tab", { name: /note\.md, unsaved changes/i })).toBeVisible()
+  } finally {
+    await page.evaluate(() => window.dispatchEvent(new Event("release-list")))
+  }
+  await save(page)
+  await expect.poll(() => file(note), { timeout: 20_000 }).toBe(sharedVersion.replace(" Shared.", " Shared. Draft."))
+})
