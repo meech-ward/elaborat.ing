@@ -343,7 +343,7 @@ test("in the panel a note an agent changes does not open over unsaved edits, or 
 
 /** One of the person's agents saves `path` while they turn the wheel over the drawing on screen, so the panel stays where it is; once the panel has looked at the save. */
 async function agentSavesWhileDrawing(page: Page, app: FrameLocator, fake: FakeSupabase, id: string, path: string, content: string) {
-  const canvas = (await app.locator("[data-canvas-stage]").boundingBox())!
+  const canvas = (await app.locator("[data-canvas-stage]:visible").boundingBox())!
   await page.mouse.move(canvas.x + canvas.width / 2, canvas.y + canvas.height / 2)
   const looks = agentLooks(fake)
   await agentSaves(fake, id, path, content)
@@ -601,4 +601,41 @@ test("following resumes after a project turns read-only with the block picker op
   await page.waitForTimeout(3_200)
   await agentSaves(fake, id, "after.md", "# After\n")
   await expect(app.getByRole("tab", { name: "after.md" })).toHaveAttribute("aria-selected", "true")
+})
+
+test("the panel waits for the latest version before offering actions on a background note", async ({ page }) => {
+  const path = "notes/plan.md"
+  const { fake, id, app } = await followingPanel(page, { [path]: PLAN, "notes/flow.excalidraw": FLOW }, path)
+  await app.getByRole("button", { name: "Rendered", exact: true }).click()
+  await expect(app.frameLocator('iframe[title="Isolated document preview"]').getByRole("heading", { name: "Plan" })).toBeVisible()
+  const tab = app.getByRole("tab", { name: path })
+  await app.getByRole("button", { name: "notes/flow.excalidraw", exact: true }).click()
+  await expect(app.locator(".wb-native-view [aria-live]").first()).toContainText("2 elements", { timeout: 15_000 })
+  await agentSavesWhileDrawing(page, app, fake, id, path, `${PLAN}\n${SLOW}\n`)
+  await expect(tab).toHaveAttribute("aria-selected", "false")
+  await tab.click({ button: "right" })
+  for (const name of ["Export", "Format"]) await expect(app.getByRole("menuitem", { name, exact: true })).toBeDisabled()
+  await page.keyboard.press("Escape")
+  await tab.click()
+  await expect(app.frameLocator('iframe[title="Isolated document preview"]:visible').getByText(SLOW)).toBeVisible({ timeout: 15_000 })
+  await tab.click({ button: "right" })
+  for (const name of ["Export", "Format"]) await expect(app.getByRole("menuitem", { name, exact: true })).toBeEnabled()
+})
+
+test("the panel waits for a background drawing before enabling its exports", async ({ page }) => {
+  const path = "notes/flow.excalidraw"
+  const { fake, id, app } = await followingPanel(page, { [path]: FLOW, "notes/other.excalidraw": FLOW }, path)
+  const tab = app.getByRole("tab", { name: path })
+  await expect(app.locator(".excalidraw canvas").first()).toBeVisible()
+  await app.getByRole("button", { name: "notes/other.excalidraw", exact: true }).click()
+  await expect(app.getByRole("tab", { name: "notes/other.excalidraw" })).toHaveAttribute("aria-selected", "true")
+  const text = drawing(shape("new", "a0", 0, "#1971c2"))
+  await agentSavesWhileDrawing(page, app, fake, id, path, text)
+  await tab.click({ button: "right" })
+  for (const name of ["SVG", "PNG", "Excalidraw"]) await expect(app.getByRole("menuitem", { name, exact: true })).toBeDisabled()
+  await page.keyboard.press("Escape")
+  await tab.click()
+  await expect(app.getByRole("tabpanel", { name: path }).locator(".wb-native-view [aria-live]").first()).toContainText("1 elements")
+  await tab.click({ button: "right" })
+  await expect(app.getByRole("menuitem", { name: "Excalidraw", exact: true })).toBeEnabled()
 })

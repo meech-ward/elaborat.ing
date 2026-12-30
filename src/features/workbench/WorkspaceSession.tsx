@@ -1790,7 +1790,9 @@ export function WorkspaceSession({
         navigation={navigation}
         view={isNote ? { value: view, views, names: "note", label: "Editor mode", onChange: switchMode, preload: preloadViews } : undefined}
         save={!readOnly && !review && overallDirty ? { disabled: headerSaveDisabled, onSave: save } : null}
-        actions={fileActions}
+        actions={embedded && savedRevision != null && !openFile.serverChanged && notAnEdit(snapshot.dirty)
+          ? fileActions.map(action => ({ ...action, disabled: true }))
+          : fileActions}
         status={readOnly ? (commenter ? undefined : "View only") : draftFailure || saveFailure ? "Not saved" : conflicted || conflict || openFile.serverChanged ? "Conflict" : openFile.save.stage === "saving" ? "Saving" : undefined}
       />
       {(draftFailure || saveFailure) && <Banner role="alert" tone="danger" action={<BannerAction disabled={Boolean(readOnly)} onClick={() => {
