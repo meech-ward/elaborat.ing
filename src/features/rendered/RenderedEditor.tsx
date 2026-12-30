@@ -1081,9 +1081,9 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   // Resources follow the render (and every repost): the child keeps the
   // latest pixels for the current session/revision. The parent passes a
   // stable table identity (state, not a fresh literal per render), so this
-  // posts only when the pixels actually change.
+  // posts when the pixels change or a new projection can receive them.
   useEffect(() => {
-    if (!renderingNeeded || !hasExposed || !resources || !authority.current) return;
+    if (!renderingNeeded || !exposed || !resources || authority.current !== exposed) return;
     const port = portRef.current;
     if (!port) return;
     const message: ResourcesMessage = {
@@ -1096,7 +1096,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
       })),
     };
     port.postMessage(message);
-  }, [renderingNeeded, hasExposed, readyTick, session, resources]);
+  }, [renderingNeeded, exposed, readyTick, session, resources]);
 
   // The image keys the note references, as the parser reads them: only these
   // get pixels. They are kept by runtimeKey and path. Every image syntax (an
