@@ -10,8 +10,10 @@ import {
   hydrateLiveRoom,
   isFull,
   LIVE_UPDATE_LIMIT,
+  replacementEdit,
   SEED_CLIENT,
   seedLiveDocument,
+  UPDATE_STRUCTS,
   validateLiveDocument,
   writersOf,
   type LiveRead,
@@ -227,7 +229,12 @@ export async function enter(deps: LiveDeps, keys: Keys, start: boolean): Promise
         return { read, doc }
       }
       if (file.version <= room.saved_version) continue
-      const outside = changed(doc, () => applyTextChanges(doc, textChanges(doc.getText('source').toString(), file.content)))
+      const before = doc.getText('source').toString()
+      const edits = textChanges(before, file.content)
+      // A whole-file save cannot be split by the person opening the note.
+      // Keep the common ends when its individual insertions would exceed one update.
+      const bounded = edits.length > UPDATE_STRUCTS ? replacementEdit(before, file.content) : edits
+      const outside = changed(doc, () => applyTextChanges(doc, bounded))
       const taken = await append(deps, keys, room, doc, outside, {
         mutationId: crypto.randomUUID(),
         hash: '0'.repeat(64),
