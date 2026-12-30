@@ -334,6 +334,22 @@ describe("server-backed review sessions", () => {
     expect(current.snapshot()).toMatchObject({ kept: true, error: null });
   });
 
+  test("retry after an unsuccessful reload still confirms the transferred review", async () => {
+    const { state, session } = backend();
+    const current = session();
+    await current.restore();
+    let confirmations = 0;
+    state.loseSaveResponse = true;
+    await expect(current.importBundle(bundle(), base, "hash", () => { confirmations++; })).rejects.toThrow("could not be reached");
+    state.unavailable = true;
+    await expect(current.reloadShared()).rejects.toThrow();
+    expect(confirmations).toBe(0);
+    state.unavailable = false;
+    await current.keep();
+    expect(proposedSource(state.row!.payload)).toBe("A middle Z");
+    expect(confirmations).toBe(1);
+  });
+
   test("lost save responses replay the original request before sending newer typing", async () => {
     const { state, session } = backend();
     const current = session(); await current.restore(); current.start(base, "hash");

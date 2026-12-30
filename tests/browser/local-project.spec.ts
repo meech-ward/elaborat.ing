@@ -121,7 +121,13 @@ test("signing in uploads the local project once, as Local project, and opens it"
   expect([...fake.server.projects.values()].map((project) => project.title).sort()).toEqual(["Earlier", "Local project"])
 })
 
-for (const retry of [false, true]) test("signing in keeps local proposals private until restored to the transferred note's shared review" + (retry ? " after retrying a failed save" : ""), async ({ page, appErrors }) => {
+for (const [failure, suffix] of [
+  ["none", ""],
+  ["offline", " after retrying a failed save"],
+  ["storage", " with storage unavailable during cleanup"],
+] as const) test("signing in keeps local proposals private until restored to the transferred note's shared review" + suffix, async ({ page, appErrors }) => {
+  const retry = failure === "offline"
+  const blocked = failure === "storage"
   const fake = await fakeSupabase(page)
   await startWriting(page)
   const localId = new URL(page.url()).pathname.split("/")[2]
@@ -148,6 +154,10 @@ for (const retry of [false, true]) test("signing in keeps local proposals privat
   const transfer = page.getByRole("region", { name: "Transferred suggestions" })
   await expect(transfer.getByRole("button", { name: "Export transferred suggestions" })).toBeVisible()
   expect(fake.requests.some(request => new URL(request.url()).pathname.endsWith("/rpc/save_note_review"))).toBe(false)
+  if (blocked) {
+    appErrors.expect("This browser cannot safely save suggestions across tabs.")
+    await page.evaluate(() => { Object.defineProperty(navigator, "locks", { value: undefined }) })
+  }
   let disconnected = retry
   if (retry) {
     appErrors.expect("The shared review could not be reached.")
@@ -164,6 +174,11 @@ for (const retry of [false, true]) test("signing in keeps local proposals privat
     await again.click()
   }
   await expect(suggestions.getByRole("status")).toHaveText("Suggestions saved to the project.")
+  if (blocked) {
+    await expect(transfer).toBeVisible()
+    await expect(page.getByText(/This browser cannot safely save suggestions across tabs/)).toBeVisible()
+    return
+  }
   await expect(transfer).toHaveCount(0)
   expect(fake.server.content(id, "field.mdx")).toBe(accepted)
   await suggestions.getByRole("button", { name: "Accept suggestion", exact: true }).click()

@@ -196,7 +196,6 @@ export class LocalReviewSession {
       this.requested = null;
       while (this.keeping) await this.keeping;
       this.active();
-      this.failedRequest = null;
       this.requested = null;
       await this.installShared(await remote.load());
       this.error = null;

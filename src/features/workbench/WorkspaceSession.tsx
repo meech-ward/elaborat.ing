@@ -1122,8 +1122,8 @@ export function WorkspaceSession({
         throw new Error("The saved file changed or moved. Reopen it before importing these suggestions.");
       }
       setImageRequest(null);
-      await localReview.importBundle(bundle, current.content, current.revision, onSaved);
       resetEditorMessages();
+      await localReview.importBundle(bundle, current.content, current.revision, onSaved);
       setNotice(client.sharedReviews ? "Suggestions imported and saved to the project. The saved file has not changed." : "Suggestions imported and kept in this browser. The saved file has not changed.");
       return true;
     } catch (error) {
