@@ -10,9 +10,9 @@ export { parseDrawing } from '../../_shared/drawing.ts'
 // SVG markup, not a renderer. Shapes go through roughjs, the library
 // Excalidraw draws with, with the element's own seed and options, so they
 // keep their hand-drawn look. Text names Excalifont, which the view carries
-// for Latin text, then the reader's system fonts. Images and frames are not
-// drawn: an image shows as a dashed box, a frame's contents are drawn without
-// its outline. In a diagram, a shape the generator left without a fill (as
+// for Latin text, then the reader's system fonts. A frame gets an outline
+// in a diagram, where it represents a container. In a diagram, a shape the
+// generator left without a fill (as
 // the app saves it, src/features/structured/emitter.ts) is filled as the app
 // shows it: the fill carries a class, `d2-fill` (`d2-fill2` inside a
 // container), that the view paints in its palette's diagram colour.
@@ -248,6 +248,11 @@ function elementSvg(element: Element, types: Map<unknown, unknown>, diagram: boo
   const box: [number, number, number, number] = [0, 0, width, height]
   const fillClass = diagram ? diagramFill(element) : null
   switch (element.type) {
+    case 'frame': {
+      if (!diagram) return null
+      const options = { ...roughOptions(element, width, height, false), fill: undefined }
+      return { body: drawableSvg(generator.rectangle(0, 0, width, height, options)), box }
+    }
     case 'rectangle':
     case 'embeddable':
     case 'iframe': {

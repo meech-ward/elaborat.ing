@@ -143,3 +143,11 @@ Deno.test("a diagram's generated shapes are filled for the view to colour; an au
   assert('svg' in drawing)
   assertFalse(drawing.svg.includes('class="d2-fill'))
 })
+
+Deno.test('a diagram container outlines its contents without covering them', () => {
+  const frame = { ...base, id: 'd2:group', type: 'frame', x: 20, y: 40, width: 200, height: 150 }
+  const result = drawingSvg([frame], undefined, { diagram: true })
+  assert('svg' in result)
+  assertStringIncludes(result.svg, 'translate(20 40)"><path ')
+  assertStringIncludes(result.svg, 'fill="none"')
+})
