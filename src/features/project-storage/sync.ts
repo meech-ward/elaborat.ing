@@ -588,9 +588,11 @@ export class ProjectSync {
         if (current && !mark.pathTaken && sent?.sentPath === file.path && sent.sentContent === current.content &&
           file.content === current.content && current.kind !== "image" && file.kind !== "image" &&
           (!file.base || (file.base.path === file.path && file.base.id === current.id)) &&
-          (file.path.endsWith(".excalidraw") || file.path.endsWith(".d2.json"))) {
-          const [source] = companionPaths(file.path)
-          const diagram = await tx.getFile(projectId, source)
+          (file.path.endsWith(".excalidraw") || /\.d2\.json$/i.test(file.path))) {
+          // The canvas drops the source extension. The sidecar retains its case.
+          const source = file.path.endsWith(".excalidraw") ? companionPaths(file.path)[0] : file.path.slice(0, -".json".length)
+          const diagram = await tx.getFile(projectId, source) ??
+            (file.path.endsWith(".excalidraw") ? await tx.getFile(projectId, source.slice(0, -2) + "D2") : null)
           if (diagram && diagram.content !== null) {
             const base = { id: current.id, version: current.version, path: file.path, content: current.content }
             await tx.putFile({ ...file, base, conflict: null, batch: null })

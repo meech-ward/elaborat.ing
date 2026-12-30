@@ -4,13 +4,13 @@ import type { ProjectRemote } from "./remote"
 import { ProjectSync } from "./sync"
 import { OTHER, OWNER, device, FakeProjectServer, put, shared } from "./testing"
 
-test("two devices can generate identical diagram companions without resolving a conflict", async () => {
+test.each(["flow.d2", "flow.D2"])("two devices can generate identical diagram companions for %s without resolving a conflict", async source => {
   const server = new FakeProjectServer(), a = device(server), b = device(server)
-  const id = await shared(server, a, b, {"flow.d2": "a -> b"})
+  const id = await shared(server, a, b, {[source]: "a -> b"})
   for (const content of ["first", "second"]) {
     for (const client of [a, b]) {
       const store = client.files(id)
-      await store.writeBatch(await Promise.all(["flow.excalidraw", "flow.d2.json"].map(async path => ({
+      await store.writeBatch(await Promise.all(["flow.excalidraw", source + ".json"].map(async path => ({
         path, content, expectedRevision: content === "first" ? null : (await store.read(path)).revision,
       }))))
     }
@@ -18,7 +18,7 @@ test("two devices can generate identical diagram companions without resolving a 
     expect((await b.sync.sync(id)).status).toBe("synced")
     const {files} = await b.files(id).listEntries()
     expect(files.filter(file => file.conflict)).toEqual([])
-    for (const path of ["flow.excalidraw", "flow.d2.json"]) {
+    for (const path of ["flow.excalidraw", source + ".json"]) {
       expect((await b.files(id).read(path)).content).toBe(content)
     }
   }
