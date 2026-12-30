@@ -476,6 +476,18 @@ test("leaving is refused, naming the files, while this device has changes the se
   expect((await store.read("notes/a.md")).content).toBe("edited here")
 })
 
+test("an editor who became the owner since the last refresh keeps the offline project", async () => {
+  const server = new FakeProjectServer()
+  const id = await othersProject(server, "Shared")
+  server.share(id, OWNER, "editor")
+  const {db, library: here} = library(server)
+  await here.refresh()
+  await here.open(id)
+  await server.remote(OTHER).transferProject(id, OWNER)
+  await expect(here.leave(id)).rejects.toThrow("not a member")
+  expect((await new ProjectFileStore(db, partition, id).read("notes/a.md")).content).toBe("a")
+})
+
 test("a revoked member can remove a clean offline copy twice", async () => {
   const server = new FakeProjectServer()
   const id = await othersProject(server, "Shared")

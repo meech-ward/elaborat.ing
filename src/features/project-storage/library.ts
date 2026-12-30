@@ -495,6 +495,9 @@ export class ProjectLibrary {
       // A revoked membership and a retry after a lost reply both mean
       // we are already out. A sign-in failure has the same access code.
       if (!(error instanceof RemoteError && error.kind === "access" && error.message === "You are not a member of this project")) throw error
+      // A transfer can make this account the owner since the last refresh.
+      // Owners have no membership row either. Keep the copy on any doubt.
+      if ((await this.remote.listProjects()).some((entry) => entry.id === projectId)) throw error
     }
     await this.sync.forget(projectId, async (tx) => {
       // A save in another tab may have arrived while the server answered.
