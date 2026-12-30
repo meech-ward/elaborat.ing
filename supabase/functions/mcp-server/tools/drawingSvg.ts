@@ -407,6 +407,7 @@ export function drawingSvg(elements: Element[], maxChars = MAX_SVG_CHARS, { diag
   const centers = new Map(elements.filter(element => element.type === 'arrow' && typeof element.id === 'string')
     .map(arrow => [arrow.id, arrowCenter(arrow)]))
   const parts: string[] = []
+  const labels: string[] = []
   const bounds: Box = [Infinity, Infinity, -Infinity, -Infinity]
   let size = 0
   for (const element of elements) {
@@ -420,8 +421,9 @@ export function drawingSvg(elements: Element[], maxChars = MAX_SVG_CHARS, { diag
     bounds[3] = Math.max(bounds[3], drawn.box[3])
     size += drawn.part.length
     if (size > maxChars) return { problem: 'too_big' }
-    parts.push(drawn.part)
+    if (center) labels.push(drawn.part)
+    else parts.push(drawn.part)
   }
   if (parts.length === 0) return { problem: 'empty' }
-  return { svg: svgAround(parts.join(''), bounds) }
+  return { svg: svgAround(parts.join('') + labels.join(''), bounds) }
 }

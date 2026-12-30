@@ -1,4 +1,5 @@
 import { assert, assertEquals, assertFalse, assertMatch, assertStringIncludes } from 'jsr:@std/assert@1.0.19'
+import { PhotonImage } from 'npm:@cf-wasm/photon@0.4.0/node'
 import LZString from 'npm:lz-string@1.5.0'
 import { Client } from 'npm:@modelcontextprotocol/client@2.0.0'
 import { type CallToolResult, InMemoryTransport, McpServer } from 'npm:@modelcontextprotocol/server@2.0.0'
@@ -856,6 +857,21 @@ Deno.test('the previous picture and both files for a new layout fit together wit
   assertEquals(LZString.decompressFromBase64(sent.canvas), canvas)
   assertEquals(LZString.decompressFromBase64(sent.layout), layout)
   assert(JSON.stringify(meta).length <= MAX_META_CHARS)
+})
+
+Deno.test('a layout refresh receives the same verified picture shown in the old diagram', async () => {
+  const pixel = new PhotonImage(new Uint8Array([255, 0, 0, 255]), 1, 1)
+  const dataURL = 'data:image/png;base64,' + btoa(String.fromCharCode(...pixel.get_bytes()))
+  pixel.free()
+  const canvas = JSON.stringify({ elements: [{ type: 'image', fileId: 'icon', width: 20, height: 20 }], files: { icon: { dataURL } } })
+  const { result } = await showFile('plan.d2', [
+    file('plan.d2', 'a -> b'), file('plan.excalidraw', canvas),
+    file('plan.d2.json', JSON.stringify({ sourceHash: sourceHash('a') })),
+  ])
+  const meta = result._meta as Record<string, Record<string, { images: { icon: { dataURL: string } } }>>
+  const icon = meta[D2_META_KEY]['plan.d2'].images?.icon
+  assert(icon)
+  assertStringIncludes(String(meta[SVG_META_KEY]['plan.d2']), icon.dataURL)
 })
 
 Deno.test('what the view draws a diagram from goes in what is left of the budget once the SVG is in', async () => {

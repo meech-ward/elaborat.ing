@@ -163,6 +163,7 @@ Deno.test("the label follows the current arrow even when saved first at its old 
     const svg = svgOf({ elements: [label, { ...arrow, points }] })
     assertStringIncludes(svg, `translate(${position})"><rect class="label-bg"`)
     assertFalse(svg.includes('-500'))
+    assert(svg.indexOf('label-bg') > svg.lastIndexOf('<path '))
   }
 })
 

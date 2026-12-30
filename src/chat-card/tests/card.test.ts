@@ -46,7 +46,8 @@ describe("show_file's result", () => {
 
   test("a diagram keeps its compression flag through both routes into the card", () => {
     const path = "flow.d2"
-    const diagram = { source: "a -> b", canvas: "abc", layout: "def", compressed: true } as const
+    const icon = { dataURL: "data:image/webp;base64,AQID", width: 2, height: 1 }
+    const diagram = { source: "a -> b", canvas: "abc", layout: "def", compressed: true, images: { icon } } as const
     const shown = parseShowResult(result({ path, kind: "diagram" }, { "elaborat.ing/d2": { [path]: diagram } }))
     expect(shown.ok && shown.file.diagrams[path]).toEqual(diagram)
     const loaded = parseEmbedResult({ structuredContent: { path, status: "stale", diagram } }, path)
@@ -66,6 +67,8 @@ describe("show_file's result", () => {
       const embed = current.embeds[0]!
       expect(embed.status).toBe(picture ? "stale" : "drawing")
       expect(svgFor(embed, current.svgs)).toBe(picture)
+      const failed = withDrawings(shown.file, new Map([[JSON.stringify([path, "a -> b", null, null, null, null]), null]]))
+      expect(failed.embeds[0]?.status).toBe(picture ? "stale" : "not_drawn")
     }
   })
 

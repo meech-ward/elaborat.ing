@@ -6,7 +6,7 @@ import { z } from 'npm:zod@4.4.3'
 import { noteSyntaxProblems, withSyntaxAdvice } from './noteSyntax.ts'
 import { COMPONENTS_META_KEY, componentEditors, componentSources, sharedWithUser } from './componentSources.ts'
 import { completeFile, DrawError } from './drawingCompletion.ts'
-import { drawingSvg, MAX_SVG_CHARS, parseDrawing } from './drawingSvg.ts'
+import { drawingSvg, MAX_SVG_CHARS, parseDrawing, type RasterImage } from './drawingSvg.ts'
 import { drawingRasters } from './drawingRaster.ts'
 import { FILE_VIEW_HTML } from './fileViewHtml.ts'
 import { IMAGES_META_KEY, imageReferences, imageViews } from './imageAssets.ts'
@@ -181,7 +181,7 @@ export const SOURCE_META_KEY = 'elaborat.ing/source'
 export const D2_META_KEY = 'elaborat.ing/d2'
 
 /** What the view draws a diagram from (D2_META_KEY). */
-export type DiagramSource = { source: string; canvas?: string; layout?: string; compressed?: true }
+export type DiagramSource = { source: string; canvas?: string; layout?: string; compressed?: true; images?: Record<string, RasterImage> }
 
 /**
  * The callout a note's HTML starts with when its component files would take
@@ -256,7 +256,7 @@ function drawnFromOtherSource(path: string, files: Map<string, string>): boolean
 export type EmbedStatus = 'drawn' | 'stale' | 'not_drawn' | 'missing' | 'unreadable' | 'empty' | 'too_big' | 'deferred' | 'not_shown' | 'unsupported'
 export type EmbedView = EmbedRef & { url: string; status: EmbedStatus }
 
-async function drawOne(path: string, files: Map<string, string>): Promise<{ status: EmbedStatus; svg?: string }> {
+async function drawOne(path: string, files: Map<string, string>): Promise<{ status: EmbedStatus; svg?: string; images?: Record<string, RasterImage> }> {
   const kind = fileKind(path)
   if (kind !== 'drawing' && kind !== 'diagram') return { status: 'unsupported' }
   if (!files.has(path)) return { status: 'missing' }
@@ -273,7 +273,7 @@ async function drawOne(path: string, files: Map<string, string>): Promise<{ stat
   const images=await drawingRasters(content)
   const drawn = drawingSvg(elements, MAX_SVG_CHARS, { diagram: kind === 'diagram',images })
   if (!('svg' in drawn)) return { status: stale ? 'stale' : drawn.problem }
-  return { status: stale ? 'stale' : 'drawn', svg: drawn.svg }
+  return { status: stale ? 'stale' : 'drawn', svg: drawn.svg, images }
 }
 
 /** What the view draws a diagram from: its source, with its canvas and layout record where they exist. */
@@ -316,9 +316,11 @@ async function drawEmbeds(
   }
   const svgs: Record<string, string> = {}
   const statuses = new Map<string, EmbedStatus>()
+  const rasters = new Map<string, Record<string, RasterImage>>()
   let left = room
   for (const path of drawn) {
-    const { status, svg } = await drawOne(path, files)
+    const { status, svg, images } = await drawOne(path, files)
+    if (status === 'stale' && images && Object.keys(images).length) rasters.set(path, images)
     const size = svg === undefined ? 0 : metaSize(path, svg)
     if (svg === undefined) statuses.set(path, status)
     else if (size > ALONE) statuses.set(path, 'too_big')
@@ -334,12 +336,13 @@ async function drawEmbeds(
     const status = statuses.get(path)
     if (status !== 'not_drawn' && status !== 'stale') continue
     let sent = diagramSource(path, files)
+    if (rasters.has(path)) sent.images = rasters.get(path)
     let size = metaSize(path, sent)
     // The old SVG and the source needed to update it share one budget.
     // Keep hand edits in the canvas and layout together, even for a redraw.
     if (size > left && sent.canvas && sent.layout && size <= MAX_SCENE_CHARS) {
       const packed: DiagramSource = {
-        source: sent.source, compressed: true,
+        ...sent, compressed: true,
         canvas: LZString.compressToBase64(sent.canvas),
         layout: LZString.compressToBase64(sent.layout),
       }

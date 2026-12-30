@@ -29,7 +29,7 @@ export type NotDrawn = { problem: "source" | "engine" | "drawing"; message: stri
 const SURE = "a"
 
 /** The diagram at `path` as SVG, or why it could not be drawn. */
-export async function drawDiagram(path: string, { source, canvas, layout, compressed }: DiagramSource): Promise<Drawn> {
+export async function drawDiagram(path: string, { source, canvas, layout, compressed, images }: DiagramSource): Promise<Drawn> {
   if (compressed) {
     canvas = canvas && LZString.decompressFromBase64(canvas)
     layout = layout && LZString.decompressFromBase64(layout)
@@ -53,7 +53,7 @@ export async function drawDiagram(path: string, { source, canvas, layout, compre
     // A D2 diagnostic proves the engine ran. Probe only ambiguous plain-text failures.
     return (await compileD2Diagram(SURE)).ok ? { problem: "source", message } : { problem: "engine", message }
   }
-  const drawn = drawingSvg(parseDrawing(JSON.stringify({ elements: result.scene.elements })), MAX_SVG_CHARS, { diagram: true })
+  const drawn = drawingSvg(parseDrawing(JSON.stringify({ elements: result.scene.elements })), MAX_SVG_CHARS, { diagram: true, images })
   if (!("svg" in drawn)) return { problem: "drawing", message: drawn.problem === "empty" ? "The diagram is empty." : "The diagram is too big to show here." }
   return { svg: drawn.svg }
 }

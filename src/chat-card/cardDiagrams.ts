@@ -36,7 +36,7 @@ function toDraw(file: CardFile): Map<string, DiagramSource> {
 /** Whether `file` has a diagram the card draws itself. */
 export const hasDiagramsToDraw = (file: CardFile): boolean => toDraw(file).size > 0
 
-const keyOf = (path: string, { source, canvas, layout, compressed }: DiagramSource) => JSON.stringify([path, source, canvas ?? null, layout ?? null, compressed])
+const keyOf = (path: string, { source, canvas, layout, compressed, images }: DiagramSource) => JSON.stringify([path, source, canvas ?? null, layout ?? null, compressed, images])
 
 /** Each drawing started, and those that have settled: the SVG, or null where it could not be drawn. */
 const started = new Map<string, Promise<void>>()
@@ -59,10 +59,10 @@ export function onNotDrawn(tell: (path: string, text: string) => void): () => vo
 }
 
 /** Tells the model why the diagram at `path` could not be drawn. */
-function tellNotDrawn(path: string, sent: DiagramSource, { problem, message }: NotDrawn) {
+function tellNotDrawn(path: string, hasPicture: boolean, { problem, message }: NotDrawn) {
   console.warn(`${path} could not be drawn here.`, message)
   const card = `The elaborat.ing card could not draw the diagram ${path}`
-  const sees = sent.canvas === undefined ? "only a link to open it in elaborat.ing" : "it as it was drawn before its source changed"
+  const sees = !hasPicture ? "only a link to open it in elaborat.ing" : "it as it was drawn before its source changed"
   const note =
     problem === "source"
       ? `${card}: its D2 source has an error. Fix the source with update_and_show. D2 said: ${message}`
@@ -72,7 +72,7 @@ function tellNotDrawn(path: string, sent: DiagramSource, { problem, message }: N
   for (const tell of tellers) tell(path, note)
 }
 
-function draw(path: string, sent: DiagramSource): Promise<void> {
+function draw(path: string, sent: DiagramSource, hasPicture: boolean): Promise<void> {
   const key = keyOf(path, sent)
   let drawing = started.get(key)
   if (!drawing) {
@@ -88,7 +88,7 @@ function draw(path: string, sent: DiagramSource): Promise<void> {
       .then((drawn) => {
         settled = new Map(settled).set(key, "svg" in drawn ? drawn.svg : null)
         for (const listener of listeners) listener()
-        if ("problem" in drawn) tellNotDrawn(path, sent, drawn)
+        if ("problem" in drawn) tellNotDrawn(path, hasPicture, drawn)
       })
     started.set(key, drawing)
   }
@@ -97,7 +97,7 @@ function draw(path: string, sent: DiagramSource): Promise<void> {
 
 /** Draws the file's diagrams; resolves once each is drawn or could not be. */
 export function drawDiagrams(file: CardFile): Promise<void> {
-  return Promise.all([...toDraw(file)].map(([path, sent]) => draw(path, sent))).then(() => {})
+  return Promise.all([...toDraw(file)].map(([path, sent]) => draw(path, sent, !!file.svgs[path]))).then(() => {})
 }
 
 /**
@@ -114,7 +114,7 @@ export function withDrawings(file: CardFile, drawings: ReadonlyMap<string, strin
     if (!embed || !sent) return embed
     const svg = drawings.get(keyOf(embed.path, sent))
     if (svg === undefined) return embed.status === "stale" && svgs[embed.path] ? embed : { ...embed, status: "drawing" }
-    if (svg === null) return embed
+    if (svg === null) return svgs[embed.path] ? embed : { ...embed, status: "not_drawn" }
     svgs[embed.path] = svg
     return { ...embed, status: "drawn" }
   })
