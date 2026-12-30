@@ -1,7 +1,7 @@
 import { personName } from "@/features/auth/accountName"
-import type { ProjectDatabase } from "./database"
+import type { ProjectDatabase, StorageTransaction } from "./database"
 import { isDirty, type LocalFile, type LocalProject, type Role } from "./model"
-import { deletedNotes, forgetLiveText, letTextArrive, newestOf, wholeTexts } from "./openText"
+import { deletedNotes, forgetLiveText, letTextArrive, newestOf, type NewestTexts, wholeTexts } from "./openText"
 import { unsentHere } from "../suggestions/unsentHere"
 import { RemoteError, type MemberRole, type ProjectRemote, type RemoteInvitation, type RemoteProject } from "./remote"
 import { ProjectSync, type SyncOutcome } from "./sync"
@@ -76,6 +76,8 @@ type FileObservation = { metadata: string; saved: Array<string | null> }
 type FileSubscription = { listeners: Set<() => void>; observed: FileObservation | null }
 
 /** Files with changes the server does not have: saved but not synced, unsaved edits, or a conflict. */
+/** Text of live notes that did not reach the server, and the paths of notes that were deleted elsewhere while someone typed in them here. */
+type LiveWork = { texts: NewestTexts | null; deleted: string[] }
 const waiting = (files: LocalFile[]) => files.filter((file) => isDirty(file) || file.draft !== null || file.conflict !== null)
 
 /** A remote for a device with no connection to the server: every call is "offline". */
@@ -293,8 +295,8 @@ export class ProjectLibrary {
   }
 
   /** Take a project from this device, with what its live notes keep here. */
-  private async forget(projectId: string): Promise<void> {
-    await this.sync.forget(projectId)
+  private async forget(projectId: string, beforeDelete?: (tx: StorageTransaction) => Promise<void>): Promise<void> {
+    await this.sync.forget(projectId, beforeDelete)
     await forgetLiveText(this.partition, projectId)
   }
 
@@ -492,17 +494,32 @@ export class ProjectLibrary {
    * on a live note that were not sent.
    */
   async leaveProblem(projectId: string): Promise<string | null> {
-    await letTextArrive(JSON.stringify([this.partition, projectId]))
+    const live = await this.liveWork(projectId)
+    return this.db.transaction(this.partition, "readonly", (tx) => this.checkLeave(tx, projectId, live))
+  }
+
+  /** What only this device has of a project's live notes. It is read before a storage transaction, which would end while this waits. */
+  private async liveWork(projectId: string): Promise<LiveWork> {
+    const scope = JSON.stringify([this.partition, projectId])
+    await letTextArrive(scope)
     const [project, files] = await this.db.transaction(this.partition, "readonly", async (tx) => [await tx.getProject(projectId), await tx.listFiles(projectId)] as const)
+    return { texts: await wholeTexts(scope), deleted: project ? (await deletedNotes(project, files)).map((note) => note.path) : [] }
+  }
+
+  private async checkLeave(tx: StorageTransaction, projectId: string, live: LiveWork): Promise<string | null> {
+    const project = await tx.getProject(projectId)
+    if (project?.role === "owner" || this.catalog.some((entry) => entry.id === projectId && entry.role === "owner")) return "An owner cannot leave their own project."
     if (!project) return null
-    const paths = (await this.unsent(project, files)).map((file) => file.path)
+    const files = await tx.listFiles(projectId), changed = new Set(waiting(files))
+    const paths = files.filter((file) => changed.has(file) || (live.texts && newestOf(file, live.texts)?.unsaved)).map((file) => file.path)
+    paths.push(...live.deleted)
+    for (const folder of await tx.listFolders(projectId)) if (folder.local !== folder.base) paths.push(folder.path)
+    const suggested = files.flatMap((file) => (file.base && unsentHere(JSON.stringify([this.partition, projectId]), file.base.id) ? [file.path] : []))
     const title = project.pendingTitle ?? project.title
-    if (paths.length === 0 && project.pendingTitle === null) {
-      const suggested = files.flatMap((file) => (file.base && unsentHere(JSON.stringify([this.partition, projectId]), file.base.id) ? [file.path] : []))
-      if (!suggested.length) return null
-      return `Not left: ${title} has suggestions on this device that were not sent (${suggested.join(", ")}). Open ${suggested.length === 1 ? "that note" : "those notes"} while you are online first, so nothing is lost.`
-    }
-    const what = paths.length > 0 ? paths.join(", ") : "its new title"
+    const what = paths.length > 0 ? paths.join(", ") : project.pendingTitle !== null ? "its new title" : project.pending ? "a pending save" : null
+    if (what === null && !suggested.length) return null
+    if (project.syncError === "access-lost") return `This device is keeping changes to ${title} (${what ?? suggested.join(", ")}). Ask the owner to restore editing access so you can sync them.`
+    if (what === null) return `Not left: ${title} has suggestions on this device that were not sent (${suggested.join(", ")}). Open ${suggested.length === 1 ? "that note" : "those notes"} while you are online first, so nothing is lost.`
     return `Not left: ${title} has changes on this device that have not synced (${what}). Sync them first, so nothing is lost.`
   }
 
@@ -518,10 +535,20 @@ export class ProjectLibrary {
       await this.remote.leaveProject(projectId)
     } catch (error) {
       if (error instanceof RemoteError && error.kind === "network") throw new Error("Leaving a project needs a connection. Try again when you are online.")
-      throw error
+      // A revoked membership and a retry after a lost reply both mean
+      // we are already out. A sign-in failure has the same access code.
+      if (!(error instanceof RemoteError && error.kind === "access" && error.message === "You are not a member of this project")) throw error
+      // A transfer can make this account the owner since the last refresh.
+      // Owners have no membership row either. Keep the copy on any doubt.
+      if ((await this.remote.listProjects()).some((entry) => entry.id === projectId)) throw error
     }
+    const live = await this.liveWork(projectId)
+    await this.forget(projectId, async (tx) => {
+      // A save in another tab may have arrived while the server answered.
+      const changed = await this.checkLeave(tx, projectId, live)
+      if (changed) throw new Error("This device kept the project because it changed while leaving. Ask the owner to restore editing access so you can sync those changes.")
+    })
     this.put(projectId, null)
-    await this.forget(projectId)
     await this.load()
   }
 

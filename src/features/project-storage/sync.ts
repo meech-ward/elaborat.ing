@@ -119,8 +119,11 @@ export class ProjectSync {
   }
 
   /** Remove a project and all of its files and folders from this device, waiting for any sync of it to finish. */
-  async forget(projectId: string): Promise<void> {
-    await this.locked(projectId, () => this.db.transaction(this.partition, "readwrite", (tx) => tx.deleteProject(projectId)))
+  async forget(projectId: string, beforeDelete?: (tx: StorageTransaction) => Promise<void>): Promise<void> {
+    await this.locked(projectId, () => this.db.transaction(this.partition, "readwrite", async (tx) => {
+      await beforeDelete?.(tx)
+      await tx.deleteProject(projectId)
+    }))
     this.emit({ type: "changed", projectId })
   }
 
