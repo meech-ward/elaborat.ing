@@ -2442,6 +2442,11 @@ export class FluidEditor {
     if (!fluid) return;
     const reset = "doc" in fluid && (fluid.reset || fluid.epoch !== this.epoch);
     const preserveSelection = this.epoch >= 0 && this.session === message.session;
+    // A native arrow or click can move the caret just before another
+    // writer's change arrives. Map that position through the new text,
+    // even when selectionchange has yet to reach the editor.
+    if (reset && preserveSelection && fluid.over && !fluid.selection && !this.view.composing)
+      adoptDOMCaret(this.view, this.placed);
     this.session = message.session;
     this.revision = message.revision;
     // An answer to the frame's own edit has none new.

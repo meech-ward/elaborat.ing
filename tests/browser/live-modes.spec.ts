@@ -1117,3 +1117,37 @@ test.describe("phone file actions", () => {
     }
   })
 })
+
+test("an incoming edit keeps the last arrow movement even before the browser reports it", async ({ page }) => {
+  const note = await liveProject(page, { content: "# Plan\n\nAnn:\n\nBen: previous words\n" })
+  await openNote(page, note, "Rendered")
+  await isHere(note)
+  const editor = rendered(page)
+  const line = editor.getByText("Ben: previous words", { exact: true })
+  await line.click()
+  await line.evaluate((element) => {
+    const selection = document.getSelection()!
+    selection.collapse(element.firstChild, 3)
+    document.dispatchEvent(new Event("selectionchange"))
+    // Leave the native arrow movement waiting for its selectionchange.
+    const hold = (event: Event) => event.stopImmediatePropagation()
+    window.addEventListener("selectionchange", hold, true)
+    window.addEventListener("resume-selection", () => {
+      window.removeEventListener("selectionchange", hold, true)
+      document.dispatchEvent(new Event("selectionchange"))
+    }, { once: true })
+  })
+  await page.keyboard.press("ArrowRight")
+  const place = () => editor.evaluate(() => {
+    const caret = document.getSelection()!
+    return caret.focusNode?.textContent?.slice(0, caret.focusOffset)
+  })
+  expect(await place()).toBe("Ben:")
+  await theyType(note, "Ann:", "Also ")
+  await expect(editor).toContainText("Also Ann:")
+  expect(await place()).toBe("Ben:")
+  await editor.evaluate(() => window.dispatchEvent(new Event("resume-selection")))
+  await page.keyboard.type(" New")
+  await expect(editor).toContainText("Ben: New previous words")
+  await expect.poll(() => sharedText(note), { timeout: 20_000 }).toContain("Ben: New previous words")
+})
