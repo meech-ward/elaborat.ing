@@ -260,7 +260,8 @@ async function drawOne(path: string, files: Map<string, string>): Promise<{ stat
   if (!files.has(path)) return { status: 'missing' }
   const content = files.get(kind === 'diagram' ? companionPath(path) : path)
   if (content === undefined) return { status: 'not_drawn' }
-  if (content.length > MAX_SCENE_CHARS) return { status: 'too_big' }
+  const stale = kind === 'diagram' && drawnFromOtherSource(path, files)
+  if (content.length > MAX_SCENE_CHARS) return { status: stale ? 'stale' : 'too_big' }
   let elements
   try {
     elements = parseDrawing(content)
@@ -269,13 +270,14 @@ async function drawOne(path: string, files: Map<string, string>): Promise<{ stat
   }
   const images=await drawingRasters(content)
   const drawn = drawingSvg(elements, MAX_SVG_CHARS, { diagram: kind === 'diagram',images })
-  if (!('svg' in drawn)) return { status: drawn.problem }
-  return { status: kind === 'diagram' && drawnFromOtherSource(path, files) ? 'stale' : 'drawn', svg: drawn.svg }
+  if (!('svg' in drawn)) return { status: stale ? 'stale' : drawn.problem }
+  return { status: stale ? 'stale' : 'drawn', svg: drawn.svg }
 }
 
 /** What the view draws a diagram from: its source, with its canvas and layout record where they exist. */
 function diagramSource(path: string, files: Map<string, string>): DiagramSource {
   const canvas = files.get(companionPath(path))
+  if (canvas && canvas.length > MAX_SCENE_CHARS) return { source: files.get(path) ?? '' }
   const layout = files.get(sidecarPath(path))
   return { source: files.get(path) ?? '', ...(canvas !== undefined ? { canvas } : {}), ...(layout !== undefined ? { layout } : {}) }
 }

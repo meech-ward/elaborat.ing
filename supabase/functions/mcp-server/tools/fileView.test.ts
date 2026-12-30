@@ -805,6 +805,20 @@ Deno.test('show_file marks a diagram drawn before its source changed, still draw
   }
 })
 
+Deno.test('a blank or oversized old canvas does not hide newly written diagram source', async () => {
+  for (const canvas of ['{"elements":[]}', ' '.repeat(5_000_001)]) {
+    const { result } = await showFile('plan.d2', [
+      file('plan.d2', 'a -> b'),
+      file('plan.excalidraw', canvas),
+      file('plan.d2.json', JSON.stringify({ version: 1, sourceHash: sourceHash('') })),
+    ])
+    assertEquals((result.structuredContent as { embeds: { status: string }[] }).embeds[0].status, 'stale')
+    const sent = (result._meta as Record<string, Record<string, { source: string }>>)[D2_META_KEY]
+    assertEquals(sent['plan.d2'].source, 'a -> b')
+    assert(JSON.stringify(result._meta).length <= MAX_META_CHARS)
+  }
+})
+
 Deno.test('what the view draws a diagram from goes in what is left of the budget once the SVG is in', async () => {
   const note = '<Drawing src="art/flow.excalidraw" />\n\n<Diagram src="flows/big.d2" />\n\n<Diagram src="flows/small.d2" />\n'
   const { result } = await showFile('plan.md', [
