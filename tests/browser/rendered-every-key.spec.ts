@@ -105,6 +105,24 @@ test.describe("in a note", () => {
     await expect.poll(() => rows(page)).toEqual([["one word next", "two"]])
   })
 
+  test("leaving the frame before the cell saves also preserves the space and caret", async ({ page }) => {
+    await show(page, `Top\n\n${TABLE}\n\nEnd\n`)
+    await inCell(page, 0)
+    await page.keyboard.type(" early ")
+    await page.evaluate(() => {
+      const button = document.createElement("button")
+      document.body.append(button)
+      button.focus()
+    })
+    await expect.poll(() => rows(page)).toEqual([["one early", "two"]])
+    await pause(page)
+    const cell = cells(page).first().locator("[contenteditable]").first()
+    await expect(cell).not.toBeFocused()
+    await cell.focus()
+    await page.keyboard.type("next")
+    await expect.poll(() => rows(page)).toEqual([["one early next", "two"]])
+  })
+
   test("a correction while a table shortcut is pending stays in the same cell", async ({ page }) => {
     await show(page, `Top\n\n${TABLE}\n\nEnd\n`)
     await inCell(page, 0)

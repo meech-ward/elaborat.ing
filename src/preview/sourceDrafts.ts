@@ -5,7 +5,7 @@ export type DraftRegion = { from: number; to: number; expected: string };
 /** A text the note shows, or a property, with what the note has there. */
 export type FieldRegion = DraftRegion & { baseline?: string };
 /** `saved`: the text as it is written, when that is not `value` (a table cell's outer spaces are on screen only, and half a number is not one yet). */
-export type DraftValue = { value: string; start: number; end: number; focused: boolean; saved?: string };
+export type DraftValue = { value: string; start: number; end: number; focused: boolean; parked?: boolean; saved?: string };
 export type EditAck = { cellText?: string; fromRevision: number; draftId?: number; patches: { from: number; to: number; insertLength: number; around?: [number, number] }[] };
 export type DraftSlot = { index: number; element: string; supported: boolean };
 type RangeEdit = Extract<ChildMessage, { kind: 'prose-edit' | 'prop-edit' }>;
@@ -72,12 +72,12 @@ export class SourceDraftStore {
     private readonly noteSends: () => boolean = () => false,
   ) {}
 
-  capture(region: DraftRegion, { value, start, end, focused, saved }: DraftValue, baseline: string, cell = false) {
+  capture(region: DraftRegion, { value, start, end, focused, saved, parked }: DraftValue, baseline: string, cell = false) {
     const id = key(region), { from, to, expected } = region, { accepted } = this;
     // The note can read a text just taken as another one, without the space that starts a line of it.
     const { settled, refused } = this.drafts.get(id) ?? (accepted && !cell && holds(region, accepted, baseline, accepted.baseline) ? accepted : {});
     if (value === baseline && !focused) this.drafts.delete(id);
-    else this.drafts.set(id, { from, to, expected, value, start, end, focused, saved, baseline, cell, settled, refused });
+    else this.drafts.set(id, { from, to, expected, value, start, end, focused, saved, parked, baseline, cell, settled, refused });
     if (!this.rendering) this.reportPending();
   }
 
@@ -97,8 +97,8 @@ export class SourceDraftStore {
   cell(region: DraftRegion, baseline: string): DraftValue | undefined {
     const cell = this.accepted;
     if (cell?.cell && cell.from === region.from && cell.to === region.to && cell.baseline === baseline) {
-      const { value, start, end, focused, saved, baseline } = cell;
-      this.drafts.set(key(region), { ...region, value, start, end, focused, saved, baseline, cell: true });
+      const { value, start, end, focused, saved, parked, baseline } = cell;
+      this.drafts.set(key(region), { ...region, value, start, end, focused, saved, parked, baseline, cell: true });
       this.accepted = null;
     }
     return this.get(region);
@@ -418,6 +418,10 @@ export function writtenText(element: HTMLElement, text = element.textContent ?? 
 
 const isInput = (element: HTMLElement): element is HTMLInputElement | HTMLTextAreaElement => element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement;
 
+// The frame can lose focus before an edit lands. Keep the selection for
+// the replacement field, without taking the keyboard back from the parent.
+export const parkedCells = new WeakMap<HTMLElement, { start: number; end: number }>();
+
 export function captureSourceDraft(element: HTMLElement) {
   const region = regionOfElement(element);
   if (!region) return;
@@ -426,7 +430,8 @@ export function captureSourceDraft(element: HTMLElement) {
   const focused = document.hasFocus() && document.activeElement === element;
   const typed = isInput(element) ? element.value : element.textContent ?? '';
   const saved = !isInput(element) ? writtenText(element) : element.hasAttribute('data-authoring-number') ? String(typedNumber(typed) ?? baseline) : undefined;
-  store.capture(region, { value: cell && !focused ? saved! : typed, ...selectionOf(element), focused, saved }, baseline, cell);
+  const parked = cell && !document.hasFocus() ? parkedCells.get(element) : undefined;
+  store.capture(region, { value: cell && !focused && !parked ? saved! : typed, ...(parked ?? selectionOf(element)), focused, saved, parked: !!parked }, baseline, cell);
 }
 
 /**
@@ -563,6 +568,7 @@ export function restoreSourceDraft(element: HTMLElement): boolean | undefined {
   if (isInput(element)) {
     if (element.value !== draft.value) element.value = draft.value;
   } else if (element.textContent !== draft.value) element.textContent = draft.value;
+  if (draft.parked) parkedCells.set(element, { start: draft.start, end: draft.end });
   if (draft.focused) {
     const now = document.activeElement === element ? selectionOf(element) : null;
     if (now?.start !== draft.start || now.end !== draft.end) {

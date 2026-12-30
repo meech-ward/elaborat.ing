@@ -12,7 +12,7 @@ import { blockFiles, ordinary } from "../features/rendered/blockOptions";
 import type { ParentMessage, RenderMessage } from "../features/rendered/protocol";
 import { EditableCodeFence } from '../features/rendered/codeFence';
 import { formattingAt, hasFormatting } from '../features/document/formattingMarks';
-import { addCodeRegion, captureSourceDraft, cellCorrection, drawingSourceDrafts, getSourceDraft, goingSourceDraft, onSendField, placeIn, queueRangeEdit, restoreSourceDraft, selectionOf, sendField, sendOpenField, startSourceDraft, writtenText } from './sourceDrafts';
+import { addCodeRegion, captureSourceDraft, cellCorrection, drawingSourceDrafts, getSourceDraft, goingSourceDraft, onSendField, parkedCells, placeIn, queueRangeEdit, restoreSourceDraft, selectionOf, sendField, sendOpenField, startSourceDraft, writtenText } from './sourceDrafts';
 import { useReadOnly } from './readOnly';
 import { postToParent as post } from './parentPort';
 import { FieldSteps, formattingKey, historyKey, typeLineBreak, typeText } from './fieldHistory';
@@ -282,7 +282,6 @@ function EditableText(props: {
 }): ReactNode {
   const ref = useRef<HTMLSpanElement>(null);
   const cell = !!props.leaf && !props.literal;
-  const leftFrame = useRef<{ start: number; end: number } | null>(null);
   /** A component's text, which the drafts send (sourceDrafts.ts). */
   const literal = props.leaf && props.literal ? { from: props.from, to: props.leaf.to, expected: props.leaf.expected } : null;
   const composing = useRef(false);
@@ -478,9 +477,9 @@ function EditableText(props: {
       data-placeholder={props.block ? "Write a paragraph…" : props.literal ? 'Write text…' : undefined}
       spellCheck={false}
       onFocus={event => {
-        const range = leftFrame.current;
+        const range = parkedCells.get(event.currentTarget);
         if (!range) return;
-        leftFrame.current = null;
+        parkedCells.delete(event.currentTarget);
         const element = event.currentTarget;
         window.getSelection()?.setBaseAndExtent(...placeIn(element, range.start), ...placeIn(element, range.end));
       }}
@@ -506,6 +505,7 @@ function EditableText(props: {
         // Replacing this island can blur the old DOM during the new render.
         // Its text was already captured and rebased before replacement.
         if (drawingSourceDrafts() || session !== context.session || revision !== context.revision) return;
+        if (cell && !event.relatedTarget) parkedCells.set(event.currentTarget, selectionOf(event.currentTarget));
         // Losing window focus leaves the caret in this cell. Replacing
         // its text node now would send the next character to the start.
         if (cell && document.activeElement === event.currentTarget && !document.hasFocus()) return;
@@ -523,11 +523,10 @@ function EditableText(props: {
           else {
             // When focus crosses the frame boundary the blur event comes
             // before the document reports that it lost focus.
-            const range = selectionOf(element);
             setTimeout(() => {
-              if (!element.isConnected || element.textContent !== text || element === document.activeElement) return;
-              if (!document.hasFocus()) leftFrame.current = range;
-              else trim();
+              if (!element.isConnected || element.textContent !== text || element === document.activeElement || !document.hasFocus()) return;
+              parkedCells.delete(element);
+              trim();
             }, 0);
           }
         }
