@@ -1034,10 +1034,10 @@ function inlineSource(
   /** The note's own text that `node` is, as it is written there. */
   const leafOf = (node: PMNode) =>
     node.isText
-      ? preserve?.mapping.leaves.find(
+      ? preserve?.mapping.leaves.find((leaf) => leaf.value === node.text && preserve.doc.nodeAt(leaf.pos) === node) ??
+        preserve?.mapping.leaves.find(
           (leaf) =>
-            leaf.value === node.text &&
-            (!hint?.formatting || preserve.doc.nodeAt(leaf.pos) === node) &&
+            !hint?.formatting && leaf.value === node.text &&
             Mark.sameSet(
               Mark.setFrom(leaf.frames.map((frame) => frame.mark)),
               node.marks,
@@ -1439,7 +1439,10 @@ function inlinePatch(
       sourceTo += /^[ \t]*/.exec(projection.text.slice(start.raw))![0].length;
     // What follows may start a list, a quote or a heading on a line of its own.
     const line = /^.*/.exec(projection.text.slice(sourceTo))![0];
-    const marker = hint?.plain || start.frames.length ? null : /^\*(?:[ \t]|$)/.test(line) ? 0 : blockMarkerIn(line);
+    // A number, tag or signed value continues directly after the would-be
+    // marker. Keep the general encoder conservative for table delimiters.
+    const word = /^(?:[-+]|#{1,6}|\d{1,9}[.)])(?=[\p{L}\p{N}_])/u.test(line);
+    const marker = hint?.plain || start.frames.length || word ? null : /^\*(?:[ \t]|$)/.test(line) ? 0 : blockMarkerIn(line);
     if (marker !== null) {
       insert += line.slice(0, marker) + "\\";
       sourceTo += marker;

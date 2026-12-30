@@ -1519,3 +1519,22 @@ test("formatting one of two identical addresses uses that address's own link syn
   const punctuation = "See [www.example.com](http://www.example.com).\n\nSee www.example.com.\n\nMore text.\n";
   await expect(edit(punctuation, [new AddMarkStep(42, 43, strong).toJSON()])).rejects.toThrow("Source projection differs");
 });
+
+test("indenting a repeated address preserves its own delimiters", async () => {
+  const line = "https://example.com <https://example.com>**/docs**";
+  const text = "- one\n- " + line + "\n";
+  const projection = await projectFluidSource(text, "md");
+  const state = EditorState.create({ doc: projection.doc, selection: TextSelection.create(projection.doc, projection.doc.content.size - 3) });
+  let transaction: Transaction | undefined;
+  expect(sinkListItem(fluidSchema.nodes.list_item)(state, (tr) => (transaction = tr))).toBe(true);
+  const next = await prepareFluidTransaction({ text, revision: 3, format: "md" }, projection, transaction!.steps.map((step) => step.toJSON()));
+  expect(next.text).toBe("- one\n  - " + line + "\n");
+});
+
+test("deleting after a hyphen and colon cannot turn the paragraph into a table", async () => {
+  const text = "Title\n---:x\n";
+  const { doc } = await projectFluidSource(text, "mdx");
+  const end = doc.content.size - 1;
+  const next = await edit(text, new Transform(doc).delete(end - 1, end).steps.map((step) => step.toJSON()));
+  expect(next.text).toBe("Title\n\\---:\n");
+});

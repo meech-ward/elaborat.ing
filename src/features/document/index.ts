@@ -128,7 +128,7 @@ const MOSTLY_PLAIN = new Set(['*', '_', '[', ']', '!', '|', '~']);
 // underline; all-equals (===) is a setext underline. Escape the first char.
 const BREAK_RUN = /^(\s{0,3})([-=])[-=\s]*$/;
 // Block starters that survive inline escaping: quote, heading, bullet, ordered list.
-const BLOCK_MARKER = /^(\s{0,3})(>|(?:#{1,6}|[-+]|\d{1,9}[.)])(?=[ \t]|$))/;
+const BLOCK_MARKER = /^(\s{0,3})(>|#{1,6}|[-+]|\d{1,9}[.)])/;
 
 /** Where `line` needs a backslash so that it starts no list, quote, heading or break, or null. */
 export function blockMarkerIn(line: string): number | null {
