@@ -555,7 +555,7 @@ export function WorkspaceWorkbench({
   // `arriving`: a note or drawing opened to follow an agent shows empty at
   // first and fills in (TabFile.arriving), unless it has edits kept here.
   const openPath = useCallback(
-    async (path: string, options: { fromLocation?: boolean; arriving?: boolean; replaceFile?: boolean } = {}): Promise<boolean> => {
+    async (path: string, options: { fromLocation?: boolean; componentId?: string; arriving?: boolean; replaceFile?: boolean } = {}): Promise<boolean> => {
       const { fromLocation, arriving, replaceFile } = options;
       setLocationProblem(null);
       if (!fromLocation) interacted.current = true;
@@ -599,6 +599,14 @@ export function WorkspaceWorkbench({
         if (restoreDone.current) setPersistReady(true);
         return true;
       } catch (error) {
+        // A component link names a saved file by ID. The read of its old
+        // path can finish before the file list reflects a rename. Let the
+        // location effect follow that ID before reporting a broken link.
+        if (sequence.current === request && options.componentId) {
+          const entries = await refreshList();
+          const moved = entries?.files.find(file => file.server?.id === options.componentId);
+          if (moved && moved.path !== path) return false;
+        }
         if (sequence.current === request) {
           setNotice(
             `Open failed: ${error instanceof Error ? error.message : String(error)}`,
@@ -612,7 +620,7 @@ export function WorkspaceWorkbench({
         return false;
       }
     },
-    [client, selectFolder],
+    [client, selectFolder, refreshList],
   );
   // A link in a note can name a place in the file it opens, where that file's editor then goes.
   const [linked, setLinked] = useState<LinkedPlace | null>(null);
@@ -680,9 +688,9 @@ export function WorkspaceWorkbench({
       if (conflictingIdentity) return;
       // Synchronize the external router location with its file read/session.
       // eslint-disable-next-line react-hooks/set-state-in-effect
-      void openPath(target.path, { fromLocation: true });
+      void openPath(target.path, { fromLocation: true, componentId });
     }
-  }, [href, target, projectId, openPath, retryLocation, componentHash, componentRoot, canonicalComponentPath, conflictingIdentity, navigate]);
+  }, [href, target, projectId, openPath, retryLocation, componentHash, componentRoot, componentId, canonicalComponentPath, conflictingIdentity, navigate]);
   // A deep link can arrive before sync brings its file to this device.
   // Retry when that exact path appears; other list refreshes leave it alone.
   const listedTarget = target.kind === "workspace" && target.projectId === projectId
@@ -693,8 +701,8 @@ export function WorkspaceWorkbench({
     if (conflictingIdentity || !listedTarget || retriedTarget.current === listedTarget || locationProblem?.href !== href
       || locationProblem.missingPath !== listedTarget) return;
     retriedTarget.current = listedTarget;
-    void openPath(listedTarget, { fromLocation: true });
-  }, [listedTarget, locationProblem, href, openPath, conflictingIdentity]);
+    void openPath(listedTarget, { fromLocation: true, componentId });
+  }, [listedTarget, locationProblem, href, openPath, conflictingIdentity, componentId]);
   useEffect(() => {
     const requests = sequence;
     return () => { foregroundRead.current?.abort(); ++requests.current; };
