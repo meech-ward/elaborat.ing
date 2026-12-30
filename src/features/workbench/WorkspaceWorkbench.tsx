@@ -1025,7 +1025,7 @@ export function WorkspaceWorkbench({
     const busy = open?.dirty || open?.pending || open?.saving || stateRef.current.tabs.some((tab) => tab.path === active && tab.dirty);
     // A diagram generates and saves its canvas on first open. It can settle
     // without another file-list notification. Only the latest save can wait.
-    if (active && kindForPath(active) === "diagram" && (!open || busy || !open.reconciled)) {
+    if (active && kindForPath(active) === "diagram" && (!open || busy)) {
       const timer = setTimeout(retryFollow, 200);
       return () => clearTimeout(timer);
     }
@@ -1033,7 +1033,6 @@ export function WorkspaceWorkbench({
     if (busy) return;
     interacted.current = true;
     // Synchronize the agent's saves (an outside store) with the tabs, and on a phone show the file.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     setCompactFiles(false);
     if (stateRef.current.tabs.some((tab) => tab.path === save.path)) {
       dispatch({ type: "request", sequence: ++sequence.current });
