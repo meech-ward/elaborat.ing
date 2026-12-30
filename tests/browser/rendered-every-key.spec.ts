@@ -47,6 +47,19 @@ test.describe("in a note", () => {
   test.beforeEach(async ({ page }) => { await openHarness(page) })
   test.afterEach(async ({ page }) => { await expect(interrupted(page)).toHaveCount(0) })
 
+  for (const [format, field] of [["mdx", '<input type="checkbox" /> Done'], ["md", '<a name="x"></a> Title']] as const) {
+    test(`untouched ${format} cell keeps a space beside a textless element`, async ({ page }) => {
+      const table = TABLE.replace("one", field)
+      await load(page, `Top\n\n${table}\n\nEnd\n`, format, "End")
+      await expect(cells(page).first()).toContainText(format === "md" ? "Title" : "Done")
+      await clickAt(page, "End", 1)
+      await press(page, "End")
+      await page.keyboard.type("!")
+      await pause(page)
+      await expect.poll(() => source(page)).toBe(`Top\n\n${table}\n\nEnd!\n`)
+    })
+  }
+
   for (const delay of [0, 60]) {
     test(`names and addresses with underscores are typed as they are, a key every ${delay} ms`, async ({ page }) => {
       for (const [typed, written] of [

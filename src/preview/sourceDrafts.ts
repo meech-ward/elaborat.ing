@@ -406,13 +406,16 @@ export function typedNumber(text: string): number | null {
 export function writtenText(element: HTMLElement, text = element.textContent ?? ''): string {
   const cell = element.hasAttribute('data-authoring-cell') && element.closest('td,th');
   if (!cell) return element.dataset.authoringExpected === undefined ? text : withoutOuterBreaks(text, element.dataset.authoringValue ?? '');
+  // A checkbox or empty anchor next to a word has no text of its own.
+  // Whitespace already in the field is part of the cell in that case.
+  const original = element.dataset.authoringValue ?? '';
   const beside = document.createRange();
   beside.selectNodeContents(cell);
   beside.setEndBefore(element);
-  const first = !beside.toString().trim();
+  const first = !/^[ \t]/.test(original) && !beside.toString().trim();
   beside.selectNodeContents(cell);
   beside.setStartAfter(element);
-  const last = !beside.toString().trim();
+  const last = !/[ \t]$/.test(original) && !beside.toString().trim();
   return text.replace(first ? /^[ \t\r\n]+/ : '', '').replace(last ? /[ \t\r\n]+$/ : '', '');
 }
 
