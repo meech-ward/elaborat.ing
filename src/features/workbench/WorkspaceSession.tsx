@@ -263,16 +263,19 @@ export function WorkspaceSession({
     }
     setLocalReview(current => {
       if (current?.scope === client.persistenceKey && current.path === initial.path && current.fileKey === localFileId && current.snapshot().review) return current;
-      return new sessionModule.LocalReviewSession(client.persistenceKey, localFileId, initial.path, formatForFilename(initial.path), remote);
+      return new sessionModule.LocalReviewSession(client.persistenceKey, localFileId, initial.path, formatForFilename(initial.path), remote,
+        () => store.snapshot().dirty || renderedPendingRef.current);
     });
-  }, [supportsReview, sessionModule, remoteModule, client, initial.path, localFileId, reviewServerId, reviewServerVersion]);
+  }, [supportsReview, sessionModule, remoteModule, client, initial.path, localFileId, reviewServerId, reviewServerVersion, store]);
   useEffect(() => () => localReview?.dispose(), [localReview]);
+  const deferSharedReview = Boolean(client.sharedReviews && snapshot.dirty && !review);
   useEffect(() => {
     if (!active || !localReview || kindForPath(initial.path) !== "note") return;
     if (!client.sharedReviews) {
       if (!readOnly) void localReview.restore();
       return;
     }
+    if (deferSharedReview) return;
     // A review read belongs to the visible note. WebKit can refuse a new
     // cross-origin fetch after navigation begins, even while auth is resolving.
     let reads = new AbortController();
@@ -313,7 +316,7 @@ export function WorkspaceSession({
       window.removeEventListener("online", reload);
       window.removeEventListener("focus", resume);
     };
-  }, [active, client, initial.path, localReview, readOnly]);
+  }, [active, client, initial.path, localReview, readOnly, deferSharedReview]);
   // Split is desktop only: at compact widths a stored Split shows Rendered.
   const compact = useCompactWorkbench();
   const [mode, setMode] = useState<Mode>(() => {
