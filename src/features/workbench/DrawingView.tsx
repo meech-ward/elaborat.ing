@@ -183,7 +183,7 @@ export function DrawingView({
   // (below; in a chat's panel, while the drawing is not on screen), which as
   // a draft would undo that newer copy.
   const persistDraft = useCallback(async () => {
-    if (readOnly || baseRevision === ARRIVING_REVISION || isStaleCleanDraft(dirty, baseRevision, savedRevision)) return;
+    if (readOnly || isStaleCleanDraft(dirty, baseRevision, savedRevision)) return;
     await client.persistDrafts([{ path, content: currentText(), baseRevision }]);
   }, [client, path, currentText, baseRevision, readOnly, dirty, savedRevision]);
   // A conflict choice is being stored (settleChoice): edits go on, and are kept once it is.

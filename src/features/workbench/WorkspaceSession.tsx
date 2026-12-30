@@ -577,7 +577,7 @@ export function WorkspaceSession({
   // (below; in a chat's panel, while the note is not on screen). As a draft
   // it would undo that newer copy.
   const notAnEdit = useCallback(
-    (dirty: boolean) => openFile.baseRevision === ARRIVING_REVISION || isStaleCleanDraft(dirty, openFile.baseRevision, savedRevision),
+    (dirty: boolean) => isStaleCleanDraft(dirty, openFile.baseRevision, savedRevision),
     [openFile.baseRevision, savedRevision],
   );
   const editedAt = useRef(0);
