@@ -175,6 +175,20 @@ test("typing in the rendered note renders its session only, and lists, reads and
   expect(counts.posts.images ?? 0).toBeLessThanOrEqual(10)
 })
 
+test("typing over a selection dismisses Comment once, without another render per key", async ({ page }) => {
+  await openProject(page, { "a.md": "# Title\n\nFirst paragraph.\n" }, "a.md")
+  await startTyping(page, "First paragraph.")
+  const action = page.getByRole("button", { name: "Comment", exact: true })
+  await page.keyboard.press("Shift+ArrowLeft")
+  await expect(action).toBeVisible()
+  await page.keyboard.type("X")
+  await settled(page)
+  await expect(action).toHaveCount(0)
+  const counts = await typed(page, "abcdefghij")
+  await expect(frameOf(page).getByText("First paragraph.Xabcdefghij", { exact: true })).toBeVisible()
+  expect(counts.commits).toBeLessThanOrEqual(25)
+})
+
 test("typing prose into an MDX note without code compiles no component environment", async ({ page }) => {
   await openProject(page, { "notes/plain.mdx": "# Plain\n\nFirst paragraph.\n\n<Callout type=\"info\">A note with a built-in component.</Callout>\n" }, "notes/plain.mdx")
   await expect(frameOf(page).getByText("First paragraph.", { exact: true })).toBeVisible()

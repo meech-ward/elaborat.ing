@@ -1389,6 +1389,9 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     latest.current = handlerProps;
   });
   useEffect(() => {
+    // Two port messages can arrive before React paints the first action.
+    // Clear it on the next edit without scheduling a render on every key.
+    let commentOffered = false;
     const onMessage = (event: MessageEvent) => {
       const {
         document, exposed, componentEnvironment, allowedResourcePaths, availableResourcePaths, documentId, documentPath, externalFrame,
@@ -1693,6 +1696,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         if (message.kind === "comment-selection") {
           const range = current && (commenting?.canComment || commenting?.offline) && message.range ? sourceRangeForFluid(current, message.range.from, message.range.to) : null;
           const place = range && range.from < range.to && frame && message.rect ? actionPlace(frame, message.rect, message.edge, "selection") : null;
+          if (place) commentOffered = true;
           setSelectionAction(current && range && place ? { ...place, request: { kind: "text", from: range.from, to: range.to }, source: current.text } : null);
           return;
         }
@@ -1700,6 +1704,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         const caret = current && (commenting?.canComment || commenting?.offline) && message.pos !== null ? sectionCaret(current, message.pos) : null;
         const place = caret && frame && message.rect ? actionPlace(frame, message.rect, message.edge, "heading") : null;
         if (current && caret && place) {
+          commentOffered = true;
           setHeadingAction({ ...place, request: { kind: "section", offset: caret.from }, source: current.text });
         } else leaveHeading();
         return;
@@ -1710,7 +1715,9 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         return;
       }
       if (message.kind === "fluid-pending") {
-        if (message.pending) {
+        if (message.pending && commentOffered) {
+          commentOffered = false;
+          headingHold.current.hovered = false;
           setHeadingAction(null);
           setSelectionAction(null);
         }
