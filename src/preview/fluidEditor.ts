@@ -1392,8 +1392,12 @@ export class FluidEditor {
   /** The document on screen is `base` and an empty line at the caret: it waits for text. */
   private holdLine(base: PMNode, before: Selection, clicked: boolean) {
     const { doc, selection } = this.view.state;
-    const [step] = changeTo(base, doc).steps;
-    this.line = { step: step as ReplaceStep, base, doc, pos: selection.$from.before(), before, clicked };
+    const pos = selection.$from.before();
+    // A diff may describe an empty paragraph as a split inside the next
+    // paragraph. Keep the actual insertion boundary when it fits exactly.
+    const inserted = new ReplaceStep(pos, pos, new Slice(Fragment.from(selection.$from.parent), 0, 0));
+    const step = pos <= base.content.size && inserted.apply(base).doc?.eq(doc) ? inserted : changeTo(base, doc).steps[0];
+    this.line = { step: step as ReplaceStep, base, doc, pos, before, clicked };
   }
 
   /**

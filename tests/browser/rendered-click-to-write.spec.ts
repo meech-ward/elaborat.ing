@@ -69,6 +69,21 @@ test.describe("in a note", () => {
     })
   }
 
+  test("a held line between quoted paragraphs stays in the quote across a save", async ({ page }) => {
+    const text = "> First.\n>\n> Second.\n\nEnd.\n"
+    await show(page, text)
+    await clickAt(page, "First.", 5)
+    await press(page, "End")
+    await press(page, "Enter")
+    const quote = frameOf(page).locator(".ProseMirror blockquote")
+    await expect(quote.locator("p")).toHaveCount(3)
+    await page.evaluate(text => window.renderedHarness.edit(text), text.replace("End.", "New end."))
+    await expect(frameOf(page).getByText("New end.")).toBeVisible()
+    await page.keyboard.type("Mine")
+    await expect(quote.locator("p")).toHaveText(["First.", "Mine", "Second."])
+    await expect.poll(() => source(page)).toContain("> Mine")
+  })
+
   test("a click between two drawings, over the first or beside one goes where text can go", async ({ page }) => {
     const note = `${DRAWING}\n\n<Drawing src="b.excalidraw" />\n\nWords.\n`
     await show(page, note)
