@@ -612,6 +612,7 @@ export function DrawingView({
     return () => cancelAnimationFrame(frame);
   }, [view]);
 
+  const waiting = embedded && savedRevision != null && !changedElsewhere && isStaleCleanDraft(dirty, baseRevision, savedRevision);
   const duplicateKey = commandShortcut("D", isApplePlatform());
   const fullBleed = desktop && active && view !== "source" && scene !== null;
   const [stageRef, onStageScroll] = useCanvasStage(fullBleed);
@@ -628,15 +629,14 @@ export function DrawingView({
         fillsScreen={view !== "source"}
         status={readOnly ? "View only" : persistenceFailure ? "Not saved" : saving ? "Saving" : undefined}
         save={!readOnly && dirty ? { disabled: saving, onSave: () => void save() } : null}
-        actions={([
-          ...(readOnly ? [] : [{ label: "Save", disabled: saving, onSelect: () => void save() }]),
-          ...(!readOnly && client.projectId ? [{ label: "Insert image", disabled: locked || view === "source" || !scene, onSelect: chooseImage }] : []),
-          ...(onDuplicate ? [{ label: "Duplicate", shortcut: duplicateKey.label, keyShortcuts: duplicateKey.aria, onSelect: onDuplicate }] : []),
-          { label: "SVG", disabled: !scene, onSelect: () => void exportSvg() },
-          { label: "PNG", disabled: !scene, onSelect: () => void exportPng() },
-          { label: "Excalidraw", onSelect: exportNative },
-        ] satisfies MenuEntry[]).map(action => embedded && savedRevision != null && !changedElsewhere && isStaleCleanDraft(dirty, baseRevision, savedRevision)
-          ? { ...action, disabled: true } : action)}
+        actions={[
+          ...(readOnly ? [] : [{ label: "Save", disabled: waiting || saving, onSelect: () => void save() }]),
+          ...(!readOnly && client.projectId ? [{ label: "Insert image", disabled: waiting || locked || view === "source" || !scene, onSelect: chooseImage }] : []),
+          ...(onDuplicate ? [{ label: "Duplicate", disabled: waiting, shortcut: duplicateKey.label, keyShortcuts: duplicateKey.aria, onSelect: onDuplicate }] : []),
+          { label: "SVG", disabled: waiting || !scene, onSelect: () => void exportSvg() },
+          { label: "PNG", disabled: waiting || !scene, onSelect: () => void exportPng() },
+          { label: "Excalidraw", disabled: waiting, onSelect: exportNative },
+        ] satisfies MenuEntry[]}
       />
 
       {imagePicker && client.projectId && <LazyImagePicker

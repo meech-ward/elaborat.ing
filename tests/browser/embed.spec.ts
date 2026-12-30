@@ -640,7 +640,8 @@ test("the panel waits for a background drawing before enabling its exports", asy
   await expect(app.getByRole("menuitem", { name: "Excalidraw", exact: true })).toBeEnabled()
 })
 
-test("a late read of a background drawing keeps edits made while waiting", async ({ page }) => {
+test("a late read of a background drawing keeps edits made while waiting", async ({ page, appErrors }) => {
+  appErrors.expect("notes/flow.excalidraw was saved somewhere else while you were editing it. Your edits are still here.")
   const path = "notes/flow.excalidraw"
   const { fake, id, app, html } = await followingPanel(page, { [path]: FLOW, "notes/other.excalidraw": FLOW }, path)
   const tab = app.getByRole("tab", { name: path })
@@ -686,4 +687,33 @@ test("a broken drawing update cannot export the previous picture", async ({ page
   await expect(app.getByText(/This file is not a valid drawing/)).toBeVisible()
   await tab.click({ button: "right" })
   for (const name of ["SVG", "PNG"]) await expect(app.getByRole("menuitem", { name, exact: true })).toBeDisabled()
+})
+
+test("refreshing the list retries a drawing whose latest version could not be read", async ({ page }) => {
+  const path = "notes/flow.excalidraw"
+  const { fake, id, app, html } = await followingPanel(page, { [path]: FLOW, "notes/other.excalidraw": FLOW }, path)
+  const tab = app.getByRole("tab", { name: path })
+  await expect(app.locator(".excalidraw canvas").first()).toBeVisible()
+  await app.getByRole("button", { name: "notes/other.excalidraw", exact: true }).click()
+  await expect(app.getByRole("tab", { name: "notes/other.excalidraw" })).toHaveAttribute("aria-selected", "true")
+  const next = drawing(shape("new", "a0", 0, "#1971c2"))
+  await agentSavesWhileDrawing(page, app, fake, id, path, next)
+  await html.evaluate(next => {
+    const digest = crypto.subtle.digest.bind(crypto.subtle)
+    crypto.subtle.digest = async (algorithm, data) => {
+      if (new TextDecoder().decode(data) === next) {
+        crypto.subtle.digest = digest
+        Object.assign(window, { readFailed: true })
+        throw new Error("read failed")
+      }
+      return digest(algorithm, data)
+    }
+  }, next)
+  await tab.click()
+  await html.waitForFunction(() => "readFailed" in window)
+  await app.getByRole("button", { name: "Launch plan, project menu" }).click()
+  await app.getByRole("menuitem", { name: "Refresh file list" }).click()
+  await expect(app.getByRole("tabpanel", { name: path }).locator(".wb-native-view [aria-live]").first()).toContainText("1 elements")
+  await tab.click({ button: "right" })
+  await expect(app.getByRole("menuitem", { name: "SVG", exact: true })).toBeEnabled()
 })
