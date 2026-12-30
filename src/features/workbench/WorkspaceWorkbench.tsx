@@ -444,7 +444,9 @@ export function WorkspaceWorkbench({
     }));
   }, []);
   // null: use the selected file's parent, or the project root without a file.
+  const folderChoice = useRef(0);
   const selectFolder = useCallback((path: string | null) => {
+    folderChoice.current++;
     setFolderPrefs((prev) =>
       prev.selectedFolder === path ? prev : { ...prev, selectedFolder: path },
     );
@@ -502,6 +504,7 @@ export function WorkspaceWorkbench({
       const controller = new AbortController();
       foregroundRead.current = controller;
       const request = ++sequence.current;
+      const choice = folderChoice.current;
       dispatch({ type: "request", sequence: request, fromLocation });
       if (stateRef.current.tabs.some((tab) => tab.path === path)) {
         if (fromLocation && !savedSessions.current.has(path) && !stateRef.current.tabs.find(tab => tab.path === path)?.revision) {
@@ -509,7 +512,7 @@ export function WorkspaceWorkbench({
           return false;
         }
         dispatch({ type: "select", path, fromLocation });
-        selectFolder(null);
+        if (!fromLocation) selectFolder(null);
         if (restoreDone.current && stateRef.current.active !== path)
           setPersistReady(true);
         return true;
@@ -531,7 +534,7 @@ export function WorkspaceWorkbench({
             ...(arriving && read.revision !== null && read.content === read.savedContent ? { arriving } : {}),
           },
         });
-        selectFolder(null);
+        if (!fromLocation && choice === folderChoice.current) selectFolder(null);
         if (sequence.current === request) setNotice(null);
         if (restoreDone.current) setPersistReady(true);
         return true;

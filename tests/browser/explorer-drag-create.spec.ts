@@ -267,3 +267,17 @@ test.describe("on a phone", () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true)
   })
 })
+
+test("closing a tab preserves a new folder choice when the location catches up", async ({ page }) => {
+  await openProject(page, { files: { "index.md": "# Index\n", "docs/a.md": "# A\n" }, folders: ["archive"], path: "index.md" })
+  await expandTo(page, "docs")
+  await file(page, "docs/a.md").click()
+  await expect(page.getByRole("tab", { name: "docs/a.md" })).toHaveAttribute("aria-selected", "true")
+  const index = page.getByRole("tab", { name: "index.md" })
+  await index.click()
+  await file(page, "archive").click()
+  await index.press("Delete")
+  await expect(index).toHaveCount(0)
+  await expect(page).toHaveURL(/docs\/a\.md$/)
+  await startNew(page, kinds[0], "archive")
+})
