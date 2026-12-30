@@ -113,7 +113,7 @@ import { componentMarkup, insertBlock, insertImages } from "./insertBlock";
 import { imageFilesFromPayloads, type ImagePreview } from '../images/transport';
 import { MAX_IMAGE_PIXELS } from '../images/types';
 import type { ComponentEnvironment } from '../document/componentModules';
-import { encodeTextLeaf } from './instrumentation';
+import { encodeTextLeaf, type TextLeaf } from './instrumentation';
 import { onOwnLines, takenPatch } from './takenText';
 import { componentValuePatch } from './componentValueEdit';
 import { applySourcePatches } from '../document';
@@ -1425,13 +1425,13 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           setExposed(authority.current);
         }
       };
-      const commitLocalEdit = (revision: number, patches: SourcePatch[], draftId?: number, options?: RenderedPatchOptions, around?: [number, number]) => {
+      const commitLocalEdit = (revision: number, patches: SourcePatch[], draftId?: number, options?: RenderedPatchOptions, around?: [number, number], cellText?: string) => {
         // Keep a rebase lease only for the exact source result of this local
         // rendered edit. External Source/Undo/Reload receives no such lease.
         const next = applySourcePatches(document, revision, patches);
         pendingLocalEdit.current = {
           identity: documentId, revision: next.revision, text: next.text,
-          ack: { fromRevision: revision, draftId, patches: patches.map(({ from, to, insert }) => ({ from, to, insertLength: insert.length, around })) },
+          ack: { fromRevision: revision, draftId, cellText, patches: patches.map(({ from, to, insert }) => ({ from, to, insertLength: insert.length, around })) },
         };
         if (onPatch(revision, patches, options) === false) {
           pendingLocalEdit.current = null;
@@ -2129,14 +2129,23 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         try {
         // Ranges and `expected` come from evaluated document code: allow
         // only a leaf the parent exposed for this revision, byte-for-byte.
-        if (!checkProseEdit(exposed.instrumentation.leaves, message)) {
+        // A formatting shortcut can split a single cell field into several
+        // leaves. A correction already typed against the submitted field
+        // may replace exactly what this revision just accepted from it.
+        const ack = exposed.editAck;
+        const patch = ack?.patches[0];
+        const corrected = ack?.cellText !== undefined && patch && ack.patches.length === 1 &&
+          patch.from === message.from && patch.from + patch.insertLength === message.to &&
+          ack.cellText === message.expected && exposed.instrumentation.tables.some(
+            table => message.from >= table.from && message.to <= table.to);
+        if (!corrected && !checkProseEdit(exposed.instrumentation.leaves, message)) {
           throw new Error("Rejected prose edit outside the exposed source ranges.");
         }
         // The child only knows raw text; Markdown/MDX escaping happens here
         // through core's encoder before the patch is emitted.
-        const leaf = exposed.instrumentation.leaves.find(
+        const leaf: TextLeaf | undefined = exposed.instrumentation.leaves.find(
           (entry) => entry.from === message.from && entry.to === message.to,
-        );
+        ) ?? (corrected ? { from: message.from, to: message.to, expected: message.expected } : undefined);
         if (!leaf) throw new Error('The editable source region is no longer available.');
         // A text of the note's own Markdown in an island, such as a table's
         // cell, that is one line of the note stays one: a line break written
@@ -2181,7 +2190,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         // The caret stays in the text (sourceDrafts.ts). Code typed in one
         // stay in its block is one step to undo.
         commitLocalEdit(message.revision, [{ from, to, insert, expected }], message.draftId,
-          message.stay === undefined ? undefined : { group: `code:${message.stay}`, unshown: true }, around);
+          message.stay === undefined ? undefined : { group: `code:${message.stay}`, unshown: true }, around, inTable && message.shortcut ? insert : undefined);
         setEditNotice(null);
         } catch (error) {
           const notice = notApplied(error instanceof Error ? error.message : String(error));

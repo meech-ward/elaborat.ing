@@ -12,7 +12,7 @@ import { blockFiles, ordinary } from "../features/rendered/blockOptions";
 import type { ParentMessage, RenderMessage } from "../features/rendered/protocol";
 import { EditableCodeFence } from '../features/rendered/codeFence';
 import { hasFormatting } from '../features/document/formattingMarks';
-import { addCodeRegion, captureSourceDraft, drawingSourceDrafts, getSourceDraft, goingSourceDraft, onSendField, placeIn, queueRangeEdit, restoreSourceDraft, selectionOf, sendField, sendOpenField, startSourceDraft, writtenText } from './sourceDrafts';
+import { addCodeRegion, captureSourceDraft, cellCorrection, drawingSourceDrafts, getSourceDraft, goingSourceDraft, onSendField, placeIn, queueRangeEdit, restoreSourceDraft, selectionOf, sendField, sendOpenField, startSourceDraft, writtenText } from './sourceDrafts';
 import { useReadOnly } from './readOnly';
 import { postToParent as post } from './parentPort';
 import { FieldSteps, formattingKey, historyKey, typeLineBreak, typeText } from './fieldHistory';
@@ -321,7 +321,8 @@ function EditableText(props: {
     if (!element || composing.current || waiting.current) return false;
     const value = element.textContent ?? "";
     const written = cell ? writtenText(element) : value;
-    if (action === "commit" && written === props.value) return false;
+    const corrected = cellCorrection(element);
+    if (action === "commit" && written === (corrected?.baseline ?? props.value)) return false;
     const caret = caretOffset(element);
     waiting.current = true;
     steps.sent();
@@ -341,11 +342,11 @@ function EditableText(props: {
       const message = {
         session,
         revision,
-        from: props.from,
-        to: props.leaf.to,
-        expected: props.leaf.expected,
+        from: corrected?.from ?? props.from,
+        to: corrected?.to ?? props.leaf.to,
+        expected: corrected?.expected ?? props.leaf.expected,
         value: written,
-        shortcut: action === "shortcut",
+        shortcut: corrected ? corrected.baseline.replace(/[^*_`~]/g, "") === written.replace(/[^*_`~]/g, "") : action === "shortcut",
         caret,
       };
       queueRangeEdit({ kind: 'prose-edit', ...message }, value, true);

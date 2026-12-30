@@ -400,6 +400,7 @@ const authoringFields = {
   editAck: z.optional(z.strictObject({
     fromRevision: whole,
     draftId: z.optional(whole),
+    cellText: z.optional(z.string()),
     patches: z.array(z.strictObject({
       from: whole,
       to: whole,

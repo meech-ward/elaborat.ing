@@ -105,6 +105,37 @@ test.describe("in a note", () => {
     await expect.poll(() => rows(page)).toEqual([["one word next", "two"]])
   })
 
+  test("a correction while a table shortcut is pending stays in the same cell", async ({ page }) => {
+    await show(page, `Top\n\n${TABLE}\n\nEnd\n`)
+    await inCell(page, 0)
+    await page.evaluate(() => { window.transactionGate = { enabled: true, everything: true, held: [] } })
+    await page.keyboard.type(" **red**")
+    await pause(page)
+    await page.keyboard.press("Backspace")
+    await releaseTransactions(page)
+    await expect.poll(() => rows(page)).toEqual([["one \\*\\*red\\*", "two"]])
+    await expect(cells(page).first()).toHaveText("one **red*")
+    await page.keyboard.type("!")
+    await expect.poll(() => rows(page)).toEqual([["one \\*\\*red\\*\\!", "two"]])
+  })
+
+  test("a prefix corrected during a table shortcut keeps the bold word and caret", async ({ page }) => {
+    await show(page, `Top\n\n${TABLE}\n\nEnd\n`)
+    await inCell(page, 0)
+    await page.evaluate(() => { window.transactionGate = { enabled: true, everything: true, held: [] } })
+    await page.keyboard.type(" **red**")
+    await pause(page)
+    await cells(page).first().locator("[contenteditable]").first().evaluate(el => {
+      window.getSelection()?.collapse(el.firstChild!, 0)
+    })
+    await page.keyboard.type("My ")
+    await releaseTransactions(page)
+    await expect.poll(() => rows(page)).toEqual([["My one **red**", "two"]])
+    await expect(cells(page).first().locator("strong")).toHaveText("red")
+    await page.keyboard.type("new ")
+    await expect.poll(() => rows(page)).toEqual([["My new one **red**", "two"]])
+  })
+
   test("Escape in a table's cell keeps what was typed and selects the table", async ({ page }) => {
     await show(page, `Top\n\n${TABLE}\n\nEnd\n`)
     await inCell(page, 0)
