@@ -1,5 +1,5 @@
 import { expect, test } from "../browser/fixtures.ts"
-import { fakeSupabase, person, signedIn } from "../browser/fake-supabase.ts"
+import { fakeSupabase, liveEverywhere, person, signedIn } from "../browser/fake-supabase.ts"
 import { phoneBackend, phoneOrigin } from "./httpsWorkbench.ts"
 import { chromeCommandScript, chromeInstallScript, readChromeReport } from "../../mobile/src/chromeBridge.ts"
 
@@ -25,6 +25,16 @@ test("native file actions use the active scope and report full-screen changes", 
     });
     observer.observe(document, {childList:true});
   }` })
+  // When Live starts, Reload disappears and the actions after it change
+  // places. Hold the first read so we can exercise both menu scopes.
+  let startLive: (() => void) | undefined
+  if (liveEverywhere) {
+    const ready = new Promise<void>(resolve => { startLive = resolve })
+    await page.route("**/rpc/read_live_note", async route => {
+      await ready
+      await route.fallback()
+    })
+  }
   await page.goto(phoneOrigin + `/projects/${id}/note.md`)
   // The file header can change its action scope while the document's lazy
   // editor mounts. Start the interaction once its actual content is ready.
@@ -34,6 +44,18 @@ test("native file actions use the active scope and report full-screen changes", 
   const scope = () => { if (state?.type !== "chrome-state" || !state.state) throw Error("No native header"); return state.state.scope }
   await page.evaluate(chromeCommandScript(phoneOrigin, crypto.randomUUID(), "view:source"))
   await expect(page.getByRole("textbox", { name: "Source text" })).toHaveCount(0)
+  if (startLive) {
+    const labels = () => state?.type === "chrome-state" && state.state?.actions.map(action => action.label)
+    await expect.poll(labels).toContain("Reload")
+    const earlyScope = scope()
+    startLive()
+    await expect.poll(labels).toContain("Saving and updates")
+    expect(labels()).not.toContain("Reload")
+    expect(scope()).not.toBe(earlyScope)
+    await page.evaluate(chromeCommandScript(phoneOrigin, earlyScope, "view:source"))
+    await expect(page.frameLocator('iframe[title="Isolated document preview"]').getByText("Read here.")).toBeVisible()
+    await expect(page.getByRole("button", { name: "Edit source", exact: true })).toHaveCount(0)
+  }
   await page.evaluate(chromeCommandScript(phoneOrigin, scope(), "view:source"))
   await expect(page.getByRole("button", { name: "Edit source", exact: true })).toBeVisible()
   await expect.poll(() => state?.type === "chrome-state" && state.state?.actions.find(action => action.id === "view:source")?.checked).toBe(true)
