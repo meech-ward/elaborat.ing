@@ -165,8 +165,10 @@ function blocksChanged(before: Fragment, after: Fragment, at: number): Stretch |
     // Marks and heading levels do not change positions in the text.
     if (was.isTextblock && now.isTextblock && was.content.size === now.content.size &&
         was.textBetween(0, was.content.size, "", "\ufffc") === now.textBetween(0, now.content.size, "", "\ufffc")) return null;
-    if (!was.isLeaf && was.sameMarkup(now))
-      return was.isTextblock ? narrowed(was.content, now.content, from + 1) : blocksChanged(was.content, now.content, from + 1);
+    // Even a paragraph becoming a heading has a text range of its own.
+    // Mapping to the outer boundary would resolve into the following block.
+    if (was.isTextblock && now.isTextblock) return narrowed(was.content, now.content, from + 1);
+    if (!was.isLeaf && was.sameMarkup(now)) return blocksChanged(was.content, now.content, from + 1);
   }
   return narrowed(before.cut(from - at, to - at), after.cut(from - at, newTo - at), from);
 }

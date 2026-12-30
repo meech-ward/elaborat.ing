@@ -129,3 +129,12 @@ test('heading levels and inline formatting change without shifting the selected 
       expect(mapRenderedSelection(before, after, range)).toEqual(range);
   }
 });
+
+test('a changed title keeps its caret in the replacement block', () => {
+  const before = note(paragraph('Old title'), paragraph('Body'));
+  const after = note(fluidSchema.node('heading', { level: 1 }, fluidSchema.text('Updated plan')), paragraph('Body'));
+  const at = positionOf(before, 'e');
+  const caret = mapReadingAnchor(readingAnchor(before, at), after);
+  expect(after.resolve(caret).parent).toBe(after.firstChild!);
+  expect(caret).toBe('Updated plan'.length + 1);
+});
