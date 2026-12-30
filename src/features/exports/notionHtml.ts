@@ -59,10 +59,20 @@ type Node = {
 }
 type HtmlNode = {
   nodeType: number; nodeName: string; nodeValue: string | null
-  firstChild: HtmlNode | null; nextSibling: HtmlNode | null; parentNode: HtmlNode | null; textContent: string | null
+  firstChild: HtmlNode | null; previousSibling: HtmlNode | null; nextSibling: HtmlNode | null; parentNode: HtmlNode | null; textContent: string | null
   childNodes: {length: number; item(index: number): HtmlNode | null}
   getAttribute?: (name: string) => string | null
   hasAttribute?: (name: string) => boolean
+}
+
+function hasRatingMarkers(list: HtmlNode): boolean {
+  for (let child = list.firstChild; child; child = child.nextSibling) {
+    if (child.nodeName.toLowerCase() === 'li' && /^\s*(?:[●◯]|○\s*[●○◯])/u.test(child.textContent ?? '')) return true
+  }
+  let previous = list.previousSibling
+  while (previous?.nodeType === 3 && !previous.nodeValue?.trim()) previous = previous.previousSibling
+  const legend = previous?.nodeName.toLowerCase() === 'p' ? previous.textContent : null
+  return !!legend && legend.includes('●') && legend.includes('○')
 }
 
 // A captured list can include a text bullet originally drawn by its component.
@@ -376,7 +386,7 @@ class Converter {
         return this.asset(node ?? {type: 'html'}, 'image', src, alt, attr('title'))
       }
       if (snapshot && tag === 'li') removeSnapshotBullet(item, hasRatings)
-      const ratings = snapshot && tag === 'ul' && /[●◯]|○\s*○/u.test(item.textContent ?? '')
+      const ratings = snapshot && tag === 'ul' && hasRatingMarkers(item)
       const parts: string[] = []
       for (let i = 0; i < item.childNodes.length; i++) {const child = item.childNodes.item(i); if (child) parts.push(await visit(child, ratings))}
       const body = parts.join('')

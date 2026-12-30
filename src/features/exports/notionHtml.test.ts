@@ -317,3 +317,10 @@ test('captured status indicators and rating scales survive an unordered list', a
   const statuses = '<ul><li><span>○</span> Offline</li><li><span>●</span> Online</li></ul>'
   expect((await sanitizeNotionHtml(statuses)).html).toBe(statuses)
 })
+
+test('a nested status list leaves outer form bullets alone and a legend identifies empty indicators', async () => {
+  const nested = '<ul><li><span>○</span> Name</li><li><span>○</span> Devices<ul><li>● Online</li></ul></li></ul>'
+  expect((await sanitizeNotionHtml(nested)).html).toBe(nested.replaceAll('○', ''))
+  const legend = '<p>● Online ○ Offline</p><ul><li><span>○</span> Web</li><li><span>○</span> Database</li></ul>'
+  expect((await sanitizeNotionHtml(legend)).html).toBe(legend)
+})
