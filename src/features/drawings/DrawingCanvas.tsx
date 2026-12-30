@@ -220,6 +220,8 @@ function pushScene(api: NativeAPI, target: DrawingScene, onError?: (message: str
     (api.updateScene as (sceneData: NativeUpdateScene) => void)({
       elements: toShownElements(target.elements),
       appState: toNativeAppState(target.appState),
+      // Make the external scene the baseline before the first authored edit.
+      captureUpdate: 'NEVER',
     });
     const fileList = toNativeFileList(target.files);
     if (fileList.length > 0) {

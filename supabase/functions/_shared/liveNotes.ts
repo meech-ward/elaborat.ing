@@ -13,6 +13,7 @@ import {
   LIVE_UPDATE_LIMIT,
   SEED_CLIENT,
   seedLiveDocument,
+  UPDATE_STRUCTS,
   validateLiveDocument,
   writersOf,
   type LiveRead,
@@ -229,7 +230,16 @@ export async function enter(deps: LiveDeps, keys: Keys, start: boolean | 'or say
         return { read, doc }
       }
       if (file.version <= room.saved_version) continue
-      const outside = changed(doc, () => applyTextChanges(doc, textChanges(doc.getText('source').toString(), file.content)))
+      const before = doc.getText('source').toString()
+      const edits = textChanges(before, file.content)
+      // Replacing the entire middle here would detach unsent edits from
+      // unchanged lines. A fresh room rebases them against the saved text.
+      if (edits.length > UPDATE_STRUCTS && edits.filter((edit) => edit.insert).length > UPDATE_STRUCTS) {
+        if (!read.can_edit) return { read: { ...read, room: null }, doc: null }
+        await restart(file.content, room)
+        continue
+      }
+      const outside = changed(doc, () => applyTextChanges(doc, edits))
       const taken = await append(deps, keys, room, doc, outside, {
         mutationId: crypto.randomUUID(),
         hash: '0'.repeat(64),

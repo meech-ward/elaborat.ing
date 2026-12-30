@@ -1,5 +1,13 @@
 import { expect, test } from "bun:test";
+import { ARRIVING_REVISION } from "./tabs";
 import { isStaleCleanDraft } from "./draftPersistence";
+
+test("a followed file skips its empty opening but keeps typing and drawing before the saved version appears", () => {
+  for (const saved of [undefined, null, ARRIVING_REVISION, "agent-save"]) {
+    expect(isStaleCleanDraft(false, ARRIVING_REVISION, saved)).toBe(true);
+    expect(isStaleCleanDraft(true, ARRIVING_REVISION, saved)).toBe(false);
+  }
+});
 
 test("a clean saved session cannot recreate a moved or deleted file", () => {
   expect(isStaleCleanDraft(false, "before-move", undefined)).toBe(true);

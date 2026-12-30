@@ -772,7 +772,7 @@ export function WorkspaceSession({
   // (below; in a chat's panel, while the note is not on screen). As a draft
   // it would undo that newer copy.
   const notAnEdit = useCallback(
-    (dirty: boolean) => openFile.baseRevision === ARRIVING_REVISION || isStaleCleanDraft(dirty, openFile.baseRevision, savedRevision),
+    (dirty: boolean) => isStaleCleanDraft(dirty, openFile.baseRevision, savedRevision),
     [openFile.baseRevision, savedRevision],
   );
   useEffect(() => { if (!told) editedAt.current = performance.now(); }, [snapshot.text, told]);
@@ -1989,9 +1989,12 @@ export function WorkspaceSession({
       return;
     }
     if (savedRevision === openFile.baseRevision || openFile.save.stage === "saving" || savingRef.current) return;
-    // The version they are asked about, or work on beside. Without changes of theirs there is nothing to keep beside it.
-    const asked = openFile.save.stage === "conflict" ? openFile.save : openFile.serverChanged?.aside && !snapshot.dirty ? null : openFile.serverChanged;
-    if (asked?.currentRevision === savedRevision || checkingSaved.current) return;
+    // The version they are asked about, or work on beside. A refused save waits for their choice. Otherwise,
+    // undoing the last edit releases the waiting version: there is nothing of theirs left to keep beside it.
+    // Taking it also clears the draft without writing the stale clean text over that save.
+    const refused = openFile.save.stage === "conflict" ? openFile.save : null;
+    const asked = refused ?? openFile.serverChanged;
+    if (checkingSaved.current || (asked?.currentRevision === savedRevision && (refused || snapshot.dirty || renderedPendingRef.current))) return;
     const path = openFile.path;
     const identity = store.snapshot().docId;
     checkingSaved.current = true;

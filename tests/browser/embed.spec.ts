@@ -567,3 +567,24 @@ test("a drawing in Split sketches each new shape after the source updates", asyn
   await expect(app.locator("[data-sketch]")).toHaveCount(0)
   expect(saveCalls(fake)).toBe(saves)
 })
+
+test("undoing the first edit of a followed drawing keeps the saved shapes", async ({ page }) => {
+  const { fake, id, app } = await followingPanel(page, { "start.md": PLAN }, "start.md")
+  await agentSaves(fake, id, "flow.excalidraw", FLOW)
+  const status = app.locator(".wb-native-view [aria-live]").first()
+  await expect(status).toContainText("2 elements", { timeout: 15_000 })
+  await expect(app.locator("[data-sketch]")).toHaveCount(0, { timeout: 15_000 })
+  const box = (await app.locator(".excalidraw canvas").first().boundingBox())!
+  const x = box.x + box.width / 2
+  const y = box.y + box.height / 2 + 90
+  await page.mouse.click(x, y)
+  await page.keyboard.press("2")
+  await page.mouse.down()
+  await page.mouse.move(x + 80, y + 40, { steps: 8 })
+  await page.mouse.up()
+  await expect(status).toContainText("3 elements")
+  await app.getByRole("button", { name: "More tools" }).click()
+  await app.getByRole("menuitem", { name: "Undo" }).click()
+  await expect(status).toContainText("2 elements")
+  expect(fake.server.content(id, "flow.excalidraw")).toBe(FLOW)
+})
