@@ -208,7 +208,7 @@ function arrowhead(element: Element, body: Drawable, pts: Point[], position: 'st
   const distance = Math.hypot(x2 - x1, y2 - y1)
   if (distance === 0) return []
   const [nx, ny] = [(x2 - x1) / distance, (y2 - y1) / distance]
-  const size = kind === 'arrow' ? 25 : kind.startsWith('diamond') ? 12 : 15
+  const size = kind === 'arrow' ? 25 : kind.startsWith('diamond') ? 12 : kind.startsWith('crowfoot_') ? 20 : 15
   const [tip, from] = position === 'end' ? [pts[pts.length - 1], pts[pts.length - 2]] : [pts[0], pts[1]]
   const segment = Math.hypot(tip[0] - from[0], tip[1] - from[1])
   const length = Math.min(size, segment * (kind.startsWith('diamond') ? 0.25 : 0.5))
@@ -221,6 +221,21 @@ function arrowhead(element: Element, body: Drawable, pts: Point[], position: 'st
     return [generator.circle(x2, y2, diameter, { ...options, fill, fillStyle: 'solid', roughness: Math.min(0.5, base.roughness ?? 0) })]
   }
   const angle = ((kind === 'bar' ? 90 : kind === 'arrow' ? 20 : 25) * Math.PI) / 180
+  if (kind === 'crowfoot_one' || kind === 'crowfoot_many' || kind === 'crowfoot_one_or_many') {
+    const ends: Drawable[] = []
+    if (kind !== 'crowfoot_one') {
+      for (const side of [-angle, angle]) {
+        const [x, y] = rotate([x2, y2], back, side)
+        ends.push(generator.line(back[0], back[1], x, y, options))
+      }
+    }
+    if (kind !== 'crowfoot_many') {
+      const [x, y] = rotate(back, [x2, y2], -angle)
+      const [u, v] = rotate(back, [x2, y2], angle)
+      ends.push(generator.line(x, y, u, v, options))
+    }
+    return ends
+  }
   const left = rotate(back, [x2, y2], -angle)
   const right = rotate(back, [x2, y2], angle)
   const fill = kind.endsWith('_outline') ? undefined : stroke

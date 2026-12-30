@@ -174,3 +174,16 @@ Deno.test('a label on the middle bend follows the curve beyond its control verti
   ] })
   assertStringIncludes(svg, 'translate(190 685)"><rect class="label-bg"')
 })
+
+Deno.test("relationship ends distinguish one, many and one or many", () => {
+  const link = (endArrowhead: string) => svgOf({ elements: [
+    { ...base, id: 'link', type: 'arrow', roughness: 0, points: [[0, 0], [120, 0]], endArrowhead },
+  ] })
+  const one = link('crowfoot_one')
+  const many = link('crowfoot_many')
+  const both = link('crowfoot_one_or_many')
+  assertEquals(one.match(/<path /g)?.length, 2)
+  assertEquals(many.match(/<path /g)?.length, 3)
+  assertEquals(both.match(/<path /g)?.length, 4)
+  assert(many !== link('arrow'))
+})
