@@ -627,18 +627,19 @@ test("a draft on another line cannot interrupt cycling a marker", async ({ page 
 
 test("a secondary press on commented source leaves its thread closed", async ({ page }) => {
   await seeded(page, { view: "Source" })
-  // Middle-click also pastes in Firefox on Linux. Give Monaco an empty
-  // clipboard so the browser's paste prompt cannot take the next click.
+  // Linux also pastes the last selection on a middle click. Keep the
+  // actual mouse events, but don't let another test edit the quoted text.
   await page.evaluate(() => {
-    Object.defineProperty(navigator, "clipboard", {
-      configurable: true,
-      value: { read: async () => [], readText: async () => "" },
-    })
+    window.addEventListener("paste", event => {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+    }, { capture: true, once: true })
   })
   const highlight = sourceLines(page).locator(".comment-highlight", { hasText: "where agents help" })
   await highlight.click({ button: "middle" })
   await page.waitForTimeout(250)
   await expect(panel(page)).toBeHidden()
+  await expect(highlight).toHaveText("where agents help")
   await expect(marker(page, 3)).not.toHaveAttribute("data-active", "true")
   await highlight.click()
   await expect(panel(page)).toBeVisible()
