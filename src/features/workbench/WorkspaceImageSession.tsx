@@ -23,6 +23,7 @@ export function WorkspaceImageSession({ path, file, client, active, navigation, 
   const inFlight = useRef(false)
   useLayoutEffect(() => {
     onOperationSession?.(path, {
+      storedImage: true,
       state: () => ({
         dirty: Boolean(file?.draft), pending: false, saving: inFlight.current,
         reconciled: Boolean(file?.revision && file.asset && !file.conflict),

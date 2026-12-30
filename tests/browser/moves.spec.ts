@@ -438,4 +438,7 @@ test("renaming an open saved image keeps its tab and the same asset", async ({ p
   await input.press("Enter")
   await expect(page.getByRole("tab", {name: "lake.png"})).toHaveAttribute("aria-selected", "true")
   await expect.poll(() => fake.server.projects.get(id)?.files.get("lake.png")?.asset?.id).toBe(asset.id)
+  await page.getByRole("button", { name: /, project menu$/ }).click()
+  await page.getByRole("menuitem", { name: "All projects" }).click()
+  await expect(page.getByRole("link", { name: "Photos" })).toBeVisible()
 })

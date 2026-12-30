@@ -27,6 +27,8 @@ export interface OperationSession {
   state: () => OperationState;
   freeze: () => void;
   release: () => void;
+  /** The image view has no private edits. Even a conflicted draft already lives in the file store. */
+  storedImage?: true;
   persistDraft?: () => Promise<void>;
   /** Resolves once no rendered edit is still finishing, so the text read next has it. */
   whenEditFinished?: () => Promise<void>;
