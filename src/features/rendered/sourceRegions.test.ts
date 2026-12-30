@@ -57,3 +57,14 @@ test('a letter right after formatted text in a table cell leaves the formatting 
     expect(next).toBe(`| ${written} |\n| - |\n`);
   }
 });
+
+test('a second edit after emphasis in a table cell keeps the leading character escaped', async () => {
+  for (const marked of ['_red_', '**what!**']) {
+    const source = `| ${marked}&#98; |
+| - |
+`;
+    const { leaves } = await instrumentMdxSource(source);
+    const leaf = leaves.find(entry => entry.expected === '&#98;')!;
+    expect(encodeTextLeaf(leaf, 'blue', 'mdx')).toBe('&#98;lue');
+  }
+});

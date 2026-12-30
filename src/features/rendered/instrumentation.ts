@@ -241,7 +241,7 @@ export function extractLiteralProps(
 
 function collectMdx(tree: unknown, source: string, catalog: readonly ComponentDefinition[] = COMPONENT_CATALOG): Instrumentation {
   const elements: Array<MdxJsxElement & SourceRange> = [];
-  const texts: Array<{ range: SourceRange; within?: ProseWithin; spaces?: string }> = [];
+  const texts: Array<{ range: SourceRange; within?: ProseWithin; spaces?: string; afterMark?: boolean }> = [];
   const codes: TextLeaf[] = [];
   const around = new Map<unknown, ProseWithin | undefined>();
 
@@ -263,7 +263,11 @@ function collectMdx(tree: unknown, source: string, catalog: readonly ComponentDe
     if (typed.type === "text" && typeof typed.value === "string") {
       if (typed.value.trim() === "") return;
       const range = offsets(typed);
-      if (range) texts.push({ range, within, spaces: spacesAfter(source, node, parent, range.to) });
+      if (range) {
+        const previous = typeof _index === "number" && _index > 0
+          ? (parent as { children: { type: string }[] }).children[_index - 1] : undefined;
+        texts.push({ range, within, spaces: spacesAfter(source, node, parent, range.to), afterMark: previous && FORMATTED.has(previous.type) });
+      }
     }
     if (typed.type === "table")
       for (const { at } of openCells(source, typed)) texts.push({ range: { from: at, to: at }, within });
@@ -323,7 +327,7 @@ function collectMdx(tree: unknown, source: string, catalog: readonly ComponentDe
 
   const leaves: TextLeaf[] = texts
     .filter(({ range }) => !insideUnsupported(range))
-    .map(({ range, within, spaces = '' }) => {
+    .map(({ range, within, spaces = '', afterMark }) => {
       const literal = components.some(component => component.editableChildren && range.from >= component.from && range.to <= component.to);
       const to = range.to + (literal ? spaces.length : 0);
       return {
@@ -331,7 +335,7 @@ function collectMdx(tree: unknown, source: string, catalog: readonly ComponentDe
         to,
         expected: source.slice(range.from, to),
         ...(within ? { within } : {}),
-        ...(range.from === range.to && CLOSES_TIGHTLY.test(source.slice(0, range.from)) ? { tight: true } : {}),
+        ...((range.from === range.to || afterMark) && CLOSES_TIGHTLY.test(source.slice(0, range.from)) ? { tight: true } : {}),
         ...(literal ? { literal: true } : {}),
       };
     });
