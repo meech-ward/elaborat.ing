@@ -8,7 +8,19 @@ export function mapReadingOffset(before: string, after: string, offset: number):
   const end = before.indexOf("\n", offset)
   const stop = end < 0 ? before.length : end
   const line = before.slice(start, stop)
-  if (!line.trim()) return mapped
+  if (!line.trim()) {
+    // A whole-line selection ends at the start of the following blank line.
+    // Keep the newline attached to the preceding line if it survived.
+    if (offset === start && start > 0) {
+      const priorStart = before.lastIndexOf("\n", start - 2) + 1
+      const prior = before.slice(priorStart, start)
+      if (prior.trim()) {
+        const at = mapReadingOffset(before, after, priorStart)
+        if (after.startsWith(prior, at)) return at + prior.length
+      }
+    }
+    return mapped
+  }
   const prefix = before.slice(Math.max(0, start - 128), start)
   const suffix = before.slice(stop, stop + 128)
   const wholeLine = (source: string, at: number) => (at === 0 || source[at - 1] === "\n") &&

@@ -27,3 +27,13 @@ test("a deleted reading line uses the changed range while exact source offsets s
   const after = before.replace("\r\n\r\n", "\r\nIntroduction\r\n\r\n")
   expect(mapReadingOffset(before, after, before.indexOf("words"))).toBe(after.indexOf("words"))
 })
+
+test("a blank separator follows the selected line when the introduction and ending both change", () => {
+  for (const newline of ["\n", "\r\n"]) {
+    const before = ["old", "keep", "", "more words here", "end"].join(newline)
+    const after = before.replace("old", "a longer start").replace("end", "done")
+    const left = mapReadingOffset(before, after, before.indexOf("keep"))
+    const right = mapReadingOffset(before, after, before.indexOf(newline + newline) + newline.length)
+    expect(after.slice(left, right)).toBe("keep" + newline)
+  }
+})
