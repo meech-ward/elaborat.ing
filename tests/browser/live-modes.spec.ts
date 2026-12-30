@@ -619,6 +619,9 @@ test("a passage that waits when live editing is switched off waits on after a re
   await expect(page.locator('[data-live-notice="off"]')).toBeVisible({ timeout: 30_000 })
   await expect(source(page)).toContainText("One, by someone else.")
   await expect(changes(page)).toHaveAccessibleName("2 passages of yours are not in the note")
+  // Finish the project and presence requests from the switch before reloading.
+  // WebKit reports an interrupted response as a failed cross-origin read.
+  await quiet(note.fake)
   await page.reload()
   await expect(source(page)).toContainText("One, by someone else.", { timeout: 30_000 })
   await expect(changes(page)).toHaveAccessibleName("2 passages of yours are not in the note", { timeout: 30_000 })
@@ -680,6 +683,9 @@ test("a role that is lost in a note nobody has typed in is said too", async ({ p
   const note = await liveProject(page, { role: "editor" })
   await openNote(page, note)
   await isHere(note)
+  // Presence starts before the controls load. First verify that the person
+  // actually sees an editable live note, then take that role away.
+  await expect(word(page)).toHaveText("Live")
   await say(page, () => share(note, "viewer"))
   await expect(page.locator("[data-live-notice]")).toHaveText("You cannot change this note any more.", { timeout: 20_000 })
   await expect(page.getByRole("button", { name: /^Save(, unsaved changes)?$/ })).toHaveCount(0)
@@ -951,11 +957,18 @@ test("files that are not notes show none of it", async ({ page }) => {
 for (const control of ["state", "people", "changes", "seen"] as const)
   test(`continue typing after closing the ${control} control`, async ({ page, browser }) => {
     const note = await liveProject(page)
+    const needsChange = control === "changes" || control === "seen"
+    // Presence can arrive before the first shared text. That text is
+    // the starting point for changes, so make it distinguishable from
+    // the saved file and wait for it before the other person types again.
+    if (needsChange) await theyType(note, "Second", "Earlier. ")
     await openNote(page, note)
     await isHere(note)
     const other = control === "people" ? await joinNote(browser, note) : null
     try {
-      if (control === "changes" || control === "seen") {
+      if (needsChange) {
+        await expect(source(page)).toContainText("Earlier. Second")
+        await expect(changes(page)).toHaveCount(0)
         await theyType(note, "Third", "Theirs. ")
         await expect(source(page)).toContainText("Theirs. Third")
       }
