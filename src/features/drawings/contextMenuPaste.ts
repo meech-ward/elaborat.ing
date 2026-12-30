@@ -28,6 +28,16 @@ async function readClipboard(): Promise<File[] | ClipboardEvent | { error: strin
     const type = item.types.find((value) => value.startsWith('image/'));
     return type ? [{ item, type }] : [];
   });
+  if (items.length === 1 && imageItems.length && items[0].types.includes('text/plain')) {
+    // A spreadsheet often includes a picture of the same cells. Offer the
+    // rows to the native chart parser without splitting up a batch of images.
+    const text = await (await items[0].getType('text/plain')).text();
+    const rows = text.trim().split('\n');
+    if (rows.length > 1 && rows.every((row) => /[\t,]/.test(row) || Number.isFinite(Number(row)))) {
+      transfer.setData('text/plain', text);
+      return event;
+    }
+  }
   if (imageItems.length) {
     const { MAX_IMAGE_INTENT_BYTES, MAX_IMAGE_INTENT_FILES } = await import('../images/transport.ts');
     if (imageItems.length > MAX_IMAGE_INTENT_FILES) return { error: 'Choose up to eight images at a time.' };

@@ -444,3 +444,15 @@ test("context-menu Paste uses the current canvas after another edit during clipb
     expect.objectContaining({ text: "Another edit" }), expect.objectContaining({ text: "From the prompt" }),
   ]))
 })
+
+test("context-menu Paste offers a chart for spreadsheet cells with a PNG alternative", async ({ page }) => {
+  await newDrawing(page)
+  await page.evaluate((valid) => {
+    const pixel = new Blob([Uint8Array.from(atob(valid), (c) => c.charCodeAt(0))], { type: "image/png" })
+    Object.defineProperty(navigator.clipboard, "read", { configurable: true, value: async () => [
+      new ClipboardItem({ "image/png": pixel, "text/plain": new Blob(["Item\tCount\nApples\t3\nPears\t5"], { type: "text/plain" }) }),
+    ] })
+  }, png.toString("base64"))
+  await pasteDrawingMenu(page)
+  await expect(page.locator(".PasteChartDialog")).toBeVisible()
+})
