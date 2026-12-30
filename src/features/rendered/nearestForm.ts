@@ -201,8 +201,9 @@ function withSpaces({ from, to, slice }: ReplaceStep, spaces: Fragment): Step {
   return new ReplaceStep(from, to, new Slice(after(slice.content, slice.openEnd), slice.openStart, slice.openEnd));
 }
 
-/** Spaces Markdown dropped at the start of a line, before which steps put something: at `pos` in the document those made, the last of them being step `last`. */
-type Dropped = { pos: number; original: number; last: number; spaces: Fragment };
+/** A gap after step `last`, at `pos` in the shorter document and `original` on screen.
+ * A later edit of the gap itself needs the spaces back before it can be replayed. */
+type Dropped = { pos: number; original: number | null; last: number; spaces: Fragment };
 
 /**
  * Steps made one after another from `from`, redone one after another from
@@ -223,7 +224,8 @@ export function rebaseSteps(
   const plain = redo(steps, from, to, []);
   if (!plain?.spaces.length) return plain;
   const end = plain.docs.at(-1)!;
-  const between = plain.spaces.filter(({ pos }) => /\S/.test(textBefore(end, pos)) && pos < end.resolve(pos).end() && /\S/.test(textBefore(end, pos + 1)));
+  const between = plain.spaces.filter(({ pos, original }) => original === null ||
+    (/\S/.test(textBefore(end, pos)) && pos < end.resolve(pos).end() && /\S/.test(textBefore(end, pos + 1))));
   return between.length ? redo(steps, from, to, between) : { ...plain, spaces: [] };
 }
 
@@ -265,13 +267,20 @@ function redo(steps: readonly Step[], from: PMNode, to: PMNode, back: readonly D
     // An edit just after a dropped space looks like one just before it
     // in the shortened document. Only the latter extends the first word.
     spaces = spaces.flatMap((entry) => {
-      const original = own.getMap().mapResult(entry.original);
-      if (original.deleted) return [];
+      if (entry.original === null) return [entry];
+      if (own instanceof ReplaceStep && own.to > entry.original && own.from < entry.original + entry.spaces.size) {
+        // On the first pass remember where to restore the whole gap. On the
+        // second the edit acted on those spaces and they are ordinary text.
+        return back.length ? [] : [{ ...entry, original: null }];
+      }
+      const original = own.getMap().map(entry.original);
       const before = own instanceof ReplaceStep && own.to === entry.original;
       const pos = more.map(map.map(entry.pos, before ? 1 : -1));
-      return [{ ...entry, pos, original: original.pos, last: before ? i : entry.last }];
+      return [{ ...entry, pos, original, last: before ? i : entry.last }];
     });
-    if (dropped && own instanceof ReplaceStep && !openingSpaces(docs[i], place) && !spaces.some(({ last }) => last === i))
+    // Deleting a space that Markdown already removed can leave an empty
+    // step. It did not put another word in front of a separator.
+    if (dropped && own instanceof ReplaceStep && !doc.eq(docs[i]) && !openingSpaces(docs[i], place) && !spaces.some(({ last }) => last === i))
       spaces.push({ pos: end, original: own.getMap().map(own.to), last: i, spaces: dropped });
     redone.push(all);
     docs.push(doc);

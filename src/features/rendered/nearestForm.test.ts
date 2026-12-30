@@ -126,3 +126,27 @@ test("updating a link leaves the caret in place with a preserved bold space else
   expect(change.doc.eq(after)).toBe(true);
   expect(change.mapping.map(at)).toBe(at);
 });
+
+test("deleting an old leading space does not split a word typed after it", () => {
+  const before = doc(p(text(" able")));
+  const typed = new Transform(before).insert(2, text(" un")).delete(1, 2);
+  const redone = rebaseSteps(typed.steps, before, doc(p(text("able"))))!;
+  expect(redone.docs.at(-1)!.textContent).toBe(" unable");
+});
+
+test("deleting one of the separators while the first word is pending removes just that one", () => {
+  for (const gap of ["  ", "\t "]) {
+    const before = doc(p(text(gap + "two")));
+    const typed = new Transform(before).insert(1, text("Red")).delete(4, 5);
+    const taken = doc(p(text("two")));
+    expect(rebaseSteps(typed.steps, before, taken)!.docs.at(-1)!.textContent).toBe("Red two");
+    typed.insert(4, text("!"));
+    expect(rebaseSteps(typed.steps, before, taken)!.docs.at(-1)!.textContent).toBe("Red! two");
+  }
+});
+
+test("removing the replacement and its space cannot bring the deleted word back", () => {
+  const before = doc(p(text(" b")));
+  const typed = new Transform(before).insert(1, text("x")).delete(1, 3).insert(1, text("x"));
+  expect(rebaseSteps(typed.steps, before, doc(p(text("b"))))!.docs.at(-1)!.textContent).toBe("xb");
+});
