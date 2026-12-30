@@ -656,3 +656,14 @@ for (const view of ["Source", "Rendered"] as const) {
     await expect(view === "Source" ? sourceLines(page) : frameOf(page).locator(".ProseMirror")).toContainText("stilltyping")
   })
 }
+
+test("showing a code or table thread reveals the enclosing block", async ({ page }) => {
+  const note = NOTE + "\n```js\nlet token = 3\n```\n\n| Header |\n| --- |\n| Value |\n"
+  await seeded(page, { view: "Rendered", note, quotes: ["token", "Value"] })
+  await page.locator("[data-comments-toggle]:visible").click()
+  for (const word of ["token", "Value"]) {
+    await thread(page, `“${word}”`).getByRole("button", { name: new RegExp(word) }).first().click()
+    await expect(frameOf(page).locator(".comment-highlight-flash")).toContainText(word)
+    await expect(page.locator(FRAME)).toBeFocused()
+  }
+})

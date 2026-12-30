@@ -315,6 +315,13 @@ const commentMarksKey = new PluginKey<CommentMarksState>("comment-marks");
  */
 function commentMarksPlugin() {
   const clamp = (doc: PMNode, position: number) => Math.max(0, Math.min(position, doc.content.size));
+  const flashRange = (doc: PMNode, from: number, to: number) => {
+    const node = doc.nodeAt(from);
+    const attrs = { class: "comment-highlight comment-highlight-active comment-highlight-flash" };
+    return node?.isAtom && node.isBlock && from + node.nodeSize === to
+      ? Decoration.node(from, to, attrs)
+      : Decoration.inline(from, to, attrs);
+  };
   const decorate = (doc: PMNode, marks: CommentMarkRange[], flash: Flash | null) =>
     DecorationSet.create(doc, [
       ...marks.flatMap((mark) => {
@@ -325,7 +332,7 @@ function commentMarksPlugin() {
         return [Decoration.inline(from, to, { class: classes, "data-comment-thread": mark.id })];
       }),
       ...(flash && clamp(doc, flash.from) < clamp(doc, flash.to)
-        ? [Decoration.inline(clamp(doc, flash.from), clamp(doc, flash.to), { class: "comment-highlight comment-highlight-active comment-highlight-flash" })]
+        ? [flashRange(doc, clamp(doc, flash.from), clamp(doc, flash.to))]
         : []),
     ]);
   return new Plugin<CommentMarksState>({

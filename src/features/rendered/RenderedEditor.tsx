@@ -1325,8 +1325,14 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         const frame = frameRef.current;
         const port = portRef.current;
         const current = authority.current;
-        const range = current ? fluidRangeForSource(current, from, to) : null;
-        if (!frame || !port || !current || !range) return;
+        if (!frame || !port || !current) return;
+        let range = fluidRangeForSource(current, from, to);
+        if (!range) {
+          // A table or code fence is one object in the rendered document.
+          const block = current.mapping.nodes.find(item => item.node.isAtom && item.node.isBlock && item.from <= from && to <= item.to);
+          if (!block) return;
+          range = { from: block.pos, to: block.end };
+        }
         // The frame can take the keyboard only once the page gives it to the frame.
         if (focus) frame.focus();
         port.postMessage({ kind: "comment-reveal", session, revision: current.revision, from: range.from, to: range.to, focus });
