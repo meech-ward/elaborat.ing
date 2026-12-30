@@ -41,7 +41,11 @@ export function typedDestination(typed: string): { href: string; text: string } 
   }
   if (mailto || (!file && !typed.includes("/") && /[^\s@]@[^\s@]+\.[^\s@]/.test(written))) return null
   const site = /^www\./i.test(typed) ? undefined : SITE.exec(typed)?.[0]
-  const text = coded(site && !FILE.test(site) && !NAMED.test(site) ? `https://${typed}` : typed)
+  // A bare setup.py is a file. Preserve a site's path or common
+  // second-level domain when the same suffix names a website.
+  const pythonSite = site && /\.py$/i.test(site) &&
+    (/^[:/]/.test(typed.slice(site.length)) || /\.(com|org|net|edu|gov|mil|gob)\.py$/i.test(site))
+  const text = coded(site && !FILE.test(site) && (!NAMED.test(site) || pythonSite) ? `https://${typed}` : typed)
   return { href: file ? text : addressHref(text), text }
 }
 

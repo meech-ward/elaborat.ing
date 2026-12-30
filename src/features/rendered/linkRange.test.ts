@@ -78,6 +78,8 @@ test("editing a project file address keeps its name and fragment", () => {
     for (const typed of [name, `${name}#next`])
       expect(typedDestination(typed)).toEqual({ href: typed, text: typed })
   }
+  for (const site of ["example.com.py", "example.com.py/noticias", "example.py/page"])
+    expect(typedDestination(site)?.href).toBe(`https://${site}`)
   expect(typedDestination("https://setup.py")?.href).toBe("https://setup.py")
 })
 
