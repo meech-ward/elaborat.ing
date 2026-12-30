@@ -14,6 +14,7 @@ import { editorLanguageForPath, kindForPath } from "@/features/workbench/session
 import type { WorkspaceFileRef } from "@/features/workbench/workspaceStore"
 import { cn } from "@/lib/utils"
 import type { AgentChangesSurfaceProps } from "./AgentChangesSurface"
+import { revertDiagram } from "./revertDiagram"
 import { DIFF_LIMIT_BYTES, type AgentChange } from "./remote"
 import type { ProjectAgentChanges } from "./store"
 
@@ -250,6 +251,13 @@ export function AgentChangesView({
     setReverting(key)
     const say = (text: string, done: boolean) => setResults((current) => new Map(current).set(key, { text, done }))
     try {
+      if (change.path.endsWith(".d2")) {
+        const saved = await store.remote.contents(store.projectId, change.file_id, change.version, true)
+        await revertDiagram(workspace, change, saved)
+        say(change.deleted ? `Reverted: ${change.path} is back with its diagram files.` : `Reverted: ${change.path} and its diagram files.`, true)
+        await refreshFiles().catch(() => {})
+        return
+      }
       // The text Revert saves: the version before, from its diff when that loaded (none: Revert deletes the file, or only moves it back).
       let content: string | null = null
       if (action === "restore" && restoresText(change) && change.previous?.kind !== "image") {

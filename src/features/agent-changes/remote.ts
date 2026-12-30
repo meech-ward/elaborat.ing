@@ -72,6 +72,14 @@ export const AgentChangeContents = z.object({
   version: Version,
   content: z.nullable(z.string()),
   previous: z.nullable(z.object({ ...ImageFields, version: Version, content: z.nullable(z.string()) })),
+  /** Only a diagram Revert asks for the canvas and layout hidden from the list. */
+  companions: z.optional(z.array(z.object({
+    file_id: z.uuid(),
+    path: ProjectPath,
+    deleted: z.boolean(),
+    latest: z.boolean(),
+    previous: z.nullable(z.object({ path: ProjectPath, content: z.string() })),
+  }))),
 })
 export type AgentChangeContents = z.infer<typeof AgentChangeContents>
 
