@@ -150,3 +150,10 @@ test("removing the replacement and its space cannot bring the deleted word back"
   const typed = new Transform(before).insert(1, text("x")).delete(1, 3).insert(1, text("x"));
   expect(rebaseSteps(typed.steps, before, doc(p(text("b"))))!.docs.at(-1)!.textContent).toBe("xb");
 });
+
+test("replacing part of a space run must not shift a later deletion", () => {
+  const before = doc(p(text("  ab")));
+  const typed = new Transform(before).insert(1, text(" ")).replaceWith(2, 3, text("X")).delete(5, 6);
+  const redone = rebaseSteps(typed.steps, before, doc(p(text("ab"))))!;
+  expect(redone.docs.at(-1)!.textContent).toBe(" X a");
+});

@@ -253,7 +253,9 @@ function redo(steps: readonly Step[], from: PMNode, to: PMNode, back: readonly D
     const dropped = made && own instanceof ReplaceStep ? openingSpaces(made, own.to) : null;
     made = made && own.apply(made).doc;
     const place = step instanceof ReplaceStep ? step.to : -1;
-    const returned = step instanceof ReplaceStep ? back.find(({ last }) => last === i)?.spaces : undefined;
+    // Once the documents match, even a suffix of a previously restored
+    // run of spaces is already on screen. Replay later edits exactly once.
+    const returned = i < aligned && step instanceof ReplaceStep ? back.find(({ last }) => last === i)?.spaces : undefined;
     const all = returned ? withSpaces(step as ReplaceStep, returned) : step;
     const doc = all?.apply(docs[i]).doc;
     if (!step || !all || !doc) return null;
