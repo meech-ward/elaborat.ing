@@ -10,6 +10,35 @@ type Menu = NonNullable<AppState['contextMenu']>;
 type PasteTarget = { insert: NonNullable<DrawingCanvasProps['onImageFiles']> };
 const managed = new WeakSet<Menu>();
 
+// A copied export often wraps its shapes in edit metadata and a style
+// sheet. Keep the drawing self-contained before the usual image inspection.
+// Never mount the clipboard document, or fetch the export's fonts.
+function copiedSvg(svg: string): string {
+  if (/<!DOCTYPE|<!ENTITY|<\?(?!xml\s)/i.test(svg)) return svg;
+  const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
+  const root = doc.documentElement;
+  if (root.localName !== 'svg' || doc.querySelector('parsererror')) return svg;
+  for (const metadata of doc.querySelectorAll('metadata')) metadata.remove();
+  if (!root.hasAttribute('viewBox')) {
+    if (!root.hasAttribute('width')) root.setAttribute('width', '300');
+    if (!root.hasAttribute('height')) root.setAttribute('height', '150');
+  }
+  let remaining = 128;
+  for (const style of doc.querySelectorAll('style')) {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(style.textContent ?? '');
+    for (const rule of sheet.cssRules) {
+      if (rule instanceof CSSFontFaceRule) continue;
+      if (!(rule instanceof CSSStyleRule) || --remaining < 0 || !/^[.#]?[\w-]+$/.test(rule.selectorText)) return svg;
+      for (const element of doc.querySelectorAll(rule.selectorText)) {
+        element.setAttribute('style', rule.style.cssText + (element.getAttribute('style') ?? ''));
+      }
+    }
+    style.remove();
+  }
+  return new XMLSerializer().serializeToString(doc);
+}
+
 async function readClipboard(): Promise<File[] | ClipboardEvent | { error: string }> {
   const clipboard = navigator.clipboard;
   const event = new ClipboardEvent('paste', { clipboardData: new DataTransfer() });
@@ -59,7 +88,9 @@ async function readClipboard(): Promise<File[] | ClipboardEvent | { error: strin
   // The native handler also treats standalone SVG markup as an image.
   const svg = transfer.getData('text/plain').trim();
   if (svg.startsWith('<svg') && svg.endsWith('</svg>')) {
-    return [new File([svg], 'Pasted image.svg', { type: 'image/svg+xml' })];
+    const { MAX_IMAGE_INTENT_BYTES } = await import('../images/transport.ts');
+    if (new Blob([svg]).size > MAX_IMAGE_INTENT_BYTES) return { error: 'Choose up to 20 MiB of images at a time.' };
+    return [new File([copiedSvg(svg)], 'Pasted image.svg', { type: 'image/svg+xml' })];
   }
   return event;
 }

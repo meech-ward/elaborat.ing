@@ -456,3 +456,26 @@ test("context-menu Paste offers a chart for spreadsheet cells with a PNG alterna
   await pasteDrawingMenu(page)
   await expect(page.locator(".PasteChartDialog")).toBeVisible()
 })
+
+test("context-menu Paste accepts SVG text with export metadata and styled shapes", async ({ page }) => {
+  const { status } = await newDrawing(page)
+  await page.evaluate(() => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 50 50"><metadata>Export</metadata><style>.box { fill: red }</style><rect class="box" width="50" height="50"/></svg>'
+    Object.defineProperty(navigator.clipboard, "read", { configurable: true, value: async () => [
+      new ClipboardItem({ "text/plain": new Blob([svg], { type: "text/plain" }) }),
+    ] })
+  })
+  await pasteDrawingMenu(page)
+  await expect(status).toContainText("1 elements")
+  const { scene } = await exportDrawing(page)
+  const image = scene.files[scene.elements[0].fileId!]
+  expect(await page.evaluate(async (dataURL) => {
+    const img = new Image()
+    img.src = dataURL
+    await img.decode()
+    const canvas = document.createElement("canvas")
+    const ctx = canvas.getContext("2d")!
+    ctx.drawImage(img, 0, 0)
+    return [...ctx.getImageData(10, 10, 1, 1).data]
+  }, image.dataURL)).toEqual([255, 0, 0, 255])
+})
