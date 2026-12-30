@@ -900,7 +900,7 @@ export function fluidBlockPositionFrom(
  * where Markdown reads them (`flanked`), for text the source had that would
  * read as something else now.
  */
-export type Writing = { delimiter?: string; marker?: string; plain?: boolean; afresh?: boolean };
+export type Writing = { delimiter?: string; marker?: string; plain?: boolean; afresh?: boolean; explicitLinks?: boolean };
 function canonicalFrame(
   mark: Mark,
   hint?: Writing,
@@ -1094,7 +1094,7 @@ function inlineSource(
     const kept = leafOf(node);
     // The same address can touch a word after a paste. Reusing its bare
     // spelling there would extend the address or drop the link.
-    const original = hint?.afresh && kept?.frames.some(frame =>
+    const original = hint?.explicitLinks && kept?.frames.some(frame =>
       frame.mark.type === fluidSchema.marks.link && !frame.open && !frame.close) ? undefined : kept;
     // Code is on one line.
     const code = node.marks.some((mark) => mark.type.name === "code") ? node.text!.replace(/\r\n?|\n/g, " ") : null;
@@ -2985,7 +2985,9 @@ export async function prepareFluidTransaction(
     for (const { attempt, ...way } of ways) {
       if (way.afresh && near) break;
       try {
-        const patch = attempt({ ...typed, ...way });
+        // A replacement can put a pasted address next to a word. Formatting
+        // alone must not rewrite a neighbouring link to make a mark fit.
+        const patch = attempt({ ...typed, ...way, explicitLinks: way.afresh && step instanceof ReplaceStep });
         if (!patch) continue;
         assertIslandsWhole(candidate, patch);
         const updated = applySourcePatches(

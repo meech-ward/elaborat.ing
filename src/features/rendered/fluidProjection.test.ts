@@ -1470,3 +1470,10 @@ test("undo of an edit in or beside a table selects the table, and of one in text
   expect(fluidSourceSelection(projection, { anchor: 4, head: 1 })).toEqual({ anchor: 5, head: 2 });
   expect(fluidSourceSelection(projection, { anchor: 5, head: 5 })).toBeNull();
 });
+
+test("formatting trailing punctuation cannot rewrite an existing bare link as a bracketed link", async () => {
+  const note = "See www.example.com.\n\nMore text.\n";
+  const period = note.indexOf(".\n") + 1;
+  const step = new AddMarkStep(period, period + 1, fluidSchema.marks.strong.create());
+  await expect(edit(note, [step.toJSON()])).rejects.toThrow("Source projection differs");
+});
