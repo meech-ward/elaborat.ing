@@ -422,3 +422,25 @@ test("the image picker creates an independent native drawing image with Undo, Re
   expect(drawing.files[image.fileId!].dataURL).toBe(`data:image/png;base64,${png.toString("base64")}`)
   expect(modelRequests).toEqual([])
 })
+
+test("context-menu Paste uses the current canvas after another edit during clipboard access", async ({ page }) => {
+  const { status } = await newDrawing(page)
+  await page.evaluate(() => {
+    let reads = 0
+    Object.defineProperty(navigator.clipboard, "read", { configurable: true, value: async () => {
+      const first = ++reads === 1
+      if (first) await new Promise<void>((resolve) => window.addEventListener("releasePaste", () => resolve(), { once: true }))
+      const text = first ? "From the prompt" : "Another edit"
+      return [new ClipboardItem({ "text/plain": new Blob([text], { type: "text/plain" }) })]
+    } })
+  })
+  await pasteDrawingMenu(page)
+  await pasteDrawingMenu(page)
+  await expect(status).toContainText("1 elements")
+  await page.evaluate(() => window.dispatchEvent(new Event("releasePaste")))
+  await expect(status).toContainText("2 elements")
+  const { scene } = await exportDrawing(page)
+  expect(scene.elements).toEqual(expect.arrayContaining([
+    expect.objectContaining({ text: "Another edit" }), expect.objectContaining({ text: "From the prompt" }),
+  ]))
+})

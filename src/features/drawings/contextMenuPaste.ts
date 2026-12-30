@@ -2,12 +2,12 @@
 // onPaste callback runs after native image insertion, so customize that one
 // action through the typed menu state. Shapes and text still use its parser.
 import type { ExcalidrawProps } from '@excalidraw/excalidraw/types';
-import type { DrawingCanvasProps, DrawingScene } from './types.ts';
+import type { DrawingCanvasProps } from './types.ts';
 import { canvasToScene } from './canvasView.ts';
 
 type AppState = Parameters<NonNullable<ExcalidrawProps['onChange']>>[1];
 type Menu = NonNullable<AppState['contextMenu']>;
-type PasteTarget = { scene: DrawingScene; insert: NonNullable<DrawingCanvasProps['onImageFiles']> };
+type PasteTarget = { insert: NonNullable<DrawingCanvasProps['onImageFiles']> };
 const managed = new WeakSet<Menu>();
 
 async function readClipboard(): Promise<File[] | ClipboardEvent | { error: string }> {
@@ -64,12 +64,13 @@ export function drawingPasteMenu(menu: Menu, state: AppState, target: () => Past
   items[index] = {
     ...native,
     async perform(_elements, _state, _formData, app) {
-      const initial = target();
-      if (!initial) return false;
+      if (!target()) return false;
       try {
         const data = await readClipboard();
         const current = target();
-        if (!current || current.scene !== initial.scene) return false;
+        // A save or another edit can replace the scene during the clipboard
+        // prompt. Only the mounted, active, editable canvas can take the paste.
+        if (!current) return false;
         if ('error' in data) return { captureUpdate: 'NEVER', appState: { errorMessage: data.error } };
         if (Array.isArray(data)) current.insert(data, position);
         else await app.pasteFromClipboard(data);

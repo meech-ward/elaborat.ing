@@ -749,7 +749,7 @@ export function DrawingCanvas(props: DrawingCanvasProps): ReactNode {
   const handleLibraryChange: NativeOnChange = (elements, appState, files) => {
     if (appState.contextMenu && props.onImageFiles && !viewOnly && props.active !== false) {
       const menu = drawingPasteMenu(appState.contextMenu, appState, () =>
-        wrapperRef.current?.isConnected && imagePasteRef.current ? { scene: rawRef.current, insert: imagePasteRef.current } : null);
+        wrapperRef.current?.isConnected && imagePasteRef.current ? { insert: imagePasteRef.current } : null);
       if (menu) apiRef.current?.updateScene({ appState: { contextMenu: menu }, captureUpdate: 'NEVER' });
     }
     ui.set(canvasUiFrom(appState, ui.get()));
