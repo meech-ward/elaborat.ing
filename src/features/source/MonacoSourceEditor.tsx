@@ -15,7 +15,7 @@ import { languageForFormat } from "./modelSync";
 import { appendedFrom, mapThroughText } from "../document/writeIn";
 import { typeInSource, type SourceTypeIn } from "./sourceTypeIn";
 import { sourceChangePatches } from "./sourceChangePatches";
-import { mapReadingOffset } from "./readingOffset";
+import { mapReadingOffset, mapSourceSelection } from "./readingOffset";
 
 /**
  * VS Code-like Markdown/MDX source editor (Monaco, workers bundled locally).
@@ -789,11 +789,11 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
       if (editor && shown && shown.selections.length > 0) {
         // A save can edit both ends around a selected, unchanged line.
         // Preserve that line before falling back to the changed range.
-        const place = (offset: number) => mapReadingOffset(shown.text, documentText, offset);
         editor.setSelections(
-          shown.selections.map(({ anchor, head }) => {
-            const start = positionAt(model, place(anchor));
-            const end = positionAt(model, place(head));
+          shown.selections.map((selection) => {
+            const { anchor, head } = mapSourceSelection(shown.text, documentText, selection);
+            const start = positionAt(model, anchor);
+            const end = positionAt(model, head);
             return new monaco.Selection(start.lineNumber, start.column, end.lineNumber, end.column);
           }),
         );

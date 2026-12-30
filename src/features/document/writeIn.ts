@@ -100,6 +100,28 @@ export function mapThroughText(before: string, after: string): (offset: number) 
   return (offset) => throughChange(offset, from, to, to + delta, lines && delta > 0 && from < before.length);
 }
 
+/** Anchor an unchanged selection to either surviving end, without including
+ * insertions just outside it. Carets still follow the editor's ordinary map. */
+export function mapSelection(
+  { anchor, head }: { anchor: number; head: number },
+  map: (position: number) => number,
+  matches: (from: number, to: number, at: number) => boolean,
+): { anchor: number; head: number } {
+  if (anchor === head) {
+    const at = map(anchor);
+    return { anchor: at, head: at };
+  }
+  const from = Math.min(anchor, head), to = Math.max(anchor, head);
+  const length = to - from;
+  let start = map(from), end = map(to);
+  if (start !== end) {
+    if (matches(from, to, start)) end = start + length;
+    else if (end >= length && matches(from, to, end - length)) start = end - length;
+    else if (start > end) end = start;
+  }
+  return anchor < head ? { anchor: start, head: end } : { anchor: end, head: start };
+}
+
 type Stretch = { from: number; to: number; newTo: number };
 
 /** Where two runs of content that begin at `at` differ, from the first different character to the last. */

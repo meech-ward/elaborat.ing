@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { mapReadingOffset } from "./readingOffset"
+import { mapReadingOffset, mapSourceSelection } from "./readingOffset"
 
 test("a reading position follows its line through edits above and below it", () => {
   const before = "# Heading\n\nFirst paragraph.\n\nThe visible paragraph.\n\nLast paragraph.\n"
@@ -35,5 +35,20 @@ test("a blank separator follows the selected line when the introduction and endi
     const left = mapReadingOffset(before, after, before.indexOf("keep"))
     const right = mapReadingOffset(before, after, before.indexOf(newline + newline) + newline.length)
     expect(after.slice(left, right)).toBe("keep" + newline)
+  }
+})
+
+test("an outside insertion at either edge stays outside the selection in both directions", () => {
+  for (const [before, selected, after] of [
+    ["one\ntwo\n", "one\n", "one\nmore\ntwo\n"],
+    ["see the plan", "plan", "see the new plan"],
+    ["start here", "start", "start again here"],
+  ]) {
+    const from = before.indexOf(selected), to = from + selected.length
+    for (const [anchor, head] of [[from, to], [to, from]]) {
+      const next = mapSourceSelection(before, after, { anchor, head })
+      expect(next.anchor < next.head).toBe(anchor < head)
+      expect(after.slice(Math.min(next.anchor, next.head), Math.max(next.anchor, next.head))).toBe(selected)
+    }
   }
 })

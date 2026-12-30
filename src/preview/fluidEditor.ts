@@ -72,7 +72,7 @@ import type {
 } from "../features/rendered/protocol";
 import { blockShape, isStructuralHistoryBoundary } from "../features/source/renderedHistory";
 import { isReadOnly, isShownOnly } from "./readOnly";
-import { mapReadingAnchor, readingAnchor } from "./readingPosition";
+import { mapReadingAnchor, mapRenderedSelection, readingAnchor } from "./readingPosition";
 
 /** The editable DOM already contains Markdown's soft breaks as literal newlines. */
 class EditorDOMParser extends DOMParser {
@@ -1990,9 +1990,7 @@ export class FluidEditor {
       // Mapping the whole changed stretch would collapse that selection to
       // one end even though its text still exists unchanged.
       const map = (position: number) => mapReadingAnchor(readingAnchor(previous.doc, position), doc);
-      const selection = fluid.selection ?? (preserveSelection ? {
-        anchor: map(previous.selection.anchor), head: map(previous.selection.head),
-      } : undefined);
+      const selection = fluid.selection ?? (preserveSelection ? mapRenderedSelection(previous.doc, doc, previous.selection) : undefined);
       if (selection) {
         const clamp = (value: number) =>
           Math.max(0, Math.min(value, doc.content.size));

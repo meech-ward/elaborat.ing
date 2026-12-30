@@ -1,4 +1,4 @@
-import { mapThroughText } from "../document/writeIn"
+import { mapSelection, mapThroughText } from "../document/writeIn"
 
 /** Retain an unchanged reading line even when one save edits both ends of a note. */
 export function mapReadingOffset(before: string, after: string, offset: number): number {
@@ -48,4 +48,9 @@ export function mapReadingOffset(before: string, after: string, offset: number):
     if (!best || candidate.score > best.score || candidate.score === best.score && Math.abs(candidate.offset - mapped) < Math.abs(best.offset - mapped)) best = candidate
   }
   return best?.offset ?? mapped
+}
+
+export function mapSourceSelection(before: string, after: string, selection: { anchor: number; head: number }) {
+  return mapSelection(selection, (at) => mapReadingOffset(before, after, at),
+    (from, to, at) => after.startsWith(before.slice(from, to), at))
 }

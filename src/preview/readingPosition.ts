@@ -1,6 +1,6 @@
 import type { Node as PMNode } from 'prosemirror-model';
 import type { EditorView } from 'prosemirror-view';
-import { mapThroughDoc } from '../features/document/writeIn';
+import { mapSelection, mapThroughDoc } from '../features/document/writeIn';
 
 type ReadingAnchor = {
   doc: PMNode;
@@ -74,6 +74,11 @@ export function mapReadingAnchor(anchor: ReadingAnchor, doc: PMNode): number {
     });
   }
   return Math.max(0, Math.min(match ?? mapped, doc.content.size));
+}
+
+export function mapRenderedSelection(before: PMNode, after: PMNode, selection: { anchor: number; head: number }) {
+  return mapSelection(selection, (at) => mapReadingAnchor(readingAnchor(before, at), after),
+    (from, to, at) => at + to - from <= after.content.size && before.slice(from, to).eq(after.slice(at, at + to - from)));
 }
 
 /** Captured immediately before a checked external projection replaces the DOM. */

@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { Node as PMNode } from 'prosemirror-model';
 import { fluidSchema } from '../features/rendered/fluidSchema';
-import { mapReadingAnchor, readingAnchor } from './readingPosition';
+import { mapReadingAnchor, mapRenderedSelection, readingAnchor } from './readingPosition';
 
 const paragraph = (text: string) => fluidSchema.node('paragraph', null, fluidSchema.text(text));
 const note = (...blocks: PMNode[]) => fluidSchema.node('doc', null, blocks);
@@ -83,4 +83,20 @@ test('editing one repeated paragraph does not move its selection into another co
   const mapped = mapReadingAnchor(readingAnchor(before, start), after);
   expect(mapped).toBe(after.child(0).nodeSize + 1 + 'Changed '.length);
   expect(after.textBetween(mapped, mapped + 'line'.length)).toBe('line');
+});
+
+test('a backwards selection across paragraphs keeps its words even when only one entire block survives', () => {
+  const before = note(paragraph('old'), paragraph('keep this'), paragraph('and these words'), paragraph('long tail '.repeat(20)), paragraph('end'));
+  const after = note(paragraph('a longer start'), paragraph('keep this'), paragraph('and these instead'), paragraph('long tail '.repeat(20)), paragraph('done'));
+  const { anchor, head } = mapRenderedSelection(before, after, {
+    anchor: positionOf(before, ' words'), head: positionOf(before, 'this'),
+  });
+  expect(after.textBetween(head, anchor, '/')).toBe('this/and these');
+});
+
+test('a rendered selection excludes text added at its start', () => {
+  const before = note(paragraph('see notes'));
+  const after = note(paragraph('see our notes'));
+  const { anchor, head } = mapRenderedSelection(before, after, { anchor: 5, head: 10 });
+  expect(after.textBetween(anchor, head)).toBe('notes');
 });
