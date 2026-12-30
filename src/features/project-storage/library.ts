@@ -364,7 +364,9 @@ export class ProjectLibrary {
 
   /** A new project on this device; it reaches the server on the next sync. */
   async create(title: string): Promise<string> {
-    const project = await this.sync.createProject(title.trim() || "Untitled project")
+    const name = title.trim() || "Untitled project"
+    if ([...name].length > 160) throw new Error("Use a title with up to 160 characters.")
+    const project = await this.sync.createProject(name)
     await this.load()
     return project.id
   }
@@ -397,7 +399,8 @@ export class ProjectLibrary {
       } catch (error) {
         if (!(error instanceof RemoteError) || error.kind !== "network") throw error
         this.set({ offline: true })
-        return local.project !== null
+        if (local.project) return true
+        throw new RemoteError("network", "Could not check for this project. Check your connection and try again.")
       }
       signal?.throwIfAborted()
       entry = this.catalog.find(candidate => candidate.id === projectId)

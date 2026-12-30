@@ -897,3 +897,27 @@ test("a project someone was removed from still says their access ended", async (
   expect(here.getState().deleted).toEqual([])
   expect(here.getState().entries).toMatchObject([{ id, status: "stopped", stopped: "access-lost" }])
 })
+
+test("a new project must fit the server title limit before it is saved here", async () => {
+  const { library: here } = library(new FakeProjectServer())
+  const title = "🌙".repeat(160)
+  await expect(here.create(title + "a")).rejects.toThrow("160 characters")
+  expect(here.getState().entries).toEqual([])
+  const id = await here.create(" " + title + " ")
+  expect((await here.syncProject(id)).status).toBe("synced")
+  expect(here.getState().entries[0].title).toBe(title)
+})
+
+test("an unavailable catalog is not evidence that a new project link is missing", async () => {
+  const server = new FakeProjectServer()
+  const other = library(server).library
+  const id = await other.create("Shared")
+  await other.syncProject(id)
+  const here = library(server).library
+  server.offline = true
+  await expect(here.open(id)).rejects.toMatchObject({ kind: "network" })
+  expect(here.getState().offline).toBe(true)
+  server.offline = false
+  expect(await here.open(id)).toBe(true)
+  expect(await here.open(crypto.randomUUID())).toBe(false)
+})

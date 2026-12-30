@@ -1160,3 +1160,23 @@ for (const view of ["Source", "Rendered"]) test.describe(`File actions while typ
     await expect(dialog).toBeHidden()
   })
 })
+
+test("retry opening an uncached project rechecks a remembered session after an outage", async ({ page, appErrors }) => {
+  const fake = await fakeSupabase(page)
+  const id = crypto.randomUUID()
+  await fake.server.remote(person.id).createProject(id, "Uncached")
+  await signedIn(page)
+  await page.addInitScript((account) => {
+    if (window === window.top) localStorage.setItem("elaborating.offline-account.v1", JSON.stringify(account))
+  }, { version: 1, userId: person.id, email: person.email, supabaseUrl: "http://127.0.0.1:54321" })
+  const service = "**/auth/v1/user"
+  await page.route(service, route => route.fulfill({ status: 503, json: { message: "Unavailable" } }))
+  appErrors.expect("Could not check for this project")
+  await page.goto(projectUrl(id))
+  const retry = page.getByRole("button", { name: "Retry opening" })
+  await expect(retry).toBeVisible()
+  await expect(page.getByRole("link", { name: "Go to your projects" })).toBeVisible()
+  await page.unroute(service)
+  await retry.click()
+  await expect(page.getByRole("status").filter({ hasText: "Synced" })).toBeVisible()
+})
