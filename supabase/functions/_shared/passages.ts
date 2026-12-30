@@ -138,18 +138,28 @@ function notePassages(tree: Node): Passage[] {
   const passages: Passage[] = []
   const headings: { depth: number; text: string }[] = []
   let units: Unit[] = []
-  const endSection = () => {
+  let bare: { node: Node; text: string; depth: number } | undefined
+  const endSection = (nextDepth = 0) => {
     const labels = headings.map((heading) => heading.text).filter((text) => text !== "")
+    // A child passage already includes its parent's title. Only emit a
+    // heading on its own when leaving the section without any such text.
+    if (units.length === 0 && bare && nextDepth <= bare.depth) {
+      addUnit(units, bare.node, bare.text)
+      labels.pop()
+    }
+    if (units.length > 0) bare = undefined
     passages.push(...pack(labels, units, false, (parts) => parts.map((part) => part.text).join("\n")))
     units = []
   }
 
   for (const node of tree.children ?? []) {
     if (node.type === "heading") {
-      endSection()
       const depth = Number(node.depth)
+      endSection(depth)
       while (headings.length > 0 && headings[headings.length - 1].depth >= depth) headings.pop()
-      headings.push({ depth, text: phrasingText(node.children).trim() })
+      const text = phrasingText(node.children).trim()
+      if (text) bare = { node, depth, text }
+      headings.push({ depth, text })
     } else {
       collectUnits(node, units)
     }

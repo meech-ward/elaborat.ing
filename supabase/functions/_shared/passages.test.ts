@@ -63,6 +63,19 @@ describe("notes", () => {
     ])
   })
 
+  test("headings without body text are searchable once, with their source span", () => {
+    const source = "# Trip\n\n## Buy **tickets**\n\n## Arrive\n\nBy 9.\n\nHome\n===="
+    for (const path of ["trip.md", "trip.mdx"]) {
+      expect(extractPassages(path, source)).toEqual([
+        { headings: ["Trip"], text: "Buy tickets", ...span(source, "## Buy **tickets**") },
+        { headings: ["Trip", "Arrive"], text: "By 9.", ...span(source, "By 9.") },
+        { headings: [], text: "Home", ...span(source, "Home", "====") },
+      ])
+    }
+    expect(extractPassages("only.md", "# First")).toEqual([{ headings: [], text: "First", start: 0, end: 7 }])
+    expect(extractPassages("only.mdx", "# {value}")).toEqual([])
+  })
+
   test("frontmatter is dropped", () => {
     const yaml = "---\ntitle: Secret title\ntags: [a, b]\n---\n\nBody text.\n"
     expect(extractPassages("a.md", yaml)).toEqual([
