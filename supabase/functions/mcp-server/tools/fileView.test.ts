@@ -627,6 +627,15 @@ Deno.test('embed lines end before following Markdown even without a blank separa
   }
 })
 
+Deno.test('a fence or footnote after a diagram is parsed with the whole note', () => {
+  const tag = '<Diagram src="real.d2" />\n'
+  const example = renderNote(tag + '~~~md\nExample\n\n<Diagram src="example.d2" />\n~~~\nText')
+  assertEquals(example.embeds.map(ref => ref.path), ['real.d2'])
+  assertStringIncludes(example.html, '<p>Text</p>')
+  assertStringIncludes(renderNote(tag + '[^a]: Some footnote\n\nRead [^a]').html, 'Some footnote')
+  assertStringIncludes(renderNote(tag + 'export the table.\nThen send it.').html, 'Then send it.')
+})
+
 Deno.test('a Callout written as one block becomes a callout around its Markdown; other forms stay text', () => {
   const { html, embeds } = renderNote(
     [

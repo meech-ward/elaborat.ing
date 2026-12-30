@@ -46,7 +46,7 @@ describe("show_file's result", () => {
 
   test("a diagram keeps its compression flag through both routes into the card", () => {
     const path = "flow.d2"
-    const diagram = { source: "a -> b", canvas: "abc", layout: "def", compressed: true }
+    const diagram = { source: "a -> b", canvas: "abc", layout: "def", compressed: true } as const
     const shown = parseShowResult(result({ path, kind: "diagram" }, { "elaborat.ing/d2": { [path]: diagram } }))
     expect(shown.ok && shown.file.diagrams[path]).toEqual(diagram)
     const loaded = parseEmbedResult({ structuredContent: { path, status: "stale", diagram } }, path)

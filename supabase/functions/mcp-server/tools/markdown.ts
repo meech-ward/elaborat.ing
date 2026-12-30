@@ -114,7 +114,7 @@ const textOf = (node: Node): string =>
   node.type === 'text' ? String(node.value ?? '') : (node.children ?? []).map(textOf).join('')
 
 /** MDX's import and export lines: code for the app, not part of what the note says. */
-const isModuleSyntax = (node: Node) => node.type === 'paragraph' && /^(import|export)\s/.test(textOf(node))
+const isModuleSyntax = (node: Node) => node.type === 'paragraph' && /^(?:import\s+(?:['"{*]|[\w$]+\s*(?:,|from\b))|export\s+(?:[{}*]|(?:default|const|let|var|class|function|async)\b))/.test(textOf(node))
 
 // A string prop: "x", 'x', {"x"} or {'x'}.
 const CALLOUT = /^<Callout((?:\s+[A-Za-z][\w-]*=(?:"[^"]*"|'[^']*'|\{"[^"]*"\}|\{'[^']*'\}))*)\s*>([\s\S]*?)<\/Callout>$/
@@ -214,24 +214,6 @@ function transform(node: Node, found: Found, root: boolean, source: string): voi
       const raw = String(child.value ?? '')
       const refs = embedsIn(raw)
       if (refs) return place(refs)
-      // CommonMark consumes the lines up to the next blank as one HTML
-      // block. A finished embed leaves the following Markdown on its own.
-      if (BLOCKS.has(node.type)) {
-        const lines = raw.split(/\r?\n/)
-        const leading: EmbedRef[] = []
-        for (const line of lines) {
-          const ref = parseEmbedTag(line)
-          if (!ref) break
-          leading.push(ref)
-        }
-        if (leading.length) {
-          const figures = place(leading)
-          const rest = lines.slice(leading.length).join('\n')
-          const tree = unified().use(remarkParse).use(remarkGfm).parse(rest) as Node
-          transform(tree, found, root, rest)
-          return [...figures, ...(tree.children ?? [])]
-        }
-      }
       const callout = calloutNode(String(child.value ?? ''), found)
       if (!callout) found.mdx = true
       return [callout ?? { type: 'text', value: String(child.value ?? '') }]
@@ -278,11 +260,41 @@ export function renderNote(source: string): RenderedNote
 export function renderNote(source: string, maxHtmlChars: number): RenderedNote | null
 export function renderNote(source: string, maxHtmlChars?: number): RenderedNote | null {
   const found: Found = { embeds: [], mdx: false, imageDefinitions:new Map() }
-  const tree = unified()
+  const parser = unified()
     .use(remarkParse)
     .use(remarkFrontmatter, ['yaml', 'toml'])
     .use(remarkGfm)
-    .parse(source)
+  let tree = parser.parse(source)
+  // CommonMark takes the lines after an HTML tag up to a blank line as
+  // raw HTML. End a standalone embed there and parse the whole note again:
+  // a fence or a reference on the next line can span several blocks.
+  const breaks: number[] = []
+  function findEmbeds(node: Node) {
+    for (const child of node.children ?? []) {
+      if (child.type === 'html' && BLOCKS.has(node.type) && child.position?.start.offset !== undefined) {
+        const lines = String(child.value).split(/\r?\n/)
+        if (lines.length > 1 && parseEmbedTag(lines[0])) {
+          let at = child.position.start.offset
+          for (const line of lines.slice(0, -1)) {
+            if (!parseEmbedTag(line)) break
+            at = source.indexOf('\n', at) + 1
+            if (!at) break
+            breaks.push(at)
+          }
+        }
+      } else findEmbeds(child)
+    }
+  }
+  findEmbeds(tree as Node)
+  if (breaks.length) {
+    let start = 0
+    source = breaks.map(at => {
+      const part = source.slice(start, at)
+      start = at
+      return part + '\n'
+    }).join('') + source.slice(start)
+    tree = parser.parse(source)
+  }
   normalizeImageFigures(tree)
   transform(tree as Node, found, true, source)
   if (maxHtmlChars !== undefined && !fitsExpansion(tree as Node, maxHtmlChars)) return null
