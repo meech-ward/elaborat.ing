@@ -71,3 +71,10 @@ test('reopening an address next to an escaped closing brace leaves the brace out
   expect(edited).toBe('**Read** '+saved);
   expect(captionMarkdown(edited,'mdx')).toBe(edited);
 });
+
+test('a bracketed address in a caption stays editable with its closing bracket outside the URL',() => {
+  for (const address of ['www.example.com','https://example.com/a_b']) {
+    const saved = captionMarkdown('Photo ['+address+'].','md');
+    expect(captionMarkdown(saved,'md')).toBe(saved);
+  }
+});
