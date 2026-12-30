@@ -702,3 +702,17 @@ test("leaving a second heading hides the section action after opening a draft", 
   await page.mouse.move(5, 5)
   await expect(sectionButton(page)).toBeHidden()
 })
+
+test("a selection made during an edit waits to comment on the selected words", async ({ page }) => {
+  const held = await holdNote(page)
+  await seeded(page, { threads: false, view: "Rendered" })
+  await frameOf(page).getByText("How a customer moves").click({ position: { x: 1, y: 6 } })
+  await held.close()
+  await page.keyboard.type("See ")
+  await held.waiting()
+  await press(page, "Shift+ArrowRight", 3)
+  await page.keyboard.press("ControlOrMeta+Alt+m")
+  await held.release()
+  await send(page, "What happened?")
+  await expect(thread(page, "“How”")).toBeVisible()
+})

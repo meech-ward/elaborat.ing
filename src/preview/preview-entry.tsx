@@ -288,7 +288,9 @@ window.addEventListener(
       event.preventDefault();
       event.stopPropagation();
       const target = commentTarget();
-      if (target) postToParent({ kind: "comment-shortcut", session: activeSession, revision: activeRevision, ...target });
+      if (target && fluidEditor?.hasPendingEdits) {
+        pendingComment = { ...target, text: document.getSelection()?.toString() };
+      } else if (target) postToParent({ kind: "comment-shortcut", session: activeSession, revision: activeRevision, ...target });
       else postToParent({ kind: "shortcut", session: activeSession, key: "m", meta: event.metaKey, ctrl: event.ctrlKey, alt: true });
       return;
     }
@@ -975,6 +977,7 @@ async function renderDocument(pending: PendingRender): Promise<void> {
   // pixels until the parent sends the next revision's: only another session
   // starts without them.
   if (activeSession !== pending.session) {
+    pendingComment = null;
     imageTable = Object.create(null);
     originalImages = Object.create(null);
     imagesRevision = -1;
@@ -1137,7 +1140,8 @@ async function renderDocument(pending: PendingRender): Promise<void> {
       }
       showPlace();
       // One reported for the revision before went nowhere if this one was made already.
-      if (reportedSelection !== "null") reportSelection();
+      reportSelection();
+      finishPendingComment();
       if (hoveredHeading) reportHeading(hoveredHeading.isConnected ? hoveredHeading : null);
       snapshotRender = {session: pending.session, revision: pending.revision, epoch: projection.epoch, sequence: seq};
       return;
@@ -1895,12 +1899,24 @@ function commentTarget(): { from: number; to: number } | null {
   }
 }
 
+// Document positions belong to the version on screen. Wait for its source
+// and discard the shortcut if its selection has since changed.
+let pendingComment: { from: number; to: number; text?: string } | null = null;
+function finishPendingComment(): void {
+  if (!pendingComment || fluidEditor?.hasPendingEdits) return;
+  const wanted = pendingComment;
+  pendingComment = null;
+  const target = commentTarget();
+  if (!target || target.from !== wanted.from || target.to !== wanted.to || document.getSelection()?.toString() !== wanted.text) return;
+  postToParent({ kind: "comment-shortcut", session: activeSession, revision: activeRevision, ...target });
+}
+
 let reportedSelection = "null";
 let selectionTimer = 0;
 /** Tell the parent what is selected, once that rests: while it is still being made, a part of it is not what the person means. */
 function reportSelection(): void {
   if (!canComment() || selectionTimer) return;
-  const selected = selectedText();
+  const selected = fluidEditor?.hasPendingEdits ? null : selectedText();
   // The parent takes a place in the note only for the revision it has.
   const key = JSON.stringify(selected && [selected, activeRevision]);
   if (key === reportedSelection) return;
@@ -1940,6 +1956,7 @@ function reportHeading(heading: Element | null): void {
 
 /** Comments were turned off (a viewer, or offline): forget what was reported. */
 function resetCommentReports(): void {
+  pendingComment = null;
   reportedSelection = "null";
   hoveredHeading = null;
 }
