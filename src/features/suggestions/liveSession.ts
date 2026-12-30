@@ -116,7 +116,19 @@ export class LiveReviewSession {
       if (sent) this.sent.set(item.id, sent)
     }
     const { base, suggestions, displaced } = this.local
-    this.show({ base, ...placeSuggestions(base, suggestions, [...displaced, ...mine.map(({ item }) => item)], base) })
+    // A pending local insertion still has a known position. Restore it
+    // only at that offset, with the original length and context on both sides.
+    const placed = [...suggestions]
+    const lost = [...displaced]
+    for (const { item, gap } of mine) {
+      const { before, after, ...words } = item
+      if (gap && !words.expected && base.length === gap.length && gap.at <= base.length &&
+        base.slice(Math.max(0, gap.at - before.length), gap.at) === before &&
+        base.slice(gap.at, gap.at + after.length) === after) {
+        placed.push({ ...words, from: gap.at, to: gap.at })
+      } else lost.push(item)
+    }
+    this.show({ base, ...placeSuggestions(base, placed.sort((a, b) => a.from - b.from), lost, base) })
     this.remember()
     this.later()
   }
@@ -243,6 +255,7 @@ export class LiveReviewSession {
         const stored = this.seen.get(item.id)
         return {
           item: "before" in item ? item : withoutPlace(this.local.base, item),
+          gap: "from" in item && item.from === item.to ? { at: item.from, length: this.local.base.length } : undefined,
           stored: stored && words(stored),
           sent: this.sent.get(item.id)?.map(words),
           holds: this.holds.get(item.id),
