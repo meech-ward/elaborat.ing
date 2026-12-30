@@ -832,8 +832,9 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
   const commentsOffline = props.comments?.offline ?? false;
   const commentsAttaching = props.comments?.attaching ?? false;
   useEffect(() => {
+    // Replacing even identical text clears Monaco's decorations.
     commentMarksRef.current?.(commentMarks ?? [], commentSource ?? "");
-  }, [canComment, commentsOffline, commentsAttaching, commentMarks, commentSource]);
+  }, [canComment, commentsOffline, commentsAttaching, commentMarks, commentSource, documentId]);
 
   // The component stays mounted in rendered mode (history preserved);
   // relayout when it becomes visible again.

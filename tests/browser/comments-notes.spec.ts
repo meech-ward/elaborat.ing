@@ -99,6 +99,17 @@ async function seeded(
   return { fake, id }
 }
 
+test("reloading unchanged source restores the comment markers and highlights", async ({ page }) => {
+  await seeded(page, { view: "Source" })
+  await expect(marker(page, 3)).toBeVisible()
+  await page.getByRole("button", { name: "File actions", exact: true }).click()
+  await page.getByRole("menuitem", { name: "Reload", exact: true }).click()
+  await expect(page.getByText("Already up to date.", { exact: true }).first()).toBeAttached()
+  await expect(marker(page, 3)).toBeVisible()
+  await expect(marker(page, 5)).toBeVisible()
+  await expect.poll(() => sourceMarked(page)).toBe("where agents help## Steps")
+})
+
 test("commented text is marked in both views and follows edits elsewhere in the note", async ({ page }) => {
   await seeded(page)
   // Source: the quote and the heading line are marked, with a marker beside each line.
