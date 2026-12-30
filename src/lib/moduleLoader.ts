@@ -146,15 +146,18 @@ export async function loadPageAgain(wanted?: AbortSignal) {
  * The loader's module once `wanted` (at once when it is already loaded), or
  * why it could not load and a way to try again.
  */
-export function useModule<T extends object>(loader: ModuleLoader<T>, wanted: boolean): { module: T | null; error: string | null; retry: () => void } {
+export function useModule<T extends object>(loader: ModuleLoader<T>, wanted: boolean, active = true): { module: T | null; error: string | null; retry: () => void } {
   const [state, setState] = useState<{ module: T | null; error: string | null; attempt: number }>(() => ({ module: loader.loaded(), error: null, attempt: 0 }))
   const { module, attempt } = state
   // One press authorizes one retry, even if the panel is later reopened.
   const retryRequested = useRef(false)
+  // Finish an in-flight download for a background tab, but after a failure
+  // let returning to it start a new attempt without reloading the page.
+  const load = wanted && (active || !state.error)
   useEffect(() => {
     const pressed = retryRequested.current
     retryRequested.current = false
-    if (!wanted || module) return
+    if (!load || module) return
     /** Aborted once this attempt is no longer the one on screen. */
     const control = new AbortController()
     const again = () => setState((current) => ({ ...current, attempt: current.attempt + 1 }))
@@ -177,7 +180,7 @@ export function useModule<T extends object>(loader: ModuleLoader<T>, wanted: boo
       control.abort()
       onReturn.delete(again)
     }
-  }, [attempt, loader, module, wanted])
+  }, [attempt, loader, module, load])
   return {
     module,
     error: state.error,

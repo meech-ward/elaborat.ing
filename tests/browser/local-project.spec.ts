@@ -149,20 +149,49 @@ async function suggestThenSignIn(page: Page, fake: FakeSupabase, accepted: strin
   return { id, transfer }
 }
 
-test("signing in keeps local proposals private until restored to the transferred note's shared review", async ({ page }) => {
+for (const [failure, suffix] of [
+  ["none", ""],
+  ["offline", " after retrying a failed save"],
+  ["storage", " with storage unavailable during cleanup"],
+] as const) test("signing in keeps local proposals private until restored to the transferred note's shared review" + suffix, async ({ page, appErrors }) => {
+  test.skip(liveEverywhere && failure !== "none", "A live note saves restored suggestions in another way")
+  const retry = failure === "offline"
+  const blocked = failure === "storage"
   const fake = await fakeSupabase(page)
   const accepted = "A quiet morning."
   const { id, transfer } = await suggestThenSignIn(page, fake, accepted)
   expect(fake.requests.some(request => new URL(request.url()).pathname.endsWith("/rpc/save_note_review"))).toBe(false)
   // In a live note they go into its own suggestions.
   if (liveEverywhere) await expect(page.locator("[data-live-word]").first()).toBeVisible()
+  if (blocked) {
+    appErrors.expect("This browser cannot safely save suggestions across tabs.")
+    await page.evaluate(() => { Object.defineProperty(navigator, "locks", { value: undefined }) })
+  }
+  let disconnected = retry
+  if (retry) {
+    appErrors.expect("The shared review could not be reached.")
+    await page.route("**/rest/v1/rpc/save_note_review", route =>
+      disconnected && route.request().method() === "POST" ? route.abort("internetdisconnected") : route.fallback())
+  }
   await transfer.getByRole("button", { name: "Restore transferred suggestions" }).click()
   const suggestions = page.getByRole("region", { name: "Suggestions", exact: true })
+  if (retry) {
+    const again = suggestions.getByRole("button", { name: "Try saving suggestions again" })
+    await expect(again).toBeEnabled()
+    await expect(transfer).toBeVisible()
+    disconnected = false
+    await again.click()
+  }
   // A live note folds its suggestions while nobody suggests here.
   if (liveEverywhere) {
     await expect(page.getByText("Suggestions imported and saved to the project. The note has not changed.")).toBeVisible()
     await suggestions.getByRole("button", { name: "Show suggestions", exact: true }).click()
   } else await expect(suggestions.getByRole("status")).toHaveText("Suggestions saved to the project.")
+  if (blocked) {
+    await expect(transfer).toBeVisible()
+    await expect(page.getByText(/This browser cannot safely save suggestions across tabs/)).toBeVisible()
+    return
+  }
   await expect(transfer).toHaveCount(0)
   expect(fake.server.content(id, "field.mdx")).toBe(accepted)
   await suggestions.getByRole("button", { name: liveEverywhere ? "Accept" : "Accept suggestion", exact: true }).click()

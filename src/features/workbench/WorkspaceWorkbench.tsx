@@ -124,7 +124,9 @@ const noSave = (): AgentSave | null => null;
  * or a comment, reply or edit being written in the comments panel.
  */
 function menuOrDialogOpen(): boolean {
-  const surfaces = document.querySelectorAll('[role="menu"], [role="dialog"], [role="alertdialog"], [data-comments-surface] textarea');
+  // Embedded documents render into a frame owned by the outer note.
+  if (document.querySelector("[data-embedded-insertion]")) return true;
+  const surfaces = document.querySelectorAll('[role="menu"], .excalidraw .context-menu, iframe[data-insert-dialog], [role="dialog"], [role="alertdialog"], [data-comments-surface] textarea');
   return Array.from(surfaces).some((surface) =>
     !surface.closest('[aria-hidden="true"], [hidden], [inert]') && surface.getClientRects().length > 0 && getComputedStyle(surface).visibility === "visible"
   );
@@ -507,7 +509,9 @@ export function WorkspaceWorkbench({
     }));
   }, []);
   // null: use the selected file's parent, or the project root without a file.
+  const folderChoice = useRef(0);
   const selectFolder = useCallback((path: string | null) => {
+    folderChoice.current++;
     setFolderPrefs((prev) =>
       prev.selectedFolder === path ? prev : { ...prev, selectedFolder: path },
     );
@@ -566,6 +570,7 @@ export function WorkspaceWorkbench({
       const controller = new AbortController();
       foregroundRead.current = controller;
       const request = ++sequence.current;
+      const choice = folderChoice.current;
       dispatch({ type: "request", sequence: request, fromLocation });
       if (stateRef.current.tabs.some((tab) => tab.path === path)) {
         if (fromLocation && !savedSessions.current.has(path) && !stateRef.current.tabs.find(tab => tab.path === path)?.revision) {
@@ -573,7 +578,9 @@ export function WorkspaceWorkbench({
           return false;
         }
         dispatch({ type: "select", path, fromLocation, replaceFile });
-        selectFolder(null);
+        // A tab close echoes the already selected file in the URL. A
+        // different file chosen by Back or search is a fresh selection.
+        if (!fromLocation || stateRef.current.active !== path) selectFolder(null);
         if (restoreDone.current && stateRef.current.active !== path)
           setPersistReady(true);
         return true;
@@ -597,7 +604,7 @@ export function WorkspaceWorkbench({
             ...(arriving && read.revision !== null && read.content === read.savedContent ? { arriving } : {}),
           },
         });
-        selectFolder(null);
+        if (choice === folderChoice.current) selectFolder(null);
         if (sequence.current === request) setNotice(null);
         if (restoreDone.current) setPersistReady(true);
         return true;
@@ -1109,7 +1116,7 @@ export function WorkspaceWorkbench({
     const listed = files.find((file) => file.path === save.path);
     if (!listed?.server || listed.server.version < save.version) return;
     const active = stateRef.current.active;
-    if (save.path === active || creating !== null || commentDraft || menuOrDialogOpen()) {
+    if ((save.path === active && !compactFiles) || creating !== null || commentDraft || menuOrDialogOpen()) {
       current.done = true;
       return;
     }
@@ -1126,6 +1133,7 @@ export function WorkspaceWorkbench({
     interacted.current = true;
     // Synchronize the agent's saves (an outside store) with the tabs, and on a phone show the file.
     setCompactFiles(false);
+    if (save.path === active) return;
     if (stateRef.current.tabs.some((tab) => tab.path === save.path)) {
       dispatch({ type: "request", sequence: ++sequence.current });
       dispatch({ type: "select", path: save.path, replaceFile: true });
@@ -1134,7 +1142,7 @@ export function WorkspaceWorkbench({
     }
     // A file with edits kept on this device, or a conflict to resolve, opens as it is.
     void openPath(save.path, { arriving: kindForPath(save.path) !== "diagram" && !listed.draft && !listed.conflict, replaceFile: true });
-  }, [agentSave, commentDraft, creating, files, followAttempt, openPath]);
+  }, [agentSave, commentDraft, compactFiles, creating, files, followAttempt, openPath]);
   useEffect(() => {
     function key(event: KeyboardEvent) {
       if (!(event.ctrlKey || event.metaKey)) return;
@@ -1685,7 +1693,7 @@ export function WorkspaceWorkbench({
                             active={!hideSessions && state.active === tab.path}
                             onState={onState}
                             onOperationSession={registerSession}
-                            savedRevision={files.find((file) => file.path === tab.path)?.revision}
+                            savedFile={files.find((file) => file.path === tab.path)}
                             syncConflict={documentConflict(files, tab.path)}
                             onResolveConflict={onResolveConflict ? (choice) => resolveConflict(tab.path, choice) : undefined}
                             onDeletedElsewhere={() => void closeSettled(tab.path)}
@@ -1714,7 +1722,7 @@ export function WorkspaceWorkbench({
                             onState={onState}
                             onNotice={setNotice}
                             onOperationSession={registerSession}
-                            savedRevision={files.find((file) => file.path === tab.path)?.revision}
+                            savedFile={files.find((file) => file.path === tab.path)}
                             server={files.find((file) => file.path === tab.path)?.server ?? null}
                             syncConflict={documentConflict(files, tab.path)}
                             onResolveConflict={onResolveConflict ? (choice, typingStopped) => resolveConflict(tab.path, choice, typingStopped) : undefined}

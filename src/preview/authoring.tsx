@@ -611,6 +611,17 @@ export function BlockPicker({ blockPositionAt, follow = (position) => () => posi
   const paths = useSyncExternalStore(subscribe, getPaths);
   const { session, revision, metadata } = useSyncExternalStore(subscribe, getAuthoringContext);
   const readOnly = useReadOnly();
+  // The panel cannot inspect either insertion control in the isolated frame.
+  const [menuOpen, setMenuOpen] = useState(false);
+  if (readOnly && (open || menuOpen)) {
+    setOpen(false);
+    setMenuOpen(false);
+  }
+  useEffect(() => {
+    if (readOnly || (!open && !menuOpen) || !session) return;
+    post({ kind: "activity", session, insertDialog: true });
+    return () => { post({ kind: "activity", session, insertDialog: false }); };
+  }, [open, menuOpen, session, readOnly]);
   const stale = open && openedAt !== null && (openedAt.session !== session || openedAt.revision !== revision);
   const capturePosition = () => {
     returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : trigger.current;
@@ -720,6 +731,7 @@ export function BlockPicker({ blockPositionAt, follow = (position) => () => posi
         // Auto popovers light-dismiss on the right-button release that opened
         // this menu. Manual mode keeps it open; the listeners above dismiss it.
         popover="manual"
+        onToggle={event => setMenuOpen(event.currentTarget.matches(":popover-open"))}
         role="menu"
         aria-label="Insert block"
         className="authoring-block-menu"

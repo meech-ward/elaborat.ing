@@ -443,3 +443,26 @@ test("saving a parent never accepts its embedded child's local proposals", { tag
   await expect(sourceOf(page)).toContainText("Accepted child content. Proposed child change.")
   await expect(reviewOf(page).getByRole("button", { name: "Accept suggestion", exact: true })).toHaveCount(1)
 })
+
+test("returning to a note retries a failed suggestions download", async ({ page, appErrors, browserName }) => {
+  await page.addInitScript(() => {
+    let failures = 0
+    window.addEventListener("vite:preloadError", () => { document.documentElement.dataset.failedImports = String(++failures) })
+  })
+  appErrors.expect("Suggestions could not load.")
+  await page.route(`**${sharedReviewAsset()}`, route => route.abort(), { times: 1 })
+  await openNote(page, NOTE, PATH, { "notes/other.txt": "Another file" })
+  const error = page.getByRole("alert").filter({ hasText: "Suggestions could not load." })
+  await expect(error).toBeVisible()
+  await page.getByRole("button", { name: "notes/other.txt", exact: true }).click()
+  await expect(sourceOf(page)).toContainText("Another file")
+  await page.getByRole("tab", { name: PATH, exact: true }).click()
+  if (browserName === "chromium") {
+    // Chromium remembers the failed module until reload. Check that the tab
+    // retried before using the explicit reload, so no draft is lost silently.
+    await expect(page.locator("html")).toHaveAttribute("data-failed-imports", "2")
+    await Promise.all([page.waitForEvent("domcontentloaded"), error.getByRole("button", { name: "Reload page" }).click()])
+  }
+  await expect(error).toHaveCount(0)
+  await startSuggesting(page)
+})
