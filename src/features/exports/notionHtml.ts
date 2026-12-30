@@ -66,9 +66,16 @@ type HtmlNode = {
 }
 
 function hasRatingMarkers(list: HtmlNode): boolean {
+  let onlyHollow = true
   for (let child = list.firstChild; child; child = child.nextSibling) {
-    if (child.nodeName.toLowerCase() === 'li' && /^\s*(?:[●◯]|○\s*[●○◯])/u.test(child.textContent ?? '')) return true
+    if (child.nodeName.toLowerCase() !== 'li') continue
+    const text = child.textContent?.trim() ?? ''
+    if (/^(?:[●◯]|○\s*[●○◯])/u.test(text)) return true
+    if (!text.startsWith('○') || /[●◯•◦]/u.test(text)) onlyHollow = false
   }
+  // Without another bullet to identify the component's list style, keep
+  // the marks. All the statuses could be empty.
+  if (onlyHollow) return true
   let previous = list.previousSibling
   while (previous?.nodeType === 3 && !previous.nodeValue?.trim()) previous = previous.previousSibling
   const legend = previous?.nodeName.toLowerCase() === 'p' ? previous.textContent : null

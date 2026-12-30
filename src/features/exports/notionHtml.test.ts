@@ -324,3 +324,8 @@ test('a nested status list leaves outer form bullets alone and a legend identifi
   const legend = '<p>● Online ○ Offline</p><ul><li><span>○</span> Web</li><li><span>○</span> Database</li></ul>'
   expect((await sanitizeNotionHtml(legend)).html).toBe(legend)
 })
+
+test('a status list keeps its marks even when every item has the same status', async () => {
+  const statuses = '<ul><li><span>○</span> Offline</li><li><span>○</span> Pending</li></ul>'
+  expect((await sanitizeNotionHtml(statuses)).html).toBe(statuses)
+})
