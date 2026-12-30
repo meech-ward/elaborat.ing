@@ -137,6 +137,19 @@ test.describe("in a note", () => {
     await expect.poll(() => rows(page)).toEqual([["one \\*\\*red\\*\\!", "two"]])
   })
 
+  test("a shortcut corrected next to punctuation preserves the earlier emphasis", async ({ page }) => {
+    await show(page, `Top\n\n${TABLE.replace("one", "**what!**")}\n\nEnd\n`)
+    await inCell(page, 0)
+    await page.evaluate(() => { window.transactionGate = { enabled: true, everything: true, held: [] } })
+    await page.keyboard.type("~~x~~")
+    await pause(page)
+    await press(page, "Backspace", 5)
+    await page.keyboard.type("b")
+    await releaseTransactions(page)
+    await expect.poll(() => rows(page)).toEqual([["**what!**&#98;", "two"]])
+    await expect(cells(page).first().locator("strong")).toHaveText("what!")
+  })
+
   test("a prefix corrected during a table shortcut keeps the bold word and caret", async ({ page }) => {
     await show(page, `Top\n\n${TABLE}\n\nEnd\n`)
     await inCell(page, 0)

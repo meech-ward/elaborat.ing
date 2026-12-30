@@ -112,7 +112,7 @@ import { componentMarkup, insertBlock, insertImages } from "./insertBlock";
 import { imageFilesFromPayloads, type ImagePreview } from '../images/transport';
 import { MAX_IMAGE_PIXELS } from '../images/types';
 import type { ComponentEnvironment } from '../document/componentModules';
-import { encodeTextLeaf, type TextLeaf } from './instrumentation';
+import { CLOSES_TIGHTLY, encodeTextLeaf, type TextLeaf } from './instrumentation';
 import { onOwnLines, takenPatch } from './takenText';
 import { componentValuePatch } from './componentValueEdit';
 import { applySourcePatches } from '../document';
@@ -2142,7 +2142,10 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         // through core's encoder before the patch is emitted.
         const leaf: TextLeaf | undefined = exposed.instrumentation.leaves.find(
           (entry) => entry.from === message.from && entry.to === message.to,
-        ) ?? (corrected ? { from: message.from, to: message.to, expected: message.expected } : undefined);
+        ) ?? (corrected ? {
+          from: message.from, to: message.to, expected: message.expected,
+          tight: CLOSES_TIGHTLY.test(document.text.slice(0, message.from)),
+        } : undefined);
         if (!leaf) throw new Error('The editable source region is no longer available.');
         // A text of the note's own Markdown in an island, such as a table's
         // cell, that is one line of the note stays one: a line break written

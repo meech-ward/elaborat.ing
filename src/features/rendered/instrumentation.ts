@@ -418,7 +418,7 @@ const editableChildNames = new Set([
 ]);
 
 /** Text that ends in closing marks which a letter right after them would stop from closing. */
-const CLOSES_TIGHTLY = /(?:_|[^\p{L}\p{N}\s*~][*~]+)$/u;
+export const CLOSES_TIGHTLY = /(?:_|[^\p{L}\p{N}\s*~][*~]+)$/u;
 const FORMATTED = new Set(['strong', 'emphasis', 'delete', 'inlineCode', 'link']);
 
 /**
