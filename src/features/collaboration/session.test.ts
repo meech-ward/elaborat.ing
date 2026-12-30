@@ -537,3 +537,23 @@ test("a whole-file save with thousands of separate insertions keeps the room usa
   await ada.session.send()
   expect(db.room?.source).toBe(outside + last)
 }, 30_000)
+
+test("a large outside edit keeps private typing beside the same item", async () => {
+  for (const next of ["", "yes"]) {
+    const list = (mark: string) => Array.from({ length: 10_200 }, (_, i) => `${i}: ${mark}\n`).join("")
+    const base = list("no")
+    const db = new FakeLiveNotes(base)
+    db.roles.set("ada", "owner").set("bob", "editor")
+    const ada = new Tab(db, testDatabase(), "ada", "a", good)
+    await ada.start()
+    await testRemote(db, "bob").open()
+    await ada.session.pull()
+    const word = await ada.type((text) => text.indexOf("5100:") + 2)
+    const outside = list(next)
+    expect(db.saveFile("bob", null, { op: "put", path: db.path, base: db.version, content: outside }).status).toBe("saved")
+    await ada.session.pull()
+    await ada.session.send()
+    expect(db.room?.source?.indexOf(word)).toBe(outside.indexOf("5100:") + 2)
+    expect(db.room?.source).toBe(outside.replace("5100:", `51${word}00:`))
+  }
+}, 30_000)
