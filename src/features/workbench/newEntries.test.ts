@@ -9,7 +9,8 @@ describe("proposedName", () => {
     expect(proposedName("note", "notes", taken.files)).toBe("untitled-2.md")
     expect(proposedName("mdx", "notes", taken.files)).toBe("untitled.mdx")
     expect(proposedName("drawing", "art", taken.files)).toBe("untitled-2.excalidraw")
-    expect(proposedName("diagram", "art", taken.files)).toBe("untitled.d2")
+    expect(proposedName("diagram", "", taken.files)).toBe("untitled.d2")
+    expect(proposedName("diagram", "art", taken.files)).toBe("untitled-2.d2")
     expect(proposedName("folder", "notes", taken.dirs)).toBe("untitled")
     expect(proposedName("note", "", ["UNTITLED.md"])).toBe("untitled-2.md")
   })
@@ -36,6 +37,14 @@ describe("newFilePath", () => {
     expect(newFilePath("note", "", "a", taken)).toEqual({ error: "a.md already exists here. Choose another name." })
     expect(newFilePath("note", "", "A.md", taken)).toEqual({ error: "A.md already exists here. Choose another name." })
     expect(newFilePath("diagram", "notes", "plan", taken)).toEqual({ error: "plan.d2 already exists here. Choose another name." })
+  })
+
+  test("reserves the generated canvas and layout alongside a diagram in either direction", () => {
+    expect(newFilePath("diagram", "art", "Untitled", taken)).toHaveProperty("error")
+    expect(newFilePath("drawing", "notes", "plan", taken)).toHaveProperty("error")
+    expect(newFilePath("diagram", "", "flow", { files: [], dirs: ["Flow.d2.json"] })).toHaveProperty("error")
+    expect(proposedName("diagram", "art", [...taken.files, "art/untitled-2.d2.json"])).toBe("untitled-3.d2")
+    expect(duplicatePath("Flow.D2", ["flow copy.excalidraw"])).toBe("Flow copy 2.D2")
   })
 
   test("refuses an empty or invalid name, or one of another kind", () => {

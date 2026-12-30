@@ -97,7 +97,7 @@ export type ConflictCopies = {
  * server revision or belong to a replacement file.
  */
 export type LocalChange =
-  | { kind: "write"; path: string; content: string; expectedRevision: string | null; expectedIdentity?: string; requireClean?: boolean; expectedServer?: { id: string; version: number } | null }
+  | { kind: "write"; path: string; content: string; expectedRevision: string | null; expectedIdentity?: string; standalone?: boolean; requireClean?: boolean; expectedServer?: { id: string; version: number } | null }
   | { kind: "asset"; path: string; asset: ImageAsset; expectedRevision: string | null; requireClean?: boolean; expectedServer?: { id: string; version: number } | null }
   | { kind: "move"; from: string; to: string; expectedRevision: string; content?: string; asset?: ImageAsset }
   | { kind: "delete"; path: string; expectedRevision: string }
@@ -489,7 +489,8 @@ export class ProjectFileStore {
       // as the changes apply, so a large save does not reread them per file.
       const folderRecords = new Map((await tx.listFolders(this.projectId)).map((folder) => [folder.path, folder]))
       const folders = new Set([...folderRecords.values()].filter((folder) => folder.local).map((folder) => folder.path))
-      const live = new Map((await tx.listFiles(this.projectId)).filter((file) => file.content !== null).map((file) => [file.path, file.localId]))
+      const files = await tx.listFiles(this.projectId)
+      const live = new Map(files.filter((file) => file.content !== null).map((file) => [file.path, file.localId]))
       let fileIndex = 0
       for (const change of changes) {
         if (change.kind === "mkdir") {
@@ -521,6 +522,15 @@ export class ProjectFileStore {
           throw new LocalConflictError(sourcePaths[index], "", source?.content ?? null)
         }
         if (change.kind === "write" || change.kind === "asset") {
+          // An independent creation or import must never adopt another file
+          // as its canvas. Diagram saves explicitly write their set together.
+          if (change.kind === "write" && change.standalone) {
+            const mates = companionPaths(change.path.toLowerCase())
+            if (mates.length && (files.some((file) => (file.content !== null || file.draft) && mates.includes(file.path.toLowerCase()))
+              || [...folders].some((folder) => mates.includes(folder.toLowerCase())))) {
+              throw new FileStoreError("A drawing or diagram already uses this name. Choose another name.")
+            }
+          }
           if (change.expectedServer !== undefined && ((source?.base?.id ?? null) !== (change.expectedServer?.id ?? null)
             || (source?.base?.version ?? null) !== (change.expectedServer?.version ?? null))) {
             throw new LocalConflictError(change.path, "", source?.content ?? null)

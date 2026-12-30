@@ -122,6 +122,22 @@ test("a guarded write also detects a changed server identity with the same local
   expect(await store.fileIdentity("a.md")).toBe(identity)
 })
 
+test("importing one file cannot claim another drawing, even when it is only a draft", async () => {
+  const { store } = await setup()
+  const workspace = projectWorkspace(store, { afterSave: () => {}, subscribeSync: () => () => {} })
+  await store.persistDrafts([{ path: "art/Flow.excalidraw", content: "sketch", baseRevision: null }])
+  const create = (path: string) => workspace.write(path, { content: "a -> b", expectedRevision: null })
+  await expect(create("art/flow.d2")).rejects.toThrow("already uses this name")
+  expect((await store.read("art/Flow.excalidraw")).content).toBe("sketch")
+  await create("plan.d2")
+  await expect(create("plan.excalidraw")).rejects.toThrow("already uses this name")
+  await workspace.save([
+    { kind: "write", path: "plan.excalidraw", content: "generated", expectedRevision: null },
+    { kind: "write", path: "plan.d2.json", content: "layout", expectedRevision: null },
+  ])
+  expect((await workspace.read("plan.excalidraw")).content).toBe("generated")
+})
+
 test("the workbench adapter forwards stable identity checks without weakening ordinary writes", async () => {
   const { store } = await setup()
   let saves = 0
