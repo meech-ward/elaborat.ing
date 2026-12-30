@@ -344,6 +344,7 @@ export class LiveReviewSession {
         this.sent,
         new Map(decided.map((one) => [one.id, one])),
         this.holds,
+        text,
         (item, accepted) => acceptedForm(item, this.local.base, accepted, text),
       )
       this.seen = seen

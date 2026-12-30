@@ -956,3 +956,26 @@ test("an unsent insertion returns at the same gap after reopening the note", asy
   expect(w.review().payload.suggestions[0]).toMatchObject({ from: at, to: at, insert: "fresh " })
   reopened.close()
 })
+
+test("typing after an accepted deletion never changes an identical amount in another section", async () => {
+  const line = (amount: string) => "Annual premium price $" + amount + " billed in monthly instalments."
+  const w = world("## First\n" + line("102") + "\n\n## Second\n" + line("10"))
+  const author = new Person("cat", w, 60_000)
+  const editor = new Person("bob", w, 60_000)
+  const id = author.suggest("102", "10")!
+  await author.session.keep()
+  await editor.session.keep()
+  author.suggest("10", "105")
+  await editor.session.accept(id)
+  await w.type("ada", (source, now) => {
+    const at = now.indexOf("10")
+    source.delete(at, 2)
+    source.insert(at, "20")
+  })
+  w.db.saveLive()
+  author.see()
+  await author.session.keep()
+  const current = author.session.snapshot()
+  expect(current.proposed).toBe(w.text())
+  expect(current.displaced.map(s => s.insert)).toContain("5")
+})

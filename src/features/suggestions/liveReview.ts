@@ -100,6 +100,7 @@ export function settle(
   sent: ReadonlyMap<string, readonly Words[]>,
   decided: ReadonlyMap<string, Decided>,
   holds: ReadonlyMap<string, readonly string[]>,
+  text: string,
   continued: (item: Item, accepted: Decided[]) => Displaced | null,
 ): { seen: Map<string, Words>; local: Local; holds: Map<string, string[]>; continuedIds: Set<string> } {
   const next = new Map(seen),
@@ -115,7 +116,11 @@ export function settle(
       const form = continued(item, ends)
       if (form) {
         moved.push({ ...form, id })
-        if (!form.expected && ends.some(end => end.expected && !end.insert)) continuedIds.add(id)
+        // Only a known deletion at this exact place proves where the
+        // author's follow-up belongs. Shorter context can match elsewhere.
+        if (!form.expected && !lone(item) && item.expected &&
+          ends.some(end => end.expected === item.expected && !end.insert) &&
+          text === local.base.slice(0, item.from) + local.base.slice(item.to)) continuedIds.add(id)
       }
       if (pending.length) held.set(id, pending)
       return []
