@@ -617,7 +617,7 @@ export function DiagramView({
   const checking = useRef(false);
   useEffect(() => {
     if (!booted || savedRevision === undefined || savedRevision === null || savedRevision === baseRevision || saving) return;
-    if (changedElsewhere === savedRevision || checking.current) return;
+    if ((dirty && changedElsewhere === savedRevision) || checking.current) return;
     checking.current = true;
     void (async () => {
       try {
@@ -628,7 +628,7 @@ export function DiagramView({
         checking.current = false;
       }
     })();
-  }, [booted, savedRevision, baseRevision, saving, changedElsewhere, reopen]);
+  }, [booted, savedRevision, baseRevision, saving, dirty, changedElsewhere, reopen]);
 
   // `shown`: what the last render holds, as its `persistDraft` keeps it.
   const shown = useRef({ source, scene, dirty, persistDraft });

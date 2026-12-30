@@ -1551,7 +1551,9 @@ export function WorkspaceSession({
   useEffect(() => {
     if (savedRevision === undefined || savedRevision === null || !openFile.path || holdBack) return;
     if (savedRevision === openFile.baseRevision || openFile.save.stage === "saving" || savingRef.current) return;
-    if (openFile.serverChanged?.currentRevision === savedRevision || checkingSaved.current) return;
+    // Undoing the last edit releases the waiting version. Taking it also
+    // clears the draft without writing the stale clean text over that save.
+    if (checkingSaved.current || (openFile.serverChanged?.currentRevision === savedRevision && (snapshot.dirty || renderedPendingRef.current))) return;
     const path = openFile.path;
     const identity = store.snapshot().docId;
     checkingSaved.current = true;
@@ -1576,7 +1578,7 @@ export function WorkspaceSession({
       .finally(() => {
         checkingSaved.current = false;
       });
-  }, [client, holdBack, openFile, savedRevision, store]);
+  }, [client, holdBack, openFile, savedRevision, snapshot.dirty, store]);
 
   // Keep theirs and Keep both leave this device's version, unsaved edits
   // included, in the copy, so the editor then shows the version taken.
