@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { fluidRangeForSource, sourceRangeForFluid } from "./commentMarks";
+import { fluidRangeForSource, sectionCaret, sourceRangeForFluid } from "./commentMarks";
 import { projectFluidSource } from "./fluidProjection";
 
 const NOTE = "# Plan\n\nThe **first** paragraph says hello.\n\n## Steps\n\nOne step.\n";
@@ -41,4 +41,15 @@ describe("commented text between the source and the rendered note", () => {
     const heading = fluidRangeForSource(projection, ...span("Steps"))!;
     expect(sourceRangeForFluid(projection, heading.from, heading.from)).toEqual({ from: NOTE.indexOf("Steps"), to: NOTE.indexOf("Steps") });
   });
+});
+
+test("a section menu needs a heading that can carry a source comment", async () => {
+  for (const [note, pos, offered] of [
+    ["# Welcome\n", 1, true],
+    ["Welcome\n===\n", 1, true],
+    ["> ## Welcome\n", 2, false],
+    ["Two\nlines\n===\n", 1, false],
+  ] as const) {
+    expect(Boolean(sectionCaret(await projectFluidSource(note, "md"), pos))).toBe(offered);
+  }
 });

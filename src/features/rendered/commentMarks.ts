@@ -1,3 +1,4 @@
+import { isHeadingLine } from "../comments/placement";
 import type { FluidProjection } from "./fluidProjection";
 
 // Commented text between the note's source and its rendered document. The
@@ -73,4 +74,10 @@ export function sourceRangeForFluid(
     return caret < 0 ? null : { from: caret, to: caret };
   }
   return start < end ? { from: start, to: end } : null;
+}
+
+/** Offer a section comment only where the source can anchor it. */
+export function sectionCaret(projection: Pick<FluidProjection, "mapping" | "text">, pos: number): Range | null {
+  const caret = sourceRangeForFluid(projection, pos, pos);
+  return caret && isHeadingLine(projection.text, caret.from) ? caret : null;
 }

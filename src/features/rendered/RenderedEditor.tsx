@@ -76,7 +76,7 @@ import { pasteClip, rememberCode } from "./paste";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Banner, CommentActionButton, CommentMarker, LoadingLine, isApplePlatform, type Shortcut } from "@/features/design-system";
 import type { CommentMark, NoteCommentRequest } from "@/features/comments";
-import { fluidRangeForSource, sourceRangeForFluid } from "./commentMarks";
+import { fluidRangeForSource, sectionCaret, sourceRangeForFluid } from "./commentMarks";
 import {
   blockBoundariesFor,
   checkChildMessage,
@@ -1684,7 +1684,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           return;
         }
         window.clearTimeout(headingHold.current.timer);
-        const caret = current && (commenting?.canComment || commenting?.offline) && message.pos !== null ? sourceRangeForFluid(current, message.pos, message.pos) : null;
+        const caret = current && (commenting?.canComment || commenting?.offline) && message.pos !== null ? sectionCaret(current, message.pos) : null;
         const place = caret && frame && message.rect ? actionPlace(frame, message.rect, message.edge, "heading") : null;
         if (current && caret && place) {
           setHeadingAction({ ...place, request: { kind: "section", offset: caret.from }, source: current.text });
