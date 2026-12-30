@@ -199,4 +199,15 @@ test("a space typed beyond the separator remains separate from the one being res
   const typed = new Transform(before).insert(2, text(" ")).insert(1, text("Y"));
   const result = rebaseSteps(typed.steps, before, doc(p(text("b"))))!;
   expect(result.docs.at(-1)!.textContent).toBe("Y  b");
+  // The space typed first is itself dropped by the next Markdown reply.
+  const next = rebaseSteps(result.steps.slice(1), result.docs[1], doc(p(text("b"))))!;
+  expect(next.docs.at(-1)!.textContent).toBe("Y  b");
+  expect(next.mapping(1).map(2)).toBe(2);
+});
+
+test("deleting from the middle of a dropped gap leaves the space typed before it", () => {
+  const before = doc(p(text("  a")));
+  const typed = new Transform(before).insert(1, text(" ")).delete(3, 5).delete(2, 3);
+  const result = rebaseSteps(typed.steps, before, doc(p(text("a"))));
+  expect(result?.docs.at(-1)?.textContent).toBe(" ");
 });

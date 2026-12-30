@@ -195,7 +195,13 @@ function withLinkThere(redone: Step, step: Step, made: PMNode, onto: PMNode): St
 }
 
 /** `step` with `spaces` after what it puts in its place. */
-function withSpaces({ from, to, slice }: ReplaceStep, spaces: Fragment): Step {
+function withSpaces({ from, to, slice }: ReplaceStep, spaces: Fragment, following: Fragment | null): Step {
+  // Carry a separately typed space with the word. A later reply can
+  // remove it from the start of the line before this step is sent.
+  if (following) {
+    to += following.size;
+    spaces = spaces.append(following);
+  }
   const after = (blocks: Fragment, open: number): Fragment =>
     open ? blocks.replaceChild(blocks.childCount - 1, blocks.lastChild!.copy(after(blocks.lastChild!.content, open - 1))) : blocks.append(spaces);
   return new ReplaceStep(from, to, new Slice(after(slice.content, slice.openEnd), slice.openStart, slice.openEnd));
@@ -260,8 +266,8 @@ function redo(steps: readonly Step[], from: PMNode, to: PMNode, back: readonly D
     let mapped = own.map(through);
     if (made && own instanceof ReplaceStep && mapped instanceof ReplaceStep && through.map(own.from, -1) < mapped.from) {
       const starts = spaces.some((entry) => entry.original === own.from);
-      const ends = spaces.some(({ original, spaces }) => original !== null && original + spaces.size === own.from);
-      if (starts || (!ends && openingSpaces(made, own.from))) {
+      const inside = spaces.some(({ original, spaces }) => original !== null && original < own.from && own.from <= original + spaces.size);
+      if (starts || (!inside && openingSpaces(made, own.from))) {
         mapped = own.map({ map: (pos) => through.map(pos, -1), mapResult: (pos) => through.mapResult(pos, -1) });
       }
     }
@@ -270,8 +276,10 @@ function redo(steps: readonly Step[], from: PMNode, to: PMNode, back: readonly D
     const place = step instanceof ReplaceStep ? step.to : -1;
     // Once the documents match, even a suffix of a previously restored
     // run of spaces is already on screen. Replay later edits exactly once.
-    const returned = i < aligned && step instanceof ReplaceStep ? back.find(({ last }) => last === i)?.spaces : undefined;
-    const all = returned ? withSpaces(step as ReplaceStep, returned) : step;
+    const gap = i < aligned && step instanceof ReplaceStep ? back.find(({ last }) => last === i) : undefined;
+    const returned = gap?.spaces;
+    const following = gap?.followedBySpace ? openingSpaces(docs[i], place) : null;
+    const all = returned ? withSpaces(step as ReplaceStep, returned, following) : step;
     const doc = all?.apply(docs[i]).doc;
     if (!step || !all || !doc) return null;
     // The redone step mirrors the one undone, so a position in what it typed comes back to its place.
