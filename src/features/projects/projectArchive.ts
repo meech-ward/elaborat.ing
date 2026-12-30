@@ -144,25 +144,36 @@ export function zipEntries(zip: Uint8Array): ArchiveEntry[] {
 
 /** Unpack these files from a .zip, taking the first entry when a name appears twice. */
 export function unzipFiles(zip: Uint8Array, paths: ReadonlySet<string>): Map<string, Uint8Array> {
-  const nextName = zipNames(zip)
-  const taken = new Map<string, string>()
-  const keys = new Set<string>()
-  const unpacked = unzipSync(zip, {
-    filter: (info) => {
-      const path = nextName(info.name)
-      if (!paths.has(path) || taken.has(path)) return false
-      if (keys.has(info.name)) throw new Error("The ZIP has ambiguous file names.")
-      keys.add(info.name)
-      taken.set(path, info.name)
-      return true
-    },
-  })
   const found = new Map<string, Uint8Array>()
-  for (const [path, key] of taken) {
-    // fflate collects files in a plain object, where the key __proto__ sets the prototype instead.
-    const bytes = key === "__proto__" ? (Object.getPrototypeOf(unpacked) as Uint8Array) : unpacked[key]
-    if (bytes instanceof Uint8Array) found.set(path, bytes)
-  }
+  const taken = new Set<string>()
+  // Two different decoded paths can have the same key in fflate (for
+  // example CP437 Θ and UTF-8 é). Extract colliding keys in separate passes.
+  let deferred: boolean
+  do {
+    deferred = false
+    const nextName = zipNames(zip)
+    const keys = new Map<string, string>()
+    const seen = new Set<string>()
+    const unpacked = unzipSync(zip, {
+      filter: (info) => {
+        const path = nextName(info.name)
+        if (!paths.has(path) || taken.has(path) || seen.has(path)) return false
+        seen.add(path)
+        if (keys.has(info.name)) {
+          deferred = true
+          return false
+        }
+        taken.add(path)
+        keys.set(info.name, path)
+        return true
+      },
+    })
+    for (const [key, path] of keys) {
+      // fflate collects files in a plain object, where the key __proto__ sets the prototype instead.
+      const bytes = key === "__proto__" ? (Object.getPrototypeOf(unpacked) as Uint8Array) : unpacked[key]
+      if (bytes instanceof Uint8Array) found.set(path, bytes)
+    }
+  } while (deferred)
   return found
 }
 

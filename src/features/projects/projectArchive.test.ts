@@ -248,3 +248,14 @@ test("only a matching Unicode path field supplies the archive name", () => {
   extra[1] ^= 1
   expect(zipEntries(make())[0].path).toBe("plain.md")
 })
+
+test("a legacy name and a UTF-8 name can share an intermediate key", () => {
+  const zip = zipSync({"X.md": encode("theta"), "é.md": encode("accent")})
+  const directory = new DataView(zip.buffer, zip.byteOffset, zip.byteLength).getUint32(zip.length - 6, true)
+  zip[30] = zip[directory + 46] = 0xe9 // Θ in CP437, read as é before decoding.
+  const paths = zipEntries(zip).map(item => item.path)
+  expect(paths).toEqual(["Θ.md", "é.md"])
+  expect(unzipFiles(zip, new Set(paths))).toEqual(new Map([
+    ["Θ.md", encode("theta")], ["é.md", encode("accent")],
+  ]))
+})
