@@ -52,15 +52,30 @@ function codeSelection(code: HTMLElement, value: string): { start: number; end: 
   if (!range?.intersectsNode(code)) return { start: value.length, end: value.length };
   const all = document.createRange();
   all.selectNodeContents(code);
+  // Select all includes the hidden comments too. A partial selection
+  // may instead start right after a hidden line.
+  if (range.compareBoundaryPoints(Range.START_TO_START, all) <= 0 &&
+      range.compareBoundaryPoints(Range.END_TO_END, all) >= 0) return { start: 0, end: value.length };
+  const lines = code.querySelectorAll<HTMLElement>('[data-source-offset]');
   const offset = (node: Node, at: number) => {
     const before = all.cloneRange();
     before.setEnd(node, at);
-    const line = (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>('[data-source-offset]');
-    if (line && code.contains(line)) {
-      before.setStart(line, 0);
-      return Math.min(Number(line.dataset.sourceOffset) + before.toString().length, value.length);
-    }
-    return Math.min(before.toString().length, value.length);
+    const text = before.toString();
+    if (!lines.length) return Math.min(text.length, value.length);
+    // Empty lines and the newlines between spans need not have a line
+    // ancestor. Count displayed rows, then look up the original row.
+    const rows = text.split('\n');
+    const line = lines[rows.length - 1];
+    if (!line) return value.length;
+    const start = Number(line.dataset.sourceOffset);
+    const column = rows[rows.length - 1].length;
+    const shown = line.textContent ?? '';
+    const end = value.indexOf('\n', start);
+    const source = value.slice(start, end < 0 ? value.length : end);
+    // An annotation can also sit inside a comment with visible words after it.
+    const suffix = shown.slice(column);
+    if (!source.startsWith(shown) && source.endsWith(suffix)) return start + source.length - suffix.length;
+    return start + Math.min(column, source.length);
   };
   return {
     start: range.compareBoundaryPoints(Range.START_TO_START, all) < 0 ? 0 : offset(range.startContainer, range.startOffset),

@@ -194,7 +194,7 @@ export function highlightCode(code: string, language: string): string | null {
   });
   // Notation transformers remove comments and sometimes entire lines.
   // Record the source location while Shiki still has every line.
-  const offsets = code.includes('[!code') ? [0, ...Array.from(code.matchAll(/\n/g), match => match.index + 1)] : null;
+  const offsets = /\[!code/i.test(code) ? [0, ...Array.from(code.matchAll(/\n/g), match => match.index + 1)] : null;
   let retried = false;
   let result: string;
   try {
