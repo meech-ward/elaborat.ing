@@ -546,7 +546,7 @@ export class ProjectFileStore {
                 const lower = entry.toLowerCase()
                 return names.some((name) => lower === name || lower.startsWith(`${name}/`))
               }
-              if (files.some((file) => (file.content !== null || (file.draft && file.path !== change.path)) && overlaps(file.path)) || [...folders].some(overlaps)) {
+              if (files.some((file) => (file.content !== null || (file.draft && (file.path !== change.path || file.draft.content !== change.content))) && overlaps(file.path)) || [...folders].some(overlaps)) {
                 throw new FileStoreError("A drawing or diagram already uses this name. Choose another name.")
               }
             }
