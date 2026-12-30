@@ -122,7 +122,10 @@ const noSave = (): AgentSave | null => null;
  * or a comment, reply or edit being written in the comments panel.
  */
 function menuOrDialogOpen(): boolean {
-  return document.querySelector('[role="menu"], [role="dialog"], [role="alertdialog"], [data-comments-surface] textarea') !== null;
+  const surfaces = document.querySelectorAll('[role="menu"], [role="dialog"], [role="alertdialog"], [data-comments-surface] textarea');
+  return Array.from(surfaces).some((surface) =>
+    !surface.closest('[aria-hidden="true"], [hidden], [inert]') && surface.getClientRects().length > 0 && getComputedStyle(surface).visibility === "visible"
+  );
 }
 
 /**

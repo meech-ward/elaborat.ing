@@ -243,6 +243,18 @@ async function keepPressing(page: Page, key: string) {
   }
 }
 
+test("a hidden editor dialog does not prevent following the next saved note", async ({ page }) => {
+  const { fake, id, app, html } = await followingPanel(page, { "notes/plan.md": PLAN }, "notes/plan.md")
+  await html.evaluate(() => {
+    const closed = document.createElement("div")
+    closed.setAttribute("aria-hidden", "true")
+    closed.innerHTML = '<div role="dialog">Find</div>'
+    document.body.append(closed)
+  })
+  await agentSaves(fake, id, "notes/new.md", "# New\n")
+  await expect(app.getByRole("tab", { name: "notes/new.md" })).toHaveAttribute("aria-selected", "true", { timeout: 15_000 })
+})
+
 test("in the panel a drawing an agent makes opens in place of the note on screen, and its elements are sketched in, with nothing to save", async ({ page }) => {
   const { fake, id, app, html } = await followingPanel(page, { "notes/plan.md": PLAN }, "notes/plan.md")
   // Records each element the canvas sketches in, by id.
