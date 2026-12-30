@@ -162,6 +162,9 @@ function blocksChanged(before: Fragment, after: Fragment, at: number): Stretch |
   if (before.childCount - first - last === 1 && after.childCount - first - last === 1) {
     const was = before.child(first);
     const now = after.child(first);
+    // Marks and heading levels do not change positions in the text.
+    if (was.isTextblock && now.isTextblock && was.content.size === now.content.size &&
+        was.textBetween(0, was.content.size, "", "\ufffc") === now.textBetween(0, now.content.size, "", "\ufffc")) return null;
     if (!was.isLeaf && was.sameMarkup(now))
       return was.isTextblock ? narrowed(was.content, now.content, from + 1) : blocksChanged(was.content, now.content, from + 1);
   }

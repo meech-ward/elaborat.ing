@@ -116,3 +116,16 @@ test('matching the new introduction by coincidence does not move a selection', (
   const at = positionOf(before, 'Ready');
   expect(mapRenderedSelection(before, after, { anchor: at, head: at + 5 })).toEqual({ anchor: at + 2, head: at + 7 });
 });
+
+test('heading levels and inline formatting change without shifting the selected text', () => {
+  const heading = (level: number) => fluidSchema.node('heading', { level }, fluidSchema.text('Launch plan'));
+  const linked = (href: string) => fluidSchema.node('paragraph', null,
+    fluidSchema.text('Launch plan', [fluidSchema.marks.link.create({ href })]));
+  for (const [previous, updated] of [[heading(2), heading(3)], [linked('old'), linked('new')],
+    [paragraph('Launch plan'), fluidSchema.node('paragraph', null, fluidSchema.text('Launch plan', [fluidSchema.marks.strong.create()]))]]) {
+    const before = note(previous, paragraph('Body'));
+    const after = note(updated, paragraph('Body'));
+    for (const range of [{ anchor: 10, head: 10 }, { anchor: 10, head: 8 }])
+      expect(mapRenderedSelection(before, after, range)).toEqual(range);
+  }
+});
