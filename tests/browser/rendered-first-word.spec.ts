@@ -212,3 +212,26 @@ test("leaving and returning before typing the new first word keeps the space", a
   await expect.poll(() => source(page)).toBe("Top\n\nRed two\n\nEnd\n")
   expectNoErrors(errors)
 })
+
+test("moving past a leading space before a correction lets typing extend the next word", async ({ page }) => {
+  const errors = await openHarness(page)
+  const editor = frameOf(page).locator(".ProseMirror")
+  for (const move of ["ArrowRight", "Shift+ArrowRight"]) {
+    await load(page, "One able\n", "mdx", "One")
+    const at = await pointIn(page, editor.locator("p").first(), 3)
+    await page.mouse.click(at.x - 1, at.y)
+    await press(page, "Shift+ArrowLeft", 3)
+    await page.evaluate(() => { window.transactionGate.enabled = true })
+    await press(page, "Backspace")
+    await expect.poll(() => page.evaluate(() => window.transactionGate.held.length)).toBeGreaterThan(0)
+    await press(page, move)
+    await expect.poll(() => editor.evaluate(e => e.ownerDocument.getSelection()?.focusOffset)).toBe(1)
+    await releaseTransactions(page)
+    await expect.poll(() => source(page)).toBe("able\n")
+    await settled(page)
+    await page.keyboard.type("un")
+    await expect.poll(() => source(page)).toBe("unable\n")
+    await settled(page)
+  }
+  expectNoErrors(errors)
+})

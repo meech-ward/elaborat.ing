@@ -1811,10 +1811,13 @@ export class FluidEditor {
       this.held = { ...held, step: kept, base: next, doc: this.view.state.doc, before: mapSelection(held.before, mapping) };
       return;
     }
-    const spaces = after.anchor === after.head ? dropped(after.head) : null;
+    // Both sides of removed whitespace map to the same place. A caret
+    // already across it is now at the start of the following word.
+    const at = mapping.map(state.selection.to) === mapping.map(after.head) ? state.selection.to : after.head;
+    const spaces = after.anchor === after.head ? dropped(at) : null;
     this.view.updateState(state.apply(tr));
     const { doc: shownDoc, selection: caret } = this.view.state;
-    this.dropped = spaces && { doc: shownDoc, pos: mapping.map(after.head), spaces };
+    this.dropped = spaces && { doc: shownDoc, pos: mapping.map(at), spaces };
     const back = caret.empty ? redone?.spaces.find(({ pos }) => pos === caret.from) : undefined;
     this.returned = back ? { doc: shownDoc, pos: back.pos, spaces: back.spaces, over: false } : null;
   }
