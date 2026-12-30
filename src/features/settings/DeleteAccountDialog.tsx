@@ -31,22 +31,28 @@ export function DeleteAccountDialog({ open, onOpenChange, userId, email, onDelet
   email: string
   onDeleted: () => void
 }) {
+  const [pending, setPending] = useState(false)
   return (
-    <AlertDialog open={open} onOpenChange={onOpenChange}>
+    <AlertDialog open={open} onOpenChange={(next) => { if (!pending) onOpenChange(next) }}>
       <DialogContent showCloseButton={false} className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
         {/* The popup unmounts once closed, so each opening starts afresh. */}
-        <DeleteAccount userId={userId} email={email} onDeleted={onDeleted} />
+        <DeleteAccount pending={pending} setPending={setPending} userId={userId} email={email} onDeleted={onDeleted} />
       </DialogContent>
     </AlertDialog>
   )
 }
 
-function DeleteAccount({ userId, email, onDeleted }: { userId: string; email: string; onDeleted: () => void }) {
+function DeleteAccount({ userId, email, onDeleted, pending, setPending }: {
+  userId: string
+  email: string
+  onDeleted: () => void
+  pending: boolean
+  setPending: (pending: boolean) => void
+}) {
   const inputId = useId()
   const [summary, setSummary] = useState<Summary>({ status: "loading" })
   const [attempt, setAttempt] = useState(0)
   const [typed, setTyped] = useState("")
-  const [pending, setPending] = useState(false)
   const [problem, setProblem] = useState<Problem>(null)
   const [transferring, setTransferring] = useState<Owned | null>(null)
   const [transferred, setTransferred] = useState<string | null>(null)
@@ -74,11 +80,11 @@ function DeleteAccount({ userId, email, onDeleted }: { userId: string; email: st
     setProblem(null)
     // The server checks what was typed, not the address shown.
     const outcome = await deleteSignedInAccount(userId, typed, ignoreGuards)
+    setPending(false)
     if (outcome.kind === "deleted") {
       onDeleted()
       return
     }
-    setPending(false)
     setProblem(outcome)
   }
 

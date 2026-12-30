@@ -44,6 +44,7 @@ export function CommentComposer({
   onValueChange,
   defaultValue = "",
   position,
+  initialDraft,
   onSubmit,
   onCancel,
   disabledReason,
@@ -65,6 +66,8 @@ export function CommentComposer({
   onValueChange?: (value: string) => void
   defaultValue?: string
   position?: DraftPosition
+  /** Unsent text recovered when this composer reopens. */
+  initialDraft?: string
   onSubmit: (body: string) => void | Promise<unknown>
   /** Shows Cancel, and Escape in the field calls it. */
   onCancel?: () => void
@@ -82,7 +85,7 @@ export function CommentComposer({
   className?: string
 }) {
   const size = useCommentsSize(sizeProp)
-  const [own, setOwn] = useState(defaultValue)
+  const [own, setOwn] = useState(initialDraft ?? defaultValue)
   const value = controlled ?? own
   const setValue = (next: string) => {
     if (controlled === undefined) setOwn(next)
