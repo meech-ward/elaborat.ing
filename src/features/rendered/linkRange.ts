@@ -16,7 +16,7 @@ export function addressHref(address: string): string {
 /** A name no email address ends like, as in "logo@2x.png". */
 const FILE = /\.(png|jpe?g|gif|webp|avif|svg|pdf|excalidraw|d2|mdx|json|txt)$/i
 /** Nor a web site that anyone types: "plan.md" is a note, though Moldova's sites end so. */
-const NAMED = /\.(md|[jt]sx?|css|html?|csv|docx?|xlsx?|pptx?|zip|ya?ml)$/i
+const NAMED = /\.(md|markdown|[jt]sx?|py|go|s?css|log|heic|html?|csv|docx?|xlsx?|pptx?|zip|ya?ml)$/i
 /** A web site's name first, as in "example.com/page": words with dots between them, the last of letters. */
 const SITE = /^(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?\.)+\p{L}{2,}(?=(?::\d+)?(?:[/?#]|$))/iu
 /** As Markdown can write it: a backslash or an angle bracket in an address is a code. */

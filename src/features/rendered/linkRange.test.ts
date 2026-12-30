@@ -73,6 +73,14 @@ test("an email address typed for a link is one, with or without mailto: before i
   expect(typedDestination("www.example.org")).toEqual({ href: "http://www.example.org", text: "www.example.org" })
 })
 
+test("editing a project file address keeps its name and fragment", () => {
+  for (const name of ["setup.py", "main.go", "styles.scss", "server.log", "notes.markdown", "photo.HEIC"]) {
+    for (const typed of [name, `${name}#next`])
+      expect(typedDestination(typed)).toEqual({ href: typed, text: typed })
+  }
+  expect(typedDestination("https://setup.py")?.href).toBe("https://setup.py")
+})
+
 test("a web address typed without https:// is one, and a file's name is not", () => {
   for (const typed of ["google.com", "google.com/maps?q=a#b", "en.wikipedia.org/wiki/Link.md", "example.com:8080", "elaborat.ing", "münchen.de"])
     expect(typedDestination(typed)).toEqual({ href: `https://${typed}`, text: `https://${typed}` })
