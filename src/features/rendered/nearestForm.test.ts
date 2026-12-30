@@ -157,3 +157,31 @@ test("replacing part of a space run must not shift a later deletion", () => {
   const redone = rebaseSteps(typed.steps, before, doc(p(text("ab"))))!;
   expect(redone.docs.at(-1)!.textContent).toBe(" X a");
 });
+
+test("typing on both sides of a dropped space keeps the order on screen", () => {
+  const before = doc(p(text(" able")));
+  const typed = new Transform(before).insert(2, text("R")).insert(1, text("u"));
+  const taken = doc(p(text("able")));
+  expect(rebaseSteps(typed.steps, before, taken)!.docs.at(-1)!.textContent).toBe("u Rable");
+  typed.delete(2, 3);
+  expect(rebaseSteps(typed.steps, before, taken)!.docs.at(-1)!.textContent).toBe("uRable");
+});
+
+test("typing on both sides and deleting the following word cannot bring it back", () => {
+  const before = doc(p(text(" b")));
+  const typed = new Transform(before).insert(2, text(" ")).insert(1, text("un")).delete(5, 6).delete(4, 5);
+  expect(rebaseSteps(typed.steps, before, doc(p(text("b"))))!.docs.at(-1)!.textContent.trim()).toBe("un");
+});
+
+test("replacing across an already shortened gap does not leave its old text behind", () => {
+  const before = doc(p(text("  a")));
+  const typed = new Transform(before).insert(3, text(" ")).insert(1, text("X")).insert(5, text("P ")).replaceWith(2, 6, text("P "));
+  expect(rebaseSteps(typed.steps, before, doc(p(text("a"))))!.docs.at(-1)!.textContent).toBe(typed.doc.textContent);
+});
+
+test("a space typed after the removed ones keeps its place on the far side", () => {
+  const before = doc(p(text("\t a")));
+  const typed = new Transform(before).insert(3, text(" ")).insert(1, text("  ")).insert(5, text(" Z")).insert(3, text("Y"));
+  const result = rebaseSteps(typed.steps, before, doc(p(text("a"))))!;
+  expect(result.docs.at(-1)!.textContent).toBe("  Y Z a");
+});

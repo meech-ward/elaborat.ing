@@ -248,9 +248,19 @@ function redo(steps: readonly Step[], from: PMNode, to: PMNode, back: readonly D
   let spaces: Dropped[] = [];
   let made: PMNode | null = from;
   for (let i = 0; i < count; i++) {
-    const own = steps[i], mapped = own.map(mapAt(i));
-    const step: Step | null = mapped && made ? withLinkThere(mapped, own, made, docs[i]) : mapped;
+    const own = steps[i], through = mapAt(i);
     const dropped = made && own instanceof ReplaceStep ? openingSpaces(made, own.to) : null;
+    // The near side of removed leading spaces is before anything typed
+    // on their far side. ProseMirror normally puts a replacement after it.
+    let mapped = own.map(through);
+    if (made && own instanceof ReplaceStep && mapped instanceof ReplaceStep && through.map(own.from, -1) < mapped.from) {
+      const starts = spaces.some((entry) => entry.original === own.from);
+      const ends = spaces.some(({ original, spaces }) => original !== null && original + spaces.size === own.from);
+      if (starts || (!ends && openingSpaces(made, own.from))) {
+        mapped = own.map({ map: (pos) => through.map(pos, -1), mapResult: (pos) => through.mapResult(pos, -1) });
+      }
+    }
+    const step: Step | null = mapped && made ? withLinkThere(mapped, own, made, docs[i]) : mapped;
     made = made && own.apply(made).doc;
     const place = step instanceof ReplaceStep ? step.to : -1;
     // Once the documents match, even a suffix of a previously restored
@@ -282,8 +292,10 @@ function redo(steps: readonly Step[], from: PMNode, to: PMNode, back: readonly D
     });
     // Deleting a space that Markdown already removed can leave an empty
     // step. It did not put another word in front of a separator.
-    if (dropped && own instanceof ReplaceStep && !doc.eq(docs[i]) && !openingSpaces(docs[i], place) && !spaces.some(({ last }) => last === i))
-      spaces.push({ pos: end, original: own.getMap().map(own.to), last: i, spaces: dropped });
+    if (dropped && own instanceof ReplaceStep && !doc.eq(docs[i]) && !spaces.some(({ last }) => last === i)) {
+      const missing = dropped.size - (openingSpaces(docs[i], place)?.size ?? 0);
+      if (missing > 0) spaces.push({ pos: end, original: own.getMap().map(own.to), last: i, spaces: dropped.cut(0, missing) });
+    }
     redone.push(all);
     docs.push(doc);
     maps.push(mapping.maps.length);
