@@ -6,7 +6,7 @@ import { CommentsController, NEEDS_CONNECTION, ProjectComments, ProjectCommentsP
 import { accountName } from "@/features/auth/accountName"
 import { LazyShareFileDialog } from "@/features/file-sharing/LazyShareFileDialog"
 import { CustomCodeProvider, type CustomCodePolicy } from "@/features/custom-code"
-import { useAuth } from "@/features/auth/useAuth"
+import { retryAuth, useAuth } from "@/features/auth/useAuth"
 import { Banner, BannerAction, type MenuEntry } from "@/features/design-system"
 import { parseProjectLocation, projectHref, useProjectHref } from "@/features/navigation"
 import { ProjectChanges } from "@/features/project-storage/changes"
@@ -321,9 +321,22 @@ function OpenProject({ account, projectId, initialPath }: { account: ProjectAcco
     )
   }
   if (opened === "opening") {
+    function retryOpening() {
+      if (auth.status === "error") {
+        retryAuth()
+        return
+      }
+      setError(null)
+      setOpeningAttempt(attempt => attempt + 1)
+    }
     return (
       <PanelPage>
-        {error ? <Banner tone="danger" action={<BannerAction onClick={() => { setError(null); setOpeningAttempt(attempt => attempt + 1) }}>Retry opening</BannerAction>}>{error}</Banner> : (
+        {error ? (
+          <Banner tone="danger" action={<BannerAction onClick={retryOpening}>Retry opening</BannerAction>}>
+            {error}{" "}
+            <Link to="/" className="text-(--accent-soft-text) underline underline-offset-4">Go to your projects</Link>
+          </Banner>
+        ) : (
           <p role="status" className="text-[13px] text-muted-foreground">Opening project...</p>
         )}
       </PanelPage>
