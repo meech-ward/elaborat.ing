@@ -211,8 +211,27 @@ function transform(node: Node, found: Found, root: boolean, source: string): voi
     if (child.type === 'html') {
       const literal=literalHtmlImage(String(child.value??''));
       if(literal) return [imageNode(literal.src,literal.alt)];
-      const refs = embedsIn(String(child.value ?? ''))
+      const raw = String(child.value ?? '')
+      const refs = embedsIn(raw)
       if (refs) return place(refs)
+      // CommonMark consumes the lines up to the next blank as one HTML
+      // block. A finished embed leaves the following Markdown on its own.
+      if (BLOCKS.has(node.type)) {
+        const lines = raw.split(/\r?\n/)
+        const leading: EmbedRef[] = []
+        for (const line of lines) {
+          const ref = parseEmbedTag(line)
+          if (!ref) break
+          leading.push(ref)
+        }
+        if (leading.length) {
+          const figures = place(leading)
+          const rest = lines.slice(leading.length).join('\n')
+          const tree = unified().use(remarkParse).use(remarkGfm).parse(rest) as Node
+          transform(tree, found, root, rest)
+          return [...figures, ...(tree.children ?? [])]
+        }
+      }
       const callout = calloutNode(String(child.value ?? ''), found)
       if (!callout) found.mdx = true
       return [callout ?? { type: 'text', value: String(child.value ?? '') }]

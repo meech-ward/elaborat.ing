@@ -614,6 +614,19 @@ Deno.test('a note\'s Drawing and Diagram tags become embeds; other MDX stays tex
   assertFalse(html.includes('<Drawing'), html)
 })
 
+Deno.test('embed lines end before following Markdown even without a blank separator', () => {
+  for (const newline of ['\n', '\r\n']) {
+    const { html, embeds } = renderNote([
+      '<Diagram src="a.d2" />', '<Drawing src="b.excalidraw" />',
+      '## Next', 'Read **this**.', '', '```md', '<Diagram src="example.d2" />', '```',
+    ].join(newline))
+    assertEquals(embeds.map(ref => ref.path), ['a.d2', 'b.excalidraw'])
+    assertStringIncludes(html, '<h2>Next</h2>')
+    assertStringIncludes(html, '<strong>this</strong>')
+    assertStringIncludes(html, 'example.d2')
+  }
+})
+
 Deno.test('a Callout written as one block becomes a callout around its Markdown; other forms stay text', () => {
   const { html, embeds } = renderNote(
     [
