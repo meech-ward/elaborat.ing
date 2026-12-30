@@ -11,8 +11,8 @@ import { isDecision, liveDecision } from '../_shared/liveReviews.ts'
 // people are in src/features/suggestions/liveSession.test.ts.
 
 const NOTE = '# Plan\n\nThe first paragraph.\n\nThe second paragraph.\n'
-function world() {
-  const db = new FakeLiveNotes(NOTE)
+function world(note = NOTE) {
+  const db = new FakeLiveNotes(note)
   let now = Date.UTC(2026, 0, 5, 12)
   db.now = () => now
   db.roles.set('ada', 'owner').set('bob', 'editor').set('cat', 'commenter').set('eve', 'viewer')
@@ -39,10 +39,9 @@ function world() {
     await live(who, { action: 'update', session_id: room!.session_id, mutation_id: crypto.randomUUID(), update })
   }
   /** A commenter's suggestion, stored on the saved note. */
-  const suggest = async (expected: string, insert: string) => {
-    const from = NOTE.indexOf(expected)
+  const suggest = async (expected: string, insert: string, from = note.indexOf(expected)) => {
     const suggestion = { id: crypto.randomUUID(), from, to: from + expected.length, expected, insert }
-    const payload = { base: NOTE, suggestions: [suggestion] }
+    const payload = { base: note, suggestions: [suggestion] }
     await db.deps('cat').rpc('save_note_review', {
       ...keys,
       review_id: crypto.randomUUID(),
@@ -238,4 +237,90 @@ Deno.test('only decisions are answered by the decision module', async () => {
   for (const body of [null, 'restore', {}, { action: 'edit' }, { action: ['restore'] }]) assert(!isDecision(body))
   await refused(world().decide('bob', { action: 'restore' }), 'invalid')
   assert(liveFailure({ code: 'PT409', details: 'live_review' }) instanceof LiveError)
+})
+
+Deno.test('rebasing twice cannot place a displaced suggestion inside a longer word at either edge', async () => {
+  for (const [note, word, next] of [
+    ['Meet at the plan', 'plan', 'plans'],
+    ['cat sat on the mat', 'cat', 'bobcat'],
+  ]) {
+    const w = world(note)
+    const accept = await w.suggest(word, 'replacement')
+    await w.type('ada', word, next)
+    const { review } = await w.move('bob')
+    assertEquals(review.displaced.length, 1)
+    await refused(w.decide('bob', { ...accept, review_version: review.version }), 'passage')
+    assertEquals(w.text(), note.replace(word, next))
+    await w.type('ada', next, word)
+    await w.decide('bob', { ...accept, review_version: review.version })
+    assertEquals(w.text(), note.replace(word, 'replacement'))
+  }
+})
+
+Deno.test('an insertion cannot be accepted against a word someone just replaced', async () => {
+  for (const [note, word, replacement, insert] of [
+    ['One plan', 'plan', 'strategy', 's'],
+    ['One plan', 'plan', 'plans', 's'],
+    ['Total $10', '10', '20', '0'],
+  ]) {
+    const w = world(note)
+    const accept = await w.suggest('', insert, note.length)
+    await w.type('ada', word, replacement)
+    await refused(w.decide('bob', accept), 'passage')
+    assertEquals(w.text(), note.replace(word, replacement))
+  }
+})
+
+Deno.test('an insertion still follows its unchanged word past earlier edits', async () => {
+  const w = world('One plan')
+  const accept = await w.suggest('', 's', 'One plan'.length)
+  await w.type('ada', 'One', 'Several')
+  await w.decide('bob', accept)
+  assertEquals(w.text(), 'Several plans')
+})
+
+Deno.test('a displaced insertion cannot reattach to a longer amount after a rebase', async () => {
+  for (const {note, at, next} of [
+    {note: '10 dollars', at: 2, next: '110'},
+    {note: 'Total $10', at: 7, next: '100'},
+  ]) {
+    const w = world(note)
+    const accept = await w.suggest('', '0', at)
+    await w.type('ada', '10', next)
+    const { review } = await w.move('bob')
+    assertEquals(review.displaced.length, 1)
+    await refused(w.decide('bob', { ...accept, review_version: review.version }), 'passage')
+    assertEquals(w.text(), note.replace('10', next))
+  }
+})
+
+Deno.test('a displaced insertion does not follow a repeated passage to a different section', async () => {
+  const amount = "\nMonthly subscription amount charged $10 to the business card on the last day.\n"
+  const note = '## First' + amount + '## Second' + amount
+  const w = world(note)
+  const accept = await w.suggest('', '0', note.indexOf('10') + 2)
+  await w.type('ada', '10', '20')
+  const { review } = await w.move('bob')
+  await refused(w.decide('bob', { ...accept, review_version: review.version }), 'passage')
+  assertEquals(w.text(), note.replace('10', '20'))
+})
+
+Deno.test('restoring the whole short note also restores a displaced insertion', async () => {
+  const w = world('# Note')
+  const accept = await w.suggest('', 's', 6)
+  await w.type('ada', 'Note', 'Draft')
+  const { review } = await w.move('bob')
+  await w.type('ada', 'Draft', 'Note')
+  await w.decide('bob', { ...accept, review_version: review.version })
+  assertEquals(w.text(), '# Notes')
+})
+
+Deno.test('restored words can be followed by a new paragraph', async () => {
+  const w = world('Meet at the plan')
+  const accept = await w.suggest('plan', 'meeting')
+  await w.type('ada', 'plan', 'plans')
+  const { review } = await w.move('bob')
+  await w.type('ada', 'plans', 'plan\n\nMore.')
+  await w.decide('bob', { ...accept, review_version: review.version })
+  assertEquals(w.text(), 'Meet at the meeting\n\nMore.')
 })
