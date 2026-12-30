@@ -391,6 +391,24 @@ test.describe("in the harness", () => {
     await expect.poll(() => source(page)).toBe("First.\n\n\\<Drawing floor\n")
   })
 
+  test("a short drawing list keeps its highlighted row visible when files arrive", async ({ page }) => {
+    await page.setViewportSize({ width: 1100, height: 360 })
+    await open(page)
+    const files = Array.from({ length: 8 }, (_, i) => "art/" + i + ".excalidraw")
+    await page.evaluate(files => window.renderedHarness.setResourcePaths(files, true), files)
+    await newLine(page)
+    await page.keyboard.type("<Drawing ")
+    await expect(rows(page, "Project drawings")).toHaveCount(8)
+    for (let i = 0; i < 7; i++) await page.keyboard.press("ArrowDown")
+    await expect.poll(() => active(page)).toBe(files[7])
+    await page.evaluate(files => window.renderedHarness.setResourcePaths([...files, "art/8.excalidraw"]), files)
+    await expect(rows(page, "Project drawings")).toHaveCount(9)
+    expect(await active(page)).toBe(files[7])
+    const visible = await rows(page, "Project drawings").nth(7).evaluate(row =>
+      row.getBoundingClientRect().bottom <= row.parentElement!.getBoundingClientRect().bottom + 1)
+    expect(visible).toBe(true)
+  })
+
   test("files that are still loading are said to be, and fill the open list when they come", async ({ page }) => {
     await open(page)
     await page.evaluate(() => window.renderedHarness.setResourcePaths([], true))

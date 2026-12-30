@@ -158,7 +158,7 @@ export function componentPopup(host: ComponentPopupHost): Plugin {
     dom.setAttribute("aria-autocomplete", "list");
     if (choices.length) dom.setAttribute("aria-controls", list.id);
     else dom.removeAttribute("aria-controls");
-    activate(Math.max(active, 0), true);
+    activate(Math.max(active, 0), false);
     place();
   }
 
@@ -251,6 +251,9 @@ export function componentPopup(host: ComponentPopupHost): Plugin {
     popup.style.top = open.above ? "auto" : `${line.bottom + GAP}px`;
     popup.style.bottom = open.above ? `${innerHeight - line.top + GAP}px` : "auto";
     popup.style.left = `${Math.max(EDGE, Math.min(line.left, innerWidth - popup.offsetWidth - EDGE))}px`;
+    // Measuring at full height can reset the scroll position. Reveal the
+    // chosen row after applying the height available in this frame.
+    activate(open.active, true);
   }
 
   function choose(view: EditorView, index: number) {
