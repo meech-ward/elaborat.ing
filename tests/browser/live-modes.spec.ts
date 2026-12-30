@@ -385,11 +385,21 @@ test("what others changed since the person last looked, passage by passage", { t
   await other.close()
 })
 
+// Presence may arrive before the first read. Give the shared text a
+// distinct heading so the list starts from a version we have actually
+// seen before the changes to be counted arrive.
+async function openBeforeChanges(page: Page, note: LiveNote) {
+  await theyType(note, "Plan", "Shared ")
+  await openNote(page, note)
+  await isHere(note)
+  await expect(source(page)).toContainText("Shared Plan")
+  await expect(changes(page)).toHaveCount(0)
+}
+
 test("a list longer than the screen scrolls in its panel, and offers the version history", { tag: "@mobile-parity" }, async ({ page }) => {
   const lines = Array.from({ length: 110 }, (_, line) => `Line ${line} of the note.`)
   const note = await liveProject(page, { content: `# Plan\n\n${lines.join("\n\n")}\n` })
-  await openNote(page, note)
-  await isHere(note)
+  await openBeforeChanges(page, note)
   for (let line = 0; line < lines.length; line++) await theyType(note, `Line ${line} of`, "New. ")
   await expect(changes(page)).toHaveAttribute("aria-label", / changed 110 passages since you last looked$/, { timeout: 30_000 })
   await openChanges(page)
@@ -405,8 +415,7 @@ test("a list longer than the screen scrolls in its panel, and offers the version
 test("the list begins again when the person has looked and goes to another file", async ({ page }) => {
   const note = await liveProject(page)
   await note.fake.server.remote(person.id).saveFiles(note.id, crypto.randomUUID(), [{ op: "put", path: "second.md", content: NOTE }])
-  await openNote(page, note)
-  await isHere(note)
+  await openBeforeChanges(page, note)
   await theyType(note, "Third", "Early. ")
   await expect(changes(page)).toBeVisible({ timeout: 10_000 })
   await page.waitForTimeout(3500)
