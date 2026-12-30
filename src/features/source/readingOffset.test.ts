@@ -52,3 +52,11 @@ test("an outside insertion at either edge stays outside the selection in both di
     }
   }
 })
+
+test("the caret stays on a blank separator when a new line is inserted above it", () => {
+  const before = "title\n\nbody"
+  const after = "title\nsubtitle\n\nbody"
+  const at = before.indexOf("\n\n") + 1
+  const next = after.indexOf("\n\n") + 1
+  expect(mapSourceSelection(before, after, { anchor: at, head: at })).toEqual({ anchor: next, head: next })
+})

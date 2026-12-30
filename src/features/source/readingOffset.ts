@@ -12,6 +12,7 @@ export function mapReadingOffset(before: string, after: string, offset: number):
     // A whole-line selection ends at the start of the following blank line.
     // Keep the newline attached to the preceding line if it survived.
     if (offset === start && start > 0) {
+      if (after[mapped - 1] === "\n" && (mapped === after.length || /^\r?\n/.test(after.slice(mapped, mapped + 2)))) return mapped
       const priorStart = before.lastIndexOf("\n", start - 2) + 1
       const prior = before.slice(priorStart, start)
       if (prior.trim()) {
