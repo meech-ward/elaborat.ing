@@ -280,6 +280,12 @@ if (location.protocol === "https:" || location.protocol === "http:") {
 // twice: as a window post, which shows the app that a person pressed it, and
 // on the port, where it comes after everything typed before it.
 let savePresses = 0;
+// A comment shortcut waiting for the current source belongs only to this
+// interaction. A later press or a switch to the panel supersedes it.
+const cancelComment = () => { pendingComment = null };
+window.addEventListener("blur", cancelComment);
+window.addEventListener("pointerdown", cancelComment, true);
+window.addEventListener("keydown", cancelComment, true);
 window.addEventListener(
   "keydown",
   (event) => {
@@ -291,7 +297,12 @@ window.addEventListener(
       if (target && fluidEditor?.hasPendingEdits) {
         pendingComment = { ...target, text: document.getSelection()?.toString() };
       } else if (target) postToParent({ kind: "comment-shortcut", session: activeSession, revision: activeRevision, ...target });
-      else postToParent({ kind: "shortcut", session: activeSession, key: "m", meta: event.metaKey, ctrl: event.ctrlKey, alt: true });
+      else {
+        // The next interaction, even a caret move, cancels the panel's
+        // request for focus. Do not throttle it together with this key.
+        reportedActivity = -Infinity;
+        postToParent({ kind: "shortcut", session: activeSession, key: "m", meta: event.metaKey, ctrl: event.ctrlKey, alt: true });
+      }
       return;
     }
     const digit = /^Digit([123])$/.exec(event.code)?.[1];
@@ -340,7 +351,8 @@ let reportedActivity = -Infinity;
 for (const type of ["keydown", "pointerdown", "wheel", "touchstart"]) {
   window.addEventListener(
     type,
-    () => {
+    (event) => {
+      if (event instanceof KeyboardEvent && event.code === "KeyM" && event.altKey && (event.metaKey || event.ctrlKey)) return;
       const now = performance.now();
       if (!activeSession || now - reportedActivity < ACTIVITY_MS) return;
       reportedActivity = now;
@@ -1907,7 +1919,7 @@ function finishPendingComment(): void {
   const wanted = pendingComment;
   pendingComment = null;
   const target = commentTarget();
-  if (!target || target.from !== wanted.from || target.to !== wanted.to || document.getSelection()?.toString() !== wanted.text) return;
+  if (!document.hasFocus() || !target || target.from !== wanted.from || target.to !== wanted.to || document.getSelection()?.toString() !== wanted.text) return;
   postToParent({ kind: "comment-shortcut", session: activeSession, revision: activeRevision, ...target });
 }
 
@@ -1939,7 +1951,7 @@ function reportHeading(heading: Element | null): void {
   let rect: FrameRect | null = null;
   let edge: number | null = null;
   // An empty heading is a line to type in: there is nothing to comment on yet.
-  if (heading?.textContent.trim()) {
+  if (!fluidEditor.hasPendingEdits && heading?.textContent.trim()) {
     try {
       pos = fluidEditor.inNote(fluidEditor.view.posAtDOM(heading, 0));
       // By the heading's first line.

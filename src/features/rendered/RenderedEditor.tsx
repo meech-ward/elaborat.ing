@@ -1614,6 +1614,8 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         return;
       }
       if (message.kind === "activity") {
+        // The isolated frame's key and pointer events cannot reach the page.
+        frameRef.current?.dispatchEvent(new Event("input", { bubbles: true }));
         onActivity?.(message.press);
         return;
       }
@@ -1708,8 +1710,10 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         return;
       }
       if (message.kind === "fluid-pending") {
-        // Edits inside the isolated frame cannot bubble to the page.
-        if (message.pending) frameRef.current?.dispatchEvent(new Event("input", { bubbles: true }));
+        if (message.pending) {
+          setHeadingAction(null);
+          setSelectionAction(null);
+        }
         onPendingChange?.(message.pending);
         return;
       }
