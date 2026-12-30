@@ -181,6 +181,40 @@ test.describe("prose", () => {
     await expect.poll(() => source(page)).toBe(note.replace("Second", "Second short"))
   })
 
+  test("a click just after focus wins over the pending focus check", async ({ page }) => {
+    const note = "# Title\n\nFirst paragraph.\n\nSecond paragraph.\n"
+    await load(page, note, "mdx", "Second paragraph.")
+    const release = await holdSelection(page)
+    // Firefox can focus the frame before pointerdown. Run the editor's
+    // focus check after the browser puts the caret at the click but before
+    // selectionchange tells the editor where it went.
+    await frameOf(page).locator(".ProseMirror").evaluate(async (element) => {
+      const edit = element as HTMLElement
+      edit.blur()
+      const timer = window.setTimeout
+      let check: (() => void) | undefined
+      window.setTimeout = ((handler: TimerHandler, delay?: number, ...args: unknown[]) => {
+        if (delay === 20 && typeof handler === "function") {
+          check = () => handler(...args)
+          return 0
+        }
+        return timer(handler, delay, ...args)
+      }) as typeof window.setTimeout
+      try {
+        edit.focus()
+        await Promise.resolve()
+      } finally {
+        window.setTimeout = timer
+      }
+      if (!check) throw new Error("The edit did not schedule a focus check")
+      window.addEventListener("pointerup", check, { capture: true, once: true })
+    })
+    await clickAt(page, "Second paragraph.", "Second".length)
+    await release()
+    await page.keyboard.type(" short")
+    await expect.poll(() => source(page)).toBe(note.replace("Second", "Second short"))
+  })
+
   test("Enter straight after arrow keys splits at the caret, every time", async ({ page }) => {
     // Chromium can tell the editor about an arrow key's caret move only after
     // the next key, which once made Enter split where the caret had been

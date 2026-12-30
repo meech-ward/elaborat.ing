@@ -1108,9 +1108,12 @@ export class FluidEditor {
       handleDOMEvents: {
         focus: (view) => {
           this.keysSinceFocus = false;
-          // A click or a tap gives the focus: the caret it places is the one to keep.
-          const { clicked } = this;
+          // Firefox can return focus to the frame before pointerdown.
+          // Keep a caret placed by the press that gave focus or by one
+          // that arrived while the focus check was waiting.
+          const pressedAtFocus = this.clicked;
           beforeFocusCheck(() => {
+            const clicked = pressedAtFocus || this.clicked;
             if (clicked || this.keysSinceFocus) adoptDOMCaret(view, this.placed);
             // What a press selects is reported by a `selectionchange` that can
             // still be on its way: a drag that reaches into a table or a drawing,
