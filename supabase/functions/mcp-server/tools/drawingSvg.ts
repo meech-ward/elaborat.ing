@@ -478,10 +478,12 @@ export function drawingSvg(elements: Element[], maxChars = MAX_SVG_CHARS, { diag
     const mask = `<mask id="${id}" maskUnits="userSpaceOnUse" ${area}><rect ${area} fill="white"/>` +
       `<rect x="${fmt(x - 3)}" y="${fmt(y - 3)}" width="${fmt(right - x + 6)}" height="${fmt(bottom - y + 6)}" rx="4" fill="black"/></mask>`
     const masked = `${mask}<g mask="url(#${id})">${arrow.part}</g>`
-    size += masked.length - arrow.part.length
+    const words = drawElement({ ...label.placed, containerId: null }, types, diagram, images)!.part
+    size += masked.length - arrow.part.length + words.length - label.part.length
     if (size > maxChars) return { problem: 'too_big' }
     arrow.part = masked
-    label.part = drawElement({ ...label.placed, containerId: null }, types, diagram, images)!.part
+    label.part = words
   }
-  return { svg: svgAround([...parts, ...labels].map(item => item.part).join(''), bounds, background) }
+  const svg = svgAround([...parts, ...labels].map(item => item.part).join(''), bounds, background)
+  return svg.length > maxChars ? { problem: 'too_big' } : { svg }
 }

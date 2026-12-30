@@ -226,3 +226,14 @@ Deno.test('a hatched pen loop leaves the artwork underneath visible', () => {
   assertStringIncludes(svg, 'stroke="#ffe066"')
   assertFalse(svg.includes('fill="#ffe066"'))
 })
+
+Deno.test('drawing size counts the final label cutouts once', () => {
+  const elements = Array.from({length: 5}, (_, i) => [
+    { ...base, type: 'arrow', id: 'a' + i, y: i * 50, points: [[0, 0], [200, 0]] },
+    { ...base, type: 'text', containerId: 'a' + i, width: 40, height: 20, text: 'yes' },
+  ]).flat()
+  const options = { background: '#102030' }
+  const drawn = drawingSvg(elements, 100_000, options)
+  assert('svg' in drawn)
+  assert('svg' in drawingSvg(elements, drawn.svg.length, options))
+})
