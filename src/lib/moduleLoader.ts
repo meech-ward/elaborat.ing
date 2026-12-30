@@ -95,15 +95,14 @@ if (typeof window !== "undefined") {
     if (leaving && MODULE_NOT_LOADED.test(reason instanceof Error ? reason.message : String(reason))) event.preventDefault()
   })
   const stayed = () => {
+    if (!leaving) return
     leaving = false
+    for (const again of onReturn) again()
+    onReturn.clear()
   }
   window.addEventListener("pointerdown", stayed, true)
   window.addEventListener("keydown", stayed, true)
-  window.addEventListener("pageshow", () => {
-    stayed()
-    for (const again of onReturn) again()
-    onReturn.clear()
-  })
+  window.addEventListener("pageshow", stayed)
 }
 
 /** Whether the app answers within a few seconds, asked once for everyone who wants to know. */
