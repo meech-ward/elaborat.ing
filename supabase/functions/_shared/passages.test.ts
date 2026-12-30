@@ -76,6 +76,14 @@ describe("notes", () => {
     expect(extractPassages("only.mdx", "# {value}")).toEqual([])
   })
 
+  test("a leading byte order mark counts towards passage offsets", () => {
+    const note = "\ufeffIntro.\r\n\r\n## Budget 📈"
+    for (const path of ["plan.md", "plan.mdx"]) {
+      const passages = extractPassages(path, note)
+      expect(passages.map(({start, end}) => note.slice(start, end))).toEqual(["Intro.", "## Budget 📈"])
+    }
+  })
+
   test("frontmatter is dropped", () => {
     const yaml = "---\ntitle: Secret title\ntags: [a, b]\n---\n\nBody text.\n"
     expect(extractPassages("a.md", yaml)).toEqual([

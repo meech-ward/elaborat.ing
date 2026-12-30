@@ -54,9 +54,9 @@ export function extractPassages(path: string, source: string): Passage[] {
   if (/\.excalidraw(\.md)?$/i.test(path)) return drawingPassages(source)
   switch (/\.([^./]+)$/.exec(path)?.[1].toLowerCase()) {
     case "md":
-      return notePassages(markdown.parse(source))
+      return notePassages(markdown.parse(source), source)
     case "mdx":
-      return notePassages(parseMdx(source))
+      return notePassages(parseMdx(source), source)
     case "d2":
       return diagramPassages(source)
     default:
@@ -134,7 +134,7 @@ function parseMdx(source: string): Node {
 }
 
 /** A passage per heading section, split further where a section is too long. */
-function notePassages(tree: Node): Passage[] {
+function notePassages(tree: Node, source: string): Passage[] {
   const passages: Passage[] = []
   const headings: { depth: number; text: string }[] = []
   let units: Unit[] = []
@@ -165,6 +165,11 @@ function notePassages(tree: Node): Passage[] {
     }
   }
   endSection()
+  // Remark counts offsets after dropping the leading byte order mark.
+  if (source.startsWith("\ufeff")) for (const passage of passages) {
+    passage.start++
+    passage.end++
+  }
   return passages
 }
 
