@@ -1501,3 +1501,12 @@ test("a final heading keeps a literal hash followed by a space after typing and 
   const deleted = new Transform(longer.doc).delete(end - 1, end);
   expect((await edit(longer.text, deleted.steps.map((step) => step.toJSON()))).text).toBe(next.text);
 });
+
+test.each(["1.5 kg", "-5", "#tag", "+plus", "1)word"])("splitting before %s does not quote a non-marker", async (word) => {
+  const text = "Buy " + word + "\n";
+  const { doc } = await projectFluidSource(text, "mdx");
+  const state = EditorState.create({ doc, selection: TextSelection.create(doc, 4) });
+  let transaction: Transaction | undefined;
+  expect(splitBlock(state, (tr) => (transaction = tr))).toBe(true);
+  expect((await edit(text, transaction!.steps.map((step) => step.toJSON()))).text).toBe("Buy\n\n" + word + "\n");
+});
