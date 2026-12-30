@@ -79,7 +79,7 @@ export function FileHeader({
   const LiveUi = useModule(liveUi, live !== null).module;
   const [liveOpen, setLiveOpen] = useState<LiveOpen>(null);
   const liveProps = live && { note: live, saves: save !== null, open: liveOpen, setOpen: setLiveOpen };
-  const fileActions = [
+  const fileActions: MenuEntry[] = [
     ...actions,
     ...(showHistory ? [{ label: "Version history", onSelect: () => showHistory(path) }] : []),
     // The phone app draws this header itself, and has no place in it for the state.
@@ -89,6 +89,7 @@ export function FileHeader({
   const comments = useRef<HTMLDivElement>(null);
   const native = useNativeFileHeader({ path, active, view, save, actions: fileActions,
     comments: () => comments.current?.querySelector<HTMLButtonElement>("[data-comments-toggle]")?.click() });
+  const [openRows, setOpenRows] = useState<readonly MenuEntry[] | null>(null);
   const desktop = useDesktopFrame();
   const share = useCompactShare();
   if (native) return (
@@ -124,11 +125,22 @@ export function FileHeader({
     })),
     onValueChange: (next) => view.onChange(next as EditorView),
   };
+  // When the note becomes live some actions disappear and others arrive.
+  // Keep each row under the same finger until the menu closes. Always use
+  // current permissions and handlers, disabling any action that went away.
+  const hostedNote = showHistory && view?.names === "note";
+  const phoneActions = [...fileActions, ...(share ? [{ label: "Share file", onSelect: share }] : []), { label: "Full screen", onSelect: () => window.dispatchEvent(new Event("elaborating:toggle-focus:v1")) }];
+  const same = (row: MenuEntry) => (entry: MenuEntry) => (entry.id ?? entry.label) === (row.id ?? row.label);
+  const rows = openRows ? [
+    ...openRows.map((row) => phoneActions.find(same(row)) ?? { ...row, disabled: true, onSelect: () => {} }),
+    ...phoneActions.filter((entry) => !openRows.some(same(entry))),
+  ] : phoneActions;
   return (
     <PhoneHeader
       back={navigation}
       title={LiveUi && liveProps?.note.live.shown ? <LiveUi.PhoneTitle {...liveProps} /> : !fillsScreen && (
-        <div className="min-w-0 flex-1 text-center">
+        // Reserve the live title's height before its controls arrive.
+        <div className={hostedNote ? "flex min-h-11 min-w-0 flex-1 flex-col justify-center text-center" : "min-w-0 flex-1 text-center"}>
           <p className="truncate text-xs leading-tight font-medium" title={path}>{path.split("/").at(-1)}</p>
           <p role="status" className="truncate text-[11px] leading-tight text-muted-foreground">{status}</p>
         </div>
@@ -138,7 +150,8 @@ export function FileHeader({
       <CommentsToggle size="touch" />
       {import.meta.env.VITE_CHATGPT_PLAN && <AssistantToggle size="touch" />}
       <ActionMenu
-        entries={[...fileActions, ...(share ? [{ label: "Share file", onSelect: share }] : []), { label: "Full screen", onSelect: () => window.dispatchEvent(new Event("elaborating:toggle-focus:v1")) }]}
+        onOpenChange={(open) => setOpenRows(open && hostedNote ? phoneActions : null)}
+        entries={rows}
         choice={choice}
         status={fillsScreen ? status : undefined}
         // The phone header stays above the scrolling note. Keep viewport

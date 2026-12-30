@@ -1,7 +1,8 @@
 import { holdsText, journalKey, journalName, LiveJournal, type JournalName, type LiveDatabase, type Stored, type SyncMode } from "./journal"
 import { applyChanges } from "../../../shared/text-merge"
 import type { NewestText } from "@/features/project-storage/openText"
-import { placeKept, type Kept } from "./kept"
+import { keptPassages, placeKept, type Kept } from "./kept"
+import { passageKey, passagesLeft } from "./passages"
 import { LiveRemoteError, LiveSession, storedIn, storedShared, storedText, type LiveRemote } from "./session"
 
 export { journalKey, journalName, type JournalName } from "./journal"
@@ -171,10 +172,17 @@ const withKept = (content: string, kept: readonly Kept[]) =>
  * someone else changed the same words both are there, and a passage whose
  * place cannot be told any more stands at the end: no word is left out.
  */
-function allIn(stored: Stored, content: string): string {
-  const { changes, clashes } = typedIn(stored) ? storedIn(stored, content) : { changes: [], clashes: [] }
+function allIn(stored: Stored, content: string, waiting?: readonly Kept[]): string {
+  const merge = typedIn(stored) ? storedIn(stored, content) : null
+  const changes = merge?.changes ?? []
+  // A switch interrupted after keeping passages can leave the same words
+  // in this journal. The ordinary editor still offers them separately.
+  // Including them here would turn them into an edit on the next open.
+  const kept = waiting?.length ? new Set(waiting.map(passageKey)) : null
+  const include = (passage: Kept) => !kept?.has(passageKey(passage))
+  const clashes = kept && merge ? keptPassages(merge).filter(include) : merge?.clashes ?? []
   const both = [...changes, ...clashes.filter(({ mine }) => mine).map(({ to, mine, theirs }) => ({ from: to, to, insert: `${/\n/.test(mine + theirs) ? "\n" : " "}${mine}` }))]
-  return withKept(applyChanges(content, both.sort((a, b) => a.from - b.from || a.to - b.to)), keptIn(stored))
+  return withKept(applyChanges(content, both.sort((a, b) => a.from - b.from || a.to - b.to)), keptIn(stored).filter(include))
 }
 
 /** `shown`: what this page's open note says of itself, and `own` the journal it writes. */
@@ -201,7 +209,7 @@ export async function wholeTexts(db: LiveDatabase, scope: string, only?: string,
       for (const { key, stored } of tabs) {
         const typed = typedIn(stored),
           mine = key === own ? { ...stored, edits: [], batch: null } : stored,
-          next = allIn(mine, text)
+          next = allIn(mine, text, passages.get(fileId))
         const waits = keptIn(stored).length > 0 || (typed && isPrivate(stored))
         if (next !== text || (typed && key === own && stored.mode === "live")) unsaved = waits || unsaved === "private" ? "private" : "waiting"
         text = next
@@ -245,7 +253,7 @@ export async function handOver(db: LiveDatabase, scope: string, files: OrdinaryF
         if (!file || file.draft || file.unsynced || file.conflict) return
         const { savedContent, revision } = await files.read(file.path)
         if (savedContent === null) return
-        const content = allIn(stored, savedContent)
+        const content = allIn(stored, savedContent, passagesLeft(scope, name.fileId))
         if (content !== savedContent) await files.persistDrafts([{ path: file.path, content, baseRevision: revision }])
       }
       await journal.remove()
