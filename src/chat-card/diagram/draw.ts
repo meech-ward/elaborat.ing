@@ -5,13 +5,14 @@
  * own D2 code (compiler.ts, which runs D2's engine in the card's worker:
  * d2Engine.ts), merged with the canvas and layout record the app saved, as
  * the app does when it opens the diagram (projectDiagramArtifact), and drawn
- * as the server draws the canvas the app saves (parseDrawing, drawingSvg).
+ * as the server draws the canvas the app saves (parseDrawingScene, drawingSvg).
  * So it looks as it will once the app has drawn it. Nothing is saved.
  */
 import LZString from "lz-string"
 import { compileD2Diagram } from "@/features/structured/compiler"
 import { nativePathFor, projectDiagramArtifact } from "@/features/workbench/diagramArtifact"
-import { drawingSvg, MAX_SVG_CHARS, parseDrawing } from "../../../supabase/functions/mcp-server/tools/drawingSvg.ts"
+import { parseDrawingScene } from "../../../supabase/functions/_shared/drawing.ts"
+import { drawingSvg, MAX_SVG_CHARS } from "../../../supabase/functions/mcp-server/tools/drawingSvg.ts"
 import type { DiagramSource } from "../embedText"
 import { d2ErrorLines } from "@/features/structured/d2ErrorLines"
 import { LAYOUT_TIMEOUT, START_TIMEOUT } from "./d2Engine"
@@ -53,7 +54,8 @@ export async function drawDiagram(path: string, { source, canvas, layout, compre
     // A D2 diagnostic proves the engine ran. Probe only ambiguous plain-text failures.
     return (await compileD2Diagram(SURE)).ok ? { problem: "source", message } : { problem: "engine", message }
   }
-  const drawn = drawingSvg(parseDrawing(JSON.stringify({ elements: result.scene.elements })), MAX_SVG_CHARS, { diagram: true, images })
+  const scene = parseDrawingScene(JSON.stringify({ elements: result.scene.elements, appState: result.persistedScene?.appState }))
+  const drawn = drawingSvg(scene.elements, MAX_SVG_CHARS, { diagram: true, images, background: scene.background })
   if (!("svg" in drawn)) return { problem: "drawing", message: drawn.problem === "empty" ? "The diagram is empty." : "The diagram is too big to show here." }
   return { svg: drawn.svg }
 }

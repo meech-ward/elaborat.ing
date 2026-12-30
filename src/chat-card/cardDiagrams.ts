@@ -84,7 +84,7 @@ function draw(path: string, sent: DiagramSource, hasPicture: boolean): Promise<v
     }
     drawing = within(loadModule("diagram"), 30_000)
       .then((module) => {
-        if (module === NO_ANSWER) throw new Error("The diagram module took too long to load.")
+        if (module === NO_ANSWER) return { problem: "timeout", message: "The diagram module took too long to load." } satisfies NotDrawn
         return module.drawDiagram(path, sent)
       })
       .catch((error: unknown): Drawn => ({
@@ -96,6 +96,7 @@ function draw(path: string, sent: DiagramSource, hasPicture: boolean): Promise<v
         settled = new Map(settled).set(key, "svg" in drawn ? drawn.svg : null)
         for (const listener of listeners) listener()
         if ("problem" in drawn) tellNotDrawn(path, hasPicture, drawn)
+        else for (const tell of tellers) tell(path, "")
       })
     started.set(key, drawing)
   }

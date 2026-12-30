@@ -594,10 +594,12 @@ const staleDiagram = {
 
 test("a saved canvas keeps its own colours in a dark card", async ({ page }) => {
   const svg = SVG.replace("<rect ", '<rect class="canvas" ').replace('fill="none"', 'fill="#102030"')
+    .replace("</svg>", '<svg width="10" height="10"><rect width="10" height="10" fill="black"/></svg></svg>')
   const result = { ...staleDiagram, _meta: { "elaborat.ing/svg": { "flows/signup.d2": svg } } }
   const card = await openHost(page, { tools: true, theme: "dark", result })
   await expect(card.locator(".card-art svg .canvas")).toHaveAttribute("fill", "#102030")
-  await expect(card.locator(".card-art svg")).toHaveCSS("filter", "none")
+  await expect(card.locator(".card-art > svg")).toHaveCSS("filter", "none")
+  await expect(card.locator(".card-art svg svg")).toHaveCSS("filter", "none")
 })
 
 test("a diagram shows on the dotted canvas in dark mode, with a banner when its source changed since it was drawn", async ({ page }) => {
@@ -818,6 +820,14 @@ test("a new D2 diagram shown on its own is drawn in the card, on the dotted canv
   expect(await violations(page)).toEqual([])
 })
 
+test("redrawing a stale diagram keeps the saved canvas colour", async ({ page }) => {
+  const canvas = JSON.stringify({ ...JSON.parse(SAVED_DIAGRAM.canvas), appState: { viewBackgroundColor: "#102030" } })
+  const result = diagramShown("stale", { source: CHANGED_D2, canvas, layout: SAVED_DIAGRAM.layout }, { [SIGN_IN]: SVG })
+  const card = await openHost(page, { tools: true, theme: "dark", policy: "eval", result })
+  await expect(drawnText(card).filter({ hasText: "Audit log" })).toHaveCount(1, { timeout: 30_000 })
+  await expect(card.locator(".card-art .canvas")).toHaveAttribute("fill", "#102030")
+})
+
 test("a D2 diagram whose source changed is drawn from the new source, keeping the shape moved by hand", async ({ page }) => {
   test.setTimeout(60_000)
   // Since its canvas was saved, with Projects moved, the source gained a box and a line.
@@ -1006,6 +1016,33 @@ test("the same diagram can be shown again after a stalled engine startup", async
   await expect(card.getByText(NOT_DRAWN)).toBeVisible()
   await expect.poll(() => engines(page)).toBe(0)
   expect((await page.evaluate(() => navigator.locks.query())).held ?? []).toEqual([])
+  await send(page, "ui/notifications/tool-result", result)
+  await expect(drawnText(card)).toHaveText(SIGN_IN_LABELS, { timeout: 15_000 })
+  await expect.poll(async () => (await contexts(page)).at(-1)).toBe("")
+})
+
+test("a delayed diagram module can draw the same file on a later request", async ({ page }) => {
+  test.setTimeout(60_000)
+  await page.clock.install()
+  const card = await openHost(page, { tools: true, theme: "light", manual: true, policy: "eval", result: null })
+  await expect.poll(() => page.evaluate(() => (window as unknown as {ready?: boolean}).ready)).toBe(true)
+  let release!: () => void
+  const blocked = new Promise<void>(resolve => { release = resolve })
+  let waiting = false
+  await page.route(`${APP}/chat-card/diagram-*`, async route => {
+    waiting = true
+    await blocked
+    await route.fallback()
+  })
+  const result = noteShown({ [SIGN_IN]: SIGN_IN_D2 })
+  try {
+    await send(page, "ui/notifications/tool-result", result)
+    await expect.poll(() => waiting).toBe(true)
+    await page.clock.fastForward(35_000)
+    await expect(card.getByText(NOT_DRAWN)).toBeVisible()
+  } finally {
+    release()
+  }
   await send(page, "ui/notifications/tool-result", result)
   await expect(drawnText(card)).toHaveText(SIGN_IN_LABELS, { timeout: 15_000 })
 })
