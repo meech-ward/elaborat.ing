@@ -1606,6 +1606,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         return;
       }
       if (message.kind === "activity") {
+        if (message.insertDialog !== undefined) frameRef.current?.toggleAttribute("data-insert-dialog", message.insertDialog);
         onActivity?.(message.press);
         return;
       }

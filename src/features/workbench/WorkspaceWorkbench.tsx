@@ -122,7 +122,7 @@ const noSave = (): AgentSave | null => null;
  * or a comment, reply or edit being written in the comments panel.
  */
 function menuOrDialogOpen(): boolean {
-  const surfaces = document.querySelectorAll('[role="menu"], [role="dialog"], [role="alertdialog"], [data-comments-surface] textarea');
+  const surfaces = document.querySelectorAll('[role="menu"], .excalidraw .context-menu, iframe[data-insert-dialog], [role="dialog"], [role="alertdialog"], [data-comments-surface] textarea');
   return Array.from(surfaces).some((surface) =>
     !surface.closest('[aria-hidden="true"], [hidden], [inert]') && surface.getClientRects().length > 0 && getComputedStyle(surface).visibility === "visible"
   );

@@ -601,6 +601,12 @@ export function BlockPicker({ blockPositionAt, insertionPosition, openLine }: {
   const paths = useSyncExternalStore(subscribe, getPaths);
   const { session, revision, metadata } = useSyncExternalStore(subscribe, getAuthoringContext);
   const readOnly = useReadOnly();
+  // The panel cannot inspect a modal inside the note's isolated frame.
+  useEffect(() => {
+    if (!open || !session) return;
+    post({ kind: "activity", session, insertDialog: true });
+    return () => { post({ kind: "activity", session, insertDialog: false }); };
+  }, [open, session]);
   const stale = open && openedAt !== null && (openedAt.session !== session || openedAt.revision !== revision);
   const capturePosition = () => {
     returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : trigger.current;

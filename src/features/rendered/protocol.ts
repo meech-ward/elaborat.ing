@@ -903,6 +903,7 @@ export const childMessageSchema = z.discriminatedUnion("kind", [
   // or a tap, never a scroll, which puts away a panel open over the note.
   z.strictObject({
     kind: z.literal("activity"),
+    insertDialog: z.optional(z.boolean()),
     session: z.string().check(z.minLength(1)),
     press: z.optional(z.literal(true)),
   }),

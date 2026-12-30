@@ -522,3 +522,36 @@ test("an agent save to the current note brings it back from the narrow file list
   await expect(app.locator(".wb-body")).not.toHaveAttribute("inert")
   await expect(app.frameLocator('iframe[title="Isolated document preview"]').getByText("A later revision.")).toBeVisible()
 })
+
+for (const surface of ["Insert block", "drawing menu"] as const) {
+  test(`following a save leaves an open ${surface} in place`, async ({ page }) => {
+    const note = surface === "Insert block"
+    const path = note ? "notes/plan.mdx" : "notes/flow.excalidraw"
+    const { fake, id, app } = await followingPanel(page, { [path]: note ? PLAN : FLOW }, path)
+    const frame = app.frameLocator('iframe[title="Isolated document preview"]')
+    if (note) await app.getByRole("button", { name: "Rendered", exact: true }).click()
+    if (note) await frame.getByRole("button", { name: "+ Insert block" }).click()
+    else {
+      await expect(app.locator(".wb-native-view [aria-live]").first()).toContainText("2 elements")
+      const canvas = app.locator(".excalidraw canvas.interactive").first()
+      await expect(canvas).toBeVisible()
+      const box = (await canvas.boundingBox())!
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height - 105, { button: "right" })
+    }
+    const active = note ? frame.getByRole("dialog", { name: "Insert block" }) : app.locator(".excalidraw .context-menu")
+    await expect(active).toBeVisible()
+    await page.waitForTimeout(3_200)
+    const before = agentLooks(fake)
+    await agentSaves(fake, id, "next.md", "# Next\n")
+    await expect.poll(() => agentLooks(fake)).toBeGreaterThan(before)
+    await expect(app.getByRole("button", { name: "next.md", exact: true })).toBeVisible()
+    await quiet(fake)
+    await expect(active).toBeVisible()
+    await expect(app.getByRole("tab", { name: path })).toHaveAttribute("aria-selected", "true")
+    await page.keyboard.press("Escape")
+    await expect(active).toBeHidden()
+    await page.waitForTimeout(3_200)
+    await agentSaves(fake, id, "notes/last.md", "# Last\n")
+    await expect(app.getByRole("tab", { name: "notes/last.md" })).toHaveAttribute("aria-selected", "true")
+  })
+}
