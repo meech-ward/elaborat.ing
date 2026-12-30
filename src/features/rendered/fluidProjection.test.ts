@@ -1510,3 +1510,12 @@ test.each(["1.5 kg", "-5", "#tag", "+plus", "1)word"])("splitting before %s does
   expect(splitBlock(state, (tr) => (transaction = tr))).toBe(true);
   expect((await edit(text, transaction!.steps.map((step) => step.toJSON()))).text).toBe("Buy\n\n" + word + "\n");
 });
+
+test("formatting one of two identical addresses uses that address's own link syntax", async () => {
+  const text = "**www.example.com**\n\n[www.example.com](http://www.example.com)**/docs**\n";
+  const strong = fluidSchema.marks.strong.create();
+  expect((await edit(text, [new AddMarkStep(18, 33, strong).toJSON()])).text)
+    .toBe("**www.example.com**\n\n**[www.example.com](http://www.example.com)/docs**\n");
+  const punctuation = "See [www.example.com](http://www.example.com).\n\nSee www.example.com.\n\nMore text.\n";
+  await expect(edit(punctuation, [new AddMarkStep(42, 43, strong).toJSON()])).rejects.toThrow("Source projection differs");
+});
