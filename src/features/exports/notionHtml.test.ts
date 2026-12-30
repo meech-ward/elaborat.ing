@@ -310,3 +310,10 @@ test('invalid MDX stays visible with a diagnostic and never executes a partial p
   expect(result.diagnostics[0].kind).toBe('parse')
   expect(result.html).toContain('&lt;Unknown broken={')
 })
+
+test('captured status indicators and rating scales survive an unordered list', async () => {
+  const list = '<ul><li><span>●</span><span>●</span><span>○</span> Spice</li><li>● Online</li><li>○ Offline</li><li>◯ Later</li></ul>'
+  expect((await sanitizeNotionHtml(list)).html).toBe(list)
+  const statuses = '<ul><li><span>○</span> Offline</li><li><span>●</span> Online</li></ul>'
+  expect((await sanitizeNotionHtml(statuses)).html).toBe(statuses)
+})

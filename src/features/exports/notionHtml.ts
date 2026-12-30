@@ -67,7 +67,7 @@ type HtmlNode = {
 
 // A captured list can include a text bullet originally drawn by its component.
 // The static HTML and DOCX both supply their own bullet for each unordered item.
-function removeSnapshotBullet(item: HtmlNode): void {
+function removeSnapshotBullet(item: HtmlNode, hasRatings: boolean): void {
   if (item.parentNode?.nodeName.toLowerCase() !== 'ul') return
   let current: HtmlNode | null = item
   while (current) {
@@ -76,7 +76,10 @@ function removeSnapshotBullet(item: HtmlNode): void {
     if (!first) return
     if (first.nodeType === 3) {
       const text = first.nodeValue ?? ''
-      const marker = /^\s*[•◦○◯●](?:\s+|$)/u.exec(text)
+      // Inline circles can be statuses. A separate hollow bullet before a
+      // label is decorative unless it belongs to a row of rating symbols.
+      const marker = /^\s*[•◦](?:\s+|$)/u.exec(text)
+        ?? (!hasRatings && current !== item ? /^\s*○\s*$/u.exec(text) : null)
       if (marker && item.textContent?.trim() !== marker[0].trim()) first.nodeValue = text.slice(marker[0].length)
       return
     }
@@ -327,7 +330,7 @@ class Converter {
       if (snapshot) return '<span>[Component preview could not be converted]</span>'
       return `<pre><code>${escape(value)}</code></pre>`
     }
-    const visit = async (item: HtmlNode): Promise<string> => {
+    const visit = async (item: HtmlNode, hasRatings = false): Promise<string> => {
       abort(this.options.signal)
       if (item.nodeType === 3) return escape(item.nodeValue ?? '')
       if (item.nodeType !== 1) return ''
@@ -372,9 +375,10 @@ class Converter {
         }
         return this.asset(node ?? {type: 'html'}, 'image', src, alt, attr('title'))
       }
-      if (snapshot && tag === 'li') removeSnapshotBullet(item)
+      if (snapshot && tag === 'li') removeSnapshotBullet(item, hasRatings)
+      const ratings = snapshot && tag === 'ul' && /[●◯]|○\s*○/u.test(item.textContent ?? '')
       const parts: string[] = []
-      for (let i = 0; i < item.childNodes.length; i++) {const child = item.childNodes.item(i); if (child) parts.push(await visit(child))}
+      for (let i = 0; i < item.childNodes.length; i++) {const child = item.childNodes.item(i); if (child) parts.push(await visit(child, ratings))}
       const body = parts.join('')
       if (tag === 'a') return this.link(attr('href') ?? '', body, attr('title'), node)
       if (tag === 'b') tag = 'strong'
