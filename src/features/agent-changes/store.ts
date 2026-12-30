@@ -1,3 +1,5 @@
+import type { CommentTarget } from "../comments/controller"
+import { RemoteError } from "../project-storage/remote"
 import type { AgentChangesRemote } from "./remote"
 
 /** A change to open the view at: the file's server id and the version saved. */
@@ -31,6 +33,19 @@ export class ProjectAgentChanges {
     readonly remote: AgentChangesRemote,
     readonly projectId: string,
   ) {}
+
+  /** A shape thread links to the canvas, which is deliberately omitted
+   * from the list. Verify that exact agent save before showing the link. */
+  async linkedCanvas(focus: AgentChangesFocus, target: CommentTarget | null): Promise<string | null> {
+    if (!target?.elements || focus.fileId !== target.elements.fileId || !/\.d2$/i.test(target.path)) return null
+    try {
+      const change = await this.remote.contents(this.projectId, focus.fileId, focus.version, true)
+      return change.file_id === focus.fileId && change.version === focus.version ? target.path : null
+    } catch (error) {
+      if (error instanceof RemoteError && error.kind === "invalid") return null
+      throw error
+    }
+  }
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener)

@@ -111,6 +111,8 @@ export function AgentChangesView({
   const [results, setResults] = useState<ReadonlyMap<string, { text: string; done: boolean }>>(new Map())
   const [attempt, setAttempt] = useState(0)
   const [diffs, setDiffs] = useState<ReadonlyMap<string, Diff>>(new Map())
+  const controller = comments?.controller
+  const [canvas, setCanvas] = useState<string | null>(null)
   const [focusMissing, setFocusMissing] = useState(false)
   const scrolled = useRef(false)
 
@@ -162,13 +164,15 @@ export function AgentChangesView({
             gap = oldest
           } else missing = true
         }
+        const diagram = missing && focus ? await store.linkedCanvas(focus, controller?.getState().target ?? null) : null
         // Revert's state needs this device's copies.
         await listing
         if (!active) return
         const first = all[0]
         const seen = page.seen
         setLoaded({ changes: all, seen, more, gap })
-        setFocusMissing(missing)
+        setFocusMissing(missing && !diagram)
+        setCanvas(diagram)
         // The newest change starts open, and so does the one a link opened; their diffs load.
         const open = all.filter((change, index) => (index === 0 && change.version > seen) || (!missing && keyOf(change) === focusKey))
         setExpanded(new Set(open.map(keyOf)))
@@ -188,7 +192,7 @@ export function AgentChangesView({
     return () => {
       active = false
     }
-  }, [attempt, focus, focusKey, loadDiff, refreshFiles, store])
+  }, [attempt, controller, focus, focusKey, loadDiff, refreshFiles, store])
 
   // The change a link opened comes into view and takes the keyboard.
   useEffect(() => {
@@ -464,6 +468,12 @@ export function AgentChangesView({
     const listClass = cn("m-0 flex list-none flex-col p-0", touch ? "gap-2.5" : "gap-2")
     content = (
       <>
+        {canvas && focus && (
+          <div data-change-key={focusKey} className="rounded-md border p-3 text-sm">
+            <p className="m-0 font-medium">{canvas} · Canvas changed in version {focus.version}</p>
+            <Button variant="inline" size="inline" onClick={() => open(canvas)}>Open current diagram</Button>
+          </div>
+        )}
         {focusMissing && <Banner tone="info">That version is not an agent change.</Banner>}
         {fresh.length > 0 ? (
           <section aria-label="New since you last looked" className="flex flex-col gap-2">
@@ -475,8 +485,8 @@ export function AgentChangesView({
         ) : (
           <EmptyState
             icon={<Bot />}
-            title={loaded.changes.length === 0 && !loaded.more ? "No agent changes yet" : "Nothing new"}
-            description={
+            title={canvas ? "Nothing new in the file list" : loaded.changes.length === 0 && !loaded.more ? "No agent changes yet" : "Nothing new"}
+            description={canvas ? "Canvas changes are shown with their diagram." :
               loaded.changes.length === 0 && !loaded.more
                 ? "When an agent saves a file in this project, it shows here."
                 : "No agent has saved a file here since you last looked."
