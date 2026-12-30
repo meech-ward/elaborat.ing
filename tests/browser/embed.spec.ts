@@ -508,3 +508,29 @@ test("the panel follows the next note after a diagram finishes loading", async (
   }
   await expect(app.getByRole("tab", { name: "notes/next.md" })).toHaveAttribute("aria-selected", "true", { timeout: 15_000 })
 })
+
+test("a drawing followed before the canvas loads still paints the saved shapes", async ({ page }) => {
+  let release!: () => void
+  const loaded = new Promise<void>((resolve) => { release = resolve })
+  await page.route("**/assets/prod-*.js", async (route) => {
+    await loaded
+    await route.continue()
+  })
+  const { fake, id, app } = await followingPanel(page, { "notes/plan.md": PLAN }, "notes/plan.md")
+  const saves = saveCalls(fake)
+  await agentSaves(fake, id, "notes/flow.excalidraw", FLOW)
+  await expect(app.getByLabel("Loading drawing canvas")).toBeVisible({ timeout: 15_000 })
+  // Wait for the panel to accept the saved scene while the native canvas is still loading.
+  await expect(app.locator(".wb-native-view [aria-live]").first()).toContainText("2 elements", { timeout: 20_000 })
+  release()
+  const canvas = app.locator(".excalidraw canvas").first()
+  await expect(canvas).toBeVisible()
+  await expect.poll(() => canvas.evaluate((element: HTMLCanvasElement) => {
+    const { data } = element.getContext("2d")!.getImageData(0, 0, element.width, element.height)
+    for (let at = 0; at < data.length; at += 4) {
+      if (data[at] === 224 && data[at + 1] === 49 && data[at + 2] === 49) return true
+    }
+    return false
+  })).toBe(true)
+  expect(saveCalls(fake)).toBe(saves)
+})
