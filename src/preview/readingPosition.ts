@@ -64,8 +64,19 @@ export function mapReadingAnchor(anchor: ReadingAnchor, doc: PMNode): number {
           context = Infinity;
           return false;
         }
-        const score = Number(Boolean(before && parent?.maybeChild(index - 1)?.eq(before))) +
+        let score = Number(Boolean(before && parent?.maybeChild(index - 1)?.eq(before))) +
           Number(Boolean(after && parent?.maybeChild(index + 1)?.eq(after)));
+        // A paragraph alone in a list item has no siblings of its own.
+        // Its neighbouring items can still identify which copy survived.
+        if (repeated && !before && !after && parent?.childCount === 1) {
+          const from = anchor.doc.resolve(position), to = doc.resolve(at);
+          if (from.depth && to.depth && from.parent.type === to.parent.type) {
+            for (const side of [-1, 1]) {
+              const neighbour = from.node(-1).maybeChild(from.index(-1) + side);
+              if (neighbour && to.node(-1).maybeChild(to.index(-1) + side)?.eq(neighbour)) score++;
+            }
+          }
+        }
         // If this occurrence was edited, another equal paragraph elsewhere
         // must not steal its selection or reading position. Repeated blocks
         // need surviving context unless the ordinary map already reaches it.

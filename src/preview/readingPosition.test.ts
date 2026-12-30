@@ -138,3 +138,12 @@ test('a changed title keeps its caret in the replacement block', () => {
   expect(after.resolve(caret).parent).toBe(after.firstChild!);
   expect(caret).toBe('Updated plan'.length + 1);
 });
+
+test('repeated paragraphs use the neighbouring list items when both ends of a note change', () => {
+  const items = fluidSchema.node('bullet_list', null, ['Pending', 'Milk', 'Pending', 'Bread'].map(label =>
+    fluidSchema.node('list_item', null, paragraph(label))));
+  const before = note(paragraph('Old introduction'), items, paragraph('Old ending'));
+  const after = note(paragraph('A longer introduction about the groceries'), items, paragraph('Done'));
+  const at = positionOf(before, 'Pending') + 2;
+  expect(mapReadingAnchor(readingAnchor(before, at), after)).toBe(positionOf(after, 'Pending') + 2);
+});
