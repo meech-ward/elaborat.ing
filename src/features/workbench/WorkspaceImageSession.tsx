@@ -1,4 +1,5 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import type { OperationSession } from "./operationSession"
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Banner } from '@/features/design-system'
 import { LazyImageView } from '../images/LazyImages'
 import { ImageConflictBanner } from './ImageConflictBanner'
@@ -8,17 +9,33 @@ import type { WorkspaceFileRef, WorkspaceStore } from './workspaceStore'
 import type { ConflictChoice, ConflictResolution } from '../project-storage/sync'
 
 /** Image bytes are durable already. A standalone draft can be saved here too. */
-export function WorkspaceImageSession({ path, file, client, active, navigation, readOnly, onResolveConflict, refreshList, onState }: {
+export function WorkspaceImageSession({ path, file, client, active, navigation, readOnly, onResolveConflict, refreshList, onState, onOperationSession }: {
   path: string; file?: WorkspaceFileRef; client: WorkspaceStore; active: boolean; navigation?: ReactNode; readOnly: string | null;
   onResolveConflict?: (choice: ConflictChoice) => Promise<ConflictResolution | void>; refreshList: () => Promise<void>;
+  onOperationSession?: (path: string, session: OperationSession | null) => void;
   onState: (path: string, dirty: boolean, notice: string | null) => void;
 }) {
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   useEffect(() => { onState(path, Boolean(file?.draft), notice) }, [path, file?.draft, notice, onState])
   const conflict = file ? documentConflict([file], path) : null
+  const frozen = useRef(false)
+  const inFlight = useRef(false)
+  useLayoutEffect(() => {
+    onOperationSession?.(path, {
+      storedImage: true,
+      state: () => ({
+        dirty: Boolean(file?.draft), pending: false, saving: inFlight.current,
+        reconciled: Boolean(file?.revision && file.asset && !file.conflict),
+      }),
+      freeze: () => { frozen.current = true },
+      release: () => { frozen.current = false },
+    })
+    return () => onOperationSession?.(path, null)
+  }, [path, file, onOperationSession])
   const save = async () => {
-    if (saving || readOnly || !client.saveImages) return
+    if (frozen.current || inFlight.current || readOnly || !client.saveImages) return
+    inFlight.current = true
     setSaving(true); setNotice(null)
     try {
       const paths = [path], seen = new Set<string>()
@@ -32,7 +49,7 @@ export function WorkspaceImageSession({ path, file, client, active, navigation, 
       await client.saveImages([...seen])
       await refreshList()
     } catch (error) { setNotice(`Image save failed: ${error instanceof Error ? error.message : String(error)}`) }
-    finally { setSaving(false) }
+    finally { inFlight.current = false; setSaving(false) }
   }
   return <div className="flex h-full min-h-0 flex-col">
     <FileHeader path={path} active={active} navigation={navigation} fillsScreen

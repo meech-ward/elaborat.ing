@@ -222,3 +222,40 @@ test("PNG images remain real bytes in ZIP and folder plans, including drafts", a
   const draftZip = zipProject(filesToDownload(snapshots, true), [])
   expect(unzipFiles(draftZip, new Set(["assets/photo.png", "assets/new.png"])).get("assets/new.png")).toEqual(png)
 })
+
+test("ZIP names without a flag agree between listing and extraction", () => {
+  const zip = zipSync({"日本/": new Uint8Array(), "日本/Café.md": encode("first"), "CafX.md": encode("second")})
+  const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength)
+  let entry = view.getUint32(zip.length - 6, true)
+  for (let i = 0; i < 3; i++) {
+    view.setUint16(entry + 8, 0, true)
+    if (i === 2) zip[entry + 46 + 3] = 0x82 // é in the original ZIP code page
+    entry += 46 + view.getUint16(entry + 28, true) + view.getUint16(entry + 30, true)
+  }
+  expect(zipEntries(zip).map(file => file.path)).toEqual(["日本", "日本/Café.md", "Café.md"])
+  expect(unzipFiles(zip, new Set(["日本/Café.md", "Café.md"]))).toEqual(new Map([
+    ["日本/Café.md", encode("first")], ["Café.md", encode("second")],
+  ]))
+  const flagged = zipSync({"CafÃ©.md": encode("literal")})
+  expect(zipEntries(flagged)[0].path).toBe("CafÃ©.md")
+})
+
+test("only a matching Unicode path field supplies the archive name", () => {
+  const extra = new Uint8Array([1, 0, 0, 0, 0, ...encode("日本.md")])
+  new DataView(extra.buffer).setUint32(1, 0xa148fada, true) // CRC-32 of plain.md
+  const make = () => zipSync({"plain.md": [encode("hello"), {extra: {0x7075: extra}}]})
+  expect(unzipFiles(make(), new Set(["日本.md"])).get("日本.md")).toEqual(encode("hello"))
+  extra[1] ^= 1
+  expect(zipEntries(make())[0].path).toBe("plain.md")
+})
+
+test("a legacy name and a UTF-8 name can share an intermediate key", () => {
+  const zip = zipSync({"X.md": encode("theta"), "é.md": encode("accent")})
+  const directory = new DataView(zip.buffer, zip.byteOffset, zip.byteLength).getUint32(zip.length - 6, true)
+  zip[30] = zip[directory + 46] = 0xe9 // Θ in CP437, read as é before decoding.
+  const paths = zipEntries(zip).map(item => item.path)
+  expect(paths).toEqual(["Θ.md", "é.md"])
+  expect(unzipFiles(zip, new Set(paths))).toEqual(new Map([
+    ["Θ.md", encode("theta")], ["é.md", encode("accent")],
+  ]))
+})

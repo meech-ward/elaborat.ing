@@ -317,8 +317,11 @@ export function DiagramView({
     return () => onOperationSession?.(path, null);
   }, [onOperationSession, path, persistDraft, locked]);
 
-  // Load: read the generated files, compile the source, and merge.
+  // Reconnecting replaces the store, not the open document. Only a new
+  // opening (including showSaved) should compile the original source again.
+  const loaded = useRef<typeof opened | null>(null);
   useEffect(() => {
+    if (loaded.current === opened) return;
     let alive = true;
     void (async () => {
       try {
@@ -352,6 +355,7 @@ export function DiagramView({
         generatedAtOpen.current = result.ok && result.scene !== result.persistedScene && !result.conflicts.length;
         setSavingAtOpen(generatedAtOpen.current);
         if (!result.ok) setMode("source");
+        loaded.current = opened;
         setBootError(null);
       } catch (error) {
         if (alive) setBootError(message(error));

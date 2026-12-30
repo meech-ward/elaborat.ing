@@ -260,6 +260,7 @@ export function DrawingView({
       setSourceError(null);
       return;
     }
+    fromCanvas.current = null;
     const { parsed, error } = tryParse(text, path);
     setSourceError(error);
     if (!parsed) return;
@@ -270,6 +271,7 @@ export function DrawingView({
   const adopt = useCallback((content: string, revision: string): DrawingScene | null => {
     const { parsed, error } = tryParse(content, path);
     setOriginal(parsed);
+    fromCanvas.current = parsed ? content : null;
     if (parsed) setScene(parsed.scene);
     setSourceError(error);
     if (!parsed) setMode("source");
