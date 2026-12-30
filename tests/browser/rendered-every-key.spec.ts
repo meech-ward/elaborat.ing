@@ -73,6 +73,63 @@ test.describe("in a note", () => {
     await expect.poll(() => source(page)).toBe(`Top\n\n${callout}\n\nEnd!\n`)
   })
 
+  for (const [body,word,offset] of [["Read **this**", "Read", 4], ["**Read** this", "this", 1]] as const) {
+    test(`a callout separator stays on either side of a break in ${body}`, async ({ page }) => {
+      const note = `<Alert title="Note">${body}</Alert>\n\nEnd\n`
+      await load(page, note, "mdx", "End")
+      const field = frameOf(page).getByText(word, { exact: true })
+      await field.click()
+      await field.evaluate((el, offset) => window.getSelection()?.collapse(el.firstChild!, offset), offset)
+      await press(page, "Enter")
+      await clickAt(page, "End", 1)
+      await press(page, "End")
+      await page.keyboard.type("!")
+      await pause(page)
+      await expect.poll(() => source(page)).toBe(note.replace("End", "End!"))
+    })
+  }
+
+  test("a new space before a break inside bold does not turn its marks into text", async ({ page }) => {
+    const note = '<Alert title="Note">Read **this**</Alert>\n\nEnd\n'
+    await load(page, note, "mdx", "End")
+    const field = frameOf(page).locator('strong [data-authoring-value="this"]')
+    await field.click()
+    await field.evaluate(el => window.getSelection()?.collapse(el.firstChild!, 4))
+    await press(page, "Space")
+    await press(page, "Enter")
+    await clickAt(page, "End", 1)
+    await pause(page)
+    await expect.poll(() => source(page)).toBe(note)
+    await expect(frameOf(page).locator("strong", { hasText: "this" })).toBeVisible()
+  })
+
+  test("a space typed between a checkbox and its label is content", async ({ page }) => {
+    const checkbox = '<input type="checkbox" />'
+    await show(page, TABLE.replace("one", checkbox + "Done"))
+    const label = cells(page).first().getByText("Done", { exact: true })
+    await label.click()
+    await label.evaluate(el => window.getSelection()?.collapse(el.firstChild!, 0))
+    await press(page, "Space")
+    await inCell(page, 1)
+    await pause(page)
+    await expect.poll(() => source(page)).toContain(checkbox + " Done")
+  })
+
+  test("the space after correcting a pending shortcut survives the next word", async ({ page }) => {
+    await show(page, `Top\n\n${TABLE}\n\nEnd\n`)
+    await inCell(page, 0)
+    await page.evaluate(() => { window.transactionGate = { enabled: true, everything: true, held: [] } })
+    await page.keyboard.type(" **red**")
+    await pause(page)
+    await press(page, "Backspace", 2)
+    await press(page, "Space")
+    await releaseTransactions(page)
+    await pause(page)
+    await page.keyboard.type("wine")
+    await pause(page)
+    await expect(cells(page).first()).toHaveText("one **red wine")
+  })
+
   for (const delay of [0, 60]) {
     test(`names and addresses with underscores are typed as they are, a key every ${delay} ms`, async ({ page }) => {
       for (const [typed, written] of [

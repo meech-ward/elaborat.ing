@@ -388,8 +388,12 @@ export function selectionOf(element: HTMLElement): Pick<DraftValue, 'start' | 'e
 
 /** A component's text without the line breaks typed at its ends: its tag there closes on the text's own line, or the text would not be the component's. */
 function withoutOuterBreaks(text: string, was: string): string {
-  const start = /^\s*\n/.test(was) ? text : text.replace(/^(?:[ \t]*\r?\n)+/, '');
-  return /\n\s*$/.test(was) ? start : start.replace(/(?:\r?\n[ \t]*)+$/, '');
+  // Keep existing word separators on either side of the added breaks.
+  // New padding inside **marks** would prevent Markdown closing them.
+  const start = /^\s*\n/.test(was) ? text : text.replace(/^[ \t]*(?:\r?\n[ \t]*)+/, spaces =>
+    spaces.replace(/\r?\n/g, '').slice(0, /^[ \t]*/.exec(was)![0].length));
+  return /\n\s*$/.test(was) ? start : start.replace(/(?:[ \t]*\r?\n)+[ \t]*$/, spaces =>
+    spaces.replace(/\r?\n/g, '').slice(0, /[ \t]*$/.exec(was)![0].length));
 }
 
 /** The number typed in a number's field, or null while it is not one yet. */
@@ -406,16 +410,24 @@ export function typedNumber(text: string): number | null {
 export function writtenText(element: HTMLElement, text = element.textContent ?? ''): string {
   const cell = element.hasAttribute('data-authoring-cell') && element.closest('td,th');
   if (!cell) return element.dataset.authoringExpected === undefined ? text : withoutOuterBreaks(text, element.dataset.authoringValue ?? '');
-  // A checkbox or empty anchor next to a word has no text of its own.
-  // Whitespace already in the field is part of the cell in that case.
+  // While correcting a shortcut this one field stands for the entire cell.
+  if (cellCorrection(element)) return text.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, '');
+  // A checkbox or empty anchor still occupies a place beside the words.
+  // Empty editing fields, including fragments hidden by a correction, do not.
+  const hasNeighbour = (side: 'previousSibling' | 'nextSibling') => {
+    for (let part: Node | null = element; part && part !== cell; part = part.parentNode) {
+      for (let other = part[side]; other; other = other[side]) {
+        if (other instanceof HTMLElement && other.hidden) continue;
+        if (other instanceof Element && !other.hasAttribute('data-authoring-cell')) return true;
+        if (other.nodeType !== Node.COMMENT_NODE && other.textContent?.trim()) return true;
+      }
+    }
+    return false;
+  };
+  // A sanitized HTML anchor can be absent from the DOM altogether.
   const original = element.dataset.authoringValue ?? '';
-  const beside = document.createRange();
-  beside.selectNodeContents(cell);
-  beside.setEndBefore(element);
-  const first = !/^[ \t]/.test(original) && !beside.toString().trim();
-  beside.selectNodeContents(cell);
-  beside.setStartAfter(element);
-  const last = !/[ \t]$/.test(original) && !beside.toString().trim();
+  const first = !/^[ \t]/.test(original) && !hasNeighbour('previousSibling');
+  const last = !/[ \t]$/.test(original) && !hasNeighbour('nextSibling');
   return text.replace(first ? /^[ \t\r\n]+/ : '', '').replace(last ? /[ \t\r\n]+$/ : '', '');
 }
 
