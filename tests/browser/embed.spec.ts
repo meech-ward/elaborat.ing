@@ -508,3 +508,17 @@ test("the panel follows the next note after a diagram finishes loading", async (
   }
   await expect(app.getByRole("tab", { name: "notes/next.md" })).toHaveAttribute("aria-selected", "true", { timeout: 15_000 })
 })
+
+test("an agent save to the current note brings it back from the narrow file list", async ({ page }) => {
+  const path = "notes/plan.md"
+  const { fake, id, app } = await followingPanel(page, { [path]: PLAN }, path)
+  await app.getByRole("button", { name: "Rendered", exact: true }).click()
+  await page.setViewportSize({ width: 390, height: 844 })
+  const back = app.getByRole("button", { name: "Back to files and projects" })
+  await back.click()
+  await expect(app.locator(".wb-body")).toHaveAttribute("inert", "")
+  await page.waitForTimeout(3_200)
+  await agentSaves(fake, id, path, PLAN + "\nA later revision.\n")
+  await expect(app.locator(".wb-body")).not.toHaveAttribute("inert")
+  await expect(app.frameLocator('iframe[title="Isolated document preview"]').getByText("A later revision.")).toBeVisible()
+})

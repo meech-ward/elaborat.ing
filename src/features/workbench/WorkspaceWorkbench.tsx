@@ -1020,7 +1020,7 @@ export function WorkspaceWorkbench({
     const listed = files.find((file) => file.path === save.path);
     if (!listed?.server || listed.server.version < save.version) return;
     const active = stateRef.current.active;
-    if (save.path === active || creating !== null || commentDraft || menuOrDialogOpen()) {
+    if ((save.path === active && !compactFiles) || creating !== null || commentDraft || menuOrDialogOpen()) {
       current.done = true;
       return;
     }
@@ -1037,6 +1037,7 @@ export function WorkspaceWorkbench({
     interacted.current = true;
     // Synchronize the agent's saves (an outside store) with the tabs, and on a phone show the file.
     setCompactFiles(false);
+    if (save.path === active) return;
     if (stateRef.current.tabs.some((tab) => tab.path === save.path)) {
       dispatch({ type: "request", sequence: ++sequence.current });
       dispatch({ type: "select", path: save.path });
@@ -1045,7 +1046,7 @@ export function WorkspaceWorkbench({
     }
     // A file with edits kept on this device, or a conflict to resolve, opens as it is.
     void openPath(save.path, false, kindForPath(save.path) !== "diagram" && !listed.draft && !listed.conflict);
-  }, [agentSave, commentDraft, creating, files, followAttempt, openPath]);
+  }, [agentSave, commentDraft, compactFiles, creating, files, followAttempt, openPath]);
   useEffect(() => {
     function key(event: KeyboardEvent) {
       if (!(event.ctrlKey || event.metaKey)) return;
