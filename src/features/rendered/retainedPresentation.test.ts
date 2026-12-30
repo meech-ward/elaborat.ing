@@ -1,5 +1,5 @@
 import {describe, expect, test} from 'bun:test';
-import {canRetainPreparingPresentation,canRetainSavedBuiltinPresentation,matchesApprovedPresentation,matchesPresentationScope} from './retainedPresentation';
+import {canRetainPreparingPresentation,canRetainSavedBuiltinPresentation,matchesApprovedPresentation,matchesPresentationScope,takePendingFocus} from './retainedPresentation';
 
 const before = '# Note\n\n<Counter initial={1} />\n';
 const after = `${before}\nA saved paragraph.\n`;
@@ -56,5 +56,17 @@ test('module preparation retention requires exact current source and its availab
   ]) {
     expect(canRetainPreparingPresentation(exposed,different,'approved:1')).toBe(false);
     expect(matchesPresentationScope(exposed,different)).toBe(false);
+  }
+});
+
+test('a caret requested by an edit survives preparation but is not replayed on tab return', () => {
+  for (const undone of [false, true]) {
+    const place = {revision: 3, offset: 15, undone};
+    const pending = {current: place};
+    expect(takePendingFocus(pending, 2, false)).toBeNull();
+    expect(takePendingFocus(pending, 3, true)).toEqual(place);
+    expect(takePendingFocus(pending, 3, false)).toEqual(place);
+    expect(takePendingFocus(pending, 3, true)).toBeNull();
+    expect(takePendingFocus(pending, 3, false)).toBeNull();
   }
 });

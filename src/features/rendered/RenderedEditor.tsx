@@ -121,7 +121,7 @@ import { appendedFrom, type WriteIn } from '../document/writeIn';
 import { REFUSAL, refusalNotice } from './refusal';
 import { DocumentEmbedController } from './documentEmbedController';
 import type { DocumentEmbedHost } from './documentEmbeds';
-import { canRetainPreparingPresentation, canRetainSavedBuiltinPresentation, matchesApprovedPresentation, matchesPresentationScope, type PresentationScope } from './retainedPresentation';
+import { canRetainPreparingPresentation, canRetainSavedBuiltinPresentation, matchesApprovedPresentation, matchesPresentationScope, takePendingFocus, type PendingFocus, type PresentationScope } from './retainedPresentation';
 
 export type RenderedEditorProps = {
   document: DocumentSnapshot;
@@ -758,9 +758,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   );
   const errorId = useId();
   /** Where the caret goes in the note's next revision; `undone`: undo or redo made that, and a drawing or table there can be selected instead. */
-  const pendingFocus = useRef<{ revision: number; offset: number; undone?: boolean } | null>(
-    null,
-  );
+  const pendingFocus = useRef<PendingFocus | null>(null);
   // The note the last undo or redo from the frame made, until the app renders it.
   const stepped = useRef<{ revision: number; text: string } | null>(null);
   const hasExposed = exposed !== null;
@@ -859,7 +857,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         if (cancelled) return;
         try {
           if (generation !== epoch.current) return;
-          const place = pendingFocus.current?.revision === document.revision ? pendingFocus.current : null;
+          const place = takePendingFocus(pendingFocus, document.revision, provisional);
           const focus = place?.offset;
           const position = !place || place.undone ? null : fluidPositionForSourceOffset(projection, place.offset);
           const next: Exposed = {
