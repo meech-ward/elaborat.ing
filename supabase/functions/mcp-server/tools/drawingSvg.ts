@@ -281,7 +281,7 @@ function textSvg(element: Element, width: number, height: number, onArrow: boole
 }
 
 /** One element's SVG in its own coordinates, and its box there. */
-function elementSvg(element: Element, types: Map<unknown, unknown>, diagram: boolean, images:Record<string,RasterImage>): { body: string; box: [number, number, number, number] } | null {
+function elementSvg(element: Element, types: Map<unknown, unknown>, diagram: boolean, images:Record<string,RasterImage>): { body: string; box: Box; extent?: Box } | null {
   const width = Math.abs(num(element.width))
   const height = Math.abs(num(element.height))
   const box: [number, number, number, number] = [0, 0, width, height]
@@ -331,7 +331,23 @@ function elementSvg(element: Element, types: Map<unknown, unknown>, diagram: boo
       else if (element.roundness) body = generator.curve(pts, options)
       else body = loop && options.fill ? generator.polygon(pts, options) : generator.linearPath(pts, options)
       const heads = element.type === 'arrow' ? [...arrowhead(element, body, pts, 'start', options), ...arrowhead(element, body, pts, 'end', options)] : []
-      return { body: [body, ...heads].map((drawable) => drawableSvg(drawable)).join(''), box: lineBox }
+      // A Bézier curve stays inside its control polygon. Include the
+      // generated paths and both heads without moving the rotation pivot.
+      const paths = [body, ...heads]
+      const extent: Box = [...lineBox]
+      for (const path of paths) for (const set of path.sets) for (const op of set.ops) {
+        for (let i = 0; i < op.data.length; i += 2) {
+          const x = op.data[i], y = op.data[i + 1]
+          extent[0] = Math.min(extent[0], x)
+          extent[1] = Math.min(extent[1], y)
+          extent[2] = Math.max(extent[2], x)
+          extent[3] = Math.max(extent[3], y)
+        }
+      }
+      // Keep the element's original box when the ordinary margin covers the ink.
+      const margin = PADDING - num(element.strokeWidth, 2) / 2
+      const fits = !element.angle && extent.every((value, index) => Math.abs(value - lineBox[index]) <= margin)
+      return { body: paths.map((drawable) => drawableSvg(drawable)).join(''), box: lineBox, extent: fits ? undefined : extent }
     }
     case 'freedraw': {
       const pts = points(element)
@@ -389,8 +405,8 @@ export function drawElement(element: Element, types: Map<unknown, unknown>, diag
   const x = num(element.x)
   const y = num(element.y)
   const angle = num(element.angle)
-  const [bx1, by1, bx2, by2] = drawn.box
-  const center: Point = [(bx1 + bx2) / 2, (by1 + by2) / 2]
+  const [bx1, by1, bx2, by2] = drawn.extent ?? drawn.box
+  const center: Point = [(drawn.box[0] + drawn.box[2]) / 2, (drawn.box[1] + drawn.box[3]) / 2]
   const box: Box = [Infinity, Infinity, -Infinity, -Infinity]
   for (const corner of [[bx1, by1], [bx2, by1], [bx2, by2], [bx1, by2]] as Point[]) {
     const [cx, cy] = rotate(corner, center, angle)

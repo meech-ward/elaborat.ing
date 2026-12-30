@@ -196,3 +196,12 @@ Deno.test('the pen fills only closed loops with their saved background', () => {
   assertFalse(loop([20, 0], '#ffe066').includes('#ffe066'))
   assertFalse(loop([0, 0], 'transparent').includes('fill="transparent"'))
 })
+
+Deno.test('a bend and a bar end fit inside the picture even beyond their vertices', () => {
+  const arrow = { ...base, type: 'arrow', roughness: 0, points: [[0, 0], [0, 200], [300, 200]], roundness: { type: 2 } }
+  const bounds = (svg: string) => svg.match(/viewBox="([^"]+)"/)![1].split(' ').map(Number)
+  const [x] = bounds(svgOf({elements: [arrow]}))
+  assert(x < -22)
+  const [, y, , height] = bounds(svgOf({elements: [{...arrow, points: [[0, 0], [200, 0]], endArrowhead: 'bar'}]}))
+  assert(y < -15 && y + height > 15)
+})
