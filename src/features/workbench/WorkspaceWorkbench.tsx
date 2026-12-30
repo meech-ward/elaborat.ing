@@ -1002,24 +1002,35 @@ export function WorkspaceWorkbench({
   }, [follow, markUsed]);
   // The latest save, when it was first seen, and whether it was dealt with.
   const following = useRef<{ save: AgentSave; at: number; done: boolean } | null>(null);
+  const [followAttempt, retryFollow] = useReducer((attempt: number) => attempt + 1, 0);
   const commentDraft = commentsUi.request !== null || commentsUi.attaching !== null;
   useEffect(() => {
     if (agentSave && following.current?.save !== agentSave) following.current = { save: agentSave, at: performance.now(), done: false };
     const current = following.current;
     if (!current || current.done) return;
-    const { save } = current;
-    const listed = files.find((file) => file.path === save.path);
-    if (!listed?.server || listed.server.version < save.version) {
-      // Not here yet: the file list has it once sync brings it, unless that takes too long.
-      if (performance.now() - current.at > FOLLOW_WITHIN_MS) current.done = true;
+    const { save, at } = current;
+    const now = performance.now();
+    if (now - at > FOLLOW_WITHIN_MS || usedAt.current >= at || now - usedAt.current < FOLLOW_QUIET_MS) {
+      current.done = true;
       return;
     }
-    current.done = true;
+    const listed = files.find((file) => file.path === save.path);
+    if (!listed?.server || listed.server.version < save.version) return;
     const active = stateRef.current.active;
-    if (save.path === active || performance.now() - usedAt.current < FOLLOW_QUIET_MS) return;
+    if (save.path === active || creating !== null || commentDraft || menuOrDialogOpen()) {
+      current.done = true;
+      return;
+    }
     const open = active === null ? null : leaveSessions.current.get(active)?.state();
-    if (open?.dirty || open?.pending || stateRef.current.tabs.some((tab) => tab.path === active && tab.dirty)) return;
-    if (creating !== null || commentDraft || menuOrDialogOpen()) return;
+    const busy = open?.dirty || open?.pending || open?.saving || stateRef.current.tabs.some((tab) => tab.path === active && tab.dirty);
+    // A diagram generates and saves its canvas on first open. It can settle
+    // without another file-list notification. Only the latest save can wait.
+    if (active && kindForPath(active) === "diagram" && (!open || busy || !open.reconciled)) {
+      const timer = setTimeout(retryFollow, 200);
+      return () => clearTimeout(timer);
+    }
+    current.done = true;
+    if (busy) return;
     interacted.current = true;
     // Synchronize the agent's saves (an outside store) with the tabs, and on a phone show the file.
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -1032,7 +1043,7 @@ export function WorkspaceWorkbench({
     }
     // A file with edits kept on this device, or a conflict to resolve, opens as it is.
     void openPath(save.path, false, kindForPath(save.path) !== "diagram" && !listed.draft && !listed.conflict);
-  }, [agentSave, commentDraft, creating, files, openPath]);
+  }, [agentSave, commentDraft, creating, files, followAttempt, openPath]);
   useEffect(() => {
     function key(event: KeyboardEvent) {
       if (!(event.ctrlKey || event.metaKey)) return;

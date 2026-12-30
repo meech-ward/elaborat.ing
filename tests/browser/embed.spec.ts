@@ -484,3 +484,27 @@ test("opened on its own, /embed goes to the same page on the site, without the p
   await page.goto(new URL(`embed/projects/${id}#pass=${"a".repeat(64)}`, APP_URL).href)
   await expect(page).toHaveURL(new URL(`projects/${id}`, APP_URL).href)
 })
+
+test("the panel follows the next note after a diagram finishes loading", async ({ page }) => {
+  const { fake, id, app } = await followingPanel(page, { "notes/plan.md": PLAN }, "notes/plan.md")
+  let release!: () => void
+  const blocked = new Promise<void>(resolve => { release = resolve })
+  let loading = false
+  await page.context().route(/\/assets\/d2-[^/]+\.wasm$/, async route => {
+    loading = true
+    await blocked
+    await route.continue()
+  })
+  await agentSaves(fake, id, "notes/map.d2", "a -> b\n")
+  try {
+    await expect.poll(() => loading).toBe(true)
+    const looks = agentLooks(fake)
+    await agentSaves(fake, id, "notes/next.md", "# Next\n")
+    await expect.poll(() => agentLooks(fake)).toBeGreaterThan(looks)
+    await expect(app.getByRole("button", { name: "notes/next.md", exact: true })).toBeVisible()
+    await expect(app.getByRole("tab", { name: "notes/map.d2" })).toHaveAttribute("aria-selected", "true")
+  } finally {
+    release()
+  }
+  await expect(app.getByRole("tab", { name: "notes/next.md" })).toHaveAttribute("aria-selected", "true", { timeout: 15_000 })
+})
