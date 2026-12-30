@@ -248,9 +248,12 @@ async function edit(page: Page) {
   await expect(card.locator("[data-fluid-object] table")).toHaveCount(1)
   await editor.locator("em", { hasText: "soon" }).dblclick()
   await page.keyboard.type("today")
-  await editor.locator("li").nth(1).click()
-  await page.keyboard.press("End")
+  const item = editor.locator("li").nth(1)
+  await item.click()
+  // On macOS End scrolls the host page, moving the card under the pointer.
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowRight" : "End")
   await page.keyboard.type(" and more")
+  await expect(item).toContainText("second item and more")
   await expect(card.getByRole("button", { name: "Save" })).toBeEnabled()
 }
 
