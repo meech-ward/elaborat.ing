@@ -45,7 +45,8 @@ export function readingAnchor(doc: PMNode, position: number): ReadingAnchor {
  * then the mapped position when identical paragraphs occur more than once.
  */
 export function mapReadingAnchor(anchor: ReadingAnchor, doc: PMNode): number {
-  const mapped = mapThroughDoc(anchor.doc, doc)(anchor.position);
+  const map = mapThroughDoc(anchor.doc, doc);
+  const mapped = map(anchor.position);
   let match: number | null = null;
   let context = -1;
   if (anchor.block) {
@@ -58,7 +59,7 @@ export function mapReadingAnchor(anchor: ReadingAnchor, doc: PMNode): number {
     doc.descendants((candidate, at, parent, index) => {
       if (candidate.eq(node)) {
         const next = at + anchor.position - position;
-        if (next === mapped) {
+        if (next === mapped && map(position) === at && map(position + node.nodeSize) === at + node.nodeSize) {
           match = next;
           context = Infinity;
           return false;

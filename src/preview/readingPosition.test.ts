@@ -108,3 +108,11 @@ test('a new paragraph below the caret does not send it to a repeated group', () 
   const caret = group[0].nodeSize + 3;
   expect(mapReadingAnchor(readingAnchor(before, caret), after)).toBe(caret);
 });
+
+test('matching the new introduction by coincidence does not move a selection', () => {
+  const body = ['Left', 'Ready', 'Right', 'End of the long report'].map(paragraph);
+  const before = note(paragraph('Old'), ...body, paragraph('End'));
+  const after = note(paragraph('Ready'), ...body, paragraph('Done'));
+  const at = positionOf(before, 'Ready');
+  expect(mapRenderedSelection(before, after, { anchor: at, head: at + 5 })).toEqual({ anchor: at + 2, head: at + 7 });
+});

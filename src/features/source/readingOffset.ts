@@ -3,7 +3,8 @@ import { mapSelection, mapThroughText } from "../document/writeIn"
 /** Retain an unchanged reading line even when one save edits both ends of a note. */
 export function mapReadingOffset(before: string, after: string, offset: number): number {
   if (before === after) return offset
-  const mapped = mapThroughText(before, after)(offset)
+  const map = mapThroughText(before, after)
+  const mapped = map(offset)
   const start = offset === 0 ? 0 : before.lastIndexOf("\n", offset - 1) + 1
   const end = before.indexOf("\n", offset)
   const stop = end < 0 ? before.length : end
@@ -27,7 +28,7 @@ export function mapReadingOffset(before: string, after: string, offset: number):
   const wholeLine = (source: string, at: number) => (at === 0 || source[at - 1] === "\n") &&
     (at + line.length === source.length || source[at + line.length] === "\n")
   const mappedStart = mapped - (offset - start)
-  if (mappedStart >= 0 && wholeLine(after, mappedStart) && after.startsWith(line, mappedStart)) return mapped
+  if (mappedStart >= 0 && map(start) === mappedStart && map(stop) === mappedStart + line.length && wholeLine(after, mappedStart) && after.startsWith(line, mappedStart)) return mapped
   let repeated = false
   for (let at = before.indexOf(line); at >= 0; at = before.indexOf(line, at + 1)) {
     if (at !== start && wholeLine(before, at)) { repeated = true; break }

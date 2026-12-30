@@ -72,3 +72,10 @@ test("selection between blank lines survives editing the first of two repeated s
   const before = "Same\n\nNext\n\nSame\n\nNext"
   expect(mapSourceSelection(before, "SameX" + before.slice(4), { anchor: 5, head: 17 })).toEqual({ anchor: 6, head: 18 })
 })
+
+test("a changed introduction matching a selected line cannot steal it", () => {
+  const before = "Old\n\nLeft\n\nReady\n\nRight\n\nEnd of the long report\n\nEnd"
+  const after = before.replace("Old", "Ready").replace(/End$/, "Done")
+  const at = before.indexOf("Ready")
+  expect(mapSourceSelection(before, after, { anchor: at, head: at + 5 })).toEqual({ anchor: at + 2, head: at + 7 })
+})
