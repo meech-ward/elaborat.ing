@@ -26,6 +26,8 @@ export function mapReadingOffset(before: string, after: string, offset: number):
   const suffix = before.slice(stop, stop + 128)
   const wholeLine = (source: string, at: number) => (at === 0 || source[at - 1] === "\n") &&
     (at + line.length === source.length || source[at + line.length] === "\n")
+  const mappedStart = mapped - (offset - start)
+  if (mappedStart >= 0 && wholeLine(after, mappedStart) && after.startsWith(line, mappedStart)) return mapped
   let repeated = false
   for (let at = before.indexOf(line); at >= 0; at = before.indexOf(line, at + 1)) {
     if (at !== start && wholeLine(before, at)) { repeated = true; break }

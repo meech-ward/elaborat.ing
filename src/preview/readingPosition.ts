@@ -58,6 +58,11 @@ export function mapReadingAnchor(anchor: ReadingAnchor, doc: PMNode): number {
     doc.descendants((candidate, at, parent, index) => {
       if (candidate.eq(node)) {
         const next = at + anchor.position - position;
+        if (next === mapped) {
+          match = next;
+          context = Infinity;
+          return false;
+        }
         const score = Number(Boolean(before && parent?.maybeChild(index - 1)?.eq(before))) +
           Number(Boolean(after && parent?.maybeChild(index + 1)?.eq(after)));
         // If this occurrence was edited, another equal paragraph elsewhere

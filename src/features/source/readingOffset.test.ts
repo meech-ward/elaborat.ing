@@ -60,3 +60,15 @@ test("the caret stays on a blank separator when a new line is inserted above it"
   const next = after.indexOf("\n\n") + 1
   expect(mapSourceSelection(before, after, { anchor: at, head: at })).toEqual({ anchor: next, head: next })
 })
+
+test("identical long lists keep a caret on the day whose preceding item changed", () => {
+  const list = "- [ ] Start\n- [ ] Finish\n" + "remaining tasks ".repeat(12) + "\n"
+  const before = "Today\n" + list + "Tomorrow\n" + list
+  const at = before.indexOf("Finish") + 2
+  expect(mapReadingOffset(before, before.replace("[ ]", "[x]"), at)).toBe(at)
+})
+
+test("selection between blank lines survives editing the first of two repeated sections", () => {
+  const before = "Same\n\nNext\n\nSame\n\nNext"
+  expect(mapSourceSelection(before, "SameX" + before.slice(4), { anchor: 5, head: 17 })).toEqual({ anchor: 6, head: 18 })
+})

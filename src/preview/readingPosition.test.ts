@@ -100,3 +100,11 @@ test('a rendered selection excludes text added at its start', () => {
   const { anchor, head } = mapRenderedSelection(before, after, { anchor: 5, head: 10 });
   expect(after.textBetween(anchor, head)).toBe('notes');
 });
+
+test('a new paragraph below the caret does not send it to a repeated group', () => {
+  const group = [paragraph('Review'), paragraph('Ready'), paragraph('Next')];
+  const before = note(...group, paragraph('Later'), ...group);
+  const after = note(group[0], group[1], paragraph('Done'), group[2], paragraph('Later'), ...group);
+  const caret = group[0].nodeSize + 3;
+  expect(mapReadingAnchor(readingAnchor(before, caret), after)).toBe(caret);
+});
