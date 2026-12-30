@@ -634,3 +634,25 @@ test("a secondary press on commented source leaves its thread closed", async ({ 
   await highlight.click()
   await expect(panel(page)).toBeVisible()
 })
+
+for (const view of ["Source", "Rendered"] as const) {
+  test(`loading comments leaves ongoing typing in ${view}`, async ({ page }) => {
+    const gate = Promise.withResolvers<void>()
+    await page.route(/\/assets\/CommentsSurfaceView-[\w-]+\.js$/, async route => {
+      await gate.promise
+      await route.continue()
+    })
+    await seeded(page, { threads: false, view })
+    const line = view === "Source" ? sourceLines(page).getByText("Create a project.") : frameOf(page).getByText("How a customer moves")
+    await line.click()
+    await press(page, "End")
+    await page.keyboard.press("ControlOrMeta+Alt+m")
+    await expect(page.getByRole("progressbar", { name: "Loading comments" })).toBeVisible()
+    await page.keyboard.type("still")
+    gate.resolve()
+    await expect(panel(page)).toBeVisible()
+    await page.waitForTimeout(200)
+    await page.keyboard.type("typing")
+    await expect(view === "Source" ? sourceLines(page) : frameOf(page).locator(".ProseMirror")).toContainText("stilltyping")
+  })
+}

@@ -1702,6 +1702,8 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         return;
       }
       if (message.kind === "fluid-pending") {
+        // Edits inside the isolated frame cannot bubble to the page.
+        if (message.pending) frameRef.current?.dispatchEvent(new Event("input", { bubbles: true }));
         onPendingChange?.(message.pending);
         return;
       }
