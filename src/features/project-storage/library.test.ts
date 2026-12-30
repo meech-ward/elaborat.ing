@@ -522,8 +522,10 @@ test("leaving after a lost answer, a sign-in refusal or a new draft", async () =
   await here.open(id)
   await expect(here.leave(id)).rejects.toThrow("Sign in again")
   await expect(here.leave(id)).rejects.toThrow("needs a connection")
-  await expect(here.leave(id)).rejects.toThrow("kept the project")
+  await expect(here.leave(id)).rejects.toThrow(/kept the project.*restore editing access/)
+  await here.refresh()
   expect(await here.leaveProblem(id)).toContain("new.md")
+  await expect(here.leave(id)).rejects.toThrow("restore editing access")
 })
 
 test("leaving cannot discard an owner's copy or a member's unsynced folder", async () => {

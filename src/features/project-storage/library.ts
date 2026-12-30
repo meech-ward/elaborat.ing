@@ -477,6 +477,7 @@ export class ProjectLibrary {
     if (paths.length === 0 && project.pendingTitle === null && !project.pending) return null
     const title = project.pendingTitle ?? project.title
     const what = paths.length > 0 ? paths.join(", ") : project.pendingTitle !== null ? "its new title" : "a pending save"
+    if (project.syncError === "access-lost") return `This device is keeping changes to ${title} (${what}). Ask the owner to restore editing access so you can sync them.`
     return `Not left: ${title} has changes on this device that have not synced (${what}). Sync them first, so nothing is lost.`
   }
 
@@ -502,7 +503,7 @@ export class ProjectLibrary {
     await this.sync.forget(projectId, async (tx) => {
       // A save in another tab may have arrived while the server answered.
       const changed = await this.checkLeave(tx, projectId)
-      if (changed) throw new Error("This device kept the project because it changed while leaving. Copy your changes before removing it.")
+      if (changed) throw new Error("This device kept the project because it changed while leaving. Ask the owner to restore editing access so you can sync those changes.")
     })
     this.put(projectId, null)
     await this.load()
