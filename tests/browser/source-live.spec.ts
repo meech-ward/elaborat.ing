@@ -388,6 +388,43 @@ test.describe("the code editor's own tools", () => {
     expect(await settled(page)).toMatch(/^Above\.\n\n# Plan\n\n<[A-Z]\w+/)
   })
 
+  test("a plain paste reaches the note before the next edit can cancel it", async ({ page }) => {
+    await open(page, "code", "# Plan\n\nThird paragraph.\n\n\n")
+    await place(page, "Third paragraph.\n\n")
+    const written = await page.evaluate(() => {
+      const clipboardData = new DataTransfer()
+      clipboardData.setData("text/plain", "Moved about.")
+      const event = new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true })
+      Object.defineProperty(event, "clipboardData", { value: clipboardData })
+      document.activeElement!.dispatchEvent(event)
+      // The other writer can move the line as soon as this paste returns.
+      const text = window.liveSource.text()
+      window.liveSource.before("Third", "Second. ")
+      return text
+    })
+    expect(written).toBe("# Plan\n\nThird paragraph.\n\nMoved about.\n")
+    await arrives(page, "Second.")
+    expect(await settled(page)).toBe("# Plan\n\nSecond. Third paragraph.\n\nMoved about.\n")
+    await history(page, "code", "undo")
+    expect(await settled(page)).toBe("# Plan\n\nSecond. Third paragraph.\n\n\n")
+  })
+
+  test("Enter inside a word never repeats the ending already on the right", async ({ page }) => {
+    await open(page, "code", "# Plan\n\nPastelwood\n\n.\n")
+    await live(page, note => note.before(".\n", "wood"))
+    await arrives(page, "wood.")
+    await place(page, "Pastelwood\n\n")
+    await page.keyboard.type("Pas")
+    await page.keyboard.press("Control+Space")
+    const chosen = page.locator(".suggest-widget.visible .monaco-list-row.focused")
+    await expect(chosen).toHaveAttribute("aria-label", /^Pastelwood\b/)
+    await page.keyboard.type("tel")
+    await expect(chosen).toHaveAttribute("aria-label", /^Pastelwood\b/)
+    await page.keyboard.press("Enter")
+    expect(await settled(page)).toBe("# Plan\n\nPastelwood\n\nPastel\nwood.\n")
+    expect(await marked(page)).toContain("Pastel\n|wood.")
+  })
+
   test("a list of the note's own words, which opens by itself, holds nobody up", async ({ page }) => {
     await open(page, "code", "# Plan\n\nparagraph parasol\n\n\n\nEnd\n")
     await place(page, "parasol\n\n")

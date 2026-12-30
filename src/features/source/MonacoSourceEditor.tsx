@@ -90,7 +90,8 @@ type SuggestController = monaco.editor.IEditorContribution & {
     onDidSuggest: monaco.IEvent<{ completionModel: { items: readonly { completion: monaco.languages.CompletionItem }[] } }>;
     onDidCancel: monaco.IEvent<{ retrigger: boolean }>;
   };
-  widget: { value: { getFocusedItem(): { item: { completion: { label: string | { label: string } } } } | undefined; selectNext(): boolean } };
+  widget: { value: { getFocusedItem(): { item: { completion: monaco.languages.CompletionItem } } | undefined; selectNext(): boolean } };
+  cancelSuggestWidget(): void;
 };
 const suggestions = (editor: monaco.editor.IStandaloneCodeEditor) => editor.getContribution<SuggestController>("editor.contrib.suggestController");
 
@@ -228,6 +229,10 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
       // Explicit formatting only: never format on type, paste, or save.
       formatOnType: false,
       formatOnPaste: false,
+      // Monaco's optional paste providers wait on the clipboard and cancel
+      // on any model change. A shared edit can arrive during that wait.
+      // Keep ordinary paste synchronous in the shared editor.
+      pasteAs: { enabled: !live.current.historyOwner },
       // This is prose: curly quotes and other look-alike letters are
       // ordinary text here, not boxed as suspicious. Invisible characters
       // still show.
@@ -613,6 +618,21 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
         usedRef.current.text = true;
       }),
     );
+    // Monaco's smart Enter compares only the text before the caret. In
+    // "pastel|wood", completing "pastelwood" would insert "wood" twice.
+    // Dismiss that completion before the editor handles Enter normally.
+    const keepEnding = (event: KeyboardEvent) => {
+      if (event.key !== "Enter" || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      const controller = suggestions(editor);
+      if (!controller?.model.state) return;
+      const item = controller.widget.value.getFocusedItem()?.item.completion;
+      if (item?.kind !== monaco.languages.CompletionItemKind.Text) return;
+      const at = editor.getPosition();
+      const word = at && model.getWordAtPosition(at);
+      if (at && word && at.column < word.endColumn && word.word === item.insertText) controller.cancelSuggestWidget();
+    };
+    container.addEventListener("keydown", keepEnding, true);
+    disposables.push({ dispose: () => container.removeEventListener("keydown", keepEnding, true) });
     const scrolled = () => {
       usedRef.current.scroll = true;
     };
