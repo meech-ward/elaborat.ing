@@ -49,8 +49,8 @@ export function typedDestination(typed: string): { href: string; text: string } 
  * The whole link at a position. One Markdown link can show as several anchors
  * around bold or italic text. Null where only part of it could be changed,
  * which would split it in two: a label with inline code, a line break or a
- * picture in it. Code holds no link mark here, so code right beside a link
- * counts as in it.
+ * picture in it. Adjacent links to the same destination can share a mark,
+ * so keep the same guard when the code carries that mark.
  */
 export function linkRange(doc: Node, at: number): LinkRange | null {
   const pos = doc.resolve(at)
@@ -64,7 +64,7 @@ export function linkRange(doc: Node, at: number): LinkRange | null {
   while (parts[first - 1]?.linked) first--
   while (parts[last + 1]?.linked) last++
   const inside = parts.slice(first, last + 1)
-  if (inside.some(({ node }) => !node.isText)) return null
+  if (inside.some(({ node }) => !node.isText || fluidSchema.marks.code.isInSet(node.marks))) return null
   for (const [beside, beyond] of [[parts[first - 1], parts[first - 2]], [parts[last + 1], parts[last + 2]]]) {
     if (beside?.node.marks.some((other) => other.type === fluidSchema.marks.code)) return null
     if (beside && !beside.node.isText && beyond?.linked) return null

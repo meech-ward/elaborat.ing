@@ -23,7 +23,7 @@ import {
   wrapInList,
 } from "prosemirror-schema-list";
 import { awaitsText, emptyListBackspace, keepingEmptyParagraphs, quoteStartEnter } from "./fluidCommands";
-import { changeTo } from "./nearestForm";
+import { changeTo, formatCode } from "./nearestForm";
 import { baseKeymap, setBlockType, splitBlock, toggleMark } from "prosemirror-commands";
 
 const guard = "export const preserved = 7;\n\n{/* keep  this comment */}\n\n";
@@ -266,6 +266,19 @@ for (const format of ["md", "mdx"] as const) {
         expect(next.projection.doc.textContent).toBe(mark === "code" ? projection.doc.textContent.replace("\n", " ") : projection.doc.textContent);
         expect((await projectFluidSource(next.text, format)).doc.eq(next.projection.doc)).toBe(true);
       });
+
+  test(`confirming Code on linked bold text leaves the caret inside it, in ${format}`, async () => {
+    const text = "[**plan**](draft.md)";
+    const projection = await projectFluidSource(text, format);
+    const state = EditorState.create({ doc: projection.doc, selection: TextSelection.create(projection.doc, 1, 5) });
+    let tr!: Transaction;
+    toggleMark(fluidSchema.marks.code)(state, (made) => { tr = made; });
+    formatCode(tr, tr.steps);
+    const next = await prepareFluidTransaction({ text, format, revision: 0 }, projection, tr.steps.map((step) => step.toJSON()));
+    expect(next.text).toBe("`plan`");
+    expect(changeTo(tr.doc, next.projection.doc).mapping.map(3)).toBe(3);
+    expect(tr.doc.eq(next.projection.doc)).toBe(true);
+  });
 
   test(`a line break in a link's text leaves one link, in ${format}`, async () => {
     const text = "See [**one** two](https://a.com) x\n";

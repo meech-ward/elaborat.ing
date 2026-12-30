@@ -36,6 +36,11 @@ describe("the text of a copy", () => {
     expect(await copy("One\n\nTwo words", "mdx", 6, 9)).toBe("Two");
   });
 
+  test("a different link around code separates two links to the same file", async () => {
+    const note = "[left](a.md)[`middle`](b.md)[right](a.md)\n\nNext";
+    expect(await copy(note)).toBe(note);
+  });
+
   test("a picture among words is its Markdown", async () => {
     expect(await copy("See ![a cat](images/cat.png) here")).toBe("See ![a cat](images/cat.png) here");
   });

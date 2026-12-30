@@ -28,6 +28,8 @@ test("a link that goes on past what could be changed here is not found: code, a 
   const code = paragraph(schema.text("the ", [mark]), schema.text("code", [schema.marks.code.create()]), schema.text(" page", [mark]))
   expect(linkRange(code, 2)).toBeNull()
   expect(linkRange(code, 11)).toBeNull()
+  const linkedCode = paragraph(schema.text("code", [mark, schema.marks.code.create()]), schema.text("next", [mark]))
+  expect(linkRange(linkedCode, 7)).toBeNull()
   const broken = paragraph(schema.text("two", [mark]), schema.node("hard_break"), schema.text("lines", [mark]))
   expect(linkRange(broken, 2)).toBeNull()
   expect(linkRange(broken, 6)).toBeNull()

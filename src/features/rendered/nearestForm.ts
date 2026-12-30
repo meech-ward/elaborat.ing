@@ -1,5 +1,5 @@
 import { Fragment, Slice, type Mark, type MarkType, type Node as PMNode } from "prosemirror-model";
-import { Mapping, ReplaceStep, StepMap, Transform, type Step } from "prosemirror-transform";
+import { AddMarkStep, Mapping, ReplaceStep, StepMap, Transform, type Step } from "prosemirror-transform";
 import { fluidSchema } from "./fluidSchema";
 
 /**
@@ -12,6 +12,25 @@ import { fluidSchema } from "./fluidSchema";
  * (`changeTo`), and redoes on it the edits it made since (`rebaseSteps`).
  * The app and the frame both use this module.
  */
+
+/**
+ * Markdown can wrap existing code in a link or emphasis. Applying Code
+ * replaces formatting on text only. Make that change in the editor as
+ * well as the writer, so confirmation never replaces newly formatted text.
+ */
+export function formatCode(tr: Transform, steps: readonly Step[]) {
+  for (const step of steps) {
+    if (!(step instanceof AddMarkStep) || step.mark.type !== fluidSchema.marks.code) continue;
+    tr.doc.nodesBetween(step.from, step.to, (node, pos) => {
+      if (!node.isInline) return;
+      for (const mark of node.marks) {
+        if (node.isText ? mark.type !== fluidSchema.marks.code : mark.type === fluidSchema.marks.code)
+          tr.removeMark(Math.max(pos, step.from), Math.min(pos + node.nodeSize, step.to), mark);
+      }
+    });
+  }
+  return tr.doc;
+}
 
 /** Formatting whose delimiters cannot have a space or tab just inside them. */
 const DELIMITED: readonly MarkType[] = [

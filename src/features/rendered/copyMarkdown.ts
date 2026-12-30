@@ -45,9 +45,8 @@ export function copiedMarkdown(content: Fragment, format: DocumentFormat, source
       const runs = nodes[i].marks
         .filter((mark) => mark.type !== code && !mark.isInSet(within))
         .map((mark) => {
-          // Code has no formatting of its own, so what is around it goes on through it.
           let end = i + 1;
-          for (let at = end; at < nodes.length && (mark.isInSet(nodes[at].marks) || code.isInSet(nodes[at].marks)); at++) if (mark.isInSet(nodes[at].marks)) end = at + 1;
+          while (end < nodes.length && mark.isInSet(nodes[end].marks)) end++;
           return { mark, end };
         });
       if (!runs.length) {

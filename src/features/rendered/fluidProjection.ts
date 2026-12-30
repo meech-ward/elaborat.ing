@@ -29,7 +29,7 @@ import { gapOffset, lastGap } from "./blocks";
 import { decodedBoundaries } from "./decodedBoundaries";
 import { fluidSchema } from "./fluidSchema";
 import { codeFenceOpener, typedComponent } from "./fluidCommands";
-import { changeTo, heldBreaks, markdownForm, openingSpaces, rebaseSteps, sameMarkdownForm } from "./nearestForm";
+import { changeTo, formatCode, heldBreaks, markdownForm, openingSpaces, rebaseSteps, sameMarkdownForm } from "./nearestForm";
 import { prepareComponentEnvironment, type ComponentEnvironment } from '../document/componentModules';
 import { COMPONENT_CATALOG } from '../document/componentCatalog';
 export interface FluidIsland {
@@ -2853,23 +2853,7 @@ export async function prepareFluidTransaction(
     for (let next = index + 1; next < index + count && result.doc; next++) result = queue[next].apply(result.doc);
     if (result.failed || !result.doc)
       throw new Error(result.failed ?? "Invalid projection step");
-    // Markdown can wrap code in a link or emphasis. Applying Code to
-    // ordinary text still replaces its formatting, but the command must
-    // leave inline objects (and the links around them) alone.
-    let formattedDoc = result.doc;
-    for (let i = index; format && i < index + count; i++) {
-      const mark = queue[i];
-      if (!(mark instanceof AddMarkStep) || mark.mark.type !== fluidSchema.marks.code) continue;
-      const text = new Transform(formattedDoc);
-      formattedDoc.nodesBetween(mark.from, mark.to, (node, pos) => {
-        if (!node.isText) return;
-        for (const other of node.marks) {
-          if (other.type !== fluidSchema.marks.code)
-            text.removeMark(Math.max(pos, mark.from), Math.min(pos + node.nodeSize, mark.to), other);
-        }
-      });
-      formattedDoc = text.doc;
-    }
+    const formattedDoc = format ? formatCode(new Transform(result.doc), queue.slice(index, index + count)) : result.doc;
     const heading = protectedHeadingPatch(candidate, result.doc);
     // A task box patch touches only the box, so an item holding an island can be ticked too.
     const task = heading ? null : taskBoxPatch(candidate, result.doc, from);

@@ -61,7 +61,7 @@ import { opensFormatting } from "../features/document/formattingMarks";
 import { textBeside } from "./blankClick";
 import { shownIn } from "./copyHtml";
 import { copiedText } from "../features/rendered/copyMarkdown";
-import { changeTo, openingSpaces, rebaseSteps, textBefore } from "../features/rendered/nearestForm";
+import { changeTo, formatCode, openingSpaces, rebaseSteps, textBefore } from "../features/rendered/nearestForm";
 import type { DocumentFormat } from "../features/document";
 import type {
   RenderAckMessage,
@@ -1208,6 +1208,7 @@ export class FluidEditor {
       this.view.updateState(this.view.state);
       return;
     }
+    if (tr.steps.length) formatCode(tr, [tr.steps.at(-1)!]);
     if (tr.getMeta("uiEvent") === "cut" && this.removeSelected(this.view.state, (removes) => this.dispatch(removes))) return;
     if (tr.getMeta("removesIsland") === undefined && !keepsObjects(tr, this.view.state)) {
       // DOMObserver may already have seen a native browser mutation. Re-read
