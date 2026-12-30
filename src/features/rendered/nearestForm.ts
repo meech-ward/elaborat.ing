@@ -157,6 +157,10 @@ function takeLinks(tr: Transform, to: PMNode): boolean {
  * stretch where the two differ.
  */
 export function changeTo(from: PMNode, to: PMNode): Transform {
+  // A link alone moves no position. Normalizing the entire note first
+  // could also move a deliberately marked space in an unrelated paragraph.
+  const links = new Transform(from);
+  if (from.eq(to) || takeLinks(links, to)) return links;
   const form = markdownForm(from);
   if (form.doc.eq(to) || takeLinks(form, to)) return form;
   const tr = new Transform(from);

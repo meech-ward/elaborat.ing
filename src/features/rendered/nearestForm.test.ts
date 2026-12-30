@@ -111,3 +111,14 @@ test("letters typed on in an address take the link it has now, not the one it ha
   const pasted = new Transform(made).insert(12, fluidSchema.text("two", [at("other.md")]));
   expect(rebaseSteps(pasted.steps, made, address("exam-ple", "exam-ple"))!.docs.at(-1)!.nodeAt(12)!.marks[0].attrs.href).toBe("other.md");
 });
+
+test("updating a link leaves the caret in place with a preserved bold space elsewhere", () => {
+  const intro = p(text("bold ", strong));
+  const url = "https://example.com/page";
+  const before = doc(intro, p(text(url, link)));
+  const after = doc(intro, p(fluidSchema.text(url, [link.create({ href: url })])));
+  const change = changeTo(before, after);
+  const at = intro.nodeSize + 1 + "https://exam".length;
+  expect(change.doc.eq(after)).toBe(true);
+  expect(change.mapping.map(at)).toBe(at);
+});
