@@ -1728,6 +1728,9 @@ export class FluidEditor {
    * parent has not been sent yet, so none is lost.
    */
   private takeNearest(doc: PMNode, sent: PMNode) {
+    // The browser may have moved the caret before reporting selectionchange.
+    // Map that position through the Markdown correction, as for the next key.
+    if (!this.view.composing) adoptDOMCaret(this.view, this.clicked);
     // The edits the parent has do not include a held line break: it goes on
     // the new document again, after the edits it has not been sent yet.
     const held = this.heldBreak();

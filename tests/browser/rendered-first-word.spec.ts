@@ -1,5 +1,5 @@
 import { expect, test } from "./fixtures.ts"
-import { expectNoErrors, frameOf, load, openHarness, paste, pointIn, press, releaseTransactions, settled, source, take } from "./rendered-support.ts"
+import { expectNoErrors, frameOf, holdSelection, load, openHarness, paste, pointIn, press, releaseTransactions, settled, source, take } from "./rendered-support.ts"
 
 // Markdown drops a space at the start of a line. When the first word of one
 // is deleted or cut, the space after it leaves the note with it, and is back
@@ -138,5 +138,28 @@ test("a space typed first in place of a line's first word keeps the word typed a
     await page.keyboard.type("s")
     await expect.poll(() => source(page)).toMatch(/^ *Plans review\n\nEnd\n$/)
   }
+  expectNoErrors(errors)
+})
+
+test("an arrow while Markdown drops a space leaves the caret where it moved", async ({ page }) => {
+  const errors = await openHarness(page)
+  const editor = frameOf(page).locator(".ProseMirror")
+  await load(page, "Top\n\nOne two\n\nEnd\n", "mdx", "Top")
+  const at = await pointIn(page, editor.locator("p").filter({ hasText: "One" }), 0)
+  await page.mouse.click(at.x, at.y)
+  await press(page, "Home")
+  await page.evaluate(() => { window.transactionGate.enabled = true })
+  await press(page, "Delete", 3)
+  await expect.poll(() => editor.locator("p").nth(1).textContent()).toBe(" two")
+  await expect.poll(() => page.evaluate(() => window.transactionGate.held.length)).toBeGreaterThan(0)
+  const release = await holdSelection(page)
+  await press(page, "ArrowDown")
+  await expect.poll(() => editor.evaluate(e => e.ownerDocument.getSelection()?.focusNode?.textContent)).toBe("End")
+  await releaseTransactions(page)
+  await expect.poll(() => source(page)).toBe("Top\n\ntwo\n\nEnd\n")
+  await settled(page)
+  await release()
+  await page.keyboard.type("!")
+  await expect.poll(() => source(page)).toBe("Top\n\ntwo\n\n!End\n")
   expectNoErrors(errors)
 })
