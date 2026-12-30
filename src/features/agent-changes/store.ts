@@ -34,13 +34,17 @@ export class ProjectAgentChanges {
     readonly projectId: string,
   ) {}
 
+  diagramPath(focus: AgentChangesFocus, target: CommentTarget | null): string | null {
+    return target?.elements?.fileId === focus.fileId && /\.d2$/i.test(target.path) ? target.path : null
+  }
+
   /** A shape thread links to the canvas, which is deliberately omitted
    * from the list. Verify that exact agent save before showing the link. */
-  async linkedCanvas(focus: AgentChangesFocus, target: CommentTarget | null): Promise<string | null> {
-    if (!target?.elements || focus.fileId !== target.elements.fileId || !/\.d2$/i.test(target.path)) return null
+  async linkedCanvas(focus: AgentChangesFocus, target: () => CommentTarget | null): Promise<string | null> {
+    if (!this.diagramPath(focus, target())) return null
     try {
       const change = await this.remote.contents(this.projectId, focus.fileId, focus.version, true)
-      return change.file_id === focus.fileId && change.version === focus.version ? target.path : null
+      return change.file_id === focus.fileId && change.version === focus.version ? this.diagramPath(focus, target()) : null
     } catch (error) {
       if (error instanceof RemoteError && error.kind === "invalid") return null
       throw error

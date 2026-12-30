@@ -53,3 +53,21 @@ test("a section menu needs a heading that can carry a source comment", async () 
     expect(Boolean(sectionCaret(await projectFluidSource(note, "md"), pos))).toBe(offered);
   }
 });
+
+test("selecting only the link label quotes its words without the URL", async () => {
+  for (const format of ["md", "mdx"] as const) {
+    const note = "[Read](https://example.org/doc)";
+    const projection = await projectFluidSource(note, format);
+    const range = sourceRangeForFluid(projection, 1, 5)!;
+    expect(note.slice(range.from, range.to)).toBe("Read");
+  }
+});
+
+test("a section belongs to the hovered heading even if its first words are images", async () => {
+  for (const format of ["md", "mdx"] as const) {
+    const note = "# First\n\n# ![A](a.png)![B](b.png) Last\n";
+    const caret = sectionCaret(await projectFluidSource(note, format), 8)!;
+    expect(caret.from).toBeGreaterThanOrEqual(note.indexOf("# !"));
+    expect(sectionCaret(await projectFluidSource("# " + "w".repeat(4999), format), 1)).toBeNull();
+  }
+});

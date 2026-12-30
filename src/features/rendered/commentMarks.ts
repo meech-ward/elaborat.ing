@@ -1,4 +1,4 @@
-import { isHeadingLine } from "../comments/placement";
+import { sectionAnchor } from "../comments/placement";
 import type { FluidProjection } from "./fluidProjection";
 
 // Commented text between the note's source and its rendered document. The
@@ -52,7 +52,7 @@ export function sourceRangeForFluid(
       // The neighbouring leaf shares a caret position, but none of its
       // words are selected. Keep paired marks only around selected words.
       if (leaf.end <= from || leaf.pos >= to) continue;
-      for (const frame of leaf.frames) if (from <= frame.pos && frame.end <= to) {
+      for (const frame of leaf.frames) if (from <= frame.pos && frame.end <= to && (from < frame.pos || frame.end < to)) {
         start = Math.min(start, frame.from);
         end = Math.max(end, frame.to);
       }
@@ -78,6 +78,13 @@ export function sourceRangeForFluid(
 
 /** Offer a section comment only where the source can anchor it. */
 export function sectionCaret(projection: Pick<FluidProjection, "mapping" | "text">, pos: number): Range | null {
-  const caret = sourceRangeForFluid(projection, pos, pos);
-  return caret && isHeadingLine(projection.text, caret.from) ? caret : null;
+  const heading = projection.mapping.nodes.find(({ ast, pos: start, end }) => ast.type === "heading" && start < pos && pos < end);
+  if (!heading) return null;
+  try {
+    sectionAnchor(projection.text, heading.from);
+    return { from: heading.from, to: heading.from };
+  } catch (error) {
+    if (error instanceof RangeError) return null;
+    throw error;
+  }
 }

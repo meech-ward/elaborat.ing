@@ -1669,8 +1669,11 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
             );
             return;
           }
-          const range = current ? sourceRangeForFluid(current, message.from, message.to) : null;
-          if (!current || !commenting || !range) return;
+          if (!current) return;
+          const range = message.from === message.to
+            ? sectionCaret(current, message.from)
+            : sourceRangeForFluid(current, message.from, message.to);
+          if (!commenting || !range) return;
           commenting.onComment(
             message.from === message.to ? { kind: "section", offset: range.from } : { kind: "text", from: range.from, to: range.to },
             current.text,

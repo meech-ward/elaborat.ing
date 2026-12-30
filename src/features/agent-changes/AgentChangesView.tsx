@@ -1,7 +1,7 @@
 import { ImageVersions } from "../images/ImageVersions"
 import { downloadImageAsset } from "../images/assetDownload"
 import { Bot, ChevronDown, CircleAlert, X } from "lucide-react"
-import { Fragment, useCallback, useEffect, useRef, useState } from "react"
+import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
@@ -112,7 +112,9 @@ export function AgentChangesView({
   const [attempt, setAttempt] = useState(0)
   const [diffs, setDiffs] = useState<ReadonlyMap<string, Diff>>(new Map())
   const controller = comments?.controller
-  const [canvas, setCanvas] = useState<string | null>(null)
+  const [verifiedCanvas, setVerifiedCanvas] = useState(false)
+  const currentDiagram = () => focus && store.diagramPath(focus, controller?.getState().target ?? null)
+  const canvas = useSyncExternalStore(controller?.subscribe ?? (() => () => {}), () => verifiedCanvas ? currentDiagram() : null)
   const [focusMissing, setFocusMissing] = useState(false)
   const scrolled = useRef(false)
 
@@ -164,7 +166,7 @@ export function AgentChangesView({
             gap = oldest
           } else missing = true
         }
-        const diagram = missing && focus ? await store.linkedCanvas(focus, controller?.getState().target ?? null) : null
+        const diagram = missing && focus ? await store.linkedCanvas(focus, () => controller?.getState().target ?? null) : null
         // Revert's state needs this device's copies.
         await listing
         if (!active) return
@@ -172,7 +174,7 @@ export function AgentChangesView({
         const seen = page.seen
         setLoaded({ changes: all, seen, more, gap })
         setFocusMissing(missing && !diagram)
-        setCanvas(diagram)
+        setVerifiedCanvas(Boolean(diagram))
         // The newest change starts open, and so does the one a link opened; their diffs load.
         const open = all.filter((change, index) => (index === 0 && change.version > seen) || (!missing && keyOf(change) === focusKey))
         setExpanded(new Set(open.map(keyOf)))
@@ -471,10 +473,13 @@ export function AgentChangesView({
         {canvas && focus && (
           <div data-change-key={focusKey} className="rounded-md border p-3 text-sm">
             <p className="m-0 font-medium">{canvas} · Canvas changed in version {focus.version}</p>
-            <Button variant="inline" size="inline" onClick={() => open(canvas)}>Open current diagram</Button>
+            <Button variant="inline" size="inline" onClick={() => {
+              const path = currentDiagram()
+              if (path) open(path)
+            }}>Open current diagram</Button>
           </div>
         )}
-        {focusMissing && <Banner tone="info">That version is not an agent change.</Banner>}
+        {(focusMissing || (verifiedCanvas && !canvas)) && <Banner tone="info">That version is not an agent change.</Banner>}
         {fresh.length > 0 ? (
           <section aria-label="New since you last looked" className="flex flex-col gap-2">
             <h3 className="m-0 flex h-6 items-center gap-1.5 px-1 text-[11px] leading-none font-semibold tracking-[0.07em] text-dim uppercase">
