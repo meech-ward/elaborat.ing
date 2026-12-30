@@ -1138,6 +1138,7 @@ async function renderDocument(pending: PendingRender): Promise<void> {
       showPlace();
       // One reported for the revision before went nowhere if this one was made already.
       if (reportedSelection !== "null") reportSelection();
+      if (hoveredHeading) reportHeading(hoveredHeading.isConnected ? hoveredHeading : null);
       snapshotRender = {session: pending.session, revision: pending.revision, epoch: projection.epoch, sequence: seq};
       return;
     }

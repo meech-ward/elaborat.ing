@@ -677,3 +677,17 @@ test("a commented link still offers its link actions on a narrow screen", async 
   await expect(frameOf(page).getByRole("button", { name: "Edit link" })).toBeVisible()
   await expect(page.getByRole("dialog", { name: "Comments" })).toBeHidden()
 })
+
+test("a hovered heading comments on the edited title", async ({ page }) => {
+  const { fake } = await seeded(page, { threads: false, view: "Rendered" })
+  const heading = frameOf(page).getByRole("heading", { name: "Steps" })
+  await heading.click()
+  await press(page, "End")
+  await expect(sectionButton(page)).toBeVisible()
+  await page.keyboard.type(" to finish")
+  await expect(heading).toHaveText("Steps to finish")
+  await sectionButton(page).click()
+  await send(page, "Ship it")
+  await expect(thread(page, "section Steps to finish")).toBeVisible()
+  await expect.poll(() => fake.comments.threads.map(entry => entry.anchor)).toMatchObject([{ kind: "section", quote: { exact: "## Steps to finish" } }])
+})
