@@ -1091,7 +1091,11 @@ function inlineSource(
     }
     if (!node.isText)
       throw new Error("Inline mutation touches a protected object");
-    const original = leafOf(node);
+    const kept = leafOf(node);
+    // The same address can touch a word after a paste. Reusing its bare
+    // spelling there would extend the address or drop the link.
+    const original = hint?.afresh && kept?.frames.some(frame =>
+      frame.mark.type === fluidSchema.marks.link && !frame.open && !frame.close) ? undefined : kept;
     // Code is on one line.
     const code = node.marks.some((mark) => mark.type.name === "code") ? node.text!.replace(/\r\n?|\n/g, " ") : null;
     const frames =
