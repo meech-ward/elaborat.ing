@@ -221,3 +221,14 @@ test("Escape cannot hide the result of a pending account deletion", async ({ pag
   await page.keyboard.press("Escape")
   await expect(dialog).toBeHidden()
 })
+
+test("a lost account deletion reply warns that projects may already be gone", async ({ page, appErrors }) => {
+  await setUp(page)
+  const dialog = await startDeleting(page)
+  appErrors.expect("We could not confirm whether your account was deleted.")
+  await page.route("**/functions/v1/delete-account", (route) => route.abort())
+  await dialog.getByLabel(`Type ${person.email} to confirm`).fill(person.email)
+  await dialog.getByRole("button", { name: "Delete account" }).click()
+  await expect(dialog.getByRole("alert")).toContainText("Some or all of your projects may already be deleted.")
+  expect((await storedPartitions(page)).some((partition) => partition.includes(person.id))).toBe(true)
+})
