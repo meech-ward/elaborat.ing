@@ -1814,7 +1814,9 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           return;
         }
         tookPlace.current.set(base, offer);
-        if (incoming.selection) historyAsked.current = false;
+        // This projection may have left before a later Undo or Redo.
+        // Acknowledge only the step the frame is actually waiting for.
+        if (incoming.selection && projection.history === historyStep.current) historyAsked.current = false;
         waitingSince.current = null;
         authority.current = projection;
         epoch.current = projection.epoch;
@@ -1827,6 +1829,13 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           setOffered(givenEnvironment ? { environment: projection.components, given: givenEnvironment } : null);
           onIncoming?.(incoming);
         });
+        // The last request can be a no-op. Its timer saw the earlier
+        // selection still in transit. Now that the frame took that change,
+        // answer the request so typing held behind it can go through.
+        if (incoming.selection && historyAsked.current && !latest.current.incoming?.selection) {
+          window.clearTimeout(historyTimer.current);
+          resetFrame.current?.();
+        }
         const theirs = incoming.theirs?.flatMap(({ from, to }) => fluidRangeForSource(projection, from, to) ?? []);
         if (theirs?.length) port.postMessage({ kind: "outside-changes", session, revision: projection.revision, ranges: theirs.map(({ from, to }) => ({ from, to })) });
         latest.current.onShown?.();
