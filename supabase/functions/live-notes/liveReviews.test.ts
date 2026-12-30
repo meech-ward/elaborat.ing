@@ -39,8 +39,7 @@ function world(note = NOTE) {
     await live(who, { action: 'update', session_id: room!.session_id, mutation_id: crypto.randomUUID(), update })
   }
   /** A commenter's suggestion, stored on the saved note. */
-  const suggest = async (expected: string, insert: string) => {
-    const from = note.indexOf(expected)
+  const suggest = async (expected: string, insert: string, from = note.indexOf(expected)) => {
     const suggestion = { id: crypto.randomUUID(), from, to: from + expected.length, expected, insert }
     const payload = { base: note, suggestions: [suggestion] }
     await db.deps('cat').rpc('save_note_review', {
@@ -243,4 +242,26 @@ Deno.test('rebasing twice cannot place a displaced suggestion inside a longer wo
     await w.decide('bob', { ...accept, review_version: review.version })
     assertEquals(w.text(), note.replace(word, 'replacement'))
   }
+})
+
+Deno.test('an insertion cannot be accepted against a word someone just replaced', async () => {
+  for (const [note, word, replacement, insert] of [
+    ['One plan', 'plan', 'strategy', 's'],
+    ['One plan', 'plan', 'plans', 's'],
+    ['Total $10', '10', '20', '0'],
+  ]) {
+    const w = world(note)
+    const accept = await w.suggest('', insert, note.length)
+    await w.type('ada', word, replacement)
+    await refused(w.decide('bob', accept), 'passage')
+    assertEquals(w.text(), note.replace(word, replacement))
+  }
+})
+
+Deno.test('an insertion still follows its unchanged word past earlier edits', async () => {
+  const w = world('One plan')
+  const accept = await w.suggest('', 's', 'One plan'.length)
+  await w.type('ada', 'One', 'Several')
+  await w.decide('bob', accept)
+  assertEquals(w.text(), 'Several plans')
 })

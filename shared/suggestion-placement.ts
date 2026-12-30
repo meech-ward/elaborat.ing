@@ -40,12 +40,15 @@ export function placeSuggestions(base: string, suggestions: readonly Suggestion[
     placed.push({ ...item, from, to: from + item.expected.length })
   }
   for (const item of suggestions) {
-    while (index < changes.length && changes[index].to <= item.from && !(changes[index].from === item.to && changes[index].to > item.to)) {
+    // An insertion has no selected words. Either neighbour changing can
+    // change its meaning, including a replacement ending at the caret.
+    const insertion = item.from === item.to
+    while (index < changes.length && (insertion ? changes[index].to < item.from : changes[index].to <= item.from)) {
       shift += changes[index].insert.length - (changes[index].to - changes[index].from)
       index++
     }
     const change = changes[index]
-    const touched = change && (item.from === item.to ? change.from < item.from : change.from < item.to)
+    const touched = change && (insertion ? change.from <= item.from : change.from < item.to)
     if (!touched) {
       move(item, item.from + shift)
       continue
