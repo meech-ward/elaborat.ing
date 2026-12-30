@@ -212,7 +212,7 @@ export const isDirty = (file: LocalFile): boolean => fileState(file) !== "clean"
  * back with the source. They are always synced together.
  */
 export function companionPaths(path: string): string[] {
-  if (path.endsWith(".d2")) {
+  if (path.toLowerCase().endsWith(".d2")) {
     const stem = path.slice(0, -".d2".length)
     return [`${stem}.excalidraw`, `${path}.json`]
   }

@@ -130,7 +130,7 @@ export function projectWorkspace(
     fileIdentity: (path) => store.fileIdentity(path),
     async write(path, { content, expectedRevision, expectedIdentity }) {
       const [saved] = await store.save([{
-        kind: "write", path, content, expectedRevision, standalone: expectedRevision === null,
+        kind: "write", path, content, expectedRevision, reserveCompanions: expectedRevision === null,
         ...(expectedIdentity === undefined ? {} : { expectedIdentity }),
       }])
       afterSave()

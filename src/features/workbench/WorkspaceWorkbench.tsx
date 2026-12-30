@@ -64,7 +64,7 @@ import { AssistantToggle, AssistantUiProvider, LazyAssistant, type AssistantHost
 import { makeAssistantHost, type AssistantHostState } from "./assistantHost";
 import { NewEntryField } from "./NewEntryField";
 import { NewFileCards } from "./NewFileCards";
-import { duplicatePath, nameStemLength, newEntryNoun, newFilePath, newFolderError, proposedName, type NewEntryKind } from "./newEntries";
+import { duplicatePath, importNameTaken, nameStemLength, newEntryNoun, newFilePath, newFolderError, proposedName, type NewEntryKind } from "./newEntries";
 import { nativePathFor, readDiagramCompanion } from "./diagramFiles";
 import { RenameDialog } from "./RenameDialog";
 import { prepareProjectLeave, type PrepareProjectLeave } from "./projectLeave";
@@ -843,7 +843,7 @@ export function WorkspaceWorkbench({
         const generated = kindForPath(path) === "diagram" ? companionPaths(path) : [];
         const copies = await Promise.all(generated.map(async (from, index) => ({ path: companionPaths(to)[index], file: await readDiagramCompanion(client, from) })));
         const saved = await client.save([
-          { kind: "write", path: to, content, expectedRevision: null },
+          { kind: "write", path: to, content, expectedRevision: null, reserveCompanions: true },
           ...copies.flatMap((copy) => (copy.file ? [{ kind: "write" as const, path: copy.path, content: copy.file.content, expectedRevision: null }] : [])),
         ]);
         await refreshList();
@@ -865,6 +865,8 @@ export function WorkspaceWorkbench({
           throw new Error(
             "That file is already open. Close its tab before importing another copy.",
           );
+        if (importNameTaken(opened.name, takenNames()))
+          throw new Error("A drawing or diagram already uses this name. Choose another name.");
         const kind = kindForPath(opened.name);
         if (kind === "drawing") parseDrawingFile(opened.text, opened.name);
         if (kind === "drawing" || kind === "diagram") {
@@ -886,7 +888,7 @@ export function WorkspaceWorkbench({
         );
       }
     },
-    [addDraft, client, refreshList, state.tabs],
+    [addDraft, client, refreshList, state.tabs, takenNames],
   );
   const onState = useCallback(
     (path: string, dirty: boolean, message: string | null) => {

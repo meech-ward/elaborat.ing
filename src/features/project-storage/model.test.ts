@@ -9,6 +9,7 @@ test("paths follow the database rule", () => {
 })
 
 test("D2 sources pair with their scene and sidecar, both ways", () => {
+  expect(companionPaths("d/Flow.D2")).toEqual(["d/Flow.excalidraw", "d/Flow.D2.json"])
   expect(companionPaths("d/flow.d2")).toEqual(["d/flow.excalidraw", "d/flow.d2.json"])
   expect(companionPaths("d/flow.excalidraw")).toEqual(["d/flow.d2", "d/flow.d2.json"])
   expect(companionPaths("d/flow.d2.json")).toEqual(["d/flow.d2", "d/flow.excalidraw"])

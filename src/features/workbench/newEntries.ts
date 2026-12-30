@@ -15,6 +15,12 @@ function nameTaken(path: string, used: ReadonlySet<string>): boolean {
   return used.has(lower) || companionPaths(lower).some((mate) => used.has(mate));
 }
 
+/** Even a layout imported as a text draft would be read by its diagram. */
+export function importNameTaken(path: string, taken: { files: readonly string[]; dirs: readonly string[] }): boolean {
+  return companionPaths(path.toLowerCase()).length > 0 &&
+    nameTaken(path, new Set([...taken.files, ...taken.dirs].map((entry) => entry.toLowerCase())));
+}
+
 /** The kind's extension; a folder has none. */
 export function newEntryExtension(kind: NewEntryKind): string {
   return kind === "note" ? ".md" : kind === "mdx" ? ".mdx" : kind === "drawing" ? ".excalidraw" : kind === "diagram" ? ".d2" : "";

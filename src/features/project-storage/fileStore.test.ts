@@ -138,6 +138,19 @@ test("importing one file cannot claim another drawing, even when it is only a dr
   expect((await workspace.read("plan.excalidraw")).content).toBe("generated")
 })
 
+test("a duplicate checks the whole destination again in the write transaction", async () => {
+  const { store } = await setup()
+  const workspace = projectWorkspace(store, { afterSave: () => {}, subscribeSync: () => () => {} })
+  await store.write("flow copy.d2", "from another tab", null)
+  await store.write("map.excalidraw/notes.md", "notes", null)
+  await expect(workspace.write("Flow copy.D2", { content: "test", expectedRevision: null })).rejects.toThrow("already uses")
+  await expect(workspace.write("map.d2", { content: "test", expectedRevision: null })).rejects.toThrow("already uses")
+  await expect(workspace.save([
+    { kind: "write", path: "flow copy.excalidraw", content: "copy", expectedRevision: null, reserveCompanions: true },
+  ])).rejects.toThrow("already uses")
+  expect((await store.read("flow copy.d2")).content).toBe("from another tab")
+})
+
 test("the workbench adapter forwards stable identity checks without weakening ordinary writes", async () => {
   const { store } = await setup()
   let saves = 0

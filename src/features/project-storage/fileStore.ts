@@ -97,7 +97,7 @@ export type ConflictCopies = {
  * server revision or belong to a replacement file.
  */
 export type LocalChange =
-  | { kind: "write"; path: string; content: string; expectedRevision: string | null; expectedIdentity?: string; standalone?: boolean; requireClean?: boolean; expectedServer?: { id: string; version: number } | null }
+  | { kind: "write"; path: string; content: string; expectedRevision: string | null; expectedIdentity?: string; reserveCompanions?: boolean; requireClean?: boolean; expectedServer?: { id: string; version: number } | null }
   | { kind: "asset"; path: string; asset: ImageAsset; expectedRevision: string | null; requireClean?: boolean; expectedServer?: { id: string; version: number } | null }
   | { kind: "move"; from: string; to: string; expectedRevision: string; content?: string; asset?: ImageAsset }
   | { kind: "delete"; path: string; expectedRevision: string }
@@ -524,11 +524,18 @@ export class ProjectFileStore {
         if (change.kind === "write" || change.kind === "asset") {
           // An independent creation or import must never adopt another file
           // as its canvas. Diagram saves explicitly write their set together.
-          if (change.kind === "write" && change.standalone) {
-            const mates = companionPaths(change.path.toLowerCase())
-            if (mates.length && (files.some((file) => (file.content !== null || file.draft) && mates.includes(file.path.toLowerCase()))
-              || [...folders].some((folder) => mates.includes(folder.toLowerCase())))) {
-              throw new FileStoreError("A drawing or diagram already uses this name. Choose another name.")
+          if (change.kind === "write" && change.reserveCompanions) {
+            const path = change.path.toLowerCase()
+            const mates = companionPaths(path)
+            if (mates.length) {
+              const names = [path, ...mates]
+              const overlaps = (entry: string) => {
+                const lower = entry.toLowerCase()
+                return names.some((name) => lower === name || lower.startsWith(`${name}/`))
+              }
+              if (files.some((file) => (file.content !== null || (file.draft && file.path !== change.path)) && overlaps(file.path)) || [...folders].some(overlaps)) {
+                throw new FileStoreError("A drawing or diagram already uses this name. Choose another name.")
+              }
             }
           }
           if (change.expectedServer !== undefined && ((source?.base?.id ?? null) !== (change.expectedServer?.id ?? null)

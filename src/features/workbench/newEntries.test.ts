@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { duplicatePath, nameStemLength, newFilePath, newFolderError, proposedName } from "./newEntries"
+import { duplicatePath, importNameTaken, nameStemLength, newFilePath, newFolderError, proposedName } from "./newEntries"
 
 const taken = { files: ["a.md", "notes/untitled.md", "notes/plan.d2", "art/untitled.excalidraw"], dirs: ["notes", "art", "notes/old"] }
 
@@ -22,6 +22,12 @@ describe("proposedName", () => {
     // A name without the extension is selected whole.
     expect(nameStemLength("note", "ideas")).toBe(5)
   })
+})
+
+test("an imported layout cannot become a hidden text draft under a diagram", () => {
+  expect(importNameTaken("notes/Plan.d2.json", taken)).toBe(true)
+  expect(importNameTaken("notes/other.d2.json", taken)).toBe(false)
+  expect(importNameTaken("art/untitled.d2", taken)).toBe(true)
 })
 
 describe("newFilePath", () => {
