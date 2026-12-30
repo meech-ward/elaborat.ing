@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test"
 import { existsSync, readFileSync } from "node:fs"
 import { CARD_SCRIPT } from "../../../supabase/functions/mcp-server/tools/cardEditorScript"
 import { cardReducer, INITIAL_CARD_STATE, type CardState } from "../cardState"
+import { withDrawings } from "../cardDiagrams"
+import { svgFor } from "../embedText"
 import { modulesAllowed } from "../modules"
 import { parseEmbedResult, parseShowResult, parseWriteResult, type CardFile } from "../toolResult"
 
@@ -49,6 +51,22 @@ describe("show_file's result", () => {
     expect(shown.ok && shown.file.diagrams[path]).toEqual(diagram)
     const loaded = parseEmbedResult({ structuredContent: { path, status: "stale", diagram } }, path)
     expect(loaded?.diagram).toEqual(diagram)
+  })
+
+  test("a pending redraw keeps the previous diagram and its notice where available", () => {
+    const path = "flow.d2"
+    const view = { path, kind: "diagram", embeds: [{ path, kind: "diagram", status: "stale", url: URL }] }
+    for (const picture of [SVG, null]) {
+      const shown = parseShowResult(result(view, {
+        "elaborat.ing/svg": { [path]: picture },
+        "elaborat.ing/d2": { [path]: { source: "a -> b" } },
+      }))
+      if (!shown.ok) throw new Error(shown.message)
+      const current = withDrawings(shown.file, new Map())
+      const embed = current.embeds[0]!
+      expect(embed.status).toBe(picture ? "stale" : "drawing")
+      expect(svgFor(embed, current.svgs)).toBe(picture)
+    }
   })
 
   test("a cut note is not edited here, and ChatGPT's metadata stands in for a missing _meta", () => {

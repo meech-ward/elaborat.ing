@@ -4,8 +4,8 @@
  * source changed since (stale), for which the server sent what it is drawn
  * from (toolResult.ts `diagrams`). The diagram module, loaded from
  * elaborat.ing the first time (modules.ts), lays it out with the app's D2
- * engine and draws it (diagram/draw.ts). Until then its embed says it is
- * being laid out; one that cannot be drawn (the module or the engine does
+ * engine and draws it (diagram/draw.ts). Until then a previous drawing stays
+ * visible, or the embed says it is being laid out; one that cannot be drawn (the module or the engine does
  * not load, the host's policy does not allow the engine, or the source does
  * not compile) shows as the server sent it, and the model hears why on its
  * next turn (`onNotDrawn`).
@@ -15,6 +15,7 @@
  * starts again for a later diagram (diagram/d2Engine.ts).
  */
 import { useEffect, useMemo, useSyncExternalStore } from "react"
+import { NO_ANSWER, within } from "./cardDeferred"
 import type { Drawn, NotDrawn } from "./diagram/draw"
 import { loadModule, ModuleNotLoaded } from "./modules"
 import type { CardEmbed, CardFile, DiagramSource } from "./toolResult"
@@ -75,8 +76,11 @@ function draw(path: string, sent: DiagramSource): Promise<void> {
   const key = keyOf(path, sent)
   let drawing = started.get(key)
   if (!drawing) {
-    drawing = loadModule("diagram")
-      .then((module) => module.drawDiagram(path, sent))
+    drawing = within(loadModule("diagram"), 30_000)
+      .then((module) => {
+        if (module === NO_ANSWER) throw new Error("The diagram module took too long to load.")
+        return module.drawDiagram(path, sent)
+      })
       .catch((error: unknown): Drawn => ({
         problem: error instanceof ModuleNotLoaded ? "engine" : "drawing",
         message: error instanceof Error ? error.message : String(error),
@@ -101,7 +105,7 @@ export function drawDiagrams(file: CardFile): Promise<void> {
  * is, as being laid out until then, and as the server sent it where it
  * could not be drawn. The same file when it has none.
  */
-function withDrawings(file: CardFile, drawings: ReadonlyMap<string, string | null>): CardFile {
+export function withDrawings(file: CardFile, drawings: ReadonlyMap<string, string | null>): CardFile {
   const wanted = toDraw(file)
   if (wanted.size === 0) return file
   const svgs = { ...file.svgs }
@@ -109,7 +113,7 @@ function withDrawings(file: CardFile, drawings: ReadonlyMap<string, string | nul
     const sent = embed ? wanted.get(embed.path) : undefined
     if (!embed || !sent) return embed
     const svg = drawings.get(keyOf(embed.path, sent))
-    if (svg === undefined) return { ...embed, status: "drawing" }
+    if (svg === undefined) return embed.status === "stale" && svgs[embed.path] ? embed : { ...embed, status: "drawing" }
     if (svg === null) return embed
     svgs[embed.path] = svg
     return { ...embed, status: "drawn" }
