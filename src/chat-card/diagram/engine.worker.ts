@@ -28,5 +28,7 @@ serveD2Engine(async () => {
   const go = new scope.Go()
   const wasm = decompress(bytesOf(packed.brotli), packed.size)
   const { instance } = await WebAssembly.instantiate(wasm, go.importObject)
-  return runD2(go, instance)
+  const engine = await runD2(go, instance)
+  self.postMessage({ type: "d2-ready" })
+  return engine
 })

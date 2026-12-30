@@ -109,14 +109,13 @@ import { codeOf, fewerChanges, followPatch, movedPlaces } from "./offer";
 import { useAppearance } from "../appearance";
 import {
   editBlock,
-  encodeInlineInput,
   splitRichLeaf,
 } from "../document/structural";
 import { componentMarkup, insertBlock, insertImages } from "./insertBlock";
 import { imageFilesFromPayloads, type ImagePreview } from '../images/transport';
 import { MAX_IMAGE_PIXELS } from '../images/types';
 import type { ComponentEnvironment } from '../document/componentModules';
-import { encodeTextLeaf } from './instrumentation';
+import { CLOSES_TIGHTLY, encodeTextLeaf, type TextLeaf } from './instrumentation';
 import { onOwnLines, takenPatch } from './takenText';
 import { componentValuePatch } from './componentValueEdit';
 import { applySourcePatches } from '../document';
@@ -124,7 +123,7 @@ import { appendedFrom, type WriteIn } from '../document/writeIn';
 import { REFUSAL, refusalNotice } from './refusal';
 import { DocumentEmbedController } from './documentEmbedController';
 import type { DocumentEmbedHost } from './documentEmbeds';
-import { canRetainPreparingPresentation, canRetainSavedBuiltinPresentation, matchesApprovedPresentation, matchesPresentationScope, type PresentationScope } from './retainedPresentation';
+import { canRetainPreparingPresentation, canRetainSavedBuiltinPresentation, matchesApprovedPresentation, matchesPresentationScope, takePendingFocus, type PendingFocus, type PresentationScope } from './retainedPresentation';
 
 export type RenderedEditorProps = {
   document: DocumentSnapshot;
@@ -910,9 +909,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   );
   const errorId = useId();
   /** Where the caret goes in the note's next revision; `undone`: undo or redo made that, and a drawing or table there can be selected instead. */
-  const pendingFocus = useRef<{ revision: number; offset: number; undone?: boolean } | null>(
-    null,
-  );
+  const pendingFocus = useRef<PendingFocus | null>(null);
   // The note the last undo or redo from the frame made, until the app renders it.
   const stepped = useRef<{ revision: number; text: string } | null>(null);
   /** Which of those the frame asked for it was. */
@@ -1012,7 +1009,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         if (cancelled) return;
         try {
           if (generation !== epoch.current) return;
-          const place = pendingFocus.current?.revision === document.revision ? pendingFocus.current : null;
+          const place = takePendingFocus(pendingFocus, document.revision, provisional);
           const focus = place?.offset;
           const position = !place || place.undone ? null : fluidPositionForSourceOffset(projection, place.offset);
           const next: Exposed = {
@@ -1761,13 +1758,13 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           setExposed(authority.current);
         }
       };
-      const commitLocalEdit = (revision: number, patches: SourcePatch[], draftId?: number, options?: RenderedPatchOptions, around?: [number, number]) => {
+      const commitLocalEdit = (revision: number, patches: SourcePatch[], draftId?: number, options?: RenderedPatchOptions, around?: [number, number], cellText?: string) => {
         // Keep a rebase lease only for the exact source result of this local
         // rendered edit. External Source/Undo/Reload receives no such lease.
         const next = applySourcePatches(document, revision, patches);
         pendingLocalEdit.current = {
           identity: documentId, revision: next.revision, text: next.text,
-          ack: { fromRevision: revision, draftId, patches: patches.map(({ from, to, insert }) => ({ from, to, insertLength: insert.length, around })) },
+          ack: { fromRevision: revision, draftId, cellText, patches: patches.map(({ from, to, insert }) => ({ from, to, insertLength: insert.length, around })) },
         };
         if (onPatch(revision, patches, options) === false) {
           pendingLocalEdit.current = null;
@@ -2258,7 +2255,8 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           pendingFocus.current = { revision: snapshot.revision + 1, offset: made.focus };
           const end = made.typed ?? made.patch.to;
           const typed = { anchor: end, head: end };
-          if (onPatch(snapshot.revision, [made.patch], { before: typed }) !== false) return;
+          const after = { anchor: made.focus, head: made.focus };
+          if (onPatch(snapshot.revision, [made.patch], { before: typed, after }) !== false) return;
           pendingFocus.current = null;
         }
         // Not made: the frame gets its document back, with the caret where it was.
@@ -2547,23 +2545,35 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         try {
         // Ranges and `expected` come from evaluated document code: allow
         // only a leaf the parent exposed for this revision, byte-for-byte.
-        if (!checkProseEdit(exposed.instrumentation.leaves, message)) {
+        // A formatting shortcut can split a single cell field into several
+        // leaves. A correction already typed against the submitted field
+        // may replace exactly what this revision just accepted from it.
+        const ack = exposed.editAck;
+        const patch = ack?.patches[0];
+        const corrected = ack?.cellText !== undefined && patch && ack.patches.length === 1 &&
+          patch.from === message.from && patch.from + patch.insertLength === message.to &&
+          ack.cellText === message.expected && exposed.instrumentation.tables.some(
+            table => message.from >= table.from && message.to <= table.to);
+        if (!corrected && !checkProseEdit(exposed.instrumentation.leaves, message)) {
           throw new Error("Rejected prose edit outside the exposed source ranges.");
         }
         // The child only knows raw text; Markdown/MDX escaping happens here
         // through core's encoder before the patch is emitted.
-        const leaf = exposed.instrumentation.leaves.find(
+        const leaf: TextLeaf | undefined = exposed.instrumentation.leaves.find(
           (entry) => entry.from === message.from && entry.to === message.to,
-        );
+        ) ?? (corrected ? {
+          from: message.from, to: message.to, expected: message.expected,
+          tight: CLOSES_TIGHTLY.test(document.text.slice(0, message.from)),
+        } : undefined);
         if (!leaf) throw new Error('The editable source region is no longer available.');
         // A text of the note's own Markdown in an island, such as a table's
         // cell, that is one line of the note stays one: a line break written
         // into it would end its line, and the table's row with it.
-        if (!leaf.literal && !leaf.code && /[\r\n]/.test(message.value) && !/[\r\n]/.test(leaf.expected))
+        const inTable = exposed.instrumentation.tables.some(table => leaf.from >= table.from && leaf.to <= table.to);
+        if ((!leaf.literal || inTable) && !leaf.code && /[\r\n]/.test(message.value) && !/[\r\n]/.test(leaf.expected))
           throw new Error('Rejected a line break in text that is one line of the source.');
-        const insert = message.shortcut && !leaf.code
-          ? encodeInlineInput(message.value, document.format)
-          : encodeTextLeaf(leaf, message.value, document.format);
+        const insert = encodeTextLeaf(leaf, message.value, document.format,
+          message.shortcut ? (inTable ? 'table' : 'prose') : undefined);
         if (insert === leaf.expected) { settle(message, 'noop'); return; }
         const { from, to, expected } = message;
         // The lines a component's first text takes are the note's, not the text's.
@@ -2598,7 +2608,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         // The caret stays in the text (sourceDrafts.ts). Code typed in one
         // stay in its block is one step to undo.
         commitLocalEdit(message.revision, [{ from, to, insert, expected }], message.draftId,
-          message.stay === undefined ? { field: true } : { group: `code:${message.stay}`, unshown: true, field: true }, around);
+          message.stay === undefined ? { field: true } : { group: `code:${message.stay}`, unshown: true, field: true }, around, inTable && message.shortcut ? insert : undefined);
         setEditNotice(null);
         } catch (error) {
           const notice = notApplied(error instanceof Error ? error.message : String(error));

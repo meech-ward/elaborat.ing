@@ -1,6 +1,6 @@
 import type { Node as PMNode } from 'prosemirror-model';
 import type { EditorView } from 'prosemirror-view';
-import { mapThroughDoc } from '../features/document/writeIn';
+import { mapSelection, mapThroughDoc } from '../features/document/writeIn';
 
 type ReadingAnchor = {
   doc: PMNode;
@@ -45,7 +45,8 @@ export function readingAnchor(doc: PMNode, position: number): ReadingAnchor {
  * then the mapped position when identical paragraphs occur more than once.
  */
 export function mapReadingAnchor(anchor: ReadingAnchor, doc: PMNode): number {
-  const mapped = mapThroughDoc(anchor.doc, doc)(anchor.position);
+  const map = mapThroughDoc(anchor.doc, doc);
+  const mapped = map(anchor.position);
   let match: number | null = null;
   let context = -1;
   if (anchor.block) {
@@ -55,11 +56,32 @@ export function mapReadingAnchor(anchor: ReadingAnchor, doc: PMNode): number {
       if (at !== position && candidate.eq(node)) repeated = true;
       return !repeated && !candidate.isLeaf;
     });
+    // When both edges of the edited block still map to one block, its
+    // neighbours cannot distinguish it from a different, unchanged copy.
+    const start = map(position), end = map(position + node.nodeSize);
+    const target = repeated && start < end ? doc.nodeAt(start) : null;
+    const mappedBlock = target?.type === node.type && start + target.nodeSize === end;
     doc.descendants((candidate, at, parent, index) => {
       if (candidate.eq(node)) {
         const next = at + anchor.position - position;
-        const score = Number(Boolean(before && parent?.maybeChild(index - 1)?.eq(before))) +
+        if (next === mapped && map(position) === at && map(position + node.nodeSize) === at + node.nodeSize) {
+          match = next;
+          context = Infinity;
+          return false;
+        }
+        let score = Number(Boolean(before && parent?.maybeChild(index - 1)?.eq(before))) +
           Number(Boolean(after && parent?.maybeChild(index + 1)?.eq(after)));
+        // A paragraph alone in a list item has no siblings of its own.
+        // Its neighbouring items can still identify which copy survived.
+        if (repeated && !mappedBlock && !before && !after && parent?.childCount === 1) {
+          const from = anchor.doc.resolve(position), to = doc.resolve(at);
+          if (from.depth && to.depth && from.parent.type === to.parent.type) {
+            for (const side of [-1, 1]) {
+              const neighbour = from.node(-1).maybeChild(from.index(-1) + side);
+              if (neighbour && to.node(-1).maybeChild(to.index(-1) + side)?.eq(neighbour)) score++;
+            }
+          }
+        }
         // If this occurrence was edited, another equal paragraph elsewhere
         // must not steal its selection or reading position. Repeated blocks
         // need surviving context unless the ordinary map already reaches it.
@@ -74,6 +96,12 @@ export function mapReadingAnchor(anchor: ReadingAnchor, doc: PMNode): number {
     });
   }
   return Math.max(0, Math.min(match ?? mapped, doc.content.size));
+}
+
+export function mapRenderedSelection(before: PMNode, after: PMNode, selection: { anchor: number; head: number },
+  map = (at: number) => mapReadingAnchor(readingAnchor(before, at), after)) {
+  return mapSelection(selection, map,
+    (from, to, at) => at + to - from <= after.content.size && before.slice(from, to).eq(after.slice(at, at + to - from)));
 }
 
 /** Captured immediately before a checked external projection replaces the DOM. */

@@ -129,7 +129,7 @@
 .card-art .d2-fill2-sketch {
   stroke: var(--card-d2-fill2, var(--d2-fill2));
 }
-:root[data-scheme="dark"] .card-art svg {
+:root[data-scheme="dark"] .card-art > svg:not(:has(.canvas)) {
   filter: invert(93%) hue-rotate(180deg);
 }
 /* The dark background colour, before the dark filter turns it back into itself. */

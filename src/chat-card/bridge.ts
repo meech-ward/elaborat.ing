@@ -328,7 +328,8 @@ export function connectHost(appVersion: string): HostBridge {
     },
     tellModel(topic, text) {
       if (context.get(topic) === text) return
-      context.set(topic, text)
+      if (text) context.set(topic, text)
+      else if (!context.delete(topic)) return
       request("ui/update-model-context", { content: [{ type: "text", text: [...context.values()].join("\n") }] }).catch(() => {})
     },
     canFullscreen: () => hostModes.includes("fullscreen") || typeof openai()?.requestDisplayMode === "function",

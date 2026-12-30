@@ -118,7 +118,6 @@ export const fluidSchema = new Schema({
       parseDOM: [{ tag: "del" }, { tag: "s" }],
     },
     code: {
-      excludes: "_",
       code: true,
       toDOM: () => ["code", 0],
       parseDOM: [{ tag: "code" }],

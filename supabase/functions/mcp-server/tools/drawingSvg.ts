@@ -10,9 +10,9 @@ export { parseDrawing } from '../../_shared/drawing.ts'
 // SVG markup, not a renderer. Shapes go through roughjs, the library
 // Excalidraw draws with, with the element's own seed and options, so they
 // keep their hand-drawn look. Text names Excalifont, which the view carries
-// for Latin text, then the reader's system fonts. Images and frames are not
-// drawn: an image shows as a dashed box, a frame's contents are drawn without
-// its outline. In a diagram, a shape the generator left without a fill (as
+// for Latin text, then the reader's system fonts. A frame gets an outline
+// in a diagram, where it represents a container. In a diagram, a shape the
+// generator left without a fill (as
 // the app saves it, src/features/structured/emitter.ts) is filled as the app
 // shows it: the fill carries a class, `d2-fill` (`d2-fill2` inside a
 // container), that the view paints in its palette's diagram colour.
@@ -159,6 +159,30 @@ const rotate = ([x, y]: Point, [cx, cy]: Point, angle: number): Point => [
   (x - cx) * Math.sin(angle) + (y - cy) * Math.cos(angle) + cy,
 ]
 
+/** A bound label follows the middle vertex or middle segment of its arrow.
+ * Excalidraw can leave the text's stored coordinates behind when a box moves. */
+function arrowCenter(arrow: Element): Point | null {
+  const pts = points(arrow)
+  if (pts.length < 2) return null
+  const i = Math.floor(pts.length / 2)
+  const a = pts[i]
+  const b = pts[pts.length % 2 ? i : i - 1]
+  const xs = pts.map(p => p[0]), ys = pts.map(p => p[1])
+  const center: Point = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2]
+  let middle: Point = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]
+  if (pts.length > 2 && pts.length % 2 === 0 && arrow.roundness && !arrow.elbowed) {
+    // The middle of the drawn curve can be well outside the chord.
+    // Use the same cubic as the body, without the random pen offsets.
+    const segment = generator.curve(pts, { roughness: 0 }).sets[0]?.ops[i]
+    if (segment?.op === 'bcurveTo') {
+      const [x1, y1, x2, y2] = segment.data
+      middle = [(b[0] + 3 * x1 + 3 * x2 + a[0]) / 8, (b[1] + 3 * y1 + 3 * y2 + a[1]) / 8]
+    }
+  }
+  const [x, y] = rotate(middle, center, num(arrow.angle))
+  return [num(arrow.x) + x, num(arrow.y) + y]
+}
+
 /** The arrowhead's tip and the point it points from, as Excalidraw finds them on the drawn curve. */
 function arrowAxis(body: Drawable, pts: Point[], position: 'start' | 'end'): [Point, Point] {
   const ops = body.sets.find((set: OpSet) => set.type === 'path')?.ops ?? []
@@ -184,7 +208,7 @@ function arrowhead(element: Element, body: Drawable, pts: Point[], position: 'st
   const distance = Math.hypot(x2 - x1, y2 - y1)
   if (distance === 0) return []
   const [nx, ny] = [(x2 - x1) / distance, (y2 - y1) / distance]
-  const size = kind === 'arrow' ? 25 : kind.startsWith('diamond') ? 12 : 15
+  const size = kind === 'arrow' ? 25 : kind.startsWith('diamond') ? 12 : kind.startsWith('crowfoot_') ? 20 : 15
   const [tip, from] = position === 'end' ? [pts[pts.length - 1], pts[pts.length - 2]] : [pts[0], pts[1]]
   const segment = Math.hypot(tip[0] - from[0], tip[1] - from[1])
   const length = Math.min(size, segment * (kind.startsWith('diamond') ? 0.25 : 0.5))
@@ -197,6 +221,21 @@ function arrowhead(element: Element, body: Drawable, pts: Point[], position: 'st
     return [generator.circle(x2, y2, diameter, { ...options, fill, fillStyle: 'solid', roughness: Math.min(0.5, base.roughness ?? 0) })]
   }
   const angle = ((kind === 'bar' ? 90 : kind === 'arrow' ? 20 : 25) * Math.PI) / 180
+  if (kind === 'crowfoot_one' || kind === 'crowfoot_many' || kind === 'crowfoot_one_or_many') {
+    const ends: Drawable[] = []
+    if (kind !== 'crowfoot_one') {
+      for (const side of [-angle, angle]) {
+        const [x, y] = rotate([x2, y2], back, side)
+        ends.push(generator.line(back[0], back[1], x, y, options))
+      }
+    }
+    if (kind !== 'crowfoot_many') {
+      const [x, y] = rotate(back, [x2, y2], -angle)
+      const [u, v] = rotate(back, [x2, y2], angle)
+      ends.push(generator.line(x, y, u, v, options))
+    }
+    return ends
+  }
   const left = rotate(back, [x2, y2], -angle)
   const right = rotate(back, [x2, y2], angle)
   const fill = kind.endsWith('_outline') ? undefined : stroke
@@ -242,12 +281,17 @@ function textSvg(element: Element, width: number, height: number, onArrow: boole
 }
 
 /** One element's SVG in its own coordinates, and its box there. */
-function elementSvg(element: Element, types: Map<unknown, unknown>, diagram: boolean, images:Record<string,RasterImage>): { body: string; box: [number, number, number, number] } | null {
+function elementSvg(element: Element, types: Map<unknown, unknown>, diagram: boolean, images:Record<string,RasterImage>): { body: string; box: Box; extent?: Box } | null {
   const width = Math.abs(num(element.width))
   const height = Math.abs(num(element.height))
   const box: [number, number, number, number] = [0, 0, width, height]
   const fillClass = diagram ? diagramFill(element) : null
   switch (element.type) {
+    case 'frame': {
+      if (!diagram) return null
+      const options = { ...roughOptions(element, width, height, false), fill: undefined }
+      return { body: drawableSvg(generator.rectangle(0, 0, width, height, options)), box }
+    }
     case 'rectangle':
     case 'embeddable':
     case 'iframe': {
@@ -287,7 +331,23 @@ function elementSvg(element: Element, types: Map<unknown, unknown>, diagram: boo
       else if (element.roundness) body = generator.curve(pts, options)
       else body = loop && options.fill ? generator.polygon(pts, options) : generator.linearPath(pts, options)
       const heads = element.type === 'arrow' ? [...arrowhead(element, body, pts, 'start', options), ...arrowhead(element, body, pts, 'end', options)] : []
-      return { body: [body, ...heads].map((drawable) => drawableSvg(drawable)).join(''), box: lineBox }
+      // A Bézier curve stays inside its control polygon. Include the
+      // generated paths and both heads without moving the rotation pivot.
+      const paths = [body, ...heads]
+      const extent: Box = [...lineBox]
+      for (const path of paths) for (const set of path.sets) for (const op of set.ops) {
+        for (let i = 0; i < op.data.length; i += 2) {
+          const x = op.data[i], y = op.data[i + 1]
+          extent[0] = Math.min(extent[0], x)
+          extent[1] = Math.min(extent[1], y)
+          extent[2] = Math.max(extent[2], x)
+          extent[3] = Math.max(extent[3], y)
+        }
+      }
+      // Keep the element's original box when the ordinary margin covers the ink.
+      const margin = PADDING - num(element.strokeWidth, 2) / 2
+      const fits = !element.angle && extent.every((value, index) => Math.abs(value - lineBox[index]) <= margin)
+      return { body: paths.map((drawable) => drawableSvg(drawable)).join(''), box: lineBox, extent: fits ? undefined : extent }
     }
     case 'freedraw': {
       const pts = points(element)
@@ -298,8 +358,14 @@ function elementSvg(element: Element, types: Map<unknown, unknown>, diagram: boo
         ? `M ${fmt(pts[0][0])} ${fmt(pts[0][1])} l 0.01 0`
         : 'M ' + pts.map(([x, y]) => `${fmt(x)} ${fmt(y)}`).join(' L ')
       const stroke = escapeAttr(ink(element))
-      const body = `<path d="${d}" stroke="${stroke}" stroke-width="${fmt(num(element.strokeWidth, 2) * 3)}" stroke-linecap="round" stroke-linejoin="round" fill="none"/>`
-      return { body, box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] }
+      const last = pts[pts.length - 1]
+      const closed = pts.length > 2 && Math.hypot(pts[0][0] - last[0], pts[0][1] - last[1]) <= 8
+      const box: Box = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]
+      const fill = closed && color(element.backgroundColor)
+        ? drawableSvg(generator.polygon(pts, { ...roughOptions(element, box[2] - box[0], box[3] - box[1], true), stroke: 'none' }))
+        : ''
+      const body = fill + `<path d="${d}" stroke="${stroke}" stroke-width="${fmt(num(element.strokeWidth, 2) * 3)}" stroke-linecap="round" stroke-linejoin="round" fill="none"/>`
+      return { body, box }
     }
     case 'text':
       return { body: textSvg(element, width, height, types.get(element.containerId) === 'arrow'), box }
@@ -342,8 +408,8 @@ export function drawElement(element: Element, types: Map<unknown, unknown>, diag
   const x = num(element.x)
   const y = num(element.y)
   const angle = num(element.angle)
-  const [bx1, by1, bx2, by2] = drawn.box
-  const center: Point = [(bx1 + bx2) / 2, (by1 + by2) / 2]
+  const [bx1, by1, bx2, by2] = drawn.extent ?? drawn.box
+  const center: Point = [(drawn.box[0] + drawn.box[2]) / 2, (drawn.box[1] + drawn.box[3]) / 2]
   const box: Box = [Infinity, Infinity, -Infinity, -Infinity]
   for (const corner of [[bx1, by1], [bx2, by1], [bx2, by2], [bx1, by2]] as Point[]) {
     const [cx, cy] = rotate(corner, center, angle)
@@ -359,27 +425,34 @@ export function drawElement(element: Element, types: Map<unknown, unknown>, diag
 }
 
 /** The SVG around drawn parts that cover `box`, with a margin. */
-function svgAround(parts: string, [minX, minY, maxX, maxY]: Box): string {
+function svgAround(parts: string, [minX, minY, maxX, maxY]: Box, background?: string): string {
   const [vx, vy] = [minX - PADDING, minY - PADDING]
   const [vw, vh] = [maxX - minX + PADDING * 2, maxY - minY + PADDING * 2]
+  const paint = color(background)
+  const canvas = paint ? `<rect class="canvas" x="${fmt(vx)}" y="${fmt(vy)}" width="${fmt(vw)}" height="${fmt(vh)}" fill="${escapeAttr(paint)}"/>` : ''
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${fmt(vx)} ${fmt(vy)} ${fmt(vw)} ${fmt(vh)}" ` +
-    `width="${fmt(vw)}" height="${fmt(vh)}">${parts}</svg>`
+    `width="${fmt(vw)}" height="${fmt(vh)}">${canvas}${parts}</svg>`
   )
 }
 
 /**
- * The scene as one SVG on a transparent background, or why it is not drawn.
+ * The scene as one SVG on a transparent or saved background, or why it is not drawn.
  * A diagram's canvas (`diagram`) gets its generated shapes filled.
  */
-export function drawingSvg(elements: Element[], maxChars = MAX_SVG_CHARS, { diagram = false, images = {} }: { diagram?: boolean; images?:Record<string,RasterImage> } = {}): DrawingSvg {
+export function drawingSvg(elements: Element[], maxChars = MAX_SVG_CHARS, { diagram = false, images = {}, background }: { diagram?: boolean; background?: string; images?:Record<string,RasterImage> } = {}): DrawingSvg {
   if (elements.length > MAX_ELEMENTS) return { problem: 'too_big' }
   const types = new Map(elements.map((element) => [element.id, element.type]))
-  const parts: string[] = []
+  const centers = new Map(elements.filter(element => element.type === 'arrow' && typeof element.id === 'string')
+    .map(arrow => [arrow.id, arrowCenter(arrow)]))
+  const parts: { id: unknown; box: Box; part: string }[] = []
+  const labels: { placed: Element; box: Box; part: string }[] = []
   const bounds: Box = [Infinity, Infinity, -Infinity, -Infinity]
   let size = 0
   for (const element of elements) {
-    const drawn = drawElement(element, types, diagram, images)
+    const center = element.type === 'text' && centers.get(element.containerId)
+    const placed = center ? { ...element, x: center[0] - num(element.width) / 2, y: center[1] - num(element.height) / 2 } : element
+    const drawn = drawElement(placed, types, diagram, images)
     if (!drawn) continue
     bounds[0] = Math.min(bounds[0], drawn.box[0])
     bounds[1] = Math.min(bounds[1], drawn.box[1])
@@ -387,8 +460,30 @@ export function drawingSvg(elements: Element[], maxChars = MAX_SVG_CHARS, { diag
     bounds[3] = Math.max(bounds[3], drawn.box[3])
     size += drawn.part.length
     if (size > maxChars) return { problem: 'too_big' }
-    parts.push(drawn.part)
+    if (center) labels.push({ placed, ...drawn })
+    else parts.push({ id: element.id, ...drawn })
   }
   if (parts.length === 0) return { problem: 'empty' }
-  return { svg: svgAround(parts.join(''), bounds) }
+  // A label on an empty canvas can use the panel colour. Over any other
+  // artwork, cut its gap in just the arrow, in scene coordinates.
+  for (const label of labels) {
+    const arrow = parts.find(part => part.id === label.placed.containerId)
+    if (!arrow) continue
+    const [x, y, right, bottom] = label.box
+    if (!background && !parts.some(part => part !== arrow &&
+      part.box[2] >= x - 3 && part.box[0] <= right + 3 && part.box[3] >= y - 3 && part.box[1] <= bottom + 3)) continue
+    const id = 'gap-' + crypto.randomUUID()
+    const [a, b, c, d] = arrow.box
+    const area = `x="${fmt(a - PADDING)}" y="${fmt(b - PADDING)}" width="${fmt(c - a + 2 * PADDING)}" height="${fmt(d - b + 2 * PADDING)}"`
+    const mask = `<mask id="${id}" maskUnits="userSpaceOnUse" ${area}><rect ${area} fill="white"/>` +
+      `<rect x="${fmt(x - 3)}" y="${fmt(y - 3)}" width="${fmt(right - x + 6)}" height="${fmt(bottom - y + 6)}" rx="4" fill="black"/></mask>`
+    const masked = `${mask}<g mask="url(#${id})">${arrow.part}</g>`
+    const words = drawElement({ ...label.placed, containerId: null }, types, diagram, images)!.part
+    size += masked.length - arrow.part.length + words.length - label.part.length
+    if (size > maxChars) return { problem: 'too_big' }
+    arrow.part = masked
+    label.part = words
+  }
+  const svg = svgAround([...parts, ...labels].map(item => item.part).join(''), bounds, background)
+  return svg.length > maxChars ? { problem: 'too_big' } : { svg }
 }

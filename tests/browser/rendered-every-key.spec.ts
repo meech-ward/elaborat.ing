@@ -47,6 +47,89 @@ test.describe("in a note", () => {
   test.beforeEach(async ({ page }) => { await openHarness(page) })
   test.afterEach(async ({ page }) => { await expect(interrupted(page)).toHaveCount(0) })
 
+  for (const [format, field] of [["mdx", '<input type="checkbox" /> Done'], ["md", '<a name="x"></a> Title']] as const) {
+    test(`untouched ${format} cell keeps a space beside a textless element`, async ({ page }) => {
+      const table = TABLE.replace("one", field)
+      await load(page, `Top\n\n${table}\n\nEnd\n`, format, "End")
+      await expect(cells(page).first()).toContainText(format === "md" ? "Title" : "Done")
+      await clickAt(page, "End", 1)
+      await press(page, "End")
+      await page.keyboard.type("!")
+      await pause(page)
+      await expect.poll(() => source(page)).toBe(`Top\n\n${table}\n\nEnd!\n`)
+    })
+  }
+
+  test("a callout keeps the word separator before an added line break", async ({ page }) => {
+    const callout = '<Alert title="Note">Read **this**</Alert>'
+    await load(page, `Top\n\n${callout}\n\nEnd\n`, "mdx", "End")
+    await frameOf(page).getByText("Read", { exact: true }).click()
+    await press(page, "End")
+    await press(page, "Enter")
+    await clickAt(page, "End", 1)
+    await press(page, "End")
+    await page.keyboard.type("!")
+    await pause(page)
+    await expect.poll(() => source(page)).toBe(`Top\n\n${callout}\n\nEnd!\n`)
+  })
+
+  for (const [body,word,offset] of [["Read **this**", "Read", 4], ["**Read** this", "this", 1]] as const) {
+    test(`a callout separator stays on either side of a break in ${body}`, async ({ page }) => {
+      const note = `<Alert title="Note">${body}</Alert>\n\nEnd\n`
+      await load(page, note, "mdx", "End")
+      const field = frameOf(page).getByText(word, { exact: true })
+      await field.click()
+      await field.evaluate((el, offset) => window.getSelection()?.collapse(el.firstChild!, offset), offset)
+      await press(page, "Enter")
+      await clickAt(page, "End", 1)
+      await press(page, "End")
+      await page.keyboard.type("!")
+      await pause(page)
+      await expect.poll(() => source(page)).toBe(note.replace("End", "End!"))
+    })
+  }
+
+  test("a new space before a break inside bold does not turn its marks into text", async ({ page }) => {
+    const note = '<Alert title="Note">Read **this**</Alert>\n\nEnd\n'
+    await load(page, note, "mdx", "End")
+    const field = frameOf(page).locator('strong [data-authoring-value="this"]')
+    await field.click()
+    await field.evaluate(el => window.getSelection()?.collapse(el.firstChild!, 4))
+    await press(page, "Space")
+    await press(page, "Enter")
+    await clickAt(page, "End", 1)
+    await pause(page)
+    await expect.poll(() => source(page)).toBe(note)
+    await expect(frameOf(page).locator("strong", { hasText: "this" })).toBeVisible()
+  })
+
+  test("a space typed between a checkbox and its label is content", async ({ page }) => {
+    const checkbox = '<input type="checkbox" />'
+    await show(page, TABLE.replace("one", checkbox + "Done"))
+    const label = cells(page).first().getByText("Done", { exact: true })
+    await label.click()
+    await label.evaluate(el => window.getSelection()?.collapse(el.firstChild!, 0))
+    await press(page, "Space")
+    await inCell(page, 1)
+    await pause(page)
+    await expect.poll(() => source(page)).toContain(checkbox + " Done")
+  })
+
+  test("the space after correcting a pending shortcut survives the next word", async ({ page }) => {
+    await show(page, `Top\n\n${TABLE}\n\nEnd\n`)
+    await inCell(page, 0)
+    await page.evaluate(() => { window.transactionGate = { enabled: true, everything: true, held: [] } })
+    await page.keyboard.type(" **red**")
+    await pause(page)
+    await press(page, "Backspace", 2)
+    await press(page, "Space")
+    await releaseTransactions(page)
+    await pause(page)
+    await page.keyboard.type("wine")
+    await pause(page)
+    await expect(cells(page).first()).toHaveText("one **red wine")
+  })
+
   for (const delay of [0, 60]) {
     test(`names and addresses with underscores are typed as they are, a key every ${delay} ms`, async ({ page }) => {
       for (const [typed, written] of [
@@ -85,6 +168,138 @@ test.describe("in a note", () => {
       expect(await source(page)).toMatch(/^Top\n[^]*\nEnd\n$/)
     }
   })
+
+  test("leaving the frame with a space at the end of a cell preserves its caret", async ({ page }) => {
+    await show(page, `Top\n\n${TABLE}\n\nEnd\n`)
+    await inCell(page, 0)
+    await page.keyboard.type(" word ")
+    await expect.poll(() => rows(page)).toEqual([["one word", "two"]])
+    await pause(page)
+    const cell = cells(page).first().locator("[contenteditable]").first()
+    await expect(cell).toBeFocused()
+    await page.evaluate(() => {
+      const button = document.createElement("button")
+      document.body.append(button)
+      button.focus()
+    })
+    await expect.poll(() => cell.evaluate(el => el.textContent?.replace(/\u00a0/g, " "))).toBe("one word ")
+    await cell.focus()
+    await page.keyboard.type("next")
+    await expect.poll(() => rows(page)).toEqual([["one word next", "two"]])
+  })
+
+  test("leaving the frame before the cell saves also preserves the space and caret", async ({ page }) => {
+    await show(page, `Top\n\n${TABLE}\n\nEnd\n`)
+    await inCell(page, 0)
+    await page.keyboard.type(" early ")
+    await page.evaluate(() => {
+      const button = document.createElement("button")
+      document.body.append(button)
+      button.focus()
+    })
+    await expect.poll(() => rows(page)).toEqual([["one early", "two"]])
+    await pause(page)
+    const cell = cells(page).first().locator("[contenteditable]").first()
+    await expect(cell).not.toBeFocused()
+    await cell.focus()
+    await page.keyboard.type("next")
+    await expect.poll(() => rows(page)).toEqual([["one early next", "two"]])
+  })
+
+  test("a correction while a table shortcut is pending stays in the same cell", async ({ page }) => {
+    await show(page, `Top\n\n${TABLE}\n\nEnd\n`)
+    await inCell(page, 0)
+    await page.evaluate(() => { window.transactionGate = { enabled: true, everything: true, held: [] } })
+    await page.keyboard.type(" **red**")
+    await pause(page)
+    await page.keyboard.press("Backspace")
+    await releaseTransactions(page)
+    await expect.poll(() => rows(page)).toEqual([["one \\*\\*red\\*", "two"]])
+    await expect(cells(page).first()).toHaveText("one **red*")
+    await page.keyboard.type("!")
+    await expect.poll(() => rows(page)).toEqual([["one \\*\\*red\\*\\!", "two"]])
+  })
+
+  test("a shortcut corrected next to punctuation preserves the earlier emphasis", async ({ page }) => {
+    await show(page, `Top\n\n${TABLE.replace("one", "**what!**")}\n\nEnd\n`)
+    await inCell(page, 0)
+    await page.evaluate(() => { window.transactionGate = { enabled: true, everything: true, held: [] } })
+    await page.keyboard.type("~~x~~")
+    await pause(page)
+    await press(page, "Backspace", 5)
+    await page.keyboard.type("b")
+    await releaseTransactions(page)
+    await expect.poll(() => rows(page)).toEqual([["**what!**&#98;", "two"]])
+    await expect(cells(page).first().locator("strong")).toHaveText("what!")
+  })
+
+  test("a prefix corrected during a table shortcut keeps the bold word and caret", async ({ page }) => {
+    await show(page, `Top\n\n${TABLE}\n\nEnd\n`)
+    await inCell(page, 0)
+    await page.evaluate(() => { window.transactionGate = { enabled: true, everything: true, held: [] } })
+    await page.keyboard.type(" **red**")
+    await pause(page)
+    await cells(page).first().locator("[contenteditable]").first().evaluate(el => {
+      window.getSelection()?.collapse(el.firstChild!, 0)
+    })
+    await page.keyboard.type("My ")
+    await releaseTransactions(page)
+    await expect.poll(() => rows(page)).toEqual([["My one **red**", "two"]])
+    await expect(cells(page).first().locator("strong")).toHaveText("red")
+    await page.keyboard.type("new ")
+    await expect.poll(() => rows(page)).toEqual([["My new one **red**", "two"]])
+  })
+
+  test("a pipe in inline code inside a component leaves the second cell in place", async ({ page }) => {
+    await show(page, `<Card>\n\n${TABLE}\n\n</Card>\n`)
+    await inCell(page, 0)
+    await page.keyboard.type(" `x|y`")
+    await inCell(page, 1)
+    await expect.poll(() => source(page)).toContain("one `x\\|y` | two")
+    await expect(cells(page)).toHaveText(["one x|y", "two"])
+  })
+
+  for (const edit of ["restore the final star", "insert before bold", "change both cells", "type a variable"]) {
+    test(`correcting a pending cell shortcut: ${edit}`, async ({ page }) => {
+      await show(page, `Top\n\n${TABLE}\n\nEnd\n`)
+      await inCell(page, 0)
+      await page.evaluate(() => { window.transactionGate = { enabled: true, everything: true, held: [] } })
+      await page.keyboard.type(" **red**")
+      await pause(page)
+      const first = cells(page).first()
+      if (edit === "restore the final star") {
+        await page.keyboard.press("Backspace")
+        await releaseTransactions(page)
+        await expect(first).toHaveText("one **red*")
+        await page.keyboard.type("*")
+        await pause(page)
+        await page.keyboard.type(" later")
+        await page.keyboard.press("Enter")
+        await expect.poll(() => rows(page)).toEqual([["one **red** later", "two"]])
+        return
+      }
+      await first.locator("[contenteditable]").first().evaluate((el, offset) => {
+        window.getSelection()?.collapse(el.firstChild!, offset)
+      }, edit === "insert before bold" ? 4 : 0)
+      await page.keyboard.type(edit === "type a variable" ? "test_value " : "new ")
+      if (edit === "change both cells") {
+        await inCell(page, 1)
+        await page.keyboard.type(" later")
+        await page.keyboard.press("Enter")
+      }
+      await releaseTransactions(page)
+      if (edit === "change both cells") {
+        await expect.poll(() => rows(page)).toEqual([["new one **red**", "two later"]])
+      } else if (edit === "insert before bold") {
+        await expect.poll(() => rows(page)).toEqual([["one new **red**", "two"]])
+        await page.keyboard.type("again ")
+        await expect.poll(() => rows(page)).toEqual([["one new again **red**", "two"]])
+      } else {
+        await expect(first).toHaveText("test_value one red")
+        await expect(first.locator("strong")).toHaveText("red")
+      }
+    })
+  }
 
   test("Escape in a table's cell keeps what was typed and selects the table", async ({ page }) => {
     await show(page, `Top\n\n${TABLE}\n\nEnd\n`)

@@ -29,7 +29,7 @@ import { gapOffset, lastGap } from "./blocks";
 import { decodedBoundaries } from "./decodedBoundaries";
 import { fluidSchema } from "./fluidSchema";
 import { codeFenceOpener, typedComponent } from "./fluidCommands";
-import { changeTo, heldBreaks, markdownForm, openingSpaces, rebaseSteps, sameMarkdownForm } from "./nearestForm";
+import { changeTo, formatCode, heldBreaks, markdownForm, openingSpaces, rebaseSteps, sameMarkdownForm } from "./nearestForm";
 import { prepareComponentEnvironment, type ComponentEnvironment } from '../document/componentModules';
 import { COMPONENT_CATALOG } from '../document/componentCatalog';
 export interface FluidIsland {
@@ -369,6 +369,7 @@ export async function projectFluidSource(
           innerTo--;
         }
         active = [
+          ...frames,
           {
             mark: fluidSchema.marks.code.create(),
             from,
@@ -911,7 +912,7 @@ export function fluidBlockPositionFrom(
  * where Markdown reads them (`flanked`), for text the source had that would
  * read as something else now.
  */
-export type Writing = { delimiter?: string; marker?: string; plain?: boolean; afresh?: boolean };
+export type Writing = { delimiter?: string; marker?: string; plain?: boolean; afresh?: boolean; explicitLinks?: boolean; formatting?: boolean };
 function canonicalFrame(
   mark: Mark,
   hint?: Writing,
@@ -1044,9 +1045,10 @@ function inlineSource(
   /** The note's own text that `node` is, as it is written there. */
   const leafOf = (node: PMNode) =>
     node.isText
-      ? preserve?.mapping.leaves.find(
+      ? preserve?.mapping.leaves.find((leaf) => leaf.value === node.text && preserve.doc.nodeAt(leaf.pos) === node) ??
+        preserve?.mapping.leaves.find(
           (leaf) =>
-            leaf.value === node.text &&
+            !hint?.formatting && leaf.value === node.text &&
             Mark.sameSet(
               Mark.setFrom(leaf.frames.map((frame) => frame.mark)),
               node.marks,
@@ -1101,7 +1103,11 @@ function inlineSource(
     }
     if (!node.isText)
       throw new Error("Inline mutation touches a protected object");
-    const original = leafOf(node);
+    const kept = leafOf(node);
+    // The same address can touch a word after a paste. Reusing its bare
+    // spelling there would extend the address or drop the link.
+    const original = hint?.explicitLinks && kept?.frames.some(frame =>
+      frame.mark.type === fluidSchema.marks.link && !frame.open && !frame.close) ? undefined : kept;
     // Code is on one line.
     const code = node.marks.some((mark) => mark.type.name === "code") ? node.text!.replace(/\r\n?|\n/g, " ") : null;
     const frames =
@@ -1444,7 +1450,10 @@ function inlinePatch(
       sourceTo += /^[ \t]*/.exec(projection.text.slice(start.raw))![0].length;
     // What follows may start a list, a quote or a heading on a line of its own.
     const line = /^.*/.exec(projection.text.slice(sourceTo))![0];
-    const marker = hint?.plain || start.frames.length ? null : /^\*(?:[ \t]|$)/.test(line) ? 0 : blockMarkerIn(line);
+    // A number, tag or signed value continues directly after the would-be
+    // marker. Keep the general encoder conservative for table delimiters.
+    const word = /^(?:[-+]|#{1,6}|\d{1,9}[.)])(?=[\p{L}\p{N}_])/u.test(line);
+    const marker = hint?.plain || start.frames.length || word ? null : /^\*(?:[ \t]|$)/.test(line) ? 0 : blockMarkerIn(line);
     if (marker !== null) {
       insert += line.slice(0, marker) + "\\";
       sourceTo += marker;
@@ -1570,9 +1579,12 @@ function formatChange(doc: PMNode, queue: Step[], index: number): { count: numbe
 
 /** A link Markdown makes of an address by itself (`https://example.com`, `<https://example.com>`), so it goes where its text says. */
 type Address = Pick<Frame, "mark" | "pos" | "end">;
-function addressesIn(projection: FluidProjection): Address[] {
+function addressesIn(projection: FluidProjection, inline: boolean): Address[] {
   const links = projection.mapping.leaves.flatMap((leaf) =>
-    leaf.frames.filter((frame) => frame.mark.type === fluidSchema.marks.link && /^<?$/.test(frame.open) && /^>?$/.test(frame.close)),
+    // Angle brackets delimit an explicit destination. A structural edit must
+    // preserve it even where removing the brackets would leave the same text.
+    leaf.frames.filter((frame) => frame.mark.type === fluidSchema.marks.link &&
+      ((!frame.open && !frame.close) || (inline && frame.open === "<" && frame.close === ">"))),
   );
   return [...new Set(links)];
 }
@@ -2157,7 +2169,7 @@ function blockSource(
     case "heading": {
       // On one line, where a last "#" after a space would close it.
       const line = heldBreaks(fluidSchema.node("doc", null, [node])).doc.firstChild!;
-      return "#".repeat(node.attrs.level) + " " + text(line.content).replace(/(?<=^|[ \t])#+$/, "\\$&");
+      return "#".repeat(node.attrs.level) + " " + text(line.content).replace(/(?<=^|[ \t])#+(?=[ \t]*$)/, "\\$&");
     }
     case "horizontal_rule":
       return "---";
@@ -2951,6 +2963,7 @@ export async function prepareFluidTransaction(
     for (let next = index + 1; next < index + count && result.doc; next++) result = queue[next].apply(result.doc);
     if (result.failed || !result.doc)
       throw new Error(result.failed ?? "Invalid projection step");
+    const formattedDoc = format ? formatCode(new Transform(result.doc), queue.slice(index, index + count)) : result.doc;
     const heading = protectedHeadingPatch(candidate, result.doc);
     // A task box patch touches only the box, so an item holding an island can be ticked too.
     const task = heading ? null : taskBoxPatch(candidate, result.doc, from);
@@ -2968,9 +2981,9 @@ export async function prepareFluidTransaction(
     // step changes are written without theirs. A format change says itself
     // which links it wants.
     const map = step.getMap();
-    const addresses = formatted ? [] : addressesIn(candidate);
+    const addresses = formatted ? [] : addressesIn(candidate, inline !== null);
     const word = { from: wordEdge(candidate.doc, from, -1), to: wordEdge(candidate.doc, to, 1) };
-    const written = withoutLinks(result.doc, addresses.filter((link) => link.pos <= word.to && link.end >= word.from), map);
+    const written = withoutLinks(formattedDoc, addresses.filter((link) => link.pos <= word.to && link.end >= word.from), map);
     const removed = heading || task ? null : removedIslandPatches(candidate, step);
     // A change takes out the islands in what it replaces whole, and no other.
     // One that moves blocks, or formats a line around the islands in it,
@@ -2985,7 +2998,7 @@ export async function prepareFluidTransaction(
       }
     }
     // The document its source reads as: without some of its islands, others alike have other names.
-    const wanted = removed || taken ? numberedIslands(result.doc) : result.doc;
+    const wanted = removed || taken ? numberedIslands(result.doc) : formattedDoc;
     // An attempt that does not apply to this step gives null. Each is made
     // with punctuation as it is first, and escaped when that reads differently.
     // When none will do, text the source had is escaped again as well.
@@ -3032,7 +3045,7 @@ export async function prepareFluidTransaction(
         });
     }
     // Bold, italics or another format added or taken off: the text with its new formatting.
-    const marked = formatted ? result.doc.slice(from, to).content : null;
+    const marked = formatted ? wanted.slice(from, to).content : null;
     if (marked)
       attempts.push((hint) => inlinePatch(candidate, from, to, marked, false, hint));
     attempts.push((hint) => quotePatch(candidate, written, hint));
@@ -3079,7 +3092,9 @@ export async function prepareFluidTransaction(
     for (const { attempt, ...way } of ways) {
       if (way.afresh && near) break;
       try {
-        const patch = attempt({ ...typed, ...way });
+        // A replacement can put a pasted address next to a word. Formatting
+        // alone must not rewrite a neighbouring link to make a mark fit.
+        const patch = attempt({ ...typed, ...way, formatting: formatted, explicitLinks: way.afresh && step instanceof ReplaceStep });
         if (!patch) continue;
         assertIslandsWhole(candidate, patch);
         const updated = applySourcePatches(
@@ -3103,14 +3118,16 @@ export async function prepareFluidTransaction(
         }
         // Only escapes can settle a near reading, as where an address ends.
         if (way.plain) continue;
-        const read = formatted ? projected.doc : withoutLinks(projected.doc, addressesIn(projected));
+        const read = formatted ? projected.doc : withoutLinks(projected.doc, addressesIn(projected, inline !== null));
         plain ??= withoutLinks(wanted, addresses, map);
         if (read.eq(plain)) {
           // Only the links Markdown makes of addresses differ, as they would in any other way of writing it.
           near = projected;
           break;
         }
-        if (!near && sameMarkdownForm(read, plain)) near = projected;
+        // A pasted address already carries its link. Compare the original
+        // marks too, before stripping links formed from the earlier note.
+        if (!near && (sameMarkdownForm(read, plain) || (!formatted && read !== projected.doc && sameMarkdownForm(projected.doc, wanted)))) near = projected;
         throw new Error(
           "Source projection differs from proposed editor transaction",
         );

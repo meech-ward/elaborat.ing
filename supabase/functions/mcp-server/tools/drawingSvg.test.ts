@@ -143,3 +143,97 @@ Deno.test("a diagram's generated shapes are filled for the view to colour; an au
   assert('svg' in drawing)
   assertFalse(drawing.svg.includes('class="d2-fill'))
 })
+
+Deno.test('a diagram container outlines its contents without covering them', () => {
+  const frame = { ...base, id: 'd2:group', type: 'frame', x: 20, y: 40, width: 200, height: 150 }
+  const result = drawingSvg([frame], undefined, { diagram: true })
+  assert('svg' in result)
+  assertStringIncludes(result.svg, 'translate(20 40)"><path ')
+  assertStringIncludes(result.svg, 'fill="none"')
+})
+
+Deno.test("the label follows the current arrow even when saved first at its old position", () => {
+  const label = { ...base, id: 'word', type: 'text', x: -500, y: -500, width: 40, height: 20, text: 'yes', containerId: 'path' }
+  const arrow = { ...base, id: 'path', type: 'arrow', x: 100, y: 30 }
+  for (const [points, position] of [
+    [[[0, 0], [200, 600]], '180 320'],
+    [[[0, 0], [0, 300], [50, 300]], '80 320'],
+    [[[0, 0], [0, 250], [60, 250], [60, 270]], '110 270'],
+  ] as const) {
+    const svg = svgOf({ elements: [label, { ...arrow, points }] })
+    assertStringIncludes(svg, `translate(${position})"><rect class="label-bg"`)
+    assertFalse(svg.includes('-500'))
+    assert(svg.indexOf('label-bg') > svg.lastIndexOf('<path '))
+  }
+})
+
+Deno.test('a label on the middle bend follows the curve beyond its control vertices', () => {
+  const svg = svgOf({ elements: [
+    { ...base, id: 'curve', type: 'arrow', x: 10, y: 20, roughness: 0, roundness: { type: 2 }, points: [[0, 0], [0, 600], [400, 600], [400, 0]] },
+    { ...base, type: 'text', text: 'bend', width: 40, height: 20, containerId: 'curve' },
+  ] })
+  assertStringIncludes(svg, 'translate(190 685)"><rect class="label-bg"')
+})
+
+Deno.test("relationship ends distinguish one, many and one or many", () => {
+  const link = (endArrowhead: string) => svgOf({ elements: [
+    { ...base, id: 'link', type: 'arrow', roughness: 0, points: [[0, 0], [120, 0]], endArrowhead },
+  ] })
+  const one = link('crowfoot_one')
+  const many = link('crowfoot_many')
+  const both = link('crowfoot_one_or_many')
+  assertEquals(one.match(/<path /g)?.length, 2)
+  assertEquals(many.match(/<path /g)?.length, 3)
+  assertEquals(both.match(/<path /g)?.length, 4)
+  assert(many !== link('arrow'))
+})
+
+Deno.test('the pen fills only closed loops with their saved background', () => {
+  const loop = (last: number[], backgroundColor: string) => svgOf({ elements: [{
+    ...base, type: 'freedraw', backgroundColor, points: [[0, 0], [80, 0], [40, 60], last],
+  }] })
+  assertStringIncludes(loop([1, 0], '#ffe066'), 'fill="#ffe066"')
+  assertFalse(loop([20, 0], '#ffe066').includes('#ffe066'))
+  assertFalse(loop([0, 0], 'transparent').includes('fill="transparent"'))
+})
+
+Deno.test('a bend and a bar end fit inside the picture even beyond their vertices', () => {
+  const arrow = { ...base, type: 'arrow', roughness: 0, points: [[0, 0], [0, 200], [300, 200]], roundness: { type: 2 } }
+  const bounds = (svg: string) => svg.match(/viewBox="([^"]+)"/)![1].split(' ').map(Number)
+  const [x] = bounds(svgOf({elements: [arrow]}))
+  assert(x < -22)
+  const [, y, , height] = bounds(svgOf({elements: [{...arrow, points: [[0, 0], [200, 0]], endArrowhead: 'bar'}]}))
+  assert(y < -15 && y + height > 15)
+})
+
+Deno.test('an arrow crossing a coloured box clears only its own stroke behind the label', () => {
+  const svg = svgOf({ elements: [
+    { ...base, type: 'rectangle', id: 'box', width: 200, height: 100, backgroundColor: '#ffe066' },
+    { ...base, type: 'arrow', id: 'line', y: 50, points: [[0, 0], [200, 0]] },
+    { ...base, type: 'text', containerId: 'line', text: 'yes', width: 40, height: 20 },
+  ] })
+  assertStringIncludes(svg, 'fill="#ffe066"')
+  assertFalse(svg.includes('class="label-bg"'))
+  assertStringIncludes(svg, 'mask="url(#')
+  assertStringIncludes(svg, 'x="77" y="37" width="46" height="26"')
+  assertStringIncludes(svg, '>yes</text>')
+})
+
+Deno.test('a hatched pen loop leaves the artwork underneath visible', () => {
+  const loop = { ...base, type: 'freedraw', fillStyle: 'hachure', backgroundColor: '#ffe066',
+    points: [[0, 0], [100, 0], [100, 100], [0, 100], [0, 0]] }
+  const svg = svgOf({ elements: [loop] })
+  assertStringIncludes(svg, 'stroke="#ffe066"')
+  assertFalse(svg.includes('fill="#ffe066"'))
+})
+
+Deno.test('drawing size counts the final label cutouts once', () => {
+  const elements = Array.from({length: 5}, (_, i) => [
+    { ...base, type: 'arrow', id: 'a' + i, y: i * 50, points: [[0, 0], [200, 0]] },
+    { ...base, type: 'text', containerId: 'a' + i, width: 40, height: 20, text: 'yes' },
+  ]).flat()
+  const options = { background: '#102030' }
+  const drawn = drawingSvg(elements, 100_000, options)
+  assert('svg' in drawn)
+  assert('svg' in drawingSvg(elements, drawn.svg.length, options))
+})

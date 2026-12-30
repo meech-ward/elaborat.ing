@@ -6,11 +6,11 @@ export type DraftRegion = { from: number; to: number; expected: string };
 /** A text the note shows, or a property, with what the note has there. */
 export type FieldRegion = DraftRegion & { baseline?: string };
 /** `saved`: the text as it is written, when that is not `value` (a table cell's outer spaces are on screen only, and half a number is not one yet). `number`: it is one. `code`: its editor stays open through the versions of the note made with what is typed in it, and so do its steps of undo. */
-export type DraftValue = { value: string; start: number; end: number; focused: boolean; saved?: string; number?: boolean; code?: boolean };
+export type DraftValue = { value: string; start: number; end: number; focused: boolean; parked?: boolean; saved?: string; number?: boolean; code?: boolean };
 /** `others`: the changes are someone else's, taken while nothing typed here is on its way (`fluid.over`). `undone`: undo or redo asked for here made them. */
 export type EditAck = {
   fromRevision: number; draftId?: number; patches: { from: number; to: number; insertLength: number; around?: [number, number] }[];
-  others?: boolean; undone?: boolean;
+  others?: boolean; undone?: boolean; cellText?: string;
 };
 export type DraftSlot = { index: number; element: string; supported: boolean };
 type RangeEdit = Extract<ChildMessage, { kind: 'prose-edit' | 'prop-edit' }>;
@@ -22,7 +22,7 @@ type Place = Pick<DraftValue, 'value' | 'start' | 'end'>;
 /** What Undo and Redo of the text typed since it was last sent go back to, and when a letter last came. */
 type Steps = { undo: Place[]; redo: Place[]; at: number };
 /** A text as it was sent, `sent` with the caret at `caret`, and as it is now, until the note made with it shows: it is in `from` to `to` there. */
-type AcceptedDraft = Draft & { sent: string; caret: number };
+type AcceptedDraft = Draft & { sent: string; caret: number; cellText?: string };
 /** `follows`: what an edit of the same text, on its way before this one, wrote. This one goes where that is in the note made with it. */
 type Pending = { message: Edit & { draftId: number }; submittedValue?: string; componentElement?: string; region?: DraftRegion; follows?: string; cell?: boolean };
 /** A text a newer version of the note interrupted, unless it is still on screen in its field. */
@@ -142,7 +142,7 @@ export class SourceDraftStore {
     private readonly noteSends: () => boolean = () => false,
   ) {}
 
-  capture(region: DraftRegion, { value, start, end, focused, saved, number, code }: DraftValue, baseline: string, cell = false) {
+  capture(region: DraftRegion, { value, start, end, focused, saved, parked, number, code }: DraftValue, baseline: string, cell = false) {
     const id = key(region), { from, to, expected } = region, { accepted } = this;
     // The note can read a text just taken as another one, without the space that starts a line of it.
     const taken = accepted && !cell && holds(region, accepted, baseline, accepted.baseline) ? accepted : undefined;
@@ -150,7 +150,7 @@ export class SourceDraftStore {
     if (value === baseline && !focused) this.drafts.delete(id);
     else {
       const steps = this.stepsOf(draft ?? (taken?.code ? taken : undefined), value, start, baseline);
-      this.drafts.set(id, { from, to, expected, value, start, end, focused, saved, number, code, baseline, cell, settled, refused, steps });
+      this.drafts.set(id, { from, to, expected, value, start, end, focused, saved, parked, number, code, baseline, cell, settled, refused, steps });
     }
     if (!this.rendering) this.reportPending();
   }
@@ -194,8 +194,8 @@ export class SourceDraftStore {
   cell(region: DraftRegion, baseline: string): DraftValue | undefined {
     const cell = this.accepted;
     if (cell?.cell && cell.from === region.from && cell.to === region.to && cell.baseline === baseline) {
-      const { value, start, end, focused, saved, baseline } = cell;
-      this.drafts.set(key(region), { ...region, value, start, end, focused, saved, baseline, cell: true });
+      const { value, start, end, focused, saved, parked, baseline } = cell;
+      this.drafts.set(key(region), { ...region, value, start, end, focused, saved, parked, baseline, cell: true });
       this.accepted = null;
     }
     this.takeBeside(region, baseline, true);
@@ -359,6 +359,9 @@ export class SourceDraftStore {
     const draft = region && this.drafts.get(key(region));
     if (draft && !draft.code) draft.steps = undefined;
     if (existing >= 0) this.pending[existing] = entry;
+    // A cell correction restored while drawing can only use this revision's
+    // accepted range. The other cells can follow its patch normally.
+    else if (cell && this.rendering) this.pending.unshift(entry);
     else this.pending.push(entry);
     this.flush();
   }
@@ -406,7 +409,9 @@ export class SourceDraftStore {
           const sent = submitted.submittedValue ?? written;
           // A cell's text goes on in the new note, and so does that of a field that still has the keyboard, or was left with more to send.
           if (landed && (draft.cell ? submitted.message.kind === 'prose-edit' : draft.focused || (draft.value !== sent && this.going(draft) === draft.value))) {
-            this.accepted = { ...draft, ...landed, settled: draft.cell ? undefined : sent, refused: false, steps: draft.code ? draft.steps : undefined, baseline: written, sent,
+            this.accepted = { ...draft, ...landed,
+              cellText: submitted.message.kind === 'prose-edit' && submitted.message.shortcut ? ack.cellText ?? written : undefined,
+              settled: draft.cell ? undefined : sent, refused: false, steps: draft.code ? draft.steps : undefined, baseline: written, sent,
               caret: (submitted.message.kind === 'prose-edit' ? submitted.message.caret : undefined) ?? sent.length };
             continue;
           }
@@ -584,7 +589,19 @@ export function stepField(element: HTMLElement, direction: 'undo' | 'redo'): boo
   return true;
 }
 
+// Only for a cell split by a shortcut while the person was correcting
+// it. Its next render replaces this temporary field with compiled leaves.
+const covered = new WeakSet<HTMLElement>();
+const corrections = new WeakMap<HTMLElement, DraftRegion & { revision: number; baseline: string }>();
+export function cellCorrection(element: HTMLElement) {
+  const correction = corrections.get(element);
+  return correction?.revision === browserRevision ? correction : undefined;
+}
+
 function regionOfElement(element: HTMLElement): DraftRegion | null {
+  if (covered.has(element)) return null;
+  const corrected = cellCorrection(element);
+  if (corrected) return corrected;
   const from = Number(element.dataset.authoringFrom), to = Number(element.dataset.authoringTo);
   const expected = element.dataset.authoringExpected;
   return expected !== undefined && Number.isInteger(from) && from >= 0 && Number.isInteger(to) && to >= from ? { from, to, expected } : null;
@@ -637,8 +654,12 @@ export function selectionOf(element: HTMLElement): Pick<DraftValue, 'start' | 'e
 
 /** A component's text without the line breaks typed at its ends: its tag there closes on the text's own line, or the text would not be the component's. */
 function withoutOuterBreaks(text: string, was: string): string {
-  const start = /^\s*\n/.test(was) ? text : text.replace(/^[ \t]*(?:\r?\n[ \t]*)+/, '');
-  return /\n\s*$/.test(was) ? start : start.replace(/(?:[ \t]*\r?\n)+[ \t]*$/, '');
+  // Keep existing word separators on either side of the added breaks.
+  // New padding inside **marks** would prevent Markdown closing them.
+  const start = /^\s*\n/.test(was) ? text : text.replace(/^[ \t]*(?:\r?\n[ \t]*)+/, spaces =>
+    spaces.replace(/\r?\n/g, '').slice(0, /^[ \t]*/.exec(was)![0].length));
+  return /\n\s*$/.test(was) ? start : start.replace(/(?:[ \t]*\r?\n)+[ \t]*$/, spaces =>
+    spaces.replace(/\r?\n/g, '').slice(0, /[ \t]*$/.exec(was)![0].length));
 }
 
 /** The number typed in a number's field, or null while it is not one yet. */
@@ -655,27 +676,44 @@ export function typedNumber(text: string): number | null {
 export function writtenText(element: HTMLElement, text = element.textContent ?? ''): string {
   const cell = element.hasAttribute('data-authoring-cell') && element.closest('td,th');
   if (!cell) return element.dataset.authoringExpected === undefined ? text : withoutOuterBreaks(text, element.dataset.authoringValue ?? '');
-  const beside = document.createRange();
-  beside.selectNodeContents(cell);
-  beside.setEndBefore(element);
-  const first = !beside.toString().trim();
-  beside.selectNodeContents(cell);
-  beside.setStartAfter(element);
-  const last = !beside.toString().trim();
+  // While correcting a shortcut this one field stands for the entire cell.
+  if (cellCorrection(element)) return text.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, '');
+  // A checkbox or empty anchor still occupies a place beside the words.
+  // Empty editing fields, including fragments hidden by a correction, do not.
+  const hasNeighbour = (side: 'previousSibling' | 'nextSibling') => {
+    for (let part: Node | null = element; part && part !== cell; part = part.parentNode) {
+      for (let other = part[side]; other; other = other[side]) {
+        if (other instanceof HTMLElement && other.hidden) continue;
+        if (other instanceof Element && !other.hasAttribute('data-authoring-cell')) return true;
+        if (other.nodeType !== Node.COMMENT_NODE && other.textContent?.trim()) return true;
+      }
+    }
+    return false;
+  };
+  // A sanitized HTML anchor can be absent from the DOM altogether.
+  const original = element.dataset.authoringValue ?? '';
+  const first = !/^[ \t]/.test(original) && !hasNeighbour('previousSibling');
+  const last = !/[ \t]$/.test(original) && !hasNeighbour('nextSibling');
   return text.replace(first ? /^[ \t\r\n]+/ : '', '').replace(last ? /[ \t\r\n]+$/ : '', '');
 }
 
 const isInput = (element: HTMLElement): element is HTMLInputElement | HTMLTextAreaElement => element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement;
 
+// The frame can lose focus before an edit lands. Keep the selection for
+// the replacement field, without taking the keyboard back from the parent.
+export const parkedCells = new WeakMap<HTMLElement, { start: number; end: number }>();
+
 export function captureSourceDraft(element: HTMLElement) {
   const region = regionOfElement(element);
   if (!region) return;
-  const baseline = element.dataset.authoringValue ?? '';
+  const baseline = cellCorrection(element)?.baseline ?? element.dataset.authoringValue ?? '';
   const cell = element.hasAttribute('data-authoring-cell');
   const focused = document.hasFocus() && document.activeElement === element;
   const typed = isInput(element) ? element.value : element.textContent ?? '';
   const saved = !isInput(element) ? writtenText(element) : element.hasAttribute('data-authoring-number') ? String(typedNumber(typed) ?? baseline) : undefined;
-  store.capture(region, { value: cell && !focused ? saved! : typed, ...selectionOf(element), focused, saved, number: element.hasAttribute('data-authoring-number'), code: element instanceof HTMLTextAreaElement }, baseline, cell);
+  const parked = cell && !document.hasFocus() ? parkedCells.get(element) : undefined;
+  store.capture(region, { value: cell && !focused && !parked ? saved! : typed, ...(parked ?? selectionOf(element)), focused, saved, parked: !!parked,
+    number: element.hasAttribute('data-authoring-number'), code: element instanceof HTMLTextAreaElement }, baseline, cell);
 }
 
 /**
@@ -701,6 +739,19 @@ function restoreSplit({ from, to, sent, caret, value, start, focused, baseline, 
     let left = after.length;
     while (index > 0 && left > texts[index].length) left -= texts[index--].length;
     at = Math.max(0, texts[index].length - left);
+    // A correction before the shortcut also has delimiters *after*
+    // its caret. Count from the start of that surviving text instead.
+    let offset = 0;
+    for (let i = 0; i < texts.length && caret < sent.length; i++) {
+      const found = sent.indexOf(texts[i], offset);
+      if (found < 0) break;
+      offset = found + texts[i].length;
+      if (found <= caret && caret <= offset) {
+        index = i;
+        at = caret - found;
+        break;
+      }
+    }
   } else {
     // The paragraph the caret was in, or the one after the line breaks it was between.
     let end = 0;
@@ -719,6 +770,37 @@ function restoreSplit({ from, to, sent, caret, value, start, focused, baseline, 
   }
   // As if typed there: it is saved as what is typed there is.
   if (field.textContent !== field.dataset.authoringValue) field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' }));
+  return true;
+}
+
+/** Restore a correction of the original shortcut, including its delimiters.
+ * Only this exact accepted range can be written as one field again. */
+function restoreCellCorrection(draft: AcceptedDraft, regions: FieldRegion[]): boolean {
+  const { from, to, sent, value, focused, start, end, cellText } = draft;
+  if (!draft.cell || cellText === undefined || cellText.length !== to - from || value === sent) return false;
+  const fields = [...document.querySelectorAll<HTMLElement>(selector)].filter(element => {
+    const region = regionOfElement(element);
+    return element.isContentEditable && region && inside(region, draft) && element.hasAttribute('data-authoring-cell');
+  });
+  const [field, ...others] = fields;
+  if (!field || others.some(other => other.closest('td,th') !== field.closest('td,th'))) return false;
+  const region = { from, to, expected: cellText, baseline: sent, revision: browserRevision };
+  corrections.set(field, region);
+  regions.push(region);
+  for (const other of others) {
+    // A suppressed fragment is part of the corrected text. Capturing its
+    // empty display as a separate deletion would create a recovery draft.
+    covered.add(other);
+    other.textContent = '';
+    other.hidden = true;
+  }
+  field.textContent = value;
+  if (focused) {
+    field.focus();
+    window.getSelection()?.setBaseAndExtent(...placeIn(field, start), ...placeIn(field, end));
+  }
+  field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertReplacementText' }));
+  if (!focused || store.busy) sendField(field);
   return true;
 }
 
@@ -779,6 +861,7 @@ export function restoreSourceDraft(element: HTMLElement): boolean | undefined {
   if (isInput(element)) {
     if (element.value !== draft.value) element.value = draft.value;
   } else if (element.textContent !== draft.value) element.textContent = draft.value;
+  if (draft.parked) parkedCells.set(element, { start: draft.start, end: draft.end });
   if (draft.focused) {
     const now = document.activeElement === element ? selectionOf(element) : null;
     if (now?.start !== draft.start || now.end !== draft.end) {
@@ -847,7 +930,7 @@ export function finishSourceDraftRender(props: readonly FieldRegion[] = [], land
   }
   store.landRest(land);
   const split = store.takeSplit(regions);
-  if (split && !restoreSplit(split)) store.lose(split);
+  if (split && !restoreSplit(split) && !restoreCellCorrection(split, regions)) store.lose(split);
   store.finishRender(regions);
   if (interrupted) for (const element of document.querySelectorAll(selector)) if (again || element !== document.activeElement) sendField(element);
   renderRecoveryNotice();

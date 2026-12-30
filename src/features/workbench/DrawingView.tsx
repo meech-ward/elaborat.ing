@@ -442,7 +442,7 @@ export function DrawingView({
       .finally(() => {
         checking.current = false;
       });
-  }, [savedFile, savedRevision, baseRevision, saving, changedElsewhere, client, path, adopt, holdBack]);
+  }, [savedFile, savedRevision, baseRevision, saving, changedElsewhere, client, path, dirty, adopt, holdBack]);
 
   // Keep theirs and Keep both leave this device's version, unsaved edits
   // included, in the copy, so the editor then shows the version taken.

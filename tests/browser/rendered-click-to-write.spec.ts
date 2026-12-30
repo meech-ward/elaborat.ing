@@ -82,6 +82,48 @@ test.describe("in a note", () => {
     })
   }
 
+  test("a held line between quoted paragraphs stays in the quote across a save", async ({ page }) => {
+    const text = "> First.\n>\n> Second.\n\nEnd.\n"
+    await show(page, text)
+    await clickAt(page, "First.", 5)
+    await press(page, "End")
+    await press(page, "Enter")
+    const quote = frameOf(page).locator(".ProseMirror blockquote")
+    await expect(quote.locator("p")).toHaveCount(3)
+    await page.evaluate(text => window.renderedHarness.edit(text), text.replace("End.", "New end."))
+    await expect(frameOf(page).getByText("New end.")).toBeVisible()
+    await page.keyboard.type("Mine")
+    await expect(quote.locator("p")).toHaveText(["First.", "Mine", "Second."])
+    await expect.poll(() => source(page)).toContain("> Mine")
+  })
+
+  test("a held line above the first drawing stays above it when text arrives below", async ({ page }) => {
+    const text = DRAWING + '\n\n<Drawing src="b.excalidraw" />\n'
+    await show(page, text)
+    const top = (await blocks(page).first().boundingBox())!
+    await page.mouse.click(top.x + 300, top.y - 10)
+    await onEmptyLine(page, 0)
+    const edited = text.replace("\n\n", "\n\nNew words.\n\n")
+    await page.evaluate(text => window.renderedHarness.edit(text), edited)
+    await expect(frameOf(page).getByText("New words.")).toBeVisible()
+    await page.keyboard.type("First.")
+    await expect.poll(() => source(page)).toBe("First.\n\n" + edited)
+  })
+
+  test("closing the first of two identical code blocks keeps the edited block selected", async ({ page }) => {
+    const code = "```js\nlet x = 1\n```"
+    await show(page, code + "\n\n" + code + "\n")
+    await frameOf(page).getByRole("button", { name: "Edit code" }).first().click()
+    await frameOf(page).locator("textarea.document-code-editor").evaluate((field: HTMLTextAreaElement) => field.setSelectionRange(field.value.length, field.value.length))
+    await page.keyboard.type("0")
+    await page.keyboard.press("Escape")
+    await expect.poll(() => source(page)).toContain("let x = 10")
+    await expect(frameOf(page).locator(".document-code pre").first()).toHaveText("let x = 10")
+    await expect(blocks(page).first()).toHaveClass(/ProseMirror-selectednode/)
+    await page.keyboard.press("Backspace")
+    await expect.poll(() => source(page)).toBe(code + "\n")
+  })
+
   test("a click between two drawings, over the first or beside one goes where text can go", async ({ page }) => {
     const note = `${DRAWING}\n\n<Drawing src="b.excalidraw" />\n\nWords.\n`
     await show(page, note)

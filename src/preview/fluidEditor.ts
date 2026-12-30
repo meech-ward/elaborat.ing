@@ -64,7 +64,7 @@ import { shownIn } from "./copyHtml";
 import { copiedText } from "../features/rendered/copyMarkdown";
 import { isAddress, linkableWords } from "../features/rendered/linkRange";
 import { APPLE, linkWords, textSelected } from "./linkActions";
-import { changeTo, lineBefore, openingSpaces, rebaseSteps, textBefore } from "../features/rendered/nearestForm";
+import { changeTo, formatCode, lineBefore, openingSpaces, rebaseSteps, textBefore } from "../features/rendered/nearestForm";
 import type { DocumentFormat } from "../features/document";
 import { runsOwnCode } from "../features/document/componentCatalog";
 import type {
@@ -76,7 +76,7 @@ import type {
 } from "../features/rendered/protocol";
 import { blockShape, isStructuralHistoryBoundary } from "../features/source/renderedHistory";
 import { isReadOnly, isShownOnly } from "./readOnly";
-import { mapReadingAnchor, readingAnchor } from "./readingPosition";
+import { mapReadingAnchor, mapRenderedSelection, readingAnchor } from "./readingPosition";
 import { OUTSIDE_CHANGE, OUTSIDE_CHANGE_MS } from "@/features/design-system/ui/commentHighlightClass";
 
 /** The editable DOM already contains Markdown's soft breaks as literal newlines. */
@@ -1625,6 +1625,7 @@ export class FluidEditor {
       this.view.updateState(this.view.state);
       return;
     }
+    formatCode(tr);
     if (tr.getMeta("uiEvent") === "cut" && this.removeSelected(this.view.state, (removes) => this.dispatch(removes))) return;
     if (tr.getMeta("removesIsland") === undefined && !keepsObjects(tr, this.view.state)) {
       // DOMObserver may already have seen a native browser mutation. Re-read
@@ -1817,8 +1818,12 @@ export class FluidEditor {
   /** The document on screen is `base` and an empty line at the caret: it waits for text. */
   private holdLine(base: PMNode, before: Selection, clicked: boolean, sent = false) {
     const { doc, selection } = this.view.state;
-    const [step] = changeTo(base, doc).steps;
-    this.line = { step: step as ReplaceStep, base, doc, pos: selection.$from.before(), before, clicked, sent };
+    const pos = selection.$from.before();
+    // A diff may describe an empty paragraph as a split inside the next
+    // paragraph. Keep the actual insertion boundary when it fits exactly.
+    const inserted = new ReplaceStep(pos, pos, new Slice(Fragment.from(selection.$from.parent), 0, 0));
+    const step = pos <= base.content.size && inserted.apply(base).doc?.eq(doc) ? inserted : changeTo(base, doc).steps[0];
+    this.line = { step: step as ReplaceStep, base, doc, pos, before, clicked, sent };
   }
 
   /**
@@ -1854,6 +1859,14 @@ export class FluidEditor {
     return true;
   }
 
+  // Editing one of two identical objects moves its old ID to the
+  // untouched copy. Acknowledgements identify which object changed.
+  private renamedPosition(node: PMNode | null, doc: PMNode): number | undefined {
+    if (!this.renamed || node?.type !== fluidSchema.nodes.object) return;
+    const id = this.renamed.get(node.attrs.id);
+    return id === undefined ? undefined : objects(doc).find(object => object.id === id)?.pos;
+  }
+
   /**
    * A line open when a newer version of the note came: open under the same
    * block in it (over it, for a line at the very top), whatever changed around
@@ -1866,9 +1879,13 @@ export class FluidEditor {
     const { depth, parent } = $line;
     const above = $line.nodeBefore !== null;
     // A place in that block, or beside one without text.
-    const $near = doc.resolve(mapReadingAnchor(readingAnchor(base, step.from + (above ? -1 : 1)), doc));
+    const firstAtom = !above && $line.nodeAfter?.isAtom;
+    const anchor = firstAtom ? step.from : step.from + (above ? -1 : 1);
+    const object = this.renamedPosition(above ? $line.nodeBefore : $line.nodeAfter, doc);
+    const $near = doc.resolve(object ?? mapReadingAnchor(readingAnchor(base, anchor), doc));
     const beside = (level: number) =>
       $near.depth > level ? (above ? $near.after(level + 1) : $near.before(level + 1))
+      : firstAtom ? $near.pos
       : above ? $near.pos + ($near.nodeAfter?.nodeSize ?? 0) : $near.pos - ($near.nodeBefore?.nodeSize ?? 0);
     const open = (at: number, slice: Slice, line: number): boolean => {
       const { state } = this.view;
@@ -2217,6 +2234,9 @@ export class FluidEditor {
    * parent has not been sent yet, so none is lost.
    */
   private takeNearest(doc: PMNode, sent: PMNode) {
+    // The browser may have moved the caret before reporting selectionchange.
+    // Map that position through the Markdown correction, as for the next key.
+    if (!this.view.composing) adoptDOMCaret(this.view, this.clicked);
     // The edits the parent has do not include a held line break: it goes on
     // the new document again, after the edits it has not been sent yet.
     const held = this.heldBreak();
@@ -2225,6 +2245,10 @@ export class FluidEditor {
     this.closeLine();
     this.base = doc;
     const { state } = this.view;
+    // The separator belongs to the edit even if an arrow moved the caret
+    // elsewhere before the reply. Save its position before remapping the queue.
+    const last = this.queue.at(-1) ?? this.sent;
+    const after = last?.doc === state.doc ? last.after : state.selection;
     const queued = this.queue.flatMap((op) => op.steps.map((json) => Step.fromJSON(fluidSchema, json)));
     const redone = rebaseSteps(queued, sent, doc);
     let next = doc;
@@ -2295,11 +2319,14 @@ export class FluidEditor {
       this.held = { ...held, step: kept, base: next, doc: this.view.state.doc, before: mapSelection(held.before, mapping) };
       return;
     }
-    const spaces = state.selection.empty ? dropped(state.selection.from) : null;
+    // Both sides of removed whitespace map to the same place. A caret
+    // already across it is now at the start of the following word.
+    const at = mapping.map(state.selection.to) === mapping.map(after.head) ? state.selection.to : after.head;
+    const spaces = after.anchor === after.head ? dropped(at) : null;
     this.view.updateState(state.apply(tr));
     const { doc: shownDoc, selection: caret } = this.view.state;
     this.countLeading(state.doc, this.view.state, caret.empty ? Math.max(0, lineBefore(state.doc, state.selection.head).spaces - lineBefore(shownDoc, caret.head).spaces) : 0);
-    this.dropped = spaces && { doc: shownDoc, pos: caret.from, spaces };
+    this.dropped = spaces && { doc: shownDoc, pos: mapping.map(at), spaces };
     const back = caret.empty ? redone?.spaces.find(({ pos }) => pos === caret.from) : undefined;
     this.returned = back ? { doc: shownDoc, pos: back.pos, spaces: back.spaces, over: false } : null;
   }
@@ -2539,15 +2566,14 @@ export class FluidEditor {
       this.lost = over && !carried && !line && !held && !fluid.selection && previous.selection.empty && $from.parent.isTextblock && $from.parent.content.size > 0 &&
         this.view.hasFocus() && followWords(previous.doc, doc, over.moved, $from.pos) === null
         ? { text: textOf($from.parent), start: $from.parentOffset, doc: previous.doc, at: $from.after(1) } : null;
-      const selection = fluid.selection ?? (preserveSelection ? {
-        anchor: map(previous.selection.anchor), head: map(previous.selection.head),
-      } : undefined);
+      const selection = fluid.selection ?? (preserveSelection ? mapRenderedSelection(previous.doc, doc, previous.selection, map) : undefined);
       if (selection) {
         const clamp = (value: number) =>
           Math.max(0, Math.min(value, doc.content.size));
         // A selected drawing or table stays selected: what is typed goes after it.
         const was = !fluid.selection && previous.selection instanceof NodeSelection ? previous.selection.node : null;
-        const at = clamp(fluid.selection ? Math.min(selection.anchor, selection.head) : Math.min(selection.anchor, map(previous.selection.from)));
+        const at = this.renamedPosition(was, doc) ??
+          clamp(fluid.selection ? Math.min(selection.anchor, selection.head) : Math.min(selection.anchor, map(previous.selection.from)));
         const block = doc.nodeAt(at);
         // So is one the parent selects: what undo or redo put back or changed, or a drawing just pasted.
         const whole = fluid.selection && block?.isBlock && block.isAtom && Math.max(selection.anchor, selection.head) === at + block.nodeSize;
