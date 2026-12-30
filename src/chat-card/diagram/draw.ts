@@ -14,7 +14,7 @@ import { nativePathFor, projectDiagramArtifact } from "@/features/workbench/diag
 import { drawingSvg, MAX_SVG_CHARS, parseDrawing } from "../../../supabase/functions/mcp-server/tools/drawingSvg.ts"
 import type { DiagramSource } from "../embedText"
 import { d2ErrorLines } from "@/features/structured/d2ErrorLines"
-import { LAYOUT_TIMEOUT } from "./d2Engine"
+import { LAYOUT_TIMEOUT, START_TIMEOUT } from "./d2Engine"
 
 /**
  * A diagram drawn, as SVG, or why it was not: its source does not compile or
@@ -23,7 +23,7 @@ import { LAYOUT_TIMEOUT } from "./d2Engine"
  * drawing said.
  */
 export type Drawn = { svg: string } | NotDrawn
-export type NotDrawn = { problem: "source" | "engine" | "drawing"; message: string }
+export type NotDrawn = { problem: "source" | "engine" | "drawing" | "timeout"; message: string }
 
 /** A diagram that lays out wherever D2's engine runs. */
 const SURE = "a"
@@ -47,7 +47,7 @@ export async function drawDiagram(path: string, { source, canvas, layout, compre
   })
   if (!result.ok) {
     const message = result.diagnostics[0]?.message ?? "The diagram could not be laid out."
-    if (message === LAYOUT_TIMEOUT) return { problem: "drawing", message }
+    if (message === LAYOUT_TIMEOUT || message === START_TIMEOUT) return { problem: "timeout", message }
     const diagnostics = d2ErrorLines(path, message)
     if (diagnostics) return { problem: "source", message: diagnostics.join("; ") }
     // A D2 diagnostic proves the engine ran. Probe only ambiguous plain-text failures.

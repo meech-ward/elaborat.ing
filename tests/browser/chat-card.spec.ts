@@ -953,18 +953,78 @@ test("cards sharing a storage bucket queue their D2 workers until the previous c
   }
 })
 
+test("a slow engine download leaves a full layout deadline for the diagram", async ({ page }) => {
+  test.setTimeout(60_000)
+  await page.clock.install()
+  const card = await openHost(page, { tools: true, theme: "light", manual: true, policy: "eval", result: null })
+  await expect.poll(() => page.evaluate(() => (window as unknown as {ready?: boolean}).ready)).toBe(true)
+  let release!: () => void
+  const blocked = new Promise<void>(resolve => { release = resolve })
+  let waiting = false
+  await page.route(`${APP}/chat-card/d2-engine-*`, async route => {
+    waiting = true
+    await blocked
+    await route.fallback()
+  })
+  try {
+    await send(page, "ui/notifications/tool-result", noteShown({ [SIGN_IN]: SIGN_IN_D2 }))
+    await expect.poll(() => waiting).toBe(true)
+    await page.clock.fastForward(35_000)
+  } finally {
+    release()
+  }
+  await expect(drawnText(card)).toHaveText(SIGN_IN_LABELS, { timeout: 15_000 })
+  await expect.poll(() => engines(page)).toBe(0)
+})
+
+test("the same diagram can be shown again after a stalled engine startup", async ({ page }) => {
+  test.setTimeout(60_000)
+  await page.clock.install()
+  const card = await openHost(page, { tools: true, theme: "light", manual: true, sameOriginCard: true, policy: "eval", result: null })
+  await expect.poll(() => page.evaluate(() => (window as unknown as {ready?: boolean}).ready)).toBe(true)
+  let stalled = false
+  await page.route(`${APP}/chat-card/d2-worker-*`, async route => {
+    await route.fulfill({
+      contentType: "text/javascript", body: "self.onmessage = () => {}",
+      headers: { "access-control-allow-origin": "*" },
+    })
+    stalled = true
+  }, { times: 1 })
+  const result = noteShown({ [SIGN_IN]: SIGN_IN_D2 })
+  await send(page, "ui/notifications/tool-result", result)
+  await expect.poll(() => engines(page)).toBe(1)
+  await expect.poll(() => stalled).toBe(true)
+  await page.clock.fastForward(120_001)
+  await expect(card.getByText(NOT_DRAWN)).toBeVisible()
+  await expect.poll(() => engines(page)).toBe(0)
+  expect((await page.evaluate(() => navigator.locks.query())).held ?? []).toEqual([])
+  await send(page, "ui/notifications/tool-result", result)
+  await expect(drawnText(card)).toHaveText(SIGN_IN_LABELS, { timeout: 15_000 })
+})
+
 test("a stalled worker releases its lock and shows a layout timeout", async ({ page }) => {
   await page.clock.install()
   const host: Host = { tools: true, theme: "light", manual: true, sameOriginCard: true, policy: "eval", result: null }
   const card = await openHost(page, host)
   await expect.poll(() => page.evaluate(() => (window as unknown as {ready?: boolean}).ready)).toBe(true)
-  // A valid worker script that never responds to a request.
+  // The engine starts but never answers the layout request.
+  await cardFrame(page).evaluate(() => {
+    window.Worker = class extends Worker {
+      constructor(url: string | URL, options?: WorkerOptions) {
+        super(url, options)
+        this.addEventListener("message", ({data}) => {
+          if (data?.type === "d2-ready") document.body.dataset.engine = "ready"
+        })
+      }
+    }
+  })
   await page.route(`${APP}/chat-card/d2-worker-*`, (route) => route.fulfill({
-    contentType: "text/javascript", body: "self.onmessage = () => {}",
+    contentType: "text/javascript", body: 'self.onmessage = () => {}; self.postMessage({type:"d2-ready"})',
     headers: { "access-control-allow-origin": "*" },
   }))
   await send(page, "ui/notifications/tool-result", noteShown({ [SIGN_IN]: SIGN_IN_D2 }))
   await expect.poll(() => engines(page)).toBe(1)
+  await expect(card.locator("body")).toHaveAttribute("data-engine", "ready")
   await page.clock.fastForward(30_001)
   await expect(card.getByText(NOT_DRAWN)).toBeVisible()
   await expect.poll(() => engines(page)).toBe(0)

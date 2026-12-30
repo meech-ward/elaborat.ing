@@ -76,6 +76,12 @@ function draw(path: string, sent: DiagramSource, hasPicture: boolean): Promise<v
   const key = keyOf(path, sent)
   let drawing = started.get(key)
   if (!drawing) {
+    if (settled.has(key)) {
+      const next = new Map(settled)
+      next.delete(key)
+      settled = next
+      for (const listener of listeners) listener()
+    }
     drawing = within(loadModule("diagram"), 30_000)
       .then((module) => {
         if (module === NO_ANSWER) throw new Error("The diagram module took too long to load.")
@@ -86,6 +92,7 @@ function draw(path: string, sent: DiagramSource, hasPicture: boolean): Promise<v
         message: error instanceof Error ? error.message : String(error),
       }))
       .then((drawn) => {
+        if ("problem" in drawn && drawn.problem === "timeout") started.delete(key)
         settled = new Map(settled).set(key, "svg" in drawn ? drawn.svg : null)
         for (const listener of listeners) listener()
         if ("problem" in drawn) tellNotDrawn(path, hasPicture, drawn)
