@@ -235,3 +235,23 @@ test("moving past a leading space before a correction lets typing extend the nex
   }
   expectNoErrors(errors)
 })
+
+test("typing elsewhere before the correction is delivered releases the first word's space", async ({ page }) => {
+  const errors = await openHarness(page)
+  const editor = frameOf(page).locator(".ProseMirror")
+  await load(page, "Top\n\nOne two\n\nEnd\n", "mdx", "Top")
+  const at = await pointIn(page, editor.locator("p").filter({ hasText: "One" }), 3)
+  await page.mouse.click(at.x - 1, at.y)
+  await press(page, "Shift+ArrowLeft", 3)
+  await page.evaluate(() => { window.transactionGate.enabled = true })
+  await press(page, "Backspace")
+  await expect.poll(() => page.evaluate(() => window.transactionGate.held.length)).toBeGreaterThan(0)
+  await press(page, "ArrowDown")
+  await page.keyboard.type("!")
+  await press(page, "ArrowUp")
+  await press(page, "Home")
+  await page.keyboard.type("s")
+  await releaseTransactions(page)
+  await expect.poll(() => source(page)).toBe("Top\n\nstwo\n\n!End\n")
+  expectNoErrors(errors)
+})

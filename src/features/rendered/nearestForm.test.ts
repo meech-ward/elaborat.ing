@@ -183,5 +183,20 @@ test("a space typed after the removed ones keeps its place on the far side", () 
   const before = doc(p(text("\t a")));
   const typed = new Transform(before).insert(3, text(" ")).insert(1, text("  ")).insert(5, text(" Z")).insert(3, text("Y"));
   const result = rebaseSteps(typed.steps, before, doc(p(text("a"))))!;
-  expect(result.docs.at(-1)!.textContent).toBe("  Y Z a");
+  expect(result.docs.at(-1)!.textContent).toBe("  Y\t  Z a");
+  expect(result.docs.at(-1)!.eq(typed.doc)).toBe(true);
+});
+
+test("editing another paragraph ends the first-word replacement while the reply is in flight", () => {
+  const before = doc(p(text(" two")), p(text("End")));
+  const typed = new Transform(before).insert(7, text("!")).insert(1, text("s"));
+  const taken = doc(p(text("two")), p(text("End")));
+  expect(rebaseSteps(typed.steps, before, taken)!.docs.at(-1)!.eq(doc(p(text("stwo")), p(text("!End"))))).toBe(true);
+});
+
+test("a space typed beyond the separator remains separate from the one being restored", () => {
+  const before = doc(p(text(" b")));
+  const typed = new Transform(before).insert(2, text(" ")).insert(1, text("Y"));
+  const result = rebaseSteps(typed.steps, before, doc(p(text("b"))))!;
+  expect(result.docs.at(-1)!.textContent).toBe("Y  b");
 });

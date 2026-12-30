@@ -203,7 +203,7 @@ function withSpaces({ from, to, slice }: ReplaceStep, spaces: Fragment): Step {
 
 /** A gap after step `last`, at `pos` in the shorter document and `original` on screen.
  * A later edit of the gap itself needs the spaces back before it can be replayed. */
-type Dropped = { pos: number; original: number | null; last: number; spaces: Fragment };
+type Dropped = { pos: number; original: number | null; last: number; spaces: Fragment; followedBySpace: boolean };
 
 /**
  * Steps made one after another from `from`, redone one after another from
@@ -224,8 +224,8 @@ export function rebaseSteps(
   const plain = redo(steps, from, to, []);
   if (!plain?.spaces.length) return plain;
   const end = plain.docs.at(-1)!;
-  const between = plain.spaces.filter(({ pos, original }) => original === null ||
-    (/\S/.test(textBefore(end, pos)) && pos < end.resolve(pos).end() && /\S/.test(textBefore(end, pos + 1))));
+  const between = plain.spaces.filter(({ pos, original, followedBySpace }) => original === null ||
+    (/\S/.test(textBefore(end, pos)) && pos < end.resolve(pos).end() && (followedBySpace || /\S/.test(textBefore(end, pos + 1)))));
   return between.length ? redo(steps, from, to, between) : { ...plain, spaces: [] };
 }
 
@@ -247,9 +247,14 @@ function redo(steps: readonly Step[], from: PMNode, to: PMNode, back: readonly D
   const docs = [to];
   let spaces: Dropped[] = [];
   let made: PMNode | null = from;
+  // As in the editor after an acknowledgement, an edit elsewhere ends
+  // the opportunity to put back the separator of a deleted first word.
+  let first = steps[0] instanceof ReplaceStep ? steps[0].to : null;
   for (let i = 0; i < count; i++) {
     const own = steps[i], through = mapAt(i);
-    const dropped = made && own instanceof ReplaceStep ? openingSpaces(made, own.to) : null;
+    const dropped = made && own instanceof ReplaceStep && first !== null && made.resolve(first).sameParent(made.resolve(own.to))
+      ? openingSpaces(made, own.to) : null;
+    if (first !== null) first = own.getMap().map(first);
     // The near side of removed leading spaces is before anything typed
     // on their far side. ProseMirror normally puts a replacement after it.
     let mapped = own.map(through);
@@ -294,7 +299,12 @@ function redo(steps: readonly Step[], from: PMNode, to: PMNode, back: readonly D
     // step. It did not put another word in front of a separator.
     if (dropped && own instanceof ReplaceStep && !doc.eq(docs[i]) && !spaces.some(({ last }) => last === i)) {
       const missing = dropped.size - (openingSpaces(docs[i], place)?.size ?? 0);
-      if (missing > 0) spaces.push({ pos: end, original: own.getMap().map(own.to), last: i, spaces: dropped.cut(0, missing) });
+      // A space typed on the far side belongs to the following text. It
+      // cannot take the place of the one that separated the words.
+      if (missing > 0) spaces.push({
+        pos: end, original: own.getMap().map(own.to), last: i,
+        spaces: dropped.cut(0, missing), followedBySpace: missing < dropped.size,
+      });
     }
     redone.push(all);
     docs.push(doc);
