@@ -188,6 +188,9 @@ export class LocalReviewSession {
     const remote = this.remote;
     if (!remote) throw new Error("This note does not use shared reviews.");
     if (this.busy) throw new Error("Finish the current review decision before reloading.");
+    // Hold newer typing out of the save loop while discarding. If the
+    // replacement cannot be read, retry it after the original failed save.
+    const pending = this.requested;
     this.busy = true;
     this.publish();
     try {
@@ -196,10 +199,10 @@ export class LocalReviewSession {
       this.requested = null;
       while (this.keeping) await this.keeping;
       this.active();
-      this.requested = null;
       await this.installShared(await remote.load());
       this.error = null;
     } catch (error) {
+      if (!this.disposed && pending?.generation === this.generation) this.requested = pending;
       this.fail(error);
       throw error;
     } finally {
