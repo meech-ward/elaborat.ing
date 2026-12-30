@@ -639,3 +639,51 @@ test("the panel waits for a background drawing before enabling its exports", asy
   await tab.click({ button: "right" })
   await expect(app.getByRole("menuitem", { name: "Excalidraw", exact: true })).toBeEnabled()
 })
+
+test("a late read of a background drawing keeps edits made while waiting", async ({ page }) => {
+  const path = "notes/flow.excalidraw"
+  const { fake, id, app, html } = await followingPanel(page, { [path]: FLOW, "notes/other.excalidraw": FLOW }, path)
+  const tab = app.getByRole("tab", { name: path })
+  await app.getByRole("group", { name: "Drawing view" }).getByRole("button", { name: "Code", exact: true }).click()
+  const source = app.locator(".wb-native-source .monaco-editor:visible .view-lines")
+  await expect(source).toContainText("client")
+  await app.getByRole("button", { name: "notes/other.excalidraw", exact: true }).click()
+  await expect(app.locator("[data-canvas-stage]:visible")).toBeVisible()
+  const next = drawing(shape("theirs", "a0", 0, "#1971c2"))
+  await agentSavesWhileDrawing(page, app, fake, id, path, next)
+  await html.evaluate(next => {
+    const digest = crypto.subtle.digest.bind(crypto.subtle)
+    crypto.subtle.digest = async (algorithm, data) => {
+      if (new TextDecoder().decode(data) === next) {
+        crypto.subtle.digest = digest
+        await new Promise<void>(resolve => Object.assign(window, { finishRead: resolve }))
+      }
+      return digest(algorithm, data)
+    }
+  }, next)
+  await tab.click()
+  await html.waitForFunction(() => "finishRead" in window)
+  await source.click()
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+a" : "Control+a")
+  await page.keyboard.insertText(drawing(shape("mine", "a0", 0, "#e03131")))
+  await expect(source).toContainText("mine")
+  await html.evaluate(() => (window as Window & typeof globalThis & { finishRead(): void }).finishRead())
+  await expect(app.getByRole("button", { name: "Load the saved version" })).toBeVisible()
+  await expect(source).toContainText("mine")
+  expect(fake.server.content(id, path)).toBe(next)
+})
+
+test("a broken drawing update cannot export the previous picture", async ({ page, appErrors }) => {
+  appErrors.expect("This file is not a valid drawing")
+  const path = "notes/flow.excalidraw"
+  const { fake, id, app } = await followingPanel(page, { [path]: FLOW, "notes/other.excalidraw": FLOW }, path)
+  const tab = app.getByRole("tab", { name: path })
+  await expect(app.locator(".excalidraw canvas").first()).toBeVisible()
+  await app.getByRole("button", { name: "notes/other.excalidraw", exact: true }).click()
+  await expect(app.getByRole("tab", { name: "notes/other.excalidraw" })).toHaveAttribute("aria-selected", "true")
+  await agentSavesWhileDrawing(page, app, fake, id, path, "{")
+  await tab.click()
+  await expect(app.getByText(/This file is not a valid drawing/)).toBeVisible()
+  await tab.click({ button: "right" })
+  for (const name of ["SVG", "PNG"]) await expect(app.getByRole("menuitem", { name, exact: true })).toBeDisabled()
+})

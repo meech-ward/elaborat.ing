@@ -94,7 +94,7 @@ export function DrawingView({
   onOperationSession,
   blocked = false,
   navigation,
-  savedRevision,
+  savedFile,
   syncConflict = null,
   onResolveConflict,
   onDeletedElsewhere,
@@ -108,8 +108,8 @@ export function DrawingView({
   onOperationSession?: (path: string, session: OperationSession | null) => void;
   blocked?: boolean;
   navigation?: ReactNode;
-  /** The saved copy's revision in the latest file list; a change made elsewhere shows up here. */
-  savedRevision?: string | null;
+  /** A fresh listing retries a failed read even if the saved revision is unchanged. */
+  savedFile?: WorkspaceFileRef;
   /** What this file met on the server, when its sync stopped for a choice. */
   syncConflict?: DocumentConflict | null;
   onResolveConflict?: (choice: ConflictChoice) => Promise<ConflictResolution | void>;
@@ -121,6 +121,7 @@ export function DrawingView({
   readOnly?: string | null;
 }) {
   const path = initial.path;
+  const savedRevision = savedFile?.revision;
   const conflicted = syncConflict !== null;
   const theme = useCanvasTheme();
   const desktop = useDesktopFrame();
@@ -270,7 +271,7 @@ export function DrawingView({
   const adopt = useCallback((content: string, revision: string): DrawingScene | null => {
     const { parsed, error } = tryParse(content, path);
     setOriginal(parsed);
-    if (parsed) setScene(parsed.scene);
+    setScene(parsed?.scene ?? null);
     setSourceError(error);
     if (!parsed) setMode("source");
     latest.current = { ...latest.current, sourceDraft: content };
@@ -413,6 +414,12 @@ export function DrawingView({
   const showCanvas = useCallback(() => setCanvasShown(true), []);
   const holdBack = embedded && (!active || (!canvasReady && !waited));
 
+  // The person can make an edit while the saved copy is being read.
+  const shown = useRef({ scene, sourceDraft, dirty, persistDraft });
+  useLayoutEffect(() => {
+    shown.current = { scene, sourceDraft, dirty, persistDraft };
+  }, [scene, sourceDraft, dirty, persistDraft]);
+
   // A newer saved copy (from another tab, or brought in by sync): an untouched
   // drawing takes it; one with edits keeps them and offers the choice.
   const checking = useRef(false);
@@ -424,7 +431,7 @@ export function DrawingView({
       .read(path)
       .then((read) => {
         if (read.revision === null || read.savedContent === null || read.revision === baseRevision) return;
-        if (dirty) setChangedElsewhere({ revision: read.revision, content: read.savedContent });
+        if (shown.current.dirty) setChangedElsewhere({ revision: read.revision, content: read.savedContent });
         else setArrived(adopt(read.savedContent, read.revision));
       })
       .catch(() => {
@@ -433,13 +440,8 @@ export function DrawingView({
       .finally(() => {
         checking.current = false;
       });
-  }, [savedRevision, baseRevision, saving, changedElsewhere, client, path, dirty, adopt, holdBack]);
+  }, [savedFile, savedRevision, baseRevision, saving, changedElsewhere, client, path, adopt, holdBack]);
 
-  // `shown`: what the last render holds, as its `persistDraft` keeps it.
-  const shown = useRef({ scene, sourceDraft, dirty, persistDraft });
-  useLayoutEffect(() => {
-    shown.current = { scene, sourceDraft, dirty, persistDraft };
-  }, [scene, sourceDraft, dirty, persistDraft]);
   // Keep theirs and Keep both leave this device's version, unsaved edits
   // included, in the copy, so the editor then shows the version taken.
   const settleConflict = async (choice: ConflictChoice) => {

@@ -26,7 +26,7 @@ import type { ConflictChoice, ConflictResolution } from "@/features/project-stor
 import { settleChoice } from "./conflictChoice";
 import type { DocumentConflict } from "./conflictWords";
 import { ConflictBanner } from "./ConflictBanner";
-import type { WorkspaceStore } from "./workspaceStore";
+import type { WorkspaceFileRef, WorkspaceStore } from "./workspaceStore";
 import { createDocumentStore, type StoreState } from "@/lib/documentStore";
 import { formatForFilename, saveSourceText } from "@/lib/fileAdapter";
 import { diagnoseSource } from "@/lib/sourceDiagnostics";
@@ -128,7 +128,7 @@ export function WorkspaceSession({
   onOperationSession,
   blocked = false,
   navigation,
-  savedRevision,
+  savedFile,
   server = null,
   syncConflict = null,
   onResolveConflict,
@@ -156,8 +156,8 @@ export function WorkspaceSession({
   onOperationSession?: (path: string, session: OperationSession | null) => void;
   blocked?: boolean;
   navigation?: ReactNode;
-  /** The saved copy's revision in the latest file list; a change made elsewhere shows up here. */
-  savedRevision?: string | null;
+  /** A fresh listing retries a failed read even if the saved revision is unchanged. */
+  savedFile?: WorkspaceFileRef;
   /** The server's id and version for the file (comments hang off the id), or null before it is on the server. */
   server?: { id: string; version: number } | null;
   /** What this file met on the server, when its sync stopped for a choice. */
@@ -177,6 +177,7 @@ export function WorkspaceSession({
   /** Intentional source replacement, independent of which views are open. */
   replacementEpoch?: number;
 }) {
+  const savedRevision = savedFile?.revision;
   const conflicted = syncConflict !== null;
   // A note opened to follow an agent starts empty (TabFile.arriving), and
   // takes its saved version once its views show that (below).
@@ -1579,7 +1580,7 @@ export function WorkspaceSession({
       .finally(() => {
         checkingSaved.current = false;
       });
-  }, [client, holdBack, openFile, savedRevision, store]);
+  }, [client, holdBack, openFile, savedFile, savedRevision, store]);
 
   // Keep theirs and Keep both leave this device's version, unsaved edits
   // included, in the copy, so the editor then shows the version taken.

@@ -1572,7 +1572,7 @@ export function WorkspaceWorkbench({
                             active={!hideSessions && state.active === tab.path}
                             onState={onState}
                             onOperationSession={registerSession}
-                            savedRevision={files.find((file) => file.path === tab.path)?.revision}
+                            savedFile={files.find((file) => file.path === tab.path)}
                             syncConflict={documentConflict(files, tab.path)}
                             onResolveConflict={onResolveConflict ? (choice) => resolveConflict(tab.path, choice) : undefined}
                             onDeletedElsewhere={() => void closeSettled(tab.path)}
@@ -1600,7 +1600,7 @@ export function WorkspaceWorkbench({
                             onState={onState}
                             onNotice={setNotice}
                             onOperationSession={registerSession}
-                            savedRevision={files.find((file) => file.path === tab.path)?.revision}
+                            savedFile={files.find((file) => file.path === tab.path)}
                             server={files.find((file) => file.path === tab.path)?.server ?? null}
                             syncConflict={documentConflict(files, tab.path)}
                             onResolveConflict={onResolveConflict ? (choice, typingStopped) => resolveConflict(tab.path, choice, typingStopped) : undefined}
