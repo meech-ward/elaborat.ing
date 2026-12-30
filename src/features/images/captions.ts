@@ -20,7 +20,9 @@ export function captionMarkdown(source:string,format:DocumentFormat):string {
     if (node.type === 'text') {
       const from = node.position?.start.offset,to = node.position?.end.offset;
       if (from === undefined || to === undefined) throw new Error('The caption could not be positioned.');
-      patches.push({from,to,insert:encodeProseText(node.value ?? '',format,within)});
+      // The link may end before the punctuation that required its escape.
+      const escapedAddress = /^(?:https?:\/\\\/|www\\\.)/i.test(source.slice(from,to));
+      patches.push({from,to,insert:encodeProseText(node.value ?? '',format,escapedAddress ? 'tight' : within)});
     }
     for (const child of node.children ?? []) visit(child,proseWithin(node,source,within));
   };

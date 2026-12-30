@@ -64,3 +64,10 @@ for (const [format,address] of [['mdx','https://example.com/{id}'],['md','https:
     expect(captionMarkdown('**Read** '+saved,format)).toBe('**Read** '+saved);
   });
 }
+
+test('reopening an address next to an escaped closing brace leaves the brace outside the link',() => {
+  const saved = captionMarkdown('{https://example.com}','mdx');
+  const edited = captionMarkdown('**Read** '+saved,'mdx');
+  expect(edited).toBe('**Read** '+saved);
+  expect(captionMarkdown(edited,'mdx')).toBe(edited);
+});
