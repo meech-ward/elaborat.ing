@@ -291,3 +291,23 @@ Deno.test('a displaced insertion does not follow a repeated passage to a differe
   await refused(w.decide('bob', { ...accept, review_version: review.version }), 'passage')
   assertEquals(w.text(), note.replace('10', '20'))
 })
+
+Deno.test('restoring the whole short note also restores a displaced insertion', async () => {
+  const w = world('# Note')
+  const accept = await w.suggest('', 's', 6)
+  await w.type('ada', 'Note', 'Draft')
+  const { review } = await w.move('bob')
+  await w.type('ada', 'Draft', 'Note')
+  await w.decide('bob', { ...accept, review_version: review.version })
+  assertEquals(w.text(), '# Notes')
+})
+
+Deno.test('restored words can be followed by a new paragraph', async () => {
+  const w = world('Meet at the plan')
+  const accept = await w.suggest('plan', 'meeting')
+  await w.type('ada', 'plan', 'plans')
+  const { review } = await w.move('bob')
+  await w.type('ada', 'plans', 'plan\n\nMore.')
+  await w.decide('bob', { ...accept, review_version: review.version })
+  assertEquals(w.text(), 'Meet at the meeting\n\nMore.')
+})

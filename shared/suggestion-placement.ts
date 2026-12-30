@@ -36,7 +36,7 @@ export function placeSuggestions(base: string, suggestions: readonly Suggestion[
   const changes = textChanges(base, next)
   let index = 0,
     shift = 0
-  const move = (item: Suggestion, from: number) => {
+  const move = (item: Omit<Suggestion, "from" | "to">, from: number) => {
     placed.push({ ...item, from, to: from + item.expected.length })
   }
   for (const item of suggestions) {
@@ -65,19 +65,24 @@ export function placeSuggestions(base: string, suggestions: readonly Suggestion[
     else left.push(withoutPlace(base, item))
   }
   for (const item of displaced) {
+    const { before, after, ...rest } = item
     // An insertion has no original words to find again. The same context
     // can now belong to a different passage, even if it occurs only once.
     if (!item.expected) {
-      left.push(item)
+      // Only a complete short note can prove that the original text
+      // returned. Truncation can drop one extra UTF-16 unit at a pair.
+      if (before.length < CONTEXT - 1 && after.length < CONTEXT - 1 && next === before + after) {
+        move(rest, before.length)
+      } else left.push(item)
       continue
     }
-    const { before, after, ...rest } = item,
-      at = once(next, before + item.expected + after)
-    // An empty side of the context means the suggestion touched that
-    // end of the note. A match inside a longer word is not its old place.
+    const at = once(next, before + item.expected + after)
+    // A blank side records a note edge. New paragraphs may extend it,
+    // but do not accept part of a longer word or number.
     const from = at + before.length
-    if (at < 0 || before.length + after.length < 8 || (!before && from !== 0) || (!after && from + item.expected.length !== next.length)) left.push(item)
-    else move(rest as Suggestion, from)
+    const joined = (!before && /\S/.test(next[from - 1] ?? "")) || (!after && /\S/.test(next[from + item.expected.length] ?? ""))
+    if (at < 0 || before.length + after.length < 8 || joined) left.push(item)
+    else move(rest, from)
   }
   placed.sort((a, b) => a.from - b.from || a.to - b.to)
   // A review keeps at least one character between suggestions, so each stays its own decision.
