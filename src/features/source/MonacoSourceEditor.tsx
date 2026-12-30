@@ -866,7 +866,7 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
               style={{ top: marker.top }}
               onClick={() => {
                 // A line with more than one thread opens the next each time.
-                const current = marker.ids.findIndex((id) => id === props.comments?.marks.find((mark) => mark.active)?.id);
+                const current = marker.ids.findIndex((id) => id === props.comments?.marks.find((mark) => mark.active && mark.id !== DRAFT_MARK)?.id);
                 props.comments?.onOpen(marker.ids[(current + 1) % marker.ids.length], true);
               }}
             />

@@ -73,7 +73,7 @@ async function send(page: Page, body: string) {
  */
 async function seeded(
   page: Page,
-  { threads = true, view = "Split", role, note = NOTE }: { threads?: boolean; view?: "Split" | "Source" | "Rendered"; role?: "commenter" | "viewer"; note?: string } = {},
+  { threads = true, view = "Split", role, note = NOTE, quotes }: { threads?: boolean; view?: "Split" | "Source" | "Rendered"; role?: "commenter" | "viewer"; note?: string; quotes?: string[] } = {},
 ): Promise<{ fake: FakeSupabase; id: string }> {
   const server = new FakeProjectServer()
   const remote = server.remote(role ? SOMEONE_ELSE : person.id)
@@ -88,7 +88,12 @@ async function seeded(
     [textAnchor(NOTE, quote, quote + "where agents help".length), "Which agents?"],
     [sectionAnchor(NOTE, NOTE.indexOf("## Steps")), "Add a step for inviting a teammate."],
   ] as const) {
-    if (threads) fake.comments.call(role ? SOMEONE_ELSE : person.id, "add_comment", { project_id: id, thread_id: crypto.randomUUID(), file_id: fileId, file_version: 1, anchor, body })
+    if (threads && !quotes) fake.comments.call(role ? SOMEONE_ELSE : person.id, "add_comment", { project_id: id, thread_id: crypto.randomUUID(), file_id: fileId, file_version: 1, anchor, body })
+  }
+  for (const body of quotes ?? []) {
+    const from = note.indexOf(body)
+    const anchor = textAnchor(note, from, from + body.length)
+    fake.comments.call(person.id, "add_comment", { project_id: id, thread_id: crypto.randomUUID(), file_id: fileId, file_version: 1, anchor, body: "Discuss " + body })
   }
   await signedIn(page)
   await page.goto(new URL(`projects/${id}/${PATH}`, APP_URL).href)
@@ -598,4 +603,24 @@ test("a viewer sees commented text but is offered no Comment", async ({ page }) 
   await frame.getByRole("heading", { name: "Steps" }).hover()
   await expect(commentButton(page)).toHaveCount(0)
   await expect(page.getByRole("button", { name: "Comment on section" })).toHaveCount(0)
+})
+
+test("a draft on another line cannot interrupt cycling a marker", async ({ page }) => {
+  await seeded(page, { view: "Source" })
+  await sourceLines(page).getByText("## Steps").click()
+  await page.keyboard.press("ControlOrMeta+Alt+m")
+  await send(page, "Another thread here.")
+  const marker = page.getByRole("button", { name: "2 threads on line 5" })
+  await expect(marker).toBeVisible()
+  await sourceLines(page).getByText("# Customer model").click()
+  await page.keyboard.press("ControlOrMeta+Alt+m")
+  const draft = panel(page).getByRole("textbox", { name: "New comment" })
+  await draft.fill("Keep my draft")
+  await marker.click()
+  const active = panel(page).getByRole("article").and(page.locator(":focus"))
+  await expect(active).toHaveCount(1)
+  const first = await active.textContent()
+  await marker.click()
+  await expect.poll(() => active.textContent()).not.toBe(first)
+  await expect(draft).toHaveValue("Keep my draft")
 })
