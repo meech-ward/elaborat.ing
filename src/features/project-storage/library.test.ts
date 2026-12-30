@@ -816,3 +816,17 @@ test("a new project must fit the server title limit before it is saved here", as
   expect((await here.syncProject(id)).status).toBe("synced")
   expect(here.getState().entries[0].title).toBe(title)
 })
+
+test("an unavailable catalog is not evidence that a new project link is missing", async () => {
+  const server = new FakeProjectServer()
+  const other = library(server).library
+  const id = await other.create("Shared")
+  await other.syncProject(id)
+  const here = library(server).library
+  server.offline = true
+  await expect(here.open(id)).rejects.toMatchObject({ kind: "network" })
+  expect(here.getState().offline).toBe(true)
+  server.offline = false
+  expect(await here.open(id)).toBe(true)
+  expect(await here.open(crypto.randomUUID())).toBe(false)
+})

@@ -371,7 +371,8 @@ export class ProjectLibrary {
       } catch (error) {
         if (!(error instanceof RemoteError) || error.kind !== "network") throw error
         this.set({ offline: true })
-        return local.project !== null
+        if (local.project) return true
+        throw new RemoteError("network", "Could not check for this project. Check your connection and try again.")
       }
       signal?.throwIfAborted()
       entry = this.catalog.find(candidate => candidate.id === projectId)
