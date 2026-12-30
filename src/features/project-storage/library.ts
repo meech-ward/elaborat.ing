@@ -1,5 +1,5 @@
 import { personName } from "@/features/auth/accountName"
-import type { ProjectDatabase } from "./database"
+import type { ProjectDatabase, StorageTransaction } from "./database"
 import { isDirty, type LocalFile, type LocalProject, type Role } from "./model"
 import { RemoteError, type MemberRole, type ProjectRemote, type RemoteInvitation, type RemoteProject } from "./remote"
 import { ProjectSync, type SyncOutcome } from "./sync"
@@ -465,12 +465,18 @@ export class ProjectLibrary {
    * edits, or a conflict), named, or a new title still to send.
    */
   async leaveProblem(projectId: string): Promise<string | null> {
-    const [project, files] = await this.db.transaction(this.partition, "readonly", async (tx) => [await tx.getProject(projectId), await tx.listFiles(projectId)] as const)
+    return this.db.transaction(this.partition, "readonly", (tx) => this.checkLeave(tx, projectId))
+  }
+
+  private async checkLeave(tx: StorageTransaction, projectId: string): Promise<string | null> {
+    const project = await tx.getProject(projectId)
+    if (project?.role === "owner" || this.catalog.some((entry) => entry.id === projectId && entry.role === "owner")) return "An owner cannot leave their own project."
     if (!project) return null
-    const paths = waiting(files).map((file) => file.path)
-    if (paths.length === 0 && project.pendingTitle === null) return null
+    const paths = waiting(await tx.listFiles(projectId)).map((file) => file.path)
+    for (const folder of await tx.listFolders(projectId)) if (folder.local !== folder.base) paths.push(folder.path)
+    if (paths.length === 0 && project.pendingTitle === null && !project.pending) return null
     const title = project.pendingTitle ?? project.title
-    const what = paths.length > 0 ? paths.join(", ") : "its new title"
+    const what = paths.length > 0 ? paths.join(", ") : project.pendingTitle !== null ? "its new title" : "a pending save"
     return `Not left: ${title} has changes on this device that have not synced (${what}). Sync them first, so nothing is lost.`
   }
 
@@ -486,10 +492,16 @@ export class ProjectLibrary {
       await this.remote.leaveProject(projectId)
     } catch (error) {
       if (error instanceof RemoteError && error.kind === "network") throw new Error("Leaving a project needs a connection. Try again when you are online.")
-      throw error
+      // A revoked membership and a retry after a lost reply both mean
+      // we are already out. A sign-in failure has the same access code.
+      if (!(error instanceof RemoteError && error.kind === "access" && error.message === "You are not a member of this project")) throw error
     }
+    await this.sync.forget(projectId, async (tx) => {
+      // A save in another tab may have arrived while the server answered.
+      const changed = await this.checkLeave(tx, projectId)
+      if (changed) throw new Error("This device kept the project because it changed while leaving. Copy your changes before removing it.")
+    })
     this.put(projectId, null)
-    await this.sync.forget(projectId)
     await this.load()
   }
 
