@@ -201,6 +201,19 @@ test.describe("Restore", () => {
     await page.mouse.click(place.x + 12, place.y + place.height / 2)
     await expect.poll(async () => Math.abs((await restored.boundingBox())!.y - place.y)).toBeLessThanOrEqual(1)
     expect(asked(note, "restore")).toBe(1)
+    // A line can disappear and return during the same press. The browser
+    // clamps the scroll position as soon as it lays out the shorter list,
+    // before the scroll or resize listener has a chance to run.
+    await first.evaluate(row => {
+      document.addEventListener("pointerdown", () => {
+        row.style.marginTop = "0px"
+        row.getBoundingClientRect()
+        row.style.marginTop = "24px"
+      }, { capture: true, once: true })
+    })
+    await page.mouse.click(place.x + 12, place.y + place.height / 2)
+    await expect.poll(async () => Math.abs((await restored.boundingBox())!.y - place.y)).toBeLessThanOrEqual(1)
+    expect(asked(note, "restore")).toBe(1)
     // Something else is pressed, and the list goes on as ever.
     await show(page, made(note, "restore")[0].version)
     await expect(first.getByRole("button", { name: "Restored", exact: true })).toBeVisible()
