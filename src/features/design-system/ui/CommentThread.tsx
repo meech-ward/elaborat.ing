@@ -745,7 +745,7 @@ export function CommentDraft({
       <CommentAnchorLine anchor={anchor} size={size} />
       <CommentComposer
         label="New comment"
-        defaultValue={initialDraft}
+        initialDraft={initialDraft}
         onValueChange={onDraftChange}
         onSubmit={(body) => onSubmit(body, { askAgent: offerAskAgent && askAgent })}
         onCancel={onCancel}

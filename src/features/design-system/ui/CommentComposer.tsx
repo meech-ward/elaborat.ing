@@ -38,6 +38,7 @@ export function CommentComposer({
   value: controlled,
   onValueChange,
   defaultValue = "",
+  initialDraft,
   onSubmit,
   onCancel,
   disabledReason,
@@ -58,6 +59,8 @@ export function CommentComposer({
   value?: string
   onValueChange?: (value: string) => void
   defaultValue?: string
+  /** Unsent text recovered when this composer reopens. */
+  initialDraft?: string
   onSubmit: (body: string) => void | Promise<unknown>
   /** Shows Cancel, and Escape in the field calls it. */
   onCancel?: () => void
@@ -75,7 +78,7 @@ export function CommentComposer({
   className?: string
 }) {
   const size = useCommentsSize(sizeProp)
-  const [own, setOwn] = useState(defaultValue)
+  const [own, setOwn] = useState(initialDraft ?? defaultValue)
   const value = controlled ?? own
   const setValue = (next: string) => {
     if (controlled === undefined) setOwn(next)
@@ -102,8 +105,7 @@ export function CommentComposer({
   const disabled = Boolean(disabledReason)
   const touch = size === "touch"
   // Not while it is being sent: a reader's comment is kept and the page left to sign in.
-  // A restored draft is still unsent. Only an edit starts with published text.
-  useAskBeforeLeaving(!pending && value.trim() !== "" && (!requireChange || value.trim() !== defaultValue.trim()))
+  useAskBeforeLeaving(!pending && value.trim() !== "" && value.trim() !== defaultValue.trim())
 
   const submit = async () => {
     if (disabled || pending || !sendable) return
