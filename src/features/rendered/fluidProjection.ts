@@ -1564,9 +1564,12 @@ function formatChange(doc: PMNode, queue: Step[], index: number): { count: numbe
 
 /** A link Markdown makes of an address by itself (`https://example.com`, `<https://example.com>`), so it goes where its text says. */
 type Address = Pick<Frame, "mark" | "pos" | "end">;
-function addressesIn(projection: FluidProjection): Address[] {
+function addressesIn(projection: FluidProjection, inline: boolean): Address[] {
   const links = projection.mapping.leaves.flatMap((leaf) =>
-    leaf.frames.filter((frame) => frame.mark.type === fluidSchema.marks.link && /^<?$/.test(frame.open) && /^>?$/.test(frame.close)),
+    // Angle brackets delimit an explicit destination. A structural edit must
+    // preserve it even where removing the brackets would leave the same text.
+    leaf.frames.filter((frame) => frame.mark.type === fluidSchema.marks.link &&
+      ((!frame.open && !frame.close) || (inline && frame.open === "<" && frame.close === ">"))),
   );
   return [...new Set(links)];
 }
@@ -2875,7 +2878,7 @@ export async function prepareFluidTransaction(
     // step changes are written without theirs. A format change says itself
     // which links it wants.
     const map = step.getMap();
-    const addresses = formatted ? [] : addressesIn(candidate);
+    const addresses = formatted ? [] : addressesIn(candidate, inline !== null);
     const word = { from: wordEdge(candidate.doc, from, -1), to: wordEdge(candidate.doc, to, 1) };
     const written = withoutLinks(formattedDoc, addresses.filter((link) => link.pos <= word.to && link.end >= word.from), map);
     const removed = heading || task ? null : removedIslandPatches(candidate, step);
@@ -3011,7 +3014,7 @@ export async function prepareFluidTransaction(
         }
         // Only escapes can settle a near reading, as where an address ends.
         if (way.plain) continue;
-        const read = formatted ? projected.doc : withoutLinks(projected.doc, addressesIn(projected));
+        const read = formatted ? projected.doc : withoutLinks(projected.doc, addressesIn(projected, inline !== null));
         plain ??= withoutLinks(wanted, addresses, map);
         if (read.eq(plain)) {
           // Only the links Markdown makes of addresses differ, as they would in any other way of writing it.

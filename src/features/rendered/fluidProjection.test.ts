@@ -1477,3 +1477,14 @@ test("formatting trailing punctuation cannot rewrite an existing bare link as a 
   const step = new AddMarkStep(period, period + 1, fluidSchema.marks.strong.create());
   await expect(edit(note, [step.toJSON()])).rejects.toThrow("Source projection differs");
 });
+
+test.each(["Call <tel:+15551234>", "See <https://example.com>を参照", "<http://my_host/x>"])("indenting keeps the autolink in %s", async (line) => {
+  const text = "- one\n- " + line + "\n";
+  const projection = await projectFluidSource(text, "md");
+  const state = EditorState.create({ doc: projection.doc, selection: TextSelection.create(projection.doc, projection.doc.content.size - 3) });
+  let transaction: Transaction | undefined;
+  expect(sinkListItem(fluidSchema.nodes.list_item)(state, (tr) => (transaction = tr))).toBe(true);
+  const next = await prepareFluidTransaction({ text, revision: 3, format: "md" }, projection, transaction!.steps.map((step) => step.toJSON()));
+  expect(next.text).toBe("- one\n  - " + line + "\n");
+  expect(next.projection.doc.eq(transaction!.doc)).toBe(true);
+});
