@@ -187,3 +187,12 @@ Deno.test("relationship ends distinguish one, many and one or many", () => {
   assertEquals(both.match(/<path /g)?.length, 4)
   assert(many !== link('arrow'))
 })
+
+Deno.test('the pen fills only closed loops with their saved background', () => {
+  const loop = (last: number[], backgroundColor: string) => svgOf({ elements: [{
+    ...base, type: 'freedraw', backgroundColor, points: [[0, 0], [80, 0], [40, 60], last],
+  }] })
+  assertStringIncludes(loop([1, 0], '#ffe066'), 'fill="#ffe066"')
+  assertFalse(loop([20, 0], '#ffe066').includes('#ffe066'))
+  assertFalse(loop([0, 0], 'transparent').includes('fill="transparent"'))
+})

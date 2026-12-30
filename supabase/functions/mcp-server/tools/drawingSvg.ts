@@ -342,7 +342,10 @@ function elementSvg(element: Element, types: Map<unknown, unknown>, diagram: boo
         ? `M ${fmt(pts[0][0])} ${fmt(pts[0][1])} l 0.01 0`
         : 'M ' + pts.map(([x, y]) => `${fmt(x)} ${fmt(y)}`).join(' L ')
       const stroke = escapeAttr(ink(element))
-      const body = `<path d="${d}" stroke="${stroke}" stroke-width="${fmt(num(element.strokeWidth, 2) * 3)}" stroke-linecap="round" stroke-linejoin="round" fill="none"/>`
+      const last = pts[pts.length - 1]
+      const closed = pts.length > 2 && Math.hypot(pts[0][0] - last[0], pts[0][1] - last[1]) <= 8
+      const fill = closed ? color(element.backgroundColor) : null
+      const body = `<path d="${d}" stroke="${stroke}" stroke-width="${fmt(num(element.strokeWidth, 2) * 3)}" stroke-linecap="round" stroke-linejoin="round" fill="${escapeAttr(fill ?? 'none')}"/>`
       return { body, box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] }
     }
     case 'text':
