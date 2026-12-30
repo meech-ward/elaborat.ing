@@ -113,6 +113,11 @@ export type ImportPlan = {
 export const SAVE_FILES = 500
 export const SAVE_BYTES = 8 * 1024 * 1024
 
+/** NUL is valid UTF-8, but cannot be stored in PostgreSQL text. */
+export function importTextProblem(content: string): string | null {
+  return content.includes("\0") ? "The file contains null characters and cannot be synced." : null
+}
+
 /** Decide what to import, and in which saves. File contents stay exactly as exported. */
 export function planImport(exported: { title: string; files: ImportedFile[]; directories: string[] }): ImportPlan {
   const skipped: ImportPlan["skipped"] = []
@@ -123,12 +128,9 @@ export function planImport(exported: { title: string; files: ImportedFile[]; dir
   }
   const files = exported.files.filter((file) => {
     if (!usable(file.path)) return false
-    // NUL is valid UTF-8, but cannot be stored in PostgreSQL text.
-    if (!file.image && file.content.includes("\0")) {
-      skipped.push({ path: file.path, reason: "The file contains null characters and cannot be synced." })
-      return false
-    }
-    return true
+    const reason = importTextProblem(file.content)
+    if (reason) skipped.push({ path: file.path, reason })
+    return reason === null
   }).sort((a, b) => (a.path < b.path ? -1 : 1))
   const directories = exported.directories.filter(usable).sort()
 
