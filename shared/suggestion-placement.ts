@@ -65,6 +65,12 @@ export function placeSuggestions(base: string, suggestions: readonly Suggestion[
     else left.push(withoutPlace(base, item))
   }
   for (const item of displaced) {
+    // An insertion has no original words to find again. The same context
+    // can now belong to a different passage, even if it occurs only once.
+    if (!item.expected) {
+      left.push(item)
+      continue
+    }
     const { before, after, ...rest } = item,
       at = once(next, before + item.expected + after)
     // An empty side of the context means the suggestion touched that

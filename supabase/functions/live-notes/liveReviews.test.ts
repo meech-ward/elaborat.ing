@@ -265,3 +265,29 @@ Deno.test('an insertion still follows its unchanged word past earlier edits', as
   await w.decide('bob', accept)
   assertEquals(w.text(), 'Several plans')
 })
+
+Deno.test('a displaced insertion cannot reattach to a longer amount after a rebase', async () => {
+  for (const {note, at, next} of [
+    {note: '10 dollars', at: 2, next: '110'},
+    {note: 'Total $10', at: 7, next: '100'},
+  ]) {
+    const w = world(note)
+    const accept = await w.suggest('', '0', at)
+    await w.type('ada', '10', next)
+    const { review } = await w.move('bob')
+    assertEquals(review.displaced.length, 1)
+    await refused(w.decide('bob', { ...accept, review_version: review.version }), 'passage')
+    assertEquals(w.text(), note.replace('10', next))
+  }
+})
+
+Deno.test('a displaced insertion does not follow a repeated passage to a different section', async () => {
+  const amount = "\nMonthly subscription amount charged $10 to the business card on the last day.\n"
+  const note = '## First' + amount + '## Second' + amount
+  const w = world(note)
+  const accept = await w.suggest('', '0', note.indexOf('10') + 2)
+  await w.type('ada', '10', '20')
+  const { review } = await w.move('bob')
+  await refused(w.decide('bob', { ...accept, review_version: review.version }), 'passage')
+  assertEquals(w.text(), note.replace('10', '20'))
+})
