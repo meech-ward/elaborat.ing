@@ -406,6 +406,41 @@ test.describe("typed while someone else writes", () => {
     expect(await source(page)).toContain(`THE LINE${typed}.`)
   })
 
+  test("a final Undo still answers typing when the previous change is on its way to the frame", async ({ page }) => {
+    await openHarness(page)
+    await open(page, "THE LINE.\n")
+    await clickAt(page, "THE LINE", 3)
+    await page.keyboard.type("abc")
+    await allShown(page)
+    await expect.poll(() => shown(page)).toBe("THEabc LINE.\n")
+    // Hold the last real Undo in transit. Ask again while the frame is
+    // waiting for it and there is nothing left in the note to undo.
+    await page.evaluate(() => {
+      const proto = MessagePort.prototype
+      const post = proto.postMessage
+      proto.postMessage = function (this: MessagePort, ...args: Parameters<typeof post>) {
+        const message = args[0]
+        if (message?.kind === "render" && message.fluid?.over?.undone) {
+          proto.postMessage = post
+          window.addEventListener("deliver-undo", () => Reflect.apply(post, this, args), { once: true })
+          document.body.dataset.undoWaiting = "yes"
+        } else Reflect.apply(post, this, args)
+      } as typeof post
+    })
+    await press(page, "ControlOrMeta+z")
+    await expect(page.locator("body")).toHaveAttribute("data-undo-waiting", "yes")
+    await press(page, "ControlOrMeta+z")
+    await page.keyboard.type("q")
+    await expect.poll(() => page.evaluate(() => window.frameMessages.filter(m => m.kind === "fluid-history").length)).toBe(2)
+    await page.evaluate(() => new Promise<void>(resolve => setTimeout(() => {
+      window.dispatchEvent(new Event("deliver-undo"))
+      resolve()
+    }, 0)))
+    await expect.poll(() => shown(page)).toBe("THEq LINE.\n")
+    await allShown(page)
+    expect(await source(page)).toBe("THEq LINE.\n")
+  })
+
   test("undo and redo take back only the person's own, and typing goes on where they left it", async ({ page }) => {
     await openHarness(page)
     await open(page, "FIRST.\n\nTHE LINE.\n\nLAST.\n")
