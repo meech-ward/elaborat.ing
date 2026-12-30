@@ -603,12 +603,10 @@ export function BlockPicker({ blockPositionAt, insertionPosition, openLine }: {
   const readOnly = useReadOnly();
   // The panel cannot inspect either insertion control in the isolated frame.
   const [menuOpen, setMenuOpen] = useState(false);
-  useEffect(() => {
-    if (readOnly) {
-      setOpen(false);
-      setMenuOpen(false);
-    }
-  }, [readOnly]);
+  if (readOnly && (open || menuOpen)) {
+    setOpen(false);
+    setMenuOpen(false);
+  }
   useEffect(() => {
     if (readOnly || (!open && !menuOpen) || !session) return;
     post({ kind: "activity", session, insertDialog: true });
