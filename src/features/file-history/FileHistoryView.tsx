@@ -245,7 +245,12 @@ export function FileHistoryView({ workspace, projectId, path, compact, readOnly,
             // On phones a late comparison can push a save out from under a tap.
             const combined = <>
               <h3 className="m-0 text-xs font-semibold text-muted-foreground">Combined changes for this day</h3>
-              <Comparison remote={remote} projectId={projectId} fileId={fileId} first={day.versions.at(-1)!} after={day.after} contents={contents} />
+              {/* On a phone the next day follows this comparison. Reserve
+                  the text diff's height and the labels above it while both
+                  the versions and the comparison editor are loading. */}
+              <div className={compact && day.after.kind === "text" ? "min-h-[calc(clamp(12rem,45dvh,24rem)+6rem)]" : undefined}>
+                <Comparison remote={remote} projectId={projectId} fileId={fileId} first={day.versions.at(-1)!} after={day.after} contents={contents} />
+              </div>
             </>
             return <details key={day.day} open={expandedDays.has(day.day)}
               onToggle={event => { const open = event.currentTarget.open; setExpandedDays(values => toggle(values, day.day, open)) }}
