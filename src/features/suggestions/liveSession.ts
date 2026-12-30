@@ -324,7 +324,7 @@ export class LiveReviewSession {
       // From here on everything is worked out from one state of `local`, without waiting in between.
       const text = this.source.text(),
         went = this.goesOn(decided).length > 0
-      const { seen, local, holds } = settle(
+      const { seen, local, holds, continuedIds } = settle(
         this.seen,
         this.local,
         stored,
@@ -335,7 +335,7 @@ export class LiveReviewSession {
       )
       this.seen = seen
       this.holds = holds
-      this.show(went ? { base: text, ...placeSuggestions(local.base, local.suggestions, local.displaced, text) } : local)
+      this.show(went ? { base: text, ...placeSuggestions(local.base, local.suggestions, local.displaced, text, continuedIds) } : local)
       if (!open && !this.unstored().length) return this.install(null, items(this.local), [])
       // Someone who may not store theirs any more still sees what others suggest.
       const refused = (error: unknown): never => {

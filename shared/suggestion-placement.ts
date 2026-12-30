@@ -30,7 +30,7 @@ const once = (text: string, words: string) => {
  * still there moves with it. One whose text changed is displaced: it cannot
  * be accepted, and comes back only when its exact words are there again.
  */
-export function placeSuggestions(base: string, suggestions: readonly Suggestion[], displaced: readonly Displaced[], next: string): Placed {
+export function placeSuggestions(base: string, suggestions: readonly Suggestion[], displaced: readonly Displaced[], next: string, continued?: ReadonlySet<string>): Placed {
   const placed: Suggestion[] = [],
     left: Displaced[] = []
   const changes = textChanges(base, next)
@@ -68,7 +68,9 @@ export function placeSuggestions(base: string, suggestions: readonly Suggestion[
     const { before, after, ...rest } = item
     // An insertion has no original words to find again. The same context
     // can now belong to a different passage, even if it occurs only once.
-    if (!item.expected) {
+    // The client can also supply a fresh proposal computed from an
+    // acknowledged decision on this text. It has not lost its place.
+    if (!item.expected && !continued?.has(item.id)) {
       // Only a complete short note can prove that the original text
       // returned. Truncation can drop one extra UTF-16 unit at a pair.
       if (before.length < CONTEXT - 1 && after.length < CONTEXT - 1 && next === before + after) {

@@ -101,10 +101,11 @@ export function settle(
   decided: ReadonlyMap<string, Decided>,
   holds: ReadonlyMap<string, readonly string[]>,
   continued: (item: Item, accepted: Decided[]) => Displaced | null,
-): { seen: Map<string, Words>; local: Local; holds: Map<string, string[]> } {
+): { seen: Map<string, Words>; local: Local; holds: Map<string, string[]>; continuedIds: Set<string> } {
   const next = new Map(seen),
     held = new Map<string, string[]>(),
     renewed = new Set<string>(),
+    continuedIds = new Set<string>(),
     moved: Displaced[] = []
   const each = <T extends Item>(item: T): T[] => {
     const others = holds.get(item.id) ?? [],
@@ -112,7 +113,10 @@ export function settle(
       accepted = others.flatMap((id) => (!stored.has(id) && decided.get(id)?.action === "accept" ? [decided.get(id)!] : []))
     const move = (id: string, ends: Decided[]) => {
       const form = continued(item, ends)
-      if (form) moved.push({ ...form, id })
+      if (form) {
+        moved.push({ ...form, id })
+        if (!form.expected && ends.some(end => end.expected && !end.insert)) continuedIds.add(id)
+      }
       if (pending.length) held.set(id, pending)
       return []
     }
@@ -155,7 +159,7 @@ export function settle(
     // Taken away here, but someone put other words in it since: theirs stay, and come back on screen.
     if (!now || renewed.has(id) || (!here.has(id) && !same(now, words))) next.delete(id)
   }
-  return { seen: next, local: { base: local.base, suggestions, displaced: [...displaced, ...moved] }, holds: held }
+  return { seen: next, continuedIds, local: { base: local.base, suggestions, displaced: [...displaced, ...moved] }, holds: held }
 }
 
 /** More would only be a long passage of one repeated character. */
@@ -217,7 +221,7 @@ export function acceptedForm(item: Item, base: string, accepted: readonly Words[
     const fits = new Map<string, Displaced>()
     for (const wider of forms) {
       const form = near(wider, by),
-        place = placeSuggestions(text, [], [form], text).suggestions[0]
+        place = placeSuggestions(text, [], [form], text, new Set([form.id])).suggestions[0]
       if (place) fits.set(JSON.stringify([place.from, form.expected, form.insert]), form)
     }
     const [form] = fits.values()
