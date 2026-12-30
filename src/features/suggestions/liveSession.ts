@@ -125,6 +125,7 @@ export class LiveReviewSession {
       if (gap && !words.expected && base.length === gap.length && gap.at <= base.length &&
         base.slice(Math.max(0, gap.at - before.length), gap.at) === before &&
         base.slice(gap.at, gap.at + after.length) === after) {
+        this.waitingAt.set(item.id, gap.at)
         placed.push({ ...words, from: gap.at, to: gap.at })
       } else lost.push(item)
     }
@@ -158,8 +159,34 @@ export class LiveReviewSession {
     }
     for (const listener of this.listeners) listener(outside)
   }
-  /** Show another state of the review, changing only the text that differs. */
+  // Two neighbouring proposals cannot be stored together. If only the
+  // neighbour changed, a local insertion still has its original position.
+  private readonly waitingAt = new Map<string, number>()
   private show(next: Local) {
+    if (next.base !== this.local.base) this.waitingAt.clear()
+    else {
+      const previous = new Map(this.local.suggestions.map(item => [item.id, item]))
+      const waiting = new Set(next.displaced.map(item => item.id))
+      for (const id of this.waitingAt.keys()) if (!waiting.has(id)) this.waitingAt.delete(id)
+      for (const item of next.displaced) {
+        if (item.expected || this.seen.has(item.id)) continue
+        const earlier = previous.get(item.id)
+        const at = this.waitingAt.get(item.id) ?? (earlier && !earlier.expected ? earlier.from : undefined)
+        if (at === undefined) continue
+        if (next.suggestions.some(other => other.from <= at && at <= other.to)) {
+          this.waitingAt.set(item.id, at)
+          continue
+        }
+        this.waitingAt.delete(item.id)
+        const { before, after, ...words } = item
+        if (!next.base.slice(0, at).endsWith(before) || !next.base.startsWith(after, at)) continue
+        next = {
+          ...next,
+          displaced: next.displaced.filter(other => other !== item),
+          suggestions: [...next.suggestions, { ...words, from: at, to: at }].sort((a, b) => a.from - b.from),
+        }
+      }
+    }
     const before = this.buffer.snapshot(),
       changes = textChanges(before.text, proposedSource(next))
     this.local = next
@@ -253,9 +280,10 @@ export class LiveReviewSession {
       choices: this.choices,
       suggestions: difference(this.seen, items(this.local)).written.map((item) => {
         const stored = this.seen.get(item.id)
+        const at = "from" in item && item.from === item.to ? item.from : this.waitingAt.get(item.id)
         return {
           item: "before" in item ? item : withoutPlace(this.local.base, item),
-          gap: "from" in item && item.from === item.to ? { at: item.from, length: this.local.base.length } : undefined,
+          gap: at === undefined ? undefined : { at, length: this.local.base.length },
           stored: stored && words(stored),
           sent: this.sent.get(item.id)?.map(words),
           holds: this.holds.get(item.id),
