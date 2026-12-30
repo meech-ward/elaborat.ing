@@ -102,7 +102,8 @@ export function CommentComposer({
   const disabled = Boolean(disabledReason)
   const touch = size === "touch"
   // Not while it is being sent: a reader's comment is kept and the page left to sign in.
-  useAskBeforeLeaving(!pending && value.trim() !== "" && value.trim() !== defaultValue.trim())
+  // A restored draft is still unsent. Only an edit starts with published text.
+  useAskBeforeLeaving(!pending && value.trim() !== "" && (!requireChange || value.trim() !== defaultValue.trim()))
 
   const submit = async () => {
     if (disabled || pending || !sendable) return
