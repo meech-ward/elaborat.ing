@@ -1,5 +1,5 @@
 import { Fragment, Slice, type Mark, type MarkType, type Node as PMNode } from "prosemirror-model";
-import { AddMarkStep, Mapping, ReplaceStep, StepMap, Transform, type Step } from "prosemirror-transform";
+import { AddMarkStep, Mapping, RemoveMarkStep, ReplaceStep, StepMap, Transform, type Step } from "prosemirror-transform";
 import { fluidSchema } from "./fluidSchema";
 
 /**
@@ -18,8 +18,12 @@ import { fluidSchema } from "./fluidSchema";
  * replaces formatting on text only. Make that change in the editor as
  * well as the writer, so confirmation never replaces newly formatted text.
  */
-export function formatCode(tr: Transform, steps: readonly Step[]) {
-  for (const step of steps) {
+export function formatCode(tr: Transform, steps: readonly Step[] = tr.steps) {
+  // A single command can add one mark per paragraph. Earlier replacements
+  // (such as removing the typed backticks) have different coordinates.
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const step = steps[i];
+    if (!(step instanceof AddMarkStep || step instanceof RemoveMarkStep)) break;
     if (!(step instanceof AddMarkStep) || step.mark.type !== fluidSchema.marks.code) continue;
     tr.doc.nodesBetween(step.from, step.to, (node, pos) => {
       if (!node.isInline) return;

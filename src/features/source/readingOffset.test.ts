@@ -79,3 +79,9 @@ test("a changed introduction matching a selected line cannot steal it", () => {
   const at = before.indexOf("Ready")
   expect(mapSourceSelection(before, after, { anchor: at, head: at + 5 })).toEqual({ anchor: at + 2, head: at + 7 })
 })
+
+test("changing the first of two titles keeps the blank line under it", () => {
+  const before = "## Tasks\n\n- a\n\nText\n\n## Tasks\n\n- a\n"
+  const after = before.replace("Tasks", "Chores")
+  expect(mapReadingOffset(before, after, before.indexOf("\n\n") + 1)).toBe(after.indexOf("\n\n") + 1)
+})

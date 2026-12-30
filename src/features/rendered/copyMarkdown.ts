@@ -58,7 +58,7 @@ export function copiedMarkdown(content: Fragment, format: DocumentFormat, source
       const delimiter = DELIMITERS.get(mark.type);
       // Markdown has no space or line break at either end of its formatting.
       const [, before, inner, after] = /^((?:\\\n|\s)*)([^]*?)((?:\\\n|\s)*)$/.exec(text)!;
-      source += !delimiter ? linkSource(text, mark.attrs, nodes[end]?.type !== hard_break) : inner ? before + delimiter + inner + delimiter + after : text;
+      source += !delimiter ? linkSource(text, mark.attrs, !nodes[end] || /^\s|^[.,!?;:](?:\s|$)/.test(nodes[end].text ?? "")) : inner ? before + delimiter + inner + delimiter + after : text;
       i = end;
     }
     return source;

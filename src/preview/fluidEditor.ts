@@ -1208,7 +1208,7 @@ export class FluidEditor {
       this.view.updateState(this.view.state);
       return;
     }
-    if (tr.steps.length) formatCode(tr, [tr.steps.at(-1)!]);
+    formatCode(tr);
     if (tr.getMeta("uiEvent") === "cut" && this.removeSelected(this.view.state, (removes) => this.dispatch(removes))) return;
     if (tr.getMeta("removesIsland") === undefined && !keepsObjects(tr, this.view.state)) {
       // DOMObserver may already have seen a native browser mutation. Re-read

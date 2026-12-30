@@ -65,6 +65,11 @@ describe("the text of a copy", () => {
     expect(await copy(note)).toBe(note);
   });
 
+  test("a URL immediately followed by linked code keeps a separate destination", async () => {
+    const note = "[https://example.com](https://example.com)[`file`](doc.md)\n\nNext";
+    for (const format of ["md", "mdx"] as const) expect(await copy(note, format)).toBe(note);
+  });
+
   test("in MDX a paragraph can start with import", async () => {
     const text = await copy(" import taxes are due\n\nNext");
     expect((await projectFluidSource(text, "mdx")).doc.firstChild!.textContent).toBe("import taxes are due");

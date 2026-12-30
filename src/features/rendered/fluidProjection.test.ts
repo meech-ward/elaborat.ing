@@ -280,6 +280,18 @@ for (const format of ["md", "mdx"] as const) {
     expect(tr.doc.eq(next.projection.doc)).toBe(true);
   });
 
+  test(`Code agrees with the writer across all selected paragraphs, in ${format}`, async () => {
+    const text = "[**plan**](draft.md)\n\nmore";
+    const projection = await projectFluidSource(text, format);
+    const state = EditorState.create({ doc: projection.doc, selection: TextSelection.create(projection.doc, 1, projection.doc.content.size - 1) });
+    let tr!: Transaction;
+    toggleMark(fluidSchema.marks.code)(state, (made) => { tr = made; });
+    formatCode(tr);
+    const next = await prepareFluidTransaction({ text, format, revision: 0 }, projection, tr.steps.map((step) => step.toJSON()));
+    expect(changeTo(tr.doc, next.projection.doc).mapping.map(3)).toBe(3);
+    expect(tr.doc.eq(next.projection.doc)).toBe(true);
+  });
+
   test(`a line break in a link's text leaves one link, in ${format}`, async () => {
     const text = "See [**one** two](https://a.com) x\n";
     const projection = await projectFluidSource(text, format);
