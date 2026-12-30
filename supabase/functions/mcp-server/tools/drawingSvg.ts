@@ -360,9 +360,12 @@ function elementSvg(element: Element, types: Map<unknown, unknown>, diagram: boo
       const stroke = escapeAttr(ink(element))
       const last = pts[pts.length - 1]
       const closed = pts.length > 2 && Math.hypot(pts[0][0] - last[0], pts[0][1] - last[1]) <= 8
-      const fill = closed ? color(element.backgroundColor) : null
-      const body = `<path d="${d}" stroke="${stroke}" stroke-width="${fmt(num(element.strokeWidth, 2) * 3)}" stroke-linecap="round" stroke-linejoin="round" fill="${escapeAttr(fill ?? 'none')}"/>`
-      return { body, box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] }
+      const box: Box = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]
+      const fill = closed && color(element.backgroundColor)
+        ? drawableSvg(generator.polygon(pts, { ...roughOptions(element, box[2] - box[0], box[3] - box[1], true), stroke: 'none' }))
+        : ''
+      const body = fill + `<path d="${d}" stroke="${stroke}" stroke-width="${fmt(num(element.strokeWidth, 2) * 3)}" stroke-linecap="round" stroke-linejoin="round" fill="none"/>`
+      return { body, box }
     }
     case 'text':
       return { body: textSvg(element, width, height, types.get(element.containerId) === 'arrow'), box }

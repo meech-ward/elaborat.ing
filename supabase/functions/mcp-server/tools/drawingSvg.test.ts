@@ -218,3 +218,11 @@ Deno.test('an arrow crossing a coloured box clears only its own stroke behind th
   assertStringIncludes(svg, 'x="77" y="37" width="46" height="26"')
   assertStringIncludes(svg, '>yes</text>')
 })
+
+Deno.test('a hatched pen loop leaves the artwork underneath visible', () => {
+  const loop = { ...base, type: 'freedraw', fillStyle: 'hachure', backgroundColor: '#ffe066',
+    points: [[0, 0], [100, 0], [100, 100], [0, 100], [0, 0]] }
+  const svg = svgOf({ elements: [loop] })
+  assertStringIncludes(svg, 'stroke="#ffe066"')
+  assertFalse(svg.includes('fill="#ffe066"'))
+})
