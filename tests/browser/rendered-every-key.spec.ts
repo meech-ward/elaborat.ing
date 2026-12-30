@@ -60,6 +60,19 @@ test.describe("in a note", () => {
     })
   }
 
+  test("a callout keeps the word separator before an added line break", async ({ page }) => {
+    const callout = '<Alert title="Note">Read **this**</Alert>'
+    await load(page, `Top\n\n${callout}\n\nEnd\n`, "mdx", "End")
+    await frameOf(page).getByText("Read", { exact: true }).click()
+    await press(page, "End")
+    await press(page, "Enter")
+    await clickAt(page, "End", 1)
+    await press(page, "End")
+    await page.keyboard.type("!")
+    await pause(page)
+    await expect.poll(() => source(page)).toBe(`Top\n\n${callout}\n\nEnd!\n`)
+  })
+
   for (const delay of [0, 60]) {
     test(`names and addresses with underscores are typed as they are, a key every ${delay} ms`, async ({ page }) => {
       for (const [typed, written] of [

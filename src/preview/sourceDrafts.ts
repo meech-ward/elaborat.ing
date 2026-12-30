@@ -388,8 +388,8 @@ export function selectionOf(element: HTMLElement): Pick<DraftValue, 'start' | 'e
 
 /** A component's text without the line breaks typed at its ends: its tag there closes on the text's own line, or the text would not be the component's. */
 function withoutOuterBreaks(text: string, was: string): string {
-  const start = /^\s*\n/.test(was) ? text : text.replace(/^[ \t]*(?:\r?\n[ \t]*)+/, '');
-  return /\n\s*$/.test(was) ? start : start.replace(/(?:[ \t]*\r?\n)+[ \t]*$/, '');
+  const start = /^\s*\n/.test(was) ? text : text.replace(/^(?:[ \t]*\r?\n)+/, '');
+  return /\n\s*$/.test(was) ? start : start.replace(/(?:\r?\n[ \t]*)+$/, '');
 }
 
 /** The number typed in a number's field, or null while it is not one yet. */
