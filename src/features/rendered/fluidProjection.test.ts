@@ -237,6 +237,8 @@ for (const format of ["md", "mdx"] as const) {
     ["See [our site](https://a.com) now\n", "See our", { code: "`See our`[ site](https://a.com) now\n" }],
     // Beside bold text that a letter follows.
     ["a **b**c\n", "a b", { em: "*a **b***c\n", strike: "~~a **b**~~&#99;\n" }],
+    ["Open [`file`](readme.md) ![icon](icon.png)\n", "@", { strong: "Open [`file`](readme.md) **![icon](icon.png)**\n" }],
+    ["a [![photo](a.png)](details.md) z\n", "a @ z", { code: "`a `[![photo](a.png)](details.md)` z`\n" }],
     // An image keeps its source; code holds none.
     ["a ![i](i.png) b\n", "a @ b", { strong: "**a ![i](i.png) b**\n", code: "`a `![i](i.png)` b`\n" }],
     ["a ![i](i.png) b\n", "@", { em: "a *![i](i.png)* b\n", code: "a ![i](i.png) b\n" }],
@@ -246,6 +248,7 @@ for (const format of ["md", "mdx"] as const) {
     for (const [mark, source] of Object.entries(written))
       test(`${mark} over ${JSON.stringify(selected)} in ${JSON.stringify(text)} is written, in ${format}`, async () => {
         const projection = await projectFluidSource(text, format);
+        projection.doc.check();
         let shown = "";
         const at: number[] = [];
         projection.doc.descendants((node, pos) => {

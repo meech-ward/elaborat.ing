@@ -361,6 +361,7 @@ export async function projectFluidSource(
           innerTo--;
         }
         active = [
+          ...frames,
           {
             mark: fluidSchema.marks.code.create(),
             from,
@@ -2852,6 +2853,23 @@ export async function prepareFluidTransaction(
     for (let next = index + 1; next < index + count && result.doc; next++) result = queue[next].apply(result.doc);
     if (result.failed || !result.doc)
       throw new Error(result.failed ?? "Invalid projection step");
+    // Markdown can wrap code in a link or emphasis. Applying Code to
+    // ordinary text still replaces its formatting, but the command must
+    // leave inline objects (and the links around them) alone.
+    let formattedDoc = result.doc;
+    for (let i = index; format && i < index + count; i++) {
+      const mark = queue[i];
+      if (!(mark instanceof AddMarkStep) || mark.mark.type !== fluidSchema.marks.code) continue;
+      const text = new Transform(formattedDoc);
+      formattedDoc.nodesBetween(mark.from, mark.to, (node, pos) => {
+        if (!node.isText) return;
+        for (const other of node.marks) {
+          if (other.type !== fluidSchema.marks.code)
+            text.removeMark(Math.max(pos, mark.from), Math.min(pos + node.nodeSize, mark.to), other);
+        }
+      });
+      formattedDoc = text.doc;
+    }
     const heading = protectedHeadingPatch(candidate, result.doc);
     // A task box patch touches only the box, so an item holding an island can be ticked too.
     const task = heading ? null : taskBoxPatch(candidate, result.doc, from);
@@ -2871,7 +2889,7 @@ export async function prepareFluidTransaction(
     const map = step.getMap();
     const addresses = formatted ? [] : addressesIn(candidate);
     const word = { from: wordEdge(candidate.doc, from, -1), to: wordEdge(candidate.doc, to, 1) };
-    const written = withoutLinks(result.doc, addresses.filter((link) => link.pos <= word.to && link.end >= word.from), map);
+    const written = withoutLinks(formattedDoc, addresses.filter((link) => link.pos <= word.to && link.end >= word.from), map);
     const removed = heading || task ? null : removedIslandPatches(candidate, step);
     // A change takes out the islands in what it replaces whole, and no other.
     // One that moves blocks, or formats a line around the islands in it,
@@ -2886,7 +2904,7 @@ export async function prepareFluidTransaction(
       }
     }
     // The document its source reads as: without some of its islands, others alike have other names.
-    const wanted = removed || taken ? numberedIslands(result.doc) : result.doc;
+    const wanted = removed || taken ? numberedIslands(result.doc) : formattedDoc;
     // An attempt that does not apply to this step gives null. Each is made
     // with punctuation as it is first, and escaped when that reads differently.
     // When none will do, text the source had is escaped again as well.
@@ -2933,7 +2951,7 @@ export async function prepareFluidTransaction(
         });
     }
     // Bold, italics or another format added or taken off: the text with its new formatting.
-    const marked = formatted ? result.doc.slice(from, to).content : null;
+    const marked = formatted ? wanted.slice(from, to).content : null;
     if (marked)
       attempts.push((hint) => inlinePatch(candidate, from, to, marked, false, hint));
     attempts.push((hint) => structuralPatch(candidate, written, hint));
