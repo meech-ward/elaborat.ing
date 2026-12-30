@@ -121,7 +121,15 @@ export function planImport(exported: { title: string; files: ImportedFile[]; dir
     if (reason !== null) skipped.push({ path, reason })
     return reason === null
   }
-  const files = exported.files.filter((file) => usable(file.path)).sort((a, b) => (a.path < b.path ? -1 : 1))
+  const files = exported.files.filter((file) => {
+    if (!usable(file.path)) return false
+    // NUL is valid UTF-8, but cannot be stored in PostgreSQL text.
+    if (!file.image && file.content.includes("\0")) {
+      skipped.push({ path: file.path, reason: "The file contains null characters and cannot be synced." })
+      return false
+    }
+    return true
+  }).sort((a, b) => (a.path < b.path ? -1 : 1))
   const directories = exported.directories.filter(usable).sort()
 
   const byPath = new Map(files.map((file) => [file.path, file]))
