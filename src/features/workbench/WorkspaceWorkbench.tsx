@@ -1562,7 +1562,7 @@ export function WorkspaceWorkbench({
                             readOnly={readOnly}
                           />
                         ) : files.find(file => file.path === tab.path)?.kind === "image" ? (
-                          <LazyWorkspaceImageSession path={tab.path} file={files.find(file => file.path === tab.path)} client={client}
+                          <LazyWorkspaceImageSession onOperationSession={registerSession} path={tab.path} file={files.find(file => file.path === tab.path)} client={client}
                             active={!hideSessions && state.active === tab.path} navigation={!navigationOutsideSession && state.active === tab.path ? navigation : null}
                             readOnly={readOnly} onState={onState} refreshList={refreshFiles}
                             onResolveConflict={onResolveConflict ? (choice) => resolveImageConflict(tab.path, choice) : undefined} />
