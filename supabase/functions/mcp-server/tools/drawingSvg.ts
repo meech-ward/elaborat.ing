@@ -169,7 +169,17 @@ function arrowCenter(arrow: Element): Point | null {
   const b = pts[pts.length % 2 ? i : i - 1]
   const xs = pts.map(p => p[0]), ys = pts.map(p => p[1])
   const center: Point = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2]
-  const [x, y] = rotate([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], center, num(arrow.angle))
+  let middle: Point = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]
+  if (pts.length > 2 && pts.length % 2 === 0 && arrow.roundness && !arrow.elbowed) {
+    // The middle of the drawn curve can be well outside the chord.
+    // Use the same cubic as the body, without the random pen offsets.
+    const segment = generator.curve(pts, { roughness: 0 }).sets[0]?.ops[i]
+    if (segment?.op === 'bcurveTo') {
+      const [x1, y1, x2, y2] = segment.data
+      middle = [(b[0] + 3 * x1 + 3 * x2 + a[0]) / 8, (b[1] + 3 * y1 + 3 * y2 + a[1]) / 8]
+    }
+  }
+  const [x, y] = rotate(middle, center, num(arrow.angle))
   return [num(arrow.x) + x, num(arrow.y) + y]
 }
 

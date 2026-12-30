@@ -165,3 +165,11 @@ Deno.test("the label follows the current arrow even when saved first at its old 
     assertFalse(svg.includes('-500'))
   }
 })
+
+Deno.test('a label on the middle bend follows the curve beyond its control vertices', () => {
+  const svg = svgOf({ elements: [
+    { ...base, id: 'curve', type: 'arrow', x: 10, y: 20, roughness: 0, roundness: { type: 2 }, points: [[0, 0], [0, 600], [400, 600], [400, 0]] },
+    { ...base, type: 'text', text: 'bend', width: 40, height: 20, containerId: 'curve' },
+  ] })
+  assertStringIncludes(svg, 'translate(190 685)"><rect class="label-bg"')
+})
