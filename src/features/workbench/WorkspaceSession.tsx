@@ -1095,7 +1095,7 @@ export function WorkspaceSession({
     }
   }, [blocked, canPropose, commenter, conflicted, isNote, localReview, openFile, resetEditorMessages, store]);
 
-  const importSuggestions = useCallback(async (file: File) => {
+  const importSuggestions = useCallback(async (file: File, onSaved?: () => void) => {
     if (!localReview || !localReview.snapshot().ready || !isNote || readOnly || frozen.current) return;
     if (store.snapshot().dirty || renderedPendingRef.current || pendingOperation.current || savingRef.current ||
       !openFile.baseRevision || conflicted || openFile.serverChanged || openFile.save.stage === "conflict" || localReview.snapshot().review) {
@@ -1122,7 +1122,7 @@ export function WorkspaceSession({
         throw new Error("The saved file changed or moved. Reopen it before importing these suggestions.");
       }
       setImageRequest(null);
-      await localReview.importBundle(bundle, current.content, current.revision);
+      await localReview.importBundle(bundle, current.content, current.revision, onSaved);
       resetEditorMessages();
       setNotice(client.sharedReviews ? "Suggestions imported and saved to the project. The saved file has not changed." : "Suggestions imported and kept in this browser. The saved file has not changed.");
       return true;
@@ -1140,10 +1140,13 @@ export function WorkspaceSession({
       const filename = transferred.path.split("/").pop()!.replace(/\.mdx?$/i, ".review.json");
       const text = serializeReviewBundle(transferred.path, transferred.draft);
       if (!restore) { downloadText(text, filename, "application/json"); return; }
-      if (!await importSuggestions(new File([text], filename, {type:"application/json"}))) return;
       const {finishTransferredReview} = await import("../suggestions/transfer");
-      await finishTransferredReview(client.persistenceKey, localFileId, transferred.draft.token);
-      setTransfer(null);
+      await importSuggestions(new File([text], filename, {type:"application/json"}), () => {
+        void finishTransferredReview(transferred.scope, transferred.fileId, transferred.draft.token).then(() => {
+          setTransfer(current => current?.draft.token === transferred.draft.token ? null : current);
+          setReviewTransferError(null);
+        }).catch(error => setReviewTransferError(error instanceof Error ? error.message : String(error)));
+      });
     } catch (error) { setReviewTransferError(error instanceof Error ? error.message : String(error)); }
   };
 

@@ -121,7 +121,7 @@ test("signing in uploads the local project once, as Local project, and opens it"
   expect([...fake.server.projects.values()].map((project) => project.title).sort()).toEqual(["Earlier", "Local project"])
 })
 
-test("signing in keeps local proposals private until restored to the transferred note's shared review", async ({ page }) => {
+for (const retry of [false, true]) test("signing in keeps local proposals private until restored to the transferred note's shared review" + (retry ? " after retrying a failed save" : ""), async ({ page, appErrors }) => {
   const fake = await fakeSupabase(page)
   await startWriting(page)
   const localId = new URL(page.url()).pathname.split("/")[2]
@@ -148,8 +148,21 @@ test("signing in keeps local proposals private until restored to the transferred
   const transfer = page.getByRole("region", { name: "Transferred suggestions" })
   await expect(transfer.getByRole("button", { name: "Export transferred suggestions" })).toBeVisible()
   expect(fake.requests.some(request => new URL(request.url()).pathname.endsWith("/rpc/save_note_review"))).toBe(false)
+  let disconnected = retry
+  if (retry) {
+    appErrors.expect("The shared review could not be reached.")
+    await page.route("**/rest/v1/rpc/save_note_review", route =>
+      disconnected && route.request().method() === "POST" ? route.abort("internetdisconnected") : route.fallback())
+  }
   await transfer.getByRole("button", { name: "Restore transferred suggestions" }).click()
   const suggestions = page.getByRole("region", { name: "Suggestions", exact: true })
+  if (retry) {
+    const again = suggestions.getByRole("button", { name: "Try saving suggestions again" })
+    await expect(again).toBeEnabled()
+    await expect(transfer).toBeVisible()
+    disconnected = false
+    await again.click()
+  }
   await expect(suggestions.getByRole("status")).toHaveText("Suggestions saved to the project.")
   await expect(transfer).toHaveCount(0)
   expect(fake.server.content(id, "field.mdx")).toBe(accepted)
