@@ -33,7 +33,7 @@ export type CardEmbed = { kind: FileKind; path: string; url: string | null; stat
  * source yet (fileView.ts D2_META_KEY): its D2 source, and the canvas and
  * layout record the app saved, if it did.
  */
-export type DiagramSource = { source: string; canvas?: string; layout?: string }
+export type DiagramSource = { source: string; canvas?: string; layout?: string; compressed?: true }
 
 /** The drawing to show for an embed: SVG markup when it was drawn (or drawn from older source), else null. */
 export function svgFor(embed: CardEmbed, svgs: Record<string, string>): string | null {

@@ -42,6 +42,15 @@ describe("show_file's result", () => {
     ])
   })
 
+  test("a diagram keeps its compression flag through both routes into the card", () => {
+    const path = "flow.d2"
+    const diagram = { source: "a -> b", canvas: "abc", layout: "def", compressed: true }
+    const shown = parseShowResult(result({ path, kind: "diagram" }, { "elaborat.ing/d2": { [path]: diagram } }))
+    expect(shown.ok && shown.file.diagrams[path]).toEqual(diagram)
+    const loaded = parseEmbedResult({ structuredContent: { path, status: "stale", diagram } }, path)
+    expect(loaded?.diagram).toEqual(diagram)
+  })
+
   test("a cut note is not edited here, and ChatGPT's metadata stands in for a missing _meta", () => {
     const shown = parseShowResult(result({ truncated: true }), { "elaborat.ing/html": "<p>Start</p>", "elaborat.ing/source": "Start" })
     expect(shown.ok && [shown.file.html, shown.file.source, shown.file.url]).toEqual(["<p>Start</p>", null, URL])

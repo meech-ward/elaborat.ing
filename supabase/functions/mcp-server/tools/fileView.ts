@@ -1,5 +1,6 @@
 import type { CallToolResult, McpServer } from 'npm:@modelcontextprotocol/server@2.0.0'
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.108.2'
+import LZString from 'npm:lz-string@1.5.0'
 import { z } from 'npm:zod@4.4.3'
 
 import { noteSyntaxProblems, withSyntaxAdvice } from './noteSyntax.ts'
@@ -179,7 +180,7 @@ export const SOURCE_META_KEY = 'elaborat.ing/source'
 export const D2_META_KEY = 'elaborat.ing/d2'
 
 /** What the view draws a diagram from (D2_META_KEY). */
-export type DiagramSource = { source: string; canvas?: string; layout?: string }
+export type DiagramSource = { source: string; canvas?: string; layout?: string; compressed?: true }
 
 /**
  * The callout a note's HTML starts with when its component files would take
@@ -331,13 +332,27 @@ async function drawEmbeds(
   for (const path of drawn) {
     const status = statuses.get(path)
     if (status !== 'not_drawn' && status !== 'stale') continue
-    const sent = diagramSource(path, files)
-    const size = metaSize(path, sent)
+    let sent = diagramSource(path, files)
+    let size = metaSize(path, sent)
+    // The old SVG and the source needed to update it share one budget.
+    // Keep hand edits in the canvas and layout together, even for a redraw.
+    if (size > left && sent.canvas && sent.layout && size <= MAX_SCENE_CHARS) {
+      const packed: DiagramSource = {
+        source: sent.source, compressed: true,
+        canvas: LZString.compressToBase64(sent.canvas),
+        layout: LZString.compressToBase64(sent.layout),
+      }
+      const packedSize = metaSize(path, packed)
+      if (packedSize < size) {
+        sent = packed
+        size = packedSize
+      }
+    }
     if (size <= left) {
       diagrams[path] = sent
       left -= size
-    } else if (status === 'not_drawn' && size <= ALONE) {
-      // It has no drawing to show meanwhile; one out of date shows the one it has.
+    } else if (size <= ALONE && (!svgs[path] || room < ALONE)) {
+      // The view can request the file on its own, with a fresh budget.
       statuses.set(path, 'deferred')
     }
   }

@@ -8,6 +8,7 @@
  * as the server draws the canvas the app saves (parseDrawing, drawingSvg).
  * So it looks as it will once the app has drawn it. Nothing is saved.
  */
+import LZString from "lz-string"
 import { compileD2Diagram } from "@/features/structured/compiler"
 import { nativePathFor, projectDiagramArtifact } from "@/features/workbench/diagramArtifact"
 import { drawingSvg, MAX_SVG_CHARS, parseDrawing } from "../../../supabase/functions/mcp-server/tools/drawingSvg.ts"
@@ -28,7 +29,12 @@ export type NotDrawn = { problem: "source" | "engine" | "drawing"; message: stri
 const SURE = "a"
 
 /** The diagram at `path` as SVG, or why it could not be drawn. */
-export async function drawDiagram(path: string, { source, canvas, layout }: DiagramSource): Promise<Drawn> {
+export async function drawDiagram(path: string, { source, canvas, layout, compressed }: DiagramSource): Promise<Drawn> {
+  if (compressed) {
+    canvas = canvas && LZString.decompressFromBase64(canvas)
+    layout = layout && LZString.decompressFromBase64(layout)
+    if (!canvas || !layout) return { problem: "drawing", message: "The earlier layout could not be read." }
+  }
   const result = await projectDiagramArtifact({
     source,
     nativePath: nativePathFor(path),

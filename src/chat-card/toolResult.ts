@@ -116,7 +116,7 @@ const componentsSchema = z.catch(
 
 const metaSchema = z.catch(z.record(z.string(), z.unknown()), {})
 
-const diagramSourceSchema = z.object({ source: z.string(), canvas: z.optional(z.string()), layout: z.optional(z.string()) })
+const diagramSourceSchema = z.object({ source: z.string(), canvas: z.optional(z.string()), layout: z.optional(z.string()), compressed: z.optional(z.literal(true)) })
 const imagePixelsSchema = z.strictObject({
   dataURL:z.string().check(z.maxLength(Math.ceil(32 * 1024 / 3) * 4 + 64),z.regex(/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z\d+/]+={0,2}$/)),
   width:z.int().check(z.positive(),z.maximum(480)),height:z.int().check(z.positive(),z.maximum(480)),

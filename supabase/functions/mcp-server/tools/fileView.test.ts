@@ -1,4 +1,5 @@
 import { assert, assertEquals, assertFalse, assertMatch, assertStringIncludes } from 'jsr:@std/assert@1.0.19'
+import LZString from 'npm:lz-string@1.5.0'
 import { Client } from 'npm:@modelcontextprotocol/client@2.0.0'
 import { type CallToolResult, InMemoryTransport, McpServer } from 'npm:@modelcontextprotocol/server@2.0.0'
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.108.2'
@@ -817,6 +818,22 @@ Deno.test('a blank or oversized old canvas does not hide newly written diagram s
     assertEquals(sent['plan.d2'].source, 'a -> b')
     assert(JSON.stringify(result._meta).length <= MAX_META_CHARS)
   }
+})
+
+Deno.test('the previous picture and both files for a new layout fit together without losing hand edits', async () => {
+  const canvas = sceneOf(12)
+  const layout = JSON.stringify({ sourceHash: sourceHash('old'), baseline: canvas.repeat(Math.ceil(MAX_META_CHARS / canvas.length)), offsets: { a: [10, 15] } })
+  const { result } = await showFile('plan.d2', [
+    file('plan.d2', 'a -> b'), file('plan.excalidraw', canvas), file('plan.d2.json', layout),
+  ])
+  assert(layout.length + canvas.length > MAX_META_CHARS)
+  const meta = result._meta as Record<string, Record<string, { canvas: string; layout: string; compressed: boolean }>>
+  assert(meta[SVG_META_KEY]['plan.d2'])
+  const sent = meta[D2_META_KEY]?.['plan.d2']
+  assert(sent?.compressed)
+  assertEquals(LZString.decompressFromBase64(sent.canvas), canvas)
+  assertEquals(LZString.decompressFromBase64(sent.layout), layout)
+  assert(JSON.stringify(meta).length <= MAX_META_CHARS)
 })
 
 Deno.test('what the view draws a diagram from goes in what is left of the budget once the SVG is in', async () => {
