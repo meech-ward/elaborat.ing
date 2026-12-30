@@ -1433,6 +1433,14 @@ export class FluidEditor {
     return true;
   }
 
+  // Editing one of two identical objects moves its old ID to the
+  // untouched copy. Acknowledgements identify which object changed.
+  private renamedPosition(node: PMNode | null, doc: PMNode): number | undefined {
+    if (!this.renamed || node?.type !== fluidSchema.nodes.object) return;
+    const id = this.renamed.get(node.attrs.id);
+    return id === undefined ? undefined : objects(doc).find(object => object.id === id)?.pos;
+  }
+
   /**
    * A line open when a newer version of the note came: open under the same
    * block in it (over it, for a line at the very top), whatever changed around
@@ -1447,7 +1455,8 @@ export class FluidEditor {
     // A place in that block, or beside one without text.
     const firstAtom = !above && $line.nodeAfter?.isAtom;
     const anchor = firstAtom ? step.from : step.from + (above ? -1 : 1);
-    const $near = doc.resolve(mapReadingAnchor(readingAnchor(base, anchor), doc));
+    const object = this.renamedPosition(above ? $line.nodeBefore : $line.nodeAfter, doc);
+    const $near = doc.resolve(object ?? mapReadingAnchor(readingAnchor(base, anchor), doc));
     const beside = (level: number) =>
       $near.depth > level ? (above ? $near.after(level + 1) : $near.before(level + 1))
       : firstAtom ? $near.pos
@@ -2004,7 +2013,8 @@ export class FluidEditor {
           Math.max(0, Math.min(value, doc.content.size));
         // A selected drawing or table stays selected: what is typed goes after it.
         const was = !fluid.selection && previous.selection instanceof NodeSelection ? previous.selection.node : null;
-        const at = clamp(fluid.selection ? Math.min(selection.anchor, selection.head) : Math.min(selection.anchor, map(previous.selection.from)));
+        const at = this.renamedPosition(was, doc) ??
+          clamp(fluid.selection ? Math.min(selection.anchor, selection.head) : Math.min(selection.anchor, map(previous.selection.from)));
         const block = doc.nodeAt(at);
         // So is one the parent selects: what undo or redo put back or changed, or a drawing just pasted.
         const whole = fluid.selection && block?.isBlock && block.isAtom && Math.max(selection.anchor, selection.head) === at + block.nodeSize;

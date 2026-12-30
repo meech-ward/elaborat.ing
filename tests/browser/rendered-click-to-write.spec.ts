@@ -97,6 +97,20 @@ test.describe("in a note", () => {
     await expect.poll(() => source(page)).toBe("First.\n\n" + edited)
   })
 
+  test("closing the first of two identical code blocks keeps the edited block selected", async ({ page }) => {
+    const code = "```js\nlet x = 1\n```"
+    await show(page, code + "\n\n" + code + "\n")
+    await frameOf(page).getByRole("button", { name: "Edit code" }).first().click()
+    await frameOf(page).locator("textarea.document-code-editor").evaluate((field: HTMLTextAreaElement) => field.setSelectionRange(field.value.length, field.value.length))
+    await page.keyboard.type("0")
+    await page.keyboard.press("Escape")
+    await expect.poll(() => source(page)).toContain("let x = 10")
+    await expect(frameOf(page).locator(".document-code pre").first()).toHaveText("let x = 10")
+    await expect(blocks(page).first()).toHaveClass(/ProseMirror-selectednode/)
+    await page.keyboard.press("Backspace")
+    await expect.poll(() => source(page)).toBe(code + "\n")
+  })
+
   test("a click between two drawings, over the first or beside one goes where text can go", async ({ page }) => {
     const note = `${DRAWING}\n\n<Drawing src="b.excalidraw" />\n\nWords.\n`
     await show(page, note)
