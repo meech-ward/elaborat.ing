@@ -33,7 +33,7 @@ export { encodeTextLeaf } from './sourceRegions';
 export type SourceRange = { from: number; to: number };
 
 /** An editable run of prose with its exact source range. */
-export type TextLeaf = SourceRange & { expected: string; literal?: boolean; code?: CodeRegion; within?: ProseWithin; around?: readonly [string, string] };
+export type TextLeaf = SourceRange & { expected: string; literal?: boolean; tight?: boolean; code?: CodeRegion; within?: ProseWithin; around?: readonly [string, string] };
 
 export type { LiteralPropKind };
 
