@@ -1739,6 +1739,10 @@ export class FluidEditor {
     this.closeLine();
     this.base = doc;
     const { state } = this.view;
+    // The separator belongs to the edit even if an arrow moved the caret
+    // elsewhere before the reply. Save its position before remapping the queue.
+    const last = this.queue.at(-1) ?? this.sent;
+    const after = last?.doc === state.doc ? last.after : state.selection;
     const queued = this.queue.flatMap((op) => op.steps.map((json) => Step.fromJSON(fluidSchema, json)));
     const redone = rebaseSteps(queued, sent, doc);
     let next = doc;
@@ -1807,10 +1811,10 @@ export class FluidEditor {
       this.held = { ...held, step: kept, base: next, doc: this.view.state.doc, before: mapSelection(held.before, mapping) };
       return;
     }
-    const spaces = state.selection.empty ? dropped(state.selection.from) : null;
+    const spaces = after.anchor === after.head ? dropped(after.head) : null;
     this.view.updateState(state.apply(tr));
     const { doc: shownDoc, selection: caret } = this.view.state;
-    this.dropped = spaces && { doc: shownDoc, pos: caret.from, spaces };
+    this.dropped = spaces && { doc: shownDoc, pos: mapping.map(after.head), spaces };
     const back = caret.empty ? redone?.spaces.find(({ pos }) => pos === caret.from) : undefined;
     this.returned = back ? { doc: shownDoc, pos: back.pos, spaces: back.spaces, over: false } : null;
   }

@@ -202,7 +202,7 @@ function withSpaces({ from, to, slice }: ReplaceStep, spaces: Fragment): Step {
 }
 
 /** Spaces Markdown dropped at the start of a line, before which steps put something: at `pos` in the document those made, the last of them being step `last`. */
-type Dropped = { pos: number; last: number; spaces: Fragment };
+type Dropped = { pos: number; original: number; last: number; spaces: Fragment };
 
 /**
  * Steps made one after another from `from`, redone one after another from
@@ -237,12 +237,16 @@ function redo(steps: readonly Step[], from: PMNode, to: PMNode, back: readonly D
   mapping.appendMapping(changeTo(from, to).mapping);
   /** How many maps lead to each of `docs`. */
   const maps = [mapping.maps.length];
+  // Once restoring a separator makes the two documents identical, going
+  // back through its deletion would collapse its two sides to one position.
+  let aligned = count + 1;
+  const mapAt = (i: number) => i >= aligned ? new Mapping() : mapping.slice(count - i, maps[i]);
   const redone: Step[] = [];
   const docs = [to];
   let spaces: Dropped[] = [];
   let made: PMNode | null = from;
   for (let i = 0; i < count; i++) {
-    const own = steps[i], mapped = own.map(mapping.slice(count - i));
+    const own = steps[i], mapped = own.map(mapAt(i));
     const step: Step | null = mapped && made ? withLinkThere(mapped, own, made, docs[i]) : mapped;
     const dropped = made && own instanceof ReplaceStep ? openingSpaces(made, own.to) : null;
     made = made && own.apply(made).doc;
@@ -257,11 +261,21 @@ function redo(steps: readonly Step[], from: PMNode, to: PMNode, back: readonly D
     // The caret right before the spaces that are back stays there: they count as put in a place further on.
     const more = new StepMap(returned ? [end + 1, 0, returned.size] : []);
     mapping.appendMap(more);
-    spaces = spaces.map((entry) => ({ ...entry, pos: more.map(map.map(entry.pos)), last: entry.pos === place ? i : entry.last }));
-    if (dropped && !openingSpaces(docs[i], place) && !spaces.some(({ last }) => last === i)) spaces.push({ pos: end, last: i, spaces: dropped });
+    if (returned && made?.eq(doc)) aligned = Math.min(aligned, i + 1);
+    // An edit just after a dropped space looks like one just before it
+    // in the shortened document. Only the latter extends the first word.
+    spaces = spaces.flatMap((entry) => {
+      const original = own.getMap().mapResult(entry.original);
+      if (original.deleted) return [];
+      const before = own instanceof ReplaceStep && own.to === entry.original;
+      const pos = more.map(map.map(entry.pos, before ? 1 : -1));
+      return [{ ...entry, pos, original: original.pos, last: before ? i : entry.last }];
+    });
+    if (dropped && own instanceof ReplaceStep && !openingSpaces(docs[i], place) && !spaces.some(({ last }) => last === i))
+      spaces.push({ pos: end, original: own.getMap().map(own.to), last: i, spaces: dropped });
     redone.push(all);
     docs.push(doc);
     maps.push(mapping.maps.length);
   }
-  return { steps: redone, docs, mapping: (i) => mapping.slice(count - i, maps[i]), spaces };
+  return { steps: redone, docs, mapping: mapAt, spaces };
 }

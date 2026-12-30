@@ -64,6 +64,10 @@ test("a space the source drops at the start of a line is back when a word is put
     expect(redone.mapping(typed.steps.length).map(4 + value.length)).toBe(4 + value.length);
   }
   expect(after(type("Plan")).redone.spaces).toMatchObject([{ pos: 8 }]);
+  // An arrow can cross the space while the earlier deletion is being acknowledged.
+  const restored = after(type("Plan")).redone;
+  expect(restored.mapping(4).map(9)).toBe(9);
+  expect(after((tr) => (type("Plan")(tr), type("!", 9)(tr))).redone.docs.at(-1)!.eq(doc(p(text("A")), p(text("Plan !b "), text("c", strong))))).toBe(true);
   expect(after(type("Plan ")).redone.spaces).toEqual([]);
   // The line above joined to it, a word typed elsewhere since, and one typed and taken back.
   expect(after((tr) => void tr.join(3)).redone.docs.at(-1)!.eq(doc(p(text("A b "), text("c", strong))))).toBe(true);
