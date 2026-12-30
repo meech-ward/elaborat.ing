@@ -2374,6 +2374,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
             headingHold.current.timer = window.setTimeout(() => setHeadingAction(null), HEADING_HOLD);
           }}
           onClick={() => {
+            headingHold.current.hovered = false;
             setHeadingAction(null);
             comments.onComment(headingAction.request, headingAction.source);
           }}

@@ -691,3 +691,14 @@ test("a hovered heading comments on the edited title", async ({ page }) => {
   await expect(thread(page, "section Steps to finish")).toBeVisible()
   await expect.poll(() => fake.comments.threads.map(entry => entry.anchor)).toMatchObject([{ kind: "section", quote: { exact: "## Steps to finish" } }])
 })
+
+test("leaving a second heading hides the section action after opening a draft", async ({ page }) => {
+  await seeded(page, { threads: false, view: "Rendered" })
+  await frameOf(page).getByRole("heading", { name: "Steps" }).hover()
+  await sectionButton(page).click()
+  await expect(panel(page).getByRole("textbox", { name: "New comment" })).toBeFocused()
+  await frameOf(page).getByRole("heading", { name: "Customer model" }).hover()
+  await expect(sectionButton(page)).toBeVisible()
+  await page.mouse.move(5, 5)
+  await expect(sectionButton(page)).toBeHidden()
+})
