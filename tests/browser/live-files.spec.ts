@@ -15,6 +15,47 @@ const PLAN = "notes/plan.mdx", GUIDE = "notes/guide.mdx"
 const LINKED = "# Plan\n\nRead [the guide](notes/guide.mdx).\n\nLast words.\n"
 const unsavedMark = (page: Page) => fileList(page).locator('[data-slot="dirty-dot"]')
 
+// openNote makes a full navigation. Playwright automatically accepts the
+// browser's warning, even if the most recent keys are still being written.
+const safeToLeave = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event("beforeunload", { cancelable: true })))
+
+test("leaving asks while a private edit is being recorded and stops asking only once it can be reopened", async ({ page }) => {
+  const project = await liveProject(page, { [PLAN]: NOTE, [GUIDE]: "# Guide\n" }, { live: "manual" })
+  await openNote(page, project, PLAN)
+  await isLive(project, PLAN)
+  await caretAfter(page, "First paragraph.")
+  // Hold a transaction ahead of the writer so even a fast device exercises
+  // the interval between the edit and the commit. No stored data changes.
+  const release = await page.evaluateHandle(async () => {
+    const opening = indexedDB.open("elaborating-live-notes")
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      opening.onsuccess = () => resolve(opening.result)
+      opening.onerror = () => reject(opening.error)
+    })
+    const tx = db.transaction("updates", "readonly")
+    let held = true
+    const read = () => {
+      if (held) tx.objectStore("updates").count().onsuccess = read
+    }
+    read()
+    db.close()
+    return () => { held = false }
+  })
+  try {
+    await page.keyboard.type(" Private.")
+    await expect(source(page)).toContainText("First paragraph. Private.")
+    expect(await safeToLeave(page)).toBe(false)
+  } finally {
+    await release.evaluate((finish) => finish())
+  }
+  await expect.poll(() => safeToLeave(page)).toBe(true)
+  await openNote(page, project, GUIDE)
+  await expect(unsavedMark(page)).toHaveCount(1, { timeout: 10_000 })
+  await openNote(page, project, PLAN)
+  await expect(source(page)).toContainText("First paragraph. Private.")
+  expect(shared(project, PLAN)).not.toContain("Private.")
+})
+
 test("a private draft is marked in the file list, also when its note is closed, and opens with its words", async ({ page }) => {
   const project = await liveProject(page, { [PLAN]: NOTE, [GUIDE]: "# Guide\n" }, { live: "manual" })
   await openNote(page, project, PLAN)
@@ -22,6 +63,7 @@ test("a private draft is marked in the file list, also when its note is closed, 
   await caretAfter(page, "First paragraph.")
   await page.keyboard.type(" Private.")
   await expect(unsavedMark(page)).toHaveCount(1, { timeout: 10_000 })
+  await expect.poll(() => safeToLeave(page)).toBe(true)
   // Someone else goes on in the same note while it is closed here.
   await openNote(page, project, GUIDE)
   await theyType(project, PLAN, "Third", "Theirs. ")
@@ -114,6 +156,7 @@ test("a private draft of a closed note that someone deletes is a file of its own
   await caretAfter(page, "First paragraph.")
   await page.keyboard.type(" Private.")
   await expect(unsavedMark(page)).toHaveCount(1, { timeout: 10_000 })
+  await expect.poll(() => safeToLeave(page)).toBe(true)
   await openNote(page, project, GUIDE)
   await expect(unsavedMark(page)).toHaveCount(1, { timeout: 10_000 })
   await theyDelete(page, project, PLAN)
