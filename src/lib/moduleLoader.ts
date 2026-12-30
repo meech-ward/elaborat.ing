@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 
 /**
  * A part of the app that loads in its own chunk the first time it is needed
@@ -132,11 +132,13 @@ async function loadPageAgain(wanted: AbortSignal) {
  * why it could not load and a way to try again.
  */
 export function useModule<T extends object>(loader: ModuleLoader<T>, wanted: boolean): { module: T | null; error: string | null; retry: () => void } {
-  const [state, setState] = useState<{ module: T | null; error: string | null; attempt: number; pressed: number | null }>(() => ({ module: loader.loaded(), error: null, attempt: 0, pressed: null }))
+  const [state, setState] = useState<{ module: T | null; error: string | null; attempt: number }>(() => ({ module: loader.loaded(), error: null, attempt: 0 }))
   const { module, attempt } = state
-  /** Whether this attempt is one the person asked for with Try again. */
-  const pressed = state.pressed === attempt
+  // One press authorizes one retry, even if the panel is later reopened.
+  const retryRequested = useRef(false)
   useEffect(() => {
+    const pressed = retryRequested.current
+    retryRequested.current = false
     if (!wanted || module) return
     /** Aborted once this attempt is no longer the one on screen. */
     const control = new AbortController()
@@ -160,10 +162,13 @@ export function useModule<T extends object>(loader: ModuleLoader<T>, wanted: boo
       control.abort()
       onReturn.delete(again)
     }
-  }, [attempt, loader, module, pressed, wanted])
+  }, [attempt, loader, module, wanted])
   return {
     module,
     error: state.error,
-    retry: () => setState((current) => ({ ...current, error: null, attempt: current.attempt + 1, pressed: current.attempt + 1 })),
+    retry: () => {
+      retryRequested.current = true
+      setState((current) => ({ ...current, error: null, attempt: current.attempt + 1 }))
+    },
   }
 }
