@@ -581,6 +581,22 @@ export class ProjectSync {
           await letOtherDeviceWin(tx, projectId, file, current)
           continue
         }
+        // Two devices can independently generate exactly the same files
+        // for a diagram. Accept the server version only for an unchanged
+        // put of the same text at the same name, never a move or replacement.
+        const sent = pending.files.find(entry => entry.localId === localId)
+        if (current && !mark.pathTaken && sent?.sentPath === file.path && sent.sentContent === current.content &&
+          file.content === current.content && current.kind !== "image" && file.kind !== "image" &&
+          (!file.base || (file.base.path === file.path && file.base.id === current.id)) &&
+          (file.path.endsWith(".excalidraw") || file.path.endsWith(".d2.json"))) {
+          const [source] = companionPaths(file.path)
+          const diagram = await tx.getFile(projectId, source)
+          if (diagram && diagram.content !== null) {
+            const base = { id: current.id, version: current.version, path: file.path, content: current.content }
+            await tx.putFile({ ...file, base, conflict: null, batch: null })
+            continue
+          }
+        }
         // The server has nothing under the name it was sent for. Where it went, the pull that follows finds out (pullFiles.ts).
         const base = file.base && current === null && !mark.pathTaken ? { ...file.base, path: file.path } : file.base
         await tx.putFile({ ...file, base, conflict: { current, pathTaken: mark.pathTaken } })
