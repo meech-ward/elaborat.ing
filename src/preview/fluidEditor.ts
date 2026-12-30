@@ -1445,9 +1445,12 @@ export class FluidEditor {
     const { depth, parent } = $line;
     const above = $line.nodeBefore !== null;
     // A place in that block, or beside one without text.
-    const $near = doc.resolve(mapReadingAnchor(readingAnchor(base, step.from + (above ? -1 : 1)), doc));
+    const firstAtom = !above && $line.nodeAfter?.isAtom;
+    const anchor = firstAtom ? step.from : step.from + (above ? -1 : 1);
+    const $near = doc.resolve(mapReadingAnchor(readingAnchor(base, anchor), doc));
     const beside = (level: number) =>
       $near.depth > level ? (above ? $near.after(level + 1) : $near.before(level + 1))
+      : firstAtom ? $near.pos
       : above ? $near.pos + ($near.nodeAfter?.nodeSize ?? 0) : $near.pos - ($near.nodeBefore?.nodeSize ?? 0);
     const open = (at: number, slice: Slice, line: number): boolean => {
       const { state } = this.view;

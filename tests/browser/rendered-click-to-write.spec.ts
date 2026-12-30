@@ -84,6 +84,19 @@ test.describe("in a note", () => {
     await expect.poll(() => source(page)).toContain("> Mine")
   })
 
+  test("a held line above the first drawing stays above it when text arrives below", async ({ page }) => {
+    const text = DRAWING + '\n\n<Drawing src="b.excalidraw" />\n'
+    await show(page, text)
+    const top = (await blocks(page).first().boundingBox())!
+    await page.mouse.click(top.x + 300, top.y - 10)
+    await onEmptyLine(page, 0)
+    const edited = text.replace("\n\n", "\n\nNew words.\n\n")
+    await page.evaluate(text => window.renderedHarness.edit(text), edited)
+    await expect(frameOf(page).getByText("New words.")).toBeVisible()
+    await page.keyboard.type("First.")
+    await expect.poll(() => source(page)).toBe("First.\n\n" + edited)
+  })
+
   test("a click between two drawings, over the first or beside one goes where text can go", async ({ page }) => {
     const note = `${DRAWING}\n\n<Drawing src="b.excalidraw" />\n\nWords.\n`
     await show(page, note)
