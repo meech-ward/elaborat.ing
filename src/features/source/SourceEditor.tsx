@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DocumentSnapshot, SourcePatch } from "@/features/document";
 import type { CommentMark, NoteCommentRequest } from "@/features/comments";
 import { Banner, BannerAction, LoadingLine, type Shortcut } from "@/features/design-system";
@@ -103,9 +103,10 @@ export function preloadSourceEditor(): void {
 export function SourceEditor(props: SourceEditorProps) {
   const { visible, apiRef, documentText, documentId, onChange, readOnly } = props;
   const [handoff] = useState(() => createSourceHandoff(props.initialText, props.documentId));
+  const onEdit = useMemo(() => handoff.documentSync.editsOnly(onChange), [handoff, onChange]);
   useEffect(() => {
-    handoff.connect({ onChange, readOnly: Boolean(readOnly) });
-  }, [handoff, onChange, readOnly]);
+    handoff.connect({ onChange: onEdit, readOnly: Boolean(readOnly) });
+  }, [handoff, onEdit, readOnly]);
   useEffect(() => {
     apiRef.current = handoff.api;
     return () => {
@@ -147,7 +148,7 @@ export function SourceEditor(props: SourceEditorProps) {
   }
   if (showCode && module) {
     const { MonacoSourceEditor } = module;
-    const editor = <MonacoSourceEditor {...props} handoff={handoff} onShown={fullShown} />;
+    const editor = <MonacoSourceEditor {...props} onChange={onEdit} handoff={handoff} onShown={fullShown} />;
     if (mode === "code") return editor;
     // iOS can send Undo to Monaco's input textarea without undoing the document.
     return <div hidden={!visible} className="flex h-full min-h-0 flex-col">

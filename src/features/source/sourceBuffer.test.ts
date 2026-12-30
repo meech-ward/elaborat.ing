@@ -158,6 +158,20 @@ describe("createSourceHandoff", () => {
     expect(h.attached()).toBe(false)
   })
 
+  it("never sends the saved file as a proposal when switching between the file and a review", () => {
+    const h = createSourceHandoff("First.", 1)
+    const edits: string[] = []
+    const onChange = h.documentSync.editsOnly((text: string) => { edits.push(text) })
+    h.connect({ onChange, readOnly: false })
+    h.documentSync.receive(h.buffer, { text: "One. First.", docId: 2 })
+    h.documentSync.receive(h.buffer, { text: "Suggested.", docId: -1 })
+    expect(edits).toEqual([])
+    h.api.applyExternalPatches([insert(9, " change")])
+    expect(edits).toEqual(["Suggested change."])
+    h.documentSync.receive(h.buffer, { text: "Three. First.", docId: 3 })
+    expect(edits).toEqual(["Suggested change."])
+  })
+
   it("tells the parent's echo of a buffer edit from an outside replacement", () => {
     const { h, heard } = handoff("a")
     h.api.applyExternalPatches([insert(1, "b")])
