@@ -59,15 +59,32 @@ type Node = {
 }
 type HtmlNode = {
   nodeType: number; nodeName: string; nodeValue: string | null
-  firstChild: HtmlNode | null; nextSibling: HtmlNode | null; parentNode: HtmlNode | null; textContent: string | null
+  firstChild: HtmlNode | null; previousSibling: HtmlNode | null; nextSibling: HtmlNode | null; parentNode: HtmlNode | null; textContent: string | null
   childNodes: {length: number; item(index: number): HtmlNode | null}
   getAttribute?: (name: string) => string | null
   hasAttribute?: (name: string) => boolean
 }
 
+function hasRatingMarkers(list: HtmlNode): boolean {
+  let onlyHollow = true
+  for (let child = list.firstChild; child; child = child.nextSibling) {
+    if (child.nodeName.toLowerCase() !== 'li') continue
+    const text = child.textContent?.trim() ?? ''
+    if (/^(?:[●◯]|○\s*[●○◯])/u.test(text)) return true
+    if (!text.startsWith('○') || /[●◯•◦]/u.test(text)) onlyHollow = false
+  }
+  // Without another bullet to identify the component's list style, keep
+  // the marks. All the statuses could be empty.
+  if (onlyHollow) return true
+  let previous = list.previousSibling
+  while (previous?.nodeType === 3 && !previous.nodeValue?.trim()) previous = previous.previousSibling
+  const legend = previous?.nodeName.toLowerCase() === 'p' ? previous.textContent : null
+  return !!legend && legend.includes('●') && legend.includes('○')
+}
+
 // A captured list can include a text bullet originally drawn by its component.
 // The static HTML and DOCX both supply their own bullet for each unordered item.
-function removeSnapshotBullet(item: HtmlNode): void {
+function removeSnapshotBullet(item: HtmlNode, hasRatings: boolean): void {
   if (item.parentNode?.nodeName.toLowerCase() !== 'ul') return
   let current: HtmlNode | null = item
   while (current) {
@@ -76,7 +93,10 @@ function removeSnapshotBullet(item: HtmlNode): void {
     if (!first) return
     if (first.nodeType === 3) {
       const text = first.nodeValue ?? ''
-      const marker = /^\s*[•◦○◯●](?:\s+|$)/u.exec(text)
+      // Inline circles can be statuses. A separate hollow bullet before a
+      // label is decorative unless it belongs to a row of rating symbols.
+      const marker = /^\s*[•◦](?:\s+|$)/u.exec(text)
+        ?? (!hasRatings && current !== item ? /^\s*○\s*$/u.exec(text) : null)
       if (marker && item.textContent?.trim() !== marker[0].trim()) first.nodeValue = text.slice(marker[0].length)
       return
     }
@@ -327,7 +347,7 @@ class Converter {
       if (snapshot) return '<span>[Component preview could not be converted]</span>'
       return `<pre><code>${escape(value)}</code></pre>`
     }
-    const visit = async (item: HtmlNode): Promise<string> => {
+    const visit = async (item: HtmlNode, hasRatings = false): Promise<string> => {
       abort(this.options.signal)
       if (item.nodeType === 3) return escape(item.nodeValue ?? '')
       if (item.nodeType !== 1) return ''
@@ -372,9 +392,10 @@ class Converter {
         }
         return this.asset(node ?? {type: 'html'}, 'image', src, alt, attr('title'))
       }
-      if (snapshot && tag === 'li') removeSnapshotBullet(item)
+      if (snapshot && tag === 'li') removeSnapshotBullet(item, hasRatings)
+      const ratings = snapshot && tag === 'ul' && hasRatingMarkers(item)
       const parts: string[] = []
-      for (let i = 0; i < item.childNodes.length; i++) {const child = item.childNodes.item(i); if (child) parts.push(await visit(child))}
+      for (let i = 0; i < item.childNodes.length; i++) {const child = item.childNodes.item(i); if (child) parts.push(await visit(child, ratings))}
       const body = parts.join('')
       if (tag === 'a') return this.link(attr('href') ?? '', body, attr('title'), node)
       if (tag === 'b') tag = 'strong'
