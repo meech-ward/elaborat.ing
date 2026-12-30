@@ -159,6 +159,20 @@ const rotate = ([x, y]: Point, [cx, cy]: Point, angle: number): Point => [
   (x - cx) * Math.sin(angle) + (y - cy) * Math.cos(angle) + cy,
 ]
 
+/** A bound label follows the middle vertex or middle segment of its arrow.
+ * Excalidraw can leave the text's stored coordinates behind when a box moves. */
+function arrowCenter(arrow: Element): Point | null {
+  const pts = points(arrow)
+  if (pts.length < 2) return null
+  const i = Math.floor(pts.length / 2)
+  const a = pts[i]
+  const b = pts[pts.length % 2 ? i : i - 1]
+  const xs = pts.map(p => p[0]), ys = pts.map(p => p[1])
+  const center: Point = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2]
+  const [x, y] = rotate([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], center, num(arrow.angle))
+  return [num(arrow.x) + x, num(arrow.y) + y]
+}
+
 /** The arrowhead's tip and the point it points from, as Excalidraw finds them on the drawn curve. */
 function arrowAxis(body: Drawable, pts: Point[], position: 'start' | 'end'): [Point, Point] {
   const ops = body.sets.find((set: OpSet) => set.type === 'path')?.ops ?? []
@@ -380,11 +394,15 @@ function svgAround(parts: string, [minX, minY, maxX, maxY]: Box): string {
 export function drawingSvg(elements: Element[], maxChars = MAX_SVG_CHARS, { diagram = false, images = {} }: { diagram?: boolean; images?:Record<string,RasterImage> } = {}): DrawingSvg {
   if (elements.length > MAX_ELEMENTS) return { problem: 'too_big' }
   const types = new Map(elements.map((element) => [element.id, element.type]))
+  const centers = new Map(elements.filter(element => element.type === 'arrow' && typeof element.id === 'string')
+    .map(arrow => [arrow.id, arrowCenter(arrow)]))
   const parts: string[] = []
   const bounds: Box = [Infinity, Infinity, -Infinity, -Infinity]
   let size = 0
   for (const element of elements) {
-    const drawn = drawElement(element, types, diagram, images)
+    const center = element.type === 'text' && centers.get(element.containerId)
+    const placed = center ? { ...element, x: center[0] - num(element.width) / 2, y: center[1] - num(element.height) / 2 } : element
+    const drawn = drawElement(placed, types, diagram, images)
     if (!drawn) continue
     bounds[0] = Math.min(bounds[0], drawn.box[0])
     bounds[1] = Math.min(bounds[1], drawn.box[1])

@@ -151,3 +151,17 @@ Deno.test('a diagram container outlines its contents without covering them', () 
   assertStringIncludes(result.svg, 'translate(20 40)"><path ')
   assertStringIncludes(result.svg, 'fill="none"')
 })
+
+Deno.test("the label follows the current arrow even when saved first at its old position", () => {
+  const label = { ...base, id: 'word', type: 'text', x: -500, y: -500, width: 40, height: 20, text: 'yes', containerId: 'path' }
+  const arrow = { ...base, id: 'path', type: 'arrow', x: 100, y: 30 }
+  for (const [points, position] of [
+    [[[0, 0], [200, 600]], '180 320'],
+    [[[0, 0], [0, 300], [50, 300]], '80 320'],
+    [[[0, 0], [0, 250], [60, 250], [60, 270]], '110 270'],
+  ] as const) {
+    const svg = svgOf({ elements: [label, { ...arrow, points }] })
+    assertStringIncludes(svg, `translate(${position})"><rect class="label-bg"`)
+    assertFalse(svg.includes('-500'))
+  }
+})
