@@ -9,6 +9,19 @@ test.use({ serviceWorkers: 'allow', viewport: { width: 1280, height: 900 } })
 const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="80"><rect width="200" height="80" fill="#36c"/></svg>'
 const following = 'Paragraph after the drawing.'
 
+test('a drawing loaded during an incomplete source edit appears when the note renders', async ({ page, appErrors }) => {
+  appErrors.expect('Unexpected end of file in attribute name')
+  await openHarness(page)
+  const note = `<Drawing src="sketch.excalidraw" />\n\n${following}\n\n`
+  await load(page, note, 'mdx', following)
+  await page.evaluate(text => window.renderedHarness.edit(text), note + '<Callout tone')
+  await expect.poll(() => page.evaluate(() => window.renderedHarness.state().error)).toContain('Unexpected end of file in attribute name')
+  await page.evaluate(svg => window.renderedHarness.setResources({ 'sketch.excalidraw': svg }), svg)
+  await page.evaluate(text => window.renderedHarness.edit(text), note + '<Callout tone="info">Finished</Callout>\n')
+  await expect(frameOf(page).getByText('Finished')).toBeVisible()
+  await expect(frameOf(page).locator('[data-resource-pixels="sketch.excalidraw"]')).toBeVisible()
+})
+
 for (const [name, embed, format] of [
   ['single-line JSX', '<Drawing src="sketch.excalidraw" />', 'mdx'],
   ['multi-line JSX', '<Drawing\n  src="sketch.excalidraw"\n/>', 'mdx'],

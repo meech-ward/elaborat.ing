@@ -551,7 +551,7 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
       editor.onMouseUp((event) => {
         const comments = live.current.comments;
         const position = event.target.position;
-        if (!comments || !position || event.target.type !== monaco.editor.MouseTargetType.CONTENT_TEXT) return;
+        if (!event.event.leftButton || !comments || !position || event.target.type !== monaco.editor.MouseTargetType.CONTENT_TEXT) return;
         if (!editor.getSelection()?.isEmpty()) return;
         const hit = marked
           .filter(({ decoration, mark }) => mark.id !== DRAFT_MARK && model.getDecorationRange(decoration)?.containsPosition(position))
@@ -1051,8 +1051,9 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
   const commentsOffline = props.comments?.offline ?? false;
   const commentsAttaching = props.comments?.attaching ?? false;
   useEffect(() => {
+    // Replacing even identical text clears Monaco's decorations.
     commentMarksRef.current?.(commentMarks ?? [], commentSource ?? "");
-  }, [canComment, commentsOffline, commentsAttaching, commentMarks, commentSource]);
+  }, [canComment, commentsOffline, commentsAttaching, commentMarks, commentSource, documentId]);
 
   // The component stays mounted in rendered mode (history preserved);
   // relayout when it becomes visible again.
@@ -1084,7 +1085,7 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
               style={{ top: marker.top }}
               onClick={() => {
                 // A line with more than one thread opens the next each time.
-                const current = marker.ids.findIndex((id) => id === props.comments?.marks.find((mark) => mark.active)?.id);
+                const current = marker.ids.findIndex((id) => id === props.comments?.marks.find((mark) => mark.active && mark.id !== DRAFT_MARK)?.id);
                 props.comments?.onOpen(marker.ids[(current + 1) % marker.ids.length], true);
               }}
             />

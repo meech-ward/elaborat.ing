@@ -78,7 +78,7 @@ import { pasteClip, rememberCode } from "./paste";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Banner, BannerAction, CommentActionButton, CommentMarker, LoadingLine, isApplePlatform, type Shortcut } from "@/features/design-system";
 import type { CommentMark, NoteCommentRequest } from "@/features/comments";
-import { fluidRangeForSource, sourceRangeForFluid } from "./commentMarks";
+import { fluidRangeForSource, headingCaret, sectionCaret, sourceRangeForFluid } from "./commentMarks";
 import {
   blockBoundariesFor,
   checkChildMessage,
@@ -1392,9 +1392,11 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   // Resources follow the render (and every repost): the child keeps the
   // latest pixels for the current session/revision. The parent passes a
   // stable table identity (state, not a fresh literal per render), so this
-  // posts only when the pixels actually change.
+  // posts when the pixels change or a new projection can receive them.
+  // Typing updates the revision but keeps the current projection's epoch.
+  const resourceEpoch = exposed?.provisional ? undefined : exposed?.epoch;
   useEffect(() => {
-    if (!renderingNeeded || !hasExposed || !resources || !authority.current) return;
+    if (!renderingNeeded || !resources || !authority.current || authority.current.epoch !== resourceEpoch) return;
     const port = portRef.current;
     if (!port) return;
     const message: ResourcesMessage = {
@@ -1407,7 +1409,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
       })),
     };
     port.postMessage(message);
-  }, [renderingNeeded, hasExposed, readyTick, session, resources]);
+  }, [renderingNeeded, resourceEpoch, readyTick, session, resources]);
 
   // The image keys the note references, as the parser reads them: only these
   // get pixels. They are kept by runtimeKey and path. Every image syntax (an
@@ -1633,8 +1635,14 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         const frame = frameRef.current;
         const port = portRef.current;
         const current = authority.current;
-        const range = current ? fluidRangeForSource(current, from, to) : null;
-        if (!frame || !port || !current || !range) return;
+        if (!frame || !port || !current) return;
+        let range = fluidRangeForSource(current, from, to);
+        if (!range) {
+          // A table or code fence is one object in the rendered document.
+          const block = current.mapping.nodes.find(item => item.node.isAtom && item.node.isBlock && item.from <= from && to <= item.to);
+          if (!block) return;
+          range = { from: block.pos, to: block.end };
+        }
         // The frame can take the keyboard only once the page gives it to the frame.
         if (focus) frame.focus();
         port.postMessage({ kind: "comment-reveal", session, revision: current.revision, from: range.from, to: range.to, focus });
@@ -1681,6 +1689,9 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     latest.current = handlerProps;
   });
   useEffect(() => {
+    // Two port messages can arrive before React paints the first action.
+    // Clear it on the next edit without scheduling a render on every key.
+    let commentOffered = false;
     const onMessage = (event: MessageEvent) => {
       const {
         document, exposed, componentEnvironment, allowedResourcePaths, availableResourcePaths, documentId, documentPath, externalFrame,
@@ -1981,7 +1992,11 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
       if (message.kind === "activity") {
         if (message.insertDialog !== undefined) setInsertingBlock(message.insertDialog);
         if (message.reading) onReading?.(message.reading);
-        else onActivity?.(message.press);
+        else {
+          // The isolated frame's key and pointer events cannot reach the page.
+          frameRef.current?.dispatchEvent(new Event("input", { bubbles: true }));
+          onActivity?.(message.press);
+        }
         return;
       }
       if (message.kind === "place") {
@@ -2044,8 +2059,11 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
             );
             return;
           }
-          const range = current ? sourceRangeForFluid(current, message.from, message.to) : null;
-          if (!current || !commenting || !range) return;
+          if (!current) return;
+          const range = message.from === message.to
+            ? headingCaret(current, message.from)
+            : sourceRangeForFluid(current, message.from, message.to);
+          if (!commenting || !range) return;
           commenting.onComment(
             message.from === message.to ? { kind: "section", offset: range.from } : { kind: "text", from: range.from, to: range.to },
             current.text,
@@ -2055,13 +2073,15 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         if (message.kind === "comment-selection") {
           const range = current && (commenting?.canComment || commenting?.offline) && message.range ? sourceRangeForFluid(current, message.range.from, message.range.to) : null;
           const place = range && range.from < range.to && frame && message.rect ? actionPlace(frame, message.rect, message.edge, "selection") : null;
+          if (place) commentOffered = true;
           setSelectionAction(current && range && place ? { ...place, request: { kind: "text", from: range.from, to: range.to }, source: current.text } : null);
           return;
         }
         window.clearTimeout(headingHold.current.timer);
-        const caret = current && (commenting?.canComment || commenting?.offline) && message.pos !== null ? sourceRangeForFluid(current, message.pos, message.pos) : null;
+        const caret = current && (commenting?.canComment || commenting?.offline) && message.pos !== null ? sectionCaret(current, message.pos) : null;
         const place = caret && frame && message.rect ? actionPlace(frame, message.rect, message.edge, "heading") : null;
         if (current && caret && place) {
+          commentOffered = true;
           setHeadingAction({ ...place, request: { kind: "section", offset: caret.from }, source: current.text });
         } else leaveHeading();
         return;
@@ -2071,6 +2091,12 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         return;
       }
       if (message.kind === "fluid-pending") {
+        if (message.pending && commentOffered) {
+          commentOffered = false;
+          headingHold.current.hovered = false;
+          setHeadingAction(null);
+          setSelectionAction(null);
+        }
         onPendingChange?.(message.pending);
         return;
       }
@@ -2763,6 +2789,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
             headingHold.current.timer = window.setTimeout(() => setHeadingAction(null), HEADING_HOLD);
           }}
           onClick={() => {
+            headingHold.current.hovered = false;
             setHeadingAction(null);
             comments.onComment(headingAction.request, headingAction.source);
           }}

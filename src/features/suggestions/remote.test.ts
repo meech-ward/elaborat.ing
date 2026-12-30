@@ -105,6 +105,22 @@ function backend() {
 }
 
 describe("shared review transport", () => {
+  test("a review arriving during ordinary editing waits for the local draft", async () => {
+    const { remote } = backend();
+    let dirty = false;
+    const session = new LocalReviewSession("project", fileId, path, "mdx", remote(), () => dirty);
+    await session.refresh();
+    await remote().save({ base, suggestions: bundle().suggestions, provenance: bundle().provenance }, null, crypto.randomUUID());
+    const loading = session.refresh();
+    dirty = true;
+    await loading;
+    expect(session.snapshot().document).toBeNull();
+    dirty = false;
+    await session.refresh();
+    expect(session.snapshot().document?.text).toBe("A middle Z");
+  });
+
+
   test("targets real server identities and validates source/provenance on reads", async () => {
     const { state, remote } = backend();
     const transport = remote();

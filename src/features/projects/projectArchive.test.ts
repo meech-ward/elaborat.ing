@@ -137,6 +137,24 @@ describe("importing a .zip or a folder", () => {
     ])
   })
 
+  test("reports NUL-padded text by name without putting it in the same save as the other files", async () => {
+    const plan = await planned("Logs", [
+      { kind: "file", path: "padded.txt", size: 4 },
+      { kind: "file", path: "notes.md", size: 4 },
+    ], { "padded.txt": encode("a\0b\0"), "notes.md": encode("safe") })
+    expect(plan.saves).toEqual([[{ path: "notes.md", content: "safe" }]])
+    expect(plan.skipped).toEqual([{ path: "padded.txt", reason: "The file contains null characters and cannot be synced." }])
+  })
+
+  test("a skipped binary file does not reserve the path of a valid folder", async () => {
+    const plan = await planned("Nested", [
+      { kind: "file", path: "docs", size: 1 },
+      { kind: "file", path: "docs/note.md", size: 2 },
+    ], { docs: encode("\0"), "docs/note.md": encode("hi") })
+    expect(plan.saves.flat()).toEqual([{ path: "docs/note.md", content: "hi" }])
+    expect(plan.skipped.map((file) => file.path)).toEqual(["docs"])
+  })
+
   test("a file that says it is small but unpacks larger is still refused", async () => {
     const plan = await planned("Lying", [{ kind: "file", path: "a.md", size: 10 }], { "a.md": new Uint8Array(2 * MiB + 1).fill(97) })
     expect(plan.skipped).toEqual([{ path: "a.md", reason: "The file is larger than 2 MiB." }])

@@ -122,6 +122,49 @@ test("a guarded write also detects a changed server identity with the same local
   expect(await store.fileIdentity("a.md")).toBe(identity)
 })
 
+test("importing one file cannot claim another drawing, even when it is only a draft", async () => {
+  const { store } = await setup()
+  const workspace = projectWorkspace(store, { afterSave: () => {}, subscribeSync: () => () => {} })
+  await store.persistDrafts([{ path: "art/Flow.excalidraw", content: "sketch", baseRevision: null }])
+  const create = (path: string) => workspace.write(path, { content: "a -> b", expectedRevision: null })
+  await expect(create("art/flow.d2")).rejects.toThrow("already uses this name")
+  expect((await store.read("art/Flow.excalidraw")).content).toBe("sketch")
+  await create("plan.d2")
+  await expect(create("plan.excalidraw")).rejects.toThrow("already uses this name")
+  await workspace.save([
+    { kind: "write", path: "plan.excalidraw", content: "generated", expectedRevision: null },
+    { kind: "write", path: "plan.d2.json", content: "layout", expectedRevision: null },
+  ])
+  expect((await workspace.read("plan.excalidraw")).content).toBe("generated")
+})
+
+test("a duplicate checks the whole destination again in the write transaction", async () => {
+  const { store } = await setup()
+  const workspace = projectWorkspace(store, { afterSave: () => {}, subscribeSync: () => () => {} })
+  await store.write("flow copy.d2", "from another tab", null)
+  await store.write("map.excalidraw/notes.md", "notes", null)
+  await expect(workspace.write("Flow copy.D2", { content: "test", expectedRevision: null })).rejects.toThrow("already uses")
+  await expect(workspace.write("map.d2", { content: "test", expectedRevision: null })).rejects.toThrow("already uses")
+  await expect(workspace.save([
+    { kind: "write", path: "flow copy.excalidraw", content: "copy", expectedRevision: null, reserveCompanions: true },
+  ])).rejects.toThrow("already uses")
+  expect((await store.read("flow copy.d2")).content).toBe("from another tab")
+})
+
+test("a new drawing cannot replace a recovery draft created after the destination was chosen", async () => {
+  const { store } = await setup()
+  const workspace = projectWorkspace(store, { afterSave: () => {}, subscribeSync: () => () => {} })
+  const path = "map copy.excalidraw"
+  await store.persistDrafts([{ path, content: "recovered", baseRevision: null }])
+  await expect(workspace.save([
+    { kind: "write", path, content: "duplicate", expectedRevision: null, reserveCompanions: true },
+  ])).rejects.toThrow("already uses")
+  await expect(workspace.write(path, { content: "import", expectedRevision: null })).rejects.toThrow("already uses")
+  expect((await store.read(path)).content).toBe("recovered")
+  await workspace.write(path, { content: "recovered", expectedRevision: null })
+  expect((await store.read(path)).savedContent).toBe("recovered")
+})
+
 test("the workbench adapter forwards stable identity checks without weakening ordinary writes", async () => {
   const { store } = await setup()
   let saves = 0

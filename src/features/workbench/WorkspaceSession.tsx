@@ -317,16 +317,19 @@ export function WorkspaceSession({
     }
     setLocalReview(current => {
       if (current?.scope === client.persistenceKey && current.path === initial.path && current.fileKey === localFileId && current.snapshot().review) return current;
-      return new sessionModule.LocalReviewSession(client.persistenceKey, localFileId, initial.path, formatForFilename(initial.path), remote);
+      return new sessionModule.LocalReviewSession(client.persistenceKey, localFileId, initial.path, formatForFilename(initial.path), remote,
+        () => store.snapshot().dirty || renderedPendingRef.current);
     });
-  }, [supportsReview, sessionModule, remoteModule, client, initial.path, localFileId, reviewServerId, reviewServerVersion, isLive]);
+  }, [supportsReview, sessionModule, remoteModule, client, initial.path, localFileId, reviewServerId, reviewServerVersion, isLive, store]);
   useEffect(() => () => ordinaryReview?.dispose(), [ordinaryReview]);
+  const deferSharedReview = Boolean(client.sharedReviews && snapshot.dirty && !review);
   useEffect(() => {
     if (!active || !loadedReview || kindForPath(initial.path) !== "note") return;
     if (!client.sharedReviews) {
       if (!projectReadOnly) void loadedReview.restore();
       return;
     }
+    if (deferSharedReview) return;
     // A review read belongs to the visible note. WebKit can refuse a new
     // cross-origin fetch after navigation begins, even while auth is resolving.
     let reads = new AbortController();
@@ -371,7 +374,7 @@ export function WorkspaceSession({
       window.removeEventListener("online", reload);
       window.removeEventListener("focus", resume);
     };
-  }, [active, client, initial.path, loadedReview, projectReadOnly]);
+  }, [active, client, initial.path, loadedReview, projectReadOnly, deferSharedReview]);
   // Split is desktop only: at compact widths a stored Split shows Rendered.
   const compact = useCompactWorkbench();
   const [mode, setMode] = useState<Mode>(() => {
@@ -398,6 +401,7 @@ export function WorkspaceSession({
   // view switch, Save, Export, Format) and it shows at once (lib/settledError.ts).
   const { typing, typed, settle } = useTyping();
   const [patchError, setPatchError] = useState<string | null>(null);
+  const [commentProblem, setCommentProblem] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [draftFailure, setDraftFailure] = useState<string | null>(null);
   /** What a live note says above its text until it is put away. */
@@ -999,6 +1003,7 @@ export function WorkspaceSession({
     setRenderError(null);
     setSourceError(null);
     setPatchError(null);
+    setCommentProblem(null);
     setNotice(null);
     setReviewTransferError(null);
   }, []);
@@ -1336,6 +1341,7 @@ export function WorkspaceSession({
     if (proposal && liveReview) {
       const place = liveReview.inNote(request.kind === "text" ? request : { from: request.offset, to: request.offset }, source);
       if (!place) {
+        setCommentProblem(null);
         setFact("Some of this text is only a suggestion, so a comment cannot stay with it yet. Select words that are in the note, or comment once the suggestion is accepted.");
         return;
       }
@@ -1343,8 +1349,8 @@ export function WorkspaceSession({
       asked = request.kind === "text" ? { ...request, from: place.from, to: place.to } : { ...request, offset: place.from };
     }
     const problem = comment(asked, text);
-    if (problem) setNotice(problem);
-    else if (liveShown?.draft && asked.kind === "text") {
+    setCommentProblem(problem);
+    if (!problem && liveShown?.draft && asked.kind === "text") {
       const words = text.slice(asked.from, asked.to).trim();
       void client.read(initial.path).then(({ savedContent }) => {
         if (!savedContent?.includes(words)) setFact(QUOTED);
@@ -2358,6 +2364,15 @@ export function WorkspaceSession({
       {inSource && isNote && shownSourceError && !shownRenderError && (
         <Banner tone="danger" className="mt-2">
           Source check: {shownSourceError} Source is unchanged and remains editable.
+        </Banner>
+      )}
+      {commentProblem && (
+        <Banner
+          role="alert"
+          className="mt-2"
+          action={<BannerAction onClick={() => setCommentProblem(null)}>Dismiss</BannerAction>}
+        >
+          {commentProblem}
         </Banner>
       )}
       {patchError && (

@@ -65,6 +65,7 @@ export class LocalReviewSession {
     readonly path: string,
     private format: DocumentFormat,
     private persistence: Persistence | SharedReviewPersistence = { load: loadReviewDraft, save: saveReviewDraft },
+    private readonly editingNote: () => boolean = () => false,
   ) {
     this.buffer = createDocumentStore("", format);
     this.ready = this.remote === null;
@@ -168,7 +169,7 @@ export class LocalReviewSession {
         if (!same) throw new Error("The shared review changed while you were editing. Export your review before reloading the shared version.");
         return;
       }
-      if (!same || !this.ready) await this.installShared(record, generation);
+      if ((!same || !this.ready) && !await this.installShared(record, generation)) return;
       this.ready = true;
       this.error = null;
     } catch (error) {
@@ -212,11 +213,14 @@ export class LocalReviewSession {
     }
   }
 
-  private async installShared(record: SharedReviewRecord | null, expectedGeneration?: number): Promise<void> {
+  private async installShared(record: SharedReviewRecord | null, expectedGeneration?: number): Promise<boolean> {
     const review = record?.status === "open" ? record.payload : null;
     const baseRevision = review ? await contentToken(review.base) : null;
     if (expectedGeneration !== undefined && this.generation !== expectedGeneration)
       throw new Error("The shared review changed while you were editing. Export your review before reloading the shared version.");
+    // A newly arrived review must not replace an ordinary draft or a
+    // pending rendered edit. Recheck after both the read and the digest.
+    if (expectedGeneration !== undefined && review && !this.review && this.editingNote()) return false;
     this.sharedRecord = record?.status === "open" ? record : null;
     this.completedReview = record?.status === "closed" ? record : null;
     this.review = review;
@@ -230,6 +234,7 @@ export class LocalReviewSession {
     this.keepTimer = null;
     this.keptGeneration = ++this.generation;
     this.ready = true;
+    return true;
   }
 
   private resumeRefresh(): void {

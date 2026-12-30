@@ -2,7 +2,7 @@ import { unzipSync, Zip, ZipDeflate, ZipPassThrough } from "fflate"
 import { MAX_ENTRIES, MAX_FILE_BYTES, MAX_PROJECT_BYTES, projectPathProblem } from "@/features/project-storage/model"
 import { MAX_IMAGE_BYTES, isImagePath } from "@/features/images/types"
 import { inspectImage } from "@/features/images/format"
-import { planImport, type ImportPlan, type ImportedFile } from "./prototypeImport"
+import { importTextProblem, planImport, type ImportPlan, type ImportedFile } from "./prototypeImport"
 
 /**
  * A project as a .zip and back: the files in their folders, each exactly as
@@ -274,6 +274,11 @@ export async function planArchive(
         else content = decoder.decode(data)
       } catch (error) {
         skip(path, image && error instanceof Error ? error.message : "The file is not UTF-8 text or a supported image.")
+        continue
+      }
+      const problem = importTextProblem(content)
+      if (problem) {
+        skip(path, problem)
         continue
       }
       const file = ancestors(path).find((ancestor) => keptPaths.has(ancestor))

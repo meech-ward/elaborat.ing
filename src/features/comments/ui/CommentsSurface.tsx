@@ -143,8 +143,19 @@ export function CommentsSurface({ compact, className }: { compact: boolean; clas
       change(!wasOpen)
       if (wasOpen && inside) document.querySelector<HTMLElement>(TOGGLE)?.focus()
     }
+    // Typing or clicking in the same editor need not change activeElement.
+    const cancelFocus = () => { focusFrom.current = null }
+    window.addEventListener("keydown", cancelFocus, true)
+    window.addEventListener("pointerdown", cancelFocus, true)
+    window.addEventListener("input", cancelFocus, true)
     window.addEventListener("keydown", onKey)
-    return () => window.removeEventListener("keydown", onKey)
+    return () => {
+      window.removeEventListener("keydown", onKey)
+      window.removeEventListener("input", cancelFocus, true)
+      window.removeEventListener("pointerdown", cancelFocus, true)
+      window.removeEventListener("keydown", cancelFocus, true)
+      cancelFocus()
+    }
   }, [])
   // The panel takes the keyboard once it has shown, after its chunk if the
   // key came first, unless the person has moved focus on by then.
@@ -155,8 +166,9 @@ export function CommentsSurface({ compact, className }: { compact: boolean; clas
     }
     const request = focusFrom.current
     if (!module || !request) return
-    focusFrom.current = null
     afterRender(() => {
+      if (focusFrom.current !== request) return
+      focusFrom.current = null
       if (document.activeElement === request.from || document.activeElement === document.body) document.querySelector<HTMLElement>(SURFACE)?.focus()
     })
   }, [open, module])

@@ -138,7 +138,10 @@ export function projectWorkspace(
     readConflict: (path) => store.conflictCopies(path),
     fileIdentity: (path) => store.fileIdentity(path),
     async write(path, { content, expectedRevision, expectedIdentity }) {
-      const saved = await store.write(path, content, expectedRevision, expectedIdentity)
+      const [saved] = await store.save([{
+        kind: "write", path, content, expectedRevision, reserveCompanions: expectedRevision === null,
+        ...(expectedIdentity === undefined ? {} : { expectedIdentity }),
+      }])
       afterSave()
       return saved
     },
