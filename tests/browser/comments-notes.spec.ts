@@ -624,3 +624,13 @@ test("a draft on another line cannot interrupt cycling a marker", async ({ page 
   await expect.poll(() => active.textContent()).not.toBe(first)
   await expect(draft).toHaveValue("Keep my draft")
 })
+
+test("a secondary press on commented source leaves its thread closed", async ({ page }) => {
+  await seeded(page, { view: "Source" })
+  const highlight = sourceLines(page).locator(".comment-highlight").first()
+  await highlight.click({ button: "middle" })
+  await page.waitForTimeout(250)
+  await expect(panel(page)).toBeHidden()
+  await highlight.click()
+  await expect(panel(page)).toBeVisible()
+})

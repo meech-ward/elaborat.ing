@@ -443,7 +443,7 @@ export function MonacoSourceEditor(props: MonacoSourceEditorProps) {
       editor.onMouseUp((event) => {
         const comments = live.current.comments;
         const position = event.target.position;
-        if (!comments || !position || event.target.type !== monaco.editor.MouseTargetType.CONTENT_TEXT) return;
+        if (!event.event.leftButton || !comments || !position || event.target.type !== monaco.editor.MouseTargetType.CONTENT_TEXT) return;
         if (!editor.getSelection()?.isEmpty()) return;
         const hit = marked
           .filter(({ decoration, mark }) => mark.id !== DRAFT_MARK && model.getDecorationRange(decoration)?.containsPosition(position))
