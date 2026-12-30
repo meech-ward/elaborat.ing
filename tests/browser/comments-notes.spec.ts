@@ -667,3 +667,13 @@ test("showing a code or table thread reveals the enclosing block", async ({ page
     await expect(page.locator(FRAME)).toBeFocused()
   }
 })
+
+test("a commented link still offers its link actions on a narrow screen", async ({ page }) => {
+  await seeded(page, { view: "Rendered", note: NOTE.replace("where agents help", "[where agents help](https://example.com)"), quotes: ["where agents help"] })
+  await page.setViewportSize({ width: 390, height: 844 })
+  const link = frameOf(page).getByRole("link", { name: "where agents help" })
+  await expect(frameOf(page).locator(".comment-highlight")).toHaveText("where agents help")
+  await link.click()
+  await expect(frameOf(page).getByRole("button", { name: "Edit link" })).toBeVisible()
+  await expect(page.getByRole("dialog", { name: "Comments" })).toBeHidden()
+})

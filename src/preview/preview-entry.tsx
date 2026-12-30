@@ -2011,7 +2011,7 @@ function openLink(href: string): void {
 }
 // Commented text opens its thread when clicked (not when a selection ends on it).
 document.addEventListener("click", (event) => {
-  if (!activeSession || !commentMarks || !(event.target instanceof Element)) return;
+  if (event.defaultPrevented || !activeSession || !commentMarks || !(event.target instanceof Element)) return;
   if (!document.getSelection()?.isCollapsed) return;
   const marked = event.target.closest("[data-comment-thread]");
   const id = marked && inNoteText(marked) ? marked.getAttribute("data-comment-thread") : null;
