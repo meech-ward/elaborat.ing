@@ -64,8 +64,11 @@ export function placeSuggestions(base: string, suggestions: readonly Suggestion[
   for (const item of displaced) {
     const { before, after, ...rest } = item,
       at = once(next, before + item.expected + after)
-    if (at < 0 || before.length + after.length < 8) left.push(item)
-    else move(rest as Suggestion, at + before.length)
+    // An empty side of the context means the suggestion touched that
+    // end of the note. A match inside a longer word is not its old place.
+    const from = at + before.length
+    if (at < 0 || before.length + after.length < 8 || (!before && from !== 0) || (!after && from + item.expected.length !== next.length)) left.push(item)
+    else move(rest as Suggestion, from)
   }
   placed.sort((a, b) => a.from - b.from || a.to - b.to)
   // A review keeps at least one character between suggestions, so each stays its own decision.

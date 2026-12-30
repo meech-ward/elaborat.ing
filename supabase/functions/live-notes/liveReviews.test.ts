@@ -11,8 +11,8 @@ import { isDecision, liveDecision } from '../_shared/liveReviews.ts'
 // people are in src/features/suggestions/liveSession.test.ts.
 
 const NOTE = '# Plan\n\nThe first paragraph.\n\nThe second paragraph.\n'
-function world() {
-  const db = new FakeLiveNotes(NOTE)
+function world(note = NOTE) {
+  const db = new FakeLiveNotes(note)
   let now = Date.UTC(2026, 0, 5, 12)
   db.now = () => now
   db.roles.set('ada', 'owner').set('bob', 'editor').set('cat', 'commenter').set('eve', 'viewer')
@@ -40,9 +40,9 @@ function world() {
   }
   /** A commenter's suggestion, stored on the saved note. */
   const suggest = async (expected: string, insert: string) => {
-    const from = NOTE.indexOf(expected)
+    const from = note.indexOf(expected)
     const suggestion = { id: crypto.randomUUID(), from, to: from + expected.length, expected, insert }
-    const payload = { base: NOTE, suggestions: [suggestion] }
+    const payload = { base: note, suggestions: [suggestion] }
     await db.deps('cat').rpc('save_note_review', {
       ...keys,
       review_id: crypto.randomUUID(),
@@ -225,4 +225,22 @@ Deno.test('only decisions are answered by the decision module', async () => {
   for (const body of [null, 'restore', {}, { action: 'edit' }, { action: ['restore'] }]) assert(!isDecision(body))
   await refused(world().decide('bob', { action: 'restore' }), 'invalid')
   assert(liveFailure({ code: 'PT409', details: 'live_review' }) instanceof LiveError)
+})
+
+Deno.test('rebasing twice cannot place a displaced suggestion inside a longer word at either edge', async () => {
+  for (const [note, word, next] of [
+    ['Meet at the plan', 'plan', 'plans'],
+    ['cat sat on the mat', 'cat', 'bobcat'],
+  ]) {
+    const w = world(note)
+    const accept = await w.suggest(word, 'replacement')
+    await w.type('ada', word, next)
+    const { review } = await w.move('bob')
+    assertEquals(review.displaced.length, 1)
+    await refused(w.decide('bob', { ...accept, review_version: review.version }), 'passage')
+    assertEquals(w.text(), note.replace(word, next))
+    await w.type('ada', next, word)
+    await w.decide('bob', { ...accept, review_version: review.version })
+    assertEquals(w.text(), note.replace(word, 'replacement'))
+  }
 })
