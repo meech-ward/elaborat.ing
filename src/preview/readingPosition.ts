@@ -56,6 +56,11 @@ export function mapReadingAnchor(anchor: ReadingAnchor, doc: PMNode): number {
       if (at !== position && candidate.eq(node)) repeated = true;
       return !repeated && !candidate.isLeaf;
     });
+    // When both edges of the edited block still map to one block, its
+    // neighbours cannot distinguish it from a different, unchanged copy.
+    const start = map(position), end = map(position + node.nodeSize);
+    const target = repeated && start < end ? doc.nodeAt(start) : null;
+    const mappedBlock = target?.type === node.type && start + target.nodeSize === end;
     doc.descendants((candidate, at, parent, index) => {
       if (candidate.eq(node)) {
         const next = at + anchor.position - position;
@@ -68,7 +73,7 @@ export function mapReadingAnchor(anchor: ReadingAnchor, doc: PMNode): number {
           Number(Boolean(after && parent?.maybeChild(index + 1)?.eq(after)));
         // A paragraph alone in a list item has no siblings of its own.
         // Its neighbouring items can still identify which copy survived.
-        if (repeated && !before && !after && parent?.childCount === 1) {
+        if (repeated && !mappedBlock && !before && !after && parent?.childCount === 1) {
           const from = anchor.doc.resolve(position), to = doc.resolve(at);
           if (from.depth && to.depth && from.parent.type === to.parent.type) {
             for (const side of [-1, 1]) {

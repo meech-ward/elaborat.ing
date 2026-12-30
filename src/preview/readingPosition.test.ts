@@ -147,3 +147,15 @@ test('repeated paragraphs use the neighbouring list items when both ends of a no
   const at = positionOf(before, 'Pending') + 2;
   expect(mapReadingAnchor(readingAnchor(before, at), after)).toBe(positionOf(after, 'Pending') + 2);
 });
+
+test('typing on an edited list item never moves to an unchanged copy with the same neighbour', () => {
+  const list = (labels: string[]) => note(fluidSchema.node('bullet_list', null, labels.map(label =>
+    fluidSchema.node('list_item', null, paragraph(label)))));
+  for (const rest of [['Pending request', 'Pending request'], ['Owner', 'Pending request', 'Owner']]) {
+    const before = list(['Pending request', ...rest]);
+    const after = list(['Approved request', ...rest]);
+    const start = positionOf(list(['Pending request']), 'request');
+    const moved = positionOf(after, 'Approved') + 'Approved '.length;
+    expect(mapRenderedSelection(before, after, { anchor: start, head: start + 7 })).toEqual({ anchor: moved, head: moved + 7 });
+  }
+});
