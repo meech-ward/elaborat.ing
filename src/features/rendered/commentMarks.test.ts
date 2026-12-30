@@ -17,6 +17,18 @@ describe("commented text between the source and the rendered note", () => {
     expect(fluidRangeForSource(projection, ...span("## "))).toBeNull();
   });
 
+  test("a quote excludes an adjacent link or emphasis at either boundary", async () => {
+    const note = "See **left** and [right](https://example.org) now.\n";
+    for (const format of ["md", "mdx"] as const) {
+      const projection = await projectFluidSource(note, format);
+      for (const words of ["See ", " and ", " now."]) {
+        const from = 1 + projection.doc.textContent.indexOf(words);
+        const range = sourceRangeForFluid(projection, from, from + words.length)!;
+        expect(note.slice(range.from, range.to)).toBe(words);
+      }
+    }
+  });
+
   test("a document selection maps back to the source it came from, and a caret to its offset", async () => {
     const projection = await projectFluidSource(NOTE, "md");
     // A selection from the start of bold words takes their opening `**` with them.

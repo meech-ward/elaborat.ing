@@ -47,6 +47,15 @@ export function sourceRangeForFluid(
   let end = -Infinity;
   let nearest = { distance: Infinity, offset: -1 };
   for (const leaf of projection.mapping.leaves) {
+    if (from < to) {
+      // The neighbouring leaf shares a caret position, but none of its
+      // words are selected. Keep paired marks only around selected words.
+      if (leaf.end <= from || leaf.pos >= to) continue;
+      for (const frame of leaf.frames) if (from <= frame.pos && frame.end <= to) {
+        start = Math.min(start, frame.from);
+        end = Math.max(end, frame.to);
+      }
+    }
     for (let index = 0; index < leaf.boundaries.length; index++) {
       const offset = leaf.boundaries[index];
       if (offset == null) continue;
