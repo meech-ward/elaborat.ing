@@ -2141,7 +2141,8 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         // A text of the note's own Markdown in an island, such as a table's
         // cell, that is one line of the note stays one: a line break written
         // into it would end its line, and the table's row with it.
-        if (!leaf.literal && !leaf.code && /[\r\n]/.test(message.value) && !/[\r\n]/.test(leaf.expected))
+        const inTable = exposed.instrumentation.tables.some(table => leaf.from >= table.from && leaf.to <= table.to);
+        if ((!leaf.literal || inTable) && !leaf.code && /[\r\n]/.test(message.value) && !/[\r\n]/.test(leaf.expected))
           throw new Error('Rejected a line break in text that is one line of the source.');
         const insert = message.shortcut && !leaf.code
           ? encodeInlineInput(message.value, document.format)

@@ -59,6 +59,7 @@ export type ComponentSlot = SourceRange & {
 
 export type Instrumentation = BlockMap & {
   leaves: TextLeaf[];
+  tables: SourceRange[];
   components: ComponentSlot[];
 };
 
@@ -243,6 +244,7 @@ function collectMdx(tree: unknown, source: string, catalog: readonly ComponentDe
   const elements: Array<MdxJsxElement & SourceRange> = [];
   const texts: Array<{ range: SourceRange; within?: ProseWithin; spaces?: string; afterMark?: boolean }> = [];
   const codes: TextLeaf[] = [];
+  const tables: SourceRange[] = [];
   const around = new Map<unknown, ProseWithin | undefined>();
 
   visit(tree as never, (node: unknown, _index: unknown, parent: unknown) => {
@@ -269,8 +271,11 @@ function collectMdx(tree: unknown, source: string, catalog: readonly ComponentDe
         texts.push({ range, within, spaces: spacesAfter(source, node, parent, range.to), afterMark: previous && FORMATTED.has(previous.type) });
       }
     }
-    if (typed.type === "table")
+    if (typed.type === "table") {
+      const range = offsets(typed);
+      if (range) tables.push(range);
       for (const { at } of openCells(source, typed)) texts.push({ range: { from: at, to: at }, within });
+    }
     if (typed.type === 'code' && typeof typed.value === 'string') {
       const range = offsets(typed);
       if (range) {
@@ -354,6 +359,7 @@ function collectMdx(tree: unknown, source: string, catalog: readonly ComponentDe
         .map(({ from, to, expected }) => ({ from, to, expected })),
     ],
     components,
+    tables,
     ...blockMap,
   };
 }
@@ -654,7 +660,10 @@ function markPlugin(
       slotByRange.set(`${slot.from}:${slot.to}`, slot.index);
     const insideUnsupported = (from: number, to: number): boolean =>
       unsupportedRanges.some((range) => from >= range.from && to <= range.to);
+    // Markdown table rows stay one line even in a multiline component.
+    let table: SourceRange | null = null;
     const isLiteral = (from: number, to: number): boolean =>
+      !(table && from >= table.from && to <= table.to) &&
       slots.some((slot) => slot.editableChildren && from >= slot.from && to <= slot.to);
     // Ranges already wrapped: `visit` descends into the replacement children,
     // so without this the new child text node would wrap itself forever.
@@ -678,16 +687,17 @@ function markPlugin(
         typed.children = [];
         return;
       }
-      if (typed.type === 'table')
+      if (typed.type === 'table') {
+        table = offsets(typed as Positioned);
         for (const { cell, at } of openCells(source, typed)) {
           if (insideUnsupported(at, at)) continue;
           cell.children = [...cell.children, { type: 'mdxJsxTextElement', name: 'SourceText', attributes: [
             { type: 'mdxJsxAttribute', name: 'from', value: expressionLiteral(String(at)) },
             { type: 'mdxJsxAttribute', name: 'to', value: expressionLiteral(String(at)) },
             { type: 'mdxJsxAttribute', name: 'expected', value: '' },
-            ...(isLiteral(at, at) ? [{ type: 'mdxJsxAttribute', name: 'literal', value: null }] : []),
           ], children: [] }];
         }
+      }
       if (typed["type"] === "text") {
         const value = typed["value"];
         if (typeof value !== "string" || value.trim() === "") return;
