@@ -534,3 +534,26 @@ test("a drawing followed before the canvas loads still paints the saved shapes",
   })).toBe(true)
   expect(saveCalls(fake)).toBe(saves)
 })
+
+test("a drawing in Split sketches each new shape after the source updates", async ({ page }) => {
+  const path = "notes/flow.excalidraw"
+  const { fake, id, app, html } = await followingPanel(page, { [path]: FLOW }, path)
+  await app.getByRole("button", { name: "Split", exact: true }).click()
+  const source = app.locator(".monaco-editor:visible .view-lines").first()
+  await expect(source).toContainText("client")
+  await expect(app.locator(".excalidraw canvas").first()).toBeVisible()
+  await html.evaluate(() => {
+    const ids = new Set<string>()
+    Object.assign(window, { ids })
+    new MutationObserver(() => {
+      for (const element of document.querySelectorAll<SVGElement>("[data-sketch] [data-sketch-id]")) ids.add(element.dataset.sketchId!)
+    }).observe(document.body, { childList: true, subtree: true })
+  })
+  const saves = saveCalls(fake)
+  await agentSaves(fake, id, path, drawing(shape("client", "a0", 0, "#e03131"), shape("store", "a1", 240, "#1971c2"),
+    shape("queue", "a2", 480, "#2f9e44"), shape("worker", "a3", 720, "#e03131")))
+  await expect(app.locator(".wb-native-view [aria-live]").first()).toContainText("4 elements", { timeout: 15_000 })
+  await expect.poll(() => html.evaluate(() => [...(window as unknown as { ids: Set<string> }).ids].sort())).toEqual(["queue", "worker"])
+  await expect(app.locator("[data-sketch]")).toHaveCount(0)
+  expect(saveCalls(fake)).toBe(saves)
+})
