@@ -86,6 +86,25 @@ test.describe("in a note", () => {
     }
   })
 
+  test("leaving the frame with a space at the end of a cell preserves its caret", async ({ page }) => {
+    await show(page, `Top\n\n${TABLE}\n\nEnd\n`)
+    await inCell(page, 0)
+    await page.keyboard.type(" word ")
+    await expect.poll(() => rows(page)).toEqual([["one word", "two"]])
+    await pause(page)
+    const cell = cells(page).first().locator("[contenteditable]").first()
+    await expect(cell).toBeFocused()
+    await page.evaluate(() => {
+      const button = document.createElement("button")
+      document.body.append(button)
+      button.focus()
+    })
+    await expect.poll(() => cell.evaluate(el => el.textContent?.replace(/\u00a0/g, " "))).toBe("one word ")
+    await cell.focus()
+    await page.keyboard.type("next")
+    await expect.poll(() => rows(page)).toEqual([["one word next", "two"]])
+  })
+
   test("Escape in a table's cell keeps what was typed and selects the table", async ({ page }) => {
     await show(page, `Top\n\n${TABLE}\n\nEnd\n`)
     await inCell(page, 0)

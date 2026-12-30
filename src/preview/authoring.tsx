@@ -269,6 +269,7 @@ function EditableText(props: {
 }): ReactNode {
   const ref = useRef<HTMLSpanElement>(null);
   const cell = !!props.leaf && !props.literal;
+  const leftFrame = useRef<{ start: number; end: number } | null>(null);
   /** A component's text, which the drafts send (sourceDrafts.ts). */
   const literal = props.leaf && props.literal ? { from: props.from, to: props.leaf.to, expected: props.leaf.expected } : null;
   const composing = useRef(false);
@@ -461,6 +462,13 @@ function EditableText(props: {
       aria-multiline="true"
       data-placeholder={props.block ? "Write a paragraph…" : props.literal ? 'Write text…' : undefined}
       spellCheck={false}
+      onFocus={event => {
+        const range = leftFrame.current;
+        if (!range) return;
+        leftFrame.current = null;
+        const element = event.currentTarget;
+        window.getSelection()?.setBaseAndExtent(...placeIn(element, range.start), ...placeIn(element, range.end));
+      }}
       onPointerDown={(event) => {
         // Firefox can place a selection in a sandboxed editable without
         // activating it. Focus first, then let the native pointer default
@@ -483,13 +491,30 @@ function EditableText(props: {
         // Replacing this island can blur the old DOM during the new render.
         // Its text was already captured and rebased before replacement.
         if (drawingSourceDrafts() || session !== context.session || revision !== context.revision) return;
+        // Losing window focus leaves the caret in this cell. Replacing
+        // its text node now would send the next character to the start.
+        if (cell && document.activeElement === event.currentTarget && !document.hasFocus()) return;
         // Spaces around a cell's words, and line breaks at the ends of a
         // component's text, are not in the note.
         const text = event.currentTarget.textContent ?? '';
         const kept = writtenText(event.currentTarget);
         if (kept !== text && (props.literal || kept === props.value)) {
-          event.currentTarget.textContent = kept;
-          steps.shows(kept);
+          const element = event.currentTarget;
+          const trim = () => {
+            element.textContent = kept;
+            steps.shows(kept);
+          };
+          if (!cell || event.relatedTarget) trim();
+          else {
+            // When focus crosses the frame boundary the blur event comes
+            // before the document reports that it lost focus.
+            const range = selectionOf(element);
+            setTimeout(() => {
+              if (!element.isConnected || element.textContent !== text || element === document.activeElement) return;
+              if (!document.hasFocus()) leftFrame.current = range;
+              else trim();
+            }, 0);
+          }
         }
         if (props.literal || cell) captureSourceDraft(event.currentTarget);
         if (props.literal) sendLiteral();
