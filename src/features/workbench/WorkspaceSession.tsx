@@ -248,8 +248,8 @@ export function WorkspaceSession({
   // Review data reads remain scoped to the active note below.
   const [reviewRequested, setReviewRequested] = useState(active && supportsReview);
   if (active && supportsReview && !reviewRequested) setReviewRequested(true);
-  const sessionCode = useModule(reviewSessions, reviewRequested && supportsReview);
-  const remoteCode = useModule(reviewRemotes, reviewRequested && supportsReview && Boolean(client.sharedReviews));
+  const sessionCode = useModule(reviewSessions, reviewRequested && supportsReview, active);
+  const remoteCode = useModule(reviewRemotes, reviewRequested && supportsReview && Boolean(client.sharedReviews), active);
   const sessionModule = sessionCode.module, remoteModule = remoteCode.module;
   const reviewLoadError = active && supportsReview && (sessionCode.error || (client.sharedReviews && remoteCode.error));
   useEffect(() => {

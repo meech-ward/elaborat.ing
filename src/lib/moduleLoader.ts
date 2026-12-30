@@ -132,13 +132,16 @@ async function loadPageAgain(wanted: AbortSignal) {
  * The loader's module once `wanted` (at once when it is already loaded), or
  * why it could not load and a way to try again.
  */
-export function useModule<T extends object>(loader: ModuleLoader<T>, wanted: boolean): { module: T | null; error: string | null; retry: () => void } {
+export function useModule<T extends object>(loader: ModuleLoader<T>, wanted: boolean, active = true): { module: T | null; error: string | null; retry: () => void } {
   const [state, setState] = useState<{ module: T | null; error: string | null; attempt: number; pressed: number | null }>(() => ({ module: loader.loaded(), error: null, attempt: 0, pressed: null }))
   const { module, attempt } = state
   /** Whether this attempt is one the person asked for with Try again. */
   const pressed = state.pressed === attempt
+  // Finish an in-flight download for a background tab, but after a failure
+  // let returning to it start a new attempt without reloading the page.
+  const load = wanted && (active || !state.error)
   useEffect(() => {
-    if (!wanted || module) return
+    if (!load || module) return
     /** Aborted once this attempt is no longer the one on screen. */
     const control = new AbortController()
     const again = () => setState((current) => ({ ...current, attempt: current.attempt + 1 }))
@@ -161,7 +164,7 @@ export function useModule<T extends object>(loader: ModuleLoader<T>, wanted: boo
       control.abort()
       onReturn.delete(again)
     }
-  }, [attempt, loader, module, pressed, wanted])
+  }, [attempt, loader, module, pressed, load])
   return {
     module,
     error: state.error,
