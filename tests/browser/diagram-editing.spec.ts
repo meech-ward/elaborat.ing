@@ -432,3 +432,33 @@ test("Save pressed again while the first save is being stored saves the code typ
   await release()
   await expect.poll(() => fake.server.content(id, "flow.d2")).toBe("a -> b\nfirstsecond")
 })
+
+test("reconnecting preserves the diagram regenerated and saved offline", async ({ page }) => {
+  const { fake, id } = await openProject(page, { "flow.d2": "a -> b\n" }, "flow.d2")
+  await compiled(page)
+  await expect.poll(() => fake.server.content(id, "flow.excalidraw")).toBeDefined()
+  fake.offline = true
+  await page.reload()
+  await compiled(page)
+  const first = await elementCount(page)
+  await page.getByRole("group", { name: "Diagram view" }).getByRole("button", { name: "Code", exact: true }).click()
+  const code = page.locator(".monaco-editor:visible .view-lines").first()
+  await code.click()
+  await page.keyboard.press("ControlOrMeta+End")
+  await page.keyboard.type("b -> c\n")
+  await menuAction(page, "Regenerate")
+  await expect.poll(() => elementCount(page), { timeout: 30_000 }).toBeGreaterThan(first)
+  const updated = await elementCount(page)
+  await code.click()
+  await page.keyboard.press("ControlOrMeta+s")
+  await expect(status(page)).toContainText("Saved flow.d2 and its generated files.")
+  const before = saves(fake).length
+  fake.offline = false
+  await page.evaluate(() => window.dispatchEvent(new Event("online")))
+  await expect.poll(() => fake.server.content(id, "flow.d2"), { timeout: 15_000 }).toBe("a -> b\nb -> c\n")
+  await expect(page.getByRole("status").filter({ hasText: "Synced" })).toBeVisible({ timeout: 15_000 })
+  await expect(code).toContainText("b -> c")
+  expect(await elementCount(page)).toBe(updated)
+  expect(JSON.parse(fake.server.content(id, "flow.excalidraw")!).elements).toHaveLength(updated)
+  expect(saves(fake).slice(before)).toHaveLength(1)
+})
