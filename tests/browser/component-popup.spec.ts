@@ -527,6 +527,21 @@ test.describe("in the app", () => {
     await saves('First.\n\n<Drawing src="art/sketch.excalidraw" />\n\nThen this.\n\nLast.\n')
   })
 
+  test("redo of a Note opens the line before the following paragraph", async ({ page }) => {
+    await open(page, "First.\n\nLast.\n")
+    await showView(page, "Split")
+    await newLine(page)
+    await page.keyboard.type("<Note")
+    await page.keyboard.press("Enter")
+    await expect.poll(() => blocks(page)).toEqual(["First.", "component", "", "Last."])
+    await page.keyboard.press("ControlOrMeta+z")
+    await expect.poll(() => blocks(page)).toEqual(["First.", "<Note", "Last."])
+    await page.keyboard.press("ControlOrMeta+Shift+z")
+    await expect.poll(() => blocks(page)).toEqual(["First.", "component", "", "Last."])
+    await page.keyboard.type("hello")
+    await expect.poll(() => blocks(page)).toEqual(["First.", "component", "hello", "Last."])
+  })
+
   test("undo goes on to the note as it was", async ({ page }) => {
     await open(page, "First.\n")
     await newLine(page)

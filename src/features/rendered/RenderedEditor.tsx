@@ -1855,7 +1855,8 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           pendingFocus.current = { revision: snapshot.revision + 1, offset: made.focus };
           const end = made.typed ?? made.patch.to;
           const typed = { anchor: end, head: end };
-          if (onPatch(snapshot.revision, [made.patch], { before: typed }) !== false) return;
+          const after = { anchor: made.focus, head: made.focus };
+          if (onPatch(snapshot.revision, [made.patch], { before: typed, after }) !== false) return;
           pendingFocus.current = null;
         }
         // Not made: the frame gets its document back, with the caret where it was.
