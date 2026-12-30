@@ -1975,6 +1975,10 @@ export function WorkspaceSession({
         // that switch must not turn the older file into a new shared edit.
         if (nowLive() || store.snapshot().docId !== identity) return;
         if (read.revision === null || read.savedContent === null) return;
+        // The list can lag behind a save or the switch out of live editing.
+        // Reading the version this draft is already based on is no reason
+        // to replace it. Only an explicit Reload can discard those edits.
+        if (read.revision === fileNow.current.baseRevision) return;
         const current = store.snapshot();
         const { file: next, adopt } = applyReload(fileNow.current, { revision: read.revision, content: read.savedContent }, current.dirty || renderedPendingRef.current);
         setOpenFile(next);
