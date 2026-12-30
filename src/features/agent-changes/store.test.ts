@@ -8,6 +8,7 @@ test("a shape comment opens its diagram only for the linked agent version of its
   const target = { path: "flow.d2", file: null, elements: {path: "flow.excalidraw", fileId, fileVersion: 9} }
   const remote: AgentChangesRemote = {
     list() { throw offline() },
+    count() { throw offline() },
     markSeen() { throw offline() },
     async contents(_project, id, version, previousOnly) {
       expect(previousOnly).toBe(true)
