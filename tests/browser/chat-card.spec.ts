@@ -592,6 +592,14 @@ const staleDiagram = {
   _meta: { "elaborat.ing/svg": { "flows/signup.d2": SVG } },
 }
 
+test("a saved canvas keeps its own colours in a dark card", async ({ page }) => {
+  const svg = SVG.replace("<rect ", '<rect class="canvas" ').replace('fill="none"', 'fill="#102030"')
+  const result = { ...staleDiagram, _meta: { "elaborat.ing/svg": { "flows/signup.d2": svg } } }
+  const card = await openHost(page, { tools: true, theme: "dark", result })
+  await expect(card.locator(".card-art svg .canvas")).toHaveAttribute("fill", "#102030")
+  await expect(card.locator(".card-art svg")).toHaveCSS("filter", "none")
+})
+
 test("a diagram shows on the dotted canvas in dark mode, with a banner when its source changed since it was drawn", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 800 })
   const card = await openHost(page, { tools: true, theme: "dark", result: staleDiagram })

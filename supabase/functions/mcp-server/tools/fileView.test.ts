@@ -1243,3 +1243,16 @@ Deno.test('preview_component shows a draft that is not saved, and refuses other 
   assert(notes.result.isError)
   assertEquals(notes.queries.length, 0)
 })
+
+Deno.test("show_file preserves a custom drawing canvas and leaves the default to the card", async () => {
+  const path = 'night.excalidraw'
+  const show = async (viewBackgroundColor: string) => {
+    const content = JSON.stringify({ ...JSON.parse(SCENE), appState: { viewBackgroundColor } })
+    const { result } = await showFile(path, [file(path, content)])
+    return (result._meta as Record<string, Record<string, string>>)[SVG_META_KEY][path]
+  }
+  assertStringIncludes(await show('#102030'), 'class="canvas"')
+  assertStringIncludes(await show('#102030'), 'fill="#102030"')
+  assert(!(await show('#FFF')).includes('class="canvas"'))
+  assert(!(await show('invalid" color')).includes('class="canvas"'))
+})

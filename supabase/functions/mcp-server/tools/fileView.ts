@@ -6,7 +6,8 @@ import { z } from 'npm:zod@4.4.3'
 import { noteSyntaxProblems, withSyntaxAdvice } from './noteSyntax.ts'
 import { COMPONENTS_META_KEY, componentEditors, componentSources, sharedWithUser } from './componentSources.ts'
 import { completeFile, DrawError } from './drawingCompletion.ts'
-import { drawingSvg, MAX_SVG_CHARS, parseDrawing, type RasterImage } from './drawingSvg.ts'
+import { parseDrawingScene } from '../../_shared/drawing.ts'
+import { drawingSvg, MAX_SVG_CHARS, type RasterImage } from './drawingSvg.ts'
 import { drawingRasters } from './drawingRaster.ts'
 import { FILE_VIEW_HTML } from './fileViewHtml.ts'
 import { IMAGES_META_KEY, imageReferences, imageViews } from './imageAssets.ts'
@@ -266,14 +267,14 @@ async function drawOne(path: string, files: Map<string, string>): Promise<{ stat
   if (content === undefined) return { status: 'not_drawn' }
   const stale = kind === 'diagram' && drawnFromOtherSource(path, files)
   if (content.length > MAX_SCENE_CHARS) return { status: stale ? 'stale' : 'too_big' }
-  let elements
+  let scene
   try {
-    elements = parseDrawing(content)
+    scene = parseDrawingScene(content)
   } catch {
     return { status: 'unreadable' }
   }
   const images=await drawingRasters(content)
-  const drawn = drawingSvg(elements, MAX_SVG_CHARS, { diagram: kind === 'diagram',images })
+  const drawn = drawingSvg(scene.elements, MAX_SVG_CHARS, { diagram: kind === 'diagram', images, background: scene.background })
   if (!('svg' in drawn)) return { status: stale ? 'stale' : drawn.problem }
   return { status: stale ? 'stale' : 'drawn', svg: drawn.svg, images }
 }

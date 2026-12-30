@@ -388,20 +388,22 @@ export function drawElement(element: Element, types: Map<unknown, unknown>, diag
 }
 
 /** The SVG around drawn parts that cover `box`, with a margin. */
-function svgAround(parts: string, [minX, minY, maxX, maxY]: Box): string {
+function svgAround(parts: string, [minX, minY, maxX, maxY]: Box, background?: string): string {
   const [vx, vy] = [minX - PADDING, minY - PADDING]
   const [vw, vh] = [maxX - minX + PADDING * 2, maxY - minY + PADDING * 2]
+  const paint = color(background)
+  const canvas = paint ? `<rect class="canvas" x="${fmt(vx)}" y="${fmt(vy)}" width="${fmt(vw)}" height="${fmt(vh)}" fill="${escapeAttr(paint)}"/>` : ''
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${fmt(vx)} ${fmt(vy)} ${fmt(vw)} ${fmt(vh)}" ` +
-    `width="${fmt(vw)}" height="${fmt(vh)}">${parts}</svg>`
+    `width="${fmt(vw)}" height="${fmt(vh)}">${canvas}${parts}</svg>`
   )
 }
 
 /**
- * The scene as one SVG on a transparent background, or why it is not drawn.
+ * The scene as one SVG on a transparent or saved background, or why it is not drawn.
  * A diagram's canvas (`diagram`) gets its generated shapes filled.
  */
-export function drawingSvg(elements: Element[], maxChars = MAX_SVG_CHARS, { diagram = false, images = {} }: { diagram?: boolean; images?:Record<string,RasterImage> } = {}): DrawingSvg {
+export function drawingSvg(elements: Element[], maxChars = MAX_SVG_CHARS, { diagram = false, images = {}, background }: { diagram?: boolean; background?: string; images?:Record<string,RasterImage> } = {}): DrawingSvg {
   if (elements.length > MAX_ELEMENTS) return { problem: 'too_big' }
   const types = new Map(elements.map((element) => [element.id, element.type]))
   const centers = new Map(elements.filter(element => element.type === 'arrow' && typeof element.id === 'string')
@@ -425,5 +427,5 @@ export function drawingSvg(elements: Element[], maxChars = MAX_SVG_CHARS, { diag
     else parts.push(drawn.part)
   }
   if (parts.length === 0) return { problem: 'empty' }
-  return { svg: svgAround(parts.join('') + labels.join(''), bounds) }
+  return { svg: svgAround(parts.join('') + labels.join(''), bounds, background) }
 }
