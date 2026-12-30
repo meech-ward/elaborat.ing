@@ -201,3 +201,18 @@ test("frontmatter and code of the note stay, and those of the copied text are co
 test("nothing to paste is refused", async () => {
   expect(paste("a|\n", " \n\t\n", "md")).rejects.toThrow("Nothing to paste");
 });
+
+test("pasting a linked address with its paragraph break splits the destination", async () => {
+  for (const format of ["md", "mdx"] as const) {
+    const first = "Read https://example.org/page first.";
+    const source = first + "\n\nNext.\n\nPlease continue.\n";
+    const projection = await projectFluidSource(source, format);
+    const { doc } = projection;
+    // The clipboard keeps the trailing empty paragraph only in the open slice.
+    const slice = doc.slice(1, doc.firstChild!.nodeSize + 1, true);
+    const copied = { doc: doc.type.create(null, doc.firstChild!), sources: islandSources(projection), slice, words: false };
+    const at = fluidPositionForSourceOffset(projection, source.indexOf(" continue"))!;
+    const result = await pasteMarkdown({ text: source, format, revision: 1 }, projection, { from: at, to: at }, copied);
+    expect(result.projection.doc.children.map(block => block.textContent)).toEqual([first, "Next.", "Please" + first, "continue."]);
+  }
+});

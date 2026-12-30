@@ -3012,7 +3012,9 @@ export async function prepareFluidTransaction(
           near = projected;
           break;
         }
-        if (!near && sameMarkdownForm(read, plain)) near = projected;
+        // A pasted address already carries its link. Compare the original
+        // marks too, before stripping links formed from the earlier note.
+        if (!near && (sameMarkdownForm(read, plain) || (!formatted && read !== projected.doc && sameMarkdownForm(projected.doc, wanted)))) near = projected;
         throw new Error(
           "Source projection differs from proposed editor transaction",
         );
