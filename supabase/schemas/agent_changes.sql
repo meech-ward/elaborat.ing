@@ -83,7 +83,7 @@ as $$
     select 1
     from (
       select case
-        when right(is_d2_generated.path, 8) = '.d2.json' then left(is_d2_generated.path, -5)
+        when lower(right(is_d2_generated.path, 8)) = '.d2.json' then left(is_d2_generated.path, -5)
         when right(is_d2_generated.path, 11) = '.excalidraw' then left(is_d2_generated.path, -11) || '.d2'
       end as source
     ) d
@@ -91,14 +91,16 @@ as $$
       and (
         exists (
           select 1 from public.project_files f
-          where f.project_id = is_d2_generated.project_id and f.path = d.source
+          where f.project_id = is_d2_generated.project_id and left(f.path, -3) = left(d.source, -3)
+            and lower(right(f.path, 3)) = '.d2'
         )
         or exists (
           select 1 from public.file_versions s
           where s.project_id = is_d2_generated.project_id
             and s.version = is_d2_generated.version
             and s.agent_client_id is not null
-            and s.path = d.source
+            and left(s.path, -3) = left(d.source, -3)
+            and lower(right(s.path, 3)) = '.d2'
         )
       )
   )
@@ -306,6 +308,15 @@ begin
   where x.file_id = v.file_id and x.version < v.version
   order by x.version desc
   limit 1;
+  -- The caller may not have pulled a new drawing at the old name yet.
+  if get_agent_change.previous_only and lower(right(v.path, 3)) = '.d2'
+    and (v.deleted or v.path <> pv.path) and exists (
+      select 1 from public.project_files f
+      where f.project_id = p.id and f.version > v.version
+        and f.path in (left(pv.path, -3) || '.excalidraw', pv.path || '.json')
+    ) then
+    raise exception 'A newer file uses the diagram name. Sync this project before reverting.' using errcode = '22023';
+  end if;
   if not coalesce(get_agent_change.previous_only, false)
     and coalesce(octet_length(v.content), 0) + coalesce(octet_length(pv.content), 0) > 1048576 then
     raise exception 'Too large to show here' using errcode = '54000';
@@ -316,7 +327,7 @@ begin
     'kind', v.kind, 'asset_id', v.asset_id, 'asset', v.asset,
     'content', case when coalesce(get_agent_change.previous_only, false) then null else v.content end,
     'previous', case when pv.file_id is not null then jsonb_build_object('version', pv.version, 'content', pv.content, 'kind', pv.kind, 'asset_id', pv.asset_id, 'asset', pv.asset) end
-  ) || case when get_agent_change.previous_only and right(v.path, 3) = '.d2' then
+  ) || case when get_agent_change.previous_only and lower(right(v.path, 3)) = '.d2' then
     -- Only Revert needs the files hidden from the list. Match the exact
     -- save, never a later drawing that happens to share the same name.
     jsonb_build_object('companions', coalesce((

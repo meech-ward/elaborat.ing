@@ -1,5 +1,4 @@
 import type { LocalChange } from "../project-storage/fileStore"
-import { companionPaths } from "../project-storage/model"
 import type { WorkspaceStore } from "../workbench/workspaceStore"
 import type { AgentChange, AgentChangeContents } from "./remote"
 
@@ -25,7 +24,11 @@ export async function revertDiagram(workspace: Pick<WorkspaceStore, "listEntries
     if (!part.latest || (part.deleted ? local !== undefined : local?.server?.version !== change.version || local.path !== part.path)) {
       throw new Error(`${part.path} has changed or has not synced yet.`)
     }
-    const guard = { requireClean: true, expectedServer: local?.server ?? null }
+    const guard = {
+      requireClean: true, expectedServer: local?.server ?? null,
+      ...(part === source && previous && (change.deleted || previous.path !== change.path)
+        ? { restoreDiagramBefore: change.version } : {}),
+    }
     if (!part.previous) {
       if (!local?.revision) throw new Error(`${part.path} is not on this device.`)
       changes.push({ kind: "delete", path: local.path, expectedRevision: local.revision, ...guard })
@@ -39,16 +42,6 @@ export async function revertDiagram(workspace: Pick<WorkspaceStore, "listEntries
       changes.push({ kind: "move", from: local.path, to: path, content, expectedRevision: local.revision, ...guard })
     } else {
       changes.push({ kind: "write", path, content, expectedRevision: local?.revision ?? null, ...guard })
-    }
-  }
-  // An agent may have deleted just the source. Keep its untouched canvas,
-  // but never adopt a drawing created afterwards under the same name.
-  if (previous && (change.deleted || previous.path !== change.path)) {
-    for (const path of companionPaths(previous.path)) {
-      const file = files.find((item) => item.path === path)
-      if (file && (!file.server || file.server.version >= change.version || file.draft || file.unsynced || file.conflict)) {
-        throw new Error(`Another file is at ${path} now.`)
-      }
     }
   }
   await workspace.save(changes)

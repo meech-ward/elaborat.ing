@@ -105,7 +105,7 @@ export type LocalChange =
   | { kind: "mkdir"; path: string }
   | { kind: "rmdir"; path: string }
 
-type RestoreGuard = { requireClean?: boolean; expectedServer?: { id: string; version: number } | null }
+type RestoreGuard = { restoreDiagramBefore?: number; requireClean?: boolean; expectedServer?: { id: string; version: number } | null }
 type FileChange = Extract<LocalChange, { kind: "write" | "asset" | "move" | "delete" }>
 const isFileChange = (change: LocalChange): change is FileChange => change.kind !== "mkdir" && change.kind !== "rmdir"
 
@@ -521,6 +521,18 @@ export class ProjectFileStore {
         }
         if ((source?.content ?? null) !== (before[index]?.content ?? null) || (source?.asset?.id ?? null) !== (before[index]?.asset?.id ?? null)) {
           throw new LocalConflictError(sourcePaths[index], "", source?.content ?? null)
+        }
+        // Restoring just the source may reunite it with its original canvas.
+        // Recheck even untouched paths here, after the UI's last listing.
+        if (change.restoreDiagramBefore !== undefined) {
+          const target = change.kind === "move" ? change.to : change.path
+          for (const mate of companionPaths(target)) {
+            const other = await tx.getFile(this.projectId, mate)
+            if ((other && (!other.base || other.base.version > change.restoreDiagramBefore || other.draft || other.conflict || isDirty(other)))
+              || folders.has(mate) || files.some((file) => (file.content !== null || file.draft) && file.path.startsWith(`${mate}/`))) {
+              throw new FileStoreError(`Another file is at ${mate} now.`)
+            }
+          }
         }
         if (change.expectedServer !== undefined && ((source?.base?.id ?? null) !== (change.expectedServer?.id ?? null)
           || (source?.base?.version ?? null) !== (change.expectedServer?.version ?? null))) {

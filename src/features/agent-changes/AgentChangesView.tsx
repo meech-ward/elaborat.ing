@@ -251,10 +251,12 @@ export function AgentChangesView({
     setReverting(key)
     const say = (text: string, done: boolean) => setResults((current) => new Map(current).set(key, { text, done }))
     try {
-      if (change.path.endsWith(".d2")) {
+      if (change.path.toLowerCase().endsWith(".d2")) {
         const saved = await store.remote.contents(store.projectId, change.file_id, change.version, true)
         await revertDiagram(workspace, change, saved)
-        say(change.deleted ? `Reverted: ${change.path} is back with its diagram files.` : `Reverted: ${change.path} and its diagram files.`, true)
+        const affected = saved.companions?.map((part) => part.path).join(", ")
+        const result = change.deleted ? `${change.path} is back.` : `${change.path}.`
+        say(`Reverted: ${result}${affected ? ` Also reverted ${affected}.` : " No other files were changed."}`, true)
         await refreshFiles().catch(() => {})
         return
       }
@@ -299,7 +301,7 @@ export function AgentChangesView({
       } else if (content !== null) {
         // The agent deleted the file: it comes back where it was.
         if (listed.some((file) => file.path === path)) return say(`Not reverted: another file is at ${path} now.`, false)
-        await workspace.write(path, { content, expectedRevision: null })
+        await workspace.save([{ kind: "write", path, content, expectedRevision: null, requireClean: true, expectedServer: null }])
         say(`Reverted: ${path} is back, with version ${before}'s text.`, true)
       }
       await refreshFiles().catch(() => {})
