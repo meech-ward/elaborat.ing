@@ -40,12 +40,16 @@ export function holdOnScreen(pressed: Element, area: HTMLElement, list: Element)
     at = area.scrollTop
   }
   // Pressed once more on the same spot, or with the same key, somebody still waits for it.
-  const tapped = ({ clientX, clientY }: PointerEvent) => {
+  const tapped = ({ clientX, clientY, target }: PointerEvent) => {
     // A comparison can finish between the last paint and this press.
     // Test the spot we held, without scrolling under a different target.
     const { left, right, height } = pressed.getBoundingClientRect()
     const y = clientY - area.getBoundingClientRect().top
-    if (clientX < left || clientX > right || y < top || y > top + height || area.scrollTop !== at) end()
+    // When a comparison shrinks, the browser can clamp scrollTop before
+    // the scroll event. A press delivered to this same control still counts.
+    // Its row receives the press when the disabled button ignores pointers.
+    const sameControl = target === pressed.parentElement || (target instanceof Node && pressed.contains(target))
+    if (clientX < left || clientX > right || y < top || y > top + height || (area.scrollTop !== at && !sameControl)) end()
     else keep()
   }
   const typed = ({ target, key }: KeyboardEvent) => {
