@@ -1082,8 +1082,10 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   // latest pixels for the current session/revision. The parent passes a
   // stable table identity (state, not a fresh literal per render), so this
   // posts when the pixels change or a new projection can receive them.
+  // Typing updates the revision but keeps the current projection's epoch.
+  const resourceEpoch = exposed?.provisional ? undefined : exposed?.epoch;
   useEffect(() => {
-    if (!renderingNeeded || !exposed || !resources || authority.current !== exposed) return;
+    if (!renderingNeeded || !resources || !authority.current || authority.current.epoch !== resourceEpoch) return;
     const port = portRef.current;
     if (!port) return;
     const message: ResourcesMessage = {
@@ -1096,7 +1098,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
       })),
     };
     port.postMessage(message);
-  }, [renderingNeeded, exposed, readyTick, session, resources]);
+  }, [renderingNeeded, resourceEpoch, readyTick, session, resources]);
 
   // The image keys the note references, as the parser reads them: only these
   // get pixels. They are kept by runtimeKey and path. Every image syntax (an
