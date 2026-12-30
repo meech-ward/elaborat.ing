@@ -1,6 +1,5 @@
 import type { CommentTarget } from "../comments/controller"
-import { RemoteError } from "../project-storage/remote"
-import type { AgentChangesRemote } from "./remote"
+import { MissingAgentChange, type AgentChangesRemote } from "./remote"
 
 /** A change to open the view at: the file's server id and the version saved. */
 export type AgentChangesFocus = { fileId: string; version: number }
@@ -46,7 +45,7 @@ export class ProjectAgentChanges {
       const change = await this.remote.contents(this.projectId, focus.fileId, focus.version, true)
       return change.file_id === focus.fileId && change.version === focus.version ? this.diagramPath(focus, target()) : null
     } catch (error) {
-      if (error instanceof RemoteError && error.kind === "invalid") return null
+      if (error instanceof MissingAgentChange) return null
       throw error
     }
   }
