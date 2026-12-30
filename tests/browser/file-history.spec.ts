@@ -157,14 +157,18 @@ test("restoring an individual save creates a new revision-checked save and keeps
   expect(rows.filter(row => row.version <= 4)).toEqual(original)
 })
 
-async function openDeletedHistory(page: Page) {
+async function deletedFileHistory(page: Page) {
   const menu = page.getByRole("button", { name: "History, project menu", exact: true })
   if (!await menu.isVisible()) await page.getByRole("button", { name: "Back to files and projects" }).click()
   await menu.click()
   await page.getByRole("menuitem", { name: "Deleted files", exact: true }).click()
   const listing = page.getByRole("dialog", { name: "Deleted files", exact: true })
   await listing.getByRole("button", { name: /notes\/plan\.md.*Deleted in version 5/ }).click()
-  const dialog = history(page)
+  return history(page)
+}
+
+async function openDeletedHistory(page: Page) {
+  const dialog = await deletedFileHistory(page)
   await expand(day(dialog, "November 12, 2026"))
   await expand(version(dialog, 3))
   return dialog
@@ -340,6 +344,35 @@ test.describe("on a phone", () => {
       expect(Math.abs(current.y - position.y)).toBeLessThan(2)
       await page.touchscreen.tap(position.x + position.width / 2, position.y + position.height / 2)
       await expect(version(dialog, 3).getByRole("button", { name: "Restore version 3", exact: true })).toBeVisible()
+    } finally {
+      release()
+    }
+  })
+
+  test("the previous day stays under the finger while the deletion comparison loads", { tag: "@mobile-parity" }, async ({ page }) => {
+    await openProject(page, false, true)
+    let release!: () => void
+    const ready = new Promise<void>(resolve => { release = resolve })
+    await page.route("**/rest/v1/file_versions?**", async route => {
+      if (new URL(route.request().url()).searchParams.get("version") === "eq.5") await ready
+      await route.fallback()
+    })
+    try {
+      const dialog = await deletedFileHistory(page)
+      const summary = day(dialog, "November 12, 2026").locator(":scope > summary")
+      await expect(summary).toBeVisible()
+      await summary.scrollIntoViewIfNeeded()
+      await expect(dialog.locator('[data-slot="text-diff"]')).toHaveCount(0)
+      const before = await summary.boundingBox()
+      if (!before) throw new Error("Missing previous day")
+      release()
+      await expect(dialog.locator('[data-slot="text-diff"]')).toBeVisible()
+      await expect(summary).toBeInViewport()
+      const after = await summary.boundingBox()
+      if (!after) throw new Error("Previous day disappeared")
+      expect(Math.abs(after.y - before.y)).toBeLessThan(2)
+      await page.touchscreen.tap(before.x + before.width / 2, before.y + before.height / 2)
+      await expect(version(dialog, 3)).toBeVisible()
     } finally {
       release()
     }

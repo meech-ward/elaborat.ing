@@ -284,9 +284,13 @@ test("suggestions in a table, in code, in a component and across a list are acce
   const all = RICH.replace("Alpha", "Beta").replace("= 1", "= 10").replace("words.", "words. More.").replace("First item", "First item here").replace("Second item", "Second item there")
   await expect(rendered(other.page)).toContainText("Beta")
   await expect.poll(() => stored(note).length).toBe(5)
+  // The fifth suggestion can already exist with only the first few
+  // letters. Accept the complete edit, including its final keystrokes.
+  await expect.poll(() => stored(note).at(-1)).toEqual(["", " there"])
   await typeInNote(note, "# Plan", "Above.\n\n")
   await other.page.screenshot({ path: test.info().outputPath("rich.png") })
   await panel(page).getByRole("button", { name: "Show suggestions" }).click()
+  await expect(items(page).locator("ins").filter({ hasText: "there" })).toBeVisible()
   await page.screenshot({ path: test.info().outputPath("rich-editor.png") })
   await panel(page).getByRole("button", { name: "Accept all" }).click()
   await expect.poll(() => shared(note), { timeout: 20_000 }).toBe(`Above.\n\n${all}`)
