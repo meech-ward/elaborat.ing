@@ -342,6 +342,7 @@ export function WorkspaceSession({
   const shownRenderError = useSettledError(renderError?.message ?? null, typing, renderError?.text === viewDocument.text);
   const shownSourceError = useSettledError(sourceError?.message ?? null, typing, sourceError?.text === viewDocument.text);
   const [patchError, setPatchError] = useState<string | null>(null);
+  const [commentProblem, setCommentProblem] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [draftFailure, setDraftFailure] = useState<string | null>(null);
   const [saveFailure, setSaveFailure] = useState<string | null>(null);
@@ -783,6 +784,7 @@ export function WorkspaceSession({
     setRenderError(null);
     setSourceError(null);
     setPatchError(null);
+    setCommentProblem(null);
     setNotice(null);
     setReviewTransferError(null);
   }, []);
@@ -1025,8 +1027,7 @@ export function WorkspaceSession({
   });
   const { marks: commentMarks, marksSource: commentSource, canComment, offline: commentsOffline, attaching: commentAttaching, open: openComment, comment } = noteComments;
   const onComment = useCallback((request: NoteCommentRequest, source: string) => {
-    const problem = comment(request, source);
-    if (problem) setNotice(problem);
+    setCommentProblem(comment(request, source));
   }, [comment]);
   const commentProps = useMemo(() => ({
     marks: commentMarks,
@@ -1847,6 +1848,15 @@ export function WorkspaceSession({
       {inSource && isNote && shownSourceError && !shownRenderError && (
         <Banner tone="danger" className="mt-2">
           Source check: {shownSourceError} Source is unchanged and remains editable.
+        </Banner>
+      )}
+      {commentProblem && (
+        <Banner
+          role="alert"
+          className="mt-2"
+          action={<BannerAction onClick={() => setCommentProblem(null)}>Dismiss</BannerAction>}
+        >
+          {commentProblem}
         </Banner>
       )}
       {patchError && (

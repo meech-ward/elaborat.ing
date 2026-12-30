@@ -110,6 +110,20 @@ test("reloading unchanged source restores the comment markers and highlights", a
   await expect.poll(() => sourceMarked(page)).toBe("where agents help## Steps")
 })
 
+test("a selection too long to comment on gives visible advice", async ({ page, appErrors }) => {
+  appErrors.expect("A comment can quote at most 5,000 characters. Select less, or comment on its section.")
+  await seeded(page, { threads: false, view: "Rendered", note: "# Customer model\n\n" + "word ".repeat(1100) + "\n" })
+  const editor = frameOf(page).locator(".ProseMirror")
+  await editor.locator("p").first().click()
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+a" : "Control+a")
+  await commentButton(page).click()
+  const problem = page.getByText(/at most 5,000 characters/).filter({ visible: true }).first()
+  await expect(problem).toBeVisible()
+  expect(await problem.evaluate(element => element.closest(".sr-only"))).toBeNull()
+  await page.getByRole("alert").getByRole("button", {name: "Dismiss"}).click()
+  await expect(problem).toHaveCount(0)
+})
+
 test("commented text is marked in both views and follows edits elsewhere in the note", async ({ page }) => {
   await seeded(page)
   // Source: the quote and the heading line are marked, with a marker beside each line.
