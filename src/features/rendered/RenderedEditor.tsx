@@ -76,7 +76,7 @@ import { pasteClip, rememberCode } from "./paste";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Banner, CommentActionButton, CommentMarker, LoadingLine, isApplePlatform, type Shortcut } from "@/features/design-system";
 import type { CommentMark, NoteCommentRequest } from "@/features/comments";
-import { fluidRangeForSource, sectionCaret, sourceRangeForFluid } from "./commentMarks";
+import { fluidRangeForSource, headingCaret, sectionCaret, sourceRangeForFluid } from "./commentMarks";
 import {
   blockBoundariesFor,
   checkChildMessage,
@@ -1671,7 +1671,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
           }
           if (!current) return;
           const range = message.from === message.to
-            ? sectionCaret(current, message.from)
+            ? headingCaret(current, message.from)
             : sourceRangeForFluid(current, message.from, message.to);
           if (!commenting || !range) return;
           commenting.onComment(

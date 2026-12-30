@@ -99,6 +99,15 @@ async function seeded(
   return { fake, id }
 }
 
+test("the comment shortcut explains why a quoted heading cannot carry a section thread", async ({ page, appErrors }) => {
+  const reason = "Put the cursor on a heading to comment on its section."
+  appErrors.expect(reason)
+  await seeded(page, { threads: false, view: "Rendered", note: "# Customer model\n\n> ## Quoted\n" })
+  await frameOf(page).getByRole("heading", { name: "Quoted" }).click()
+  await page.keyboard.press("ControlOrMeta+Alt+m")
+  await expect(page.getByText(reason)).toBeVisible()
+})
+
 test("reloading unchanged source restores the comment markers and highlights", async ({ page }) => {
   await seeded(page, { view: "Source" })
   await expect(marker(page, 3)).toBeVisible()

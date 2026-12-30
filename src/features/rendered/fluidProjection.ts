@@ -396,7 +396,11 @@ export async function projectFluidSource(
           ]
         : [];
     }
-    if (ast.type === "break") return [fluidSchema.node("hard_break")];
+    if (ast.type === "break") {
+      const node = fluidSchema.node("hard_break");
+      nodes.push({ node, ast, from, to, pos, end: pos + node.nodeSize, root });
+      return [node];
+    }
     const markName = (
       {
         strong: "strong",

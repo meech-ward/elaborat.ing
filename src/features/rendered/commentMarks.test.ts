@@ -71,3 +71,16 @@ test("a section belongs to the hovered heading even if its first words are image
     expect(sectionCaret(await projectFluidSource("# " + "w".repeat(4999), format), 1)).toBeNull();
   }
 });
+
+test("a selection includes objects and hard breaks at its edges", async () => {
+  for (const [note, from, to, quote] of [
+    ["Text ![alt](a.png) after", 1, 7, "Text ![alt](a.png)"],
+    ["Text ![alt](a.png) after", 6, 7, "![alt](a.png)"],
+    ["one\n\n```js\nlet a\n```\n\ntwo", 4, 8, "```js\nlet a\n```\n\nt"],
+    ["x  \nz", 1, 3, "x  \n"],
+  ] as const) {
+    const projection = await projectFluidSource(note, "md");
+    const range = sourceRangeForFluid(projection, from, to)!;
+    expect(note.slice(range.from, range.to)).toBe(quote);
+  }
+});
