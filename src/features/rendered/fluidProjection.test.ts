@@ -1488,3 +1488,16 @@ test.each(["Call <tel:+15551234>", "See <https://example.com>を参照", "<http:
   expect(next.text).toBe("- one\n  - " + line + "\n");
   expect(next.projection.doc.eq(transaction!.doc)).toBe(true);
 });
+
+test("a final heading keeps a literal hash followed by a space after typing and deletion", async () => {
+  const text = "## Songs in";
+  const { doc } = await projectFluidSource(text, "mdx");
+  const at = doc.content.size - 1;
+  const typed = new Transform(doc).insert(at, fluidSchema.text(" C # "));
+  const next = await edit(text, typed.steps.map((step) => step.toJSON()));
+  expect(next.projection.doc.textContent.trimEnd()).toBe("Songs in C #");
+  const longer = await projectFluidSource(text + " C # m", "mdx");
+  const end = longer.doc.content.size - 1;
+  const deleted = new Transform(longer.doc).delete(end - 1, end);
+  expect((await edit(longer.text, deleted.steps.map((step) => step.toJSON()))).text).toBe(next.text);
+});

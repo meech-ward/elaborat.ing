@@ -2142,7 +2142,7 @@ function blockSource(
     case "heading": {
       // On one line, where a last "#" after a space would close it.
       const line = heldBreaks(fluidSchema.node("doc", null, [node])).doc.firstChild!;
-      return "#".repeat(node.attrs.level) + " " + text(line.content).replace(/(?<=^|[ \t])#+$/, "\\$&");
+      return "#".repeat(node.attrs.level) + " " + text(line.content).replace(/(?<=^|[ \t])#+(?=[ \t]*$)/, "\\$&");
     }
     case "horizontal_rule":
       return "---";
