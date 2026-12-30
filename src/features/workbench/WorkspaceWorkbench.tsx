@@ -122,6 +122,8 @@ const noSave = (): AgentSave | null => null;
  * or a comment, reply or edit being written in the comments panel.
  */
 function menuOrDialogOpen(): boolean {
+  // Embedded documents render into a frame owned by the outer note.
+  if (document.querySelector("[data-embedded-insertion]")) return true;
   const surfaces = document.querySelectorAll('[role="menu"], .excalidraw .context-menu, iframe[data-insert-dialog], [role="dialog"], [role="alertdialog"], [data-comments-surface] textarea');
   return Array.from(surfaces).some((surface) =>
     !surface.closest('[aria-hidden="true"], [hidden], [inert]') && surface.getClientRects().length > 0 && getComputedStyle(surface).visibility === "visible"
@@ -512,7 +514,9 @@ export function WorkspaceWorkbench({
           return false;
         }
         dispatch({ type: "select", path, fromLocation });
-        if (!fromLocation) selectFolder(null);
+        // A tab close echoes the already selected file in the URL. A
+        // different file chosen by Back or search is a fresh selection.
+        if (!fromLocation || stateRef.current.active !== path) selectFolder(null);
         if (restoreDone.current && stateRef.current.active !== path)
           setPersistReady(true);
         return true;
@@ -534,7 +538,7 @@ export function WorkspaceWorkbench({
             ...(arriving && read.revision !== null && read.content === read.savedContent ? { arriving } : {}),
           },
         });
-        if (!fromLocation && choice === folderChoice.current) selectFolder(null);
+        if (choice === folderChoice.current) selectFolder(null);
         if (sequence.current === request) setNotice(null);
         if (restoreDone.current) setPersistReady(true);
         return true;

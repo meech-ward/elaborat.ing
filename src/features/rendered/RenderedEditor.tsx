@@ -427,6 +427,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
     onPendingChangeProp?.(pending || pendingOwners.current.draft);
   }, [onPendingChangeProp]);
   const frameRef = useRef<HTMLIFrameElement | null>(null);
+  const [insertingBlock, setInsertingBlock] = useState(false);
   // The port given to the frame's document when it said ready: every message
   // to the frame goes on it, and only messages on it are the frame's.
   const portRef = useRef<MessagePort | null>(null);
@@ -1606,7 +1607,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         return;
       }
       if (message.kind === "activity") {
-        if (message.insertDialog !== undefined) frameRef.current?.toggleAttribute("data-insert-dialog", message.insertDialog);
+        if (message.insertDialog !== undefined) setInsertingBlock(message.insertDialog);
         onActivity?.(message.press);
         return;
       }
@@ -2229,7 +2230,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
   // The marker column shows while the note has commented text ("draft" is a new comment's, unmarked).
   const railShown = Boolean(comments?.marks.some((mark) => mark.id !== "draft"));
   return (
-    <div ref={rootRef} data-rendered-editor={document.format} style={externalFrame ? {display:'contents'} : { position: "relative", display: "flex", flexDirection: "column", height: "100%" }}>
+    <div ref={rootRef} data-rendered-editor={document.format} data-embedded-insertion={externalFrame && active && insertingBlock || undefined} style={externalFrame ? {display:'contents'} : { position: "relative", display: "flex", flexDirection: "column", height: "100%" }}>
       {editNotice && externalFrame ? <Banner tone="warn" className="shrink-0 rounded-none">Edit not applied: {editNotice}</Banner> : null}
       {componentPending && externalFrame ? <LoadingLine label="Loading components" className="shrink-0" /> : null}
       {componentFailure && safeComponentDisplay && !externalFrame ? <Banner tone="danger" className="shrink-0 rounded-none">{componentFailure} Independent prose remains readable. Edit Source to review the component.</Banner> : null}
@@ -2256,6 +2257,7 @@ export function RenderedEditor(props: RenderedEditorProps): React.ReactNode {
         {!externalFrame && !frameDoc.stopped && (frameDoc.hosted || srcdoc) ? <iframe
           key={frameDoc.key}
           ref={frameRef}
+          data-insert-dialog={active && insertingBlock || undefined}
           title="Isolated document preview"
           sandbox={PREVIEW_SANDBOX}
           src={frameDoc.hosted ? (pageUrl ?? undefined) : undefined}

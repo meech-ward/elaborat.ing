@@ -281,3 +281,14 @@ test("closing a tab preserves a new folder choice when the location catches up",
   await expect(page).toHaveURL(/docs\/a\.md$/)
   await startNew(page, kinds[0], "archive")
 })
+
+test("browser navigation to a different file chooses its own folder", async ({ page }) => {
+  await openProject(page, { files: { "index.md": "# Index\n", "docs/a.md": "# A\n" }, folders: ["archive"], path: "index.md" })
+  await expandTo(page, "docs")
+  await file(page, "docs/a.md").click()
+  await expect(page).toHaveURL(/docs\/a\.md$/)
+  await file(page, "archive").click()
+  await page.goBack()
+  await expect(page.getByRole("tab", { name: "index.md" })).toHaveAttribute("aria-selected", "true")
+  await startNew(page, kinds[0], "")
+})

@@ -555,3 +555,50 @@ for (const surface of ["Insert block", "drawing menu"] as const) {
     await expect(app.getByRole("tab", { name: "notes/last.md" })).toHaveAttribute("aria-selected", "true")
   })
 }
+
+for (const nested of [false, true]) {
+  test(`an open insertion control in ${nested ? "an embedded document" : "the note menu"} prevents following`, async ({ page }) => {
+    const path = "notes/parent.mdx"
+    const { fake, id, app } = await followingPanel(page, {
+      [path]: PLAN + '\n<Document src="notes/details.md" />\n', "notes/details.md": "# Details\n\nChild note.\n",
+    }, path)
+    await app.getByRole("button", { name: "Rendered", exact: true }).click()
+    const frame = app.frameLocator('iframe[title="Isolated document preview"]')
+    const child = frame.locator('[data-document-embed="notes/details.md"]').frameLocator("iframe")
+    if (nested) await child.getByRole("button", { name: "+ Insert block" }).click()
+    else await frame.getByText("What ships on day one.").click({ button: "right" })
+    const control = nested ? child.getByRole("dialog", { name: "Insert block" }) : frame.getByRole("menu", { name: "Insert block" })
+    await expect(control).toBeVisible()
+    await page.waitForTimeout(3_200)
+    await agentSaves(fake, id, "next.md", "# Next\n")
+    await expect(app.getByRole("button", { name: "next.md", exact: true })).toBeVisible()
+    await quiet(fake)
+    await expect(control).toBeVisible()
+    await expect(app.getByRole("tab", { name: path })).toHaveAttribute("aria-selected", "true")
+    await page.keyboard.press("Escape")
+    await expect(control).toBeHidden()
+    await page.waitForTimeout(3_200)
+    await agentSaves(fake, id, "last.md", "# Last\n")
+    await expect(app.getByRole("tab", { name: "last.md" })).toHaveAttribute("aria-selected", "true")
+  })
+}
+
+test("following resumes after a project turns read-only with the block picker open", async ({ page }) => {
+  const path = "notes/plan.mdx"
+  const { fake, id, app } = await followingPanel(page, { [path]: PLAN }, path)
+  await app.getByRole("button", { name: "Rendered", exact: true }).click()
+  const frame = app.frameLocator('iframe[title="Isolated document preview"]')
+  const button = frame.getByRole("button", { name: "+ Insert block" })
+  await button.click()
+  await expect(frame.getByRole("dialog", { name: "Insert block" })).toBeVisible()
+  const remote = fake.server.remote(person.id)
+  await remote.archiveProject(id)
+  fake.signal(id, fake.server.projects.get(id)!.revision)
+  await expect(button).toBeHidden()
+  await remote.unarchiveProject(id)
+  fake.signal(id, fake.server.projects.get(id)!.revision)
+  await expect(button).toBeVisible()
+  await page.waitForTimeout(3_200)
+  await agentSaves(fake, id, "after.md", "# After\n")
+  await expect(app.getByRole("tab", { name: "after.md" })).toHaveAttribute("aria-selected", "true")
+})
