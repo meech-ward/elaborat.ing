@@ -106,6 +106,28 @@ test("workspace file subscriptions ignore catalog and sync status but publish sa
   stop()
 })
 
+test("a review revision reaches the workspace once even when the file is unchanged", async () => {
+  const server = new FakeProjectServer()
+  const { db, library: here } = library(server)
+  const id = await here.create("Shared notes")
+  const store = new ProjectFileStore(db, partition, id)
+  await put(store, "draft.md", "Before")
+  await here.syncProject(id)
+  const changes: WorkspaceChange[] = []
+  const client = projectWorkspace(store, {
+    afterSave: () => {}, subscribeSync: listener => here.subscribeFiles(id, listener),
+  })
+  const stop = client.subscribe(change => changes.push(change))
+  await here.load()
+  changes.length = 0
+  server.projects.get(id)!.revision++
+  await here.syncProject(id)
+  await here.syncProject(id)
+  expect(changes).toEqual(["files"])
+  expect((await client.read("draft.md")).content).toBe("Before")
+  stop()
+})
+
 test("a second tab's already-synced files and folders are discovered without another remote pull", async () => {
   const server = new FakeProjectServer()
   const { db, library: here } = library(server)

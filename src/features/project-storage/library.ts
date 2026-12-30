@@ -182,10 +182,11 @@ export class ProjectLibrary {
       // Revision zero can also be a completely prepared empty project.
       if (!project.partial || project.revision > 0) this.preparedProjects.add(project.id)
       const subscription = this.fileSubscriptions.get(project.id)
-      const { files, folders, cached } = await this.db.transaction(this.partition, "readonly", async tx => {
+      const { files, folders, cached, observedProject } = await this.db.transaction(this.partition, "readonly", async tx => {
         const files = await tx.listFiles(project.id)
         return {
           files,
+          observedProject: subscription ? await tx.getProject(project.id) : undefined,
           folders: subscription ? await tx.listFolders(project.id) : [],
           // Blob handles expose size/type without reading or decoding bytes.
           // Plain-text projects do not visit the image cache for observations.
@@ -196,6 +197,9 @@ export class ProjectLibrary {
         subscription,
         observed: {
           metadata: JSON.stringify({
+            // A saved or closed review advances the project without writing a file.
+            // Use the revision delivered with the file list, even if images are still loading.
+            revision: observedProject?.partial?.metadata ? observedProject.partial.revision : observedProject?.revision,
             files: files.map(file => [file.localId, file.path, file.kind, file.asset, file.base?.id, file.base?.path, file.base?.version,
               isDirty(file), Boolean(file.draft), file.draft?.asset, file.conflict?.pathTaken, file.conflict?.current?.id, file.conflict?.current?.version]),
             folders: folders.filter(folder => folder.local).map(folder => folder.path),
