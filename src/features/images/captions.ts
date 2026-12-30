@@ -2,13 +2,15 @@ import {unified} from 'unified';
 import remarkParse from 'remark-parse';
 import remarkGfm from 'remark-gfm';
 import {encodeProseText,proseWithin,type DocumentFormat,type ProseWithin} from '../document';
+import {addressPlacesPlugin} from '../rendered/addressPlaces';
 import {imageMarkdown} from './paths';
 
 type Node = {type:string;url?:string;value?:string;children?:Node[];position?:{start:{offset?:number};end:{offset?:number}}};
 /** Keep inline Markdown formatting while making text literal in both Markdown and MDX. */
 export function captionMarkdown(source:string,format:DocumentFormat):string {
   if (source.length > 4096) throw new Error('Captions can have up to 4,096 characters.');
-  const tree = unified().use(remarkParse).use(remarkGfm).parse(source) as Node;
+  const parser = unified().use(remarkParse).use(remarkGfm).use(addressPlacesPlugin);
+  const tree = parser.runSync(parser.parse(source),source) as Node;
   if (tree.children?.length !== 1 || tree.children[0].type !== 'paragraph') throw new Error('Use one caption paragraph with bold, italics, links or code.');
   const patches:Array<{from:number;to:number;insert:string}> = [];
   const visit = (node:Node, within?:ProseWithin) => {

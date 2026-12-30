@@ -55,3 +55,12 @@ test('an address in a caption keeps its characters, and escapes them only betwee
   expect(captionMarkdown('From https://example.com/a_b, *see www.example.com/c_d*', 'mdx')).toBe('From https://example.com/a_b, *see www.example.com/c_d*');
   expect(captionMarkdown('[https://example.com/a_b](https://example.com)', 'mdx')).toBe('[https://example.com/a\\_b](https://example.com)');
 });
+
+for (const [format,address] of [['mdx','https://example.com/{id}'],['md','https://example.com/a|b']] as const) {
+  test(`${format} saved captions with escaped addresses can be edited again`,() => {
+    const saved = captionMarkdown('docs at '+address,format);
+    expect(saved).toContain('https:/\\/');
+    expect(captionMarkdown(saved,format)).toBe(saved);
+    expect(captionMarkdown('**Read** '+saved,format)).toBe('**Read** '+saved);
+  });
+}
