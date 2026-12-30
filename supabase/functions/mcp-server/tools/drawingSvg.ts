@@ -442,8 +442,8 @@ export function drawingSvg(elements: Element[], maxChars = MAX_SVG_CHARS, { diag
   const types = new Map(elements.map((element) => [element.id, element.type]))
   const centers = new Map(elements.filter(element => element.type === 'arrow' && typeof element.id === 'string')
     .map(arrow => [arrow.id, arrowCenter(arrow)]))
-  const parts: string[] = []
-  const labels: string[] = []
+  const parts: { id: unknown; box: Box; part: string }[] = []
+  const labels: { placed: Element; box: Box; part: string }[] = []
   const bounds: Box = [Infinity, Infinity, -Infinity, -Infinity]
   let size = 0
   for (const element of elements) {
@@ -457,9 +457,28 @@ export function drawingSvg(elements: Element[], maxChars = MAX_SVG_CHARS, { diag
     bounds[3] = Math.max(bounds[3], drawn.box[3])
     size += drawn.part.length
     if (size > maxChars) return { problem: 'too_big' }
-    if (center) labels.push(drawn.part)
-    else parts.push(drawn.part)
+    if (center) labels.push({ placed, ...drawn })
+    else parts.push({ id: element.id, ...drawn })
   }
   if (parts.length === 0) return { problem: 'empty' }
-  return { svg: svgAround(parts.join('') + labels.join(''), bounds, background) }
+  // A label on an empty canvas can use the panel colour. Over any other
+  // artwork, cut its gap in just the arrow, in scene coordinates.
+  for (const label of labels) {
+    const arrow = parts.find(part => part.id === label.placed.containerId)
+    if (!arrow) continue
+    const [x, y, right, bottom] = label.box
+    if (!background && !parts.some(part => part !== arrow &&
+      part.box[2] >= x - 3 && part.box[0] <= right + 3 && part.box[3] >= y - 3 && part.box[1] <= bottom + 3)) continue
+    const id = 'gap-' + crypto.randomUUID()
+    const [a, b, c, d] = arrow.box
+    const area = `x="${fmt(a - PADDING)}" y="${fmt(b - PADDING)}" width="${fmt(c - a + 2 * PADDING)}" height="${fmt(d - b + 2 * PADDING)}"`
+    const mask = `<mask id="${id}" maskUnits="userSpaceOnUse" ${area}><rect ${area} fill="white"/>` +
+      `<rect x="${fmt(x - 3)}" y="${fmt(y - 3)}" width="${fmt(right - x + 6)}" height="${fmt(bottom - y + 6)}" rx="4" fill="black"/></mask>`
+    const masked = `${mask}<g mask="url(#${id})">${arrow.part}</g>`
+    size += masked.length - arrow.part.length
+    if (size > maxChars) return { problem: 'too_big' }
+    arrow.part = masked
+    label.part = drawElement({ ...label.placed, containerId: null }, types, diagram, images)!.part
+  }
+  return { svg: svgAround([...parts, ...labels].map(item => item.part).join(''), bounds, background) }
 }

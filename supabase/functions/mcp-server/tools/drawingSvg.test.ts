@@ -205,3 +205,16 @@ Deno.test('a bend and a bar end fit inside the picture even beyond their vertice
   const [, y, , height] = bounds(svgOf({elements: [{...arrow, points: [[0, 0], [200, 0]], endArrowhead: 'bar'}]}))
   assert(y < -15 && y + height > 15)
 })
+
+Deno.test('an arrow crossing a coloured box clears only its own stroke behind the label', () => {
+  const svg = svgOf({ elements: [
+    { ...base, type: 'rectangle', id: 'box', width: 200, height: 100, backgroundColor: '#ffe066' },
+    { ...base, type: 'arrow', id: 'line', y: 50, points: [[0, 0], [200, 0]] },
+    { ...base, type: 'text', containerId: 'line', text: 'yes', width: 40, height: 20 },
+  ] })
+  assertStringIncludes(svg, 'fill="#ffe066"')
+  assertFalse(svg.includes('class="label-bg"'))
+  assertStringIncludes(svg, 'mask="url(#')
+  assertStringIncludes(svg, 'x="77" y="37" width="46" height="26"')
+  assertStringIncludes(svg, '>yes</text>')
+})
