@@ -23,20 +23,44 @@ function copiedSvg(svg: string): string {
     if (!root.hasAttribute('width')) root.setAttribute('width', '300');
     if (!root.hasAttribute('height')) root.setAttribute('height', '150');
   }
-  let remaining = 128;
+  const rules: CSSStyleRule[] = [];
   for (const style of doc.querySelectorAll('style')) {
     const sheet = new CSSStyleSheet();
     sheet.replaceSync(style.textContent ?? '');
     for (const rule of sheet.cssRules) {
       if (rule instanceof CSSFontFaceRule) continue;
-      if (!(rule instanceof CSSStyleRule) || --remaining < 0 || !/^[.#]?[\w-]+$/.test(rule.selectorText)) return svg;
-      for (const element of doc.querySelectorAll(rule.selectorText)) {
-        element.setAttribute('style', rule.style.cssText + (element.getAttribute('style') ?? ''));
-      }
+      if (!(rule instanceof CSSStyleRule) || rules.length >= 128 || !/^[.#]?[a-z_][\w-]*$/i.test(rule.selectorText)) return svg;
+      rules.push(rule);
     }
     style.remove();
   }
+  // Inline styles come last, then IDs, classes and elements in decreasing
+  // priority. Within one group the later rule wins.
+  const specificity = (rule: CSSStyleRule) => rule.selectorText.startsWith('#') ? 2 : rule.selectorText.startsWith('.') ? 1 : 0;
+  let remaining = 500_000;
+  for (const rule of rules.reverse().sort((a, b) => specificity(b) - specificity(a))) {
+    const css = rule.style.cssText;
+    for (const element of doc.querySelectorAll(rule.selectorText)) {
+      remaining -= css.length;
+      if (remaining < 0) return svg;
+      element.setAttribute('style', css + (element.getAttribute('style') ?? ''));
+    }
+  }
   return new XMLSerializer().serializeToString(doc);
+}
+
+// The canvas charts one series of at least two numbers, optionally labelled
+// and with a header. A grid it cannot chart should keep its image instead.
+function chartable(text: string): boolean {
+  const lines = text.trim().split('\n');
+  const delimiter = lines[0].trim().split('\t').length === 2 ? '\t' : ',';
+  const rows = lines.map(line => line.trim().split(delimiter));
+  const width = rows[0].length;
+  if (rows.some(row => row.length !== width)) return false;
+  const number = (value: string) => /^[-+]?[$€£¥₩]?[-+]?[\d.,]+%?$/.test(value);
+  const series = (values: string[]) => values.length >= (number(values[0]) ? 2 : 3) && values.slice(1).every(number);
+  return (width <= 2 && rows[0].some((_, i) => series(rows.map(row => row[i])))) ||
+    (rows.length <= 2 && rows.some(series));
 }
 
 async function readClipboard(): Promise<File[] | ClipboardEvent | { error: string }> {
@@ -60,9 +84,8 @@ async function readClipboard(): Promise<File[] | ClipboardEvent | { error: strin
   if (items.length === 1 && imageItems.length && items[0].types.includes('text/plain')) {
     // A spreadsheet often includes a picture of the same cells. Offer the
     // rows to the native chart parser without splitting up a batch of images.
-    const text = await (await items[0].getType('text/plain')).text();
-    const rows = text.trim().split('\n');
-    if (rows.length > 1 && rows.every((row) => /[\t,]/.test(row) || Number.isFinite(Number(row)))) {
+    const text = await items[0].getType('text/plain').then(blob => blob.text()).catch(() => '');
+    if (text && chartable(text)) {
       transfer.setData('text/plain', text);
       return event;
     }

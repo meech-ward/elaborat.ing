@@ -445,22 +445,36 @@ test("context-menu Paste uses the current canvas after another edit during clipb
   ]))
 })
 
-test("context-menu Paste offers a chart for spreadsheet cells with a PNG alternative", async ({ page }) => {
-  await newDrawing(page)
-  await page.evaluate((valid) => {
+for (const rows of ["Item\tCount\nApples\t3\nPears\t5", "Count\n3\n5", "10%\n20%"]) {
+  test('context-menu Paste offers a chart with a PNG alternative for ' + JSON.stringify(rows), async ({ page }) => {
+    await newDrawing(page)
+    await pasteTable(page, rows)
+    await expect(page.locator(".PasteChartDialog")).toBeVisible()
+  })
+}
+
+test("context-menu Paste retains an accompanying image for a table with no numbers", async ({ page }) => {
+  const { status } = await newDrawing(page)
+  await pasteTable(page, "Item\tName\nApple\tRed\nPear\tGreen")
+  await expect(status).toContainText("1 elements")
+  const { scene } = await exportDrawing(page)
+  expect(scene.elements[0].type).toBe("image")
+})
+
+async function pasteTable(page: Page, rows: string) {
+  await page.evaluate(({ valid, rows }) => {
     const pixel = new Blob([Uint8Array.from(atob(valid), (c) => c.charCodeAt(0))], { type: "image/png" })
     Object.defineProperty(navigator.clipboard, "read", { configurable: true, value: async () => [
-      new ClipboardItem({ "image/png": pixel, "text/plain": new Blob(["Item\tCount\nApples\t3\nPears\t5"], { type: "text/plain" }) }),
+      new ClipboardItem({ "image/png": pixel, "text/plain": new Blob([rows], { type: "text/plain" }) }),
     ] })
-  }, png.toString("base64"))
+  }, { valid: png.toString("base64"), rows })
   await pasteDrawingMenu(page)
-  await expect(page.locator(".PasteChartDialog")).toBeVisible()
-})
+}
 
 test("context-menu Paste accepts SVG text with export metadata and styled shapes", async ({ page }) => {
   const { status } = await newDrawing(page)
   await page.evaluate(() => {
-    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 50 50"><metadata>Export</metadata><style>.box { fill: red }</style><rect class="box" width="50" height="50"/></svg>'
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 50 50"><metadata>Export</metadata><style>rect { fill: none } .box { fill: red }</style><rect class="box" width="50" height="50"/></svg>'
     Object.defineProperty(navigator.clipboard, "read", { configurable: true, value: async () => [
       new ClipboardItem({ "text/plain": new Blob([svg], { type: "text/plain" }) }),
     ] })
@@ -478,4 +492,21 @@ test("context-menu Paste accepts SVG text with export metadata and styled shapes
     ctx.drawImage(img, 0, 0)
     return [...ctx.getImageData(10, 10, 1, 1).data]
   }, image.dataURL)).toEqual([255, 0, 0, 255])
+})
+
+test("context-menu Paste still reads the image when its text alternative is unavailable", async ({ page }) => {
+  const { status } = await newDrawing(page)
+  await page.evaluate((valid) => {
+    const pixel = new Blob([Uint8Array.from(atob(valid), (c) => c.charCodeAt(0))], { type: "image/png" })
+    Object.defineProperty(navigator.clipboard, "read", { configurable: true, value: async () => [{
+      types: ["text/plain", "image/png"],
+      async getType(type: string) {
+        if (type === "text/plain") throw new DOMException("Unavailable", "NotFoundError")
+        return pixel
+      },
+    }] })
+  }, png.toString("base64"))
+  await pasteDrawingMenu(page)
+  await expect(status).toContainText("1 elements")
+  expect((await exportDrawing(page)).scene.elements[0].type).toBe("image")
 })
