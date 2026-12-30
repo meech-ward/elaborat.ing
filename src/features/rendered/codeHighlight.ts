@@ -192,6 +192,9 @@ export function highlightCode(code: string, language: string): string | null {
     langs: Object.values(languageGroups),
     engine: createJavaScriptRegexEngine(),
   });
+  // Notation transformers remove comments and sometimes entire lines.
+  // Record the source location while Shiki still has every line.
+  const offsets = code.includes('[!code') ? [0, ...Array.from(code.matchAll(/\n/g), match => match.index + 1)] : null;
   let retried = false;
   let result: string;
   try {
@@ -221,6 +224,12 @@ export function highlightCode(code: string, language: string): string | null {
       theme: 'document',
       tokenizeTimeLimit: 2_000,
       transformers: [
+        {
+          name: 'source-line-offset',
+          line(node, line) {
+            if (offsets) node.properties['data-source-offset'] = offsets[line - 1];
+          },
+        },
         transformerNotationHighlight(),
         transformerNotationFocus(),
         transformerNotationDiff(),

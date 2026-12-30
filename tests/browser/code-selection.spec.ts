@@ -139,3 +139,29 @@ for (const format of ["md", "mdx"] as const) {
     })
   }
 }
+
+for (const select of [false, true]) test("typing below a hidden code annotation " + (select ? "replaces the selected word" : "uses the clicked column"), async ({ page }) => {
+  const code = "const a = 1 // [!code highlight]\n// [!code focus]\nconst target = 2"
+  const text = "```js\n" + code + "\n```\n"
+  const fake = await fakeSupabase(page)
+  const id = crypto.randomUUID()
+  const remote = fake.server.remote(person.id)
+  await remote.createProject(id, "Code selection")
+  await remote.saveFiles(id, crypto.randomUUID(), [{ op: "put", path: "code.md", content: text }])
+  await signedIn(page)
+  await page.goto(new URL(`projects/${id}/code.md`, APP_URL).href)
+  await showView(page, "Rendered")
+  const frame = page.frameLocator(FRAME)
+  const shown = frame.locator(".shiki code")
+  await expect(shown).toContainText("const target = 2")
+  const visible = (await shown.textContent())!
+  expect(visible).not.toContain("[!code")
+  const point = await textPoint(page, shown, visible.indexOf("target") + (select ? 2 : 0))
+  await page.mouse.click(point.x, point.y, { clickCount: select ? 2 : 1 })
+  await page.keyboard.type("X")
+  const changed = code.replace("target", select ? "X" : "Xtarget")
+  await expect(frame.locator("textarea.document-code-editor")).toHaveValue(changed)
+  await page.keyboard.press("Escape")
+  await page.keyboard.press("ControlOrMeta+s")
+  await expect.poll(() => fake.server.content(id, "code.md")).toBe(text.replace(code, changed))
+})
