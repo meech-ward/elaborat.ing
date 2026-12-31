@@ -248,9 +248,12 @@ test("Duo resize retains the document and clears native controls on either side"
   await expect.poll(() => panels.boundingBox()).toEqual(frameBefore)
   const frame = page.frameLocator('iframe[title="Isolated document preview"]')
   await expect.poll(() => state?.type === "chrome-state" && state.state?.path).toBe("note.md")
-  const command = async (id: string) => {
+  const currentHeader = () => {
     if (state?.type !== "chrome-state" || !state.state) throw Error("No native header")
-    await page.evaluate(chromeCommandScript(phoneOrigin, state.state.scope, id))
+    return state.state
+  }
+  const command = async (id: string, scope = currentHeader().scope) => {
+    await page.evaluate(chromeCommandScript(phoneOrigin, scope, id))
   }
   await command("view:source")
   const source = page.getByRole("textbox", { name: "Source text" })
@@ -260,6 +263,9 @@ test("Duo resize retains the document and clears native controls on either side"
   await source.press("ControlOrMeta+End")
   await page.keyboard.insertText("\n\nDuo retained draft.")
   await page.getByRole("button", { name: "Hide keyboard", exact: true }).click()
+  // A command already in flight from the wide header still belongs to
+  // this note after folding. Split is no longer available, but Files is.
+  const wideScope = currentHeader().scope
   // A native partial fold reports a division without resizing the window.
   // Its usable pane must not squeeze a desktop explorer beside the editor.
   await page.evaluate(chromeInstallScript(phoneOrigin, capability, { ...wide,
@@ -271,7 +277,11 @@ test("Duo resize retains the document and clears native controls on either side"
   const folded = (await page.locator('.wb-session').boundingBox())!
   expect(folded.width).toBeGreaterThan(440)
   expect(folded.x + folded.width).toBeLessThanOrEqual(456)
-  await command("files")
+  await expect.poll(() => currentHeader().actions.some(action => action.id === "view:split")).toBe(false)
+  await command("view:split", wideScope)
+  await expect(source).toBeVisible()
+  await expect(frame.getByText("Duo retained draft.")).toBeHidden()
+  await command("files", wideScope)
   const foldedFiles = page.getByRole("region", { name: "Files and projects" })
   await expect(foldedFiles).toBeVisible()
   const foldedFilesBox = (await foldedFiles.boundingBox())!

@@ -371,6 +371,10 @@ test("what others changed since the person last looked, passage by passage", { t
   // during its request aborts the intercepted response in WebKit.
   await expect.poll(() => note.fake.requests.some(request => new URL(request.url()).pathname.endsWith("/rpc/save_live_note")), { timeout: 30_000 }).toBe(true)
   await expect.poll(() => savedText(note)).toContain("First paragraph. Mine.")
+  // After typing stops, presence reads once more to clear the writing
+  // indicator. Reloading during that read aborts the intercepted response
+  // in WebKit. The changes sheet can make the underlying header inert.
+  await expect(page.locator('button[aria-label^="People in this note: "][aria-label*="Writing now:"]')).toHaveCount(0, { timeout: 20_000 })
   await quiet(note.fake)
   await page.reload()
   await expect(changes(page)).toHaveAccessibleName("2 changes since you last looked", { timeout: 30_000 })

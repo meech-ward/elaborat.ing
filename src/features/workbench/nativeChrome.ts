@@ -24,7 +24,9 @@ export function useNativeFileHeader(header: Header) {
   const input = useRef<ReturnType<typeof observeMobileWorkspaceInput> | null>(null)
   // Loading suggestions changes menu positions while the same note stays open.
   // Expire those positions independently so a pending Source or Focus tap still works.
-  const owner = JSON.stringify([header.active, header.path, header.view?.views, Boolean(header.comments)])
+  // Folding removes Split, but does not change the open file. Commands
+  // already sent by its wide header still check the current views below.
+  const owner = JSON.stringify([header.active, header.path, header.view?.names, Boolean(header.comments)])
   const menu = JSON.stringify(header.actions.map(a => [a.id, a.label]))
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const scope = useMemo(() => crypto.randomUUID(), [owner])

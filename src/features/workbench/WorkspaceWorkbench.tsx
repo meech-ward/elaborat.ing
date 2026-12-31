@@ -57,7 +57,7 @@ import { cn } from "@/lib/utils";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { WorkbenchPresentation, useWorkbenchGeometry } from "./WorkbenchPresentation";
 import { nativeChrome } from "./nativeChrome";
-import { useCompactWorkbench } from "./compactWorkbench";
+import { isCompactWorkbench, useCompactWorkbench } from "./compactWorkbench";
 import { ExplorerTree } from "./ExplorerTree";
 import { FileSearch } from "./FileSearch";
 import { AccountPanel, FilesPanel, NewButtons, ProjectPanel, TreeScroller, type PanelPerson, type PanelSync } from "./SidePanels";
@@ -313,10 +313,15 @@ export function WorkspaceWorkbench({
   const sidebar = narrow ? compactFiles : expandedSidebar;
   const setSidebar = narrow ? setCompactFiles : setExpandedSidebar;
   useEffect(() => {
-    const showFiles = () => setSidebar(true);
+    // A native command can arrive after the viewport changes and before
+    // React installs effects for the new layout.
+    const showFiles = () => {
+      if (isCompactWorkbench()) setCompactFiles(true);
+      else setExpandedSidebar(true);
+    };
     window.addEventListener("elaborating:show-files:v1", showFiles);
     return () => window.removeEventListener("elaborating:show-files:v1", showFiles);
-  }, [setSidebar]);
+  }, []);
   const [panel, setPanel] = useState(false);
   // The comments of the file on screen (from the project page), and their
   // panel; without an account the panel only links to sign-up.

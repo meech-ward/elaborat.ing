@@ -9,7 +9,7 @@ let query: MediaQueryList | undefined;
 const listeners = new Set<() => void>();
 const media = () => query ??= window.matchMedia(compactWorkbenchQuery);
 const changed = () => { for (const listener of listeners) listener(); };
-function compact() {
+export function isCompactWorkbench() {
   // A native project browser owns the file hierarchy even in a wide iPad window.
   if (document.documentElement.dataset.nativeEditorLayout === "1") return true;
   if (media().matches) return true;
@@ -39,7 +39,7 @@ function subscribe(listener: () => void) {
   };
 }
 export function useCompactWorkbench() {
-  return useSyncExternalStore(subscribe, compact, () => false);
+  return useSyncExternalStore(subscribe, isCompactWorkbench, () => false);
 }
 
 function subscribeOnline(listener: () => void) {
