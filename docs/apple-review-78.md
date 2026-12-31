@@ -3,6 +3,7 @@
 Local work on `codex/c6-ios`. The [six earlier fixes](apple-review-73.md)
 remain in place. This pass covers the independent review and its reports
 on invitations, scenes and the store. Distribution remains at build 6.
+See the [next focused pass](apple-review-82.md) for findings at `927d6659`.
 
 ## Membership
 

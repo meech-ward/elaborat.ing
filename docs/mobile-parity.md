@@ -161,12 +161,15 @@ operation can update the results. Both lists accept 200 Unicode scalars, matchin
 shared search commands. A longer query stays editable and replaces the
 rows with a length notice until the query is shortened or cleared.
 [Search checks](../apple/UITests/Journeys.swift) cover all three actions.
-An empty answer clears on refresh even when the query stays the same.
+For the same query, keep previous hits during refresh only while they
+remain accessible. Otherwise show Searching until the new answer arrives.
 Visible Swift windows sharing the same browsing history refresh favourites
 when another window adds or removes one.
 
-Changing access requires a fresh member list after a lost response. A role
-change matches the member, previous role and original invitation time.
+Changing access requires a fresh member list after a lost response,
+including a server failure after recording an invitation. A role change
+requires the member, previous role and original invitation time. Missing
+or empty times require a fresh decision.
 See [membership and recovery checks](apple-review-78.md).
 
 In the Swift file browser, Back from a search result keeps the filter

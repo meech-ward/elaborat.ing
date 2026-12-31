@@ -20,6 +20,9 @@ Keep the insert-only invitation path. Include the optional comment expiry
 signal and a new file command key on every failed attempt. Review the
 [release order](apple-review-73.md#coordinated-release-after-review)
 together with the [remaining checks](apple-review-78.md#release-checks).
+Include the [follow-up after 927d6659](apple-review-82.md). The share
+service and clients must handle a lost recorder response, including
+an older HTTP 500 body. Never fill a missing role stamp from a new read.
 
 ## Where the code lives
 
